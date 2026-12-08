@@ -1,4 +1,4 @@
-import { type Kysely, newId, openExternalPostgres, sql } from "@volvel/db";
+import { type Kysely, newId, openExternalMysql, openExternalPostgres, sql } from "@volvel/db";
 import {
   filledSourceConfig,
   isSourceConnectorName,
@@ -22,18 +22,14 @@ import { checkHost, guardedLookup } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { openRow, sealRow } from "../execution/sealed.js";
 import type { Kernel } from "../kernel.js";
+import { dialectOf } from "./dialect.js";
 import { type ColumnMeta, type RowTarget, translate } from "./rows.js";
+import { mysqlSourceTables } from "./sources-mysql.js";
 
 export type { SourceConfig } from "@volvel/manifest";
 
 // biome-ignore lint/suspicious/noExplicitAny: an external database has no schema known in advance
 type AnyDb = Kysely<any>;
-
-/**
- * The kinds of database the control plane reads itself. MySQL and SQL Server are declared and bound
- * in 0.12 before they are read: remove this when their readers land (#590, #591).
- */
-const READ_HERE: ReadonlySet<SourceConnectorName> = new Set(["postgres"]);
 
 /** The connector a binding row was made for: a row from before 0.12 is Postgres. */
 export const boundConnector = (row: { connector?: string | null }): SourceConnectorName =>
@@ -46,7 +42,13 @@ export const declaredConnector = (body: unknown): SourceConnectorName => {
 };
 
 /** Open pools, one per binding as it currently stands. */
-const pools = new Map<string, { stamp: string; db: AnyDb }>();
+const pools = new Map<string, { stamp: string; db: AnyDb; schema: string }>();
+
+/**
+ * The kind of database each open pool is to, so that a table read from it is read in its dialect
+ * whoever asks (`sourceTables`): the row layer, a widget's input, the assistant, a worker's read.
+ */
+const engines = new WeakMap<AnyDb, SourceConnectorName>();
 
 /**
  * Whether a stored password would reach somewhere other than where it was given: another kind of
@@ -382,18 +384,20 @@ export async function openSource(
     );
   }
   const connector = await usableBinding(db, workspaceId, path, binding);
-  if (!READ_HERE.has(connector)) {
-    // Never a Postgres connection to a MySQL or SQL Server address.
+  // Never a connection of one engine to another's address: a kind this version has no dialect
+  // for is refused, with the code the row layer refuses it with (`source_unsupported`).
+  try {
+    dialectOf({ connector });
+  } catch {
     throw new HttpError(
       409,
-      "source_not_read",
-      `This instance does not read ${sourceConnectorTitle(connector)} data sources yet. "${path}" is set up, and is read once the instance is updated to a release that reads ${sourceConnectorTitle(connector)}.`,
+      "source_unsupported",
+      `This version of Volvel does not read ${sourceConnectorTitle(connector)} data sources. "${path}" is set up, and is read once the instance is updated to a version that reads ${sourceConnectorTitle(connector)}.`,
     );
   }
-  const config = binding.config as unknown as PostgresSourceConfig;
   const stamp = binding.updated_at.toISOString();
   const open = pools.get(binding.id);
-  if (open?.stamp === stamp) return { db: open.db, schema: config.schema ?? "public" };
+  if (open?.stamp === stamp) return { db: open.db, schema: open.schema, connector };
   if (open) void open.db.destroy();
   const password = binding.credential
     ? await openRow(
@@ -405,20 +409,35 @@ export async function openSource(
         "password",
       )
     : undefined;
+  const config = binding.config as unknown as SourceConfig;
   // A host written as an address is never looked up, so it is checked here too.
   await checkHost(config.host);
-  const connection = openExternalPostgres({
-    host: config.host,
-    port: config.port ?? 5432,
-    database: config.database,
-    user: config.user,
-    password,
-    ssl: config.ssl,
-    // A host a tenant gave: reached only through the egress guard.
-    lookup: guardedLookup,
-  });
-  pools.set(binding.id, { stamp, db: connection });
-  return { db: connection, schema: config.schema ?? "public" };
+  const port = config.port ?? sourceConnector(connector).defaultPort;
+  const schema = sourceSchema(connector, config);
+  const connection =
+    connector === "mysql"
+      ? openExternalMysql({
+          host: config.host,
+          port,
+          database: config.database,
+          user: (config as MysqlSourceConfig).user,
+          password,
+          tls: (config as MysqlSourceConfig).tls ?? "verify",
+          // A host a tenant gave: reached only through the egress guard.
+          lookup: guardedLookup,
+        })
+      : openExternalPostgres({
+          host: config.host,
+          port,
+          database: config.database,
+          user: (config as PostgresSourceConfig).user,
+          password,
+          ssl: (config as PostgresSourceConfig).ssl,
+          lookup: guardedLookup,
+        });
+  engines.set(connection, connector);
+  pools.set(binding.id, { stamp, db: connection, schema });
+  return { db: connection, schema, connector };
 }
 
 /**
@@ -432,10 +451,14 @@ export async function onSource<T>(
   path: string,
   run: (source: Awaited<ReturnType<typeof openSource>>) => Promise<T>,
 ): Promise<T> {
+  let connector: SourceConnectorName = "postgres";
   try {
-    return await run(await openSource(kernel, db, at.tenantId, at.workspaceId, path));
+    const source = await openSource(kernel, db, at.tenantId, at.workspaceId, path);
+    connector = source.connector;
+    return await run(source);
   } catch (error) {
-    throw sourceFailure(path, translate(error));
+    // The engine's refusals in the row layer's words, read by the engine's own dialect.
+    throw sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
   }
 }
 
@@ -496,8 +519,12 @@ interface SourceColumn {
   has_default: boolean;
 }
 
-/** The tables of a source's schema, as the platform can read and write them. */
+/**
+ * The tables of a source's schema, as the platform can read and write them, in the dialect of the
+ * database the pool is to (decision 0023 §8): every caller gets a table it reads the same way.
+ */
 export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget[]> {
+  if (engines.get(db) === "mysql") return mysqlSourceTables(db, schema);
   // From the catalog, with a domain read as its base type: `information_schema.data_type` says
   // `USER-DEFINED` for a citext and an enum alike, which the one type map tells apart. Only the
   // tables the source's user may touch, as information_schema would show them.
@@ -579,6 +606,7 @@ export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget
       managed: false,
       policy: { type: "open" as const },
       resourceId: null,
+      connector: "postgres" as const,
       columns: columns.rows
         .filter((column) => column.table_name === name)
         .map(

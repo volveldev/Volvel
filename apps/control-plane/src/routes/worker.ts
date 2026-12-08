@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { HEARTBEAT_SECONDS, sql } from "@volvel/db";
 import { Type } from "typebox";
 import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
+import { dialectOf } from "../kernel/data/dialect.js";
 import {
   callerOf,
   deleteRowKeepingFiles,
@@ -1269,15 +1270,18 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               await pathNow(db, run.workspace_id, path, "data_source"),
             );
           }
+          let connector: NonNullable<RowTarget["connector"]> = "postgres";
           try {
             const now = await pathNow(db, run.workspace_id, path, "data_source");
             const source = await openSource(kernel, db, run.tenant_id, run.workspace_id, now);
+            connector = source.connector;
             const target = await sourceTable(source.db, source.schema, now, body.table);
             return {
               result: await perform(source.db, target, { principalId: null, all: true }, false),
             };
           } catch (error) {
-            throw sourceFailure(path, translate(error));
+            // The engine's refusals, read by its own dialect.
+            throw sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
           }
         }
 

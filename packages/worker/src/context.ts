@@ -63,7 +63,7 @@ export const SHORT_TASK_KINDS: readonly TaskKind[] = [
  * The databases this worker has a reader for, said in its claim (decision 0023 §9): a task that
  * reads a data source is given only to a worker that names the source's connector.
  */
-export const READ_CONNECTORS: readonly SourceConnectorName[] = ["postgres"];
+export const READ_CONNECTORS: readonly SourceConnectorName[] = ["postgres", "mysql"];
 
 /** A bundle a task loads code from. */
 export interface TaskBundle {

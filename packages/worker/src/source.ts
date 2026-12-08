@@ -9,7 +9,8 @@
  * time zone and no digit of a `bigint` or `numeric` is lost. A read is one snapshot: one
  * `repeatable read, read only` transaction and one cursor.
  *
- * 0.12's SQL Server and MySQL readers take the same `SourceReader` interface.
+ * 0.12's SQL Server and MySQL readers take the same `SourceReader` interface, each in a module of
+ * its own (`source-mysql.ts`), which loads its driver only when it opens a connection.
  *
  * Every task that reads a source starts a process that loads this module, so what it imports is
  * paid on every read (#611): `@volvel/manifest`'s subpaths, never its index (it takes over 400 ms
@@ -34,6 +35,7 @@ import {
   sourceProblem,
 } from "@volvel/manifest/source-words";
 import pg from "pg";
+import { openMysqlReader } from "./source-mysql.js";
 
 /** A bound PostgreSQL source, as the control plane serves it. */
 export interface ServedPostgres {
@@ -94,12 +96,17 @@ export interface SourceAllowance {
 /** A column of a source's table, as the one type map reads it (decision 0018 §6). */
 export interface SourceColumn {
   name: string;
-  /** Postgres's name for its type (`typname`); a domain's is its base type's. */
+  /** Postgres's name for its type (`typname`); a domain's is its base type's. MySQL's `data_type`. */
   type: string;
   /** `b` base, `e` enum, `r` range, `c` composite, `p` pseudo, `m` multirange, of the base type. */
-  typtype: string;
+  typtype?: string;
   /** Postgres's category of the base type: `A` for an array, `N` numeric, `S` string, and so on. */
-  category: string;
+  category?: string;
+  /** The engine, for a source that is not Postgres: its columns are read by its half of the map. */
+  connector?: "mysql";
+  /** MySQL's `column_type` (`tinyint(1)`, `bigint unsigned`) and character set. */
+  columnType?: string;
+  charset?: string;
   /** The domain's own name, for a column whose type is a domain. */
   domain?: string;
   /** The type as written, `varchar(40)`, `numeric(9,2)` (decision 0026 §4). */
@@ -113,6 +120,10 @@ export interface SourceTable {
   columns: SourceColumn[];
   /** Its primary key, when that is one column. */
   key: string | null;
+  /** A MySQL table's storage engine, when it keeps no snapshot (`MyISAM`). */
+  engine?: string;
+  /** The connector it was read from, when not Postgres (decision 0026's history keeps it). */
+  connector?: "mysql";
 }
 
 /**
@@ -200,6 +211,11 @@ export interface ReadSummary {
    * §3): null when the table was not there. Absent when nothing was checked.
    */
   described?: SourceTable | null;
+  /**
+   * How much the read is one moment, where it is less than a snapshot: `none` for a MySQL table
+   * that keeps none (MyISAM, decision 0023 §5). Absent for a snapshot.
+   */
+  isolation?: "none";
 }
 
 export interface SourceRead {
@@ -250,7 +266,7 @@ export const FETCH_ROWS = 5_000;
 /** A statement on the source, and a transaction idle on it, are cut off after this. */
 export const SOURCE_STATEMENT_MS = 5 * 60_000;
 /** A source that does not answer a connection in this long is given up on. */
-const CONNECT_MS = 10_000;
+export const CONNECT_MS = 10_000;
 
 /** A name as Postgres reads it, whatever it holds. */
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -270,7 +286,7 @@ function selected(column: ReadColumn): string {
 }
 
 /** Refuses an address the worker may not reach, with the words that say who may allow it. */
-class AddressRefused extends Error {
+export class AddressRefused extends Error {
   constructor(readonly host: string) {
     super(`${host} is a private address this worker may not reach.`);
   }
@@ -316,15 +332,63 @@ function socketWith(lookup: LookupFunction) {
 const asText = { getTypeParser: () => (value: string) => value };
 
 /**
- * Opens a reader of a Postgres source. It connects at its first use. `path` names the source in
- * what it says when something fails.
+ * What `allowance` lets a reader reach of `host`: a lookup that refuses an address it does not
+ * allow, and for a host written as an address, the check of it (a literal is never looked up).
+ * Every connector's reader connects through it.
+ */
+export function sourceGuard(
+  host: string,
+  allowance: SourceAllowance | undefined,
+): { lookup?: LookupFunction; refuseLiteral?: () => void } {
+  if (!allowance) return {};
+  const parsed = parseAddressAllow(allowance.allow, allowance.setting);
+  // A list that cannot be read lets nothing private through, rather than everything.
+  const guard = new AddressGuard(typeof parsed === "string" ? undefined : parsed);
+  // On the worker host, loopback is never opened, whatever the list says.
+  const strict = allowance.setting !== "EGRESS_ALLOW";
+  const lookup = guardedLookup(guard, strict);
+  const bare = host.replace(/^\[|\]$/g, "");
+  if (!isIP(bare)) return { lookup };
+  return {
+    lookup,
+    refuseLiteral: () => {
+      if ((strict && isLoopbackAddress(bare)) || !guard.allows(bare, bare)) {
+        throw new AddressRefused(host);
+      }
+    },
+  };
+}
+
+/** A fault reading the source at `at`, in `sourceProblem`'s words, for every connector's reader. */
+export function sourceWords(
+  path: string,
+  at: { host: string; port: number },
+  allowance: SourceAllowance | undefined,
+): (error: unknown) => Error {
+  return (error) => {
+    if (error instanceof SourceError) return error;
+    const cause = (error as { cause?: unknown }).cause;
+    if (error instanceof AddressRefused || cause instanceof AddressRefused) {
+      return new SourceError(
+        sourceAddressRefused(path, at.host, allowance?.setting ?? "WORKER_SOURCE_ALLOW"),
+      );
+    }
+    const problem = sourceProblem(path, error, at);
+    return problem ? new SourceError(problem) : (error as Error);
+  };
+}
+
+/**
+ * Opens a reader of a source, of the connector it is. It connects at its first use. `path` names
+ * the source in what it says when something fails.
  */
 export function openSourceReader(
   path: string,
   served: ServedSource,
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
-  // MySQL's and SQL Server's readers come with #590 and #591; until a worker has one, it says so.
+  if (served.connector === "mysql") return openMysqlReader(path, served, options);
+  // SQL Server's reader comes with #591; until a worker has one, it says so.
   if (served.connector !== "postgres") {
     const title = sourceConnectorTitle(served.connector);
     throw new SourceError({
@@ -334,40 +398,8 @@ export function openSourceReader(
     });
   }
   const source = served;
-  let lookup: LookupFunction | undefined;
-  let refuseLiteral: (() => void) | undefined;
-  if (options.allowance) {
-    const { allowance } = options;
-    const parsed = parseAddressAllow(allowance.allow, allowance.setting);
-    // A list that cannot be read lets nothing private through, rather than everything.
-    const guard = new AddressGuard(typeof parsed === "string" ? undefined : parsed);
-    // On the worker host, loopback is never opened, whatever the list says.
-    const strict = allowance.setting !== "EGRESS_ALLOW";
-    lookup = guardedLookup(guard, strict);
-    const host = source.host.replace(/^\[|\]$/g, "");
-    if (isIP(host)) {
-      refuseLiteral = () => {
-        if ((strict && isLoopbackAddress(host)) || !guard.allows(host, host)) {
-          throw new AddressRefused(source.host);
-        }
-      };
-    }
-  }
-  const words = (error: unknown): Error => {
-    if (error instanceof SourceError) return error;
-    const cause = (error as { cause?: unknown }).cause;
-    if (error instanceof AddressRefused || cause instanceof AddressRefused) {
-      return new SourceError(
-        sourceAddressRefused(
-          path,
-          source.host,
-          options.allowance?.setting ?? "WORKER_SOURCE_ALLOW",
-        ),
-      );
-    }
-    const problem = sourceProblem(path, error, { host: source.host, port: source.port });
-    return problem ? new SourceError(problem) : (error as Error);
-  };
+  const { lookup, refuseLiteral } = sourceGuard(source.host, options.allowance);
+  const words = sourceWords(path, source, options.allowance);
 
   let client: pg.Client | undefined;
   let opening: Promise<pg.Client> | undefined;

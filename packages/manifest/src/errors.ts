@@ -329,11 +329,6 @@ export const ERROR_CODES = {
     "The data source must be set up again",
     "It was set up here for one kind of database, and is now declared as another. Nothing is sent to it until it is: set it up again under **Data sources**.",
   ),
-  source_not_read: code(
-    409,
-    "This kind of data source is not read here yet",
-    "The response names the kind of database. This instance cannot read it yet: its setup is kept, and is used once the instance reads that kind.",
-  ),
   source_read_only: code(
     409,
     "This data source is read-only",
@@ -342,7 +337,7 @@ export const ERROR_CODES = {
   source_unsupported: code(
     409,
     "This version does not read this kind of data source",
-    "The data source names a kind of database this version of Volvel cannot read. The response names it. Nothing was read.",
+    "The data source names a kind of database this version of Volvel cannot read. The response names it. Nothing was read: its setup is kept, and is used once the instance is updated to a version that reads that kind.",
   ),
   source_reached_by_workers: code(
     409,

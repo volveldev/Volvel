@@ -4,7 +4,8 @@
  * 0016), each value as Postgres's own text. The control plane writes them, and tests them, once
  * the session is committed.
  *
- * Loaded only for an `extract` task: the reader brings `pg`, and every run starts a runner. Like
+ * Loaded only for an `extract` task: the reader brings `pg` (and `mysql2` when it opens a MySQL
+ * source), and every run starts a runner. Like
  * the reader, it imports `@volvel/manifest`'s subpaths, never its index (#611, `load.test.ts`).
  */
 import { sourceChanged } from "@volvel/manifest/source-words";
@@ -57,6 +58,8 @@ export interface ExtractSummary {
   highMark: string | null;
   /** The table as the snapshot's check read it, for the source's history (decision 0026 §3). */
   described?: SourceTable | null;
+  /** `none` for a read that was not one moment: a MySQL table that keeps no snapshot (MyISAM). */
+  isolation?: "none";
 }
 
 /** How many rows back a refused value's key is still known: more than the chunks in flight. */
@@ -135,6 +138,7 @@ export async function runExtract(
       at: found.at,
       highMark: request.past ? found.highMark : null,
       ...(found.described !== undefined ? { described: found.described } : {}),
+      ...(found.isolation ? { isolation: found.isolation } : {}),
     };
   } catch (error) {
     throw withKey(error, keys, rows, request);

@@ -163,6 +163,12 @@ export function extractShape(
     const line = sourceTypeLine(name, column, answer, read);
     if (line) lines.push(line);
   }
+  // A MySQL table that keeps no snapshot is read all the same, not as one moment (decision 0023 §5).
+  if (table.engine) {
+    lines.push(
+      `\`${table.name}\` is ${table.engine}, which keeps no snapshot: rows written during the copy may be missed or read twice, and writes to it wait while it is read.`,
+    );
+  }
   if (problems.length === 0 && columns.length === 0) {
     problems.push({
       field: "/body/extract",

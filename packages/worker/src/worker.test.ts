@@ -510,7 +510,10 @@ describe("tasks", () => {
     }[];
     const all = ["run", "describe", "deliver", "test-connection", "describe-source", "extract"];
     expect(claims).toContainEqual(
-      expect.objectContaining({ kinds: [...all, "read-source"], connectors: ["postgres"] }),
+      expect.objectContaining({
+        kinds: [...all, "read-source"],
+        connectors: ["postgres", "mysql"],
+      }),
     );
     // One slot of its four is kept for the short tasks a person waits for (decision 0024 §3).
     expect(claims).toContainEqual(
