@@ -17,6 +17,7 @@ import {
   type SourceAllowance,
   SourceError,
   type SourceReader,
+  type SourceTable,
 } from "./source.js";
 
 /** A column the extract copies: its name in the source, its name in the table, its conversion. */
@@ -54,6 +55,8 @@ export interface ExtractSummary {
   at: string;
   /** For an incremental run: the highest value of its column in the snapshot, or null for none. */
   highMark: string | null;
+  /** The table as the snapshot's check read it, for the source's history (decision 0026 §3). */
+  described?: SourceTable | null;
 }
 
 /** How many rows back a refused value's key is still known: more than the chunks in flight. */
@@ -127,7 +130,12 @@ export async function runExtract(
     }
     await lander.commit();
     const found = snapshot.summary();
-    return { rows: found.rows, at: found.at, highMark: request.past ? found.highMark : null };
+    return {
+      rows: found.rows,
+      at: found.at,
+      highMark: request.past ? found.highMark : null,
+      ...(found.described !== undefined ? { described: found.described } : {}),
+    };
   } catch (error) {
     throw withKey(error, keys, rows, request);
   } finally {

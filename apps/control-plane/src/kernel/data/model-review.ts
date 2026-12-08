@@ -1,5 +1,6 @@
 import { CompiledQuery, sql } from "@volvel/db";
 import {
+  foundWhen,
   HISTORY_COLUMNS as HISTORY_NAMES,
   isCodeModel,
   isExtractModel,
@@ -7,6 +8,7 @@ import {
   MODEL_CODE_DEFAULTS,
   type ModelBody,
   type ModelWriteMode,
+  modelBrokenWords,
   type TablePolicy,
 } from "@volvel/manifest";
 import { checkModels, extractShape } from "@volvel/sql";
@@ -17,6 +19,7 @@ import { loadCatalog, workspaceSchema } from "./apply.js";
 import { numericColumns, rebuiltSelect } from "./derived.js";
 import type { CatalogTable } from "./plan.js";
 import { lastDescriptions, refKey, unansweredReads } from "./source-descriptions.js";
+import { findingState, openFindings } from "./source-versions.js";
 
 /**
  * The deploy review's part for models (#407): for each model a deploy changes, what changed in
@@ -1131,6 +1134,28 @@ export async function reviewModels(
   for (const one of changes) await review(one);
   for (const one of [...touched, ...rulesTouched]) {
     await review({ path: one.path, change: "inputs", before: one.body, after: one.body });
+  }
+  // A change found in a data source (decision 0026 §6). An extract whose table this deploy built
+  // from a version that no longer breaks it takes the change, and says so: its models downstream
+  // were described by this deploy against the new table, and one that broke would have refused it.
+  // One that does not take it (no worker read the table again) says the finding, in its words, as
+  // does each model downstream it breaks.
+  for (const finding of await openFindings(trx, workspaceId)) {
+    const extract = reviews.find((one) => one.path === finding.extract);
+    const state = await findingState(trx, workspaceId, finding);
+    if (state === "deployed") {
+      extract?.table.push(
+        `It takes the change found in ${finding.source} on ${foundWhen(finding.foundAt)}: ${finding.words.changes.join(" ")}`,
+      );
+      continue;
+    }
+    if (state === "removed") continue;
+    extract?.warnings.push(finding.words.text);
+    for (const broken of finding.breaks) {
+      reviews
+        .find((one) => one.path === broken.model)
+        ?.warnings.push(modelBrokenWords(finding.source, broken.error));
+    }
   }
   // An unchanged model is listed only when something about its table is worth saying.
   return reviews.filter(

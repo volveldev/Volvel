@@ -77,7 +77,10 @@ export interface TaskRow {
   finished_at: Date | null;
 }
 
-export type TaskOutcome = { result: unknown } | { error: { message: string } };
+export type TaskOutcome =
+  | { result: unknown }
+  /** `described`: what an extract's check read of its table, when it found it changed (#597). */
+  | { error: { message: string; described?: unknown } };
 
 /**
  * What happens when a task of a kind ends, however it ends. It runs in the transaction that ends

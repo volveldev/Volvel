@@ -324,6 +324,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["workspace_id", "source", "table_name"],
     export: "never",
   },
+  // The versions of a data source's tables (decision 0026 §1): not exported, as the description is
+  // not. A clone or an import starts its own history at its first read.
+  {
+    table: "data_source_version",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
+    export: "never",
+  },
   // The description an extract's table was built from at its deploy (#606): not exported, as the
   // description is not. A restored extract's runs read as the last description says until a
   // deploy builds its table again.
@@ -332,6 +341,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     ofTenant: own,
     ofWorkspace: inWorkspace,
     key: ["resource_id"],
+    export: "never",
+  },
+  // What a change in a source breaks (decision 0026 §6): the instance's record of a database the
+  // tenant does not own, found again where it arrives, at its first read.
+  {
+    table: "data_source_finding",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
     export: "never",
   },
   {

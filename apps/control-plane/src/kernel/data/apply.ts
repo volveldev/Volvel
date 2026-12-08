@@ -23,7 +23,8 @@ import { querySchema, queryViewsLock } from "./query/view-name.js";
 
 export const workspaceSchema = (workspaceId: string) => `ws_${workspaceId.replaceAll("-", "")}`;
 
-const SQL_TYPE: Record<ColumnType, string> = {
+/** The Postgres type a column of each type is made as. */
+export const SQL_TYPE: Record<ColumnType, string> = {
   text: "text",
   integer: "bigint",
   number: "double precision",

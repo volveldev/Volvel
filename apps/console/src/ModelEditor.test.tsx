@@ -179,6 +179,30 @@ test("a deployed model shows its path, the check's answer and a chip for each ta
   expect(unknown.textContent).toContain("not found");
 });
 
+test("a change in a data source that breaks the model is said, with the way to the source's table (#597)", async () => {
+  check = {
+    ...baseCheck(),
+    finding: {
+      id: "f1",
+      source: "old-records",
+      table: "visit",
+      extract: "vetbase/visits",
+      is: "breaks",
+      headline: "old-records changed on 7 December at 14:20 UTC, and it breaks vetbase/visits.",
+      text: "A change in old-records breaks this model: `function sum(text) does not exist`",
+    },
+  };
+  open();
+  const said = await screen.findByText(/A change in old-records breaks this model:/);
+  // Names in backticks are drawn as code, never as backticks.
+  expect(said.textContent).toBe(
+    "A change in old-records breaks this model: function sum(text) does not exist",
+  );
+  expect(said.querySelector("code")?.textContent).toBe("function sum(text) does not exist");
+  const to = screen.getByRole("link", { name: "Open old-records.visit" });
+  expect(to.getAttribute("href")).toBe(`${link}/sources/old-records?item=visit`);
+});
+
 test("an extract, which has no SQL, opens in the editor instead of failing (#527)", async () => {
   resource = {
     ...resource,

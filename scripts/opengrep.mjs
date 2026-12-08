@@ -117,6 +117,9 @@ export const ALLOWED = {
     // column's type as Postgres's catalog names the derived table's own, and the table's
     // catalog ID (a UUID the platform made, checked first) in its read policy.
     "apps/control-plane/src/kernel/data/landing.ts": 2,
+    // A finding's stand-in tables (#597), whose DDL takes no bound parameter: each column's type
+    // as the platform's type map gives it or as Postgres's catalog names a model's own.
+    "apps/control-plane/src/kernel/data/source-versions.ts": 1,
     // A bucket from the fixed BUCKETS list, checked by rows.ts before (two); a group's position,
     // a number.
     "apps/control-plane/src/kernel/data/dialects/postgres.ts": 3,

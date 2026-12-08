@@ -21,6 +21,7 @@ import { init, runLocally } from "./local.js";
 import { isModelRun, runModel, showPipelineRun } from "./model-run.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
+import { sources } from "./sources.js";
 import { tenantExport, tenantImport } from "./tenant-move.js";
 import { writeEnvTypes } from "./types.js";
 import { describeUpgrade, upgradeRepository } from "./upgrade.js";
@@ -1475,6 +1476,7 @@ const HANDLERS: Record<CommandName, (rest: string[], io: Io) => Promise<number>>
     await tenant(rest, io);
     return 0;
   },
+  sources: (rest, io) => sources(rest, io),
   runs: async (rest, io) => {
     if (rest[0] === "cancel") await cancelInBulk(rest.slice(1), io);
     else await runs(rest, io);

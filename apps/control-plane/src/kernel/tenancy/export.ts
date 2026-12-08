@@ -66,6 +66,10 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
     "What workers last read of data sources' tables for extract models: deploying reads them again, from the databases bound here.",
   extract_built_from:
     "What workers last read of data sources' tables for extract models: deploying reads them again, from the databases bound here.",
+  data_source_version:
+    "The history of data sources' tables as workers read them: it describes the databases bound where the tenant was, and starts again at the first read here.",
+  data_source_finding:
+    "Changes found in data sources' tables, and what they break: found again here, against the databases bound where the tenant arrives.",
   member_recent_scope: MEMBER_PREFERENCES,
   member_recent_item: MEMBER_PREFERENCES,
   member_saved_view: MEMBER_PREFERENCES,

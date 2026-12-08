@@ -117,6 +117,8 @@ export interface Limits {
   modelRowsMost: number;
   /** The most slices one backfill may have (decision 0019 §6): a year by day. */
   backfillSlicesMost: number;
+  /** How often the source tables extracts copy are read again, in hours (decision 0026 §3). */
+  sourceSchemaReadHours: number;
   /** The most a model's statement may spill to temporary files, in megabytes. 0 for no limit. */
   modelTempFileLimitMb: number;
   /** Model runs a workspace runs at once, unless its settings say otherwise (decision 0014 §4). */
@@ -392,6 +394,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelStatementTimeoutMs: whole("MODEL_STATEMENT_TIMEOUT_MS", 1000, 3_600_000) ?? 300_000,
     modelRowsMost: whole("MODEL_ROWS_MOST", 1, 100_000_000) ?? 1_000_000,
     backfillSlicesMost: whole("BACKFILL_SLICES_MOST", 1, 100_000) ?? 366,
+    sourceSchemaReadHours: whole("SOURCE_SCHEMA_READ_HOURS", 1, 168) ?? 6,
     modelTempFileLimitMb: whole("MODEL_TEMP_FILE_LIMIT_MB", 0, 10_000_000) ?? 1024,
     modelRunsAtOnce: whole("MODEL_RUNS_AT_ONCE", 1, 64) ?? 2,
     modelRunsPerReplica: whole("MODEL_RUNS_PER_REPLICA", 1, 64) ?? 2,

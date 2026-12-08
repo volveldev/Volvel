@@ -281,20 +281,28 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Ask a worker to read a data source's tables again",
           description:
             "Queues a task for a worker of the source's pool to read the columns of every table " +
-            "in the schema the source is bound to (decision 0018 §5). The worker lists the " +
-            "schema's tables by name, then their columns are read in parts of at most 200 tables " +
-            "(#607). Follow the read with `GET …/data-source-reads/*`: its `reading` says the " +
-            "part to follow while they go. With no worker to take a part in 30 seconds, the " +
-            "read fails, saying so. Audited as `data_source.described`.",
+            "in the schema the source is bound to (decision 0018 §5), or of the one `table` named. " +
+            "The worker lists the schema's tables by name, then their columns are read in parts " +
+            "of at most 200 tables (#607). Follow the read with `GET …/data-source-reads/*`: its " +
+            "`reading` says the part to follow while they go. With no worker to take a part in " +
+            "30 seconds, the read fails, saying so. What it finds is kept in the source's schema " +
+            "history as asked by a person (decision 0026). Audited as `data_source.described`.",
           tags: ["data sources"],
           params: WildParams,
+          body: Type.Optional(
+            Type.Object({
+              table: Type.Optional(SourceName),
+            }),
+          ),
           response: { 202: Type.Object({ taskId: Id }) },
         },
       },
-      async ({ ctx, params }, reply) => {
+      async ({ ctx, params, body }, reply) => {
         const path = wildPath(params);
         await mustBeBound(params.w, path);
         const pool = await poolOf(db, params.w, path);
+        const askedBy = ctx.principal.type === "member" ? ctx.principal.id : null;
+        const table = body?.table;
         const task = await ctx.mutate(async (trx, audit) => {
           const queued = await queueTask(trx, {
             tenantId: params.t,
@@ -302,7 +310,9 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             pool,
             kind: "describe-source",
             subject: path,
-            request: schemaReadRequest(path),
+            request: table
+              ? { source: path, tables: [table], asked: "person", ...(askedBy ? { askedBy } : {}) }
+              : schemaReadRequest(path, askedBy),
           });
           await audit({
             action: "data_source.described",
@@ -310,7 +320,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             targetId: null,
             tenantId: params.t,
             workspaceId: params.w,
-            details: { path, taskId: queued.id },
+            details: { path, taskId: queued.id, ...(table ? { table } : {}) },
           });
           return queued;
         });
@@ -382,6 +392,8 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             request: {
               source: extract.source,
               tables: [extract.table],
+              asked: "person",
+              ...(ctx.principal.type === "member" ? { askedBy: ctx.principal.id } : {}),
               sample: {
                 table: extract.table,
                 rows: body.rows ?? PREVIEW_ROWS.default,

@@ -18,6 +18,7 @@ import {
 import { forgetHealth } from "../kernel/data/health.js";
 import { deleteRow, findRows, getRow, insertRows, updateRow } from "../kernel/data/rows.js";
 import { bindSourceAs, checkSourceAs } from "../kernel/data/source-binding.js";
+import { closeUnboundFindings } from "../kernel/data/source-versions.js";
 import {
   boundConnector,
   checkSourceConfig,
@@ -358,6 +359,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .executeTakeFirst();
           if (!row) throw notFound("The data source binding");
           await forgetHealth(trx, params.w, path, "data_source");
+          // What was found of its tables no longer stands: nothing reads it here (decision 0026 §6).
+          await closeUnboundFindings(trx, params.w, path);
           await audit({
             action: "data_source.unbound",
             targetType: "data_source",

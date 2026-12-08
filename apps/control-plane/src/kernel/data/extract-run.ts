@@ -8,12 +8,21 @@ import {
   sourceChanged,
 } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
+import type { Trx } from "../audit.js";
 import { rangeOf, slicesOf } from "../backfill.js";
-import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
+import { onTaskEnded, queueTask, type TaskOutcome, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
-import { builtFrom, lastDescriptions, poolOf, refKey, sourceBound } from "./source-descriptions.js";
+import {
+  builtFrom,
+  describedTable,
+  lastDescriptions,
+  poolOf,
+  refKey,
+  sourceBound,
+} from "./source-descriptions.js";
+import { keepRead, reviewFindings } from "./source-versions.js";
 
 /**
  * An extract model's run (decision 0018 §1, #521). Its job on the `models` queue does not write:
@@ -329,6 +338,47 @@ onTaskEnded("extract", async (kernel, task, outcome, db) => {
   const runId = task.subject;
   if (!runId || !isId(runId)) return;
   const holder = { kind: "task" as const, id: task.id, attempt: task.attempt };
+  // What the run's check read of its table in the snapshot, kept in the source's history at no
+  // cost to the source (decision 0026 §3), and checked once committed.
+  const review = await keepRunRead(db, task, outcome);
+  const ended = await extractEnded(kernel, task, outcome, db, runId, holder);
+  if (!review) return ended;
+  return async () => {
+    await ended?.();
+    await review(kernel);
+  };
+});
+
+/** Keeps the table as an extract's run read it, if the worker said; returns the check to run after. */
+async function keepRunRead(db: Trx, task: TaskRow, outcome: TaskOutcome) {
+  const said =
+    "result" in outcome
+      ? (outcome.result as { described?: unknown } | null)?.described
+      : outcome.error.described;
+  const source = task.request.source;
+  const table = task.request.table;
+  if (said === undefined || typeof source !== "string" || typeof table !== "string") return;
+  const described = said === null ? null : describedTable(said);
+  if (described === undefined || (described !== null && described.name !== table)) return;
+  const by = {
+    tenantId: task.tenant_id,
+    workspaceId: task.workspace_id,
+    source,
+    taskId: task.id,
+    asked: "run" as const,
+  };
+  if (!(await keepRead(db, by, table, described, new Date()))) return;
+  return (kernel: Kernel) => reviewFindings(kernel, by, source, [table]);
+}
+
+async function extractEnded(
+  kernel: Kernel,
+  task: TaskRow,
+  outcome: TaskOutcome,
+  db: Trx,
+  runId: string,
+  holder: { kind: "task"; id: string; attempt: number },
+): Promise<void | (() => Promise<void>)> {
   if ("result" in outcome) {
     const found = (outcome.result ?? {}) as Partial<ExtractSummary>;
     const rows = typeof found.rows === "number" ? found.rows : null;
@@ -378,4 +428,4 @@ onTaskEnded("extract", async (kernel, task, outcome, db) => {
     const { endLandedModelRun } = await import("../pipelines.js");
     await endLandedModelRun(kernel, runId, "failed", failure);
   };
-});
+}

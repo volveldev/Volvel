@@ -426,6 +426,7 @@ export {
 } from "./registry.js";
 export * from "./source-connectors.js";
 export * from "./source-types.js";
+export * from "./source-versions.js";
 export * from "./source-words.js";
 export {
   SSO_REFUSAL_REASONS,

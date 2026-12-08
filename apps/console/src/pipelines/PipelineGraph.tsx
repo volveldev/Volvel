@@ -51,7 +51,7 @@ import {
 } from "../screens/flow/FlowMiniMap.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { BackfillSheet } from "./Backfill.tsx";
-import { SourceNotSetUp } from "./ExtractEditor.tsx";
+import { FindingNotice, SourceNotSetUp } from "./ExtractEditor.tsx";
 import {
   buildPipeline,
   type DrawnGraph,
@@ -172,6 +172,7 @@ function cardOf(node: DrawnNode): PipelineCardData {
           ...(one.kind === "input" ? { label: one.dataSource.table } : {}),
         }
       : {}),
+    ...(one.finding ? { finding: one.finding.headline } : {}),
     ...(one.writeMode ? { writeMode: one.writeMode } : {}),
     ...(one.mergeKey ? { mergeKey: one.mergeKey } : {}),
     rows: one.rows,
@@ -1178,6 +1179,11 @@ function PipelineList({
                   {row.dataSource.setUp === false ? ", not set up here" : ""}
                 </span>
               ) : null}
+              {row.finding ? (
+                <span className="text-meta text-danger [overflow-wrap:anywhere]">
+                  {row.finding.headline}
+                </span>
+              ) : null}
               <DraftMark draft={row.draft} />
             </span>
           ),
@@ -1301,6 +1307,7 @@ function NodeDrawer({
           {node.dataSource?.setUp === false ? (
             <SourceNotSetUp source={node.dataSource.path} link={link} />
           ) : null}
+          {node.finding ? <FindingNotice finding={node.finding} link={link} /> : null}
           {node.facts?.lastError &&
           (node.status === "failed" ||
             node.status === "blocked" ||

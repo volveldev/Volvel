@@ -42,6 +42,7 @@ import {
   ExtractColumnFields,
   ExtractPreview,
   ExtractSourceFields,
+  FindingNotice,
   type ReadTableOfSource,
   useExtractPreview,
   useSourceReads,
@@ -681,6 +682,7 @@ function OpenModel({
       {keep.clashed ? (
         <DraftClash what="model" mine={() => body.sql} onTake={() => load()} />
       ) : null}
+      {check?.finding ? <FindingNotice finding={check.finding} link={link} /> : null}
 
       <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start">
         <ApplyingNotice applying={applying} />

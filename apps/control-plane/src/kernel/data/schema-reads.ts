@@ -9,6 +9,7 @@
 import { sql } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 import { queueTask, type TaskOutcome, type TaskRow } from "../execution/tasks.js";
+import { keepRead, type ReadBy } from "./source-versions.js";
 
 /** The most tables one part's description asks for. */
 export const PART_TABLES = 200;
@@ -19,7 +20,12 @@ export const PART_TABLES = 200;
 export const PART_BYTES = 192 * 1024;
 
 /** The request that starts a whole schema's read. */
-export const schemaReadRequest = (source: string) => ({ source, list: {} });
+export const schemaReadRequest = (source: string, askedBy?: string | null) => ({
+  source,
+  list: {},
+  asked: "person",
+  ...(askedBy ? { askedBy } : {}),
+});
 
 /** A task that lists a schema's tables by name: the read's first, or a later part of its list. */
 export const isSchemaList = (task: Pick<TaskRow, "request">) =>
@@ -69,6 +75,8 @@ export async function schemaListEnded(
   task: TaskRow,
   outcome: TaskOutcome,
   db: Trx,
+  by: ReadBy,
+  changed: string[],
 ): Promise<boolean> {
   if (!("result" in outcome)) return true;
   const found = listed(outcome.result);
@@ -82,7 +90,14 @@ export async function schemaListEnded(
       pool: task.pool,
       kind: "describe-source",
       subject: task.subject ?? source,
-      request: { source, ...request, part: head },
+      // What asked for the read asks for its parts (decision 0026 §1).
+      request: {
+        source,
+        ...request,
+        part: head,
+        asked: by.asked,
+        ...(by.askedBy ? { askedBy: by.askedBy } : {}),
+      },
     });
   for (const tables of partsOf(found.names, found.sizes)) await queue({ tables });
   const last = found.names.at(-1);
@@ -104,13 +119,18 @@ export async function schemaListEnded(
   const names = lists.flatMap((one) =>
     one.id === task.id ? found.names : (listed(one.result)?.names ?? []),
   );
-  await db
-    .updateTable("data_source_description")
-    .set({ description: null, described_at: new Date(), task_id: task.id })
+  const gone = await db
+    .selectFrom("data_source_description")
+    .select("table_name")
     .where("workspace_id", "=", task.workspace_id)
     .where("source", "=", source)
+    .where("description", "is not", null)
     .where(sql<boolean>`not (table_name = any(${names}::text[]))`)
     .execute();
+  const at = new Date();
+  for (const row of gone) {
+    if (await keepRead(db, by, row.table_name, null, at)) changed.push(row.table_name);
+  }
   return true;
 }
 

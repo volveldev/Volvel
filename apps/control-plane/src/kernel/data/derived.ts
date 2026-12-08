@@ -57,7 +57,7 @@ export const SYSTEM = ["id", "created_at", "updated_at"];
 const DESCRIBED = "vx_model_described";
 
 /** A column of the SELECT, as Postgres describes it. */
-interface DescribedColumn {
+export interface DescribedColumn {
   name: string;
   /** `pg_type.typname` of its base type: `int8`, `_text` for an array of text. */
   type: string;
@@ -92,7 +92,7 @@ export interface TypedColumn {
  * a type the map takes as it is becomes its column; one it converts is refused, with the
  * conversion to write in the SELECT, which an extract applies itself.
  */
-const fromSelect = (column: DescribedColumn): TypedColumn => {
+export const fromSelect = (column: DescribedColumn): TypedColumn => {
   const answer = sourceColumnType(column);
   return {
     name: column.name,
@@ -249,14 +249,8 @@ export async function rebuiltSelect(
  * runs none of it, so nothing is read and nothing a row would raise is raised.
  */
 async function describe(trx: Trx, path: string, select: string): Promise<DescribedColumn[]> {
-  await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
   try {
-    // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
-    await trx.executeQuery(
-      CompiledQuery.raw(
-        `create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`,
-      ),
-    );
+    return await describeSelect(trx, select);
   } catch (error) {
     const { code, message } = error as { code?: string; message?: string };
     // A name given twice cannot be a view's column, as it cannot be a table's.
@@ -268,6 +262,19 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
       issue(path, "/body/sql", said),
     ]);
   }
+}
+
+/**
+ * The columns a SELECT gives, as `describe` reads them, with Postgres's own error when it refuses
+ * the SELECT: a change in a data source is checked against the models downstream this way
+ * (decision 0026 §5), against stand-in tables in `pg_temp`.
+ */
+export async function describeSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
+  await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
+  // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
+  await trx.executeQuery(
+    CompiledQuery.raw(`create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`),
+  );
   const described = await sql<DescribedColumn>`
     select a.attname::text as name, coalesce(bt.typname, t.typname)::text as type,
       format_type(a.atttypid, a.atttypmod) as shown,

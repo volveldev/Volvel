@@ -1007,6 +1007,44 @@ export interface ExtractBuiltFromTable {
   description: ColumnType<unknown, string, string>;
   described_at: Date;
   built_at: Generated<Date>;
+  /** The version it was built from (decision 0026 §1); null for one built before versions. */
+  version_id: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** A version of a data source's table: kept when a read finds it changed (decision 0026 §1). */
+export interface DataSourceVersionTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  source: string;
+  table_name: string;
+  /** The whole description, or null for a table gone. */
+  description: ColumnType<unknown, string | null, string | null>;
+  changes: ColumnType<unknown, string, string>;
+  first_seen_at: Date;
+  last_seen_at: Date;
+  task_id: string | null;
+  asked: "deploy" | "run" | "schedule" | "person";
+  asked_by: string | null;
+}
+
+/** A change that breaks an extract, and what it breaks downstream (decision 0026 §5, §6). */
+export interface DataSourceFindingTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  model_path: string;
+  resource_id: string | null;
+  source: string;
+  table_name: string;
+  version_id: string;
+  changes: ColumnType<unknown, string, string>;
+  breaks: ColumnType<unknown, string | undefined, string>;
+  unchecked: ColumnType<unknown, string | undefined, string>;
+  found_at: Generated<Date>;
+  alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  closed_at: Date | null;
+  closed_why: "deployed" | "changed back" | "removed" | "unbound" | "replaced" | null;
 }
 
 /** The rows one attempt of a model run's work lands, before its write (decision 0016, #515). */
@@ -1921,6 +1959,8 @@ export interface PlatformSchema {
   landing_session: LandingSessionTable;
   data_source_description: DataSourceDescriptionTable;
   extract_built_from: ExtractBuiltFromTable;
+  data_source_version: DataSourceVersionTable;
+  data_source_finding: DataSourceFindingTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
   data_model_write: DataModelWriteTable;

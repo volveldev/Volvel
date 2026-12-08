@@ -205,6 +205,54 @@ test("an extract whose data source is not set up here says so in the list and it
   );
 });
 
+test("a change found in a data source marks the extract and the model it breaks, in the list, the card and the sheet (#597)", async () => {
+  const mark = (is: "extract" | "breaks", text: string) => ({
+    id: "f1",
+    source: "old-records",
+    table: "visit",
+    extract: "vetbase/visits",
+    is,
+    headline: "old-records changed on 7 December at 14:20 UTC, and it breaks vetbase/visits.",
+    text,
+  });
+  deployedGraph = {
+    models: [
+      {
+        path: "vetbase/visits",
+        folder: "vetbase",
+        writeMode: "merge",
+        inputs: [],
+        source: { path: "old-records", table: "visit" },
+        finding: mark("extract", "old-records changed. `fee_amt` is now text."),
+      },
+      {
+        path: "vetbase/daily",
+        folder: "vetbase",
+        writeMode: "replace",
+        inputs: [{ name: "vetbase/visits", line: 1, column: 1, kind: "model" }],
+        finding: mark("breaks", "A change in old-records breaks this model: `text * integer`"),
+      },
+    ],
+    edges: [{ from: "vetbase/visits", to: "vetbase/daily" }],
+    order: ["vetbase/visits", "vetbase/daily"],
+  };
+  history.replaceState(null, "", "/?view=list");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const list = await screen.findByLabelText("Models in run order");
+  await waitFor(() =>
+    expect(within(list).getAllByText(/and it breaks vetbase\/visits/)).toHaveLength(2),
+  );
+  fireEvent.click(within(list).getAllByText("vetbase/visits")[0] as HTMLElement);
+  const drawer = await screen.findByRole("dialog");
+  // Said as the editors say it, its names as code.
+  const said = within(drawer).getByText(/old-records changed\./);
+  expect(said.textContent).toBe("old-records changed. fee_amt is now text.");
+  expect(said.querySelector("code")?.textContent).toBe("fee_amt");
+  expect(
+    within(drawer).getByRole("link", { name: "Open old-records.visit" }).getAttribute("href"),
+  ).toBe(`${link}/sources/old-records?item=visit`);
+});
+
 test("on a phone the graph is offered beside the list, opens first, and a card's details are a sheet over it", async () => {
   history.replaceState(null, "", "/?model=sales/daily");
   show(<PipelineGraph root={root} link={link} editable />);

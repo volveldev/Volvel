@@ -329,6 +329,18 @@ describe("an extract's run on the worker", () => {
         expect(reading.status).not.toBe("failed");
         await sleep(100);
       }
+      // The list of the schema's tables is the read's first task; its parts read the columns (#607).
+      for (let i = 0; i < 100; i += 1) {
+        const open = await t.db
+          .selectFrom("task")
+          .select("id")
+          .where("workspace_id", "=", dev)
+          .where("kind", "=", "describe-source")
+          .where("status", "in", ["queued", "running"])
+          .execute();
+        if (open.length === 0) break;
+        await sleep(100);
+      }
       expect(await feeType()).toBe("varchar");
       // The run reads as the deploy read it, a number: the text column fails it, landing nothing.
       const failed = runOf(await ran({ model: "old_records_reader" }), "old_records_reader");

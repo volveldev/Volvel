@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { sql } from "@volvel/db";
 import type { RetentionDays } from "../config.js";
 import { namedFiles } from "./data/files.js";
+import { pruneVersions } from "./data/source-versions.js";
 import type { Kernel } from "./kernel.js";
 
 /** How long one tenant's history is kept, in days, each kind already resolved. */
@@ -22,6 +23,8 @@ export interface Pruned {
   tasks: number;
   /** Whole conversations with the assistant, with their messages. */
   conversations: number;
+  /** Versions of data sources' tables past their keeping (decision 0026 §1). */
+  sourceVersions: number;
   auditMonths: string[];
 }
 
@@ -131,6 +134,7 @@ export async function pruneOnce(
         files: 0,
         tasks: 0,
         conversations: 0,
+        sourceVersions: 0,
         auditMonths: [],
       };
       const all = await policies(kernel);
@@ -154,6 +158,12 @@ export async function pruneOnce(
         "task",
         deadline,
       );
+      // A data source's versions: the last 400 days, and at least the last 20 of each table.
+      while (Date.now() <= deadline) {
+        const removed = await pruneVersions(kernel.db, batch);
+        pruned.sourceVersions += removed;
+        if (removed === 0) break;
+      }
       const longest = Math.max(
         kernel.config.retention.auditDays,
         ...[...all.values()].map((policy) => policy.auditDays),

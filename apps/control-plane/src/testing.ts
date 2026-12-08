@@ -81,6 +81,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
       modelStatementTimeoutMs: 300_000,
       modelRowsMost: 1_000_000,
       backfillSlicesMost: 366,
+      sourceSchemaReadHours: 6,
       modelTempFileLimitMb: 1024,
       modelRunsAtOnce: 2,
       modelRunsPerReplica: 2,

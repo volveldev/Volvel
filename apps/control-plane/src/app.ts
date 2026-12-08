@@ -89,6 +89,7 @@ import { queryRoutes } from "./routes/queries.js";
 import { scimRoutes } from "./routes/scim.js";
 import { searchRoutes } from "./routes/search.js";
 import { sourceReadRoutes } from "./routes/source-reads.js";
+import { sourceSchemaRoutes } from "./routes/source-schemas.js";
 import { sourceRoutes } from "./routes/sources.js";
 import { ssoRoutes } from "./routes/sso.js";
 import { streamRoutes } from "./routes/stream.js";
@@ -363,6 +364,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(modelPreviewRoutes(kernel));
       await api.register(sourceRoutes(kernel));
       await api.register(sourceReadRoutes(kernel));
+      await api.register(sourceSchemaRoutes(kernel));
       await api.register(locationRoutes(kernel));
       await api.register(environmentRoutes(kernel));
       await api.register(portabilityRoutes(kernel));

@@ -185,6 +185,8 @@ export const DOCS_ONLY_BUILT = new Set([
 export const NOT_READERS = {
   "packages/cli/src/model-run.test.ts":
     "runs `volvel run <model>` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
+  "packages/cli/src/sources.test.ts":
+    "runs `volvel sources` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
   "apps/console/src/PipelineGraph.test.tsx":
     "the screen names its layout worker by import.meta.url, for the bundler; the test reads no file",
   "scripts/opengrep.test.mjs":

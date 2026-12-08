@@ -7,6 +7,7 @@
  */
 import { sql } from "@volvel/db";
 import {
+  type AnyDescribedTable,
   type DescribedSourceTable,
   isExtractModel,
   MODEL_KIND,
@@ -19,6 +20,7 @@ import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { modelIssue } from "../models.js";
 import { isSchemaList, schemaListEnded } from "./schema-reads.js";
+import { askedOf, keepRead, type ReadBy, reviewFindings, versionOf } from "./source-versions.js";
 
 /** How long a deploy waits for a worker to read the source tables its extracts name. */
 export const DESCRIBE_WAIT_MS = 30_000;
@@ -46,81 +48,108 @@ export interface LastDescription {
 export const refKey = (ref: SourceTableRef) => `${ref.source}\u0000${ref.table}`;
 
 /** What a worker answered, if it is a description: names and types, of a size the platform keeps. */
-function describedTables(result: unknown): DescribedSourceTable[] | undefined {
+export function describedTables(result: unknown): AnyDescribedTable[] | undefined {
   const tables = (result as { tables?: unknown } | null)?.tables;
   if (!Array.isArray(tables)) return undefined;
-  const text = (value: unknown, most = 63): value is string =>
-    typeof value === "string" && value.length > 0 && value.length <= most;
-  const found: DescribedSourceTable[] = [];
-  for (const table of tables.slice(0, 500)) {
-    const { name, columns, key } = (table ?? {}) as Record<string, unknown>;
-    if (!text(name) || !Array.isArray(columns) || columns.length > 1600) continue;
-    const kept = columns.flatMap((column) => {
-      const one = (column ?? {}) as Record<string, unknown>;
-      if (!text(one.name) || !text(one.type)) return [];
-      return [
-        {
-          name: one.name,
-          type: one.type,
-          typtype: text(one.typtype, 1) ? one.typtype : "b",
-          category: text(one.category, 1) ? one.category : "U",
-          ...(text(one.domain) ? { domain: one.domain } : {}),
-          nullable: one.nullable !== false,
-        },
-      ];
-    });
-    found.push({ name, columns: kept, key: text(key) ? key : null });
-  }
-  return found;
+  return tables.slice(0, 500).flatMap((table) => {
+    const one = describedTable(table);
+    return one ? [one] : [];
+  });
 }
 
-// A worker's answer is kept as the last description of each table it was asked about: a table it
-// was asked about and did not find is kept as missing, so that the check can say so.
-onTaskEnded("describe-source", async (_kernel, task, outcome, db) => {
-  // A whole schema's read lists its tables first, then reads them in parts (#607).
-  if (isSchemaList(task) && (await schemaListEnded(task, outcome, db))) return;
-  if (!("result" in outcome)) return;
+const CONNECTORS = new Set(["postgres", "mysql", "sqlserver"]);
+
+/**
+ * One table a worker described, checked, with its connector's own fields (decision 0023 §7):
+ * Postgres's `shown` (decision 0026 §4), MySQL's `columnType`, `unsigned` and `charset`, SQL
+ * Server's `maxLength`, `precision` and `scale`.
+ */
+export function describedTable(table: unknown): AnyDescribedTable | undefined {
+  const text = (value: unknown, most = 63): value is string =>
+    typeof value === "string" && value.length > 0 && value.length <= most;
+  const whole = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= -1 && value <= 2 ** 31;
+  const { name, columns, key, connector } = (table ?? {}) as Record<string, unknown>;
+  if (!text(name) || !Array.isArray(columns) || columns.length > 1600) return undefined;
+  const kept = columns.flatMap((column) => {
+    const one = (column ?? {}) as Record<string, unknown>;
+    if (!text(one.name) || !text(one.type)) return [];
+    return [
+      {
+        name: one.name,
+        type: one.type,
+        typtype: text(one.typtype, 1) ? one.typtype : "b",
+        category: text(one.category, 1) ? one.category : "U",
+        ...(text(one.domain) ? { domain: one.domain } : {}),
+        ...(text(one.shown, 200) ? { shown: one.shown } : {}),
+        ...(text(one.columnType, 200) ? { columnType: one.columnType } : {}),
+        ...(typeof one.unsigned === "boolean" ? { unsigned: one.unsigned } : {}),
+        ...(text(one.charset) ? { charset: one.charset } : {}),
+        ...(whole(one.maxLength) ? { maxLength: one.maxLength } : {}),
+        ...(whole(one.precision) ? { precision: one.precision } : {}),
+        ...(whole(one.scale) ? { scale: one.scale } : {}),
+        nullable: one.nullable !== false,
+      },
+    ];
+  });
+  return {
+    ...(typeof connector === "string" && CONNECTORS.has(connector) && connector !== "postgres"
+      ? { connector: connector as AnyDescribedTable["connector"] }
+      : {}),
+    name,
+    columns: kept,
+    key: text(key) ? key : null,
+  };
+}
+
+// A worker's answer is kept as the last description of each table it was asked about, and as a
+// version of it when it changed (decision 0026 §1): a table it was asked about and did not find is
+// kept as missing, so that the check can say so. Once committed, a change is checked against the
+// extracts that copy the table.
+onTaskEnded("describe-source", async (kernel, task, outcome, db) => {
   const source = task.request.source;
+  if (typeof source !== "string") return;
+  const by: ReadBy = {
+    tenantId: task.tenant_id,
+    workspaceId: task.workspace_id,
+    source,
+    taskId: task.id,
+    ...askedOf(task.request),
+  };
+  const changed: string[] = [];
+  const review = () => reviewFindings(kernel, by, source, changed);
+  // A whole schema's read lists its tables first, then reads them in parts (#607).
+  if (isSchemaList(task) && (await schemaListEnded(task, outcome, db, by, changed))) {
+    return review;
+  }
+  if (!("result" in outcome)) return;
   const tables = describedTables(outcome.result);
-  if (typeof source !== "string" || !tables) return;
+  if (!tables) return;
   const asked = Array.isArray(task.request.tables)
     ? (task.request.tables as unknown[]).filter((one): one is string => typeof one === "string")
     : tables.map((table) => table.name);
   const at = new Date();
   for (const name of asked) {
     const table = tables.find((one) => one.name === name) ?? null;
-    await db
-      .insertInto("data_source_description")
-      .values({
-        tenant_id: task.tenant_id,
-        workspace_id: task.workspace_id,
-        source,
-        table_name: name,
-        description: table === null ? null : JSON.stringify(table),
-        described_at: at,
-        task_id: task.id,
-      })
-      .onConflict((conflict) =>
-        conflict.columns(["workspace_id", "source", "table_name"]).doUpdateSet({
-          description: table === null ? null : JSON.stringify(table),
-          described_at: at,
-          task_id: task.id,
-        }),
-      )
-      .execute();
+    if (await keepRead(db, by, name, table, at)) changed.push(name);
   }
-  // Asked for the whole schema (the extract editor's Read the tables again, #527): a table read
-  // before and not found now is gone from the source, and kept as missing, so the check says so.
-  // A schema of more tables than a description holds says nothing of the ones past it.
+  // Asked for the whole schema by a worker that does not list it in parts: a table read before
+  // and not found now is gone from the source, and kept as missing, so the check says so. A
+  // schema of more tables than a description holds says nothing of the ones past it.
   if (!Array.isArray(task.request.tables) && tables.length < 500) {
-    let gone = db
-      .updateTable("data_source_description")
-      .set({ description: null, described_at: at, task_id: task.id })
+    const gone = await db
+      .selectFrom("data_source_description")
+      .select("table_name")
       .where("workspace_id", "=", task.workspace_id)
-      .where("source", "=", source);
-    if (asked.length > 0) gone = gone.where("table_name", "not in", asked);
-    await gone.execute();
+      .where("source", "=", source)
+      .where("description", "is not", null)
+      .$if(asked.length > 0, (query) => query.where("table_name", "not in", asked))
+      .execute();
+    for (const row of gone) {
+      if (await keepRead(db, by, row.table_name, null, at)) changed.push(row.table_name);
+    }
   }
+  return review;
 });
 
 /** A source table as a worker last read it, for the extract editor's list of a source's tables. */
@@ -288,6 +317,14 @@ export async function keepBuiltFrom(
     description: JSON.stringify(described.table),
     described_at: described.at,
     built_at: new Date(),
+    // The version it is, when it is this workspace's newest (decision 0026 §1): kept while named.
+    version_id: await versionOf(
+      db,
+      resource.workspaceId,
+      extract.source,
+      extract.table,
+      described.table,
+    ),
   };
   await db
     .insertInto("extract_built_from")
@@ -357,7 +394,8 @@ const readOf = (body: ModelBody | undefined) =>
  * Asks a worker to read the source tables the extracts name, where that is needed, and waits up
  * to `waitMs` for the answers. Needed: an extract that is new, or names another source, table or
  * columns than the one deployed, or whose table nothing has been read of in this workspace, or
- * whose last run failed on its table having changed since the deploy (#606). A
+ * whose last run failed on its table having changed since the deploy (#606), or that has an open
+ * finding (decision 0026 §2). A
  * source not bound in the workspace is not asked: there is nothing a worker could read.
  *
  * The tasks are queued and committed on their own, before the deploy's transaction, so that a
@@ -385,6 +423,18 @@ export async function describeExtracts(
     .execute();
   const before = new Map(deployed.map((row) => [row.path, row.body as unknown as ModelBody]));
   const failedOn = await lastRunSourceChanged(kernel.db, at.workspaceId, deployed);
+  // An extract with an open finding is read again, so that "deploy again" takes the change
+  // (decision 0026 §2).
+  const found = new Set(
+    (
+      await kernel.db
+        .selectFrom("data_source_finding")
+        .select("model_path")
+        .where("workspace_id", "=", at.workspaceId)
+        .where("closed_at", "is", null)
+        .execute()
+    ).map((row) => row.model_path),
+  );
   const refs = extracts.map((one) => ({
     source: one.body.extract.source,
     table: one.body.extract.table,
@@ -408,7 +458,15 @@ export async function describeExtracts(
     const changed = readOf(before.get(one.path)) !== readOf(one.body);
     const known = last.get(refKey({ source, table }));
     // Its last run found the table changed since the deploy, and said to deploy again (#606).
-    if (!options.force && !changed && known?.here && !failedOn.has(one.path)) continue;
+    if (
+      !options.force &&
+      !changed &&
+      known?.here &&
+      !failedOn.has(one.path) &&
+      !found.has(one.path)
+    ) {
+      continue;
+    }
     wanted.set(source, (wanted.get(source) ?? new Set()).add(table));
   }
   if (wanted.size === 0) return [];
@@ -432,7 +490,7 @@ export async function describeExtracts(
           : await poolOf(kernel.db, at.workspaceId, source),
         kind: "describe-source",
         subject: source,
-        request: { source, tables: [...tables].sort() },
+        request: { source, tables: [...tables].sort(), asked: "deploy" },
         connector: connectors.get(source),
       }),
     );

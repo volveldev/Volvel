@@ -60,7 +60,7 @@ export type FromRunner =
   | { t: "land"; id: number; call: LandingCall }
   | { t: "log"; entry: LogEntry }
   | { t: "done"; output: unknown }
-  | { t: "failed"; error: { message: string; stack?: string } };
+  | { t: "failed"; error: { message: string; stack?: string; described?: unknown } };
 
 /**
  * What crosses to the worker is what JSON would carry, as before the channel took buffers: a
@@ -115,9 +115,12 @@ async function finish(message: FromRunner) {
 
 function failure(error: unknown) {
   const caught = error instanceof Error ? error : new Error(String(error));
+  // An extract's check that found its table changed says what it read (decision 0026 §3).
+  const described = (caught as { described?: unknown }).described;
   return {
     message: caught.message,
     ...(caught.stack ? { stack: caught.stack } : {}),
+    ...(described !== undefined ? { described: JSON.parse(JSON.stringify(described)) } : {}),
   };
 }
 
