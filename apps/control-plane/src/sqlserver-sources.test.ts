@@ -316,7 +316,7 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
 });
 
 describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)", () => {
-  test("its Test, health and tables go through a worker of its pool that reads SQL Server", async () => {
+  test("its Test, health, tables and rows go through a worker of its pool that reads SQL Server", async () => {
     const config = {
       host: ledger.host,
       port: ledger.port,
@@ -324,6 +324,8 @@ describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)
       tls: "encrypt",
       signIn: { kind: "sql-login", user: ledger.readUser },
     };
+    const direct = await alice.get(`${ws()}/source-rows/visit/ledger?limit=2&sort=-visit_no`);
+    expect(direct.status, JSON.stringify(direct.body)).toBe(200);
     const bound = await alice.put(`${ws()}/data-source-bindings/ledger`, {
       config,
       reach: "workers",
@@ -372,10 +374,18 @@ describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)
           ["fee_amt", "number"],
         ]),
       );
-      // Volvel itself never connects to it.
-      const rows = await alice.get(`${ws()}/source-rows/visit/ledger`);
-      expect(rows.status).toBe(409);
-      expect(rows.body.code).toBe("source_reached_by_workers");
+      // Its rows are read through the worker too, the same as the instance read them (#594).
+      const rows = await alice.get(`${ws()}/source-rows/visit/ledger?limit=2&sort=-visit_no`);
+      expect(rows.status, JSON.stringify(rows.body)).toBe(200);
+      expect(rows.body).toEqual(direct.body);
+      const asked = await t.db
+        .selectFrom("task")
+        .select(["connector", "request"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "read-source")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      expect(asked).toMatchObject({ connector: "sqlserver", request: { op: "select" } });
     } finally {
       const back = await alice.put(`${ws()}/data-source-bindings/ledger`, {
         config,

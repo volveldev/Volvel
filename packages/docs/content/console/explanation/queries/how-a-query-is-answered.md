@@ -38,6 +38,7 @@ A **data source** is a Postgres database outside Volvel that a workspace is conn
 - The rules for who sees which rows are not Volvel's to apply. The database's own user decides what may be read and written, and a person with `data_source:read` sees the rows that user can.
 - A source's table can be **listed** on a page, as it is, and cannot be **totalled**, grouped or joined with a query. A query cannot name a source's table at all.
 - The address and the password belong to a workspace and are never in the repository.
+- A source **reached by workers only** is read by a worker on its own network, never by Volvel. Each read waits for a worker, so it is slower, and with no worker online it is not read at all. Identical reads in the same 30 seconds share one answer, and a worker gives at most 200 rows at a time.
 
 Choose a data source for data that must stay where it is. Choose a table for data a workspace owns and wants to share by rules.
 

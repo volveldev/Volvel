@@ -35,6 +35,7 @@ import {
   sourceProblem,
 } from "@volvel/manifest/source-words";
 import pg from "pg";
+import { SELECT_VALUE_MOST } from "./read-source.js";
 import { openMysqlReader } from "./source-mysql.js";
 
 /** A bound PostgreSQL source, as the control plane serves it. */
@@ -270,10 +271,21 @@ export interface SelectStatement {
   table: string;
 }
 
-/** The most an answer holds: rows, and bytes of them as JSON. */
+/** The most an answer holds: rows, bytes of them as JSON, and characters of one value. */
 export interface SelectLimits {
   rows: number;
   bytes: number;
+  /** A value longer than this is cut to it, and the cut said in `cut` (decision 0024 §3). */
+  value?: number;
+}
+
+/**
+ * A column's type as the engine's protocol named it: Postgres's OID; MySQL's type and length;
+ * SQL Server's TDS type name and length.
+ */
+export interface SelectType {
+  type: number | string;
+  length?: number;
 }
 
 /** A statement's rows, as text in the order of `columns`, and whether more were cut off by the limits. */
@@ -281,6 +293,10 @@ export interface SelectAnswer {
   columns: string[];
   rows: SourceRow[];
   more: boolean;
+  /** Each column's type, so that its text is read back as the engine's own driver reads it (#594). */
+  types?: SelectType[];
+  /** Each value cut at `limits.value`: its row, its column, and how long it was. */
+  cut?: [number, number, number][];
 }
 
 /** A statement a person or a script waits on is cut off after this (decision 0024 §3). */
@@ -288,21 +304,41 @@ export const SELECT_MS = 15_000;
 
 /**
  * The rows that fit `limits`: it stops before the row that would pass either, and says there
- * were more. Every connector's `select` answers through it.
+ * were more. A value past `limits.value` characters is cut to them, and said in `cut`. Every
+ * connector's `select` answers through it.
  */
-export function fitted(columns: string[], rows: SourceRow[], limits: SelectLimits): SelectAnswer {
-  // The answer's own JSON, its column names and brackets, counts against its bytes too.
-  let bytes = Buffer.byteLength(JSON.stringify({ columns, rows: [], more: false }));
+export function fitted(
+  columns: string[],
+  rows: SourceRow[],
+  limits: SelectLimits,
+  types?: SelectType[],
+): SelectAnswer {
+  const longest = limits.value ?? SELECT_VALUE_MOST;
+  // The answer's own JSON, its column names, types and brackets, counts against its bytes too.
+  let bytes = Buffer.byteLength(JSON.stringify({ columns, types, rows: [], more: false }));
   const kept: SourceRow[] = [];
+  const cut: [number, number, number][] = [];
+  const answer = (more: boolean): SelectAnswer => ({
+    columns,
+    rows: kept,
+    more,
+    ...(types ? { types } : {}),
+    ...(cut.length > 0 ? { cut } : {}),
+  });
   for (const row of rows) {
-    const size = Buffer.byteLength(JSON.stringify(row)) + 1;
-    if (kept.length >= limits.rows || bytes + size > limits.bytes) {
-      return { columns, rows: kept, more: true };
-    }
+    const cuts: [number, number, number][] = [];
+    const shown = row.map((value, column) => {
+      if (typeof value !== "string" || value.length <= longest) return value;
+      cuts.push([kept.length, column, value.length]);
+      return value.slice(0, longest);
+    });
+    const size = Buffer.byteLength(JSON.stringify(shown)) + 1 + cuts.length * 32;
+    if (kept.length >= limits.rows || bytes + size > limits.bytes) return answer(true);
     bytes += size;
-    kept.push(row);
+    kept.push(shown as SourceRow);
+    cut.push(...cuts);
   }
-  return { columns, rows: kept, more: false };
+  return answer(false);
 }
 
 /** A fault reading a source, in the words `sourceProblem` gives it, with its code. */
@@ -721,6 +757,7 @@ export function openSourceReader(
             found.fields.map((field) => field.name),
             found.rows as SourceRow[],
             limits,
+            found.fields.map((field) => ({ type: field.dataTypeID })),
           );
         } catch (error) {
           throw changedOr(error, path, statement.table);

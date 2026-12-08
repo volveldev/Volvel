@@ -208,25 +208,85 @@ export async function readThroughWorker(
   at: SourceAt,
   source: string,
   request: { op: string } & Record<string, unknown>,
-  options: { waitMs?: number; gone?: () => boolean } = {},
+  options: {
+    waitMs?: number;
+    gone?: () => boolean;
+    /**
+     * A read shared for 30 seconds by its key (decision 0024 §5): an identical read queued, running
+     * or answered that recently is waited for or taken, and no other is queued. The caller checked
+     * the asker's access before; the key holds no person.
+     */
+    share?: string;
+  } = {},
 ): Promise<TaskRow> {
   const binding = await bindingReach(kernel.db, at, source);
   if (binding?.reach !== "workers") {
     throw new HttpError(409, "conflict", `"${source}" is not set to be reached through workers.`);
   }
   const pool = await poolOf(kernel.db, at.workspaceId, source);
-  const presence = await poolPresence(kernel, at, pool);
-  if (!presence.online) throw noWorker(noWorkerOnlineWords(source, pool, presence.lastSeenAt));
-  const task = await queueTask(kernel.db, {
-    tenantId: at.tenantId,
-    workspaceId: at.workspaceId,
-    pool,
-    kind: "read-source",
-    subject: source,
-    request: { ...request, source },
-    connector: binding.connector,
+  const queue = async (db: Db | Trx) => {
+    const presence = await poolPresence(kernel, at, pool);
+    if (!presence.online) throw noWorker(noWorkerOnlineWords(source, pool, presence.lastSeenAt));
+    return queueTask(db, {
+      tenantId: at.tenantId,
+      workspaceId: at.workspaceId,
+      pool,
+      kind: "read-source",
+      subject: source,
+      request: { ...request, source, ...(options.share ? { key: options.share } : {}) },
+      connector: binding.connector,
+    });
+  };
+  const share = options.share;
+  if (!share) return awaitTask(kernel, await queue(kernel.db), { source, ...options });
+  // One asker at a time per key looks and queues, so two identical reads at once make one task.
+  const { task, shared } = await kernel.db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${share}, 0))`.execute(trx);
+    const found = await sharedRead(trx, at, source, share);
+    return found ? { task: found, shared: true } : { task: await queue(trx), shared: false };
   });
+  // Another's read is not ended by this asker going away.
+  if (shared) {
+    return awaitTask(
+      kernel,
+      task,
+      options.waitMs === undefined ? { source } : { source, waitMs: options.waitMs },
+    );
+  }
   return awaitTask(kernel, task, { source, ...options });
+}
+
+/** How long a read's answer is shared, and its rows kept, after it ends (decision 0024 §5). */
+export const SHARED_SECONDS = 30;
+
+/**
+ * A read of the source with this key that is queued, running, or answered with its rows under 30
+ * seconds ago. Each part is found by an index of its own: the queued by tenant, the running by
+ * heartbeat, the ended by tenant and end.
+ */
+async function sharedRead(
+  db: Db | Trx,
+  at: SourceAt,
+  source: string,
+  key: string,
+): Promise<TaskRow | undefined> {
+  const found = await sql<TaskRow>`
+    select * from (
+      select * from task where tenant_id = ${at.tenantId} and status = 'queued'
+        and expires_at > now()
+      union all
+      select * from task where status = 'running' and tenant_id = ${at.tenantId}
+      union all
+      select * from task where tenant_id = ${at.tenantId}
+        and finished_at > now() - make_interval(secs => ${SHARED_SECONDS})
+        and status = 'succeeded' and jsonb_typeof(result->'rows') = 'array'
+    ) as t
+    where t.workspace_id = ${at.workspaceId} and t.kind = 'read-source' and t.subject = ${source}
+      and t.request->>'key' = ${key}
+    order by t.created_at desc
+    limit 1
+  `.execute(db);
+  return found.rows[0];
 }
 
 /** What a worker's check of a source found, checked: the control plane did not write it. */

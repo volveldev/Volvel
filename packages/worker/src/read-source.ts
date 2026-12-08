@@ -26,6 +26,8 @@ export const READ_OPS = ["check", "select"] as const;
  */
 export const SELECT_ROWS_MOST = 201;
 export const SELECT_BYTES_MOST = 240 * 1024;
+/** The longest value an answer gives whole: past it, it is cut, and the cut said (#594). */
+export const SELECT_VALUE_MOST = 16 * 1024;
 
 /** A number asked for, within 1 and `most`. */
 const within = (asked: unknown, most: number) => {
@@ -93,6 +95,7 @@ async function select(
       {
         rows: within(request.rows, SELECT_ROWS_MOST),
         bytes: within(request.bytes, SELECT_BYTES_MOST),
+        value: within(request.value, SELECT_VALUE_MOST),
       },
     );
   } finally {
