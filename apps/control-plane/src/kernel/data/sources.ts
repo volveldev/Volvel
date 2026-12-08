@@ -25,6 +25,7 @@ import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
 import { type ColumnMeta, type RowTarget, translate } from "./rows.js";
 import { mysqlSourceTables } from "./sources-mysql.js";
+import { sqlserverTables } from "./sources-sqlserver.js";
 
 export type { SourceConfig } from "@volvel/manifest";
 
@@ -414,27 +415,41 @@ export async function openSource(
   await checkHost(config.host);
   const port = config.port ?? sourceConnector(connector).defaultPort;
   const schema = sourceSchema(connector, config);
-  const connection =
-    connector === "mysql"
-      ? openExternalMysql({
-          host: config.host,
-          port,
-          database: config.database,
-          user: (config as MysqlSourceConfig).user,
-          password,
-          tls: (config as MysqlSourceConfig).tls ?? "verify",
-          // A host a tenant gave: reached only through the egress guard.
-          lookup: guardedLookup,
-        })
-      : openExternalPostgres({
-          host: config.host,
-          port,
-          database: config.database,
-          user: (config as PostgresSourceConfig).user,
-          password,
-          ssl: (config as PostgresSourceConfig).ssl,
-          lookup: guardedLookup,
-        });
+  let connection: AnyDb;
+  if (connector === "sqlserver") {
+    const sqlserver = config as SqlServerSourceConfig;
+    // Loaded only by an instance that reads a SQL Server: `tedious` takes 39 MB.
+    const { openExternalSqlServer } = await import("@volvel/db/external-sqlserver");
+    connection = openExternalSqlServer({
+      host: sqlserver.host,
+      port,
+      database: sqlserver.database,
+      signIn: { kind: "sql-login", user: sqlserver.signIn.user, password },
+      tls: sqlserver.tls ?? "verify",
+      // A host a tenant gave: reached only through the egress guard.
+      lookup: guardedLookup,
+    });
+  } else if (connector === "mysql") {
+    connection = openExternalMysql({
+      host: config.host,
+      port,
+      database: config.database,
+      user: (config as MysqlSourceConfig).user,
+      password,
+      tls: (config as MysqlSourceConfig).tls ?? "verify",
+      lookup: guardedLookup,
+    });
+  } else {
+    connection = openExternalPostgres({
+      host: config.host,
+      port,
+      database: config.database,
+      user: (config as PostgresSourceConfig).user,
+      password,
+      ssl: (config as PostgresSourceConfig).ssl,
+      lookup: guardedLookup,
+    });
+  }
   engines.set(connection, connector);
   pools.set(binding.id, { stamp, db: connection, schema });
   return { db: connection, schema, connector };
@@ -525,6 +540,7 @@ interface SourceColumn {
  */
 export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget[]> {
   if (engines.get(db) === "mysql") return mysqlSourceTables(db, schema);
+  if (engines.get(db) === "sqlserver") return sqlserverTables(db, schema);
   // From the catalog, with a domain read as its base type: `information_schema.data_type` says
   // `USER-DEFINED` for a citext and an enum alike, which the one type map tells apart. Only the
   // tables the source's user may touch, as information_schema would show them.

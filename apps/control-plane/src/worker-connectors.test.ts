@@ -172,7 +172,7 @@ describe("workers say which databases they read", () => {
       .execute();
     const needing = async () =>
       (await tenantsNeedingWorkers(t.kernel)).some((one) => one.tenant_id === tenant);
-    await describeTask("ledger", "sqlserver");
+    await describeTask("vetsupply", "mysql");
     expect(await needing()).toBe(false);
     await describeTask("clinicdb", "postgres");
     expect(await needing()).toBe(true);

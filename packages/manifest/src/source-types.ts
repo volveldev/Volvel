@@ -7,18 +7,24 @@
  * It is keyed by Postgres's own name for a type (`pg_type.typname`), with a domain read as its
  * base type and an enum and an array known by `typtype` and `typcategory`: not by
  * `information_schema.data_type`, which says `USER-DEFINED` for a `citext` and an enum alike.
+ * SQL Server's types have their own map (`source-types-sqlserver.ts`), asked through the same
+ * `sourceColumnType` with the source's connector.
  *
  * The rule that makes it one map: a type with no conversion is taken as it is everywhere. A type
  * with one is converted by an extract, which has no SELECT to write it in, and a SQL model's
  * SELECT is refused with the conversion to write.
  *
  * A column of another engine is tagged with its `connector` (decision 0023 §7), and answered by
- * that engine's half of the map: MySQL's is `source-types-mysql.ts`.
+ * that engine's half of the map: MySQL's is `source-types-mysql.ts`, SQL Server's
+ * `source-types-sqlserver.ts`.
  */
 import type { SourceConnectorName } from "./source-connectors.js";
 import { type MysqlColumnFacts, type MysqlType, mysqlColumnType } from "./source-types-mysql.js";
 
+import { type SqlServerType, sqlserverColumnType } from "./source-types-sqlserver.js";
+
 export * from "./source-types-mysql.js";
+export * from "./source-types-sqlserver.js";
 export * from "./source-zones.js";
 
 /** The column types a source's value can become: the ones a value read as text can be cast to. */
@@ -72,8 +78,14 @@ export interface PostgresType {
   connector?: SourceConnectorName | undefined;
 }
 
-/** A column of a source's table, as a worker's `describe-source` task reads it from the catalog. */
-export interface DescribedSourceColumn extends PostgresType, MysqlColumnFacts {
+/**
+ * A column of a source's table, as a worker's `describe-source` task reads it from the catalog:
+ * Postgres's fields, MySQL's, or SQL Server's (decision 0023 §7), by its connector.
+ */
+export interface DescribedSourceColumn
+  extends PostgresType,
+    MysqlColumnFacts,
+    Partial<Omit<SqlServerType, "type">> {
   name: string;
   nullable: boolean;
 }
@@ -89,6 +101,8 @@ export interface DescribedSourceTable {
    * moment (decision 0023 §5). Absent for one that does.
    */
   engine?: string | undefined;
+  /** The kind of database it is in (decision 0023 §1). Absent: Postgres, as before 0.12. */
+  connector?: SourceConnectorName | undefined;
 }
 
 /** What the one map answers for a type. */
@@ -122,9 +136,22 @@ const TAKEN: Record<string, SourceColumnType> = {
   uuid: "uuid",
 };
 
-/** The one map's answer for a type. */
-export function sourceColumnType(column: PostgresType | MysqlType): SourceTypeAnswer {
-  if (column.connector === "mysql") return mysqlColumnType(column as MysqlType);
+/**
+ * The one map's answer for a type, of a column in a database of `connector` (or the column's own
+ * `connector`): Postgres's map unless another is named.
+ */
+export function sourceColumnType(
+  column: (PostgresType | MysqlType) & Partial<Omit<SqlServerType, "type">>,
+  connector?: SourceConnectorName,
+): SourceTypeAnswer {
+  const engine = connector ?? column.connector;
+  if (engine === "sqlserver") return sqlserverColumnType(column);
+  if (engine === "mysql") return mysqlColumnType(column as MysqlType);
+  return postgresColumnType(column as PostgresType);
+}
+
+/** Postgres's half of the map. */
+function postgresColumnType(column: PostgresType): SourceTypeAnswer {
   const domain = column.domain ? ({ note: "domain" } as const) : {};
   if (column.category === "A") return { type: "json", conversion: "json", ...domain };
   if (column.typtype === "e") return { type: "text", conversion: "text", ...domain };
@@ -170,7 +197,7 @@ export function conversionSql(name: string, conversion: SourceConversion, zone =
  */
 export function sourceTypeLine(
   column: string,
-  sourceType: PostgresType,
+  sourceType: PostgresType & Partial<SqlServerType>,
   answer: SourceTypeAnswer,
   zone = "UTC",
 ): string | undefined {
@@ -178,7 +205,7 @@ export function sourceTypeLine(
     case "numeric":
       return `\`${column}\` is numeric, kept as a number: about 15 significant digits are kept.`;
     case "zone":
-      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}`;
+      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}${sourceType.type === "datetime2" && sourceType.scale === 7 ? " It is kept to the microsecond." : ""}`;
     case "case":
       return `\`${column}\` is citext, kept as text: comparing its values is no longer blind to case.`;
     case "as-text":

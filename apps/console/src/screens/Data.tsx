@@ -4692,6 +4692,8 @@ const COPIERS_SHOWN = 3;
 export function SourceView({ root, path, link }: { root: string; path: string; link: string }) {
   const tables = useLoad<{
     items: SourceTable[];
+    /** How its copies are read, when there is something to say (SQL Server, decision 0023 §5). */
+    note?: string;
     /** Who reaches it. An older instance does not say: the instance. */
     reach?: "instance" | "workers";
     pool?: string | null;
@@ -4829,6 +4831,8 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
           <ReadTablesButton reads={reads} read={Boolean(tables.data.describedAt)} />
         </p>
       ) : null}
+      {/* A database that does not allow snapshot reads: its extracts may mix rows (decision 0023 §5). */}
+      {tables.data?.note ? <Notice tone="attention">{tables.data.note}</Notice> : null}
       {!table ? copiersPart : null}
       {tables.error ? (
         <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>

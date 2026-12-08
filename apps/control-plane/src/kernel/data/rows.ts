@@ -42,6 +42,11 @@ export interface ColumnMeta {
    * (decision 0018 §6). A time without a time zone is read as UTC, as an extract reads it.
    */
   conversion?: SourceConversion;
+  /**
+   * For a column of a source's table in another engine than Postgres: its type as the source names
+   * it (`datetime2`, `money`), for the dialect to read it as text the platform's type takes exactly.
+   */
+  sourceType?: string;
 }
 
 /** A table that rows can be read from and written to: a workspace's own, or one in an external source. */
@@ -504,6 +509,8 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
     const moment = value instanceof Date ? value : new Date(String(value));
     return Number.isNaN(moment.getTime()) ? String(value) : moment.toISOString();
   }
+  // SQL Server gives a uniqueidentifier in capitals; Postgres, and the API, in small letters.
+  if (column.type === "uuid" && typeof value === "string") return value.toLowerCase();
   return value;
 }
 
@@ -799,8 +806,13 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
     dialect.order(sql.ref(meta.physicalName), descending),
   );
   // The key breaks ties, so paging never repeats or skips a row.
-  if (target.key) order.push(sql`${sql.ref(target.key)} asc`);
-  else {
+  // A database that takes a bare name for the select list's (SQL Server) orders by its own term,
+  // and once: it refuses a column named twice.
+  if (target.key) {
+    if (!dialect.ordersByExpression) order.push(sql`${sql.ref(target.key)} asc`);
+    else if (!sorted.some(({ meta }) => meta.physicalName === target.key))
+      order.push(dialect.order(sql.ref(target.key), false));
+  } else {
     // With no key, every column breaks the tie, so the same rows come in the same order each time
     // (a page by count would otherwise repeat or skip rows). A type with no order of its own is ordered as text.
     const named = new Set(sorted.map(({ meta }) => meta.physicalName));
@@ -873,7 +885,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
     select ${selectList(target, dialect)}${timed ? sql`, ${dialect.text(sql.ref(timed.physicalName))} as ${sql.id(SORT_TEXT)}` : sql``}
     from ${sql.id(target.schema, target.table)}
     where ${where} and ${after}
-    ${order.length > 0 ? sql`order by ${sql.join(order)}` : sql``}
+    ${order.length > 0 ? sql`order by ${sql.join(order)}` : (dialect.unordered?.() ?? sql``)}
     ${dialect.page(limit + 1, query.after && byKeyset ? undefined : offset)}
   `.execute(db);
   const rows = result.rows.slice(0, limit).map((row) => shape(target, row));
@@ -1046,7 +1058,10 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     }
     // The function's name is one of five written here, never the caller's text.
     const call = { sum: sql`sum`, avg: sql`avg`, min: sql`min`, max: sql`max` }[measure.fn];
-    const total = sql`${call}(${reference})`;
+    const total =
+      (measure.fn === "sum" || measure.fn === "avg"
+        ? dialect.total?.(measure.fn, reference, meta.type)
+        : undefined) ?? sql`${call}(${reference})`;
     // A date's least and most are given as the text of the day, as a date is read.
     const expression = meta.type === "date" ? dialect.text(total) : total;
     return { name, alias, expression, meta, fn: measure.fn };
@@ -1060,19 +1075,29 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     query.filter === undefined
       ? dialect.always()
       : compileFilter(dialect, target, query.filter, query.pointed);
+  // A group or a total as an order's term: its name in the select list, or where the engine takes
+  // that name only bare, the expression itself.
+  const terms = new Map<string, Sql>([
+    ...grouped.map((group) => [group.name, group.expression] as const),
+    ...measured.map((measure) => [measure.name, measure.expression] as const),
+  ]);
+  const term = (name: string, alias: Sql) =>
+    dialect.ordersByExpression ? (terms.get(name) ?? alias) : alias;
   const order = (query.sort ?? []).map((entry, index) => {
     const descending = entry.startsWith("-");
-    const by = names.get(descending ? entry.slice(1) : entry);
+    const name = descending ? entry.slice(1) : entry;
+    const by = names.get(name);
     if (!by) {
       throw invalid(
         `/sort/${index}`,
         `totals can be sorted by ${[...names.keys()].join(", ")}, not "${entry}"`,
       );
     }
-    return dialect.order(by, descending);
+    return dialect.order(term(name, by), descending);
   });
   // Groups in their own order after whatever was asked for, so the answer is the same every time.
-  for (const group of grouped) order.push(dialect.order(sql.ref(group.alias), false));
+  for (const group of grouped)
+    order.push(dialect.order(term(group.name, sql.ref(group.alias)), false));
 
   const columns = [
     ...grouped.map(
@@ -1089,7 +1114,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     select ${sql.join(columns)} from ${sql.id(target.schema, target.table)}
     where ${where}
     ${grouped.length > 0 ? sql`group by ${groupBy}` : sql``}
-    ${order.length > 0 ? sql`order by ${sql.join(order)}` : sql``}
+    ${order.length > 0 ? sql`order by ${sql.join(order)}` : (dialect.unordered?.() ?? sql``)}
     ${dialect.page(limit + 1)}
   `
       .execute(db)

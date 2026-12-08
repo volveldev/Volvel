@@ -10,6 +10,7 @@ import {
   type SourceColumnType,
   sourceColumnType,
 } from "./source-types.js";
+import { sqlserverColumnType } from "./source-types-sqlserver.js";
 
 /** The connectors a description may come from (decision 0023 §1). Absent is Postgres. */
 export type DescribedConnector = "postgres" | "mysql" | "sqlserver";
@@ -129,46 +130,14 @@ function sqlServerTyped(column: AnyDescribedColumn): PlatformTyped {
             column.scale !== undefined
           ? `${type}(${column.scale})`
           : type;
-  const answer = (to: SourceColumnType | null, conversion: string | null = null) => ({
-    shown,
-    type: to,
-    conversion,
+  // The one type map an extract reads by (decision 0023 §7), so a change is weighed as it reads.
+  const answer = sqlserverColumnType({
+    type,
+    maxLength: column.maxLength,
+    precision: column.precision,
+    scale: column.scale,
   });
-  switch (type) {
-    case "bit":
-      return answer("boolean");
-    case "tinyint":
-    case "smallint":
-    case "int":
-    case "bigint":
-      return answer("integer");
-    case "decimal":
-    case "numeric":
-    case "money":
-    case "smallmoney":
-    case "float":
-    case "real":
-      return answer("number");
-    case "date":
-      return answer("date");
-    case "datetime2":
-    case "datetime":
-    case "smalldatetime":
-      return answer("timestamp", "zone");
-    case "datetimeoffset":
-      return answer("timestamp", "utc");
-    case "uniqueidentifier":
-      return answer("uuid");
-    case "rowversion":
-    case "timestamp":
-      return answer("integer", "rowversion");
-    case "binary":
-    case "varbinary":
-    case "image":
-      return answer(null);
-    default:
-      return SQLSERVER_TEXT.has(type) ? answer("text") : answer("text", "text");
-  }
+  return { shown, type: answer.type, conversion: answer.conversion ?? null };
 }
 
 /**

@@ -369,6 +369,38 @@ test("an extract's run says the source table it read and the moment of its snaps
   expect(within(waiting).getByText(/, not read yet/)).toBeTruthy();
 });
 
+test("an extract from a database without snapshot reads says its copy may mix rows (#591)", async () => {
+  const note =
+    "This database does not allow snapshot reads, so a copy may mix rows changed during it. Ask its administrator to allow them: ALTER DATABASE [ledger] SET ALLOW_SNAPSHOT_ISOLATION ON.";
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun,
+      modelRuns: [
+        modelRun({
+          id: "m1",
+          path: "ledger_visits",
+          table: "ledger_visits",
+          writeMode: "merge",
+          rows: { given: 300, inserted: 300, updated: 0, deleted: 0, read: {} },
+          snapshot: {
+            source: "ledger",
+            table: "visit",
+            at: "2026-12-06 10:00:00+00",
+            rows: 300,
+            isolation: "read committed",
+            note,
+          },
+        }),
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m1" />);
+  const panel = await screen.findByRole("region", { name: /ledger_visits/ });
+  expect(within(panel).getByText(", row by row (read committed)")).toBeTruthy();
+  expect(within(panel).getByText(note)).toBeTruthy();
+});
+
 test("a failed cascade opens on the model that failed: its tests, failing rows and statement", async () => {
   show(<PipelineRunPage root={root} link={link} id="p1" />);
   // Said above the cascade, as a flow run's failed step is.

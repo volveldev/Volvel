@@ -93,17 +93,20 @@ export interface SourceAllowance {
   setting: string;
 }
 
-/** A column of a source's table, as the one type map reads it (decision 0018 §6). */
+/**
+ * A column of a source's table, as the one type map reads it (decision 0018 §6): Postgres's
+ * catalog fields, or SQL Server's (decision 0023 §7).
+ */
 export interface SourceColumn {
   name: string;
-  /** Postgres's name for its type (`typname`); a domain's is its base type's. MySQL's `data_type`. */
+  /** Postgres's name for its type (`typname`); a domain's is its base type's. MySQL's `data_type`, SQL Server's `type_name`. */
   type: string;
   /** `b` base, `e` enum, `r` range, `c` composite, `p` pseudo, `m` multirange, of the base type. */
   typtype?: string;
   /** Postgres's category of the base type: `A` for an array, `N` numeric, `S` string, and so on. */
   category?: string;
   /** The engine, for a source that is not Postgres: its columns are read by its half of the map. */
-  connector?: "mysql";
+  connector?: "mysql" | "sqlserver";
   /** MySQL's `column_type` (`tinyint(1)`, `bigint unsigned`) and character set. */
   columnType?: string;
   charset?: string;
@@ -111,6 +114,11 @@ export interface SourceColumn {
   domain?: string;
   /** The type as written, `varchar(40)`, `numeric(9,2)` (decision 0026 §4). */
   shown?: string;
+  /** SQL Server: its length, in characters for a text type, `-1` for `(max)`. */
+  maxLength?: number;
+  /** SQL Server: its precision and scale (a time's scale is its digits of a second). */
+  precision?: number;
+  scale?: number;
   nullable: boolean;
 }
 
@@ -123,7 +131,7 @@ export interface SourceTable {
   /** A MySQL table's storage engine, when it keeps no snapshot (`MyISAM`). */
   engine?: string;
   /** The connector it was read from, when not Postgres (decision 0026's history keeps it). */
-  connector?: "mysql";
+  connector?: "mysql" | "sqlserver";
 }
 
 /**
@@ -212,10 +220,11 @@ export interface ReadSummary {
    */
   described?: SourceTable | null;
   /**
-   * How much the read is one moment, where it is less than a snapshot: `none` for a MySQL table
-   * that keeps none (MyISAM, decision 0023 §5). Absent for a snapshot.
+   * How much the read is one moment, where it may be less than a snapshot: `none` for a MySQL
+   * table that keeps none (MyISAM); SQL Server's `snapshot`, `read committed snapshot` or `read
+   * committed` (decision 0023 §5). Absent for a snapshot.
    */
-  isolation?: "none";
+  isolation?: string;
 }
 
 export interface SourceRead {
@@ -388,9 +397,11 @@ export function openSourceReader(
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
   if (served.connector === "mysql") return openMysqlReader(path, served, options);
-  // SQL Server's reader comes with #591; until a worker has one, it says so.
+  // SQL Server's reader, and its driver, are loaded only by a task that reads one.
+  if (served.connector === "sqlserver") return lazyReader(path, served, options);
+  // A kind of database a later release reads: this worker says so, naming it.
   if (served.connector !== "postgres") {
-    const title = sourceConnectorTitle(served.connector);
+    const title = sourceConnectorTitle((served as { connector: unknown }).connector);
     throw new SourceError({
       status: 502,
       code: "source_refused",
@@ -653,6 +664,46 @@ export function openSourceReader(
       client = undefined;
       opening = undefined;
       await open?.end().catch(() => {});
+    },
+  };
+}
+
+/**
+ * A reader of a SQL Server, whose module and driver are imported at its first use: `tedious`
+ * takes 169 ms and 39 MB to load, which a Postgres read does not pay (#611).
+ */
+function lazyReader(
+  path: string,
+  served: ServedSqlServer,
+  options: { allowance?: SourceAllowance | undefined },
+): SourceReader {
+  let loaded: Promise<SourceReader> | undefined;
+  const reader = () =>
+    (loaded ??= import("./source-sqlserver.js").then((module) =>
+      module.openSqlServerReader(path, served, options),
+    ));
+  return {
+    describe: async (tables) => (await reader()).describe(tables),
+    list: async (asked) => (await reader()).list(asked),
+    sample: async (table, columns, rows) => (await reader()).sample(table, columns, rows),
+    read(table, columns, readOptions) {
+      let inner: SourceRead | undefined;
+      return {
+        chunks: {
+          async *[Symbol.asyncIterator]() {
+            inner = (await reader()).read(table, columns, readOptions);
+            yield* inner.chunks;
+          },
+        },
+        summary() {
+          if (!inner) throw new Error("The read has not ended: its rows are not all taken.");
+          return inner.summary();
+        },
+      };
+    },
+    async close() {
+      const open = await loaded?.catch(() => undefined);
+      await open?.close();
     },
   };
 }

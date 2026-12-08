@@ -95,7 +95,7 @@ export function extractShape(
   const given = new Map<string, string>();
   const reserved = new Set<string>(SYSTEM_COLUMNS);
   for (const column of chosen) {
-    const answer = sourceColumnType(column);
+    const answer = sourceColumnType(column, table.connector);
     const named = extract.rename?.[column.name];
     const name = named ?? column.name;
     const at = extract.columns ? extract.columns.indexOf(column.name) : -1;

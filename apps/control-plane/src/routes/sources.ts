@@ -38,6 +38,7 @@ import {
   sourceTable,
   sourceTables,
 } from "../kernel/data/sources.js";
+import { sqlserverReadNote } from "../kernel/data/sources-sqlserver.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
@@ -506,6 +507,12 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 description:
                   "For a source reached only by workers: when a worker last read its tables. Null when none has, and for a source Volvel reads itself, whose tables are read now.",
               }),
+              note: Type.Optional(
+                Type.String({
+                  description:
+                    "What the source's page says of how its copies are read, when there is something to say: a SQL Server database that allows no snapshot read, whose copies may mix rows changed during them.",
+                }),
+              ),
               items: Type.Array(
                 Type.Object({
                   name: Type.String(),
@@ -567,10 +574,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             items: read.items,
           };
         }
-        const tables = await onSource(params, path, (source) =>
-          sourceTables(source.db, source.schema),
-        );
+        const { tables, note } = await onSource(params, path, async (source) => ({
+          tables: await sourceTables(source.db, source.schema),
+          // A SQL Server that allows no snapshot read: its copies may mix rows (decision 0023 §5).
+          note: source.connector === "sqlserver" ? await sqlserverReadNote(source.db) : undefined,
+        }));
         return {
+          ...(note ? { note } : {}),
           reach: "instance" as const,
           pool,
           describedAt: null,

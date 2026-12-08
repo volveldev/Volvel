@@ -534,9 +534,9 @@ describe("an extract's run on the worker", () => {
 
   test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {
     await stopWorker();
-    // The source as a definition naming SQL Server will (#587), and a worker of the pool that
+    // The source as a definition naming MySQL will (#587), and a worker of the pool that
     // says nothing of what it reads, as one older than 0.12: it reads Postgres only.
-    await sql`update resource set body = jsonb_set(body, '{connector}', '"sqlserver"')
+    await sql`update resource set body = jsonb_set(body, '{connector}', '"mysql"')
       where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(t.db);
     const credential = await t.db
       .selectFrom("worker_credential")
@@ -564,7 +564,7 @@ describe("an extract's run on the worker", () => {
         .select(["connector", "status"])
         .where("subject", "=", waiting.id)
         .executeTakeFirstOrThrow();
-      expect(task).toEqual({ connector: "sqlserver", status: "queued" });
+      expect(task).toEqual({ connector: "mysql", status: "queued" });
       await t.db
         .updateTable("task")
         .set({ expires_at: new Date(Date.now() - 1000) })
@@ -576,7 +576,7 @@ describe("an extract's run on the worker", () => {
       expect(runOf(ended, "old_records_reader").error).toEqual({
         code: "no_worker",
         message:
-          "No worker of the default pool reads SQL Server sources. Upgrade the worker to 0.12 or later. Nothing was written: the table keeps the rows it had.",
+          "No worker of the default pool reads MySQL sources. Upgrade the worker to 0.12 or later. Nothing was written: the table keeps the rows it had.",
       });
     } finally {
       await sql`update resource set body = jsonb_set(body, '{connector}', '"postgres"')

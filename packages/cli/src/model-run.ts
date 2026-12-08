@@ -22,7 +22,16 @@ interface ModelRun {
   /** For an incremental model: the column it read by, its window, and the highest value kept. */
   window?: { by: string; from: string | null; to: string | null; watermark: string | null } | null;
   /** For an extract: the source table its worker read, and the snapshot it read it in. */
-  snapshot?: { source: string; table: string; at: string | null; rows: number | null } | null;
+  snapshot?: {
+    source: string;
+    table: string;
+    at: string | null;
+    rows: number | null;
+    /** SQL Server's: whether the read was one moment, or row by row (decision 0023 §5). */
+    isolation?: string;
+    /** What a read that was not one moment says. */
+    note?: string;
+  } | null;
   error: { code: string; message: string } | null;
 }
 
@@ -71,7 +80,8 @@ export function windowLine(window: NonNullable<ModelRun["window"]>, full: boolea
 /** What an extract's run read of its source: "Read 1,204 rows of old-records.visit at …." */
 export function snapshotLine(snapshot: NonNullable<ModelRun["snapshot"]>): string {
   const rows = snapshot.rows ?? 0;
-  return `Read ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"} of ${snapshot.source}.${snapshot.table} as it was at ${snapshot.at}.`;
+  const read = `Read ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"} of ${snapshot.source}.${snapshot.table} as it was at ${snapshot.at}.`;
+  return snapshot.note ? `${read} ${snapshot.note}` : read;
 }
 
 const MONTHS = [

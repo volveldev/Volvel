@@ -77,4 +77,13 @@ describe("what a task that reads a data source loads (#611)", () => {
   test("an extract loads Postgres's driver and no other, without the index", () => {
     expect(load("runner.js", "extract.js")).toEqual({ status: 0, stderr: "", drivers: ["pg"] });
   });
+
+  test("SQL Server's reader loads tedious only when a SQL Server is read, without the index", () => {
+    // `source.js` imports it only when a task opens a SQL Server source (#591).
+    expect(load("runner.js", "source-sqlserver.js")).toEqual({
+      status: 0,
+      stderr: "",
+      drivers: ["pg", "tedious"],
+    });
+  });
 });

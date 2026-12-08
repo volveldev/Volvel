@@ -223,11 +223,18 @@ describe("the row layer through a dialect", () => {
 
   it("refuses to read an engine this version has no dialect for, before any SQL", async () => {
     const { db, sent } = recording();
-    await expect(findRows(db, { ...shop, connector: "sqlserver" })).rejects.toMatchObject({
-      statusCode: 409,
-      problemCode: "source_unsupported",
-      message: "This version of Volvel does not read SQL Server sources.",
-    });
+    // Every engine has one in this version: one taken away stands for an engine it does not read.
+    const sqlserver = ROW_DIALECTS.sqlserver;
+    delete ROW_DIALECTS.sqlserver;
+    try {
+      await expect(findRows(db, { ...shop, connector: "sqlserver" })).rejects.toMatchObject({
+        statusCode: 409,
+        problemCode: "source_unsupported",
+        message: "This version of Volvel does not read SQL Server sources.",
+      });
+    } finally {
+      if (sqlserver) ROW_DIALECTS.sqlserver = sqlserver;
+    }
     expect(sent).toEqual([]);
   });
 
