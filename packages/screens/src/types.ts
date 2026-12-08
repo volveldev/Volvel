@@ -1,4 +1,4 @@
-import type { Step } from "@volvel/manifest";
+import type { PageWidget, Step } from "@volvel/manifest";
 import type {
   ApprovalsData,
   Choices,
@@ -171,6 +171,13 @@ export interface PageDataClient {
     group: Readonly<Record<string, unknown>>,
     filters?: FilterValues,
   ): Promise<WireData>;
+  /**
+   * What a widget's read is waiting on, when the host knows: "Asking a worker of the "clinic"
+   * pool…" for a widget that lists the rows of a data source only workers reach. Said under the
+   * widget's loading state once the read has taken a second. Absent, or undefined, a read that
+   * takes long just loads.
+   */
+  waiting?(widget: PageWidget): string | undefined;
 }
 
 /** What a client rejects with when the server said no: its status says which kind of no. */

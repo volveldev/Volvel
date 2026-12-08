@@ -144,16 +144,145 @@ test("a source only workers reach is browsed through its pool's worker, read-onl
     await call(page, "DELETE", `/tenants/${tenant.id}/worker-credentials/${credential.id}`);
     // Another read than those shared a moment ago, so it is asked anew.
     await page.goto(`${L}/sources/${SOURCE}?item=${TABLE}&sort=-pet`);
-    const failed = page.getByRole("alert").filter({ hasText: "No worker of" });
+    // Said once, by the waiting piece, for the table list and the rows together (#600).
+    const failed = page.getByRole("status").filter({ hasText: "No worker of" });
     await expect(failed).toContainText(`No worker of the "${POOL}" pool is online`, {
       timeout: 15_000,
     });
+    await expect(page.locator('[data-worker-wait="no_worker"]')).toHaveCount(1);
     await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Add row" })).toHaveCount(0);
   } finally {
     worker?.kill();
     await page.context().close();
     await client.query(`drop table if exists ${TABLE}`);
+    await client.end();
+  }
+});
+
+test("bound to a pool with no worker, the page, a widget and the Workers page say so; a worker started, the rows come @data @operate", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(240_000);
+  test.skip(
+    !process.env.E2E_SOURCE_URL,
+    "A data source is somebody else's database: set E2E_SOURCE_URL to a Postgres to read.",
+  );
+  const url = new URL(process.env.E2E_SOURCE_URL as string);
+  const pool = `ward-${stamp}`;
+  const table = `e2e_wl_${stamp}`;
+  const client = new pg.Client({ connectionString: process.env.E2E_SOURCE_URL });
+  await client.connect();
+  let worker: ChildProcess | undefined;
+  const page = await (
+    await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  ).newPage();
+  try {
+    await client.query(`create table ${table} (id integer primary key, pet text not null)`);
+    await client.query(`insert into ${table} values (1, 'Pepper')`);
+    await signInAs(page, "operator");
+    const tenant = await call(page, "POST", "/tenants", {
+      slug: `ward-${stamp}`,
+      name: "Ward",
+      addCreator: true,
+    });
+    const dev = await call(page, "POST", `/tenants/${tenant.id}/workspaces`, {
+      slug: "dev",
+      name: "Dev",
+      type: "dev",
+    });
+    const W = `/tenants/${tenant.id}/workspaces/${dev.id}`;
+    const L = `/t/${tenant.id}/workspaces/${dev.id}`;
+    await call(page, "PUT", `${W}/drafts/${SOURCE}`, {
+      kind: "data_source",
+      schemaVersion: 1,
+      create: true,
+      body: { connector: "postgres" },
+    });
+    await call(page, "POST", `${W}/changes/deploy`, { paths: [SOURCE] });
+    // Bound to a pool no worker has ever served.
+    await call(page, "PUT", `${W}/data-source-bindings/${SOURCE}`, {
+      config: {
+        host: url.hostname,
+        port: Number(url.port || 5432),
+        database: url.pathname.slice(1),
+        user: decodeURIComponent(url.username),
+      },
+      password: decodeURIComponent(url.password),
+      reach: "workers",
+      pool,
+    });
+
+    // The list says which pool reads it, and that none of its workers has connected.
+    await page.goto(`${L}/sources`);
+    await expect(page.locator('[data-read-by="offline"]').first()).toContainText(
+      `Read by workers of the "${pool}" pool · no worker has ever connected`,
+    );
+    // The page says it once, for the tables and the rows, and leads to the pool.
+    await page.goto(`${L}/sources/${SOURCE}`);
+    const said = page.locator('[data-worker-wait="no_worker"]');
+    await expect(said).toHaveCount(1, { timeout: 15_000 });
+    await expect(said).toContainText(`No worker of the "${pool}" pool is online`);
+    await said.getByRole("link", { name: `the "${pool}" pool on Workers` }).click();
+    // The Workers page, on the pool: it reads the source, and is marked as waited on.
+    await expect(page).toHaveURL(new RegExp(`/workers\\?pool=${pool}$`));
+    const row = page.getByRole("row").filter({ hasText: pool });
+    await expect(row.getByRole("link", { name: SOURCE })).toBeVisible();
+    await expect(row).toContainText("only through it");
+    await expect(row).toContainText("No worker online");
+
+    // A widget fed by it says the same words in its failed state.
+    const board = await call(page, "POST", `${W}/dashboards`, { title: "Ward" });
+    await call(page, "PUT", `${W}/dashboards/${board.id}`, {
+      body: {
+        widgets: [
+          {
+            id: "w",
+            type: "core/table",
+            at: { x: 0, y: 0, w: 12, h: 6 },
+            data: {
+              rows: { source: { visual: { table: `${SOURCE}/${table}`, columns: ["pet"] } } },
+            },
+          },
+        ],
+      },
+    });
+    await page.goto(`${L}/dashboards/${board.id}`);
+    await expect(page.getByText(`No worker of the "${pool}" pool is online`)).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // A worker of the pool started: the rows come, and the page says one is online.
+    const credential = await call(page, "POST", `/tenants/${tenant.id}/worker-credentials`, {
+      name: "ward",
+      pool,
+    });
+    worker = spawn(process.execPath, [WORKER_BIN, "--url", baseURL as string], {
+      env: { PATH: process.env.PATH ?? "", VOLVEL_WORKER_TOKEN: credential.token },
+      stdio: "ignore",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await call(page, "GET", `${W}/data-source-bindings`)).items.find(
+            (one: { path: string }) => one.path === SOURCE,
+          )?.workers?.online,
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+    await page.goto(`${L}/sources/${SOURCE}`);
+    await page.getByRole("button", { name: /Read the tables/ }).click();
+    await page.goto(`${L}/sources/${SOURCE}?item=${table}`);
+    await expect(
+      page.getByRole("grid", { name: `Rows of ${table}` }).getByText("Pepper"),
+    ).toBeVisible({ timeout: 90_000 });
+    await expect(page.locator('[data-read-by="online"]')).toContainText("1 online");
+    await expect(page.locator('[data-worker-wait="no_worker"]')).toHaveCount(0);
+  } finally {
+    worker?.kill();
+    await page.context().close();
+    await client.query(`drop table if exists ${table}`);
     await client.end();
   }
 });

@@ -25,6 +25,21 @@ const Pool = Type.Object({
     description: "Workspaces with a script that runs on it.",
   }),
   managed: Type.Boolean({ description: "Whether the instance starts workers for it itself." }),
+  sources: Type.Array(
+    Type.Object({
+      workspaceId: Id,
+      workspace: Type.String(),
+      path: Type.String(),
+      reach: Type.Union([Type.Literal("instance"), Type.Literal("workers")], {
+        description:
+          "`workers`: only this pool's workers reach it, so its browsing, Test and health wait for one (decision 0024). `instance`: Volvel reaches it, and this pool runs its extracts.",
+      }),
+    }),
+    {
+      description:
+        "The data sources bound in the tenant's workspaces that this pool reads: by their binding's pool, else their definition's `worker:`, else the default pool. At most 200.",
+    },
+  ),
 });
 
 const ManagedWorkers = Type.Object({
@@ -123,6 +138,24 @@ export function poolRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           from resource r join workspace w on w.id = r.workspace_id
           where r.tenant_id = ${params.t} and r.kind = 'script'
         `.execute(db);
+        // The data sources each pool reads: the binding's pool, else the definition's (decision 0024 §2).
+        const read = await sql<{
+          pool: string | null;
+          workspace_id: string;
+          workspace: string;
+          path: string;
+          reach: "instance" | "workers";
+        }>`
+          select coalesce(b.pool, r.body->>'worker') as pool, b.workspace_id, w.name as workspace,
+            b.path, b.reach
+          from data_source_binding b
+          join workspace w on w.id = b.workspace_id
+          left join resource r
+            on r.workspace_id = b.workspace_id and r.kind = 'data_source' and r.path = b.path
+          where b.tenant_id = ${params.t}
+          order by w.name, b.path
+          limit 200
+        `.execute(db);
         const fresh = Date.now() - WORKER_STALE_SECONDS * 1000;
         const describe = (name: string | null, id: string | null, description: string) => {
           const mine = workers.filter((worker) => worker.pool === name);
@@ -143,18 +176,37 @@ export function poolRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             lastSeenAt: last ? iso(last) : null,
             workspaces: [...served].map(([wid, wname]) => ({ id: wid, name: wname })),
             managed: credentials.some((one) => one.pool === name && one.managed),
+            sources: read.rows
+              .filter((row) => (row.pool || null) === name)
+              .map((row) => ({
+                workspaceId: row.workspace_id,
+                workspace: row.workspace,
+                path: row.path,
+                reach: row.reach,
+              })),
           };
         };
-        // A pool that scripts name but nobody made yet is shown, so its absence is seen.
+        // A pool that scripts or data sources name but nobody made yet is shown, so its absence is seen.
         const unmade = [
-          ...new Set(named.rows.map((row) => row.pool).filter((pool): pool is string => !!pool)),
+          ...new Set(
+            [...named.rows, ...read.rows]
+              .map((row) => row.pool)
+              .filter((pool): pool is string => !!pool),
+          ),
         ].filter((pool) => !pools.some((one) => one.name === pool));
+        const byScript = new Set(named.rows.map((row) => row.pool));
         return {
           items: [
             describe(null, null, "Runs every script that names no pool."),
             ...pools.map((pool) => describe(pool.name, pool.id, pool.description)),
             ...unmade.map((pool) =>
-              describe(pool, null, "Named by a script, and not made as a pool yet."),
+              describe(
+                pool,
+                null,
+                byScript.has(pool)
+                  ? "Named by a script, and not made as a pool yet."
+                  : "Named by a data source, and not made as a pool yet.",
+              ),
             ),
           ],
         };

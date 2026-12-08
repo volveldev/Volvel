@@ -223,3 +223,82 @@ test("p31 fc: a refused tenant's notice opens the page of the documentation that
     "self-host/explanation/running/managed-workers-and-isolation",
   );
 });
+
+test("each pool lists the data sources it reads, a pool they wait on with no worker is marked, and a source's link opens on its pool (#600)", async () => {
+  routes[`GET ${base}`] = () => ({ name: "Acme", slug: "acme", managedWorkers: false });
+  routes[`GET ${base}/managed-workers`] = () => ({ state: "off" });
+  const source = (path: string, reach: "instance" | "workers", workspace = "Main") => ({
+    workspaceId: workspace === "Main" ? "w1" : "w2",
+    workspace,
+    path,
+    reach,
+  });
+  routes[`GET ${base}/worker-pools`] = () => ({
+    items: [
+      {
+        id: null,
+        name: null,
+        description: "",
+        credentials: 0,
+        online: 0,
+        lastSeenAt: null,
+        workspaces: [],
+        managed: false,
+        sources: [],
+      },
+      {
+        id: "p1",
+        name: "clinic",
+        description: "Inside the clinic",
+        credentials: 1,
+        online: 0,
+        lastSeenAt: null,
+        workspaces: [],
+        managed: false,
+        sources: [
+          source("old-records", "workers"),
+          source("lab-results", "instance"),
+          source("pharmacy", "workers", "Branch"),
+          source("billing", "workers"),
+        ],
+      },
+    ],
+  });
+  const task = (kind: string, waiting: number) => ({
+    workspaceId: "w1",
+    kind,
+    pool: "clinic",
+    connector: "postgres",
+    waiting,
+    noReader: null,
+  });
+  routes[`GET ${base}/queue`] = () => ({
+    items: [],
+    tasks: [task("describe-source", 1), task("read-source", 2)],
+  });
+  history.replaceState(null, "", "/t/t1/workers?pool=clinic");
+  try {
+    show(<Workers base={base} />);
+    const link = await screen.findByRole("link", { name: "old-records" });
+    expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w1/sources/old-records");
+    // Sources of two workspaces say which each is in; those only it reaches say so.
+    expect(link.parentElement?.textContent).toBe("old-recordsin Mainonly through it");
+    // Folded past three, opened on asking.
+    expect(screen.queryByRole("link", { name: "billing" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "and 1 more" }));
+    expect(await screen.findByRole("link", { name: "billing" })).toBeTruthy();
+    // The pool the link asked for is the one picked out.
+    const row = link.closest("tr") as HTMLElement;
+    expect(row.className).toContain("bg-selected");
+    // With sources to read and no worker online, it is marked, as a pool with scripts is.
+    expect(within(row).getByText("No worker online").className).toContain("attention");
+    // The default pool, with nothing waiting on it, is not, and reads none.
+    expect(screen.getByText("None")).toBeTruthy();
+    // The tasks waiting, by kind, reads of data sources first.
+    expect((await screen.findByText(/tasks for Volvel waiting too/)).textContent).toBe(
+      "3 tasks for Volvel waiting too: 2 reads of data sources, 1 read of a data source's tables.",
+    );
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});

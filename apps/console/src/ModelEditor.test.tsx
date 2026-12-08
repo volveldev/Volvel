@@ -348,10 +348,14 @@ test("an extract's preview with no worker says so, and links to the workers (#52
   );
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   const preview = await screen.findByRole("region", { name: "Preview" });
-  expect(await within(preview).findByText("No worker answered")).toBeTruthy();
-  expect(within(preview).getByRole("link", { name: "workers" }).getAttribute("href")).toBe(
-    "/t/t1/workers",
-  );
+  // The waiting piece's words (#600): the server's, then what to do, with the pool on Workers.
+  expect(
+    await within(preview).findByText(/No worker of the default pool answered in 30 seconds/),
+  ).toBeTruthy();
+  expect(
+    within(preview).getByRole("link", { name: "the default pool on Workers" }).getAttribute("href"),
+  ).toBe("/t/t1/workers?pool=default");
+  expect(within(preview).getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
 test("New model › Extract picks a bound source and a table, kept in the address, and makes an extract (#527)", async () => {

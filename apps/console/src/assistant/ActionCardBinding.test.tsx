@@ -131,4 +131,28 @@ describe("the binding card", () => {
       "/t/t1/workspaces/w1/sources/erp",
     );
   });
+
+  test("bound for a pool with no worker online, it says not checked, and leads to the workers (#600)", () => {
+    const words =
+      'No worker of the "clinic" pool is online to read "erp" (none has ever connected). Start one, then try again.';
+    show(
+      <Made
+        tenantId="t1"
+        action={{ ...action(source), status: "done" }}
+        result={{
+          content: {
+            kind: "data_source",
+            path: "erp",
+            bound: true,
+            check: `not checked: ${words}`,
+          },
+          isError: false,
+        }}
+      />,
+    );
+    expect(screen.getByText(`Bound, and not checked: ${words}`)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See the workers" }).getAttribute("href")).toBe(
+      "/t/t1/workers",
+    );
+  });
 });

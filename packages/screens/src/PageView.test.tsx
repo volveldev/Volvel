@@ -734,6 +734,23 @@ describe("reading", () => {
     expect(signals[1]?.aborted).toBe(false);
   });
 
+  test("a read past a second says what it waits on, when the host knows (#600)", async () => {
+    const client: PageDataClient = {
+      read: () => new Promise(() => {}),
+      waiting: (widget) =>
+        widget.id === table.id ? 'Asking a worker of the "clinic" pool…' : undefined,
+    };
+    render(<Page client={client} widgets={[table]} />);
+    // Under a second, a read just loads.
+    expect(screen.queryByText('Asking a worker of the "clinic" pool…')).toBeNull();
+    const said = await screen.findByText(
+      'Asking a worker of the "clinic" pool…',
+      {},
+      { timeout: 3000 },
+    );
+    expect(said.getAttribute("role")).toBe("status");
+  });
+
   test("moving a widget does not read it again; changing what it asks does", async () => {
     const client = clientOf({ invoices: { rows: rowsInput } });
     const { rerender } = render(<Page client={client} widgets={[table]} />);

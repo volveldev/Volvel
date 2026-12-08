@@ -1171,17 +1171,82 @@ interface WorkerPool {
   lastSeenAt: string | null;
   workspaces: { id: string; name: string }[];
   managed: boolean;
+  /** The data sources it reads, by workspace (#600). An older instance does not say. */
+  sources?: SourceOfPool[];
+}
+
+interface SourceOfPool {
+  workspaceId: string;
+  workspace: string;
+  path: string;
+  /** `workers`: only this pool reaches it, so browsing it waits for one of its workers. */
+  reach: "instance" | "workers";
+}
+
+/** What a pool's row is known by: its record, else its name, else the default pool. */
+const poolKey = (pool: WorkerPool) => pool.id ?? pool.name ?? "default";
+
+/** How many data sources a pool's row lists before the rest are folded away (POLISH-004). */
+const SOURCES_SHOWN = 3;
+
+/**
+ * The data sources a pool reads, each linking to its page in its workspace: what stops being
+ * browsed, tested and copied when the pool's workers go down (#600). Folded past a few.
+ */
+function PoolSources({ pool, base }: { pool: WorkerPool; base: string }) {
+  const [all, setAll] = useState(false);
+  const sources = pool.sources ?? [];
+  if (sources.length === 0) return <span className="text-ink-subtle">None</span>;
+  const tenantLink = base.replace(/^\/tenants\//, "/t/");
+  const shown = all ? sources : sources.slice(0, SOURCES_SHOWN);
+  // Each says its workspace: two workspaces bind the same source to different pools.
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5" data-pool-sources={sources.length}>
+      {shown.map((one) => (
+        <span
+          key={`${one.workspaceId}/${one.path}`}
+          className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"
+        >
+          <Link
+            to={`${tenantLink}/workspaces/${one.workspaceId}/sources/${one.path}`}
+            className="font-mono text-code text-action [overflow-wrap:anywhere]"
+          >
+            {one.path}
+          </Link>
+          <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
+            in {one.workspace}
+          </span>
+          {one.reach === "workers" ? (
+            <span className="text-meta text-ink-muted">only through it</span>
+          ) : null}
+        </span>
+      ))}
+      {sources.length > SOURCES_SHOWN ? (
+        <button
+          type="button"
+          className="self-start text-body-sm text-action hover:underline"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+        >
+          {all ? "Show fewer" : `and ${count(sources.length - SOURCES_SHOWN)} more`}
+        </button>
+      ) : null}
+    </span>
+  );
 }
 
 /** Whether a worker is in a pool now, as its state. */
 function PoolState({ pool }: { pool: WorkerPool }) {
+  // A pool something waits on with no worker online is marked: scripts of its workspaces, or data
+  // sources it reads (#600). The instance starts the default pool's itself.
+  const waitedOn = pool.workspaces.length > 0 || (pool.sources ?? []).length > 0;
   return pool.online > 0 ? (
     <StatePill state="ok" detail={pool.lastSeenAt ? ago(pool.lastSeenAt) : undefined}>
       {pool.online} online
     </StatePill>
   ) : (
     <StatePill
-      state={pool.workspaces.length > 0 && !pool.managed ? "warning" : "off"}
+      state={waitedOn && !pool.managed ? "warning" : "off"}
       detail={pool.lastSeenAt ? `last seen ${ago(pool.lastSeenAt)}` : "never seen"}
     >
       No worker online
@@ -1235,6 +1300,30 @@ function unreadTasks(tasks: readonly QueueTasks[]) {
     });
   }
   return [...said].map(([words, one]) => ({ words, ...one }));
+}
+
+/** What each kind of task is, counted: "2 reads of a data source's rows" (#600). */
+const TASK_WORDS: Record<string, [one: string, many: string]> = {
+  "read-source": ["read of a data source", "reads of data sources"],
+  "describe-source": ["read of a data source's tables", "reads of data sources' tables"],
+  extract: ["extract copying a data source", "extracts copying data sources"],
+  "test-connection": ["connection test", "connection tests"],
+  describe: ["schema read", "schema reads"],
+  deliver: ["alert to send", "alerts to send"],
+};
+
+/** The tasks waiting, by kind, the reads of data sources first. */
+function tasksByKind(tasks: readonly QueueTasks[]) {
+  const by = new Map<string, number>();
+  for (const one of tasks) by.set(one.kind, (by.get(one.kind) ?? 0) + one.waiting);
+  const order = Object.keys(TASK_WORDS);
+  return [...by]
+    .sort(([a], [b]) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))
+    .map(([kind, waiting]) => {
+      const [one, many] = TASK_WORDS[kind] ?? [`${kind} task`, `${kind} tasks`];
+      return `${count(waiting)} ${waiting === 1 ? one : many}`;
+    })
+    .join(", ");
 }
 
 /** What a worker reads, beside its version (decision 0023 §9). */
@@ -1332,9 +1421,9 @@ export function QueuePanel({ base }: { base: string }) {
             />
           ) : null}
           {tasks > 0 ? (
-            <p className="m-0 text-meta text-ink-muted">
-              {tasks} task{tasks === 1 ? "" : "s"} for Volvel waiting too: reading schemas, sending
-              alerts, trying connections.
+            <p className="m-0 text-meta text-ink-muted" data-tasks-waiting={tasks}>
+              {tasks} task{tasks === 1 ? "" : "s"} for Volvel waiting too:{" "}
+              {tasksByKind(queue.data?.tasks ?? [])}.
             </p>
           ) : null}
         </>
@@ -1403,6 +1492,18 @@ export function Workers({ base }: { base: string }) {
   const workspaceName = (id: string) =>
     workspaces.data?.items.find((workspace) => workspace.id === id)?.name ?? "A workspace";
   const made = (pools.data?.items ?? []).filter((pool) => pool.name !== null);
+  // A link from a data source opens the page on the pool that reads it (`?pool=clinic`, `default`).
+  const [poolAsked] = useUrlParam("pool");
+  const askedPool = pools.data?.items.find(
+    (pool) => (pool.name ?? "default") === poolAsked && poolAsked !== undefined,
+  );
+  const asked = askedPool ? poolKey(askedPool) : undefined;
+  useEffect(() => {
+    if (!asked) return;
+    document
+      .querySelector(`[data-pool="${CSS.escape(asked)}"]`)
+      ?.scrollIntoView({ block: "center" });
+  }, [asked]);
   const poolOptions = [
     { value: "", label: "Default pool: scripts that name no pool" },
     ...made.map((pool) => ({ value: pool.name as string, label: pool.name as string })),
@@ -1428,7 +1529,7 @@ export function Workers({ base }: { base: string }) {
             <DataTable<WorkerPool>
               label="Worker pools"
               rows={pools.data.items}
-              rowKey={(pool) => pool.id ?? pool.name ?? "default"}
+              rowKey={poolKey}
               columns={[
                 {
                   header: "State",
@@ -1438,7 +1539,7 @@ export function Workers({ base }: { base: string }) {
                 {
                   header: "Pool",
                   cell: (pool) => (
-                    <span className="flex min-w-0 flex-col">
+                    <span className="flex min-w-0 flex-col" data-pool={poolKey(pool)}>
                       <span className="flex flex-wrap items-center gap-2">
                         {pool.name ? <Mono>{pool.name}</Mono> : "Default pool"}
                         {pool.managed ? <Tag>Instance-run</Tag> : null}
@@ -1463,12 +1564,17 @@ export function Workers({ base }: { base: string }) {
                     ),
                 },
                 {
+                  header: "Reads data sources",
+                  cell: (pool) => <PoolSources pool={pool} base={base} />,
+                },
+                {
                   header: "Credentials",
                   priority: 3,
                   align: "end",
                   cell: (pool) => <Mono>{pool.credentials}</Mono>,
                 },
               ]}
+              {...(asked ? { selected: asked } : {})}
               actions={(pool) =>
                 pool.id
                   ? [

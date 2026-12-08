@@ -32,6 +32,7 @@ import { SOURCE_PASSWORD } from "./credentialWords.ts";
 import type { Health } from "./health.tsx";
 import { SecretField } from "./SecretField.tsx";
 import { Time } from "./Time.tsx";
+import { type PoolPresence, poolWords } from "./WorkerWait.tsx";
 
 export interface SourceBinding {
   path: string;
@@ -54,7 +55,7 @@ export interface SourceBinding {
   /** The pool of workers that reads it here, and who names it. */
   readBy?: { pool: string | null; by: "binding" | "definition" | "default" };
   /** For a source only workers reach: whether a worker of its pool is online to read it. */
-  workers?: { online: boolean; lastSeenAt: string | null } | null;
+  workers?: PoolPresence | null;
   health?: Health | null;
   config: {
     host?: string;
@@ -84,9 +85,8 @@ export type SourceReach = "instance" | "workers";
 export const byWorkers = (row: Pick<SourceBinding, "reach"> | undefined) =>
   row?.reach === "workers";
 
-/** What a pool is called in a sentence. */
-export const poolPhrase = (pool: string | null | undefined) =>
-  pool ? `the "${pool}" pool` : "the default pool";
+/** What a pool is called in a sentence: the waiting piece's words (#600). */
+export const poolPhrase = poolWords;
 
 /** The pool a definition names, shown where the binding's own is left empty. */
 export const declaredPool = (row: Pick<SourceBinding, "readBy"> | undefined) =>

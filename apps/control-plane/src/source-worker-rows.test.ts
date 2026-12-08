@@ -418,6 +418,21 @@ describe("rows of a source only workers reach", () => {
       const widget = await alice.get(`${ws()}/widget-data?of=dashboard&path=${board}&widget=w`);
       expect(widget.status).toBe(503);
       expect(widget.body.detail).toBe(page.body.detail);
+      // Its tables never read either: the same words, not a table that is not there (#600).
+      const kept = await t.db
+        .selectFrom("data_source_description")
+        .selectAll()
+        .where("tenant_id", "=", tenant)
+        .execute();
+      await t.db.deleteFrom("data_source_description").where("tenant_id", "=", tenant).execute();
+      try {
+        const unread = await alice.get(`${ws()}/widget-data?of=dashboard&path=${board}&widget=w`);
+        expect(unread.status, JSON.stringify(unread.body)).toBe(503);
+        expect(unread.body.detail).toBe(page.body.detail);
+      } finally {
+        if (kept.length > 0)
+          await t.db.insertInto("data_source_description").values(kept).execute();
+      }
       const tools = await readTools(t.kernel, caller(), { id: dev, tenantId: tenant, slug: "dev" });
       const read = tools.find((one) => one.name === "read_rows");
       await expect(
