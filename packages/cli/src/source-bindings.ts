@@ -6,6 +6,9 @@ import {
   SOURCE_CONNECTOR_NAMES,
   type SourceConfig,
   type SourceConnectorName,
+  SQLSERVER_SIGN_INS,
+  type SqlServerSignInKind,
+  signInSecretName,
   sourceConnector,
   sourcePointsElsewhere,
 } from "@volvel/manifest";
@@ -33,14 +36,9 @@ import { CliError, UsageError } from "./errors.js";
 /** The exit code of a Test no worker of the source's pool was online to make (decision 0024). */
 export const NO_WORKER_EXIT = 5;
 
-/** SQL Server's ways of signing in (decision 0025 §1), in the order they are offered. */
-export const SIGN_INS = [
-  "sql-login",
-  "entra-secret",
-  "entra-certificate",
-  "azure-identity",
-] as const;
-type SignInKind = (typeof SIGN_INS)[number];
+/** SQL Server's ways of signing in (decision 0025 §1), in the order they are offered: the manifest's. */
+const SIGN_INS = SQLSERVER_SIGN_INS;
+type SignInKind = SqlServerSignInKind;
 
 /** A binding as `GET …/data-source-bindings` lists it: what these commands read of it. */
 interface Binding {
@@ -106,13 +104,9 @@ const tlsLevels = (connector: SourceConnectorName): readonly string[] =>
 
 const flagList = (flags: readonly string[]) => flags.map((flag) => `--${flag}`).join(", ");
 
-/** What the secret is called, as the console says it. */
+/** What the secret is called, as the console says it: the manifest's words. */
 const secretName = (connector: SourceConnectorName, signIn: SignInKind) =>
-  connector === "sqlserver" && signIn === "entra-secret"
-    ? "client secret"
-    : connector === "sqlserver" && signIn === "entra-certificate"
-      ? "certificate"
-      : "password";
+  connector === "sqlserver" ? signInSecretName({ kind: signIn }) : "password";
 
 /** What a pool is called in a sentence, as the console says it. */
 const poolPhrase = (pool: string | null | undefined) =>
@@ -362,9 +356,10 @@ export async function bindSource(args: string[], io: Io): Promise<number> {
   if (values.schema !== undefined) config.schema = values.schema;
   if (connector === "postgres") {
     if (values.user !== undefined) config.user = values.user;
-    // A new binding is encrypted unless said otherwise, as the console's form starts.
+    // A new binding is encrypted unless said otherwise, as the console's form starts. One set up
+    // already keeps what it has: a stored binding with no `ssl` is not encrypted.
     if (values.tls !== undefined) config.ssl = values.tls === "verify";
-    else if (config.ssl === undefined) config.ssl = true;
+    else if (bound === undefined || again) config.ssl = true;
   } else {
     if (values.tls !== undefined) config.tls = values.tls;
     if (connector === "mysql") {
@@ -418,13 +413,15 @@ export async function bindSource(args: string[], io: Io): Promise<number> {
       ));
   const storedKept = was?.hasPassword === true && !storedGoes;
   const name = secretName(connector, signIn);
+  // What the stored secret is: what it was given for, before this change.
+  const nameWas = secretName(bound ?? connector, signInWas);
   if (secret === undefined && !none && !noSecret && !storedKept) {
     const why = storedGoes
       ? again
-        ? `The stored ${name} was given for another kind of database, so it will not be sent to ${title}.`
+        ? `The stored ${nameWas} was given for another kind of database, so it will not be sent to ${title}.`
         : connector === "sqlserver" && signIn !== signInWas
-          ? `The way of signing in changed, so the stored ${name} will not be sent.`
-          : `The ${connector === "sqlserver" && signIn !== "sql-login" ? "host, port, Entra tenant, client ID" : "host, port, user"} or encryption changed, so the stored ${name} will not be sent there.`
+          ? `The way of signing in changed, so the stored ${nameWas} will not be sent. ${path} now needs its ${name}.`
+          : `The ${connector === "sqlserver" && signIn !== "sql-login" ? "host, port, Entra tenant, client ID" : "host, port, user"} or encryption changed, so the stored ${nameWas} will not be sent there.`
       : undefined;
     if (io.secret && signIn !== "entra-certificate") {
       if (why) io.err(why);

@@ -311,6 +311,22 @@ describe("volvel sources bind", () => {
     expect(said.out.split("\n")[0]).toBe("ledger was changed.");
   });
 
+  test("a source set up unencrypted stays so when another setting changes", async () => {
+    const plain = rows.find((row) => row.path === "old-records") as Row;
+    plain.config = { host: "db.example.com", port: 5432, database: "vet", user: "reader" };
+    const said = await cli(["sources", "bind", "old-records", "--schema", "visits"]);
+    expect(said.code).toBe(0);
+    expect(puts()[0]?.body).toEqual({
+      config: {
+        host: "db.example.com",
+        port: 5432,
+        database: "vet",
+        user: "reader",
+        schema: "visits",
+      },
+    });
+  });
+
   test("a new address drops the stored password: it is asked for again", async () => {
     const refused = await cli(["sources", "bind", "old-records", "--host", "db2.example.com"]);
     expect(refused.code).toBe(1);
@@ -348,7 +364,7 @@ describe("volvel sources bind", () => {
     const refused = await cli(args);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain(
-      "The way of signing in changed, so the stored client secret will not be sent.",
+      "The way of signing in changed, so the stored password will not be sent. ledger now needs its client secret.",
     );
     const said = await cli([...args, "--password-stdin"], piped(SECRET));
     expect(said.code).toBe(0);
