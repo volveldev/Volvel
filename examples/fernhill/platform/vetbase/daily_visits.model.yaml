@@ -47,3 +47,10 @@ body:
         - northside
         - riverside
         - hilltop
+    - type: sql
+      name: completed_not_over_visits
+      description: A day's completed visits are never more than its visits.
+      sql: |
+        select day, clinic, visits, completed
+          from this
+          where completed > visits

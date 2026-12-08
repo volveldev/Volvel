@@ -1439,6 +1439,15 @@ export type ModelBody = {
     table: string;
     /** The column of that table. Default `id`. */
     to?: string;
+  } | {
+    /** Always `sql`. */
+    type: "sql";
+    /** Its name, unique among the model's tests: small letters, digits and `_`, as `completed_not_over_visits`. */
+    name: string;
+    /** What the rule means, said on the run's page when it fails. */
+    description?: string;
+    /** One SELECT of the rows that break the rule. `this` names the rows the run is writing: every row for a replace, the rows added or changed for an append or a merge, and only the window's for an incremental or partitioned model. It may read the tables the model may read, by path. It is checked as a model's SQL is. */
+    sql: string;
   })[];
   /** The model's previous path. Its derived table and the rows it holds go with it. */
   renamedFrom?: string;

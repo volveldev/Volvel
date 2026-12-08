@@ -54,10 +54,12 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * each kind of database's config (MySQL, SQL Server) and `connector` naming the three, so such a
  * source is set up without a refused card first. #593 added 80, to 21,338, with no new tool:
  * set_up_binding's `reach` and `pool`, bare, so a source only a worker reaches is set up by the
- * assistant as in the console (decision 0024 §1). A change that grows it past this raises it here,
- * and says why.
+ * assistant as in the console (decision 0024 §1). #629 added 98, to 21,436, with no new tool:
+ * draft_resource's sentence of a model's body names a SQL test (`type: sql`, `name`, `sql`
+ * selecting the rows of `this` that break its rule), so the assistant drafts one without a refused
+ * card first. A change that grows it past this raises it here, and says why.
  */
-const BUDGET = 21_400;
+const BUDGET = 21_450;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

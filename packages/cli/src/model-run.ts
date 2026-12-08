@@ -33,6 +33,49 @@ interface ModelRun {
     note?: string;
   } | null;
   error: { code: string; message: string } | null;
+  /** How its tests went: null or empty when none ran. */
+  tests?: TestResult[] | null;
+}
+
+/** One test of a model run, as the instance records it. */
+interface TestResult {
+  test: { type: string; name?: string; description?: string };
+  passed: boolean;
+  failing: number;
+  sample: Record<string, unknown>[];
+  /** A SQL test's columns, in the order its SELECT gives them. */
+  columns?: string[];
+}
+
+/**
+ * The rows that broke each failed SQL test of a run (#629): its name, what it means, how many,
+ * and the first ones, a line each, as `name=value` in the order the test's SELECT gives them.
+ */
+export function failedRuleLines(tests: readonly TestResult[] | null | undefined): string[] {
+  return (tests ?? []).flatMap((one) => {
+    if (one.passed || one.test.type !== "sql") return [];
+    const rows = one.failing === 1 ? "1 row" : `${one.failing.toLocaleString("en-US")} rows`;
+    const shown = one.sample.length < one.failing ? ` The first ${one.sample.length}:` : "";
+    const columns = one.columns ?? [...new Set(one.sample.flatMap((row) => Object.keys(row)))];
+    return [
+      `  ${one.test.name}: ${rows} break it.${one.test.description ? ` ${one.test.description}` : ""}${shown}`,
+      ...one.sample.map(
+        (row) =>
+          `    ${columns
+            .map((name) => {
+              const value = row[name];
+              const said =
+                value === null || value === undefined
+                  ? "empty"
+                  : typeof value === "object"
+                    ? JSON.stringify(value)
+                    : String(value);
+              return `${name}=${said}`;
+            })
+            .join("  ")}`,
+      ),
+    ];
+  });
 }
 
 /** A backfill's range: its first and last days, both included, and its slice. */
@@ -330,6 +373,7 @@ async function follow(
           // Waiting and queued are not news: the run is listed when it starts or ends.
           if (one.status === "waiting" || one.status === "queued") continue;
           io.out(modelRunLine(one, pipelineRun.fullRefresh === true));
+          for (const line of failedRuleLines(one.tests)) io.out(line);
         }
       }
       if (pipelineRun.status !== "running") {
@@ -385,7 +429,10 @@ export async function showPipelineRun(
   io.out(
     `Pipeline run of ${pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
   );
-  for (const one of modelRuns) io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
+  for (const one of modelRuns) {
+    io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
+    for (const line of failedRuleLines(one.tests)) io.out(`  ${line}`);
+  }
   return true;
 }
 

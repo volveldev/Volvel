@@ -173,6 +173,65 @@ describe("tests", () => {
     expect(within(rows).getByText("empty")).toBeTruthy();
   });
 
+  test("a rule in SQL says its name, what it means, its SQL, and its first rows in its columns' order (#629)", () => {
+    const test = {
+      type: "sql" as const,
+      name: "completed_not_over_visits",
+      description: "Completed visits are never more than visits.",
+      sql: "select visits, completed, day from this where completed > visits",
+    };
+    render(
+      <DerivedTests
+        link="/w"
+        builtBy="vetbase/daily_visits"
+        model={facts({
+          tests: [test],
+          runs: [
+            run({
+              status: "tests_failed",
+              tests: [
+                {
+                  test,
+                  passed: false,
+                  failing: 31,
+                  sample: [{ day: "2026-03-01", completed: 4, visits: 3 }],
+                  columns: ["visits", "completed", "day"],
+                },
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText("completed_not_over_visits")).toBeTruthy();
+    expect(screen.getByText("Completed visits are never more than visits.")).toBeTruthy();
+    expect(screen.getByText("The rule's SQL")).toBeTruthy();
+    expect(screen.getByText("31 rows")).toBeTruthy();
+    expect(screen.getByText("The first 1 of the 31 rows its SELECT gave.")).toBeTruthy();
+    const rows = screen.getByRole("table", { name: "Rows that failed" });
+    expect(
+      within(rows)
+        .getAllByRole("columnheader")
+        .map((one) => one.textContent),
+    ).toEqual(["visits", "completed", "day"]);
+  });
+
+  test("a rule in SQL that passed shows no rows; one not run yet says so", () => {
+    const test = { type: "sql" as const, name: "rule_1", sql: "select * from this where false" };
+    render(
+      <DerivedTests
+        link="/w"
+        builtBy="sales/daily"
+        model={facts({
+          tests: [test],
+          runs: [run({ tests: [{ test, passed: true, failing: 0, sample: [] }] })],
+        })}
+      />,
+    );
+    expect(screen.getByText("Passed")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Rows that failed" })).toBeNull();
+  });
+
   test("a model with no tests says how to add one", () => {
     render(<DerivedTests link="/w" builtBy="sales/daily" model={facts()} />);
     expect(screen.getByText("No tests")).toBeTruthy();

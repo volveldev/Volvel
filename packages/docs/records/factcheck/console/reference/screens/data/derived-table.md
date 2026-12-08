@@ -59,3 +59,10 @@ Checked by the writer on 2026-12-06, from the code merged from `main` and the wa
 | **Open its last run**, **Run it…**, **Run it and what reads it…**, **Run these N partitions…**, preview first, from 768 px; a list below | `apps/console/src/pipelines/PartitionGrid.tsx:698-717,748-788` | writer, 2026-12-06 | holds |
 | The **Slices** tab of a backfill's run page, "The slices of this backfill, by model" | `apps/console/src/pipelines/PipelineRunPage.tsx:121-235` | writer, 2026-12-06 | holds |
 | March and April 2023 Succeeded on the tab after a backfill | `e2e/pipelines-ingestion.spec.ts` (passed on the walk instance) | writer, 2026-12-06 | holds |
+
+## A rule in SQL (#629)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The No tests state's words, with "or hold the rows to a rule written in SQL" | `apps/console/src/pipelines/DerivedTable.tsx:505-507` | writer, 2026-12-07 | holds |
+| A rule in SQL on the Tests tab: its name, what it means, **The rule's SQL**; "The first *N* of the *M* rows its SELECT gave."; 20 rows at most, in the SELECT's columns' order, up to eight; a list on a phone | `apps/console/src/pipelines/DerivedTable.tsx:540-660`; `packages/manifest/src/kinds.ts:1707`; walk at 1440, 768 and 390 | writer, 2026-12-07 | holds |

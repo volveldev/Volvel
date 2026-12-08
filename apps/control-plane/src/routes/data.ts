@@ -295,6 +295,11 @@ const DerivedModel = Type.Object(
             passed: Type.Boolean(),
             failing: Type.Integer(),
             sample: Type.Array(AnyObject),
+            columns: Type.Optional(
+              Type.Array(Type.String(), {
+                description: "For a SQL test that failed: its SELECT's columns, in order.",
+              }),
+            ),
           }),
         ),
         window: Type.Union(

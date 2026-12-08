@@ -11,6 +11,7 @@ pages:
   - keep-the-history-of-a-table
   - backfill-a-range
   - partition-a-models-table
+  - test-a-models-rows
 ---
 
 Guides for models: a SELECT, code or a data source's table kept as a table, and the folders of them that are pipelines.
@@ -23,3 +24,4 @@ Guides for models: a SELECT, code or a data source's table kept as a table, and 
 - [Keep each version of a row](keep-the-history-of-a-table): close a row's version when it changes, and look up what was true on a day.
 - [Backfill a range of days](backfill-a-range): rebuild a range a slice at a time, with what reads the model.
 - [Partition a model's table by day, week or month](partition-a-models-table): rewrite whole partitions, record each one's last run, and keep only recent ones.
+- [Hold a model's rows to a rule](test-a-models-rows): write a SQL test of the rows that break a rule, so that a run whose rows break it keeps nothing.

@@ -138,15 +138,35 @@ export const MODEL_KIND = "model";
  * ends are written as `\n`: a `\r` would make the writer quote the SQL.
  */
 function modelFile(value: { body: unknown }): string {
-  const body = value.body as { sql?: unknown };
+  const body = value.body as { sql?: unknown; tests?: unknown };
+  const lf = (text: string) => text.replace(/\r\n?/g, "\n");
+  // A SQL test's SQL too (#629), so that a problem in it is said on its line.
+  const tests = Array.isArray(body.tests)
+    ? body.tests.map((test: unknown) =>
+        test && typeof test === "object" && typeof (test as { sql?: unknown }).sql === "string"
+          ? { ...test, sql: lf((test as { sql: string }).sql) }
+          : test,
+      )
+    : undefined;
   const document = new Document(
-    typeof body.sql === "string"
-      ? { ...value, body: { ...body, sql: body.sql.replace(/\r\n?/g, "\n") } }
-      : value,
+    {
+      ...value,
+      body: {
+        ...body,
+        ...(typeof body.sql === "string" ? { sql: lf(body.sql) } : {}),
+        ...(tests ? { tests } : {}),
+      },
+    },
     { version: "1.2" },
   );
   const sql = document.getIn(["body", "sql"], true);
   if (isScalar(sql) && typeof sql.value === "string") sql.type = Scalar.BLOCK_LITERAL;
+  (tests ?? []).forEach((_, index) => {
+    const testSql = document.getIn(["body", "tests", index, "sql"], true);
+    if (isScalar(testSql) && typeof testSql.value === "string") {
+      testSql.type = Scalar.BLOCK_LITERAL;
+    }
+  });
   return document.toString(YAML_OPTIONS);
 }
 
@@ -168,11 +188,13 @@ export interface ModelPlace {
   indent: number;
   /** The line of each field of the body, by its name, as `mergeKey` or `tests`; `""` is `body:`'s. */
   fields: Record<string, number>;
+  /** Where each SQL test's SQL is, by the test's place in `tests`, when it is a block (#629). */
+  tests?: Record<number, { line: number; indent: number }>;
 }
 
-/** Where on its file's line a place in a model's SQL is. Lines and columns count from 1. */
+/** Where on its file's line a place in a model's SQL, or a SQL test's, is. Lines and columns count from 1. */
 export function fileAt(
-  place: ModelPlace,
+  place: Pick<ModelPlace, "line" | "indent">,
   at: { line: number; column: number },
 ): { line: number; column: number } {
   return { line: place.line + at.line - 1, column: place.indent + at.column };
@@ -204,9 +226,34 @@ export function modelPlace(
       fields[String(one.key.value)] = lineCounter.linePos(one.key.range[0]).line;
     }
   }
+  const lines = content.split(/\r?\n/);
+  // The header (`|`, `|-`, `|2`…) is on the line of the block's start; the SQL is on the lines after it.
+  const blockAt = (block: Scalar & { value: string }) => {
+    const header = lineCounter.linePos(block.range?.[0] ?? 0).line;
+    const sqlLines = block.value.split("\n");
+    const first = sqlLines.findIndex((line) => line !== "");
+    const indent =
+      first === -1 ? 0 : (lines[header + first]?.length ?? 0) - (sqlLines[first]?.length ?? 0);
+    return { line: header + 1, indent: Math.max(0, indent) };
+  };
+  // Each SQL test's SQL, when it is a block: a problem in it is said on its line (#629).
+  const tests: Record<number, { line: number; indent: number }> = {};
+  const testList = body.get("tests", true);
+  if (isSeq(testList)) {
+    testList.items.forEach((item, index) => {
+      if (!isMap(item)) return;
+      const testSql = item.get("sql", true);
+      if (isScalar(testSql) && typeof testSql.value === "string") {
+        if (testSql.type === Scalar.BLOCK_LITERAL) {
+          tests[index] = blockAt(testSql as Scalar & { value: string });
+        }
+      }
+    });
+  }
+  const placed = Object.keys(tests).length > 0 ? { tests } : {};
   const pair = body.items.find((one) => isScalar(one.key) && one.key.value === "sql");
   // A code model has no SQL: its fields are placed, and there is no line of SQL to place.
-  if (!pair) return { place: { file, line: 0, indent: 0, fields } };
+  if (!pair) return { place: { file, line: 0, indent: 0, fields, ...placed } };
   const sql = pair.value;
   if (!isScalar(sql) || typeof sql.value !== "string") return undefined;
   if (sql.type !== Scalar.BLOCK_LITERAL) {
@@ -215,14 +262,9 @@ export function modelPlace(
       problem: `${file}:${lineCounter.linePos(at).line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
     };
   }
-  // The header (`|`, `|-`, `|2`…) is on the line of the block's start; the SQL is on the lines after it.
-  const header = lineCounter.linePos(sql.range?.[0] ?? 0).line;
-  const lines = content.split(/\r?\n/);
-  const sqlLines = sql.value.split("\n");
-  const first = sqlLines.findIndex((line) => line !== "");
-  const indent =
-    first === -1 ? 0 : (lines[header + first]?.length ?? 0) - (sqlLines[first]?.length ?? 0);
-  return { place: { file, line: header + 1, indent: Math.max(0, indent), fields } };
+  return {
+    place: { file, ...blockAt(sql as Scalar & { value: string }), fields, ...placed },
+  };
 }
 
 type Schema = {

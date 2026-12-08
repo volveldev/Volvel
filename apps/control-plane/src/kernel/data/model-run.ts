@@ -11,6 +11,7 @@ import {
   isExtractModel,
   keepParts,
   MODEL_KIND,
+  MODEL_SQL_TEST_SAMPLE,
   type ModelBody,
   type ModelPartitionGrain,
   type ModelTest,
@@ -34,7 +35,7 @@ import { publishPlatformEvent } from "../flows/events.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
-import { rebuiltSelect } from "./derived.js";
+import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
 import type { CatalogTable } from "./plan.js";
 
@@ -67,8 +68,13 @@ export interface ModelTestResult {
   passed: boolean;
   /** How many rows broke it; for `unique`, how many values are held by more than one row. */
   failing: number;
-  /** Up to five of them, by the derived table's column names. For `unique`, each value and how many rows hold it. */
+  /**
+   * Up to five of them, by the derived table's column names. For `unique`, each value and how many
+   * rows hold it. For a SQL test, up to 20 of the rows its SELECT gave, by its column names (#629).
+   */
   sample: Record<string, unknown>[];
+  /** For a SQL test that failed: its SELECT's columns, in order, as a JSON object keeps none. */
+  columns?: string[];
 }
 
 /** Why a run stopped without keeping what it wrote, said for a person. */
@@ -1671,6 +1677,8 @@ function testSentence(result: ModelTestResult): string {
       return `"${test.column}" holds a value not in its list in ${rows}.`;
     case "references":
       return `"${test.column}" holds a value not in "${test.table}"'s "${test.to ?? "id"}" in ${rows}.`;
+    case "sql":
+      return `The test "${test.name}" found ${rows} that break its rule${test.description ? `: ${test.description.replace(/\.$/, "")}` : ""}.`;
   }
 }
 
@@ -1706,6 +1714,48 @@ async function runTest(
     : current
       ? sql`vx_t.updated_at = now() and ${current}`
       : sql`vx_t.updated_at = now()`;
+  if (test.type === "sql") {
+    // `this` is the rows the run wrote, picked by the same condition as the other tests' (#629).
+    // The test's SQL is checked again, as the model's is on every run (decision 0012 §1). Its
+    // rows are counted, and only the first few are read.
+    const where = whole
+      ? undefined
+      : current
+        ? `vx_t.updated_at = now() and vx_t.${q(plan.history?.current.physical as string)}`
+        : "vx_t.updated_at = now()";
+    let checked: CheckedQuery;
+    try {
+      checked = await rebuiltTest(
+        plan.table.name,
+        plan.tests.indexOf(test),
+        test,
+        plan.catalog,
+        plan.table,
+        plan.workspaceId,
+        where,
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      const said = error.issues?.map((issue) => issue.message).join(" ") || error.message;
+      throw new RunStopped("failed", "test_invalid", `The test "${test.name}": ${said}`);
+    }
+    // As JSON text, which keeps the columns in the order the SELECT gives them.
+    const found = await trx.executeQuery<{ n: string; row: string }>(
+      CompiledQuery.raw(
+        `select count(*) over () as n, row_to_json(vx_s)::text as row from (${checked.sql}) as vx_s limit ${MODEL_SQL_TEST_SAMPLE}`,
+      ),
+    );
+    const failing = Number(found.rows[0]?.n ?? 0);
+    const sample = found.rows.map((row) => JSON.parse(row.row) as Record<string, unknown>);
+    return {
+      test,
+      passed: failing === 0,
+      failing,
+      sample,
+      ...(sample[0] ? { columns: Object.keys(sample[0]) } : {}),
+    };
+  }
+
   const byName = new Map(plan.every.map((column) => [column.physical, column.name]));
   // A row by the names its columns have now: a retired column's values are left out.
   const named = (row: Record<string, unknown>) =>

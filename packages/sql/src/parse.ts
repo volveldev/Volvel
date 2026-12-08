@@ -89,6 +89,11 @@ export interface DirectTable {
   table: string;
   /** Each column under the name a query calls it, and the name it has in the table. `id` and the times included. */
   columns: readonly { name: string; physical: string }[];
+  /**
+   * Only the rows this condition holds for, which calls the table `vx_t`: the platform's own
+   * text, never a tenant's. A model's SQL test reads the rows its run is writing this way (#629).
+   */
+  where?: string;
 }
 
 type Node = Record<string, unknown>;
@@ -478,8 +483,9 @@ async function readDirectly(tree: unknown, direct: ReadonlyMap<Node, DirectTable
       (column) =>
         `${quote(column.physical)}${column.physical === column.name ? "" : ` as ${quote(column.name)}`}`,
     );
+    const from = `${quote(table.schema)}.${quote(table.table)}`;
     const parsed = (await parse(
-      `select ${columns.join(", ")} from ${quote(table.schema)}.${quote(table.table)}`,
+      `select ${columns.join(", ")} from ${table.where === undefined ? from : `${from} as vx_t where ${table.where}`}`,
     )) as { stmts: { stmt: Node }[] };
     subselects.set(table, parsed.stmts[0]?.stmt as Node);
   }

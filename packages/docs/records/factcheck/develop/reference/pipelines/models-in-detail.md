@@ -101,3 +101,15 @@ Lines are current at commit `80398e30`, 2026-12-06. Written and checked by the w
 | The Code models section: the file pair or `defineModel`; output types; `raw()` and its key; `reads`; what code may not do; `uses`; pool, timeout, memory and retries; rows checked on the worker and written by Volvel in one transaction; **Waiting for a worker**, 10 minutes; preview; not partitioned | `.changeset/pipelines-516.md`; `.changeset/pipelines-517.md`; `.changeset/pipelines-518.md`; `packages/sdk/src/index.ts:886-918`; `packages/sql/src/models.ts:531` | writer, 2026-12-06 | holds |
 | `platform/table-changed`: `mode` includes `history`; `closed` and `gone`, for a history only | `packages/manifest/src/bundle-check.ts:136-170` | writer, 2026-12-06 | holds |
 | `POST …/models/run` takes `full: true` and `range` with `slice` | `packages/cli/src/model-run.ts:200-210`; `.changeset/pipelines-522.md`; `.changeset/pipelines-524.md`; run | writer, 2026-12-06 | holds |
+
+## SQL tests (#629)
+
+Checked by the writer on 2026-12-07, on the branch of #629. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The `sql` row of the tests: `name` required and unique in the model, `description` | `packages/manifest/src/kinds.ts:2187-2219`; `packages/sql/src/models.ts:476` | writer, 2026-12-07 | holds |
+| `this` is the rows the other tests look at: every row of a replace, the rows added or changed, a history's current versions opened or changed, a window's rows | `apps/control-plane/src/kernel/data/model-run.ts:1520-1525,1717-1725`; `apps/control-plane/src/model-runs.test.ts` ("sees only the rows the run wrote"); run of the how-to (6 rows of June 2023) | writer, 2026-12-07 | holds |
+| It may read the tables the model may read, by path; its own table is `this`, never its path | `apps/control-plane/src/kernel/data/derived.ts:255-275`; `packages/sql/src/models.ts:510-525` | writer, 2026-12-07 | holds |
+| Checked as a model's SQL by `volvel build`, every deploy and the editor; must read `this`; described by Postgres at deploy, "Postgres cannot run the test" | `packages/sql/src/models.ts:464-530`; `apps/control-plane/src/kernel/data/derived.ts:309-350`; `apps/control-plane/src/model-runs.test.ts` ("is refused at deploy …") | writer, 2026-12-07 | holds |
+| Runs in the run's transaction with its timeout; counted, the first 20 kept with their columns in order; the sentence | `apps/control-plane/src/kernel/data/model-run.ts:1681,1717-1760`; `packages/manifest/src/kinds.ts:1707` | writer, 2026-12-07 | holds |

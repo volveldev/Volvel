@@ -6,8 +6,10 @@ import {
   type HISTORY_COLUMNS,
   isCodeModel,
   isExtractModel,
+  MODEL_TEST_THIS,
   type ModelBody,
   type ModelExtract,
+  type ModelTest,
   outputColumns,
   type SourceConversion,
   type SourceTypeAnswer,
@@ -244,6 +246,111 @@ export async function rebuiltSelect(
 }
 
 /**
+ * A model's SQL test checked and written again to run (#629): `this` is the model's derived table,
+ * read where its rows are and, with `where`, only the rows the run is writing, which the condition
+ * (the platform's own text, calling the table `vx_t`) picks; any other name is a table the model
+ * may read, read directly as the model's SELECT reads it (decision 0012 §2). Refused with the
+ * query's own words, at the test's field.
+ */
+export async function rebuiltTest(
+  path: string,
+  index: number,
+  test: Extract<ModelTest, { type: "sql" }>,
+  catalog: readonly CatalogTable[],
+  table: CatalogTable,
+  workspaceId: string,
+  where?: string,
+): Promise<CheckedQuery> {
+  const direct = directTables(
+    catalog.filter((one) => one.id !== table.id),
+    workspaceId,
+  );
+  const own = directTables([table], workspaceId).get(table.name) as DirectTable;
+  direct.set(MODEL_TEST_THIS, where === undefined ? own : { ...own, where });
+  const field = `/body/tests/${index}/sql`;
+  let checked: CheckedQuery;
+  try {
+    checked = await checkQuery(test.sql, {
+      schema: querySchema(workspaceId),
+      tables: new Set(direct.keys()),
+      direct,
+    });
+  } catch (error) {
+    if (!(error instanceof QueryRefused)) throw error;
+    throw badRequest("The model is not valid.", [
+      modelIssue({
+        model: path,
+        field,
+        message: error.message.replace("A query reads", "A test's SQL reads"),
+        ...(error.line !== undefined && error.column !== undefined
+          ? { sql: { line: error.line, column: error.column } }
+          : {}),
+      }),
+    ]);
+  }
+  if (checked.parameters > 0) {
+    throw badRequest("The model is not valid.", [
+      issue(
+        path,
+        field,
+        `A test is given nothing when it runs, so its SQL takes no parameters: it uses $${checked.parameters}.`,
+      ),
+    ]);
+  }
+  return checked;
+}
+
+/**
+ * Each of a model's SQL tests described by Postgres against its derived table as the deploy left
+ * it, in the deploy's transaction (#629): a test that names a column the table does not have, or
+ * that Postgres cannot run for any other reason, refuses the deploy in Postgres's words, as a
+ * model's SQL does. Nothing is read.
+ */
+async function describeTests(trx: Trx, resource: AppliedResource, body: ModelBody): Promise<void> {
+  const tests = (body.tests ?? []).flatMap((test, index) =>
+    test.type === "sql" ? [{ test, index }] : [],
+  );
+  if (tests.length === 0) return;
+  const catalog = (await loadCatalog(trx, resource.workspaceId)).filter(
+    (one) => one.status === "active",
+  );
+  const table = catalog.find((one) => one.name === resource.path);
+  if (!table) return;
+  const issues: ProblemIssue[] = [];
+  for (const { test, index } of tests) {
+    const checked = await rebuiltTest(
+      resource.path,
+      index,
+      test,
+      catalog,
+      table,
+      resource.workspaceId,
+    );
+    // In a savepoint: a test Postgres refuses must not end the deploy's transaction before every
+    // test is said.
+    await sql`savepoint vx_test_described`.execute(trx);
+    try {
+      await describeSelect(trx, checked.sql);
+      await sql`release savepoint vx_test_described`.execute(trx);
+    } catch (error) {
+      await sql`rollback to savepoint vx_test_described`.execute(trx);
+      await sql`release savepoint vx_test_described`.execute(trx);
+      const { message } = error as { message?: string };
+      issues.push(
+        issue(
+          resource.path,
+          `/body/tests/${index}/sql`,
+          `Postgres cannot run the test \`${test.name}\`: ${message ?? "it failed"}.`,
+        ),
+      );
+    }
+  }
+  if (issues.length > 0) {
+    throw badRequest(`The model "${resource.path}" cannot build its table.`, issues);
+  }
+}
+
+/**
  * The columns a SELECT gives, named and typed as Postgres describes them, through a temporary
  * view made and dropped in the caller's transaction. Making a view analyses the statement and
  * runs none of it, so nothing is read and nothing a row would raise is raised.
@@ -464,11 +571,14 @@ export async function applyDerivedTable(
     typed = (await describe(trx, resource.path, select.sql)).map(fromSelect);
   }
   const table = derivedBody(resource.path, body, typed);
-  return applyTable(trx, role, resource, {
+  const steps = await applyTable(trx, role, resource, {
     body: table,
     key: modelKey(body),
     ...(body.writeMode === "history" ? { fill: HISTORY_FILL } : {}),
   });
+  // Its SQL tests are described against the table as it now is (#629).
+  await describeTests(trx, resource, body);
+  return steps;
 }
 
 /**
