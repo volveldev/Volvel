@@ -336,13 +336,23 @@ export const ERROR_CODES = {
   ),
   source_read_only: code(
     409,
-    "This kind of data source is read-only in this version",
-    "Its rows can be listed, filtered and read, and copied by an extract model, but not added, changed or deleted. Nothing was written. The response names the kind of database.",
+    "This data source is read-only",
+    "Its rows can be listed, filtered and read, and copied by an extract model, but not added, changed or deleted. Nothing was written. The response says why: a kind of database this version only reads, or a source reached only through a worker.",
   ),
   source_unsupported: code(
     409,
     "This version does not read this kind of data source",
     "The data source names a kind of database this version of Volvel cannot read. The response names it. Nothing was read.",
+  ),
+  source_reached_by_workers: code(
+    409,
+    "This data source is reached only through a worker",
+    "Its binding says only workers of a pool reach it, so Volvel does not connect to it itself. The response names the pool. Its tables, Test and health go through a worker of that pool.",
+  ),
+  no_worker: code(
+    503,
+    "No worker is online to do this",
+    "It is done by a worker of the pool the response names, and none is online, or none answered in time. Start one, or see the tenant's **Workers**, then try again.",
   ),
 
   // Widgets of your own.

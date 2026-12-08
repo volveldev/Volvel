@@ -52,10 +52,12 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * `partition` and `keep`, and a code model given as `source`), so each kind is drafted without a
  * refused card first. #587 added 201, to 21,258, with no new tool: set_up_binding's sentence of
  * each kind of database's config (MySQL, SQL Server) and `connector` naming the three, so such a
- * source is set up without a refused card first. A change that grows it past this raises it here,
+ * source is set up without a refused card first. #593 added 80, to 21,338, with no new tool:
+ * set_up_binding's `reach` and `pool`, bare, so a source only a worker reaches is set up by the
+ * assistant as in the console (decision 0024 §1). A change that grows it past this raises it here,
  * and says why.
  */
-const BUDGET = 21_300;
+const BUDGET = 21_400;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

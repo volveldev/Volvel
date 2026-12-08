@@ -505,10 +505,20 @@ describe("tasks", () => {
     worker.stop();
     await running;
     // The claim said which kinds this worker takes, and which databases it reads (decision 0023 §9).
-    expect(control.bodies[0]).toMatchObject({
-      kinds: ["run", "describe", "deliver", "test-connection", "describe-source", "extract"],
-      connectors: ["postgres"],
-    });
+    const claims = control.bodies.filter((_, at) => control.requests[at] === "POST /claim") as {
+      kinds: string[];
+    }[];
+    const all = ["run", "describe", "deliver", "test-connection", "describe-source", "extract"];
+    expect(claims).toContainEqual(
+      expect.objectContaining({ kinds: [...all, "read-source"], connectors: ["postgres"] }),
+    );
+    // One slot of its four is kept for the short tasks a person waits for (decision 0024 §3).
+    expect(claims).toContainEqual(
+      expect.objectContaining({ kinds: ["read-source", "describe-source", "test-connection"] }),
+    );
+    expect(claims.every((claim) => claim.kinds.length === 3 || claim.kinds.includes("run"))).toBe(
+      true,
+    );
     const done = control.requests.findIndex((request) => request.endsWith("/complete"));
     expect(control.requests[done]).toBe(`POST /tasks/${control.runIds[0]}/complete`);
     expect(control.bodies[done]).toEqual({

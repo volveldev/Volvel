@@ -230,6 +230,24 @@ describe("a tenant's data sources, opened to its own worker (decision 0018)", ()
     expect(found).toEqual({ v4: ["10.20.0.5 . 5432"], v6: ["fd20::5 . 5432"] });
   });
 
+  test("a worker of one pool is refused another pool's source: its lease carries only its own pool's (decision 0024 §8)", async () => {
+    const reach = reachFor("10.20.0.0/16");
+    // `sourceReach(db, tenant, pool)` on the control plane: the clinic's source is read by the
+    // pool `clinic`, the lab's by `lab`. A lease is for one worker, of one pool.
+    const clinic = { host: "10.20.0.5", port: 1433 };
+    const lab = { host: "10.20.0.6", port: 5432 };
+    const forClinic = await reach.elements([clinic]);
+    const forLab = await reach.elements([lab]);
+    expect(forClinic.v4).toEqual(["10.20.0.5 . 1433"]);
+    expect(forLab.v4).toEqual(["10.20.0.6 . 5432"]);
+    // Each worker's user is accepted only for its own set: the lab's worker never reaches the clinic.
+    const statements = reach.statements(10002, forLab);
+    expect(statements).toContain(
+      "add element inet volvel_workers slot10002_4 { 10.20.0.6 . 5432 }",
+    );
+    expect(statements).not.toContain("10.20.0.5");
+  });
+
   test("two tenants' workers on one host never share a set, and an exit empties its user's", () => {
     const reach = reachFor("10.20.0.0/16");
     const one = reach.statements(10001, { v4: ["10.20.0.5 . 5432"], v6: [] });

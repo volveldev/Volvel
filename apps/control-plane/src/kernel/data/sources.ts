@@ -76,10 +76,15 @@ export async function bindSource(
   config: SourceConfig,
   password: string | null | undefined,
   connector: SourceConnectorName = "postgres",
-) {
+  /**
+   * Who reaches it, and the pool that reads it here (decision 0024 §1). Each left out keeps what
+   * is stored; a new binding is reached by the instance, read by its definition's pool.
+   */
+  reaching: { reach?: SourceReach | undefined; pool?: string | null | undefined } = {},
+): Promise<{ created: boolean; credentialDropped: boolean; reachChanged: boolean }> {
   const existing = await trx
     .selectFrom("data_source_binding")
-    .select(["id", "credential", "config", "connector"])
+    .select(["id", "credential", "config", "connector", "reach", "pool"])
     .where("workspace_id", "=", id.workspaceId)
     .where("path", "=", id.path)
     .executeTakeFirst();
@@ -105,13 +110,26 @@ export async function bindSource(
       : password === null
         ? null
         : await sealRow(kernel, trx, "data-source", row, password);
+  const reach = reaching.reach ?? existing?.reach ?? "instance";
+  const pool = reaching.pool === undefined ? (existing?.pool ?? null) : reaching.pool;
   if (existing) {
     await trx
       .updateTable("data_source_binding")
-      .set({ config: JSON.stringify(stored), connector, credential, updated_at: new Date() })
+      .set({
+        config: JSON.stringify(stored),
+        connector,
+        credential,
+        reach,
+        pool,
+        updated_at: new Date(),
+      })
       .where("id", "=", existing.id)
       .execute();
-    return { created: false, credentialDropped: dropped };
+    return {
+      created: false,
+      credentialDropped: dropped,
+      reachChanged: reach !== existing.reach || pool !== existing.pool,
+    };
   }
   await trx
     .insertInto("data_source_binding")
@@ -123,11 +141,19 @@ export async function bindSource(
       config: JSON.stringify(stored),
       connector,
       credential,
+      reach,
+      pool,
       updated_at: new Date(),
     })
     .execute();
-  return { created: true, credentialDropped: false };
+  return { created: true, credentialDropped: false, reachChanged: reach !== "instance" };
 }
+
+/** Who reaches a data source (decision 0024 §1): the instance itself, or only workers of its pool. */
+export type SourceReach = "instance" | "workers";
+
+/** A pool a binding may name: as a worker's pool is named, and not the default pool's own name. */
+export const POOL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** The password a data source holds, opened. For copying it elsewhere. */
 export async function readSourcePassword(
@@ -296,16 +322,32 @@ export async function servedSource(
 export async function sourceReach(
   db: Db | Trx,
   tenantId: string,
+  /** The leased worker's pool: only the sources it reads are opened to it (decision 0024 §8). */
+  pool: string | null,
 ): Promise<{ host: string; port: number }[]> {
+  // A source's pool is its binding's, else its definition's `worker:`, else the default pool, as
+  // `poolOf` reads it. Of either reach: an extract of a source the instance reaches is read by a
+  // worker of its pool too.
   const rows = await sql<{ host: string; port: number }>`
-    select distinct lower(config->>'host') as host, coalesce((config->>'port')::int, 5432) as port
-    from data_source_binding
-    where tenant_id = ${tenantId} and config->>'host' is not null
+    select distinct lower(b.config->>'host') as host,
+      coalesce((b.config->>'port')::int, 5432) as port
+    from data_source_binding b
+    left join resource r
+      on r.workspace_id = b.workspace_id and r.kind = 'data_source' and r.path = b.path
+    where b.tenant_id = ${tenantId} and b.config->>'host' is not null
+      and coalesce(b.pool, r.body->>'worker') is not distinct from ${pool}
     order by 1, 2
     limit 200
   `.execute(db);
   return rows.rows;
 }
+
+/**
+ * The words for reaching a source only workers reach from the control plane (decision 0024 §1):
+ * nothing on the control plane opens it.
+ */
+export const reachedByWorkersWords = (path: string, pool: string | null) =>
+  `"${path}" is reached only through a worker of ${pool ? `the "${pool}" pool` : "the default pool"}: Volvel does not connect to it itself.`;
 
 /** A connection to a bound source. Pools are reused until the binding changes. */
 export async function openSource(
@@ -323,6 +365,22 @@ export async function openSource(
     .where("path", "=", path)
     .executeTakeFirst();
   if (!binding) throw notFound(`A binding for the data source ${path}`);
+  // Never opened here: no pool, no `select 1`, no catalog (decision 0024 §1). Its reads are
+  // tasks on a worker of its pool.
+  if (binding.reach === "workers") {
+    const declared = await db
+      .selectFrom("resource")
+      .select(sql<string | null>`body->>'worker'`.as("pool"))
+      .where("workspace_id", "=", workspaceId)
+      .where("kind", "=", "data_source")
+      .where("path", "=", path)
+      .executeTakeFirst();
+    throw new HttpError(
+      409,
+      "source_reached_by_workers",
+      reachedByWorkersWords(path, binding.pool ?? declared?.pool ?? null),
+    );
+  }
   const connector = await usableBinding(db, workspaceId, path, binding);
   if (!READ_HERE.has(connector)) {
     // Never a Postgres connection to a MySQL or SQL Server address.

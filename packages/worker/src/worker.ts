@@ -16,6 +16,7 @@ import {
   type Job,
   type LogEntry,
   READ_CONNECTORS,
+  SHORT_TASK_KINDS,
   TASK_KINDS,
   type TaskJob,
 } from "./context.js";
@@ -362,7 +363,12 @@ export class Worker {
   async run(): Promise<"stopped" | "idle" | "refused"> {
     await mkdir(this.#cacheDir, { recursive: true });
     let reason: "stopped" | "idle" | "refused" = "stopped";
-    const slots = Array.from({ length: this.#options.concurrency ?? 4 }, async () => {
+    const concurrency = this.#options.concurrency ?? 4;
+    const slots = Array.from({ length: concurrency }, async (_, slot) => {
+      // Of more than one slot, the first is kept for short tasks a person waits for (decision
+      // 0024 §3): a read waited 4.4 s behind an extract in a worker whose slots were all busy.
+      const kinds: readonly string[] =
+        concurrency > 1 && slot === 0 ? SHORT_TASK_KINDS : ["run", ...TASK_KINDS];
       while (!this.#stopping) {
         if (this.#shortOfMemory()) {
           this.#shortSince ??= Date.now();
@@ -383,7 +389,7 @@ export class Worker {
         }
         this.#shortSince = undefined;
         try {
-          const job = await this.#claim();
+          const job = await this.#claim(kinds);
           if (job) {
             this.#inFlight += 1;
             try {
@@ -512,7 +518,7 @@ export class Worker {
     }
   }
 
-  async #claim(): Promise<Claimed | null> {
+  async #claim(kinds: readonly string[]): Promise<Claimed | null> {
     const abort = new AbortController();
     this.#claims.add(abort);
     try {
@@ -523,7 +529,7 @@ export class Worker {
           workerId: this.id,
           version: WORKER_VERSION,
           waitSeconds: this.#options.claimWaitSeconds ?? 20,
-          kinds: ["run", ...TASK_KINDS],
+          kinds,
           connectors: [...READ_CONNECTORS],
           ...(this.#options.machine
             ? {

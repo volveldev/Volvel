@@ -18,12 +18,19 @@ import {
 import { forgetHealth } from "../kernel/data/health.js";
 import { deleteRow, findRows, getRow, insertRows, updateRow } from "../kernel/data/rows.js";
 import { bindSourceAs, checkSourceAs } from "../kernel/data/source-binding.js";
+import { poolSaid } from "../kernel/data/source-descriptions.js";
+import {
+  poolPresence,
+  refuseWriteThroughWorkers,
+  tablesReadByWorkers,
+} from "../kernel/data/source-reach.js";
 import { closeUnboundFindings } from "../kernel/data/source-versions.js";
 import {
   boundConnector,
   checkSourceConfig,
   closeSource,
   declaredConnector,
+  POOL_NAME,
   onSource as runOnSource,
   type SourceConfig,
   setUpAgainWords,
@@ -63,6 +70,12 @@ const sameKinds: [SourceConnectorName] extends [Static<typeof SourceConnectorTyp
     : never
   : never = true;
 void sameKinds;
+
+/** Who reaches a data source (decision 0024 §1). */
+const SourceReachType = Type.Union([Type.Literal("instance"), Type.Literal("workers")]);
+
+/** A pool a binding may name (decision 0024 §1): as a worker's pool is named, not `default`. */
+const PoolName = Type.String({ pattern: POOL_NAME.source, minLength: 1, maxLength: 63 });
 
 /** A table of the source as the source names it: it is looked up in the source's own list before it is used. */
 const TableName = Type.String({ minLength: 1, maxLength: 63 });
@@ -138,7 +151,9 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Reach a bound data source now, and keep how it went",
           description:
             "Asks the source the smallest question there is. An unreachable source is an " +
-            "answer with `ok` false, not an error.",
+            "answer with `ok` false, not an error. A source reached only by workers is asked by " +
+            "a worker of its pool, and the request waits for it, up to 30 seconds (decision " +
+            "0024): with no worker of the pool online, it is answered at once with `503 no_worker`.",
           tags: ["data sources"],
           params: WildParams,
           response: {
@@ -151,7 +166,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           },
         },
       },
-      async ({ ctx, params }) => {
+      async ({ ctx, params, raw }) => {
         const path = wildPath(params);
         const bound = await db
           .selectFrom("data_source_binding")
@@ -160,11 +175,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("path", "=", path)
           .executeTakeFirst();
         if (!bound) throw notFound("A binding for the data source");
-        const result = await checkSourceAs(kernel, (change) => ctx.mutate(change), {
-          tenantId: params.t,
-          workspaceId: params.w,
-          path,
-        });
+        const result = await checkSourceAs(
+          kernel,
+          (change) => ctx.mutate(change),
+          { tenantId: params.t, workspaceId: params.w, path },
+          // A person who went away while a worker was asked leaves no task behind.
+          { gone: () => raw.socket.destroyed },
+        );
         return result;
       },
     );
@@ -207,10 +224,57 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   hasPassword: Type.Boolean(),
                   ...CredentialSet,
                   updatedAt: NullableTime,
+                  reach: Type.Union([SourceReachType, Type.Null()], {
+                    description:
+                      "Who reaches it here: `instance`, Volvel itself, or `workers`, only a worker of its pool, through tasks, read-only (decision 0024). Null when it is not bound.",
+                  }),
+                  pool: Type.Union([Type.String(), Type.Null()], {
+                    description:
+                      "The pool its binding here names. Null: its definition's `worker:`, else the default pool.",
+                  }),
+                  readBy: Type.Object(
+                    {
+                      pool: Type.Union([Type.String(), Type.Null()], {
+                        description: "Null for the default pool.",
+                      }),
+                      by: Type.Union([
+                        Type.Literal("binding"),
+                        Type.Literal("definition"),
+                        Type.Literal("default"),
+                      ]),
+                    },
+                    {
+                      description:
+                        "The pool of workers that reads it here, and who names that pool: its binding, its definition's `worker:`, or neither.",
+                    },
+                  ),
+                  workers: Type.Union(
+                    [
+                      Type.Object({
+                        online: Type.Boolean({
+                          description:
+                            "A worker of its pool was seen in the last minute, or the instance starts the default pool's.",
+                        }),
+                        lastSeenAt: NullableTime,
+                      }),
+                      Type.Null(),
+                    ],
+                    {
+                      description:
+                        "For a source reached by workers: whether a worker of its pool is online to read it. Null otherwise.",
+                    },
+                  ),
                   health: Type.Union([
                     Type.Object(
                       {
                         ok: Type.Boolean(),
+                        state: Type.Union(
+                          [Type.Literal("ok"), Type.Literal("failing"), Type.Literal("unknown")],
+                          {
+                            description:
+                              "`unknown`: the last check was not made, as no worker took it. `ok` and `problem` are then what the check before found.",
+                          },
+                        ),
                         problem: Type.Union([Type.String(), Type.Null()]),
                         latencyMs: Type.Union([Type.Integer(), Type.Null()]),
                         checkedAt: Time,
@@ -251,6 +315,19 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("workspace_id", "=", params.w)
           .where("kind", "=", "data_source")
           .execute();
+        const at = { tenantId: params.t, workspaceId: params.w };
+        const pools = new Map(
+          await Promise.all(
+            paths.map(async (path) => [path, await poolSaid(db, params.w, path)] as const),
+          ),
+        );
+        // Whether a worker is online to read each source only workers reach, by its pool.
+        const presence = new Map<string | null, Awaited<ReturnType<typeof poolPresence>>>();
+        for (const binding of bindings) {
+          if (binding.reach !== "workers") continue;
+          const pool = pools.get(binding.path)?.pool ?? null;
+          if (!presence.has(pool)) presence.set(pool, await poolPresence(kernel, at, pool));
+        }
         return {
           items: paths.map((path) => {
             const coming = arrives.find((row) => row.path === path);
@@ -262,6 +339,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             const check = binding ? checks.find((row) => row.path === path) : undefined;
             const declared = definition ? declaredConnector(definition) : null;
             const bound = binding ? boundConnector(binding) : null;
+            const readBy = pools.get(path) ?? { pool: null, by: "default" as const };
+            const online = binding?.reach === "workers" ? presence.get(readBy.pool) : undefined;
             return {
               path,
               description: definition?.description ?? "",
@@ -279,9 +358,16 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               hasPassword: Boolean(binding?.credential),
               ...setBy(binding),
               updatedAt: isoOrNull(binding?.updated_at ?? null),
+              reach: binding?.reach ?? null,
+              pool: binding?.pool ?? null,
+              readBy: { pool: readBy.pool, by: readBy.by },
+              workers: online
+                ? { online: online.online, lastSeenAt: isoOrNull(online.lastSeenAt) }
+                : null,
               health: check
                 ? {
                     ok: check.ok,
+                    state: check.state ?? (check.ok ? ("ok" as const) : ("failing" as const)),
                     problem: check.problem,
                     latencyMs: check.latency_ms,
                     checkedAt: check.checked_at.toISOString(),
@@ -300,7 +386,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Bind an external database in this workspace",
           description:
-            "`config` is checked against the settings of the kind of database it is for: `connector`, else what the data source's definition declares, else `postgres`. A `postgres` binding takes host, port, database, user, schema and ssl; `mysql` host, port, database, user and tls; `sqlserver` host, port, database, schema, signIn and tls. The port is stored written out. Leave `password` out to keep the stored one, when the kind of database, host, port and user are the same and encryption is not weakened; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it.",
+            "`config` is checked against the settings of the kind of database it is for: `connector`, else what the data source's definition declares, else `postgres`. A `postgres` binding takes host, port, database, user, schema and ssl; `mysql` host, port, database, user and tls; `sqlserver` host, port, database, schema, signIn and tls. The port is stored written out. Leave `password` out to keep the stored one, when the kind of database, host, port and user are the same and encryption is not weakened; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it. " +
+            "`reach` and `pool` say who reaches it (decision 0024): left out, they stay as they are (a new binding: `instance`, and its definition's pool). With `reach: workers`, Volvel never connects to it: its Test, health and tables go through a worker of the pool, and it is read-only. Changing either closes Volvel's connection to it and forgets its health; turning `workers` on asks a worker to read its tables.",
           tags: ["data sources"],
           params: WildParams,
           body: Type.Object({
@@ -314,6 +401,18 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             password: Type.Optional(
               Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),
             ),
+            reach: Type.Optional(
+              Type.Union(SourceReachType.anyOf, {
+                description:
+                  "Who reaches it: `instance` (Volvel itself) or `workers` (only a worker of its pool, read-only).",
+              }),
+            ),
+            pool: Type.Optional(
+              Type.Union([PoolName, Type.Null()], {
+                description:
+                  "The pool of workers that reads it in this workspace, over its definition's `worker:`. Null: the definition's, else the default pool.",
+              }),
+            ),
           }),
           response: { 204: NoContent },
         },
@@ -324,6 +423,11 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body.connector ?? (await connectorDeclared(params.w, path)) ?? "postgres";
         checkSourceConfig(sourceConfigIssues(connector, body.config, "/body/config"));
         const config = body.config as unknown as SourceConfig;
+        if (body.pool === "default") {
+          throw badRequest(
+            'The default pool is the one a binding names by leaving `pool` out or null: "default" is not a pool of its own.',
+          );
+        }
         await bindSourceAs(
           kernel,
           (change) => ctx.mutate(change),
@@ -331,6 +435,11 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           config,
           body.password,
           connector,
+          {
+            reach: body.reach,
+            pool: body.pool,
+            askedBy: ctx.principal.type === "member" ? ctx.principal.id : null,
+          },
         );
         return reply.code(204).send(null);
       },
@@ -383,11 +492,20 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.workspace("data_source:read") },
         schema: {
           summary: "The tables of a bound data source",
-          description: "The tables the data source lists, read from the source itself.",
+          description:
+            "The tables the data source lists, read from the source itself. For a source reached only by workers (decision 0024), the tables as a worker of its pool last read them, with `describedAt`: nothing is read from the source by this call, and every table is read-only. Ask for them to be read again with `POST …/data-source-reads/*`.",
           tags: ["data sources"],
           params: WildParams,
           response: {
             200: Type.Object({
+              reach: SourceReachType,
+              pool: Type.Union([Type.String(), Type.Null()], {
+                description: "The pool of workers that reads it here. Null for the default pool.",
+              }),
+              describedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()], {
+                description:
+                  "For a source reached only by workers: when a worker last read its tables. Null when none has, and for a source Volvel reads itself, whose tables are read now.",
+              }),
               items: Type.Array(
                 Type.Object({
                   name: Type.String(),
@@ -431,10 +549,31 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ params }) => {
         const path = wildPath(params);
+        const at = { tenantId: params.t, workspaceId: params.w };
+        const binding = await db
+          .selectFrom("data_source_binding")
+          .select("reach")
+          .where("workspace_id", "=", params.w)
+          .where("path", "=", path)
+          .executeTakeFirst();
+        const { pool } = await poolSaid(db, params.w, path);
+        // Never opened here: what a worker last read, kept until read again (decision 0024 §5).
+        if (binding?.reach === "workers") {
+          const read = await tablesReadByWorkers(db, at, path);
+          return {
+            reach: "workers" as const,
+            pool,
+            describedAt: read.describedAt?.toISOString() ?? null,
+            items: read.items,
+          };
+        }
         const tables = await onSource(params, path, (source) =>
           sourceTables(source.db, source.schema),
         );
         return {
+          reach: "instance" as const,
+          pool,
+          describedAt: null,
           items: tables.map((table) => ({
             name: table.name,
             key: table.key,
@@ -502,6 +641,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             : [body];
         if (rows.length === 0 || rows.length > 1000)
           throw badRequest("Send between 1 and 1,000 rows.");
+        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
         const items = await onSource(params, path, async (source) =>
           insertRows(
             source.db,
@@ -559,6 +699,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // (kernel/data/sources.ts) maps a source's column types to text, number, json and the
         // like, never "file", and the files Volvel stores are named only by a workspace table's
         // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
+        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
         const row = await onSource(params, path, async (source) =>
           updateRow(
             source.db,
@@ -587,6 +728,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }, reply) => {
         const path = wildPath(params);
+        await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
         await onSource(params, path, async (source) =>
           deleteRow(
             source.db,

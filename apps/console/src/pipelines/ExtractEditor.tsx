@@ -296,28 +296,41 @@ export function ExtractSourceFields({
   );
 }
 
-/** One table of the source, from what a worker last read, with the read's time and its states. */
-function SourceTablePicker({
+/** Asks a worker to read the source's tables again, busy while a read goes. */
+export function ReadTablesButton({
+  reads,
+  read,
+}: {
+  reads: ReturnType<typeof useSourceReads>;
+  /** Whether anything was read before: "Read the tables again", else "Read the tables". */
+  read: boolean;
+}) {
+  return (
+    <Button size="small" loading={reads.reading} onClick={() => void reads.readAgain()}>
+      <RefreshCw aria-hidden="true" size={14} />{" "}
+      {read ? "Read the tables again" : "Read the tables"}
+    </Button>
+  );
+}
+
+/**
+ * How a worker's read of a source's tables goes: asked, waiting for a worker of its pool, failed
+ * for want of one or in the source's words. The extract editor's table picker and the source page
+ * of a source only workers reach show it (POLISH-002, POLISH-013).
+ */
+export function SourceReadState({
   link,
   reads,
   source,
-  table,
-  readOnly,
-  error,
   said,
-  onTable,
 }: {
   link: string;
   reads: ReturnType<typeof useSourceReads>;
   source: string;
-  table: string;
-  readOnly: boolean;
-  error?: string | undefined;
-  /** What the source's last check said is wrong, already shown above: not said twice. */
+  /** What the source's last check said is wrong, already shown: not said twice. */
   said?: string | null | undefined;
-  onTable: (table: ReadTableOfSource | undefined, name: string) => void;
 }) {
-  const { read, reading, slow, askFailed, readAgain } = reads;
+  const { read, reading, slow, askFailed } = reads;
   const data = read.data;
   const failure = data?.reading?.status === "failed" ? data.reading : undefined;
   // A read that failed for the reason the source's check gives is said once, by that notice.
@@ -325,34 +338,8 @@ function SourceTablePicker({
     failure && !failure.noWorker && said && failure.error?.trim() === said.trim()
       ? undefined
       : failure;
-  const old =
-    data?.describedAt !== null &&
-    data?.describedAt !== undefined &&
-    Date.now() - new Date(data.describedAt).getTime() > OLD_MS;
-  const again = (
-    <Button size="small" loading={reading} onClick={() => void readAgain()}>
-      <RefreshCw aria-hidden="true" size={14} />{" "}
-      {data?.items.length || data?.gone.length ? "Read the tables again" : "Read the tables"}
-    </Button>
-  );
-  const gone = table !== "" && (data?.gone ?? []).includes(table);
-  const known = data?.items.find((one) => one.name === table);
   return (
-    <section aria-label="Its table" className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <SectionLabel>Table</SectionLabel>
-        {data ? again : null}
-      </div>
-      {read.error ? (
-        <Notice
-          tone="danger"
-          action={<Button onClick={() => void read.reload()}>Try again</Button>}
-        >
-          What a worker read of {source} could not be shown: {read.error.message}
-        </Notice>
-      ) : !data ? (
-        <Loading what={`the tables of ${source}`} />
-      ) : null}
+    <>
       {data?.noReader ? <NoSourceReader words={data.noReader} link={link} /> : null}
       {reading ? (
         <p className="m-0 text-body-sm text-ink-muted" role="status">
@@ -385,6 +372,64 @@ function SourceTablePicker({
           </span>
         </Notice>
       ) : null}
+    </>
+  );
+}
+
+/** Whether the latest read of a source's tables failed, and was not said by its check already. */
+const readFailed = (reads: ReturnType<typeof useSourceReads>) =>
+  reads.read.data?.reading?.status === "failed";
+
+/** One table of the source, from what a worker last read, with the read's time and its states. */
+function SourceTablePicker({
+  link,
+  reads,
+  source,
+  table,
+  readOnly,
+  error,
+  said,
+  onTable,
+}: {
+  link: string;
+  reads: ReturnType<typeof useSourceReads>;
+  source: string;
+  table: string;
+  readOnly: boolean;
+  error?: string | undefined;
+  /** What the source's last check said is wrong, already shown above: not said twice. */
+  said?: string | null | undefined;
+  onTable: (table: ReadTableOfSource | undefined, name: string) => void;
+}) {
+  const { read, reading } = reads;
+  const data = read.data;
+  const failed = readFailed(reads);
+  const old =
+    data?.describedAt !== null &&
+    data?.describedAt !== undefined &&
+    Date.now() - new Date(data.describedAt).getTime() > OLD_MS;
+  const again = (
+    <ReadTablesButton reads={reads} read={Boolean(data?.items.length || data?.gone.length)} />
+  );
+  const gone = table !== "" && (data?.gone ?? []).includes(table);
+  const known = data?.items.find((one) => one.name === table);
+  return (
+    <section aria-label="Its table" className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <SectionLabel>Table</SectionLabel>
+        {data ? again : null}
+      </div>
+      {read.error ? (
+        <Notice
+          tone="danger"
+          action={<Button onClick={() => void read.reload()}>Try again</Button>}
+        >
+          What a worker read of {source} could not be shown: {read.error.message}
+        </Notice>
+      ) : !data ? (
+        <Loading what={`the tables of ${source}`} />
+      ) : null}
+      <SourceReadState link={link} reads={reads} source={source} said={said} />
       {data && data.items.length === 0 && !reading ? (
         <EmptyState title={`No worker has read the tables of ${source} yet`}>
           A worker of {poolWords(data.pool)} reads them from the source, as an extract will.{" "}

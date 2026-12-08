@@ -27,6 +27,7 @@ import {
   updateRow,
   withData,
 } from "../kernel/data/rows.js";
+import { refuseWriteThroughWorkers } from "../kernel/data/source-reach.js";
 import { openSource, servedSource, sourceFailure, sourceTable } from "../kernel/data/sources.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { readConnection, readGroupMember } from "../kernel/execution/bindings.js";
@@ -136,6 +137,7 @@ const TaskJob = Type.Object({
     Type.Literal("test-connection"),
     Type.Literal("describe-source"),
     Type.Literal("extract"),
+    Type.Literal("read-source"),
   ]),
   taskId: Id,
   workspaceId: Id,
@@ -402,6 +404,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           // A worker that hung up while this waited is handed nothing: woken by the work
           // that arrived, the claim would otherwise take it for no one.
           if (gone()) return { job: null };
+          // Listening before looking: work that arrives while this looks wakes the wait below at
+          // once, instead of being slept through for a second (decision 0024 §3).
+          const armed = await kernel.stream.armWork(worker.tenantId);
           // A task first: each is short, and someone is often waiting on it.
           const task = body.kinds
             ? await claimTask(
@@ -414,6 +419,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               )
             : undefined;
           if (task) {
+            armed.cancel();
             return {
               job: {
                 kind: task.kind,
@@ -431,6 +437,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ? await claimRun(kernel, worker, body.workerId, gone, machine)
             : undefined;
           if (claimed) {
+            armed.cancel();
             const { run } = claimed;
             const bundle = await db
               .selectFrom("bundle")
@@ -464,13 +471,13 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               },
             };
           }
-          if (gone() || Date.now() >= deadline) return { job: null };
+          if (gone() || Date.now() >= deadline) {
+            armed.cancel();
+            return { job: null };
+          }
           // Woken as soon as one of the tenant's runs or tasks changes, which is when a
           // job may be ready; a retry that comes due later is found on the next look.
-          await kernel.stream.waitForWork(
-            worker.tenantId,
-            Math.min(CLAIM_LOOK_MS, Math.max(0, deadline - Date.now())),
-          );
+          await armed.wait(Math.min(CLAIM_LOOK_MS, Math.max(0, deadline - Date.now())));
         }
       },
     );
@@ -687,6 +694,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             details: {
               taskId: task.id,
               kind: task.kind,
+              // What a person's read asked of it (decision 0024 §10).
+              ...(typeof task.request.op === "string" ? { op: task.request.op } : {}),
               ...(typeof model === "string" ? { model } : {}),
               workerId: task.worker_id,
             },
@@ -1251,6 +1260,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const path = body.source;
           if (!(script.uses.sources ?? []).includes(path)) {
             throw forbiddenBecause(`This needs a declared use of the data source "${path}".`);
+          }
+          // A source only workers reach is only read (decision 0024 §4), in the rows routes' words.
+          if (body.op === "insert" || body.op === "update" || body.op === "delete") {
+            await refuseWriteThroughWorkers(
+              db,
+              { tenantId: run.tenant_id, workspaceId: run.workspace_id },
+              await pathNow(db, run.workspace_id, path, "data_source"),
+            );
           }
           try {
             const now = await pathNow(db, run.workspace_id, path, "data_source");

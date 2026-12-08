@@ -43,7 +43,7 @@ export type ToRunner =
       manifests?: BundleManifest[];
       /** The connection the task is about, read by the worker. */
       bound?: Bound;
-      /** The data source an `extract` or `describe-source` task reads, read by the worker. */
+      /** The data source an `extract`, `describe-source` or `read-source` task reads, read by the worker. */
       source?: ServedSource;
       /** What private addresses the source may be at, for a managed worker. */
       sourceAllowance?: SourceAllowance;
@@ -219,6 +219,13 @@ async function task(message: Extract<ToRunner, { t: "task" }>) {
     let result: unknown;
     if (job.kind === "describe-source") {
       result = await describeSource(message);
+    } else if (job.kind === "read-source") {
+      if (!message.source) throw new Error("The task names no data source.");
+      // Loaded only here, as the reader is: every run starts a runner.
+      const { readSource } = await import("./read-source.js");
+      result = await readSource(job.request, message.source, {
+        allowance: message.sourceAllowance,
+      });
     } else if (job.kind === "extract") {
       if (!message.source) throw new Error("The task names no data source.");
       // Loaded only here, as the reader is: every run starts a runner.
