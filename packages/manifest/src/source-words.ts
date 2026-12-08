@@ -2,8 +2,13 @@
  * What a data source refused, or could not do, in words a person can act on (decision 0018 §3).
  * One list, so that the control plane (an app's rows, a widget, a script's `uses.sources`) and a
  * worker reading a source for an extract say the same thing about the same fault. Each engine's
- * codes are read here: Postgres's SQLSTATEs, and the `code` MySQL's driver (`mysql2`) gives.
+ * codes are read here: Postgres's SQLSTATEs, and the `code` MySQL's driver (`mysql2`) gives. SQL
+ * Server's refusals have their own reading (`source-words-sqlserver.ts`), by the codes only its
+ * driver gives.
  */
+import { isSqlServerError, sqlserverProblem } from "./source-words-sqlserver.js";
+
+export * from "./source-words-sqlserver.js";
 
 /** A fault of the source's, as an answer: a status for the control plane, a code and the words. */
 export interface SourceProblem {
@@ -53,6 +58,7 @@ export function sourceProblem(
    */
   at?: { host: string; port: number },
 ): SourceProblem | undefined {
+  if (isSqlServerError(error)) return sqlserverProblem(path, error, at);
   const code = String((error as { code?: unknown } | null)?.code ?? "");
   const message = String((error as { message?: unknown } | null)?.message ?? "");
   const network = NETWORK_CODES.includes(code) || /timeout|terminated/i.test(message);

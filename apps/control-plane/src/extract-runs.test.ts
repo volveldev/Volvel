@@ -534,6 +534,13 @@ describe("an extract's run on the worker", () => {
 
   test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {
     await stopWorker();
+    // The worker just stopped reads SQL Server: it is taken as gone, so the pool's only worker
+    // online is the old one below.
+    await t.db
+      .updateTable("worker")
+      .set({ last_seen_at: new Date(Date.now() - 86_400_000) })
+      .where("tenant_id", "=", tenant)
+      .execute();
     // The source as a definition naming SQL Server will (#587), and a worker of the pool that
     // says nothing of what it reads, as one older than 0.12: it reads Postgres only.
     await sql`update resource set body = jsonb_set(body, '{connector}', '"sqlserver"')

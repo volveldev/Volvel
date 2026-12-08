@@ -445,6 +445,12 @@ importers:
       pg-copy-streams:
         specifier: ^7.0.0
         version: 7.0.0
+      tarn:
+        specifier: ^3.0.2
+        version: 3.1.2
+      tedious:
+        specifier: ^20.4.3
+        version: 20.4.3
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
@@ -455,9 +461,6 @@ importers:
       '@types/pg-copy-streams':
         specifier: ^1.2.5
         version: 1.2.5
-      tedious:
-        specifier: ^20.4.3
-        version: 20.4.3
 
   packages/docs:
     devDependencies:
@@ -758,10 +761,16 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      tedious:
+        specifier: ^20.4.3
+        version: 20.4.3
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      '@volvel/db':
+        specifier: workspace:*
+        version: link:../db
 
 packages:
 
@@ -3853,6 +3862,10 @@ packages:
   tapable@2.3.3:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
+
+  tarn@3.1.2:
+    resolution: {integrity: sha512-3RTvqKZcK/17jnJ8rMKFXbyNogywTs1z0gVPPwFsJGX46rkmUHOdIaSQ/aVO1rS7nH+soiXiWk7rvUXxndm8Dg==}
+    engines: {node: '>=8.0.0'}
 
   tedious@20.4.3:
     resolution: {integrity: sha512-ivH+3CjagU2fndrUeqKsWH5n8SOhyn74RYYTL8Rjcgz/4Sbvqjj/zcg5mpTAmOYnXxr0+59nQShv0HMmMaSQZA==}
@@ -7413,6 +7426,8 @@ snapshots:
   tailwindcss@4.3.5: {}
 
   tapable@2.3.3: {}
+
+  tarn@3.1.2: {}
 
   tedious@20.4.3:
     dependencies:

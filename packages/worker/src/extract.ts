@@ -58,8 +58,12 @@ export interface ExtractSummary {
   highMark: string | null;
   /** The table as the snapshot's check read it, for the source's history (decision 0026 §3). */
   described?: SourceTable | null;
-  /** `none` for a read that was not one moment: a MySQL table that keeps no snapshot (MyISAM). */
-  isolation?: "none";
+  /**
+   * How the read was one moment, where the database chose: `none` for a MySQL table that keeps no
+   * snapshot (MyISAM); SQL Server's `snapshot`, `read committed snapshot` or `read committed`
+   * (decision 0023 §5).
+   */
+  isolation?: string;
 }
 
 /** How many rows back a refused value's key is still known: more than the chunks in flight. */

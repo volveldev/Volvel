@@ -15,6 +15,10 @@
     "./testing-sources": {
       "types": "./dist/testing-sources.d.ts",
       "default": "./dist/testing-sources.js"
+    },
+    "./external-sqlserver": {
+      "types": "./dist/external-sqlserver.d.ts",
+      "default": "./dist/external-sqlserver.js"
     }
   },
   "files": [
@@ -27,11 +31,12 @@
     "pg": "^8.23.1",
     "pg-boss": "^12.40.0",
     "pg-copy-streams": "^7.0.0",
+    "tarn": "^3.0.2",
+    "tedious": "^20.4.3",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "@types/pg-copy-streams": "^1.2.5",
-    "tedious": "^20.4.3"
+    "@types/pg-copy-streams": "^1.2.5"
   }
 }

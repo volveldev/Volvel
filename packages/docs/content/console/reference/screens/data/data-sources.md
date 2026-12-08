@@ -78,7 +78,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 ## A source's page
 
-A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure.
+A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure. When no table of it may be written, as for a SQL Server source, it says the rows are read there directly.
 
 Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows). Under the list of tables, **Models that copy it** lists the extracts that copy a table of the source, each a link to the model editor, those of the chosen table first; past three, the rest are under **and N more**; with none it offers **Make an extract**, which opens New model with the source chosen.
 
@@ -86,6 +86,7 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 | --- | --- |
 | Loading, or the source could not be reached | The page's loading state, or a notice with the reason and **Try again**. A database that does not support SSL while **Encrypt the connection** is **Yes** gives the notice 'The data source "…" does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server.', and **Test** says the same. |
 | A reader | **Test**, **Change** and **Remove from here** are off, as they are on the list, and the reason shows when you point at them. |
+| A SQL Server database that does not allow snapshot reads | A notice above the tables: "This database does not allow snapshot reads, so a copy may mix rows changed during it. Ask its administrator to allow them: ALTER DATABASE [<database>] SET ALLOW_SNAPSHOT_ISOLATION ON." The run of an extract that copies it says the same. |
 | The schema has no tables | "No tables found": "The database was reached, but the schema it is connected to has no tables." |
 
 ### A source reached by workers only
@@ -94,7 +95,8 @@ Its page never reaches the database itself. Its description says it is reached o
 
 ## What a source can be
 
-- **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
+- **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written: a table's page says "SQL Server sources are read-only in this version. Its rows are shown here, not changed.", and a write through the API is refused with `source_read_only`. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
+- **SQL Server signs in with a SQL login.** The login and its password are kept as any source's password is. A wrong one is said as 'The data source "…" refused the SQL login or its password.' Signing in with Microsoft Entra ID, Windows (NTLM) or Kerberos is not offered.
 - **Base tables only.** Views are not listed. The tables are those of the one schema named when it was connected.
 - **Types.** A column of type text, integer, number, boolean, timestamp, date, JSON or UUID is shown and can be written. A column of any other type is shown as its database type and cannot be written.
 - **Keys.** A table with a single-column primary key can have its rows changed and deleted. One without says "This table has no primary key, so rows can be added but not changed or deleted."

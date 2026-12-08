@@ -3,6 +3,7 @@ import { SOURCE_CONNECTORS, type SourceConnectorName } from "@volvel/manifest";
 import { HttpError } from "../errors.js";
 import { mysqlDialect } from "./dialects/mysql.js";
 import { postgresDialect } from "./dialects/postgres.js";
+import { sqlserverDialect } from "./dialects/sqlserver.js";
 import type { Bucket, ColumnMeta, Row, RowTarget } from "./rows.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: rows of a custom table have no fixed shape
@@ -122,6 +123,21 @@ export interface RowDialect {
   failure(error: unknown): RowFailure | undefined;
   /** Bound values one statement may carry: 65,535 for Postgres and MySQL, 2,100 for SQL Server. */
   maxParameters: number;
+  /**
+   * What orders rows where nothing else does, for an engine whose page needs an order (SQL
+   * Server's `offset … fetch`): `order by (select null)`. Absent: nothing is written.
+   */
+  unordered?(): Sql;
+  /**
+   * Whether an `order by` term is written over the expression rather than its name in the select
+   * list: SQL Server takes a select list's name only bare, never inside `case`.
+   */
+  ordersByExpression?: boolean;
+  /**
+   * A sum or an average that gives Postgres's answer: SQL Server averages integers as integers and
+   * sums them in the column's own size. Absent: `sum(x)`, `avg(x)`.
+   */
+  total?(fn: "sum" | "avg", ref: Sql, type: string): Sql | undefined;
 
   // ----- Writing -----
 
@@ -189,12 +205,19 @@ export interface RowWriter {
 /**
  * The dialect of each engine this version speaks: the one list of what it reads. A source of
  * another kind is refused with `source_unsupported` before a connection is opened (`openSource`).
- * SQL Server's is added with its sources (#591).
  */
 export const ROW_DIALECTS: Partial<Record<RowConnector, RowDialect>> = {
   postgres: postgresDialect,
   mysql: mysqlDialect,
+  sqlserver: sqlserverDialect,
 };
+
+/**
+ * Why a source of an engine this version only reads takes no writes: the refusal of a write, and
+ * what its table's page says above its rows (POLISH-010), in the same words.
+ */
+export const readOnlyWords = (connector: RowConnector) =>
+  `${CONNECTOR_TITLES[connector]} sources are read-only in this version.`;
 
 /** The dialect a table's rows are read and written in: a workspace's table is Postgres. */
 export function dialectOf(target: Pick<RowTarget, "connector">): RowDialect {
@@ -213,10 +236,6 @@ export function dialectOf(target: Pick<RowTarget, "connector">): RowDialect {
 export function writerOf(target: Pick<RowTarget, "connector">): RowWriter {
   const dialect = dialectOf(target);
   if (!dialect.write)
-    throw new HttpError(
-      409,
-      "source_read_only",
-      `${CONNECTOR_TITLES[dialect.connector]} sources are read-only in this version.`,
-    );
+    throw new HttpError(409, "source_read_only", readOnlyWords(dialect.connector));
   return dialect.write;
 }

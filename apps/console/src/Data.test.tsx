@@ -643,6 +643,41 @@ test("a source's column the database fills in is not asked for when a row is add
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({ name: "Bo" });
 });
 
+test("a SQL Server source is read only, and says when its copies may not be one moment (#591)", async () => {
+  localStorage.clear();
+  resetPreferences();
+  const note =
+    "This database does not allow snapshot reads, so a copy may mix rows changed during it. Ask its administrator to allow them: ALTER DATABASE [ledger] SET ALLOW_SNAPSHOT_ISOLATION ON.";
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+    200,
+    {
+      note,
+      items: [
+        {
+          name: "visit",
+          key: "id",
+          writes: { insert: false, update: false, delete: false },
+          readOnly: "SQL Server sources are read-only in this version.",
+          columns: [{ name: "id", type: "integer", required: true, writable: false }],
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/visit/erp`] = () => [
+    200,
+    { items: [{ id: 41 }], nextCursor: null },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  await screen.findByText("41");
+  expect(screen.getByText(note)).toBeTruthy();
+  expect(
+    screen.getByText(
+      "SQL Server sources are read-only in this version. Its rows are shown here, not changed.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
+});
+
 test("the Data sources screens use the product's words, not the platform (P31)", async () => {
   // A description read in an earlier test is folded behind help: start as a first visit.
   localStorage.clear();
