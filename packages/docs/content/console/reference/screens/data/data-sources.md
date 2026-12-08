@@ -15,7 +15,7 @@ The screen is reached from **Data**, then **Data sources**. F1 (**Help for this 
 
 ## The list
 
-The list has a description line, **Declare source** and **Connect database** beside the title, and a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Password** give way; **Source**, **Health** and the actions stay.
+The list has a description line, **Declare source** and **Connect database** beside the title, and a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Secret** give way; **Source**, **Health** and the actions stay.
 
 | Column | What it shows |
 | --- | --- |
@@ -23,7 +23,7 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **For** | What the declaration says the source is for. |
 | **Points to** | "<database> on <host>, as <user>": a SQL Server source signed in to with Entra says "as a Microsoft Entra app" or "as the worker's Azure identity", with **App <client ID>** or **Identity <client ID>** on the line below. Then the tag **Through workers of the "<pool>" pool** for a source reached by workers only, or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
 | **Used by** | Up to three resources that use it, each a link, then "and N more" linking to the source's page. "Nothing deployed uses it", "Reading…", or "Could not be read". |
-| **Password** | **Set** when a password is stored, **None** when the source is connected without one, empty when it is not connected. |
+| **Secret** | What the source keeps sealed for how it signs in: **Password stored**, **Client secret stored** or **Certificate stored**; **None** when it is connected without one; **None needed** for the worker's Azure identity; empty when it is not connected. The secret itself is never shown. |
 | **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. A source reached by workers only shows **Not checked** while no worker of its pool is online ("No worker of the "<pool>" pool online since <time>", or "…has ever connected"), or when no worker took its last check: not checked is not failing. A failure found before is said under it, as "Failing before: <reason>". |
 
 ### Row actions
@@ -53,7 +53,7 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Schema** | Not for MySQL. The schema whose tables are offered, letters, digits and underscores, starting with a letter or an underscore, up to 63 characters (128 for SQL Server). `public` when empty, `dbo` for SQL Server. |
 | **Sign in with** | SQL Server only. **SQL login** (the start), **Entra service principal, secret**, **Entra service principal, certificate**, and, only while **Reached by** is **Workers only**, **The worker's Azure identity**. The line under it says what the chosen one is. Choosing one shows its own fields below and keeps the focus on the choice. The worker's Azure identity chosen on a source this instance reaches is refused at the field: "The worker's Azure identity signs in only from a worker of your own running in Azure: set Reached by to Workers only, with the pool of those workers." |
 | **User** | Up to 63 characters for PostgreSQL, 32 for MySQL. For SQL Server's SQL login it is **SQL login**, up to 128 characters. |
-| **Password** | Optional, up to 1,000 characters. Stored sealed, never returned and never shown again. Empty keeps the stored one when the address is unchanged. |
+| **Password** | Optional, up to 1,000 characters. Stored sealed, never returned and never shown again. In **Change**, a stored one is shown as "Stored · set <time ago> by <who>" with **Replace**, as every stored secret is; a client secret the same way, and a certificate by its thumbprint, its end date and who set it when. Empty keeps the stored one when the address is unchanged. |
 | **Directory (tenant) ID** and **Application (client) ID** | An Entra service principal's, from the app registration's Overview: the tenant as a GUID or its domain (`contoso.onmicrosoft.com`), the app as a GUID. Anything else is refused at its field, "Not a GUID or a domain. …" or "Not a GUID. …", and nothing is sent. |
 | **Client secret** | **Entra service principal, secret**: one of the app's client secrets, its value and not its ID. Asked for when none is stored ("Type one of the app's client secrets: the app signs in with it."). Stored sealed and never shown again. |
 | **Certificate** | **Entra service principal, certificate**: a file with the certificate and its unencrypted private key, as PEM (at most 16 KB). Its line breaks are kept; its text is never shown. A stored one is listed by its SHA-256 thumbprint and when it runs out, and a file is chosen only to replace it. |

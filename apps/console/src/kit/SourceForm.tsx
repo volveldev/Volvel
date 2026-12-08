@@ -30,6 +30,7 @@ import { type CreateConfig, CreateDialog } from "../ListScreen.tsx";
 import { useNeeds } from "./Can.tsx";
 import { SOURCE_PASSWORD } from "./credentialWords.ts";
 import type { Health } from "./health.tsx";
+import { SecretField } from "./SecretField.tsx";
 import { Time } from "./Time.tsx";
 
 export interface SourceBinding {
@@ -66,6 +67,9 @@ export interface SourceBinding {
     signIn?: SqlServerSignIn;
   } | null;
   hasPassword: boolean;
+  /** When the stored password or secret was set, and by whom. Null when none is stored. */
+  credentialSetAt?: string | null;
+  credentialSetBy?: string | null;
 }
 
 /** The kind of database a source's form is for: what declares it, else what it was set up for. */
@@ -235,6 +239,47 @@ function checkSignIn(connector: SourceConnectorName, values: Record<string, stri
     throw new ApiError(400, { detail: "Check the fields marked.", errors: errors });
 }
 
+/** When a bound source's secret was set, by whom, and whether the form's values still keep it. */
+interface SecretSet {
+  setAt?: string | null | undefined;
+  setBy?: string | null | undefined;
+  keeps: (values: Record<string, string>) => boolean;
+}
+
+/**
+ * A secret field drawn as every stored secret is (kit/SecretField.tsx, POLISH-002): "Stored ·
+ * set … by …" with Replace while the stored one is kept; a plain field otherwise.
+ */
+function storedSecret(
+  label: string,
+  name: string,
+  set: SecretSet | undefined,
+  hint?: string,
+): Partial<CreateConfig["fields"][number]> {
+  if (!set) return {};
+  return {
+    render: ({ value, values, error, onChange }) => (
+      <div className="flex min-w-0 flex-col gap-1">
+        <SecretField
+          label={label}
+          name={name}
+          stored={set.keeps(values)}
+          setAt={set.setAt}
+          setBy={set.setBy}
+          value={value}
+          onChange={onChange}
+          {...(hint && !set.keeps(values) ? { hint } : {})}
+        />
+        {error ? (
+          <span role="alert" className="text-meta text-danger">
+            {error}
+          </span>
+        ) : null}
+      </div>
+    ),
+  };
+}
+
 /** The certificate stored for a bound SQL Server, as its thumbprint and end date say it. */
 type StoredCertificate = { thumbprint?: string; notAfter?: string };
 
@@ -248,6 +293,8 @@ export function CertificateField({
   stored,
   disabled = false,
   after = "",
+  setAt,
+  setBy,
   onChange,
 }: {
   value: string;
@@ -257,6 +304,9 @@ export function CertificateField({
   disabled?: boolean;
   /** Said after the field's own hint. */
   after?: string;
+  /** When the stored one was set, and by whom. */
+  setAt?: string | null | undefined;
+  setBy?: string | null | undefined;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -299,6 +349,12 @@ export function CertificateField({
               , runs out <Time value={stored.notAfter} />
             </>
           ) : null}
+          {setAt ? (
+            <>
+              ; set <Time value={setAt} mode="ago" />
+              {setBy ? ` by ${setBy}` : ""}
+            </>
+          ) : null}
           .
         </span>
       ) : null}
@@ -332,9 +388,15 @@ export function sourceFields(
     certificate?: StoredCertificate | undefined;
     /** A secret is stored now, so leaving its field empty may keep it. */
     stored?: boolean | undefined;
+    /**
+     * For a bound source: when its secret was set and by whom, and whether the form's values
+     * still keep it (the same way of signing in, pointing the same way). While they do, the
+     * secret's field says "Stored · set … by …" with Replace, as every stored secret does.
+     */
+    setSecret?: SecretSet | undefined;
   } = {},
 ): CreateConfig["fields"] {
-  const { fixed, definitionPool, certificate, stored = false } = options;
+  const { fixed, definitionPool, certificate, stored = false, setSecret } = options;
   const one = fixed ? sourceConnector(fixed) : undefined;
   const sqlserver = (values: Record<string, string>) => connectorOf(values) === "sqlserver";
   const signingIn = (values: Record<string, string>) =>
@@ -450,6 +512,7 @@ export function sourceFields(
       type: "password",
       required: false,
       when: (values) => !sqlserver(values) || signingIn(values) === "sql-login",
+      ...storedSecret(password.label, "password", setSecret),
     },
     {
       name: "tenantId",
@@ -473,13 +536,21 @@ export function sourceFields(
       required: !stored,
       when: (values) => signingIn(values) === "entra-secret",
       hint: secret.hint,
+      ...storedSecret(secret.label, "clientSecret", setSecret, secret.hint),
     },
     {
       name: "certificate",
       label: "Certificate",
       when: (values) => signingIn(values) === "entra-certificate",
       render: ({ value, error, onChange }) => (
-        <CertificateField value={value} error={error} stored={certificate} onChange={onChange} />
+        <CertificateField
+          value={value}
+          error={error}
+          stored={certificate}
+          setAt={setSecret?.setAt}
+          setBy={setSecret?.setBy}
+          onChange={onChange}
+        />
       ),
     },
     {
@@ -769,6 +840,16 @@ export function ChangeSource({
               definitionPool: declaredPool(row),
               certificate: storedCertificate(row),
               stored: row.hasPassword,
+              ...(row.hasPassword
+                ? {
+                    setSecret: {
+                      setAt: row.credentialSetAt,
+                      setBy: row.credentialSetBy,
+                      keeps: (values: Record<string, string>) =>
+                        !pointsElsewhere(row, connector, values),
+                    },
+                  }
+                : {}),
             }),
             {
               // Before it is saved, not after (POLISH-010): what the change does to the stored secret.
@@ -942,4 +1023,19 @@ export function connectConfig(
       );
     },
   };
+}
+
+/**
+ * What a source keeps sealed, as the list's Secret column says it for each way of signing in: the
+ * password, client secret or certificate stored, "None", or none needed for the worker's Azure
+ * identity. Empty for a source that is not connected.
+ */
+export function storedSecretWords(
+  row: Pick<SourceBinding, "bound" | "hasPassword" | "config">,
+): string {
+  if (!row.bound) return "";
+  if (row.config?.signIn?.kind === "azure-identity") return "None needed";
+  if (!row.hasPassword) return "None";
+  const name = signInSecretName(row.config?.signIn);
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} stored`;
 }

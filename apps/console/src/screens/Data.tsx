@@ -84,6 +84,7 @@ import {
   formConnector,
   poolPhrase,
   type SourceBinding,
+  storedSecretWords,
   useSourceWrite,
 } from "../kit/SourceForm.tsx";
 import { SourceTableList } from "../kit/SourceTableList.tsx";
@@ -4163,9 +4164,9 @@ export function Sources({ root, link }: { root: string; link: string }) {
           ),
         },
         {
-          header: "Password",
+          header: "Secret",
           priority: 3,
-          cell: (row) => (row.hasPassword ? "Set" : row.bound ? "None" : ""),
+          cell: (row) => storedSecretWords(row),
         },
         {
           header: "Health",

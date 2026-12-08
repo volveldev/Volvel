@@ -20,3 +20,8 @@
 - **A change that drops the stored password says so first.** Changing the host, port, user, way
   of signing in, Entra tenant or app, or turning the certificate check off shows, before saving,
   what changed and what to type again.
+- **A stored secret says who set it, and when.** In **Change**, a source's stored password or
+  client secret shows "Stored · set … by …" with **Replace**, as every other stored secret does,
+  and a stored certificate adds who set it to its thumbprint and end date. The list's
+  **Password** column is now **Secret**, and names what is stored: a password, a client secret,
+  a certificate, or none needed for the worker's Azure identity.

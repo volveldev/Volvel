@@ -917,6 +917,8 @@ test("a connected data source is changed from what it is, and the stored passwor
           bound: true,
           config: { host: "erp.internal", port: 5433, database: "erp", user: "reader", ssl: true },
           hasPassword: true,
+          credentialSetAt: "2026-12-01T09:00:00.000Z",
+          credentialSetBy: "maya@fernhill.example",
           health: null,
         },
       ],
@@ -924,12 +926,17 @@ test("a connected data source is changed from what it is, and the stored passwor
   ];
   routes[`PUT /api/v1${root}/data-source-bindings/erp`] = () => [200, {}];
   show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  // What it keeps sealed, named for its sign-in, never shown.
+  expect(await screen.findByText("Password stored")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Change" }));
   const dialog = await screen.findByRole("dialog");
   const host = within(dialog).getByLabelText("Host") as HTMLInputElement;
   expect(host.value).toBe("erp.internal");
   expect((within(dialog).getByLabelText("Port") as HTMLInputElement).value).toBe("5433");
-  expect((within(dialog).getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  // The stored password is said with who set it, as every stored secret is, and never shown.
+  expect(within(dialog).getByText(/by maya@fernhill\.example/)).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Replace the password" })).toBeTruthy();
+  expect(within(dialog).queryByLabelText("Password")).toBeNull();
   // The same address with no password typed keeps the stored one.
   fireEvent.input(within(dialog).getByLabelText("Schema"), { target: { value: "sales" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
@@ -1085,7 +1092,8 @@ test("a SQL Server signed in to with Entra ID names its app, and Change keeps it
   const dialog = await screen.findByRole("dialog");
   // No SQL login to type; its one secret is the app's client secret.
   expect(within(dialog).queryByLabelText("SQL login")).toBeNull();
-  expect(within(dialog).getByLabelText("Client secret")).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Replace the client secret" })).toBeTruthy();
+  expect(screen.getByText("Client secret stored")).toBeTruthy();
   fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales2" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
   await waitFor(() =>
