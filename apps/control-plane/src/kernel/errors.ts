@@ -28,6 +28,20 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * A refusal of the assistant's tool that also tells the model what to do about it (#641): the
+ * detail is the person's words, shown on the chat's tool line; `guidance` goes only into the
+ * tool's result for the model, which the tool line does not show. Elsewhere it is an `HttpError`.
+ */
+export class GuidedRefusal extends HttpError {
+  readonly guidance: string;
+
+  constructor(error: HttpError, guidance: string) {
+    super(error.statusCode, error.problemCode, error.message, error.issues, error.headers);
+    this.guidance = guidance;
+  }
+}
+
 export const notFound = (what: string) => new HttpError(404, "not_found", `${what} was not found.`);
 export const forbidden = (permission: string) =>
   new HttpError(403, "forbidden", `This needs the ${permission} permission.`);
