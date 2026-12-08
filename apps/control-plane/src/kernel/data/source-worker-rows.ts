@@ -32,8 +32,14 @@ import { HttpError } from "../errors.js";
 import type { TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
-import { readSourceTables } from "./source-descriptions.js";
-import { readThroughWorker, SHARED_SECONDS, type SourceAt } from "./source-reach.js";
+import { poolOf, readSourceTables } from "./source-descriptions.js";
+import {
+  noWorkerOnlineWords,
+  poolPresence,
+  readThroughWorker,
+  SHARED_SECONDS,
+  type SourceAt,
+} from "./source-reach.js";
 import { describedRowTarget } from "./source-script-reads.js";
 import { tablesFrom, usableBinding } from "./sources.js";
 
@@ -146,6 +152,15 @@ export async function openThroughWorkers(
   // Its tables are what a worker last read of them, kept until read again (decision 0024 §5).
   tablesFrom(db, async () => {
     const read = await readSourceTables(kernel.db, at, path);
+    if (read.length === 0) {
+      // None read yet, and no worker online to read them: said as every other read is (§6),
+      // not as a table that is not there.
+      const pool = await poolOf(kernel.db, at.workspaceId, path);
+      const presence = await poolPresence(kernel, at, pool);
+      if (!presence.online) {
+        throw new HttpError(503, "no_worker", noWorkerOnlineWords(path, pool, presence.lastSeenAt));
+      }
+    }
     return read.flatMap((one) =>
       one.table ? [describedRowTarget(one.table, connector, schema)] : [],
     );
