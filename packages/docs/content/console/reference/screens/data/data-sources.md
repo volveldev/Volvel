@@ -78,7 +78,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 ## A source's page
 
-A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure. When no table of it may be written, as for a SQL Server source, it says the rows are read there directly.
+A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure. For a MySQL or SQL Server source, it says Volvel reads the rows there directly and does not write to them.
 
 Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows). Under the list of tables, **Models that copy it** lists the extracts that copy a table of the source, each a link to the model editor, those of the chosen table first; past three, the rest are under **and N more**; with none it offers **Make an extract**, which opens New model with the source chosen.
 
@@ -95,7 +95,7 @@ Its page never reaches the database itself. Its description says it is reached o
 
 ## What a source can be
 
-- **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written: a table's page says "SQL Server sources are read-only in this version. Its rows are shown here, not changed.", and a write through the API is refused with `source_read_only`. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
+- **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written: a table's page says "Volvel reads SQL Server sources and does not write to them. Its rows are shown here, not changed.", and a write through the API is refused with `source_read_only`. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
 - **SQL Server signs in with a SQL login.** The login and its password are kept as any source's password is. A wrong one is said as 'The data source "…" refused the SQL login or its password.' Signing in with Microsoft Entra ID, Windows (NTLM) or Kerberos is not offered.
 - **Base tables only.** Views are not listed. The tables are those of the one schema named when it was connected.
 - **Types.** A column of type text, integer, number, boolean, timestamp, date, JSON or UUID is shown and can be written. A column of any other type is shown as its database type and cannot be written.

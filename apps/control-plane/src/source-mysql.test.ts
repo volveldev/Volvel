@@ -25,7 +25,7 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
  */
 
 const PASSWORD = "a-good-long-password";
-const READ_ONLY = "MySQL sources are read-only in this version.";
+const READ_ONLY = "Volvel reads MySQL sources and does not write to them.";
 let t: TestApp;
 let url: string;
 let alice: Client;

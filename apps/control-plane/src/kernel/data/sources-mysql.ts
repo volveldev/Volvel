@@ -6,9 +6,9 @@ import type { ColumnMeta, RowTarget } from "./rows.js";
 type AnyDb = Kysely<any>;
 
 /** Why a MySQL source's rows are only read: said by the source page, and by the API's refusal. */
-export const MYSQL_READ_ONLY = "MySQL sources are read-only in this version.";
+export const MYSQL_READ_ONLY = "Volvel reads MySQL sources and does not write to them.";
 
-/** A MySQL column as the one type map shows it (decision 0023 §7). Never writable in 0.12. */
+/** A MySQL column as the one type map shows it (decision 0023 §7). Never writable. */
 export function mysqlColumnMeta(column: { type: string; columnType: string }): {
   type: string;
   conversion?: SourceConversion;
@@ -31,7 +31,7 @@ export function mysqlColumnMeta(column: { type: string; columnType: string }): {
  * The tables and views of a MySQL source's database, as the platform reads them (decision 0023
  * §10): each column by the MySQL map, the key a single-column primary key, else a single-column
  * unique key that is never empty. `information_schema` shows only what the source's user may
- * read. Read-only in 0.12: no write is offered, and the page says why.
+ * read. Read-only: no write is offered, and the page says why.
  */
 export async function mysqlSourceTables(db: AnyDb, database: string): Promise<RowTarget[]> {
   const columns = await sql<{

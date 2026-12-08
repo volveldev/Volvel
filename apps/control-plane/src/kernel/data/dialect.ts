@@ -59,8 +59,9 @@ export type RowFailure =
  * dialect, and the row layer does not change. Postgres's is the SQL the row layer always wrote.
  *
  * Reading is built for every engine a source can be in 0.12. Writing (`write`) is built for
- * Postgres alone: MySQL and SQL Server sources are read-only in this version, and a write to one
- * is refused before any SQL (`refuseWrite`). Their writes come in 0.13, on this same interface.
+ * Postgres alone: Volvel reads MySQL and SQL Server sources and does not write to them, and a write
+ * to one is refused before any SQL (`refuseWrite`). Their writes are designed on this same
+ * interface but not built, and no release is planned for them (#415).
  */
 export interface RowDialect {
   connector: RowConnector;
@@ -141,13 +142,14 @@ export interface RowDialect {
 
   // ----- Writing -----
 
-  /** How it writes rows. Absent: the engine's sources are read-only in this version. */
+  /** How it writes rows. Absent: Volvel reads the engine's sources and does not write to them. */
   write?: RowWriter;
 }
 
 /**
  * How a dialect writes rows (decision 0023 §8). Postgres writes and reads back in one statement
- * (`returning`). In 0.13:
+ * (`returning`). Designed for MySQL and SQL Server (decision 0023 §7), not built and not planned
+ * for a release (#415):
  *
  * - **MySQL** has no `RETURNING`. A generated key: one row a statement, and `last_insert_id()`
  *   after each (it gives the first key of a multi-row insert). Keys given: one multi-row insert.
@@ -213,11 +215,11 @@ export const ROW_DIALECTS: Partial<Record<RowConnector, RowDialect>> = {
 };
 
 /**
- * Why a source of an engine this version only reads takes no writes: the refusal of a write, and
+ * Why a source of an engine Volvel only reads takes no writes: the refusal of a write, and
  * what its table's page says above its rows (POLISH-010), in the same words.
  */
 export const readOnlyWords = (connector: RowConnector) =>
-  `${CONNECTOR_TITLES[connector]} sources are read-only in this version.`;
+  `Volvel reads ${CONNECTOR_TITLES[connector]} sources and does not write to them.`;
 
 /** The dialect a table's rows are read and written in: a workspace's table is Postgres. */
 export function dialectOf(target: Pick<RowTarget, "connector">): RowDialect {

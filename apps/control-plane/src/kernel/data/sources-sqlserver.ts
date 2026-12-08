@@ -5,8 +5,8 @@ import type { ColumnMeta, RowTarget } from "./rows.js";
 
 /**
  * A SQL Server source as the control plane reads it (#591): its tables from the catalog, through
- * SQL Server's half of the one type map, and how consistent a copy of it can be. Read-only in
- * 0.12: every table says so, in the words a write is refused in.
+ * SQL Server's half of the one type map, and how consistent a copy of it can be. Read-only: every
+ * table says so, in the words a write is refused in.
  */
 
 // biome-ignore lint/suspicious/noExplicitAny: an external database has no schema known in advance
@@ -63,7 +63,7 @@ export async function sqlserverTables(db: AnyDb, schema: string): Promise<RowTar
       schema,
       table: name,
       key: key?.column_name ?? null,
-      // Read-only in this version, whatever its login may do (decision 0023, owner 2026-12-07).
+      // Read-only, whatever its login may do (decision 0023, owner 2026-12-07).
       writes: { insert: false, update: false, delete: false },
       readOnly,
       managed: false,

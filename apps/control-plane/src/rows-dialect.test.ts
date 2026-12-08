@@ -215,7 +215,7 @@ describe("the row layer through a dialect", () => {
       expect(refusal).toMatchObject({
         statusCode: 409,
         problemCode: "source_read_only",
-        message: "MySQL sources are read-only in this version.",
+        message: "Volvel reads MySQL sources and does not write to them.",
       });
     }
     expect(sent).toEqual([]);

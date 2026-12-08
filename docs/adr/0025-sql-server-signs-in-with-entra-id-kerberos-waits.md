@@ -1,6 +1,8 @@
 # Decision 0025: SQL Server signs in with Microsoft Entra ID through a token the control plane fetches; NTLM is not supported, Kerberos waits for 0.13
 
 Status: **accepted** by the owner, 2026-12-07, without NTLM. See "Owner's decision" at the end.
+
+Note, 2026-12-07: the owner decided 0.13.0 is not built. Kerberos (§8) is not planned (#415). A client that signs in to SQL Server only with Windows accounts uses a SQL login, as §8 already says, or Entra ID if the server is in Azure or joined to Azure Arc. Where this record says Kerberos comes in 0.13, read "not planned".
 Date: 2026-12-07.
 Prompted by: #584, part of 0.12.0 (#414). Built by #592; the console's fields by #598.
 Builds on: decision 0001 as amended by 0018 (a worker is given one source for one task, never kept on disk, audited as `data_source.served`), and the OAuth connections' rule that a worker is handed the current access token and never what made it (`apps/control-plane/src/kernel/execution/oauth.ts:1-10`).

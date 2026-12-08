@@ -8,8 +8,8 @@
   with a SQL login is tested, browsed and copied by extracts, as a PostgreSQL source is. SQL Server
   2017 and later. Its tables and rows show under **Data** › **Data sources**, with searches, sorts
   and totals by day, week, month and year giving the answers Postgres gives on the same rows. It is
-  read-only in this version: its page says "SQL Server sources are read-only in this version.", and
-  a write through the API is refused with `source_read_only`.
+  read-only: its page says "Volvel reads SQL Server sources and does not write to them.", and a
+  write through the API is refused with `source_read_only`.
 - **An extract reads SQL Server in one snapshot when the database allows it.** When the database
   does not allow snapshot isolation, the extract reads row by row (read committed), and the run's
   page, `volvel run` and the source's page say so, with the statement to ask its administrator
