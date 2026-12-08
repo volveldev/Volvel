@@ -196,7 +196,7 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
     const visit = (tables.body.items as Any[]).find((one) => one.name === "visit");
     expect(visit).toMatchObject({
       key: "visit_no",
-      readOnly: "SQL Server sources are read-only in this version.",
+      readOnly: "Volvel reads SQL Server sources and does not write to them.",
     });
     expect(tables.body.note ?? null).toBeNull();
     const rc = await alice.get(`${ws()}/data-source-tables/archive`);
@@ -217,7 +217,7 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
     expect(written.status).toBe(409);
     expect(written.body).toMatchObject({
       code: "source_read_only",
-      detail: "SQL Server sources are read-only in this version.",
+      detail: "Volvel reads SQL Server sources and does not write to them.",
     });
   });
 

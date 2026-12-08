@@ -5,11 +5,11 @@
 ### For tenant developers
 
 - **MySQL data sources are read, read-only.** A `connector: mysql` source (MySQL 8.4 and later)
-  is used as a Postgres source is, except that nothing writes to it in this version: **Test**
+  is used as a Postgres source is, except that Volvel does not write to it: **Test**
   answers, its page lists its tables and views and pages, filters, sorts and searches their rows,
   a widget or a query input lists them, and the assistant lists, describes, reads and counts them.
-  Add, Edit and Delete are not offered, and its page says why: "MySQL sources are read-only in this
-  version." The API refuses a write in the same words (`source_read_only`). Writes come in 0.13.
+  Add, Edit and Delete are not offered, and its page says why: "Volvel reads MySQL sources and does
+  not write to them." The API refuses a write in the same words (`source_read_only`).
 - **An extract copies a MySQL table** on the workspace's worker, in full, by watermark
   (`incremental: { by, lookback }`) or as a backfill of a range, each read at one moment (a
   consistent snapshot). Each MySQL type becomes a column by one map: `tinyint(1)` and `bit(1)` are

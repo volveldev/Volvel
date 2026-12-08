@@ -22,7 +22,7 @@ import { sqlserverIsolation, sqlserverTables } from "./kernel/data/sources-sqlse
  * The row layer's SQL Server dialect (decision 0023 §8, #591), held to Postgres's answers: the same
  * rows in a Postgres source and in a SQL Server source, and every read the row layer makes of a
  * source (a page, a filter, a search, a sort, a cursor, totals by day, week, month and year) asked
- * of both. SQL Server is read-only in 0.12: a write is refused before any SQL.
+ * of both. SQL Server is read-only: a write is refused before any SQL.
  */
 const missing = await sourceEngineMissing("mssql");
 
@@ -119,7 +119,7 @@ describe.skipIf(missing)("the row layer on a SQL Server source", () => {
       key: "id",
       connector: "sqlserver",
       writes: { insert: false, update: false, delete: false },
-      readOnly: "SQL Server sources are read-only in this version.",
+      readOnly: "Volvel reads SQL Server sources and does not write to them.",
     });
     expect(msTable.columns.map((one) => [one.name, one.type, one.sourceType])).toEqual([
       ["id", "integer", "int"],
@@ -266,7 +266,7 @@ describe.skipIf(missing)("the row layer on a SQL Server source", () => {
     ).rejects.toMatchObject({
       statusCode: 409,
       problemCode: "source_read_only",
-      message: "SQL Server sources are read-only in this version.",
+      message: "Volvel reads SQL Server sources and does not write to them.",
     });
     expect(await countRows(onMssql, msTable)).toBe(240);
   });

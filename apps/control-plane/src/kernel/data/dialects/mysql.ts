@@ -3,8 +3,8 @@ import type { RowDialect, RowFailure, Sql } from "../dialect.js";
 import type { ColumnMeta } from "../rows.js";
 
 /**
- * MySQL, read (decision 0023 §8). Its sources are read-only in 0.12: it has no `write`, so every
- * write is refused before any SQL (`writerOf`), and its writes come in 0.13 on this interface.
+ * MySQL, read (decision 0023 §8). Its sources are read-only: it has no `write`, so every write is
+ * refused before any SQL (`writerOf`). Its writes are designed on this interface, not built (#415).
  *
  * Values arrive as the pool's `typeCast` makes them (`openExternalMysql`, @volvel/db): a time as
  * ISO 8601 in UTC, booleans and JSON as themselves, numbers as text. The session is UTC, so a

@@ -333,7 +333,9 @@ Postgres is the only platform database, custom tables live in one schema per wor
 
 ### Data sources
 
-- External Postgres is the first supported external data source.
+- External Postgres is the first supported external data source. It is read and written.
+- MySQL and SQL Server sources are read and never written. Their writes are designed in [decision 0023](adr/0023-one-connector-interface-for-data-sources.md) and not planned for any release (#415).
+- SQL Server signs in as [decision 0025](adr/0025-sql-server-signs-in-with-entra-id-kerberos-waits.md) says. Kerberos is not planned (#415), and NTLM is not supported: a client that signs in only with Windows accounts uses a SQL login.
 - Further kinds, such as SQL Server or SQLite files, are added through the data-source extension point.
 - SQLite is a data source for one-off apps only. It is never a deployment option for the platform database.
 
@@ -446,7 +448,7 @@ Derived data is kept by models, not flows ([decision 0012](adr/0012-a-models-wri
 
 Flows stay for processes: moving data between systems, waiting for people, calling out. Steps pass references to files or staging tables. Large datasets must never travel through flow state.
 
-Pipelines arrive over four releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), more data sources (0.12), and quality and operations (0.13). No analytical store sits beside Postgres: derived tables stay in Postgres, and the signs that would reopen it are in [decision 0022](adr/0022-the-lake-postgres-only-for-now.md).
+Pipelines arrive over three releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), and more data sources (0.12). Quality and operations, once outlined for 0.13, are not planned for any release (#415). No analytical store sits beside Postgres: derived tables stay in Postgres, and the signs that would reopen it are in [decision 0022](adr/0022-the-lake-postgres-only-for-now.md).
 
 ### Engine
 
@@ -794,7 +796,8 @@ Nothing below is in scope for the early phases, but no design may block the defe
 - Sandboxing for code from authors the operator does not trust.
 - Customer-managed encryption keys.
 - Masking of personal data when cloning a workspace.
-- Data sources beyond external Postgres, including SQLite files and SQL Server.
+- Data sources beyond Postgres, MySQL and SQL Server, such as SQLite files.
+- Writes to MySQL and SQL Server sources, and SQL Server's Kerberos sign-in (#415).
 - Hosting several agencies inside one instance. This is not planned.
 
 ### Open questions for the owner
