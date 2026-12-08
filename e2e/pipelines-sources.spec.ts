@@ -506,7 +506,7 @@ async function sourceWithPipeline(
     kind: "model",
     schemaVersion: 1,
     create: true,
-    body: { sql: `select id from "${extract}" where ${column} > 20\n`, writeMode: "replace" },
+    body: { sql: `select item_no from "${extract}" where ${column} > 20\n`, writeMode: "replace" },
   });
   made.push(extract, downstream);
   await call(page, "POST", `${W}/changes/deploy`, { paths: [extract, downstream] });
@@ -556,7 +556,7 @@ test("a column a MySQL extract copies is dropped, and the change is said on the 
   const db = await createTestMysql();
   try {
     await db.query(
-      "CREATE TABLE product (id INT PRIMARY KEY, name VARCHAR(80) NOT NULL, list_price DECIMAL(9,2) NOT NULL, in_stock TINYINT(1) NOT NULL); INSERT INTO product VALUES (1, 'Isoflurane 250 mL', 64.10, 1), (2, 'Propofol 20 mL', 19.75, 0);",
+      "CREATE TABLE product (item_no INT PRIMARY KEY, name VARCHAR(80) NOT NULL, list_price DECIMAL(9,2) NOT NULL, in_stock TINYINT(1) NOT NULL); INSERT INTO product VALUES (1, 'Isoflurane 250 mL', 64.10, 1), (2, 'Propofol 20 mL', 19.75, 0);",
     );
     const copy = await sourceWithPipeline(db, "mysql", "product", "list_price");
     await dropAndDescribe(copy, "ALTER TABLE product DROP COLUMN list_price", "product");
@@ -578,7 +578,7 @@ test("a column a SQL Server extract copies through the clinic's worker is droppe
   const db = await createTestMssql();
   try {
     await db.query(
-      "CREATE TABLE dbo.result (id int PRIMARY KEY, test_code varchar(12) NOT NULL, value decimal(9,2) NOT NULL); INSERT INTO dbo.result VALUES (1, 'ALT', 88.40), (2, 'GLU', 12.10);",
+      "CREATE TABLE dbo.result (item_no int PRIMARY KEY, test_code varchar(12) NOT NULL, value decimal(9,2) NOT NULL); INSERT INTO dbo.result VALUES (1, 'ALT', 88.40), (2, 'GLU', 12.10);",
     );
     const copy = await sourceWithPipeline(db, "sqlserver", "result", "value", {
       host: lab.config.host,
