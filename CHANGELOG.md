@@ -4,6 +4,24 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.12.1, released 2026-12-08
+
+### For operators
+
+- **0.12.1 is the first 0.12 you can install, and it holds everything 0.12.0 lists.** Publishing
+  0.12.0 stopped part way, before its packages were on npm and its worker image was on Docker Hub,
+  so 0.12.0 was not released. Upgrade from 0.11 straight to 0.12.1, and read 0.12.0's notes in
+  the changelog for what 0.12 changes: they all apply to 0.12.1.
+
+### For tenant developers
+
+- **A warning that a source change breaks an extract shows its links alike.** On a data source's
+  page, "Open" for the source's table sat on a line of its own, underlined, while "Open" for the
+  extract and the models it breaks sat on another line, not underlined. Every link of the warning
+  is now an underlined link in one row that wraps on a narrow screen, in the extract and model
+  editors and the pipeline graph too. On a phone, "What it breaks, and what to do" now takes the
+  keyboard to the warning's first link.
+
 ## 0.12.0, released 2026-12-08
 
 ### For operators
