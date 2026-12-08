@@ -16,7 +16,7 @@
 // FERNHILL_WORKER_IMAGE, below, say where and which.
 import { execFileSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fillLab, LAB, labDay, makeLab } from "./lab.mjs";
@@ -730,23 +730,28 @@ const last = (text) => text.trim().split("\n").slice(-3).join("\n");
 // source not set up there, and a machine without MySQL, SQL Server or Docker still gets the rest
 // of Fernhill. Their sources are declared all the same, and stay "Not set up here".
 const leftOut = [!vetsupply && "vetsupply", !lab && "lab"].filter(Boolean);
-const resources = [];
-if (leftOut.length > 0) {
-  const copy = join(HERE, ".platform/resources");
-  rmSync(copy, { recursive: true, force: true });
-  cpSync(join(HERE, "platform"), copy, {
-    recursive: true,
-    filter: (from) => !leftOut.some((folder) => from === join(HERE, "platform", folder)),
-  });
-  resources.push("--resources", ".platform/resources");
+// The deploy reads every resource file of the repository, but for the folders `volvel.yaml` says
+// to ignore: Fernhill has no `volvel.yaml` of its own, so one is written for this deploy alone,
+// ignoring those folders, and removed after it.
+const config = join(HERE, "volvel.yaml");
+const ignoring = leftOut.length > 0 && !existsSync(config);
+if (ignoring) {
+  writeFileSync(
+    config,
+    `# Written by setup/setup.mjs for one deploy, and removed after it.\nignore:\n${leftOut
+      .map((folder) => `  - platform/${folder}\n`)
+      .join("")}`,
+  );
   console.log(
     `   Left out of the deploy, since their source is not set up: ${leftOut.map((folder) => `${folder}/`).join(" and ")}.`,
   );
 }
-const deployed = cli(
-  ["deploy", "--tenant", SLUG, "--workspace", "sandbox", ...resources],
-  mayaKey.token,
-);
+let deployed;
+try {
+  deployed = cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+} finally {
+  if (ignoring) rmSync(config, { force: true });
+}
 // The deploy's counts, and what it says is not set up here (its notes, not its models' own).
 for (const line of deployed
   .split("\n")
