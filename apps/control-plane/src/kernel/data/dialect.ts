@@ -205,7 +205,6 @@ export interface RowWriter {
 /**
  * The dialect of each engine this version speaks: the one list of what it reads. A source of
  * another kind is refused with `source_unsupported` before a connection is opened (`openSource`).
- * SQL Server's is added with its sources (#591).
  */
 export const ROW_DIALECTS: Partial<Record<RowConnector, RowDialect>> = {
   postgres: postgresDialect,

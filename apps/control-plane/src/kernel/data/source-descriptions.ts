@@ -76,13 +76,20 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
   const kept = columns.flatMap((column) => {
     const one = (column ?? {}) as Record<string, unknown>;
     if (!text(one.name) || !text(one.type)) return [];
-    // A MySQL column keeps its tag: its half of the type map reads `columnType` (#590).
-    const mysql = one.connector === "mysql";
+    // A column of another engine keeps its tag, or takes its table's: its half of the type map
+    // answers it (MySQL's reads `columnType`, #590; SQL Server's its length and scale, #591).
+    const engine = one.connector ?? connector;
+    const tagged =
+      engine === "mysql"
+        ? ("mysql" as const)
+        : engine === "sqlserver"
+          ? ("sqlserver" as const)
+          : undefined;
     return [
       {
         name: one.name,
         type: one.type,
-        ...(mysql ? { connector: "mysql" as const } : {}),
+        ...(tagged ? { connector: tagged } : {}),
         typtype: text(one.typtype, 1) ? one.typtype : "b",
         category: text(one.category, 1) ? one.category : "U",
         ...(text(one.domain) ? { domain: one.domain } : {}),

@@ -166,9 +166,9 @@ describe.skipIf(missing)("reading a SQL Server source on a worker", () => {
         "Ñandú 🦤",
         "2026-03-05",
         // Cut to the microsecond, never rounded into the year 10000, and read as UTC.
-        "9999-12-31T23:59:59.9999990Z",
+        "9999-12-31 23:59:59.9999990+00",
         // A datetime holds 300ths of a second: .123 is .1233333.
-        "2026-01-01T10:00:00.1233330Z",
+        "2026-01-01 10:00:00.1233330+00",
         "2026-01-01T08:00:00.1234560Z",
         "23:59:59.9999990",
         "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
@@ -198,7 +198,7 @@ describe.skipIf(missing)("reading a SQL Server source on a worker", () => {
         2,
       );
       // 02:30 on 25 October 2026 happens twice in Paris: Postgres takes the second.
-      expect(rows.map((row) => row[0])).toContain("2026-10-25T01:30:00Z");
+      expect(rows.map((row) => row[0])).toContain("2026-10-25 01:30:00+00");
     } finally {
       await reader.close();
     }

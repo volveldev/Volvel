@@ -314,3 +314,75 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
     }
   }, 180_000);
 });
+
+describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)", () => {
+  test("its Test, health and tables go through a worker of its pool that reads SQL Server", async () => {
+    const config = {
+      host: ledger.host,
+      port: ledger.port,
+      database: ledger.database,
+      tls: "encrypt",
+      signIn: { kind: "sql-login", user: ledger.readUser },
+    };
+    const bound = await alice.put(`${ws()}/data-source-bindings/ledger`, {
+      config,
+      reach: "workers",
+      pool: null,
+    });
+    expect(bound.status, JSON.stringify(bound.body)).toBe(204);
+    try {
+      // The worker of the default pool says it reads SQL Server, and is asked.
+      const checked = await alice.post(`${ws()}/data-source-checks/ledger`, {});
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      expect(checked.body).toMatchObject({ ok: true, problem: null });
+      const task = await t.db
+        .selectFrom("task")
+        .select(["kind", "connector", "request"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "read-source")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      expect(task).toMatchObject({ connector: "sqlserver", request: { op: "check" } });
+      const listed = (await alice.get(`${ws()}/data-source-bindings`)).body.items.find(
+        (one: Any) => one.path === "ledger",
+      );
+      expect(listed).toMatchObject({
+        connector: "sqlserver",
+        reach: "workers",
+        pool: null,
+        health: { ok: true },
+      });
+
+      // Its tables are as a worker read them.
+      let tables: Any;
+      for (let i = 0; i < 300; i += 1) {
+        tables = (await alice.get(`${ws()}/data-source-tables/ledger`)).body;
+        if (tables.reach === "workers" && tables.items?.some((one: Any) => one.name === "visit"))
+          break;
+        if (i === 0) await alice.post(`${ws()}/data-source-reads/ledger`);
+        await sleep(100);
+      }
+      expect(tables.reach).toBe("workers");
+      const visit = tables.items.find((one: Any) => one.name === "visit");
+      expect(visit.columns.map((one: Any) => [one.name, one.type])).toEqual(
+        expect.arrayContaining([
+          ["paid", "boolean"],
+          ["seen_at", "timestamp"],
+          ["changed_at", "timestamp"],
+          ["fee_amt", "number"],
+        ]),
+      );
+      // Volvel itself never connects to it.
+      const rows = await alice.get(`${ws()}/source-rows/visit/ledger`);
+      expect(rows.status).toBe(409);
+      expect(rows.body.code).toBe("source_reached_by_workers");
+    } finally {
+      const back = await alice.put(`${ws()}/data-source-bindings/ledger`, {
+        config,
+        password: ledger.readPassword,
+        reach: "instance",
+      });
+      expect(back.status, JSON.stringify(back.body)).toBe(204);
+    }
+  }, 120_000);
+});

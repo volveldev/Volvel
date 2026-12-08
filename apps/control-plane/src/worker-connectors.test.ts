@@ -172,7 +172,8 @@ describe("workers say which databases they read", () => {
       .execute();
     const needing = async () =>
       (await tenantsNeedingWorkers(t.kernel)).some((one) => one.tenant_id === tenant);
-    await describeTask("vetsupply", "mysql");
+    // A kind of database a later release reads: the instance's own worker has no reader for it.
+    await describeTask("ledger", "oracle");
     expect(await needing()).toBe(false);
     await describeTask("clinicdb", "postgres");
     expect(await needing()).toBe(true);

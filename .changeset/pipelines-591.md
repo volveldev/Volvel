@@ -30,6 +30,9 @@
 - **Workers read SQL Server.** A 0.12 worker names SQL Server among the databases it reads, and is
   given SQL Server reads; it loads SQL Server's driver only for them. A worker older than 0.12 is
   not given them, and the run says to upgrade it.
+- **A SQL Server only your workers can reach is read through them.** Set up with **Reached by**:
+  **Workers only** (and a pool, if not the default), its Test, health check and tables go through a
+  worker of that pool, and Volvel itself never connects to it, as with PostgreSQL and MySQL.
 - **Give the login read access only.** A login in `db_datareader` of the source's database is all
   an extract and the source's page need. Allowing snapshot isolation on the database
   (`ALLOW_SNAPSHOT_ISOLATION ON`) lets each extract read one moment of it.
