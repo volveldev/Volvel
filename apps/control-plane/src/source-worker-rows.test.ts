@@ -133,6 +133,10 @@ async function answers() {
     widget: widget.body.inputs.rows.rows,
     described: await call("describe_table", { source: "old-records", table: "visit" }),
     read: await call("read_rows", { source: "old-records", table: "visit", limit: 3 }),
+    // While a read runs, the turn's line says what it waits on (#601).
+    waiting: await tools
+      .find((one) => one.name === "read_rows")
+      ?.waiting?.({ source: "old-records", table: "visit" }),
     counted: await call("count_rows", { source: "old-records", table: "visit", groupBy: ["mood"] }),
   };
 }
@@ -272,7 +276,22 @@ describe("rows of a source only workers reach", () => {
   test("are the same JSON a direct read gives: a page, the next, a filter, one row, a widget, the assistant", async () => {
     const before = (await selects()).length;
     const through = await answers();
-    expect(through).toEqual(direct);
+    // The same, but that it is read-only, said as its page says it, and asked of a worker (#601).
+    const words =
+      '"old-records" is reached only through a worker of the default pool, and Volvel only reads it: rows cannot be added, changed or deleted here.';
+    expect(through.described.readOnly).toBe(words);
+    expect(through.read.readOnly).toBe(words);
+    expect(through.waiting).toBe(
+      "Asking a worker of the default pool to read the data source `old-records`…",
+    );
+    expect(direct.described.readOnly).toBeUndefined();
+    expect(direct.waiting).toBeUndefined();
+    const lean = ({ described, read, waiting: _waiting, ...rest }: Any) => ({
+      ...rest,
+      described: { ...described, readOnly: undefined },
+      read: { ...read, readOnly: undefined },
+    });
+    expect(lean(through)).toEqual(lean(direct));
     // Each was a task of a worker, given the statement the control plane compiled, never a person.
     const asked = (await selects()).slice(before);
     expect(asked.length).toBeGreaterThanOrEqual(7);

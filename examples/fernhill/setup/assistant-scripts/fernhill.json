@@ -611,6 +611,158 @@
     },
     {
       "when": "contains",
+      "text": "connect vetsupply's mysql",
+      "events": [
+        {
+          "type": "text",
+          "text": "I'll set up VetSupply's MySQL database as a data source. Type its password on the card: it goes to Volvel, never to me."
+        },
+        {
+          "type": "tool_call",
+          "name": "set_up_binding",
+          "input": {
+            "kind": "data_source",
+            "path": "vetsupply",
+            "connector": "mysql",
+            "description": "VetSupply's catalog and orders, in their MySQL database.",
+            "config": {
+              "host": "db.vetsupply.internal",
+              "database": "catalog",
+              "user": "reader",
+              "tls": "encrypt"
+            }
+          }
+        },
+        { "type": "usage", "input": 2900, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "connect vetsupply's mysql",
+      "events": [
+        {
+          "type": "text",
+          "text": "VetSupply's MySQL is set up as a data source, and the card says what its check found. Volvel only reads it: it never writes to VetSupply's database."
+        },
+        { "type": "usage", "input": 3100, "output": 36 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "copy vetsupply's orders nightly by updated_at",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here is a draft of an extract that copies VetSupply's orders each night, reading only the orders changed since the last copy."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "vetsupply/orders",
+            "body": {
+              "description": "VetSupply's orders, copied each night: only those changed since the last copy.",
+              "extract": {
+                "source": "vetsupply",
+                "table": "orders",
+                "rename": { "id": "order_id", "updated_at": "changed_at" }
+              },
+              "writeMode": "merge",
+              "mergeKey": ["order_id"],
+              "incremental": { "by": "changed_at", "lookback": "1 hour" },
+              "triggers": [
+                { "type": "schedule", "cron": "0 3 * * *", "timezone": "America/Los_Angeles" }
+              ]
+            },
+            "create": true
+          }
+        },
+        { "type": "usage", "input": 3200, "output": 150 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "copy vetsupply's orders nightly by updated_at",
+      "events": [
+        {
+          "type": "text",
+          "text": "The extract is saved as a draft. Nothing is deployed: open it to check it, and deploy it when it is right. The card lists what the deploy review says of its columns: a time without a time zone is read as UTC, so name its zone under `zones` if VetSupply keeps another."
+        },
+        { "type": "usage", "input": 3500, "output": 52 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "change the price of bis-1 in vetsupply",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "describe_table",
+          "input": { "source": "vetsupply", "table": "products" }
+        },
+        { "type": "usage", "input": 2800, "output": 20 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "change the price of bis-1 in vetsupply",
+      "events": [
+        {
+          "type": "text",
+          "text": "I can't change that price: Volvel reads MySQL sources and does not write to them. Change it in VetSupply's own system, and the next copy brings it in."
+        },
+        { "type": "usage", "input": 3000, "output": 34 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "show the latest lab results",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": { "source": "assistant-lab", "table": "lab_results", "limit": 5 }
+        },
+        { "type": "usage", "input": 2700, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "show the latest lab results",
+      "events": [
+        {
+          "type": "text",
+          "text": "I asked a worker of the lab database's pool for its latest results: the line above has its answer. Volvel only reads that database."
+        },
+        { "type": "usage", "input": 2900, "output": 26 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "why did the lab results extract fail",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "describe_table",
+          "input": { "table": "assistant/lab_results" }
+        },
+        { "type": "usage", "input": 2800, "output": 18 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "why did the lab results extract fail",
+      "events": [
+        {
+          "type": "text",
+          "text": "The lab database changed under the extract: what changed, when, what it breaks and the fix are in what I read above, with links to the extract and to the source's table. Deploy the extract again once any model it breaks is changed, and its next run takes the change."
+        },
+        { "type": "usage", "input": 3300, "output": 58 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

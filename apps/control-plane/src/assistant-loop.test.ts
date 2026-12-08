@@ -96,6 +96,9 @@ const testTools: (typeof TOOL_SOURCES)[number] = async (_kernel, caller, workspa
         required: ["topic"],
         additionalProperties: false,
       },
+      // A note kept by a worker takes a while, and the line says so while it waits (#601).
+      waiting: async (input) =>
+        input.topic === "the clinic" ? "Asking a worker of the clinic's pool…" : undefined,
       call: async (input) => {
         count("read_note");
         return { note: `About ${String(input.topic)}: all is well.` };
@@ -375,6 +378,11 @@ beforeAll(async () => {
     [{ type: "text", text: "All is well with the runs." }],
   );
   say(
+    "read the clinic's",
+    [{ type: "tool_call", id: "call_clinic", name: "read_note", input: { topic: "the clinic" } }],
+    [{ type: "text", text: "All is well at the clinic." }],
+  );
+  say(
     "write please",
     [{ type: "tool_call", id: "call_write", name: "write_note", input: { text: "hi" } }],
     [{ type: "text", text: "Handled." }],
@@ -477,6 +485,22 @@ describe("a reply streams", () => {
     expect(usage.body.people.find((one: Any) => one.memberId === people.uma?.id).output).toBe(
       reply.output_tokens,
     );
+  });
+
+  test("a read that waits on a worker says so while it runs, and only then (#601, POLISH-001)", async () => {
+    const waited = (await ask(await conversation(), "read the clinic's").done()).events
+      .filter((one) => one.event === "tool")
+      .map((one) => one.data);
+    expect(waited).toEqual([
+      {
+        id: "call_clinic",
+        name: "read_note",
+        phase: "running",
+        summary: "Using read_note…",
+        words: "Asking a worker of the clinic's pool…",
+      },
+      { id: "call_clinic", name: "read_note", phase: "done", summary: "Used read_note." },
+    ]);
   });
 
   test("a read tool runs at once: tool running and done, and the second call gets its result", async () => {

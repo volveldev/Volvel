@@ -52,6 +52,12 @@ export interface AssistantTool extends Tool {
    * is never in the input, so it is never sent to a provider, kept in the conversation, or audited.
    */
   takesSecret?: true;
+  /**
+   * What the turn's line says while a read runs, when it says more than the tool's own words
+   * (POLISH-001): a read of a data source only workers reach asks a worker of its pool, which may
+   * take a while (decision 0024 §6). Never refuses: nothing to say is `undefined`.
+   */
+  waiting?: (input: Record<string, unknown>) => Promise<string | undefined>;
 }
 
 /** A tool as a provider is told of it: its name, description and schema, less what is `unsaid`. */

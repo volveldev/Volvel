@@ -1,7 +1,7 @@
 {
-  "total": 25213,
+  "total": 25583,
   "sizes": {
-    "the instructions": 3769,
+    "the instructions": 3855,
     "tool run": 912,
     "tool start": 496,
     "tool describe": 297,
@@ -19,7 +19,7 @@
     "tool read_run": 370,
     "tool list_flow_runs": 690,
     "tool read_flow_run": 736,
-    "tool draft_resource": 1909,
+    "tool draft_resource": 2007,
     "tool cancel_run": 391,
     "tool cancel_flow_run": 384,
     "tool pause_trigger": 665,
@@ -30,7 +30,7 @@
     "tool delete_my_dashboard": 264,
     "tool delete_resource": 573,
     "tool discard_draft": 287,
-    "tool set_up_binding": 895,
+    "tool set_up_binding": 1081,
     "tool search_docs": 714,
     "tool read_doc_page": 500,
     "tool where_am_i": 447,

@@ -7,6 +7,9 @@ import {
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { readTools } from "./kernel/assistant/read-tools.js";
+import { check, checkMany } from "./kernel/authorize.js";
+import { forbidden } from "./kernel/errors.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -21,6 +24,7 @@ const PASSWORD = "a-good-long-password";
 let t: TestApp;
 let url: string;
 let alice: Client;
+let aliceId: string;
 let tenant: string;
 let dev: string;
 let worker: Worker | undefined;
@@ -131,6 +135,7 @@ beforeAll(async () => {
     name: "alice",
     password: PASSWORD,
   });
+  aliceId = member.body.id;
   await t.admin.post(`/tenants/${tenant}/bindings`, {
     principalType: "member",
     principalId: member.body.id,
@@ -219,6 +224,32 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
       code: "source_read_only",
       detail: "Volvel reads SQL Server sources and does not write to them.",
     });
+
+    // The assistant is told so in the same words, so that it says them rather than try (#601).
+    const principal = { type: "member" as const, id: aliceId };
+    const tools = await readTools(
+      t.kernel,
+      {
+        principal,
+        allowed: async (permission, target) =>
+          (await check(t.db, principal, permission, target)).allowed,
+        allowedMany: async (permission, targets) =>
+          (await checkMany(t.db, principal, permission, targets)).map((one) => one.allowed),
+        authorize: async (permission, target) => {
+          if (!(await check(t.db, principal, permission, target)).allowed) {
+            throw forbidden(permission);
+          }
+        },
+        mutate: async () => {
+          throw new Error("Nothing is written here.");
+        },
+      },
+      { id: dev, tenantId: tenant, slug: "dev" },
+    );
+    const described = (await tools
+      .find((one) => one.name === "describe_table")
+      ?.call({ source: "ledger", table: "visit" })) as Any;
+    expect(described.readOnly).toBe(written.body.detail);
   });
 
   test("an extract reads every row, then the rows past its watermark, snapshot or not", async () => {

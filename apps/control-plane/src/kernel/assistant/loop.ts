@@ -56,6 +56,8 @@ export type ReplyEvent =
       name: string;
       phase: "running" | "done" | "failed";
       summary: string;
+      /** While it runs, what it waits on, when the tool says more than its line (`waiting`). */
+      words?: string;
     }
   | { type: "action"; id: string; tool: string; summary: string; diff?: JSONValue }
   | { type: "usage"; input: number; output: number }
@@ -674,12 +676,15 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           continue;
         }
         if (!("input" in one) || !one.tool || !reads.has(one.call.id)) continue;
+        // A read that waits on a worker says so while it waits (POLISH-001, decision 0024 §6).
+        const words = await one.tool.waiting?.(one.input).catch(() => undefined);
         emit({
           type: "tool",
           id: one.call.id,
           name: one.tool.name,
           phase: "running",
           summary: toolLine(one.tool.name, "running"),
+          ...(words ? { words } : {}),
         });
         const answer = await callTool(one.tool, one.input);
         emit({

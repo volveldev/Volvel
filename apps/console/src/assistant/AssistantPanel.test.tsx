@@ -172,6 +172,31 @@ describe("a reply streams in (#268)", () => {
     expect(location.search).toBe("?assistant=c1");
   });
 
+  test("a read that asks a worker says so while it waits, then says what it did (#601, POLISH-001)", async () => {
+    await ask("What changed in the lab results?");
+    act(() =>
+      stream?.push("tool", {
+        id: "call_1",
+        name: "list_tables",
+        phase: "running",
+        summary: "Using list_tables…",
+        words: 'Asking a worker of the "clinic" pool to read the data source `lab`…',
+      }),
+    );
+    const line = await within(panel()).findByText(/Asking a worker of the "clinic" pool/);
+    expect(line.closest("[data-tool]")?.textContent).toContain("Running: ");
+    act(() =>
+      stream?.push("tool", {
+        id: "call_1",
+        name: "list_tables",
+        phase: "done",
+        summary: "Used list_tables.",
+      }),
+    );
+    await waitFor(() => expect(panel().textContent).not.toContain("Asking a worker"));
+    expect(panel().textContent).toContain("Listed the tables");
+  });
+
   test("the reply is said to a screen reader a paragraph at a time, and the log itself is quiet", async () => {
     await ask("Tell me");
     const log = within(panel()).getByRole("log", { name: "Conversation" });

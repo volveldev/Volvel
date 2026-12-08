@@ -23,6 +23,7 @@ import {
 } from "@volvel/manifest";
 import { resourceManifest } from "../authoring.js";
 import { modelRunsOf } from "../data/derived-facts.js";
+import { ROW_DIALECTS, readOnlyWords } from "../data/dialect.js";
 import { enterTable, pointedFor, type TableReader, tableDetail, tableList } from "../data/enter.js";
 import {
   aggregateQueryFrom,
@@ -32,6 +33,13 @@ import {
   type RowTarget,
   withData,
 } from "../data/rows.js";
+import { poolOf } from "../data/source-descriptions.js";
+import {
+  bindingReach,
+  poolWords,
+  readOnlyWords as workersOnlyWords,
+} from "../data/source-reach.js";
+import { openFindings } from "../data/source-versions.js";
 import { onSource, type SourceConfig, sourceTable, sourceTables } from "../data/sources.js";
 import { EgressRefused } from "../egress.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../errors.js";
@@ -66,6 +74,8 @@ export const RUNS_DEFAULT = 20;
 const ENDED = ["succeeded", "failed", "tests_failed", "blocked", "cancelled"];
 /** The most of what reads a table that `describe_table` names (#409). */
 const READERS_MAX = 20;
+/** The most changes found in a data source one answer names (#601). */
+const FINDINGS_MAX = 10;
 /** The most of a flow run's failed and waiting steps that are given in full. */
 export const HELD_MAX = 10;
 /** The most of a run's log that is sent: its last lines. */
@@ -822,6 +832,84 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     }
   };
 
+  /**
+   * Why Volvel only reads a data source, in the words its table's page and a refused write say:
+   * one only workers reach (decision 0024 §4), or of an engine Volvel does not write to (#630).
+   * Nothing for a Postgres the instance reaches. Said in its answers, so that a person who asks to
+   * change one of its rows is told so, not given a script that would be refused.
+   */
+  const readOnlyOf = async (workspace: WorkspaceRef, path: string) => {
+    const binding = await bindingReach(kernel.db, at(workspace), path);
+    if (!binding) return {};
+    if (binding.reach === "workers") {
+      return { readOnly: workersOnlyWords(path, await poolOf(kernel.db, workspace.id, path)) };
+    }
+    const dialect = ROW_DIALECTS[binding.connector as keyof typeof ROW_DIALECTS];
+    return dialect && !dialect.write ? { readOnly: readOnlyWords(dialect.connector) } : {};
+  };
+
+  /**
+   * What the turn's line says while read_rows or count_rows reads a source only workers reach:
+   * that it asks a worker of the source's pool, which can take a while (POLISH-001, decision 0024
+   * §6). list_tables and describe_table answer from what a worker last read (§5), and wait on none.
+   */
+  const waitingOn = async (input: Record<string, unknown>) => {
+    const source = sourceOf(input);
+    if (source === undefined) return undefined;
+    const workspace = await placeOf(input);
+    const binding = await bindingReach(kernel.db, at(workspace), source);
+    if (binding?.reach !== "workers") return undefined;
+    const pool = await poolOf(kernel.db, workspace.id, source);
+    return `Asking a worker of ${poolWords(pool)} to read the data source \`${source}\`…`;
+  };
+
+  /**
+   * The changes found in a data source that break an extract (decision 0026 §6, #597), as its
+   * page, the graph and the alert say them: what changed and when, what it breaks, and what to do,
+   * with links to the extract, the models it breaks and the source's table. To whoever may read
+   * the workspace's data sources, as that page is. `about` picks a source's (and a table's), or
+   * those that name a model: as the extract, or as one it breaks.
+   */
+  const changesFound = async (
+    workspace: WorkspaceRef,
+    about: { source: string; table?: string } | { model: string },
+  ) => {
+    if (!(await caller.allowed("data_source:read", at(workspace)))) return {};
+    const found = (
+      await openFindings(kernel.db, workspace.id, "source" in about ? about.source : undefined)
+    ).filter((one) =>
+      "model" in about
+        ? one.extract === about.model ||
+          [...one.breaks, ...one.unchecked].some((broken) => broken.model === about.model)
+        : about.table === undefined || one.table === about.table,
+    );
+    if (found.length === 0) return {};
+    const root = `/t/${workspace.tenantId}/workspaces/${workspace.id}`;
+    return {
+      changed: found.slice(0, FINDINGS_MAX).map((one) => ({
+        source: one.source,
+        table: one.table,
+        foundAt: one.foundAt,
+        extract: one.extract,
+        said: one.words.text,
+        links: {
+          extract: editorLink(workspace, "model", one.extract),
+          source: `${root}/sources/${encodeURI(one.source)}?item=${encodeURIComponent(one.table)}`,
+          ...(one.breaks.length > 0
+            ? {
+                breaks: Object.fromEntries(
+                  one.breaks.map((broken) => [
+                    broken.model,
+                    editorLink(workspace, "model", broken.model),
+                  ]),
+                ),
+              }
+            : {}),
+        },
+      })),
+    };
+  };
+
   /** A table of a data source, or a refusal that names the tables it has. */
   const sourceTarget = async (
     source: { db: Parameters<typeof sourceTables>[0]; schema: string },
@@ -876,8 +964,10 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             {
               workspace: workspace.slug,
               source,
+              ...(await readOnlyOf(workspace, source)),
               tables: items.slice(0, LIST_MAX),
               ...(items.length > LIST_MAX ? { more: true } : {}),
+              ...(await changesFound(workspace, { source })),
             },
             "tables",
           ) as unknown as JSONValue;
@@ -981,6 +1071,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               workspace: workspace.slug,
               source,
               name: target.name,
+              ...(await readOnlyOf(workspace, source)),
               // Rows are told apart by it; a table without one has rows that may repeat.
               ...(target.key ? { key: target.key } : {}),
               columns: target.columns.map((column) => ({
@@ -989,6 +1080,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                 // Never empty in a row (`not null`).
                 ...(column.required ? { required: true } : {}),
               })),
+              ...(await changesFound(workspace, { source, table: target.name })),
             },
             ANSWER_MAX_BYTES,
           ) as JSONValue;
@@ -1063,6 +1155,8 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                 }
               : {}),
             ...(lineage?.inputs ? { inputs: lineage.inputs } : {}),
+            // A change in a data source that breaks its model, or the extract it reads (#601).
+            ...(builtBy ? await changesFound(workspace, { model: builtBy.model }) : {}),
             ...(readers.length > 0
               ? {
                   readBy: readers.slice(0, READERS_MAX).map(({ kind, path, how }) => ({
@@ -1197,6 +1291,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "read_rows",
       effect: "read",
+      waiting: waitingOn,
       description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
       inputSchema: tableInput(
         {
@@ -1252,6 +1347,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               workspace: workspace.slug,
               source,
               table: target.name,
+              ...(await readOnlyOf(workspace, source)),
               rows,
               more,
               ...(more
@@ -1310,6 +1406,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "count_rows",
       effect: "read",
+      waiting: waitingOn,
       description:
         'Counts and totals a table\'s rows without reading them: "how many open orders", "the total by month". The person\'s permissions and the table\'s row policy apply, so it counts the rows they may see. `groupBy` is up to three columns, a date or time gathered as `created_at:month` (day, week, month or year). `measures` is up to five of `count`, `count:column`, `sum:column`, `avg:column`, `min:column` and `max:column`; left out, rows are counted.',
       inputSchema: tableInput(

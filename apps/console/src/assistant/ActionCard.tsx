@@ -643,6 +643,24 @@ export function ActionCard({
               <ReplyText text={modelOriginWords(proposal.model) as string} />
             </p>
           ) : null}
+          {proposal.model.extract?.notes?.length ? (
+            // What the deploy review will say of the columns it copies, in the extract editor's
+            // words and heading (#601): a time without a zone is read as UTC unless `zones:` says.
+            <section
+              aria-label="What the deploy review says of its types"
+              className="flex min-w-0 flex-col gap-1"
+              data-model-notes=""
+            >
+              <p className="m-0 font-medium text-ink">What the deploy review says of its types</p>
+              <ul className="m-0 flex list-disc flex-col gap-1 pl-5 [overflow-wrap:anywhere]">
+                {proposal.model.extract.notes.map((one) => (
+                  <li key={one}>
+                    <ReplyText text={one} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           <p className="m-0">
             <WriteModeSentence
               mode={proposal.model.writeMode}
