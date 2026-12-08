@@ -23,6 +23,7 @@ import { badRequest, HttpError, notFound } from "../errors.js";
 import { openRow, sealRow } from "../execution/sealed.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
+import { entraToken, forgetEntraToken, heldEntraTokens, readCertificate } from "./entra.js";
 import { type ColumnMeta, type RowTarget, translate } from "./rows.js";
 import { mysqlSourceTables } from "./sources-mysql.js";
 import { sqlserverTables } from "./sources-sqlserver.js";
@@ -115,6 +116,14 @@ export async function bindSource(
         : await sealRow(kernel, trx, "data-source", row, password);
   const reach = reaching.reach ?? existing?.reach ?? "instance";
   const pool = reaching.pool === undefined ? (existing?.pool ?? null) : reaching.pool;
+  if (connector === "sqlserver") {
+    checkSignIn(stored as SqlServerSourceConfig, password, reach, {
+      kept: password === undefined && !dropped && existing?.credential != null,
+      was: existing?.config as unknown as SourceConfig | undefined,
+    });
+  } else if (typeof password === "string" && password.length > MAX_PASSWORD) {
+    throw badRequest(`The password is longer than ${MAX_PASSWORD} characters.`);
+  }
   if (existing) {
     await trx
       .updateTable("data_source_binding")
@@ -150,6 +159,58 @@ export async function bindSource(
     })
     .execute();
   return { created: true, credentialDropped: false, reachChanged: reach !== "instance" };
+}
+
+/** The longest password or client secret a binding takes. A certificate is up to 16 KB. */
+const MAX_PASSWORD = 1000;
+
+/**
+ * Checks a SQL Server binding's sign-in against what is given with it, and fills in what a
+ * certificate says of itself (decision 0025 §2): its thumbprint and end date, read from it when it
+ * is given, kept with it while it is kept, and never taken from what the request says.
+ */
+function checkSignIn(
+  config: SqlServerSourceConfig,
+  secret: string | null | undefined,
+  reach: SourceReach,
+  stored: { kept: boolean; was: SourceConfig | undefined },
+): void {
+  const { signIn } = config;
+  if (signIn.kind === "azure-identity") {
+    // A worker's alone: never the instance's own identity (§6).
+    if (reach !== "workers")
+      throw badRequest(
+        "The worker's Azure identity signs in only on a worker of your own running in Azure: set the source to be reached by workers only, with the pool of those workers.",
+      );
+    if (typeof secret === "string")
+      throw badRequest(
+        "The worker's Azure identity keeps no password or secret: leave the password out.",
+      );
+    return;
+  }
+  if (signIn.kind === "entra-certificate") {
+    if (typeof secret === "string") {
+      const read = readCertificate(secret);
+      signIn.thumbprint = read.thumbprint;
+      signIn.notAfter = read.notAfter;
+      return;
+    }
+    const was =
+      stored.was && "signIn" in stored.was && stored.was.signIn.kind === "entra-certificate"
+        ? stored.was.signIn
+        : undefined;
+    delete signIn.thumbprint;
+    delete signIn.notAfter;
+    if (stored.kept && was?.thumbprint) {
+      signIn.thumbprint = was.thumbprint;
+      if (was.notAfter) signIn.notAfter = was.notAfter;
+    }
+    return;
+  }
+  if (typeof secret === "string" && secret.length > MAX_PASSWORD)
+    throw badRequest(
+      `The ${signIn.kind === "entra-secret" ? "client secret" : "password"} is longer than ${MAX_PASSWORD} characters.`,
+    );
 }
 
 /** Who reaches a data source (decision 0024 §1): the instance itself, or only workers of its pool. */
@@ -251,12 +312,41 @@ export type ServedSource =
       database: string;
       schema: string;
       tls: "verify" | "encrypt";
-      signIn: { kind: "sql-login"; user: string; password?: string };
+      /**
+       * How the worker signs in (decision 0025 §5): a SQL login and its password; a Microsoft
+       * Entra token the control plane asked for, never the secret or certificate behind it; or
+       * the worker's own Azure identity, which nothing here holds.
+       */
+      signIn: ServedSqlServerSignIn;
     };
 
-/** The secret a served source carries, wherever its connector keeps it. */
-export const servedSecret = (source: ServedSource): string | undefined =>
-  source.connector === "sqlserver" ? source.signIn.password : source.password;
+/** How a worker signs in to a SQL Server it is served (decision 0025 §5). */
+export type ServedSqlServerSignIn =
+  | { kind: "sql-login"; user: string; password?: string }
+  | { kind: "entra-token"; token: string; expiresAt: string }
+  | { kind: "azure-identity"; clientId?: string };
+
+/**
+ * What a task reading the source at `id` may have been given, to clean a failed task's message
+ * of (decision 0025 §5): the binding's secret, opened, and the Entra token held for it. Nothing is
+ * asked of Entra here.
+ */
+export async function sourceSecrets(
+  kernel: Kernel,
+  db: Db | Trx,
+  id: { tenantId: string; workspaceId: string; path: string },
+): Promise<string[]> {
+  const binding = await db
+    .selectFrom("data_source_binding")
+    .select(["id", "credential"])
+    .where("workspace_id", "=", id.workspaceId)
+    .where("tenant_id", "=", id.tenantId)
+    .where("path", "=", id.path)
+    .executeTakeFirst();
+  if (!binding) return [];
+  const secret = await readSourcePassword(kernel, db, id, binding);
+  return [...(secret ? [secret] : []), ...heldEntraTokens(binding.id)];
+}
 
 /**
  * The bound source at `path`, as `ServedSource`, or `undefined` when it is not bound. A binding
@@ -266,10 +356,25 @@ export async function servedSource(
   kernel: Kernel,
   db: Db | Trx,
   id: { tenantId: string; workspaceId: string; path: string },
+  /** How long the task that reads it may last: an Entra token served has that left (decision 0025 §4). */
+  needMs = 0,
 ): Promise<ServedSource | undefined> {
+  return (await servedSourceFor(kernel, db, id, needMs))?.source;
+}
+
+/**
+ * `servedSource`, with whether its Entra token lives less than the task may last (`short`): a
+ * token-lifetime policy can make it so, and the token is then served as it is (decision 0025 §4).
+ */
+export async function servedSourceFor(
+  kernel: Kernel,
+  db: Db | Trx,
+  id: { tenantId: string; workspaceId: string; path: string },
+  needMs = 0,
+): Promise<{ source: ServedSource; short: boolean } | undefined> {
   const binding = await db
     .selectFrom("data_source_binding")
-    .select(["id", "config", "credential", "connector"])
+    .select(["id", "config", "credential", "connector", "updated_at"])
     .where("workspace_id", "=", id.workspaceId)
     .where("tenant_id", "=", id.tenantId)
     .where("path", "=", id.path)
@@ -277,6 +382,61 @@ export async function servedSource(
   if (!binding) return undefined;
   const connector = await usableBinding(db, id.workspaceId, id.path, binding);
   const config = binding.config as unknown as SourceConfig;
+  if (connector === "sqlserver") {
+    const sqlserver = config as SqlServerSourceConfig;
+    const { signIn } = sqlserver;
+    let served: ServedSqlServerSignIn;
+    let short = false;
+    if (signIn.kind === "entra-secret" || signIn.kind === "entra-certificate") {
+      // The token alone: the secret or certificate never leaves the control plane (§3).
+      const token = await entraToken(
+        { id: binding.id, stamp: binding.updated_at.toISOString() },
+        signIn,
+        () => readSourcePassword(kernel, db, id, binding),
+        needMs,
+      );
+      served = {
+        kind: "entra-token",
+        token: token.token,
+        expiresAt: new Date(token.expiresAt).toISOString(),
+      };
+      short = token.short;
+    } else if (signIn.kind === "azure-identity") {
+      // Nothing is stored: the worker signs in as its own host's identity (§6).
+      served = {
+        kind: "azure-identity",
+        ...(signIn.clientId ? { clientId: signIn.clientId } : {}),
+      };
+    } else {
+      const password = await readSourcePassword(kernel, db, id, binding);
+      served = { kind: "sql-login", user: signIn.user, ...(password ? { password } : {}) };
+    }
+    return {
+      source: {
+        connector,
+        host: sqlserver.host,
+        port: config.port ?? sourceConnector(connector).defaultPort,
+        database: sqlserver.database,
+        schema: sourceSchema(connector, sqlserver),
+        tls: sqlserver.tls ?? "verify",
+        signIn: served,
+      },
+      short,
+    };
+  }
+  const source = await servedOther(kernel, db, id, binding, connector, config);
+  return { source, short: false };
+}
+
+/** A Postgres or MySQL source, served with its password. */
+async function servedOther(
+  kernel: Kernel,
+  db: Db | Trx,
+  id: { tenantId: string; workspaceId: string; path: string },
+  binding: { id: string; credential: Buffer | null },
+  connector: SourceConnectorName,
+  config: SourceConfig,
+): Promise<ServedSource> {
   const password = await readSourcePassword(kernel, db, id, binding);
   const secret = password ? { password } : {};
   const port = config.port ?? sourceConnector(connector).defaultPort;
@@ -290,18 +450,6 @@ export async function servedSource(
       user: mysql.user,
       tls: mysql.tls ?? "verify",
       ...secret,
-    };
-  }
-  if (connector === "sqlserver") {
-    const sqlserver = config as SqlServerSourceConfig;
-    return {
-      connector,
-      host: sqlserver.host,
-      port,
-      database: sqlserver.database,
-      schema: sourceSchema(connector, sqlserver),
-      tls: sqlserver.tls ?? "verify",
-      signIn: { kind: "sql-login", user: sqlserver.signIn.user, ...secret },
     };
   }
   const postgres = config as PostgresSourceConfig;
@@ -418,13 +566,27 @@ export async function openSource(
   let connection: AnyDb;
   if (connector === "sqlserver") {
     const sqlserver = config as SqlServerSourceConfig;
+    const { signIn } = sqlserver;
+    // The worker's Azure identity is a worker's alone: the instance never signs in as its own,
+    // shared by every tenant (decision 0025 §6). Such a binding is reached only by workers.
+    if (signIn.kind === "azure-identity")
+      throw new HttpError(409, "source_reached_by_workers", reachedByWorkersWords(path, null));
     // Loaded only by an instance that reads a SQL Server: `tedious` takes 39 MB.
     const { openExternalSqlServer } = await import("@volvel/db/external-sqlserver");
+    const held = { id: binding.id, stamp };
     connection = openExternalSqlServer({
       host: sqlserver.host,
       port,
       database: sqlserver.database,
-      signIn: { kind: "sql-login", user: sqlserver.signIn.user, password },
+      signIn:
+        signIn.kind === "sql-login"
+          ? { kind: "sql-login", user: signIn.user, password }
+          : {
+              kind: "entra-token",
+              // Asked for as each connection is made; the one held while it lasts (§3).
+              token: async () =>
+                (await entraToken(held, signIn, async () => password ?? null)).token,
+            },
       tls: sqlserver.tls ?? "verify",
       // A host a tenant gave: reached only through the egress guard.
       lookup: guardedLookup,
@@ -480,6 +642,8 @@ export async function onSource<T>(
 export async function closeSource(bindingId: string) {
   const open = pools.get(bindingId);
   pools.delete(bindingId);
+  // A token asked for with what the binding held is not used for what it holds now.
+  forgetEntraToken(bindingId);
   await open?.db.destroy();
 }
 

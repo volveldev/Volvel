@@ -746,6 +746,9 @@ importers:
 
   packages/worker:
     dependencies:
+      '@azure/identity':
+        specifier: ^4.14.1
+        version: 4.14.1
       '@volvel/manifest':
         specifier: workspace:*
         version: link:../manifest

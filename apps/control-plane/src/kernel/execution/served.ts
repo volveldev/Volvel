@@ -1,5 +1,5 @@
 import type { Db, Trx } from "../audit.js";
-import { servedSecret, servedSource } from "../data/sources.js";
+import { sourceSecrets } from "../data/sources.js";
 import type { Kernel } from "../kernel.js";
 import { pathNow } from "../resolve.js";
 import { revealSecret } from "../secrets.js";
@@ -136,9 +136,9 @@ export async function taskValues(
       workspaceId: task.workspace_id,
       path: await pathNow(db, task.workspace_id, source, "data_source").catch(() => source),
     };
-    const served = await servedSource(kernel, db, id).catch(() => undefined);
-    const secret = served ? servedSecret(served) : undefined;
-    if (secret) values.push(secret);
+    // Its password or Entra secret, and the token it was served (decision 0025 §5). Entra is not
+    // asked for one here.
+    values.push(...(await sourceSecrets(kernel, db, id).catch(() => [])));
   }
   return maskFor(values);
 }
