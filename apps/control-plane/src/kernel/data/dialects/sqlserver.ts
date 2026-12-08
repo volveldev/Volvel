@@ -127,7 +127,7 @@ export const sqlserverDialect: RowDialect = {
   order: (ref, descending) =>
     sql`case when ${ref} is null then 1 else 0 end, iif(1 = 1, ${ref}, null) ${sql.raw(descending ? "desc" : "asc")}`,
   page: (limit, offset) =>
-    sql`offset ${sql.lit(Math.max(0, Math.floor(offset ?? 0)))} rows fetch next ${sql.lit(Math.max(1, Math.floor(limit)))} rows only`,
+    sql`offset ${Math.max(0, Math.floor(offset ?? 0))} rows fetch next ${Math.max(1, Math.floor(limit))} rows only`,
   unordered: () => sql`order by (select null)`,
   ordersByExpression: true,
   // A time the API gives ends in `Z` or an offset; one a cursor carries back, as `text` wrote it,

@@ -125,6 +125,10 @@ export const ALLOWED = {
     "apps/control-plane/src/kernel/data/dialects/postgres.ts": 3,
     // A group's position, a number (#590).
     "apps/control-plane/src/kernel/data/dialects/mysql.ts": 1,
+    // A SQL Server column read as text (#591): the expression is chosen by its type from the fixed
+    // table in @volvel/manifest's sqlserverTextSql, around the column's name from the source's
+    // catalog, bracketed with its `]` doubled by sqlserverName.
+    "apps/control-plane/src/kernel/data/dialects/sqlserver.ts": 1,
     // An operator from the fixed COMPARE table, checked before.
     "apps/control-plane/src/kernel/data/rows.ts": 1,
     // A column name the code passes, one of two fixed names.
