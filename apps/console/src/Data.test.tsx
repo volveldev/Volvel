@@ -3004,3 +3004,108 @@ test("New model reading this is offered only with resource:write (#494)", async 
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   expect(await screen.findByRole("button", { name: "New model reading this" })).toBeTruthy();
 });
+
+const clinic = {
+  path: "erp",
+  description: "The clinic's records",
+  defined: true,
+  bound: true,
+  connector: "postgres",
+  declaredConnector: "postgres",
+  config: { host: "10.0.0.5", port: 5432, database: "clinic", user: "reader" },
+  hasPassword: true,
+  reach: "workers",
+  pool: "clinic",
+  readBy: { pool: "clinic", by: "binding" },
+  workers: { online: false, lastSeenAt: null },
+  health: {
+    ok: false,
+    state: "failing",
+    problem: "It refused the login.",
+    latencyMs: null,
+    checkedAt: "2026-12-01T10:00:00.000Z",
+  },
+};
+
+test("a source only workers reach says so, and is not checked, not failing, while none is online (#593)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [clinic] }];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText('Through workers of the "clinic" pool')).toBeTruthy();
+  expect(screen.getByText("Not checked")).toBeTruthy();
+  expect(screen.getByText('No worker of the "clinic" pool has ever connected.')).toBeTruthy();
+  // What the check before found is said beside it.
+  expect(screen.getByText("Failing before: It refused the login.")).toBeTruthy();
+  expect(screen.queryByText("Failed")).toBeNull();
+});
+
+test("Change sends who reaches a source only when that changes, and says what happens next (#593)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    { items: [{ ...clinic, reach: "instance", pool: null, workers: null, health: null }] },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/erp`] = () => [204, null];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Reached by"), {
+    target: { value: "workers" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Worker pool"), { target: { value: "clinic" } });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toMatchObject({
+      reach: "workers",
+      pool: "clinic",
+    }),
+  );
+  expect(
+    await screen.findByText(
+      /From now on Volvel does not connect to it: a worker of the "clinic" pool/,
+    ),
+  ).toBeTruthy();
+});
+
+test("a source only workers reach shows its tables as a worker read them, read-only, with Read again (#593)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [clinic] }];
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+    200,
+    {
+      reach: "workers",
+      pool: "clinic",
+      describedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      items: [
+        {
+          name: "visits",
+          key: "id",
+          writes: { insert: false, update: false, delete: false },
+          readOnly: "Reached only through a worker: read-only.",
+          columns: [
+            { name: "id", type: "integer", required: true, hasDefault: false, writable: false },
+            { name: "note", type: "text", required: false, hasDefault: false, writable: false },
+          ],
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/data-source-reads/erp`] = () => [
+    200,
+    {
+      bound: true,
+      pool: "clinic",
+      schema: "public",
+      describedAt: null,
+      items: [],
+      gone: [],
+      reading: null,
+    },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText(/Tables as a worker of the "clinic" pool read them/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Read the tables again/ })).toBeTruthy();
+  const columns = await screen.findByRole("region", { name: "Columns of visits" });
+  expect(within(columns).getByText("note")).toBeTruthy();
+  expect(within(columns).getByText(/Reached only through a worker: read-only\./)).toBeTruthy();
+  // No rows are read from it here, and nothing offers to write them.
+  expect(calls.some((call) => call.url.includes("/source-rows/"))).toBe(false);
+  expect(screen.queryByRole("button", { name: /Add row/ })).toBeNull();
+});

@@ -25,6 +25,7 @@ import {
 import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
 import { describeChanges } from "../data/plan.js";
 import { unsetSourceWords } from "../data/source-descriptions.js";
+import { poolEverSeen } from "../data/source-reach.js";
 import { settleFindings } from "../data/source-versions.js";
 import { boundConnector, declaredConnector } from "../data/sources.js";
 import { HttpError, notFound } from "../errors.js";
@@ -219,6 +220,59 @@ async function sourcesOfAnotherKind(
           },
         ];
   });
+}
+
+/** A pool in the deploy review's words. */
+const poolSaidAs = (pool: string | null) => (pool ? `the "${pool}" pool` : "the default pool");
+
+/**
+ * Which pool reads each data source here, where its binding names another than its definition
+ * does, and a pool no worker of the tenant has ever connected for (decision 0024 §2). Said, never
+ * refused: a source a worker reads is one an extract names, or one bound to be reached by
+ * workers. A promotion says the target's, from the target's binding.
+ */
+async function sourcePools(
+  trx: Trx,
+  workspace: WorkspaceRef,
+  manifests: BundleManifest[],
+): Promise<{ path: string; message: string }[]> {
+  const declared = manifests.filter((manifest) => manifest.kind === "data_source");
+  if (declared.length === 0) return [];
+  const extracted = new Set(
+    manifests.flatMap((manifest) => {
+      if (manifest.kind !== MODEL_KIND) return [];
+      const source = (manifest.body as { extract?: { source?: string } }).extract?.source;
+      return typeof source === "string" ? [source] : [];
+    }),
+  );
+  const bound = await trx
+    .selectFrom("data_source_binding")
+    .select(["path", "reach", "pool"])
+    .where("workspace_id", "=", workspace.id)
+    .execute();
+  const said: { path: string; message: string }[] = [];
+  const unseen = new Map<string, boolean>();
+  for (const manifest of declared) {
+    const binding = bound.find((row) => row.path === manifest.path);
+    if (!binding || (binding.reach !== "workers" && !extracted.has(manifest.path))) continue;
+    const given = (manifest.body as { worker?: string }).worker ?? null;
+    const pool = binding.pool ?? given;
+    if (binding.pool && binding.pool !== given) {
+      said.push({
+        path: `/sources/${manifest.path}`,
+        message: `the data source "${manifest.path}" is read by workers of ${poolSaidAs(binding.pool)} in this workspace (its binding), not ${poolSaidAs(given)} (its definition)`,
+      });
+    }
+    if (pool === null) continue;
+    if (!unseen.has(pool)) unseen.set(pool, !(await poolEverSeen(trx, workspace.tenantId, pool)));
+    if (unseen.get(pool)) {
+      said.push({
+        path: `/sources/${manifest.path}`,
+        message: `no worker of ${poolSaidAs(pool)} has ever connected: the data source "${manifest.path}" is not read here until one does`,
+      });
+    }
+  }
+  return said;
 }
 
 const same = (a: unknown, b: unknown) =>
@@ -973,6 +1027,8 @@ export async function deployBundle(
       otherKind,
     );
   }
+  // Which pool reads a source here, where that is worth saying (decision 0024 §2). Never refused.
+  summary.warnings.push(...(await sourcePools(trx, workspace, content.manifests)));
 
   const unfit = unfitBindings(
     content.manifests,

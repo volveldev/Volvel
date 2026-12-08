@@ -25,13 +25,11 @@ const ALLOWED: Record<string, number> = {
   // path that holds another kind is refused, never followed.
   "kernel/assistant/binding-tools.ts": 1,
   "kernel/authoring.ts": 2,
-  // The connector declared at a binding's own path, to check the binding against it (#587).
-  "kernel/data/sources.ts": 1,
+  // The connector declared at a binding's own path, to check the binding against it (#587); and
+  // the pool declared there, to name it when a source only workers reach is refused (#593).
+  "kernel/data/sources.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
-  // The pool of the data source an extract names, as deployed now, to say which worker to start:
-  // the deploy being refused names it at this path, so a source renamed away is not followed (#520).
-  "kernel/data/source-descriptions.ts": 1,
   // The extract a finding names, as deployed now (#597): a rename carries the finding's path with
   // it (`PATH_STATE`), so a model no longer at the path has been removed, never renamed away.
   "kernel/data/source-versions.ts": 1,

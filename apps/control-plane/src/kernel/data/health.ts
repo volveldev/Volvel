@@ -58,7 +58,7 @@ export async function checkSource(
  * what the one before found.
  */
 export async function recordHealth(
-  db: Db,
+  db: Db | Trx,
   check: {
     tenantId: string;
     workspaceId: string;
@@ -76,6 +76,7 @@ export async function recordHealth(
     problem,
     latency_ms: problem === null ? check.latencyMs : null,
     checked_at: checkedAt,
+    state: problem === null ? ("ok" as const) : ("failing" as const),
   };
   await db
     .insertInto("health_check")
@@ -121,7 +122,9 @@ export async function checkDueSources(kernel: Kernel, limit = 10): Promise<numbe
     from data_source_binding b
     left join health_check h
       on h.workspace_id = b.workspace_id and h.kind = 'data_source' and h.path = b.path
-    where h.checked_at is null or h.checked_at < now() - make_interval(secs => ${HEALTH_EVERY_MS / 1000})
+    -- A source only workers reach is checked by a task on a worker of its pool (decision 0024 §7).
+    where b.reach = 'instance'
+      and (h.checked_at is null or h.checked_at < now() - make_interval(secs => ${HEALTH_EVERY_MS / 1000}))
     order by h.checked_at nulls first
     limit ${limit}
   `.execute(kernel.db);

@@ -58,7 +58,7 @@ import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
 import { count, counted } from "../kit/format.ts";
-import { HealthCell } from "../kit/health.tsx";
+import { type Health, HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
@@ -90,7 +90,12 @@ import {
   type DerivedModelFacts,
   DerivedTests,
 } from "../pipelines/DerivedTable.tsx";
-import { NoSourceReader } from "../pipelines/ExtractEditor.tsx";
+import {
+  NoSourceReader,
+  ReadTablesButton,
+  SourceReadState,
+  useSourceReads,
+} from "../pipelines/ExtractEditor.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { Link, navigate, useNavigationGuard, useUrlParam, useUrlState } from "../router.tsx";
 import {
@@ -3977,12 +3982,15 @@ interface SourceBinding {
   declaredConnector?: SourceConnectorName | null;
   /** Why the binding is not used until it is set up again, when it was made for another kind. */
   setUpAgain?: string | null;
-  health?: {
-    ok: boolean;
-    problem: string | null;
-    latencyMs: number | null;
-    checkedAt: string;
-  } | null;
+  /** Who reaches it here (decision 0024): Volvel itself, or only workers of its pool. */
+  reach?: SourceReach | null;
+  /** The pool its binding here names. Null: its definition's, else the default pool. */
+  pool?: string | null;
+  /** The pool of workers that reads it here, and who names it. */
+  readBy?: { pool: string | null; by: "binding" | "definition" | "default" };
+  /** For a source only workers reach: whether a worker of its pool is online to read it. */
+  workers?: { online: boolean; lastSeenAt: string | null } | null;
+  health?: Health | null;
   config: {
     host?: string;
     port?: number;
@@ -4000,6 +4008,47 @@ interface SourceBinding {
 const formConnector = (row: SourceBinding | undefined): SourceConnectorName =>
   row?.declaredConnector ?? row?.connector ?? "postgres";
 
+/** Who reaches a data source (decision 0024): Volvel itself, or only workers of its pool. */
+type SourceReach = "instance" | "workers";
+
+/** Whether a source is reached only by workers here. */
+const byWorkers = (row: SourceBinding | undefined) => row?.reach === "workers";
+
+/** What a pool is called in a sentence. */
+const poolPhrase = (pool: string | null | undefined) =>
+  pool ? `the "${pool}" pool` : "the default pool";
+
+/** The pool a definition names, shown where the binding's own is left empty. */
+const declaredPool = (row: SourceBinding | undefined) =>
+  row?.readBy?.by === "definition" ? (row.readBy.pool ?? null) : null;
+
+/**
+ * Why a source only workers reach is not being checked now (decision 0024 §7), or undefined while
+ * a worker of its pool is online: not checked is not failing.
+ */
+function notCheckedWords(row: SourceBinding): ReactNode | undefined {
+  if (!byWorkers(row) || !row.workers || row.workers.online) return undefined;
+  const pool = poolPhrase(row.readBy?.pool);
+  return row.workers.lastSeenAt ? (
+    <>
+      No worker of {pool} online since <Time value={row.workers.lastSeenAt} />.
+    </>
+  ) : (
+    `No worker of ${pool} has ever connected.`
+  );
+}
+
+/** What is said once a source's reach was set: what happens next (decision 0024 §1). */
+function reachDone(was: SourceBinding | undefined, values: Record<string, string>) {
+  const now: SourceReach = values.reach === "workers" ? "workers" : "instance";
+  const pool = values.pool?.trim() || declaredPool(was) || null;
+  if (now === "workers" && !byWorkers(was))
+    return ` From now on Volvel does not connect to it: a worker of ${poolPhrase(pool)} reads its tables, Test and health, once one is online. It is read-only.`;
+  if (now === "instance" && byWorkers(was))
+    return " Volvel connects to it itself again: test it to see that it can.";
+  return "";
+}
+
 /**
  * The fields of a source's form, for the kind of database `connectorOf` says (decision 0023 §2):
  * MySQL has no schema and is always encrypted, SQL Server's user is its SQL login. `fixed` is the
@@ -4008,6 +4057,8 @@ const formConnector = (row: SourceBinding | undefined): SourceConnectorName =>
 function sourceFields(
   connectorOf: (values: Record<string, string>) => SourceConnectorName,
   fixed?: SourceConnectorName,
+  /** The pool its definition names, shown in place of an empty pool. */
+  definitionPool?: string | null,
 ): CreateConfig["fields"] {
   const one = fixed ? sourceConnector(fixed) : undefined;
   return [
@@ -4078,6 +4129,33 @@ function sourceFields(
         },
       ],
     },
+    {
+      // Decision 0024: said by the binding, never guessed from failures.
+      name: "reach",
+      label: "Reached by",
+      initial: "instance",
+      options: [
+        {
+          value: "instance",
+          label: "This instance",
+          hint: "Volvel connects to it itself, behind its egress guard: its tables and rows are read here.",
+        },
+        {
+          value: "workers",
+          label: "Workers only",
+          hint: "Only a worker on the database's own network reaches it. Volvel never connects to it: its tables, Test and health go through a worker of its pool, and it is read-only.",
+        },
+      ],
+    },
+    {
+      name: "pool",
+      label: "Worker pool",
+      required: false,
+      placeholder: definitionPool ?? "default",
+      hint: definitionPool
+        ? `The pool of workers that reads it in this workspace. Left empty: "${definitionPool}", the one its definition names.`
+        : "The pool of workers that reads it in this workspace, for extracts and, when only workers reach it, everything else. Left empty: the pool its definition names, else the default pool.",
+    },
   ];
 }
 
@@ -4107,13 +4185,25 @@ function sourceConfig(
   return { ...at, user, ...(schema ? { schema } : {}), ...(ssl === "yes" ? { ssl: true } : {}) };
 }
 
-/** What a form of a source's details sends. */
-function sourceBody(connector: SourceConnectorName, values: Record<string, string | undefined>) {
+/**
+ * What a form of a source's details sends. Who reaches it and its pool are sent when they differ
+ * from what it is now (`was`; a new binding: the instance, its definition's pool): left out, the
+ * server keeps them.
+ */
+function sourceBody(
+  connector: SourceConnectorName,
+  values: Record<string, string | undefined>,
+  was?: SourceBinding,
+) {
+  const reach: SourceReach = values.reach === "workers" ? "workers" : "instance";
+  const pool = values.pool?.trim() || null;
   return {
     // Postgres's is what the server takes when none is said, as before other kinds could be bound.
     ...(connector === "postgres" ? {} : { connector }),
     config: sourceConfig(connector, values),
     ...(values.password ? { password: values.password } : {}),
+    ...(reach !== (was?.reach ?? "instance") ? { reach } : {}),
+    ...(pool !== (was?.pool ?? null) ? { pool } : {}),
   };
 }
 
@@ -4176,6 +4266,8 @@ function ChangeSource({
           schema: again ? "" : (config?.schema ?? ""),
           ssl: config?.ssl ? "yes" : "no",
           tls: config?.tls ?? "verify",
+          reach: row.reach ?? "instance",
+          pool: row.pool ?? "",
         }}
         onCreated={() => {
           setOpen(false);
@@ -4187,7 +4279,7 @@ function ChangeSource({
             ? `${row.path} is now declared as a ${title} database. Where this workspace reaches it, as a ${title} database: type the password again, as the stored one was given for the other kind. Nothing is sent to it until this is done.`
             : `How ${row.path} is reached. Leave the password empty to keep the stored one. It is dropped when the host, port or user changes or ${connector === "postgres" ? "encryption is turned off" : "the certificate is no longer checked"}: then type it again. Scripts that use it read the new details at once.`,
           fields: [
-            ...sourceFields(() => connector, connector),
+            ...sourceFields(() => connector, connector, declaredPool(row)),
             ...(row.hasPassword
               ? [
                   {
@@ -4200,7 +4292,8 @@ function ChangeSource({
                 ]
               : []),
           ],
-          done: () => (again ? `${row.path} was set up again.` : `${row.path} was changed.`),
+          done: (_result, values) =>
+            `${again ? `${row.path} was set up again.` : `${row.path} was changed.`}${reachDone(row, values)}`,
           submit: (values) => {
             // The stored password does not go to another address: it is asked for here, not lost in silence.
             if (row.hasPassword && !values.password && pointsElsewhere(row, connector, values))
@@ -4209,7 +4302,7 @@ function ChangeSource({
                   ? `The stored password was given for another kind of database, so it will not be sent to ${title}. Type the password again.`
                   : "The host, port, user or encryption changed, so the stored password will not be sent there. Type the password again.",
               );
-            const body = sourceBody(connector, values);
+            const body = sourceBody(connector, values, row);
             if (values.removePassword === "true" && values.password)
               throw new Error("Either type a new password or remove the stored one, not both.");
             return api.put(
@@ -4257,8 +4350,8 @@ function ConnectSource({
         config={{
           action: `Connect ${row.path}`,
           description: `Where this workspace reaches the ${sourceConnector(formConnector(row)).title} database. The password is stored sealed and never shown again. Volvel never changes the database's structure.`,
-          fields: sourceFields(() => formConnector(row), formConnector(row)),
-          done: () => `${row.path} was connected.`,
+          fields: sourceFields(() => formConnector(row), formConnector(row), declaredPool(row)),
+          done: (_result, values) => `${row.path} was connected.${reachDone(undefined, values)}`,
           submit: (values) =>
             api.put(
               `${root}/data-source-bindings/${row.path}`,
@@ -4283,6 +4376,16 @@ function TestSource({
   need: { can: boolean; reason?: string | undefined };
 }) {
   const [testing, setTesting] = useState(false);
+  // A source only workers reach is tested by a worker of its pool: past a second, it says so.
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!testing || !byWorkers(row)) return;
+    const timer = setTimeout(() => setAsking(true), 1000);
+    return () => {
+      clearTimeout(timer);
+      setAsking(false);
+    };
+  }, [testing, row]);
   return (
     <Button
       size="small"
@@ -4306,7 +4409,11 @@ function TestSource({
         }
       }}
     >
-      {testing ? "Testing…" : "Test"}
+      {asking
+        ? `Asking a worker of ${poolPhrase(row.readBy?.pool)}…`
+        : testing
+          ? "Testing…"
+          : "Test"}
     </Button>
   );
 }
@@ -4378,7 +4485,15 @@ export function Sources({ root, link }: { root: string; link: string }) {
                 {sourceConnector(formConnector(row)).title}
               </span>
             ) : row.bound ? (
-              `${row.config?.database} on ${row.config?.host}, as ${boundUser(row.config)}`
+              // A long database or user name wraps in its column, never over the next (POLISH-009).
+              <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
+                <span>{`${row.config?.database} on ${row.config?.host}, as ${boundUser(row.config)}`}</span>
+                {byWorkers(row) ? (
+                  <span className="text-meta text-ink-muted">
+                    Through workers of {poolPhrase(row.readBy?.pool)}
+                  </span>
+                ) : null}
+              </span>
             ) : (
               <StatePill state="unbound" />
             ),
@@ -4402,7 +4517,8 @@ export function Sources({ root, link }: { root: string; link: string }) {
         },
         {
           header: "Health",
-          cell: (row) => (row.bound ? <HealthCell health={row.health} /> : ""),
+          cell: (row) =>
+            row.bound ? <HealthCell health={row.health} notChecked={notCheckedWords(row)} /> : "",
         },
       ]}
       rowActions={(row, reload) => (
@@ -4468,6 +4584,7 @@ export function Sources({ root, link }: { root: string; link: string }) {
             `${root}/data-source-bindings/${path}`,
             sourceBody(declared.current.get(path) ?? "postgres", details),
           ),
+        done: (_result, values) => `${values.path} was connected.${reachDone(undefined, values)}`,
       }}
     />
   );
@@ -4561,16 +4678,33 @@ export function sourceFailure(message: string, binding: SourceBinding | undefine
 const COPIERS_SHOWN = 3;
 
 export function SourceView({ root, path, link }: { root: string; path: string; link: string }) {
-  const tables = useLoad<{ items: SourceTable[] }>(`${root}/data-source-tables/${path}`);
+  const tables = useLoad<{
+    items: SourceTable[];
+    /** Who reaches it. An older instance does not say: the instance. */
+    reach?: "instance" | "workers";
+    pool?: string | null;
+    /** For a source only workers reach: when a worker last read its tables. */
+    describedAt?: string | null;
+  }>(`${root}/data-source-tables/${path}`);
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items = tables.data?.items ?? [];
   const table = items.find((candidate) => candidate.name === chosen) ?? items[0];
   // What is done to the source is done here as in the list: its binding is read for the buttons.
   const bindings = useLoad<{ items: SourceBinding[] }>(`${root}/data-source-bindings`);
   const binding = bindings.data?.items.find((one) => one.path === path);
-  // Workers of its pool are online and none reads its database: its extracts wait (decision 0023 §9).
-  const reads = useLoad<{ noReader?: string | null }>(`${root}/data-source-reads/${path}`);
-  const noReader = reads.data?.noReader ?? null;
+  // What a worker last read of it, and a read of its tables asked again: the extract editor's
+  // (POLISH-013). Workers of its pool online and none reading its database is said too (0023 §9).
+  const reads = useSourceReads(root, path);
+  const noReader = reads.read.data?.noReader ?? null;
+  // Only workers reach it (decision 0024): its tables are what a worker last read, read-only.
+  const throughWorkers = tables.data?.reach === "workers";
+  const reloadTables = tables.reload;
+  const wasReading = useRef(false);
+  useEffect(() => {
+    // A read that ended brought new tables, or said why not.
+    if (wasReading.current && !reads.reading) void reloadTables();
+    wasReading.current = reads.reading;
+  }, [reads.reading, reloadTables]);
   const writes = table?.writes ?? { insert: true, update: true, delete: true };
   const note = table ? sourceTableNote(table) : undefined;
   // The extract models that copy its tables (#527), drafts too. Not shown to someone who may not
@@ -4639,7 +4773,11 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
       fill
       helpKey="source"
       title={path}
-      description="An external database. Rows are read and written there directly. Volvel does not change its structure, and its own access rules apply."
+      description={
+        throughWorkers
+          ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}. Volvel never connects to it and never writes to it: its tables are as a worker last read them.`
+          : "An external database. Rows are read and written there directly. Volvel does not change its structure, and its own access rules apply."
+      }
       action={
         <span className="flex flex-wrap items-center gap-3">
           {binding?.bound ? (
@@ -4659,7 +4797,26 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         </span>
       }
     >
-      {noReader ? <NoSourceReader words={noReader} link={link} /> : null}
+      {throughWorkers ? (
+        <SourceReadState link={link} reads={reads} source={path} />
+      ) : noReader ? (
+        <NoSourceReader words={noReader} link={link} />
+      ) : null}
+      {throughWorkers && tables.data ? (
+        <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-ink-muted">
+          <span>
+            {tables.data.describedAt ? (
+              <>
+                Tables as a worker of {poolPhrase(tables.data.pool)} read them{" "}
+                <Time value={tables.data.describedAt} mode="ago" />.
+              </>
+            ) : (
+              `No worker of ${poolPhrase(tables.data.pool)} has read its tables yet.`
+            )}
+          </span>
+          <ReadTablesButton reads={reads} read={Boolean(tables.data.describedAt)} />
+        </p>
+      ) : null}
       {!table ? copiersPart : null}
       {tables.error ? (
         <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>
@@ -4668,9 +4825,19 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
       ) : !tables.data ? (
         <Loading />
       ) : !table ? (
-        <EmptyState title="No tables found">
-          The database was reached, but the schema it is connected to has no tables.
-        </EmptyState>
+        throughWorkers ? (
+          reads.reading ? null : (
+            <EmptyState title={tables.data.describedAt ? "No tables found" : "No tables read yet"}>
+              {tables.data.describedAt
+                ? "A worker read the schema it is connected to, and found no tables."
+                : `A worker of ${poolPhrase(tables.data.pool)} reads them from the database once one is online. Read the tables to ask one now.`}
+            </EmptyState>
+          )
+        ) : (
+          <EmptyState title="No tables found">
+            The database was reached, but the schema it is connected to has no tables.
+          </EmptyState>
+        )
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
           {/* The list of tables scrolls on its own, beside the rows (A2-08). The extract editor
@@ -4686,37 +4853,75 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
             {copiersPart}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <RowsBrowser
-              fill
-              key={table.name}
-              label={`Rows of ${table.name}`}
-              rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
-              rowPath={
-                table.key && (writes.update || writes.delete)
-                  ? (key) =>
-                      `${root}/source-row/${encodeURIComponent(table.name)}/${encodeURIComponent(key)}/${path}`
-                  : null
-              }
-              keyColumn={table.key}
-              needs={{
-                base: root,
-                permission: "data_source:write",
-                what: "the rows of this table",
-              }}
-              canAdd={writes.insert}
-              canEdit={writes.update}
-              canDelete={writes.delete}
-              // A column the database fills in (a sequence, a default) is not asked for.
-              columns={table.columns.map((column) => ({
-                ...column,
-                required: column.required && !column.hasDefault,
-              }))}
-              {...(note ? { readOnlyNote: note } : {})}
-            />
+            {throughWorkers ? (
+              <WorkerSourceTable table={table} source={path} />
+            ) : (
+              <RowsBrowser
+                fill
+                key={table.name}
+                label={`Rows of ${table.name}`}
+                rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
+                rowPath={
+                  table.key && (writes.update || writes.delete)
+                    ? (key) =>
+                        `${root}/source-row/${encodeURIComponent(table.name)}/${encodeURIComponent(key)}/${path}`
+                    : null
+                }
+                keyColumn={table.key}
+                needs={{
+                  base: root,
+                  permission: "data_source:write",
+                  what: "the rows of this table",
+                }}
+                canAdd={writes.insert}
+                canEdit={writes.update}
+                canDelete={writes.delete}
+                // A column the database fills in (a sequence, a default) is not asked for.
+                columns={table.columns.map((column) => ({
+                  ...column,
+                  required: column.required && !column.hasDefault,
+                }))}
+                {...(note ? { readOnlyNote: note } : {})}
+              />
+            )}
           </div>
         </div>
       )}
     </Page>
+  );
+}
+
+/**
+ * A table of a source only workers reach (decision 0024): its columns as a worker last read them,
+ * read-only. Its rows are read through a worker by a later part of 0.12 (#594).
+ */
+function WorkerSourceTable({ table, source }: { table: SourceTable; source: string }) {
+  return (
+    <section aria-label={`Columns of ${table.name}`} className="flex min-w-0 flex-col gap-3">
+      <Notice tone="plain">
+        {table.readOnly ?? "Reached only through a worker: read-only."} The rows of {source} are not
+        browsed here yet: its tables and columns are.
+      </Notice>
+      <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-md border border-line p-0">
+        {table.columns.map((column) => (
+          <li
+            key={column.name}
+            className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2"
+          >
+            <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">
+              {column.name}
+              {column.name === table.key ? (
+                <span className="ml-2 font-sans text-meta text-ink-muted">key</span>
+              ) : null}
+            </span>
+            <span className="text-meta text-ink-muted">
+              {column.type}
+              {column.required ? ", required" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

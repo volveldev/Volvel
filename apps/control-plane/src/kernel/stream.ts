@@ -201,11 +201,24 @@ export class StreamHub {
    * than on its next poll. Without the listening connection, it only waits.
    */
   async waitForWork(tenantId: string, ms: number): Promise<void> {
+    await (await this.armWork(tenantId)).wait(ms);
+  }
+
+  /**
+   * Starts listening for a change to the tenant's runs or tasks now, for a wait that comes later:
+   * one that happens between this and `wait` ends the wait at once. A claim arms before it looks,
+   * so a task queued while it looks is not slept through (decision 0024 §3: one read in twenty lost
+   * a second so). `cancel` stops listening without waiting.
+   */
+  async armWork(tenantId: string): Promise<{ wait(ms: number): Promise<void>; cancel(): void }> {
     try {
       await this.#listen();
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, ms));
-      return;
+      // Without the listening connection, a wait only waits.
+      return {
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        cancel: () => {},
+      };
     }
     let set = this.#waiting.get(tenantId);
     if (!set) {
@@ -213,18 +226,36 @@ export class StreamHub {
       this.#waiting.set(tenantId, set);
     }
     const waiting = set;
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        waiting.delete(done);
-        if (waiting.size === 0 && this.#waiting.get(tenantId) === waiting) {
-          this.#waiting.delete(tenantId);
-        }
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      waiting.add(done);
-    });
+    let woken = false;
+    let wake: (() => void) | undefined;
+    const done = () => {
+      woken = true;
+      waiting.delete(done);
+      if (waiting.size === 0 && this.#waiting.get(tenantId) === waiting) {
+        this.#waiting.delete(tenantId);
+      }
+      wake?.();
+    };
+    waiting.add(done);
+    return {
+      wait: (ms) =>
+        woken
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              const timer = setTimeout(() => {
+                wake = undefined;
+                done();
+                resolve();
+              }, ms);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            }),
+      cancel: () => {
+        if (!woken) done();
+      },
+    };
   }
 
   #receive(payload: string) {

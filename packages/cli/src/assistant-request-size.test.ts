@@ -62,7 +62,10 @@ import { buildRepository } from "./build.js";
 // database's config (MySQL has no schema, SQL Server signs in by `signIn`, both say `tls`) and
 // `connector` naming the three, so a MySQL or SQL Server source is set up without a refused card
 // first.
-const BUDGET = 25_450;
+// #593 took it to 25,494 (+80) with no new tool: set_up_binding's `reach` and `pool`, bare, so a
+// data source only a worker on the client's network reaches is set up by the assistant as in the
+// console (decision 0024 §1).
+const BUDGET = 25_550;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

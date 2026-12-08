@@ -1237,6 +1237,13 @@ export interface DataSourceBindingTable {
   config: Json<Record<string, unknown>>;
   /** The kind of database it was set up for: `postgres`, `mysql` or `sqlserver` (decision 0023). */
   connector: Generated<string>;
+  /**
+   * Who reaches it (decision 0024): `instance`, the control plane itself, or `workers`, only a
+   * worker of its pool, through tasks, read-only.
+   */
+  reach: Generated<"instance" | "workers">;
+  /** The pool of workers that reads it in this workspace. Null: its definition's `worker:`. */
+  pool: Generated<string | null>;
   credential: Buffer | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
@@ -1470,6 +1477,8 @@ export interface HealthCheckTable {
   problem: string | null;
   latency_ms: number | null;
   checked_at: Generated<Date>;
+  /** `unknown`: no worker took the check (decision 0024 §7). Null: as `ok` says. */
+  state: Generated<"ok" | "failing" | "unknown" | null>;
 }
 
 export interface DashboardShareTable {
@@ -1712,7 +1721,7 @@ export interface TaskTable {
   tenant_id: string;
   workspace_id: string;
   pool: string | null;
-  kind: "describe" | "deliver" | "test-connection" | "describe-source" | "extract";
+  kind: "describe" | "deliver" | "test-connection" | "describe-source" | "extract" | "read-source";
   /** The connector of the data source it reads: only a worker that names it takes it. */
   connector: Generated<string | null>;
   request: Json<Record<string, unknown>>;
