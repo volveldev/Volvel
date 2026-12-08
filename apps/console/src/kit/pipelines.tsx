@@ -17,6 +17,7 @@ import { Button, Notice } from "@volvel/ui";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ApiError } from "../api.ts";
+import { dayWords, MONTHS } from "../pipelines/runs.ts";
 import { Link } from "../router.tsx";
 import { PermissionTo } from "./Can.tsx";
 import { count, counted, listOf, roughlyCounted } from "./format.ts";
@@ -537,15 +538,9 @@ export interface RunRead {
 const DAY_MS = 86_400_000;
 const utcDay = (value: string): Date => new Date(`${value.slice(0, 10)}T00:00:00Z`);
 const isoDay = (at: Date) => at.toISOString().slice(0, 10);
-const monthYear = (at: Date) =>
-  at.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
-const dayMonthYear = (at: Date) =>
-  at.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+// A UTC day in the words a backfill's range and the partition grid use (`dayWords`, `MONTHS`).
+const monthYear = (at: Date) => `${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+const dayMonthYear = (at: Date) => dayWords(isoDay(at));
 
 /**
  * The whole partitions a window covers (decision 0021 §3), as a person says them, and how many:
