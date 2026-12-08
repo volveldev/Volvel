@@ -527,6 +527,8 @@ export function useLiveRun(root: string, runId: string) {
     }
     busy.current = true;
     clearTimeout(retry.current);
+    // The log is read after the run, so it can see the run end when the run read did not (#648).
+    let caughtUp = false;
     try {
       do {
         again.current = false;
@@ -553,8 +555,16 @@ export function useLiveRun(root: string, runId: string) {
             setLines(all);
             setEarlier(dropped.current);
           }
-          done.current = page.done;
         } while (!page.done && page.items.length === LOG_PAGE);
+        // Ended only when the run shown has ended too: a run read as running whose log then says
+        // it is done ended in between, and is read again now. Taken from the log alone, the page
+        // stopped asking and showed it running until a reload, if the stream's event was missed.
+        const live = current.status === "queued" || current.status === "running";
+        done.current = page.done && !live;
+        if (page.done && live && !caughtUp) {
+          caughtUp = true;
+          again.current = true;
+        }
       } while (again.current);
       failures.current = 0;
       setError(undefined);

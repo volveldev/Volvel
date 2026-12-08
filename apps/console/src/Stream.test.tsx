@@ -214,6 +214,44 @@ test("a run followed while the stream is up is read again now and then, so a mis
   }
 });
 
+test("a run that ends between the read of the run and of its log is read again, not left running (#648)", async () => {
+  // The run is read while it runs; it ends; its log, read next, says it is done. The stream's
+  // event about it is missed (the page was still connecting). The page reads the run again, and
+  // does not stop asking with the run shown as running.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let ended = false;
+    vi.stubGlobal("fetch", async (address: string) => {
+      asked.push(address);
+      if (address.endsWith("/runs/r1"))
+        return Response.json({ id: "r1", status: ended ? "succeeded" : "running" });
+      if (address.includes("/runs/r1/logs")) {
+        ended = true;
+        return Response.json({ items: [], done: true });
+      }
+      return Response.json({ items: [] });
+    });
+    show(
+      <Tab>
+        <Followed runId="r1" />
+      </Tab>,
+    );
+    act(() => FakeSource.last?.emit("ready", {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(await screen.findByText("state succeeded")).toBeTruthy();
+    // Once it has ended, it is not asked for again.
+    const after = reads("/tenants/t1/workspaces/w1/runs/r1");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(reads("/tenants/t1/workspaces/w1/runs/r1")).toBe(after);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a model run and a pipeline run have the model statuses and the run log read again (#401)", async () => {
   show(
     <Tab>
