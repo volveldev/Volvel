@@ -14,7 +14,7 @@ import { convertRepository, describeConvert } from "./convert.js";
 import { startDevServer } from "./dev.js";
 import { siteApps } from "./dev-site.js";
 import { startWidgetServer, widgetsOf } from "./dev-widgets.js";
-import { CliError } from "./errors.js";
+import { CliError, UsageError } from "./errors.js";
 import { type Followed, followRun, Stopped } from "./follow.js";
 import { inputOf } from "./input.js";
 import { init, runLocally } from "./local.js";
@@ -37,6 +37,10 @@ export interface Io {
   confirm?: (question: string) => Promise<boolean>;
   /** Shows a line that is replaced by the next one, as a count of bytes moved. Absent where there is no terminal. */
   progress?: (line: string) => void;
+  /** Asks for a secret at the terminal, without showing what is typed. Absent when nobody can answer. */
+  secret?: (question: string) => Promise<string>;
+  /** Reads standard input to its end: a secret piped in, never an argument. */
+  stdin?: () => Promise<string>;
   /** Waits. Absent: a timer. Tests say so to wait no time. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -1523,6 +1527,10 @@ export async function run(given: string[], first: Io): Promise<number> {
     if (error instanceof Stopped) {
       io.err(error.message);
       return 130;
+    }
+    if (error instanceof UsageError) {
+      io.err(error.message);
+      return 2;
     }
     if (error instanceof CliError || error instanceof BuildError) {
       io.err(

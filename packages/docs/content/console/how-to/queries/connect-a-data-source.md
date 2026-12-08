@@ -53,6 +53,36 @@ A source can instead be declared in the repository with `defineDataSource`: see 
 
 Press **Remove from here** and confirm "Remove from here?": "Remove "<path>" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes." The declaration stays. The source goes back to **Not set up here**, and **Connect** sets it up again. To take away the declaration too, open it with **Edit** and press **Remove**, then deploy.
 
+## From a terminal or CI
+
+The `volvel` command does the same as **Connect**, **Test**, **Change** and **Remove from here**, through the same routes, with the same permissions, and written to the audit log the same way. The declaration still deploys from the repository; the address and the password stay out of it.
+
+Connect it, the password piped in so that it is never an argument:
+
+```sh
+printf '%s' "$LIBRARY_PASSWORD" | volvel sources bind library-loans \
+  --tenant acme --workspace dev \
+  --host db.example.com --database library --user reader --password-stdin
+```
+
+It says `library-loans was connected.`, then where it points: `PostgreSQL: library on db.example.com:5432, as reader; encrypted, certificate checked. Password set. Reached by Volvel itself.` `--password-file <file>` and `--password-env <name>` read it from a file or an environment variable instead; with none of them it is asked for at the terminal, and nothing typed is shown. `--tls off` is **Encrypt the connection** set to **No**.
+
+Test it. It exits 0 when it was reached and 1 when it was not, with the reason, so a CI job can stop on it:
+
+```sh
+volvel sources test library-loans --tenant acme --workspace dev
+```
+
+Change only what moved: `volvel sources bind library-loans --tenant acme --workspace dev --schema loans` keeps the rest and the stored password. A new host, port or user, or `--tls off`, drops the stored password, and the command asks for it again, or refuses where there is no terminal: give it with `--password-stdin` as above. `--no-password` removes it.
+
+Remove it from the workspace. It says first which extracts copy the source, and asks; `--yes` answers for you in CI:
+
+```sh
+volvel sources unbind library-loans --tenant acme --workspace dev --yes
+```
+
+Each takes `--json`. Every setting each kind of database takes, MySQL's and SQL Server's included, is in [Flags, environment and exit codes](../../../develop/reference/command-line/flags-and-exit-codes).
+
 ## The result
 
 The source's row shows **Reached**. Scripts of the workspace can use it with `ctx.source(path)`. A table or list widget on a page can read one of its tables: in **Where it reads from** a table appears as "<table> in <source>". Health is tested again about every 10 minutes while the source is connected.

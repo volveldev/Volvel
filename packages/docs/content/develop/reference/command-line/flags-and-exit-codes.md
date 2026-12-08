@@ -35,6 +35,11 @@ The list of every command is [The volvel command](../cli), drawn from the same s
 | `tenant export` | `--tenant` (or the slug as the first argument), `--out <file>`, `--history`. |
 | `tenant import <file>` | `--slug`, `--location`, `--keep-sign-ins`, `--yes`. |
 | `instance triggers [pause\|resume]` | `--reason <text>` with `pause`. |
+| `sources [<path>]` | `--tenant`, `--workspace`, `--table <name>`, `--json`. |
+| `sources read <path>` | `--tenant`, `--workspace`, `--table <name>`. |
+| `sources bind <path>` | `--tenant`, `--workspace`, `--connector`, the settings of the kind of database (below), one way of giving the secret, `--reach instance\|workers`, `--pool <name>` or `--no-pool`, `--json`. |
+| `sources test <path>` | `--tenant`, `--workspace`, `--json`. |
+| `sources unbind <path>` | `--tenant`, `--workspace`, `--yes`, `--json`. |
 
 `--profile <name>` goes with any command, before or after it: see [Sign in to more than one instance](../../how-to/cli/sign-in-with-profiles). `--json` is described in [JSON output](json-output).
 
@@ -44,7 +49,34 @@ Notes on single flags:
 - `--port` and `--older-than` take whole numbers. Anything else is refused: `--port is a whole number from 1 to 65535, not "abc".`
 - `--keep-sign-ins` on `tenant import` keeps the password each account the import creates had in the export. Without it those accounts have no password, because whoever made the export knows every password in it, and each person sets one through a link. Use it for your own tenant, moved between your own instances. An account that already exists on the instance is never changed.
 - `--message` needs some words. An empty one is refused: `--message needs some words.`
+- `--yes` on `sources unbind` answers its question for you. Where there is no terminal to ask at, such as in CI, it is needed, and without it the command exits 2.
 - `--input` is read as JSON, or as the contents of a file when it starts with `@`. A file that is not there is `There is no file at <path>.` Text that is not JSON is `--input must be JSON, or @ and a file of JSON, for example --input '{"customer":"ada"}'`.
+
+## The settings of `sources bind`
+
+`volvel sources bind <path>` sets where a data source points in one workspace, as **Connect** and **Change** do in the console. The kind of database is the one the source's definition declares; `--connector postgres|mysql|sqlserver` says another. Each kind takes its own settings, and a flag it does not take is refused with exit code 2, naming the ones it does: `MySQL does not take --schema. It takes --host, --port, --database, --user, --tls.`
+
+| Kind | Settings |
+| --- | --- |
+| PostgreSQL | `--host`, `--port` (5432), `--database`, `--user`, `--schema` (`public`), `--tls verify\|off` (`verify`: encrypted, the server's certificate checked). |
+| MySQL | `--host`, `--port` (3306), `--database`, `--user`, `--tls verify\|encrypt` (`verify`; `encrypt` does not check the certificate). |
+| SQL Server | `--host`, `--port` (1433), `--database`, `--schema` (`dbo`), `--tls verify\|encrypt` (`verify`), and `--sign-in` with what it takes: `sql-login` (the default) with `--user`; `entra-secret` or `entra-certificate`, a Microsoft Entra service principal, with `--entra-tenant <id or domain>` and `--client-id <id>`; `azure-identity`, the worker's own Azure identity, with `--client-id` for a user-assigned one, only on a source reached by workers. |
+
+On a source that is set up already, only the settings given change; the rest stay as they are. Another kind of database, or another way of signing in to SQL Server, starts again from nothing, and needs every setting the new one takes.
+
+**The secret is never an argument.** A password, a client secret or a certificate written on the command line stays in the shell's history and in the list of processes, so `--password`, `--client-secret` and `--certificate` are refused. Give it in one of these ways:
+
+| Flag | Reads |
+| --- | --- |
+| `--password-stdin` | Standard input, to its end, without the last line end: `printf '%s' "$PASSWORD" \| volvel sources bind …`. A password, or a SQL Server's client secret. |
+| `--password-file <file>` | A file, without its last line end. |
+| `--password-env <name>` | The environment variable named, such as `--password-env SOURCE_PASSWORD`. |
+| `--certificate-file <file>` | For `entra-certificate`: a PEM file of the certificate and its unencrypted private key. Its thumbprint and end date are read from it. |
+| `--no-password` | No password: for a database that lets its user in without one. On a source set up already, it removes the stored one. |
+
+With none of them, the command asks at the terminal, and nothing typed is shown; where there is no terminal, it is refused. The stored secret is kept, and need not be given, when the host, port, user, way of signing in and Entra tenant stay the same and encryption is not weakened. Otherwise it is not sent to the new address, and the command asks for it again: `The host, port, user or encryption changed, so the stored password will not be sent there.` No secret is printed, and none is in `--json`.
+
+`--reach workers` has only a worker of the source's pool reach it, read-only; `--reach instance` has Volvel connect to it itself again. `--pool <name>` names the pool over the definition's `worker:`, and `--no-pool` leaves it to the definition, else the default pool. Left out, both stay as they are.
 
 ## Environment
 
@@ -56,6 +88,7 @@ Notes on single flags:
 | `XDG_CONFIG_HOME` | sign-in | The folder that holds `volvel/`. When it is not set, `~/.config`. |
 | `CI` | `deploy`, `promote`, `rollback` | When set to anything but `false` or `0`, a version's note defaults to the subject of the last git commit, cut at 500 characters. |
 | `VOLVEL_EXPORT_PASSPHRASE` | `tenant export`, `tenant import` | The passphrase of the export file. It is not read from a flag, so it does not show in a process list. |
+| the one `--password-env` names | `sources bind` | The data source's password or client secret. |
 | `VOLVEL_DEBUG` | every command | When set, an unexpected fault prints its stack. |
 | `SCREENS_DIR` | `dev` | Another build of the files that draw an interface. |
 
@@ -65,9 +98,10 @@ Notes on single flags:
 | --- | --- |
 | 0 | The command did what it was asked. `logs` without `-f` on a run that has not ended also exits 0. A pull or promotion that finished but warned exits 0. |
 | 1 | The build failed, the instance refused, a flag or file was wrong (`CliError`), a run, or a model's pipeline run, **failed**, `volvel pull` kept files you changed, `volvel status` found the instance not ready, or something unexpected happened. An unexpected fault prints one line, `Unexpected: <message>. Run again with VOLVEL_DEBUG=1 for the trace.` |
-| 2 | An unknown command, or flags the command does not take. The usage is printed. |
+| 2 | An unknown command, or flags the command does not take. The usage is printed. For `sources bind`, `test` and `unbind`, also a setting the kind of database does not take, one a new binding needs and was not given, a secret given as an argument, or `unbind` without `--yes` where there is no terminal to ask at. |
 | 3 | A run that `run --remote`, `run <model>` or `logs -f` followed was **canceled**. |
 | 4 | `volvel promote --preview` to a production workspace that would refuse for breaking changes without `--confirm-breaking`. |
+| 5 | `volvel sources test` of a source only workers reach, when no worker of its pool is online to test it. The message names the pool and when a worker of it was last seen. Start a worker, then test again. A source tested and not reached exits 1. |
 | 130 | Ctrl+C while following a run. The run goes on. |
 
 ## Related
