@@ -655,18 +655,24 @@ test("#497: a tenant admin lists a model folder on the AI assistant screen, and 
     await label.click();
     await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
 
-    // The folder is added on the AI assistant screen, from what is deployed, and saved.
+    // The folder is added on the AI assistant screen, from what is deployed, and saved. It holds
+    // this test's two models and any other this file keeps there: #531's daily_issued is deployed
+    // after this test, so a retry of the file finds three (#642).
+    const inFolder = (await get(page, `${where.api}/resources?kind=model`)).body.items.filter(
+      (one: { path: string }) => one.path.startsWith("assistant/"),
+    ).length;
+    expect(inFolder).toBeGreaterThanOrEqual(2);
     await page.goto(`/t/${where.tenant}/assistant`);
     await page.getByRole("button", { name: "Add a flow, script or model" }).click();
     await page.getByLabel("Workspace").selectOption({ label: "Sandbox" });
     const pick = page.getByLabel("Flow, script or model");
     await expect(pick).toBeEnabled();
-    await pick.selectOption({ label: "Model folder assistant/ (2 models)" });
+    await pick.selectOption({ label: `Model folder assistant/ (${inFolder} models)` });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     const row = page.getByRole("listitem").filter({ hasText: "assistant/" }).filter({
       hasText: "Model folder",
     });
-    await expect(row).toContainText("2 models in it now");
+    await expect(row).toContainText(`${inFolder} models in it now`);
     await expectNoAxeViolations(page, "the AI assistant screen with a model folder listed");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
@@ -1438,9 +1444,24 @@ for (const width of [1440, 390]) {
     await expect.poll(() => log.evaluate((el) => Math.round(el.scrollTop))).toBe(place);
 
     // A help link from the chat: the help says where it came from, and Back to chat returns.
+    // Sent from where the chat was read up to, the reply is followed to the end (#642), and its
+    // place is read once it has ended: a place read while it still grows is not the one kept.
     await ask(panel, "Where is that in the help?");
     await expect(log).toContainText("Approvals are explained");
-    const before = await log.evaluate((el) => Math.round(el.scrollTop));
+    await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Jump to latest" })).toHaveCount(0);
+    let before = -1;
+    await expect
+      .poll(async () => {
+        const [top, gap] = await log.evaluate((el) => [
+          Math.round(el.scrollTop),
+          el.scrollHeight - el.scrollTop - el.clientHeight,
+        ]);
+        const settled = top === before && gap < 30;
+        before = top;
+        return settled;
+      })
+      .toBe(true);
     await log.getByRole("link", { name: "the Approvals page of the help" }).last().click();
     await expect(help.getByText("Opened from your chat")).toBeVisible();
     await expectNoAxeViolations(page, `the help opened from a chat at ${width} px`);

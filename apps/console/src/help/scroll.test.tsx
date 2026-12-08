@@ -294,6 +294,35 @@ describe("the pill over the conversation (#385)", () => {
   });
 });
 
+describe("sending from a chat read up (#642)", () => {
+  test("the move to the end, said after what was sent has grown the chat, still follows the reply", async () => {
+    await chatOpen();
+    await waitFor(() => expect(log().scrollTop).toBe(SIZES.scroll));
+    scrollTo(log(), 100);
+    await waitFor(() => expect(pill()).toBeTruthy());
+
+    const box = screen.getByRole("textbox", { name: "Message the assistant" });
+    fireEvent.change(box, { target: { value: "More" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(streamControl).toBeTruthy());
+    expect(log().scrollTop).toBe(SIZES.scroll);
+    // The browser says the scroll at its next frame, by when the message sent has made the chat
+    // longer: the chat is short of its end, and is still following.
+    SIZES.scroll += 500;
+    try {
+      fireEvent.scroll(log());
+      expect(placeOf("chat c1")?.bottom).toBe(true);
+      await waitFor(() => expect(pill()).toBeNull());
+      // A scroll up by the person still lets go.
+      scrollTo(log(), 400);
+      expect(placeOf("chat c1")).toEqual({ top: 400, bottom: false });
+      await waitFor(() => expect(pill()).toBeTruthy());
+    } finally {
+      SIZES.scroll -= 500;
+    }
+  });
+});
+
 describe("a help link in a reply (#385)", () => {
   test("opens the page in Help with the way back, and Back to chat shows the chat again", async () => {
     await chatOpen();
