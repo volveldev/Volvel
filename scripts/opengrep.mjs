@@ -123,6 +123,8 @@ export const ALLOWED = {
     // A bucket from the fixed BUCKETS list, checked by rows.ts before (two); a group's position,
     // a number.
     "apps/control-plane/src/kernel/data/dialects/postgres.ts": 3,
+    // A group's position, a number (#590).
+    "apps/control-plane/src/kernel/data/dialects/mysql.ts": 1,
     // An operator from the fixed COMPARE table, checked before.
     "apps/control-plane/src/kernel/data/rows.ts": 1,
     // A column name the code passes, one of two fixed names.
