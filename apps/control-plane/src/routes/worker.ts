@@ -30,7 +30,7 @@ import {
 } from "../kernel/data/rows.js";
 import { reachedByWorkers, refuseWriteThroughWorkers } from "../kernel/data/source-reach.js";
 import { scriptReadThroughWorker } from "../kernel/data/source-script-reads.js";
-import { openSource, servedSource, sourceFailure, sourceTable } from "../kernel/data/sources.js";
+import { openSource, servedSourceFor, sourceFailure, sourceTable } from "../kernel/data/sources.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { readConnection, readGroupMember } from "../kernel/execution/bindings.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
@@ -620,7 +620,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Read the data source a task reads",
           description:
-            "For an `extract`, `describe-source` or `read-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018), in the shape of its kind of database (`connector`). A binding made for another kind than its definition now declares is refused with 409. Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
+            "For an `extract`, `describe-source` or `read-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018), or for a SQL Server signed in to with Microsoft Entra ID a token and never the secret behind it (decision 0025), in the shape of its kind of database (`connector`). A binding made for another kind than its definition now declares is refused with 409. Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, with how it signs in and without the password or token.",
           tags: ["worker protocol"],
           params: TaskParams,
           response: {
@@ -652,11 +652,34 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 database: Type.String(),
                 schema: Type.String(),
                 tls: Type.Union([Type.Literal("verify"), Type.Literal("encrypt")]),
-                signIn: Type.Object({
-                  kind: Type.Literal("sql-login"),
-                  user: Type.String(),
-                  password: Type.Optional(Type.String()),
-                }),
+                signIn: Type.Union([
+                  Type.Object({
+                    kind: Type.Literal("sql-login"),
+                    user: Type.String(),
+                    password: Type.Optional(Type.String()),
+                  }),
+                  Type.Object(
+                    {
+                      kind: Type.Literal("entra-token"),
+                      token: Type.String(),
+                      expiresAt: Type.String({ format: "date-time" }),
+                    },
+                    {
+                      description:
+                        "A Microsoft Entra access token for the database, asked for by the control plane: signed in with as `azure-active-directory-access-token`. The secret or certificate behind it is never served.",
+                    },
+                  ),
+                  Type.Object(
+                    {
+                      kind: Type.Literal("azure-identity"),
+                      clientId: Type.Optional(Type.String()),
+                    },
+                    {
+                      description:
+                        "Signed in as the worker host's own Azure identity (a user-assigned one by its client ID). Nothing is served: a managed worker has none.",
+                    },
+                  ),
+                ]),
               }),
             ]),
           },
@@ -672,12 +695,19 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           );
         }
         const path = await pathNow(db, task.workspace_id, named, "data_source");
-        const source = await servedSource(kernel, db, {
-          tenantId: task.tenant_id,
-          workspaceId: task.workspace_id,
-          path,
+        // An Entra token served has the task's time limit left, and five minutes more, unless a
+        // token-lifetime policy makes every token shorter (decision 0025 §4).
+        const served = await servedSourceFor(
+          kernel,
+          db,
+          { tenantId: task.tenant_id, workspaceId: task.workspace_id, path },
+          taskLimits(kernel, task.kind).seconds * 1000,
+        ).catch((error: unknown) => {
+          // Entra's refusal, in words the task's failure carries to the person.
+          throw sourceFailure(path, error);
         });
-        if (!source) throw notFound(`A binding for the data source ${path}`);
+        if (!served) throw notFound(`A binding for the data source ${path}`);
+        const { source, short } = served;
         const model = task.request.model;
         // Who was given it, for what, and when. Never the password, nor where it points.
         await writeAudit(
@@ -703,6 +733,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ...(typeof task.request.run === "string" ? { run: task.request.run } : {}),
               ...(typeof task.request.script === "string" ? { script: task.request.script } : {}),
               workerId: task.worker_id,
+              // How it signs in, never with what (decision 0025 §5).
+              ...(source.connector === "sqlserver" ? { signIn: source.signIn.kind } : {}),
+              ...(short ? { tokenShorterThanTask: true } : {}),
             },
           },
         );

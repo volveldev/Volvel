@@ -1,6 +1,6 @@
 /**
  * Reading a SQL Server source on a worker (decision 0023, #591): the same `SourceReader` as
- * Postgres's, on `tedious` directly, signed in with a SQL login (decision 0025). Imported only by
+ * Postgres's, on `tedious` directly, signed in with a SQL login, a Microsoft Entra token or the worker's own Azure identity (decision 0025, `sqlserver-sign-in.ts`). Imported only by
  * a task that reads a SQL Server (`source.ts`'s `lazyReader`), so no other read loads `tedious`.
  *
  * Every value leaves the source as text, written in the SELECT by SQL Server's half of the one
@@ -43,6 +43,7 @@ import {
   sourceGuard,
   sourceWords,
 } from "./source.js";
+import { type SqlServerAuthentication, sqlserverSignIn } from "./sqlserver-sign-in.js";
 
 /** A source that does not answer a connection in this long is given up on. */
 const CONNECT_MS = 10_000;
@@ -117,17 +118,29 @@ export function openSqlServerReader(
   let busy = false;
 
   const open = (): Promise<Connection> => {
-    opening ??= new Promise<Connection>((resolve, reject) => {
+    opening ??= (async () => {
       refuseLiteral?.();
+      // The worker's own Azure identity is asked for its token first: a host with none is said
+      // as that, not as a refused sign-in (decision 0025 §6).
+      return sqlserverSignIn(source.signIn, options.allowance);
+    })()
+      .then((authentication) => connect(authentication))
+      .then(async (made) => {
+        await batch(made, `set lock_timeout ${LOCK_MS}; set deadlock_priority low;`);
+        return made;
+      })
+      .catch((error: unknown) => {
+        opening = undefined;
+        throw words(error);
+      });
+    return opening;
+  };
+
+  const connect = (authentication: SqlServerAuthentication): Promise<Connection> =>
+    new Promise<Connection>((resolve, reject) => {
       const made = new Connection({
         server: source.host,
-        authentication: {
-          type: "default",
-          options: {
-            userName: source.signIn.user,
-            ...(source.signIn.password !== undefined ? { password: source.signIn.password } : {}),
-          },
-        },
+        authentication,
         options: {
           port: source.port,
           database: source.database,
@@ -168,6 +181,11 @@ export function openSqlServerReader(
           // The first number says why a sign-in was refused (4060: no such database).
           const first = numbers.find((one) => one !== 18456) ?? numbers[0];
           if (first !== undefined) Object.assign(error, { number: first });
+          // How it signed in: a `18456` to an Entra token means the database has no user for it.
+          const { signIn } = source;
+          Object.assign(error, {
+            signIn: signIn.kind === "entra-token" && signIn.of ? signIn.of : signIn.kind,
+          });
           made.close();
           reject(error);
           return;
@@ -175,17 +193,7 @@ export function openSqlServerReader(
         connection = made;
         resolve(made);
       });
-    })
-      .then(async (made) => {
-        await batch(made, `set lock_timeout ${LOCK_MS}; set deadlock_priority low;`);
-        return made;
-      })
-      .catch((error: unknown) => {
-        opening = undefined;
-        throw words(error);
-      });
-    return opening;
-  };
+    });
 
   /** Runs one statement, with its values bound as text, and gives back its rows as arrays. */
   const run = (

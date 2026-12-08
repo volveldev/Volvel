@@ -72,8 +72,23 @@ export interface ServedSqlServer {
   database: string;
   schema: string;
   tls: "verify" | "encrypt";
-  signIn: { kind: "sql-login"; user: string; password?: string };
+  signIn: ServedSqlServerSignIn;
 }
+
+/**
+ * How a worker signs in to a SQL Server (decision 0025 §5): a SQL login and its password; a
+ * Microsoft Entra token the control plane asked for; or the worker host's own Azure identity.
+ */
+export type ServedSqlServerSignIn =
+  | { kind: "sql-login"; user: string; password?: string }
+  | {
+      kind: "entra-token";
+      token: string;
+      expiresAt: string;
+      /** Asked for by the worker of its host's Azure identity, not served by the control plane. */
+      of?: "azure-identity";
+    }
+  | { kind: "azure-identity"; clientId?: string };
 
 /**
  * A bound source, as the control plane serves it to a task that reads it: one shape per kind of

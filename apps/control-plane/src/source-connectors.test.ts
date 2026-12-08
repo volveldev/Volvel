@@ -3,7 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { ROW_DIALECTS } from "./kernel/data/dialect.js";
 import { DESCRIBE_WAIT_MS, describeWait } from "./kernel/data/source-descriptions.js";
-import { servedSecret, servedSource } from "./kernel/data/sources.js";
+import { servedSource, sourceSecrets } from "./kernel/data/sources.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -280,7 +280,9 @@ describe("an engine this instance has no dialect for", () => {
       tls: "verify",
       signIn: { kind: "sql-login", user: "reader", password: "sqlserver-secret" },
     });
-    expect(sqlserver && servedSecret(sqlserver)).toBe("sqlserver-secret");
+    expect(await sourceSecrets(t.kernel, t.db, { ...at, path: "ledger" })).toEqual([
+      "sqlserver-secret",
+    ]);
     const postgres = await servedSource(t.kernel, t.db, { ...at, path: "records" });
     expect(postgres).toEqual({
       connector: "postgres",

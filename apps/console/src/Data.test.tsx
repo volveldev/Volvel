@@ -1044,6 +1044,64 @@ test("a source set up for another kind of database than it is now declared as is
   );
 });
 
+test("a SQL Server signed in to with Entra ID names its app, and Change keeps its sign-in (decision 0025)", async () => {
+  const signIn = {
+    kind: "entra-secret",
+    tenantId: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+    clientId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+  };
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "ledger",
+          description: "",
+          defined: true,
+          bound: true,
+          connector: "sqlserver",
+          declaredConnector: "sqlserver",
+          config: {
+            host: "contoso.database.windows.net",
+            port: 1433,
+            database: "sales",
+            tls: "verify",
+            signIn,
+          },
+          hasPassword: true,
+          health: null,
+        },
+      ],
+    },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/ledger`] = () => [204, null];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  expect(
+    await screen.findByText("sales on contoso.database.windows.net, as a Microsoft Entra app"),
+  ).toBeTruthy();
+  // Its ID on a line of its own: a GUID in the sentence would make the row tall.
+  expect(screen.getByText("App 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+  const dialog = await screen.findByRole("dialog");
+  // No SQL login to type; its one secret is the app's client secret.
+  expect(within(dialog).queryByLabelText("SQL login")).toBeNull();
+  expect(within(dialog).getByLabelText("Client secret")).toBeTruthy();
+  fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales2" } });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "sqlserver",
+      config: {
+        host: "contoso.database.windows.net",
+        port: 1433,
+        database: "sales2",
+        signIn,
+        tls: "verify",
+      },
+    }),
+  );
+});
+
 test("a data source's stored password is removed from its Change form: password null (DAT-MP5)", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,

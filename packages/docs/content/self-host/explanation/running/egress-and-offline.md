@@ -45,6 +45,14 @@ A member authorizes an OAuth 2.0 connection once in the console, and the instanc
 
 Workers are handed the current access token, never the refresh token or the client's secret.
 
+## SQL Server with Microsoft Entra ID
+
+A SQL Server data source can sign in as a Microsoft Entra service principal, with a client secret or a certificate. The control plane asks Entra for the token, at `login.microsoftonline.com` on port 443, through the guard. It is a public address, so nothing needs opening, unless the instance's outbound traffic is filtered: then allow `login.microsoftonline.com:443` for the control plane. Only the public Azure cloud is reached.
+
+A worker reading such a source is handed the token, never the secret or the certificate, so a worker needs nothing new on its network.
+
+A source can also sign in as the worker's own Azure identity, on a binding that only workers reach. The token then comes from the Azure host the standalone worker runs on: the VM's identity endpoint, AKS's workload identity, or Container Apps' identity endpoint. Managed workers on the worker host have no such identity: their firewall refuses cloud metadata. The control plane never signs in as its own identity, which is shared by every tenant.
+
 ## What is not guarded
 
 For a data source, the guard checks the host before each pool connects. A name that answers differently a moment later is not checked again.

@@ -24,6 +24,7 @@ import { answerLanding, httpLanding, type LandingTransport } from "./landing.js"
 import { type MachineProbe, type MachineShare, NODE_OVERHEAD_MB, procProbe } from "./machine.js";
 import type { FromRunner, ToRunner } from "./runner.js";
 import type { ServedSource, SourceAllowance } from "./source.js";
+import { withHostIdentity } from "./sqlserver-sign-in.js";
 import { attemptSpan, sendAttemptSpan, type WorkerTelemetry } from "./trace.js";
 
 export type WorkerLog = (
@@ -487,7 +488,7 @@ export class Worker {
       if (response.status === 503 && response.headers.get("retry-after")) {
         throw new Busy(message, Number(response.headers.get("retry-after")) || 1);
       }
-      throw Object.assign(new Error(message), { status: response.status });
+      throw Object.assign(new Error(message), { status: response.status, detail });
     }
     return (text === "" ? undefined : JSON.parse(text)) as T;
   }
@@ -862,9 +863,40 @@ export class Worker {
         : undefined;
       // The one data source the task reads, while this worker holds the task. It goes to the
       // task's process over IPC and is never written down (decision 0018 §2).
+      // Why the source could not be signed in to before it was read (decision 0025): Entra gave the
+      // control plane no token, or this host has no Azure identity. In the source's own words.
+      let refused: string | undefined;
       const source = job.request.source
-        ? await this.#call<ServedSource>("GET", `${taskPath}/source`)
+        ? await this.#call<ServedSource>("GET", `${taskPath}/source`).catch((error: unknown) => {
+            const { status, detail } = error as { status?: number; detail?: unknown };
+            if ((status === 502 || status === 504) && typeof detail === "string" && detail) {
+              refused = detail;
+              return undefined;
+            }
+            throw error;
+          })
         : undefined;
+      // Signed in as this worker host's own Azure identity, where the source says so: the token is
+      // asked for here, and the task's process is given it alone (decision 0025 §6).
+      const given =
+        source && typeof job.request.source === "string"
+          ? await withHostIdentity(job.request.source, source, this.#options.sourceAllowance).catch(
+              (error: Error) => {
+                refused = error.message;
+                return undefined;
+              },
+            )
+          : source;
+      if (refused !== undefined) {
+        // A check found the source refusing, as a read of it would have: a finding, not a fault.
+        if (job.kind === "read-source" && job.request.op === "check") {
+          await this.#call("POST", `${taskPath}/complete`, {
+            result: { ok: false, problem: refused.slice(0, 500), latencyMs: 0 },
+          });
+          return;
+        }
+        throw new Error(refused);
+      }
       const memoryMb = job.memoryMb ?? DEFAULT_MEMORY_MB;
       script = startScript(this.#runner, memoryMb, this.#probe);
       const { child: started } = script;
@@ -903,7 +935,7 @@ export class Worker {
         job,
         ...(bundle ? { bundleFile: bundle.file, manifests: bundle.manifests } : {}),
         ...(bound ? { bound } : {}),
-        ...(source ? { source } : {}),
+        ...(given ? { source: given } : {}),
         ...(source && this.#options.sourceAllowance
           ? { sourceAllowance: this.#options.sourceAllowance }
           : {}),

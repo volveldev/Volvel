@@ -21,7 +21,7 @@ The list has a description line, **Declare source** and **Connect database** bes
 | --- | --- |
 | **Source** | The source's path. A link to its page when it is connected, plain text when it is not. The tag **Arrives with the next promotion** marks a source declared by the linked workspace and not yet deployed here: it can be connected here before it arrives. A source that is not PostgreSQL has a tag with its kind, **MySQL** or **SQL Server**. |
 | **For** | What the declaration says the source is for. |
-| **Points to** | "<database> on <host>, as <user>", with the tag **Through workers of the "<pool>" pool** for a source reached by workers only, or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
+| **Points to** | "<database> on <host>, as <user>": a SQL Server source signed in to with Entra says "as a Microsoft Entra app" or "as the worker's Azure identity", with **App <client ID>** or **Identity <client ID>** on the line below. Then the tag **Through workers of the "<pool>" pool** for a source reached by workers only, or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
 | **Used by** | Up to three resources that use it, each a link, then "and N more" linking to the source's page. "Nothing deployed uses it", "Reading…", or "Could not be read". |
 | **Password** | **Set** when a password is stored, **None** when the source is connected without one, empty when it is not connected. |
 | **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. A source reached by workers only shows **Not checked** while no worker of its pool is online ("No worker of the "<pool>" pool online since <time>", or "…has ever connected"), or when no worker took its last check: not checked is not failing. A failure found before is said under it, as "Failing before: <reason>". |
@@ -105,11 +105,40 @@ Identical reads of the source in the same 30 seconds share one worker's answer: 
 ## What a source can be
 
 - **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written: a table's page says "Volvel reads SQL Server sources and does not write to them. Its rows are shown here, not changed.", and a write through the API is refused with `source_read_only`. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
-- **SQL Server signs in with a SQL login.** The login and its password are kept as any source's password is. A wrong one is said as 'The data source "…" refused the SQL login or its password.' Signing in with Microsoft Entra ID, Windows (NTLM) or Kerberos is not offered.
+- **SQL Server signs in with a SQL login or with Microsoft Entra ID.** The connect form offers a SQL login: the login and its password are kept as any source's password is, and a wrong one is said as 'The data source "…" refused the SQL login or its password.' The Entra sign-ins are set through the API, `PUT …/data-source-bindings/<path>` with `signIn` (see [SQL Server with Microsoft Entra ID](#sql-server-with-microsoft-entra-id)), and **Change** keeps them as they are. Windows accounts (NTLM or Kerberos) are not offered: a server that takes only Windows accounts is told to allow a SQL login or, in Azure or joined to Azure Arc, to give Volvel an Entra sign-in.
 - **Base tables only.** Views are not listed. The tables are those of the one schema named when it was connected.
 - **Types.** A column of type text, integer, number, boolean, timestamp, date, JSON or UUID is shown and can be written. A column of any other type is shown as its database type and cannot be written.
 - **Keys.** A table with a single-column primary key can have its rows changed and deleted. One without says "This table has no primary key, so rows can be added but not changed or deleted."
 - **Not offered here.** There is no screen for a source's views, for CSV export, saved views, totals or deleting several rows at once on a source's rows.
+
+## SQL Server with Microsoft Entra ID
+
+An Azure SQL Database, an Azure SQL Managed Instance or a SQL Server joined to Azure Arc can be signed in to with Microsoft Entra ID, in the public Azure cloud. The binding's `signIn` is one of:
+
+| `signIn` | Its settings | Its one secret (`password`) |
+| --- | --- | --- |
+| `{ "kind": "sql-login", "user": … }` | The SQL login. | Its password. |
+| `{ "kind": "entra-secret", "tenantId": …, "clientId": … }` | The app registration's directory (tenant) ID, or the tenant's domain, and its application (client) ID. | A client secret's value. |
+| `{ "kind": "entra-certificate", "tenantId": …, "clientId": … }` | As above. `thumbprint` (SHA-256) and `notAfter` are read from the certificate and listed with the binding. | The certificate and its private key, as PEM text, at most 16 KB. A key with a password and a `.pfx` file are refused with the `openssl` line that converts them: `openssl pkcs12 -in app.pfx -out app.pem -nodes`. |
+| `{ "kind": "azure-identity", "clientId": … }` | The worker's own Azure identity; `clientId` names a user-assigned one. Only on a source reached by workers only: the instance never signs in as its own identity. | None. |
+
+- **The secret stays on the instance.** For a service principal, Volvel asks Entra for a token and gives a worker the token only, never the secret or the certificate. Each serve is audited as `data_source.served`, with how it signs in and never the token. The secret is dropped when the sign-in's kind, its tenant or its client changes, as a password is when the host changes.
+- **The worker's Azure identity** needs a worker of your own running in Azure: an Azure VM with a managed identity, AKS with workload identity, or Container Apps. A managed worker answers "…which needs a worker of your own running in Azure. Managed workers have none."
+- **The database must know the principal.** An administrator runs `CREATE USER [<app or identity name>] FROM EXTERNAL PROVIDER` in the database, then `ALTER ROLE db_datareader ADD MEMBER [<name>]`.
+
+What **Test** says for each fault:
+
+| Fault | What is said |
+| --- | --- |
+| No such tenant | "Microsoft Entra ID has no tenant by the tenant ID of the data source "…". Check the tenant (directory) ID on the app registration's overview." |
+| No such app in the tenant | "The tenant of the data source "…" has no app with its client ID. …" |
+| A wrong client secret | "Microsoft Entra ID refused the client secret of the data source "…": it is not one of the app's secrets. Copy the secret's value, not its ID, and change the source." |
+| An expired client secret | "The client secret of the data source "…" has expired. Make a new one under the app registration's Certificates & secrets, and change the source to give it." |
+| A certificate not uploaded to the app | "Microsoft Entra ID does not take the certificate of the data source "…": …" |
+| A certificate that ran out | "The certificate of the data source "…" ran out on <date>. …" |
+| The principal has no user in the database | "The database of the data source "…" refused the sign-in: it has no user for its app (the app registration's name), or the database is not there. An administrator runs CREATE USER [<name>] FROM EXTERNAL PROVIDER in it, then ALTER ROLE db_datareader ADD MEMBER [<name>]." |
+| Entra cannot be reached | "Microsoft Entra ID's token service (login.microsoftonline.com) could not be reached from the instance, …" An operator allows `login.microsoftonline.com` on port 443. |
+| No Azure identity on the worker's host | "The data source "…" signs in with the worker's Azure identity, and none is available on this worker's host. …" |
 
 ## Network and time limits
 

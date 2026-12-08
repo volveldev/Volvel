@@ -4,6 +4,8 @@ import {
   enumColor,
   type SourceConfig,
   type SourceConnectorName,
+  type SqlServerSignIn,
+  signInSecretName,
   sourceConnector,
   sourceConnectorTitle,
   sourcePointsElsewhere,
@@ -4019,7 +4021,7 @@ interface SourceBinding {
     schema?: string;
     ssl?: boolean;
     tls?: "verify" | "encrypt";
-    signIn?: { kind: string; user: string };
+    signIn?: SqlServerSignIn;
   } | null;
   hasPassword: boolean;
 }
@@ -4079,9 +4081,15 @@ function sourceFields(
   fixed?: SourceConnectorName,
   /** The pool its definition names, shown in place of an empty pool. */
   definitionPool?: string | null,
+  /**
+   * A SQL Server's sign-in that is not a SQL login, kept as it is (decision 0025): it has no user,
+   * and its secret is a client secret, a certificate, or nothing. Its own fields are #598's.
+   */
+  kept?: KeptSignIn,
 ): CreateConfig["fields"] {
   const one = fixed ? sourceConnector(fixed) : undefined;
-  return [
+  const secret = signInSecretName(kept);
+  const fields: CreateConfig["fields"] = [
     { name: "host", label: "Host", placeholder: "db.example.com" },
     {
       name: "port",
@@ -4105,7 +4113,20 @@ function sourceFields(
       // Decision 0018: an extract hands the password to a worker of this workspace for its read.
       hint: "For a source that extract models copy from, a user that may only read (select) is safest: a worker is given its password for each copy.",
     },
-    { name: "password", label: "Password", type: "password", required: false },
+    {
+      name: "password",
+      label:
+        secret === "password"
+          ? "Password"
+          : secret === "certificate"
+            ? "Certificate"
+            : "Client secret",
+      type: "password",
+      required: false,
+      ...(kept?.kind === "entra-certificate"
+        ? { hint: "The certificate and its unencrypted private key, as PEM text." }
+        : {}),
+    },
     {
       name: "schema",
       label: "Schema",
@@ -4177,6 +4198,23 @@ function sourceFields(
         : "The pool of workers that reads it in this workspace, for extracts and, when only workers reach it, everything else. Left empty: the pool its definition names, else the default pool.",
     },
   ];
+  if (!kept) return fields;
+  // No user; and the worker's Azure identity keeps no secret at all.
+  return fields.filter(
+    (field) =>
+      field.name !== "user" && !(field.name === "password" && kept.kind === "azure-identity"),
+  );
+}
+
+/** A SQL Server's sign-in that is not a SQL login, which the form keeps as it is (decision 0025). */
+type KeptSignIn = Exclude<SqlServerSignIn, { kind: "sql-login" }>;
+
+/** The sign-in a bound SQL Server keeps through a change of its other details, or none. */
+function keptSignIn(row: SourceBinding | undefined): KeptSignIn | undefined {
+  const signIn = row?.config?.signIn;
+  if (row?.connector !== "sqlserver" || !signIn || signIn.kind === "sql-login") return undefined;
+  if (row.setUpAgain) return undefined;
+  return signIn as KeptSignIn;
 }
 
 /** The config a form of a source's details makes, for the kind of database it is. */
@@ -4191,6 +4229,7 @@ function sourceConfig(
     ssl,
     tls,
   }: Record<string, string | undefined>,
+  kept?: KeptSignIn,
 ): SourceConfig {
   const at = { host, port: port ? Number(port) : sourceConnector(connector).defaultPort, database };
   const check = tls === "encrypt" ? ("encrypt" as const) : ("verify" as const);
@@ -4199,7 +4238,7 @@ function sourceConfig(
     return {
       ...at,
       ...(schema ? { schema } : {}),
-      signIn: { kind: "sql-login", user },
+      signIn: kept ?? { kind: "sql-login", user },
       tls: check,
     };
   return { ...at, user, ...(schema ? { schema } : {}), ...(ssl === "yes" ? { ssl: true } : {}) };
@@ -4220,7 +4259,7 @@ function sourceBody(
   return {
     // Postgres's is what the server takes when none is said, as before other kinds could be bound.
     ...(connector === "postgres" ? {} : { connector }),
-    config: sourceConfig(connector, values),
+    config: sourceConfig(connector, values, keptSignIn(was)),
     ...(values.password ? { password: values.password } : {}),
     ...(reach !== (was?.reach ?? "instance") ? { reach } : {}),
     ...(pool !== (was?.pool ?? null) ? { pool } : {}),
@@ -4236,13 +4275,29 @@ function pointsElsewhere(
   if (!row.config) return false;
   return sourcePointsElsewhere(
     { connector: row.connector ?? "postgres", config: row.config as SourceConfig },
-    { connector, config: sourceConfig(connector, now) },
+    { connector, config: sourceConfig(connector, now, keptSignIn(row)) },
   );
 }
 
 /** Who a bound source signs in as, whichever kind of database it is. */
 const boundUser = (config: SourceBinding["config"]) =>
   config ? sourceUser(config as SourceConfig) : undefined;
+
+/**
+ * Who a bound source signs in as, in a sentence, and the ID an Entra sign-in is known by, said on
+ * a line of its own: a GUID in the sentence makes the row tall (decision 0025).
+ */
+function boundAs(config: SourceBinding["config"]): { as: string; id?: string } {
+  const signIn = config?.signIn;
+  if (signIn?.kind === "entra-secret" || signIn?.kind === "entra-certificate")
+    return { as: "a Microsoft Entra app", id: `App ${signIn.clientId}` };
+  if (signIn?.kind === "azure-identity")
+    return {
+      as: "the worker's Azure identity",
+      ...(signIn.clientId ? { id: `Identity ${signIn.clientId}` } : {}),
+    };
+  return { as: boundUser(config) ?? "" };
+}
 
 /** Changes how a connected source is reached, from what it is now. The password stays unless one is typed. */
 function ChangeSource({
@@ -4299,7 +4354,7 @@ function ChangeSource({
             ? `${row.path} is now declared as a ${title} database. Where this workspace reaches it, as a ${title} database: type the password again, as the stored one was given for the other kind. Nothing is sent to it until this is done.`
             : `How ${row.path} is reached. Leave the password empty to keep the stored one. It is dropped when the host, port or user changes or ${connector === "postgres" ? "encryption is turned off" : "the certificate is no longer checked"}: then type it again. Scripts that use it read the new details at once.`,
           fields: [
-            ...sourceFields(() => connector, connector, declaredPool(row)),
+            ...sourceFields(() => connector, connector, declaredPool(row), keptSignIn(row)),
             ...(row.hasPassword
               ? [
                   {
@@ -4507,7 +4562,10 @@ export function Sources({ root, link }: { root: string; link: string }) {
             ) : row.bound ? (
               // A long database or user name wraps in its column, never over the next (POLISH-009).
               <span className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
-                <span>{`${row.config?.database} on ${row.config?.host}, as ${boundUser(row.config)}`}</span>
+                <span>{`${row.config?.database} on ${row.config?.host}, as ${boundAs(row.config).as}`}</span>
+                {boundAs(row.config).id ? (
+                  <span className="text-meta text-ink-muted">{boundAs(row.config).id}</span>
+                ) : null}
                 {byWorkers(row) ? (
                   <span className="text-meta text-ink-muted">
                     Through workers of {poolPhrase(row.readBy?.pool)}

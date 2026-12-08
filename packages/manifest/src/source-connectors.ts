@@ -47,8 +47,54 @@ export interface MysqlSourceConfig {
   tls?: "verify" | "encrypt";
 }
 
-/** How Volvel signs in to a SQL Server (decision 0025). 0.12 adds Entra ID's kinds. */
-export type SqlServerSignIn = { kind: "sql-login"; user: string };
+/**
+ * How Volvel signs in to a SQL Server (decision 0025 §1): a SQL login; a Microsoft Entra service
+ * principal, by a client secret or by a certificate; or the worker's own Azure identity, on a
+ * binding only workers reach. None of it is secret: the one secret (a password, a client secret,
+ * or a certificate with its key) is the binding's sealed credential.
+ */
+export type SqlServerSignIn =
+  | { kind: "sql-login"; user: string }
+  | { kind: "entra-secret"; tenantId: string; clientId: string }
+  | {
+      kind: "entra-certificate";
+      tenantId: string;
+      clientId: string;
+      /** The certificate's SHA-256 thumbprint, in hex: read from it when it is given, never typed. */
+      thumbprint?: string;
+      /** When the certificate runs out (ISO 8601): read from it when it is given. */
+      notAfter?: string;
+    }
+  | { kind: "azure-identity"; clientId?: string };
+
+export type SqlServerSignInKind = SqlServerSignIn["kind"];
+
+/** The ways a SQL Server is signed in to, in the order they are offered. */
+export const SQLSERVER_SIGN_INS: readonly SqlServerSignInKind[] = [
+  "sql-login",
+  "entra-secret",
+  "entra-certificate",
+  "azure-identity",
+];
+
+/** Each way of signing in, as people read it. */
+export const SQLSERVER_SIGN_IN_TITLES: Readonly<Record<SqlServerSignInKind, string>> = {
+  "sql-login": "SQL login",
+  "entra-secret": "Microsoft Entra service principal, with a client secret",
+  "entra-certificate": "Microsoft Entra service principal, with a certificate",
+  "azure-identity": "The worker's Azure identity",
+};
+
+/** Whether a sign-in is Microsoft Entra ID's: a token signs in, never a password. */
+export const isEntraSignIn = (kind: unknown): boolean =>
+  kind === "entra-secret" || kind === "entra-certificate" || kind === "azure-identity";
+
+/** What a binding's sign-in keeps sealed, as people read it: a password, a client secret or a certificate. */
+export function signInSecretName(signIn: { kind: string } | undefined): string {
+  if (signIn?.kind === "entra-secret") return "client secret";
+  if (signIn?.kind === "entra-certificate") return "certificate";
+  return "password";
+}
 
 /** A SQL Server binding's config. No instance name: the instance's port is given (decision 0023 §2). */
 export interface SqlServerSourceConfig {
@@ -69,9 +115,13 @@ export interface SourceIdentity {
   connector: SourceConnectorName;
   host: string;
   port: number;
+  /** Who signs in: the user, or an Entra sign-in's client ID. */
   user: string;
   tls: SourceTls;
-  /** How it signs in, where a connector takes more than one way (SQL Server). */
+  /**
+   * How it signs in, where a connector takes more than one way (SQL Server), with the Entra
+   * tenant it signs in to: a secret given for one tenant is never sent to another.
+   */
   signIn?: string;
 }
 
@@ -99,6 +149,20 @@ const identifier = (maxLength: number) => ({
   pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
   maxLength,
 });
+/** A GUID, as Entra writes an application's or a tenant's ID. */
+const GUID = "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}";
+const clientId = {
+  type: "string",
+  pattern: `^${GUID}$`,
+  description: "The application's (client) ID, a GUID.",
+};
+const tenantId = {
+  type: "string",
+  // A GUID, or the tenant's domain (contoso.onmicrosoft.com): it is part of the token's address.
+  pattern: `^(${GUID}|([A-Za-z0-9][A-Za-z0-9-]{0,62}\\.)+[A-Za-z]{2,63})$`,
+  maxLength: 253,
+  description: "The Microsoft Entra tenant's (directory) ID, or its domain.",
+};
 const tls = {
   enum: ["verify", "encrypt"],
   description:
@@ -163,13 +227,49 @@ const sqlserver: SourceConnector = {
       database: { type: "string", minLength: 1, maxLength: 128 },
       schema: identifier(128),
       signIn: {
-        type: "object",
-        properties: {
-          kind: { const: "sql-login" },
-          user: { type: "string", minLength: 1, maxLength: 128 },
-        },
-        required: ["kind", "user"],
-        additionalProperties: false,
+        oneOf: [
+          {
+            type: "object",
+            properties: {
+              kind: { const: "sql-login" },
+              user: { type: "string", minLength: 1, maxLength: 128 },
+            },
+            required: ["kind", "user"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { kind: { const: "entra-secret" }, tenantId, clientId },
+            required: ["kind", "tenantId", "clientId"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: {
+              kind: { const: "entra-certificate" },
+              tenantId,
+              clientId,
+              // Read from the certificate when it is given: what is sent here is not kept.
+              thumbprint: { type: "string", maxLength: 128 },
+              notAfter: { type: "string", maxLength: 40 },
+            },
+            required: ["kind", "tenantId", "clientId"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: {
+              kind: { const: "azure-identity" },
+              clientId: {
+                ...clientId,
+                description:
+                  "The client ID of a user-assigned identity. Left out: the host's system-assigned identity.",
+              },
+            },
+            required: ["kind"],
+            additionalProperties: false,
+          },
+        ],
       },
       tls,
     },
@@ -177,7 +277,7 @@ const sqlserver: SourceConnector = {
     additionalProperties: false,
   },
   tls: ["encrypt", "verify"],
-  signIns: ["sql-login"],
+  signIns: SQLSERVER_SIGN_INS,
   versions: "SQL Server 2017 and later",
 };
 
@@ -199,9 +299,32 @@ export const sourceConnector = (name: unknown): SourceConnector =>
 export const sourceConnectorTitle = (name: unknown): string =>
   isSourceConnectorName(name) ? SOURCE_CONNECTORS[name].title : String(name);
 
-/** The user a binding signs in as, whichever connector it is for. */
+/**
+ * Who a binding signs in as, whichever connector it is for: the user, an Entra sign-in's client
+ * ID, or the worker's own Azure identity.
+ */
 export function sourceUser(config: SourceConfig): string {
-  return "signIn" in config ? config.signIn.user : config.user;
+  if (!("signIn" in config)) return config.user;
+  const signIn = config.signIn;
+  if (signIn.kind === "sql-login") return signIn.user;
+  if (signIn.kind === "azure-identity")
+    return signIn.clientId
+      ? `the worker's Azure identity ${signIn.clientId}`
+      : "the worker's Azure identity";
+  return signIn.clientId;
+}
+
+/** The part of a sign-in that says where its secret may go: its kind, and an Entra tenant. */
+function signInIdentity(signIn: SqlServerSignIn): string {
+  if (signIn.kind === "entra-secret" || signIn.kind === "entra-certificate")
+    return `${signIn.kind}:${signIn.tenantId.toLowerCase()}`;
+  return signIn.kind;
+}
+
+/** Who signs in, compared: a SQL login's user as it is, an Entra client ID in any case. */
+function signInUser(config: SourceConfig): string {
+  if (!("signIn" in config) || config.signIn.kind === "sql-login") return sourceUser(config);
+  return (config.signIn.clientId ?? "").toLowerCase();
 }
 
 /** The schema whose tables are offered: the binding's, else the connector's; MySQL's database. */
@@ -238,16 +361,17 @@ export function sourceIdentity(
     connector,
     host: config.host.toLowerCase(),
     port: config.port ?? sourceConnector(connector).defaultPort,
-    user: sourceUser(config),
+    user: signInUser(config),
     tls: sourceTls(connector, config),
-    ...("signIn" in config ? { signIn: config.signIn.kind } : {}),
+    ...("signIn" in config ? { signIn: signInIdentity(config.signIn) } : {}),
   };
 }
 
 /**
  * Whether a stored password would reach somewhere other than where it was given: another kind of
- * database, host, port, user or way of signing in, or a connection protected less than before
- * (decision D10). It is then dropped, unless it is given again.
+ * database, host, port, user or way of signing in, another Entra tenant or client, or a connection
+ * protected less than before (decision D10, decision 0025 §2). It is then dropped, unless it is
+ * given again.
  */
 export function sourcePointsElsewhere(
   was: { connector: SourceConnectorName; config: SourceConfig },

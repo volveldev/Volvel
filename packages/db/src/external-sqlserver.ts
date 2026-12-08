@@ -12,8 +12,11 @@ export interface ExternalSqlServer {
   host: string;
   port: number;
   database: string;
-  /** How it signs in (decision 0025): a SQL login in 0.12; Entra ID's kinds are added by #592. */
-  signIn: { kind: "sql-login"; user: string; password?: string | undefined };
+  /**
+   * How it signs in (decision 0025): a SQL login, or a Microsoft Entra token. A token is asked for
+   * each time a connection is made, so a pool that outlives one token signs in with the next.
+   */
+  signIn: ExternalSqlServerSignIn;
   /** `verify` checks the server's certificate; `encrypt` encrypts without checking it. */
   tls: "verify" | "encrypt";
   /**
@@ -23,6 +26,29 @@ export interface ExternalSqlServer {
   lookup?: LookupFunction | undefined;
   /** Who the connection says it is, as the server lists its sessions. */
   appName?: string;
+}
+
+/** How the control plane signs in to a SQL Server (decision 0025). */
+export type ExternalSqlServerSignIn =
+  | { kind: "sql-login"; user: string; password?: string | undefined }
+  | { kind: "entra-token"; token: () => Promise<string> };
+
+/**
+ * `tedious`'s sign-in for a SQL login, or for a Microsoft Entra access token (decision 0025 §5).
+ * The worker's reader makes the same, from what it is served.
+ */
+export function sqlserverAuthentication(
+  signIn: { kind: "sql-login"; user: string; password?: string | undefined } | { token: string },
+): NonNullable<tedious.ConnectionConfiguration["authentication"]> {
+  if ("token" in signIn)
+    return { type: "azure-active-directory-access-token", options: { token: signIn.token } };
+  return {
+    type: "default",
+    options: {
+      userName: signIn.user,
+      ...(signIn.password !== undefined ? { password: signIn.password } : {}),
+    },
+  };
 }
 
 /** A statement is cut off after this, as a Postgres source's `statement_timeout` is. */
@@ -40,18 +66,19 @@ export function withServerNumber(error: Error, numbers: number[]): Error {
   return error;
 }
 
-/** A `tedious` connection to the source, not yet connected. */
-export function sqlserverConnection(config: ExternalSqlServer, requestTimeout: number) {
+/**
+ * A `tedious` connection to the source, not yet connected, signed in as `signIn` says: a SQL
+ * login, or the Entra token already asked for.
+ */
+export function sqlserverConnection(
+  config: ExternalSqlServer,
+  requestTimeout: number,
+  signIn: Parameters<typeof sqlserverAuthentication>[0],
+) {
   const { lookup } = config;
   const connection = new tedious.Connection({
     server: config.host,
-    authentication: {
-      type: "default",
-      options: {
-        userName: config.signIn.user,
-        ...(config.signIn.password !== undefined ? { password: config.signIn.password } : {}),
-      },
-    },
+    authentication: sqlserverAuthentication(signIn),
     options: {
       port: config.port,
       database: config.database,
@@ -106,15 +133,26 @@ export function openExternalSqlServer(config: ExternalSqlServer): Kysely<any> {
       },
       tedious: {
         ...tedious,
-        connectionFactory: () => {
-          // Kysely connects it. The server's first number is kept on a refused sign-in.
-          const connection = sqlserverConnection(config, SQLSERVER_STATEMENT_MS);
+        connectionFactory: async () => {
+          const { signIn } = config;
+          // An Entra token is asked for as each connection is made: the one held while it lasts.
+          const connection = sqlserverConnection(
+            config,
+            SQLSERVER_STATEMENT_MS,
+            signIn.kind === "entra-token" ? { token: await signIn.token() } : signIn,
+          );
+          // Kysely connects it. The server's first number is kept on a refused sign-in, and how it
+          // signed in: a `18456` to an Entra token means the database has no user for it.
           const numbers: number[] = [];
           connection.on("errorMessage", (message) => numbers.push(message.number));
           const connect = connection.connect.bind(connection);
           connection.connect = (callback?: (error?: Error) => void) =>
             connect((error?: Error) =>
-              callback?.(error ? withServerNumber(error, numbers) : error),
+              callback?.(
+                error
+                  ? Object.assign(withServerNumber(error, numbers), { signIn: signIn.kind })
+                  : error,
+              ),
             );
           return connection;
         },

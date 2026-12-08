@@ -70,6 +70,8 @@ export async function bindSourceAs(
         host: config.host,
         database: config.database,
         user: sourceUser(config),
+        // How a SQL Server is signed in to (decision 0025): never with what.
+        ...("signIn" in config ? { signIn: config.signIn.kind } : {}),
         passwordChanged,
         // Who reaches it, said when it changed or is not the instance (decision 0024).
         ...(reaching.reach === "workers" || reachChanged

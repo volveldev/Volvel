@@ -6,6 +6,7 @@ import { sql } from "@volvel/db";
 import type { SourceConnectorName } from "@volvel/manifest";
 import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
+import { MAX_CERTIFICATE_BYTES } from "../kernel/data/entra.js";
 import {
   MAX_FILE_BYTES,
   mayReadFile,
@@ -397,7 +398,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Bind an external database in this workspace",
           description:
-            "`config` is checked against the settings of the kind of database it is for: `connector`, else what the data source's definition declares, else `postgres`. A `postgres` binding takes host, port, database, user, schema and ssl; `mysql` host, port, database, user and tls; `sqlserver` host, port, database, schema, signIn and tls. The port is stored written out. Leave `password` out to keep the stored one, when the kind of database, host, port and user are the same and encryption is not weakened; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it. " +
+            "`config` is checked against the settings of the kind of database it is for: `connector`, else what the data source's definition declares, else `postgres`. A `postgres` binding takes host, port, database, user, schema and ssl; `mysql` host, port, database, user and tls; `sqlserver` host, port, database, schema, signIn and tls. The port is stored written out. A SQL Server's `signIn` is a SQL login (`sql-login`, with `user`), a Microsoft Entra service principal (`entra-secret` or `entra-certificate`, with `tenantId` and `clientId`; a certificate's thumbprint and end date are read from it), or the worker's own Azure identity (`azure-identity`, with the `clientId` of a user-assigned one), which only a binding reached by workers takes (decision 0025). Leave `password` out to keep the stored one, when the kind of database, host, port, user, way of signing in and Entra tenant are the same and encryption is not weakened; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it. " +
             "`reach` and `pool` say who reaches it (decision 0024): left out, they stay as they are (a new binding: `instance`, and its definition's pool). With `reach: workers`, Volvel never connects to it: its Test, health and tables go through a worker of the pool, and it is read-only. Changing either closes Volvel's connection to it and forgets its health; turning `workers` on asks a worker to read its tables.",
           tags: ["data sources"],
           params: WildParams,
@@ -410,7 +411,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ),
             config: AnyObject,
             password: Type.Optional(
-              Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),
+              Type.Union(
+                [Type.String({ minLength: 1, maxLength: MAX_CERTIFICATE_BYTES }), Type.Null()],
+                {
+                  description:
+                    "The sign-in's one secret: a password (at most 1,000 characters); for a SQL Server signed in to as a Microsoft Entra service principal, its client secret, or its certificate and unencrypted private key as PEM (at most 16 KB). Never for the worker's Azure identity.",
+                },
+              ),
             ),
             reach: Type.Optional(
               Type.Union(SourceReachType.anyOf, {

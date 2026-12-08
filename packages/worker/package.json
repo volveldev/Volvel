@@ -18,6 +18,7 @@
     "dist"
   ],
   "dependencies": {
+    "@azure/identity": "^4.14.1",
     "@volvel/manifest": "workspace:*",
     "@volvel/sdk": "workspace:*",
     "mysql2": "^3.26.1",
