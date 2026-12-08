@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { run } from "./cli.js";
+import { windowLine } from "./model-run.js";
 
 interface Call {
   method: string;
@@ -471,4 +472,24 @@ test("a rule in SQL that failed is said with its name, what it means, the count 
   expect(lines[at + 1]).toBe("    day=2026-03-01  visits=3  completed=4");
   expect(lines[at + 20]).toBe("    day=2026-03-20  visits=3  completed=4");
   expect(lines[at + 21]).toBe("Failed. daily failed its tests");
+});
+
+test("a run's window line says the lookback and the key the run kept, not today's (#625)", () => {
+  const window = {
+    by: "changed_at",
+    from: "2026-12-04 02:00:00+00",
+    to: "2026-12-05 02:00:00+00",
+    watermark: "2026-12-05 01:58:00+00",
+  };
+  const reads = { key: ["visit_no"], by: "changed_at", lookback: "1 day" };
+  expect(windowLine(window, false, { reads, writeMode: "merge" })).toBe(
+    "Read changed_at from 2026-12-04 02:00:00+00 to 2026-12-05 02:00:00+00, looking back 1 day. Merged on visit_no. Highest kept: 2026-12-05 01:58:00+00.",
+  );
+  expect(windowLine({ ...window, from: null, to: null }, true, { reads, writeMode: "merge" })).toBe(
+    "Read every row: a full refresh. Merged on visit_no. Highest kept: 2026-12-05 01:58:00+00.",
+  );
+  // A run made before 0.12 kept neither.
+  expect(windowLine(window, false, { reads: null, writeMode: "merge" })).toBe(
+    "Read changed_at from 2026-12-04 02:00:00+00 to 2026-12-05 02:00:00+00. Highest kept: 2026-12-05 01:58:00+00.",
+  );
 });

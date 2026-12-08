@@ -937,8 +937,19 @@ function ModelRunPanel({
           },
           {
             label: "Writes",
-            // An extract's run has a snapshot: its sentence says what it copies.
-            value: <WriteModeSentence mode={one.writeMode} ran copies={Boolean(one.snapshot)} />,
+            // An extract's run has a snapshot: its sentence says what it copies. Said of this run,
+            // as it kept its key and lookback, not as the model says now (#625).
+            value: (
+              <WriteModeSentence
+                mode={one.writeMode}
+                copies={Boolean(one.snapshot)}
+                run={{
+                  reads: one.reads,
+                  window: one.window,
+                  slice: Boolean(slice),
+                }}
+              />
+            ),
           },
           // A backfill's slice: its window is its days, with no lookback (decision 0019 §6).
           ...(slice

@@ -4,7 +4,7 @@
  * (`Runs.tsx`) and the run's own page (`PipelineRunPage.tsx`, #406).
  */
 import { count, listOf } from "../kit/format.ts";
-import type { ModelRunWindow, WriteMode } from "../kit/pipelines.tsx";
+import type { ModelRunReads, ModelRunWindow, WriteMode } from "../kit/pipelines.tsx";
 import type { DerivedTestResult } from "./DerivedTable.tsx";
 
 /** One request to run a model, or several. */
@@ -55,6 +55,11 @@ export interface ModelRun {
   /** Another run of the same model it waits behind. */
   waitingFor: string | null;
   writeMode: WriteMode;
+  /**
+   * How it read and wrote, as its model said when it started (#625): its key, its `by`, its
+   * lookback and its partitions. Null for a run made before 0.12.
+   */
+  reads?: ModelRunReads | null;
   statement: string | null;
   rows: {
     given: number;

@@ -21,6 +21,9 @@ interface ModelRun {
   rows: { inserted: number | null; updated: number | null; deleted: number | null } | null;
   /** For an incremental model: the column it read by, its window, and the highest value kept. */
   window?: { by: string; from: string | null; to: string | null; watermark: string | null } | null;
+  writeMode?: string;
+  /** How it read and wrote, as its model said when it started (#625). Null before 0.12. */
+  reads?: { key: string[]; by: string | null; lookback: string | number | null } | null;
   /** For an extract: the source table its worker read, and the snapshot it read it in. */
   snapshot?: {
     source: string;
@@ -107,17 +110,39 @@ const ENDED_MODEL = new Set([
 /** Say "canceled" in what is printed: the instance's status word is "cancelled". */
 const said = (status: string) => (status === "cancelled" ? "canceled" : status.replace("_", " "));
 
-/** What an incremental model's run read, as Postgres wrote its bounds: "Read changed_at from … to …." */
-export function windowLine(window: NonNullable<ModelRun["window"]>, full: boolean): string {
+/**
+ * What an incremental model's run read, as Postgres wrote its bounds, with the lookback and the
+ * key the run kept (#625): "Read changed_at from … to …, looking back 1 day. Merged on visit_no."
+ * A run made before 0.12 kept neither, and says neither.
+ */
+export function windowLine(
+  window: NonNullable<ModelRun["window"]>,
+  full: boolean,
+  run: Pick<ModelRun, "reads" | "writeMode"> = {},
+): string {
+  const lookback =
+    run.reads?.by && window.from !== null
+      ? `, looking back ${run.reads.lookback === null ? "1 day" : typeof run.reads.lookback === "number" ? run.reads.lookback.toLocaleString("en-US") : run.reads.lookback}`
+      : "";
   const read =
     window.from === null
       ? full
         ? "Read every row: a full refresh."
         : `Read every row: its table held no ${window.by} to start from.`
       : window.to === null
-        ? `Read ${window.by} from ${window.from} on.`
-        : `Read ${window.by} from ${window.from} to ${window.to}.`;
-  return window.watermark === null ? read : `${read} Highest kept: ${window.watermark}.`;
+        ? `Read ${window.by} from ${window.from} on${lookback}.`
+        : `Read ${window.by} from ${window.from} to ${window.to}${lookback}.`;
+  const key = run.reads?.key ?? [];
+  const keyed =
+    key.length === 0
+      ? ""
+      : run.writeMode === "merge"
+        ? ` Merged on ${key.join(", ")}.`
+        : run.writeMode === "history"
+          ? ` Kept each version by ${key.join(", ")}.`
+          : "";
+  const said = `${read}${keyed}`;
+  return window.watermark === null ? said : `${said} Highest kept: ${window.watermark}.`;
 }
 
 /** What an extract's run read of its source: "Read 1,204 rows of old-records.visit at …." */
@@ -174,7 +199,7 @@ function modelRunLine(run: ModelRun, full: boolean): string {
   const name = runName(run);
   if (!ENDED_MODEL.has(run.status)) return `${name}: ${status}`;
   // A slice's window is its days, which its name says already.
-  const window = `${run.snapshot?.at ? ` ${snapshotLine(run.snapshot)}` : ""}${run.window && !run.slice ? ` ${windowLine(run.window, full)}` : ""}`;
+  const window = `${run.snapshot?.at ? ` ${snapshotLine(run.snapshot)}` : ""}${run.window && !run.slice ? ` ${windowLine(run.window, full, run)}` : ""}`;
   if (run.error) return `${name}: ${status}. ${run.error.message}${window}`;
   if (run.rows) {
     const { inserted, updated, deleted } = run.rows;

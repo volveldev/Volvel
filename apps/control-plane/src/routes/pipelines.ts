@@ -222,6 +222,36 @@ export const ModelRunSchema = Type.Object({
     description: "Another run of the same model it waits behind.",
   }),
   writeMode: WriteMode,
+  reads: Type.Union(
+    [
+      Type.Object({
+        key: Type.Array(Type.String(), {
+          description:
+            "The key it merged on, or a history's key; empty for a replace or an append.",
+        }),
+        by: Type.Union([Type.String(), Type.Null()], {
+          description:
+            "The column an incremental model read new rows by; null for one that reads every row.",
+        }),
+        lookback: Type.Union([Type.String(), Type.Number(), Type.Null()], {
+          description:
+            "Its lookback as the model said it (`2 days`, `1000`); null when it is not incremental or said none (a day, for a time or a day).",
+        }),
+        partition: Type.Union(
+          [Type.Literal("day"), Type.Literal("week"), Type.Literal("month"), Type.Null()],
+          {
+            description:
+              "A partitioned model's grain (decision 0021): its window covers whole partitions. Null for one that is not partitioned.",
+          },
+        ),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "How the run read and wrote, as its model said when it started (#625): said as it happened, not as the model says now. Null for a run made before 0.12.",
+    },
+  ),
   statement: NullableString,
   rows: Type.Union([Rows, Type.Null()]),
   tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
@@ -377,6 +407,12 @@ const toModelRun =
     window_to: string | null;
     watermark: string | null;
     window_by: string | null;
+    reads: {
+      key: string[];
+      by: string | null;
+      lookback: string | number | null;
+      partition: "day" | "week" | "month" | null;
+    } | null;
     snapshot: {
       source: string;
       table: string;
@@ -410,6 +446,14 @@ const toModelRun =
     after: row.after,
     waitingFor: row.waiting_for,
     writeMode: row.write_mode as ModelWriteMode,
+    reads: row.reads
+      ? {
+          key: row.reads.key ?? [],
+          by: row.reads.by ?? null,
+          lookback: row.reads.lookback ?? null,
+          partition: row.reads.partition ?? null,
+        }
+      : null,
     statement: row.statement,
     rows:
       row.rows_given === null

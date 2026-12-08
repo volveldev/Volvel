@@ -1,5 +1,11 @@
 import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
-import { isCodeModel, keepParts, MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import {
+  isCodeModel,
+  keepParts,
+  MODEL_KIND,
+  type ModelBody,
+  type ModelWriteMode,
+} from "@volvel/manifest";
 import type { Trx } from "./audit.js";
 import {
   type BackfillRange,
@@ -16,7 +22,7 @@ import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
-import { runModel } from "./data/model-run.js";
+import { runModel, runReadsOf } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
@@ -488,6 +494,12 @@ export async function startPipelineRun(
       });
       if (previous) after.push(previous);
       previous = runId;
+      // A full refresh writes as a replace of the whole table (decision 0019 §5), but a
+      // history's writes as history, keeping every version (decision 0020 §11).
+      const mode: ModelWriteMode =
+        start.fullRefresh && (resource.body as unknown as ModelBody).writeMode !== "history"
+          ? "replace"
+          : ((resource.body as unknown as ModelBody).writeMode ?? "replace");
       rows.push({
         id: runId,
         tenant_id: workspace.tenant_id,
@@ -503,12 +515,9 @@ export async function startPipelineRun(
         after,
         job_id: null,
         waiting_for: null,
-        // A full refresh writes as a replace of the whole table (decision 0019 §5), but a
-        // history's writes as history, keeping every version (decision 0020 §11).
-        write_mode:
-          start.fullRefresh && (resource.body as unknown as ModelBody).writeMode !== "history"
-            ? "replace"
-            : ((resource.body as unknown as ModelBody).writeMode ?? "replace"),
+        write_mode: mode,
+        // How it reads and writes, as the model says now (#625): its page says what it did.
+        reads: JSON.stringify(runReadsOf(resource.body as unknown as ModelBody, mode)),
         statement: null,
         started_at: null,
         finished_at: stopped ? new Date() : null,

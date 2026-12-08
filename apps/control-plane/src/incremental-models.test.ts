@@ -362,6 +362,8 @@ describe("a full refresh", () => {
       status: "succeeded",
       writeMode: "replace",
       window: { by: "happened", from: null, to: null },
+      // As the model said when it ran (#625): a full refresh replaces, on no key.
+      reads: { key: [], by: "happened", lookback: "1 hour", partition: null },
     });
     expect(one.window.watermark).not.toBeNull();
     // Every row with a time, the one below the old window too, with new IDs.
