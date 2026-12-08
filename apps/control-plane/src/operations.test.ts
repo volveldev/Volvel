@@ -294,6 +294,39 @@ describe("runs of every kind, together", () => {
     expect(diagnose({ ...at, message: "Something odd happened" })).toBeUndefined();
   });
 
+  test("a data source's read is Volvel's answer, not a service's (#595)", () => {
+    const at = { attempt: 1, maxAttempts: 1 };
+    const said = (message: string) => diagnose({ ...at, message });
+    const offline = said(
+      'POST /runs/r1/data answered 503: No worker of the "clinic" pool is online to read "old-records" (none has ever connected). Start one, then try again.',
+    );
+    expect(offline?.cause).toBe(
+      'No worker of the "clinic" pool was there to read the data source "old-records", which only workers of that pool reach.',
+    );
+    expect(offline?.next).toContain("Start a worker of that pool");
+    expect(
+      said(
+        'POST /runs/r1/data answered 503: No worker of the default pool answered in 30 seconds to read the data source "lab". Start a worker for it, then try again.',
+      )?.cause,
+    ).toContain('No worker of the default pool was there to read the data source "lab"');
+    expect(
+      said(
+        'POST /runs/r1/data answered 409: "lab" is reached only through a worker of the "clinic" pool, and Volvel only reads it: rows cannot be added, changed or deleted here.',
+      )?.cause,
+    ).toBe(
+      'The script tried to change rows of the data source "lab", which Volvel only reads: only a worker reaches it.',
+    );
+    expect(
+      said(
+        'POST /runs/r1/data answered 502: The data source "lab" refused the user name or password.',
+      )?.cause,
+    ).toBe('Reading the data source "lab" failed, in the words above.');
+    // A service's 503 is still a service's.
+    expect(said("GET https://api.example.com/v1/x answered 503.")?.cause).toContain(
+      "failed on its side",
+    );
+  });
+
   test("diagnosis reads the texts the platform itself writes", () => {
     const at = { attempt: 1, maxAttempts: 1 };
     const cause = (message: string) => diagnose({ ...at, message })?.cause ?? "";

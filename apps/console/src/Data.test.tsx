@@ -657,7 +657,7 @@ test("a SQL Server source is read only, and says when its copies may not be one 
           name: "visit",
           key: "id",
           writes: { insert: false, update: false, delete: false },
-          readOnly: "SQL Server sources are read-only in this version.",
+          readOnly: "Volvel reads SQL Server sources and does not write to them.",
           columns: [{ name: "id", type: "integer", required: true, writable: false }],
         },
       ],
@@ -672,7 +672,7 @@ test("a SQL Server source is read only, and says when its copies may not be one 
   expect(screen.getByText(note)).toBeTruthy();
   expect(
     screen.getByText(
-      "SQL Server sources are read-only in this version. Its rows are shown here, not changed.",
+      "Volvel reads SQL Server sources and does not write to them. Its rows are shown here, not changed.",
     ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();

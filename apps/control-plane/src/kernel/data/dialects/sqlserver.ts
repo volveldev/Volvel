@@ -4,9 +4,9 @@ import type { AnyDb, RowDialect, RowFailure, Sql } from "../dialect.js";
 import type { ColumnMeta } from "../rows.js";
 
 /**
- * SQL Server, read-only in 0.12 (decision 0023 §8, #591): the row layer's reads, spoken in
- * T-SQL, measured equal to Postgres's answers on the same rows. No `write`: a write is refused
- * before any SQL (`writerOf`), and SQL Server's writes are 0.13's.
+ * SQL Server, read-only (decision 0023 §8, #591): the row layer's reads, spoken in T-SQL,
+ * measured equal to Postgres's answers on the same rows. No `write`: a write is refused before any
+ * SQL (`writerOf`). SQL Server's writes are designed, not built (#415).
  *
  * SQL Server 2017 and later: no `datetrunc` (2022's), no `group by` position, `like` takes `[` as
  * a wildcard, and a page (`offset … fetch`) needs an `order by`.

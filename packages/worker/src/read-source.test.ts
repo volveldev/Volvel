@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { readSource } from "./read-source.js";
-import type { ServedPostgres } from "./source.js";
+import { readSource, type SourceCheck } from "./read-source.js";
+import type { SelectAnswer, ServedPostgres } from "./source.js";
 
 /**
  * A `read-source` task's check (decision 0024 §7), on the dev stack's Postgres (or
@@ -23,24 +23,77 @@ const served: ServedPostgres = {
 
 describe("a read-source task", () => {
   test("a check of a source that answers is reached, with its time", async () => {
-    const found = await readSource({ op: "check", source: "records" }, served, {});
+    const found = (await readSource({ op: "check", source: "records" }, served, {})) as SourceCheck;
     expect(found.ok).toBe(true);
     expect(found.latencyMs).toBeGreaterThanOrEqual(0);
   });
 
   test("a check of a source that refuses is the source's words, not a failed task", async () => {
-    const found = await readSource(
+    const found = (await readSource(
       { op: "check", source: "records" },
       { ...served, password: "not-the-password" },
       {},
-    );
+    )) as SourceCheck;
     expect(found.ok).toBe(false);
     expect(found.problem).toContain("records");
   });
 
   test("a read this worker does not know is refused, saying to match the control plane's release", async () => {
-    await expect(readSource({ op: "select", source: "records" }, served, {})).rejects.toThrow(
-      'This worker does not do the read "select" of a data source.',
+    await expect(readSource({ op: "sum", source: "records" }, served, {})).rejects.toThrow(
+      'This worker does not do the read "sum" of a data source.',
+    );
+  });
+
+  /** A `select` of the statement, as the control plane sends it. */
+  const select = (sql: string, more: Record<string, unknown> = {}) =>
+    readSource(
+      { op: "select", source: "records", table: "visit", sql, parameters: [], ...more },
+      served,
+      {},
+    ) as Promise<SelectAnswer>;
+
+  test("a select runs the statement it carries, read-only, and answers its rows as text", async () => {
+    const found = await select(
+      "select n as visit_no, n % 2 = 0 as even, now() as at from generate_series(1, $1::int) as n",
+      { parameters: [3], rows: 10 },
+    );
+    expect(found.columns).toEqual(["visit_no", "even", "at"]);
+    expect(found.more).toBe(false);
+    expect(found.rows.map((row) => row.slice(0, 2))).toEqual([
+      ["1", "f"],
+      ["2", "t"],
+      ["3", "f"],
+    ]);
+    // Every value as Postgres's text, in UTC: no Date, no number.
+    expect(found.rows[0]?.[2]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?\+00$/);
+  });
+
+  test("an answer stops before the row that would pass its rows or its bytes, and says there were more", async () => {
+    const notes = "select repeat('x', 1000) as note from generate_series(1, 50)";
+    const ten = await select(notes, { rows: 10 });
+    expect(ten.rows).toHaveLength(10);
+    expect(ten.more).toBe(true);
+    const all = await select(notes, { rows: 100 });
+    expect(all.rows).toHaveLength(50);
+    expect(all.more).toBe(false);
+    const cut = await select(notes, { rows: 100, bytes: 5_000 });
+    expect(cut.rows).toHaveLength(4);
+    expect(cut.more).toBe(true);
+    // Never more than 200 rows and the one that says there are more, whatever is asked.
+    const many = await select("select n from generate_series(1, 500) as n", { rows: 100_000 });
+    expect(many.rows).toHaveLength(201);
+    expect(many.more).toBe(true);
+  });
+
+  test("nothing a select runs can write: its transaction is read-only", async () => {
+    await expect(select("create table vx_should_not_exist (id int)")).rejects.toThrow(
+      'The data source "records" only lets its user read.',
+    );
+  });
+
+  test("a table gone since it was described is said in the source's words", async () => {
+    await expect(select('select * from "public"."vx_gone"', { table: "vx_gone" })).rejects.toThrow(
+      'The table vx_gone of the data source "records", or one of its columns, is gone',
     );
   });
 });

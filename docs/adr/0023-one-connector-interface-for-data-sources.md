@@ -1,6 +1,8 @@
 # Decision 0023: one connector interface for data sources, how MySQL and SQL Server are read, and a row dialect designed for writes
 
 Status: **accepted**, 2026-12-07. The owner accepts it with every recommendation and default as written. See "Owner's decision" at the end.
+
+Note, 2026-12-07: the owner decided 0.13.0 is not built. The write half in §7 stays designed, not built; it is built only when a client project needs it (#415). Where this record says "0.13", read "not planned".
 Date: 2026-12-07.
 Prompted by: #582, part of 0.12.0 (#414).
 Builds on: decision 0018 (an extract reads its data source on the tenant's worker), 0019 §9 (incremental extracts), 0016 (landing), 0012 (the platform writes). Keeps them: values travel as text, the platform casts them, a read is one moment where the source allows one.

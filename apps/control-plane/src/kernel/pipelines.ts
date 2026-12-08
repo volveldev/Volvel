@@ -1521,7 +1521,7 @@ async function setPending(
 
 /**
  * Freshness (#401): a model whose last successful run is older than its `freshness` is stale,
- * and an alert is sent once each time it becomes so. Rebuilding on staleness is 0.13's.
+ * and an alert is sent once each time it becomes so. Rebuilding on staleness is not planned (#415).
  */
 export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<number> {
   const models = await sql<{
