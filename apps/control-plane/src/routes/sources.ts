@@ -122,7 +122,17 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       params: { t: string; w: string },
       path: string,
       run: Parameters<typeof runOnSource<T>>[4],
-    ) => runOnSource(kernel, db, { tenantId: params.t, workspaceId: params.w }, path, run);
+      /** For a source only workers reach: a person who went away leaves no read behind. */
+      raw?: { socket: { destroyed: boolean } },
+    ) =>
+      runOnSource(
+        kernel,
+        db,
+        { tenantId: params.t, workspaceId: params.w },
+        path,
+        run,
+        raw ? { gone: () => raw.socket.destroyed } : {},
+      );
 
     /** What the definition at `path` declares: deployed, else arriving with the next promotion. */
     const connectorDeclared = async (workspaceId: string, path: string) => {
@@ -607,23 +617,28 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.workspace("data_source:read") },
         schema: {
           summary: "Rows of a table in a data source",
-          description: "Rows read from the source system, a page at a time.",
+          description:
+            "Rows read from the source system, a page at a time. For a source only workers reach, each page is read by a worker of its pool, read-only, and shared for 30 seconds with identical reads: `503 no_worker` at once when no worker of the pool is online, else after 30 seconds untaken; `409 source_changed` when a table or column is gone since its tables were read. Such a page holds at most 200 rows and 256 KB, and may end early: `nextCursor` carries on.",
           tags: ["data sources"],
           params: SourceRowsParams,
           querystring: RowsQuery,
           response: { 200: RowsPage },
         },
       },
-      async ({ params, query }) => {
+      async ({ params, query, raw }) => {
         const path = wildPath(params);
         const asked = parseRowsQuery(query);
         return toRowsPage(
-          await onSource(params, path, async (source) =>
-            findRows(
-              source.db,
-              await sourceTable(source.db, source.schema, path, params.table),
-              asked,
-            ),
+          await onSource(
+            params,
+            path,
+            async (source) =>
+              findRows(
+                source.db,
+                await sourceTable(source.db, source.schema, path, params.table),
+                asked,
+              ),
+            raw,
           ),
         );
       },
@@ -677,14 +692,18 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ params }) => {
+      async ({ params, raw }) => {
         const path = wildPath(params);
-        return onSource(params, path, async (source) =>
-          getRow(
-            source.db,
-            await sourceTable(source.db, source.schema, path, params.table),
-            params.key,
-          ),
+        return onSource(
+          params,
+          path,
+          async (source) =>
+            getRow(
+              source.db,
+              await sourceTable(source.db, source.schema, path, params.table),
+              params.key,
+            ),
+          raw,
         );
       },
     );

@@ -342,7 +342,12 @@ export const ERROR_CODES = {
   source_reached_by_workers: code(
     409,
     "This data source is reached only through a worker",
-    "Its binding says only workers of a pool reach it, so Volvel does not connect to it itself. The response names the pool. Its tables, Test, health and scripts' reads of its rows go through a worker of that pool.",
+    "Its binding says only workers of a pool reach it, so Volvel does not connect to it itself. The response names the pool. Its tables, Test, health, rows and scripts' reads of its rows go through a worker of that pool.",
+  ),
+  source_changed: code(
+    409,
+    "The data source's table changed since its tables were read",
+    "A table or a column it names is gone or changed since a worker last read the source's tables. Read them again (**Read the tables again** on the source's page), then ask again.",
   ),
   no_worker: code(
     503,

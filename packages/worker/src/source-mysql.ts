@@ -22,7 +22,7 @@ import {
   wallToMoment,
 } from "@volvel/manifest/source-types";
 import { sourceChanged } from "@volvel/manifest/source-words";
-import type { Connection, ConnectionOptions } from "mysql2";
+import type { Connection, ConnectionOptions, FieldPacket } from "mysql2";
 import {
   CONNECT_MS,
   columnChanged,
@@ -301,7 +301,7 @@ export function openMysqlReader(
         await run(db, `set session max_execution_time = ${SELECT_MS}`);
         await run(db, "start transaction read only");
         try {
-          const [rows, fields] = await new Promise<[Value[][], { name: string }[]]>(
+          const [rows, fields] = await new Promise<[Value[][], FieldPacket[]]>(
             (resolve, reject) => {
               db.query(
                 {
@@ -315,7 +315,7 @@ export function openMysqlReader(
                 (error, found, described) =>
                   error
                     ? reject(error)
-                    : resolve([found as Value[][], (described ?? []) as { name: string }[]]),
+                    : resolve([found as Value[][], (described ?? []) as FieldPacket[]]),
               );
             },
           );
@@ -323,6 +323,11 @@ export function openMysqlReader(
             fields.map((field) => field.name),
             rows as SourceRow[],
             limits,
+            // Its type and length as the protocol gave them, for the control plane to read it back.
+            fields.map((field) => ({
+              type: field.columnType ?? field.type ?? 253,
+              length: field.columnLength ?? field.length ?? 0,
+            })),
           );
         } catch (error) {
           throw changedOr(error, path, statement.table);

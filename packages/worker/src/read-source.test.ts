@@ -68,6 +68,22 @@ describe("a read-source task", () => {
     expect(found.rows[0]?.[2]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?\+00$/);
   });
 
+  test("an answer names each column's type, and cuts a value past 16 KB, saying so (#594)", async () => {
+    const found = await select(
+      "select repeat('n', 20000) as note, 9007199254740993::int8 as big, '{\"a\":1}'::jsonb as extra, true as paid",
+    );
+    // Postgres's OIDs: text, int8, jsonb, bool.
+    expect(found.types).toEqual([{ type: 25 }, { type: 20 }, { type: 3802 }, { type: 16 }]);
+    expect(found.rows[0]?.[0]).toHaveLength(16 * 1024);
+    expect(found.rows[0]?.slice(1)).toEqual(["9007199254740993", '{"a": 1}', "t"]);
+    expect(found.cut).toEqual([[0, 0, 20000]]);
+    // Asked for less, it cuts there; nothing long, nothing is said.
+    const asked = await select("select repeat('n', 100) as note", { value: 10 });
+    expect(asked.rows).toEqual([["nnnnnnnnnn"]]);
+    expect(asked.cut).toEqual([[0, 0, 100]]);
+    expect((await select("select 'short' as note")).cut).toBeUndefined();
+  });
+
   test("an answer stops before the row that would pass its rows or its bytes, and says there were more", async () => {
     const notes = "select repeat('x', 1000) as note from generate_series(1, 50)";
     const ten = await select(notes, { rows: 10 });

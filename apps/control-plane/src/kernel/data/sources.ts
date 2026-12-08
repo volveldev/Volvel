@@ -204,7 +204,7 @@ export function setUpAgainWords(
  * Refuses a binding that may not be used as it stands: one made for another kind of database than
  * its definition declares, whose settings would go to the wrong reader.
  */
-async function usableBinding(
+export async function usableBinding(
   db: Db | Trx,
   workspaceId: string,
   path: string,
@@ -465,16 +465,47 @@ export async function onSource<T>(
   at: { tenantId: string; workspaceId: string },
   path: string,
   run: (source: Awaited<ReturnType<typeof openSource>>) => Promise<T>,
+  /** `gone`: whoever asked went away, so a read no worker has taken yet is not asked of one. */
+  options: { gone?: () => boolean } = {},
 ): Promise<T> {
   let connector: SourceConnectorName = "postgres";
+  let throughWorkers = false;
   try {
-    const source = await openSource(kernel, db, at.tenantId, at.workspaceId, path);
+    let source: Awaited<ReturnType<typeof openSource>>;
+    try {
+      source = await openSource(kernel, db, at.tenantId, at.workspaceId, path);
+    } catch (error) {
+      if (!(error instanceof HttpError && error.problemCode === "source_reached_by_workers")) {
+        throw error;
+      }
+      // Only workers reach it (decision 0024): the same reads, each a task of its pool.
+      const { openThroughWorkers } = await import("./source-worker-rows.js");
+      source = await openThroughWorkers(kernel, at, path, options);
+      throughWorkers = true;
+    }
     connector = source.connector;
     return await run(source);
   } catch (error) {
     // The engine's refusals in the row layer's words, read by the engine's own dialect.
-    throw sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
+    const said = sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
+    // A worker's answer that is none of those is still the source's, never the instance's fault.
+    if (throughWorkers && !(said instanceof HttpError)) {
+      throw new HttpError(
+        502,
+        "source_refused",
+        `The data source "${path}" would not read this: ${(said as Error).message ?? String(said)}`,
+      );
+    }
+    throw said;
   }
+}
+
+/** The tables of each source read through a worker, as a worker last described them (decision 0024 §5). */
+const describedBy = new WeakMap<object, () => Promise<RowTarget[]>>();
+
+/** Says where the tables of a database read through a worker come from: never a catalog query. */
+export function tablesFrom(db: AnyDb, tables: () => Promise<RowTarget[]>) {
+  describedBy.set(db, tables);
 }
 
 export async function closeSource(bindingId: string) {
@@ -539,6 +570,8 @@ interface SourceColumn {
  * database the pool is to (decision 0023 §8): every caller gets a table it reads the same way.
  */
 export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget[]> {
+  const described = describedBy.get(db);
+  if (described) return described();
   if (engines.get(db) === "mysql") return mysqlSourceTables(db, schema);
   if (engines.get(db) === "sqlserver") return sqlserverTables(db, schema);
   // From the catalog, with a domain read as its base type: `information_schema.data_type` says

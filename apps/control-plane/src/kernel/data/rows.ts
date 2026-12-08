@@ -1,4 +1,4 @@
-import { sql } from "@volvel/db";
+import { endedEarly, sql } from "@volvel/db";
 import {
   hasNul,
   isCalendarDate,
@@ -888,13 +888,17 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
     ${order.length > 0 ? sql`order by ${sql.join(order)}` : (dialect.unordered?.() ?? sql``)}
     ${dialect.page(limit + 1, query.after && byKeyset ? undefined : offset)}
   `.execute(db);
-  const rows = result.rows.slice(0, limit).map((row) => shape(target, row));
-  const lastText = result.rows[limit - 1]?.[SORT_TEXT] ?? null;
-  const more = result.rows.length > limit;
+  // A worker's answer stops at its own limit of rows or bytes (decision 0024 §3): the page ends
+  // there, and the next carries on after it.
+  const early = endedEarly(result.rows);
+  const taken = early ? Math.min(result.rows.length, limit) : limit;
+  const rows = result.rows.slice(0, taken).map((row) => shape(target, row));
+  const lastText = result.rows[rows.length - 1]?.[SORT_TEXT] ?? null;
+  const more = result.rows.length > taken || (early && rows.length > 0);
   const lastRow = rows.at(-1);
   return {
     items: rows,
-    nextOffset: more && !(query.after && byKeyset) ? offset + limit : null,
+    nextOffset: more && !(query.after && byKeyset) ? offset + rows.length : null,
     // The next page starts after this one's last row, when the table and its sort allow it.
     nextAfter:
       more && byKeyset && keyMeta && lastRow
@@ -1145,7 +1149,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
       }),
     ),
   }));
-  return { items, truncated: result.rows.length > limit };
+  return { items, truncated: result.rows.length > limit || endedEarly(result.rows) };
 }
 
 function keyColumn(target: RowTarget): ColumnMeta {

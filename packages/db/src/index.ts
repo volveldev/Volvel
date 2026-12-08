@@ -34,6 +34,7 @@ export {
   MAX_GROUP_LIMIT,
 } from "./queue.js";
 export {
+  isRelayed,
   type Relay,
   type RelayedEngine,
   type RelayedStatement,
@@ -78,3 +79,10 @@ export type {
   ThemeValues,
   WorkspaceType,
 } from "./schema.js";
+export {
+  answerRows,
+  cutWords,
+  endedEarly,
+  type WorkerAnswer,
+  workerStatement,
+} from "./through-worker.js";

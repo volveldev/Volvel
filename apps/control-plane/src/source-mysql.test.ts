@@ -649,9 +649,91 @@ describe.skipIf(missing)("a MySQL source only workers reach (decision 0024)", ()
         "in_stock",
         "boolean",
       ]);
-      // Volvel itself never connects to it.
-      const rows = await alice.get(`${ws()}/source-rows/products/vetsupply`);
-      expect(rows.body.code).toBe("source_reached_by_workers");
+    } finally {
+      await alice.put(`${ws()}/data-source-bindings/vetsupply`, {
+        config,
+        password: db.readPassword,
+        reach: "instance",
+      });
+    }
+  }, 120_000);
+
+  test("its rows, a widget's and the assistant's are read through a worker, the same JSON as the instance's (#594)", async () => {
+    const config = {
+      host: db.host,
+      port: db.port,
+      database: db.database,
+      user: db.readUser,
+      tls: "encrypt",
+    };
+    const filter = encodeURIComponent(
+      JSON.stringify({ column: "name", op: "contains", value: "ñ" }),
+    );
+    const timed = encodeURIComponent(
+      JSON.stringify({ column: "added", op: "gte", value: "2026-03-03T10:45:00.000Z" }),
+    );
+    const tools = await readTools(t.kernel, caller(), { id: dev, tenantId: tenant, slug: "dev" });
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.find((one) => one.name === name)?.call(input) as Promise<Any>;
+    const answers = async () => {
+      const page = await alice.get(`${ws()}/source-rows/products/vetsupply?sort=-price&limit=2`);
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      const byTime = await alice.get(
+        `${ws()}/source-rows/orders/vetsupply?sort=updated_at&limit=100`,
+      );
+      return {
+        page: page.body,
+        next: (
+          await alice.get(
+            `${ws()}/source-rows/products/vetsupply?sort=-price&limit=2&cursor=${page.body.nextCursor}`,
+          )
+        ).body,
+        accented: (await alice.get(`${ws()}/source-rows/products/vetsupply?filter=${filter}`)).body,
+        timed: (await alice.get(`${ws()}/source-rows/products/vetsupply?filter=${timed}`)).body,
+        after: (
+          await alice.get(
+            `${ws()}/source-rows/orders/vetsupply?sort=updated_at&limit=100&cursor=${byTime.body.nextCursor}`,
+          )
+        ).body,
+        serials: (await alice.get(`${ws()}/source-rows/serials/vetsupply`)).body,
+        one: (await alice.get(`${ws()}/source-row/products/PIN-3/vetsupply`)).body,
+        read: await call("read_rows", { source: "vetsupply", table: "products", limit: 3 }),
+        counted: await call("count_rows", {
+          source: "vetsupply",
+          table: "orders",
+          groupBy: ["placed_at:day"],
+        }),
+      };
+    };
+    const direct = await answers();
+    expect(
+      (await alice.put(`${ws()}/data-source-bindings/vetsupply`, { config, reach: "workers" }))
+        .status,
+    ).toBe(204);
+    try {
+      for (let i = 0; i < 300; i += 1) {
+        const tables = (await alice.get(`${ws()}/data-source-tables/vetsupply`)).body;
+        if (tables.items?.some((one: Any) => one.name === "serials")) break;
+        if (i === 0) await alice.post(`${ws()}/data-source-reads/vetsupply`);
+        await sleep(100);
+      }
+      expect(await answers()).toEqual(direct);
+      const asked = await t.db
+        .selectFrom("task")
+        .select(["connector", "request"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "read-source")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      // Compiled in MySQL's dialect, run by a worker that reads MySQL.
+      expect(asked.connector).toBe("mysql");
+      expect(asked.request).toMatchObject({ op: "select" });
+      expect(String(asked.request.sql)).toContain("`vetsupply`".replace("vetsupply", db.database));
+      // Still nothing is written to it.
+      expect(
+        (await alice.patch(`${ws()}/source-row/products/PIN-3/vetsupply`, { name: "Party" })).body
+          .code,
+      ).toBe("source_read_only");
     } finally {
       await alice.put(`${ws()}/data-source-bindings/vetsupply`, {
         config,

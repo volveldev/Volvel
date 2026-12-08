@@ -32,6 +32,7 @@ import {
   type ReadColumn,
   type ReadSummary,
   SELECT_MS,
+  type SelectType,
   type ServedSqlServer,
   SOURCE_STATEMENT_MS,
   type SourceAllowance,
@@ -385,8 +386,8 @@ export function openSqlServerReader(
           `set transaction isolation level ${isolation === "snapshot" ? "snapshot" : "read committed"}; begin transaction;`,
         );
         try {
-          const { columns, rows } = await selected(db, statement);
-          return fitted(columns, rows, limits);
+          const { columns, types, rows } = await selected(db, statement);
+          return fitted(columns, rows, limits, types);
         } catch (error) {
           throw changedOr(error, path, statement.table);
         } finally {
@@ -530,12 +531,13 @@ export function openSqlServerReader(
 function selected(
   db: Connection,
   statement: { sql: string; parameters: unknown[] },
-): Promise<{ columns: string[]; rows: SourceRow[] }> {
+): Promise<{ columns: string[]; types: SelectType[]; rows: SourceRow[] }> {
   return new Promise((resolve, reject) => {
     let columns: string[] = [];
+    let types: SelectType[] = [];
     const rows: SourceRow[] = [];
     const request = new Request(statement.sql, (error) =>
-      error ? reject(error) : resolve({ columns, rows }),
+      error ? reject(error) : resolve({ columns, types, rows }),
     );
     request.setTimeout(SELECT_MS);
     statement.parameters.forEach((value, index) => {
@@ -544,6 +546,11 @@ function selected(
     request.on("columnMetadata", (described) => {
       const list = Array.isArray(described) ? described : Object.values(described);
       columns = list.map((column) => (column as { colName: string }).colName);
+      // Each column's TDS type, so the control plane reads its text back as `tedious` gives it.
+      types = list.map((column) => {
+        const { type, dataLength } = column as { type?: { name?: string }; dataLength?: number };
+        return { type: type?.name ?? "NVarChar", length: dataLength ?? 0 };
+      });
     });
     request.on("row", (found: { value: unknown }[]) =>
       rows.push(found.map((column) => valueText(column.value))),

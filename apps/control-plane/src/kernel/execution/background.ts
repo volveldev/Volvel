@@ -6,6 +6,7 @@ import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
 import { checkDueWorkerSources } from "../data/source-reach.js";
 import { readDueSchemas } from "../data/source-versions.js";
+import { eraseReadRows } from "../data/source-worker-rows.js";
 import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
@@ -97,6 +98,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     untaken = Date.now();
     await failUntakenModelRuns(kernel);
   };
+  let erased = 0;
+  /** Every 5 seconds: the rows a read of a source got through a worker, 30 s after it (decision 0024 §5). */
+  const sourceRows = async () => {
+    if (Date.now() - erased < 5_000) return;
+    erased = Date.now();
+    await eraseReadRows(kernel);
+  };
   let counted = 0;
   /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
   const figures = async () => {
@@ -122,6 +130,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     // Code models no worker took (decision 0017 §4).
     ["waiting for workers", waitingForWorkers],
     ["freshness", freshness],
+    ["source rows", sourceRows],
     ["expired sign-ins", sweep],
     ["health", health],
     ["retention", retention],

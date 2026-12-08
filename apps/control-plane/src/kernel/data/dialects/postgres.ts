@@ -1,4 +1,4 @@
-import { newId, sql } from "@volvel/db";
+import { isRelayed, newId, sql } from "@volvel/db";
 import type { AnyDb, RowDialect, RowFailure, RowWriter, Sql } from "../dialect.js";
 import { PLATFORM_TYPES } from "../platform-types.js";
 import type { ColumnMeta, Row, RowTarget } from "../rows.js";
@@ -197,6 +197,9 @@ export const postgresDialect: RowDialect = {
   groupBy: (groups) => sql.join(groups.map((group) => sql.raw(String(group.position)))),
   count: () => sql`count(*)`,
   async limited(db: AnyDb, ms, run) {
+    // A source read through a worker has no session here: each statement is held to the
+    // worker's own 15 seconds (decision 0024 §3).
+    if (isRelayed(db)) return run();
     // For the rest of the transaction: a statement the caller runs after is held to it too.
     await sql`select set_config('statement_timeout', ${String(ms)}, true)`.execute(db);
     return run();

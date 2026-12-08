@@ -63,7 +63,7 @@ import { type Health, HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
-import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { ErrorState, Loading, useDelayed } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
@@ -221,6 +221,14 @@ interface RowsBrowserProps {
    * counted, with the filters typed as well. Whether it is off is kept in the address.
    */
   scope?: { label: string; column: string; value: unknown } | undefined;
+  /**
+   * For rows a worker reads (a source only workers reach, decision 0024): what is said while a
+   * page is asked for past a second, "Asking a worker of the "clinic" pool…". A page still waited
+   * for when another is asked, or the table is left, is let go of.
+   */
+  waiting?: string | undefined;
+  /** What can be done about a page that could not be read, beside Try again, when the screen knows. */
+  failedHelp?: ((error: unknown) => ReactNode) | undefined;
 }
 
 type DataRow = Record<string, unknown>;
@@ -418,8 +426,10 @@ function RowsBrowser(
     items: DataRow[];
     nextCursor: string | null;
     expanded?: Record<string, Record<string, unknown>>;
-  }>(filterBroken ? null : `${props.rowsPath}?${query}`);
+  }>(filterBroken ? null : `${props.rowsPath}?${query}`, { cancel: props.waiting !== undefined });
   const pageData = filterBroken ? undefined : page.data;
+  // A worker reads these rows: past a second, the wait is said, and who is asked (decision 0024 §6).
+  const asking = useDelayed(props.waiting !== undefined && page.loading, 1000);
   const may = useNeeds(props.needs);
   const canChange = rowPath !== null && keyColumn !== null && may.can;
   const canEdit = canChange && props.canEdit !== false;
@@ -683,14 +693,15 @@ function RowsBrowser(
           what="the rows"
           onRetry={page.reload}
           help={
-            props.indexesAt && (page.error as Partial<ApiError>).code === "too_slow" ? (
+            props.failedHelp?.(page.error) ??
+            (props.indexesAt && (page.error as Partial<ApiError>).code === "too_slow" ? (
               <>
                 An index on the columns you filter and sort by makes this faster.{" "}
                 <Link to={props.indexesAt} className="text-action underline">
                   Add an index
                 </Link>
               </>
-            ) : undefined
+            ) : undefined)
           }
         />
       ) : null}
@@ -791,7 +802,13 @@ function RowsBrowser(
               return undefined;
             }}
             empty={
-              !pageData ? "" : filter ? "No rows match the filters." : "This table has no rows yet."
+              !pageData
+                ? asking
+                  ? (props.waiting ?? "")
+                  : ""
+                : filter
+                  ? "No rows match the filters."
+                  : "This table has no rows yet."
             }
           />
         </div>
@@ -833,14 +850,16 @@ function RowsBrowser(
         </Inspector>
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 text-body-sm text-ink-muted">
-        <span>
-          {rows.length === 0
-            ? ""
-            : `${rows.length} ${rows.length === 1 ? "row" : "rows"} on this page${
-                typeof counted === "number"
-                  ? `, of ${count(counted)}${filter ? " that match" : ""}`
-                  : ""
-              }`}
+        <span aria-live="polite">
+          {asking
+            ? props.waiting
+            : rows.length === 0
+              ? ""
+              : `${rows.length} ${rows.length === 1 ? "row" : "rows"} on this page${
+                  typeof counted === "number"
+                    ? `, of ${count(counted)}${filter ? " that match" : ""}`
+                    : ""
+                }`}
         </span>
         <span className="flex gap-2">
           <Button
@@ -4789,7 +4808,7 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
       title={path}
       description={
         throughWorkers
-          ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}. Volvel never connects to it and never writes to it: its tables are as a worker last read them.`
+          ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}: Volvel never connects to it. Its tables are as a worker last read them, and its rows are read by one as you browse.`
           : sourcePageDescription(binding?.connector ?? binding?.declaredConnector)
       }
       action={
@@ -4870,7 +4889,27 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {throughWorkers ? (
-              <WorkerSourceTable table={table} source={path} />
+              // Read through a worker of its pool, read-only (decision 0024): nothing to add, change
+              // or delete, said once; a wait past a second says who is asked.
+              <RowsBrowser
+                fill
+                key={table.name}
+                label={`Rows of ${table.name}`}
+                rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
+                rowPath={null}
+                keyColumn={table.key}
+                canAdd={false}
+                canEdit={false}
+                canDelete={false}
+                columns={table.columns}
+                readOnlyNote={table.readOnly ?? "Reached only through a worker: read-only."}
+                waiting={`Asking a worker of ${poolPhrase(tables.data?.pool)}…`}
+                failedHelp={(error) =>
+                  (error as Partial<ApiError>).code === "source_changed" ? (
+                    <ReadTablesButton reads={reads} read />
+                  ) : undefined
+                }
+              />
             ) : (
               <RowsBrowser
                 fill
@@ -4904,40 +4943,6 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         </div>
       )}
     </Page>
-  );
-}
-
-/**
- * A table of a source only workers reach (decision 0024): its columns as a worker last read them,
- * read-only. Its rows are read through a worker by a later part of 0.12 (#594).
- */
-function WorkerSourceTable({ table, source }: { table: SourceTable; source: string }) {
-  return (
-    <section aria-label={`Columns of ${table.name}`} className="flex min-w-0 flex-col gap-3">
-      <Notice tone="plain">
-        {table.readOnly ?? "Reached only through a worker: read-only."} The rows of {source} are not
-        browsed here yet: its tables and columns are.
-      </Notice>
-      <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-md border border-line p-0">
-        {table.columns.map((column) => (
-          <li
-            key={column.name}
-            className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2"
-          >
-            <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere]">
-              {column.name}
-              {column.name === table.key ? (
-                <span className="ml-2 font-sans text-meta text-ink-muted">key</span>
-              ) : null}
-            </span>
-            <span className="text-meta text-ink-muted">
-              {column.type}
-              {column.required ? ", required" : ""}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

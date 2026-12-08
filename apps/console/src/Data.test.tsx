@@ -3100,7 +3100,8 @@ test("Change sends who reaches a source only when that changes, and says what ha
   ).toBeTruthy();
 });
 
-test("a source only workers reach shows its tables as a worker read them, read-only, with Read again (#593)", async () => {
+/** The routes of the clinic's source page, as a worker last read its tables. */
+function clinicPage() {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [clinic] }];
   routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
     200,
@@ -3134,13 +3135,52 @@ test("a source only workers reach shows its tables as a worker read them, read-o
       reading: null,
     },
   ];
+}
+
+test("a source only workers reach browses its rows as a worker reads them, read-only, said once (#594)", async () => {
+  clinicPage();
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () => [
+    200,
+    { items: [{ id: 1, note: "Booster due" }], nextCursor: null },
+  ];
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
   expect(await screen.findByText(/Tables as a worker of the "clinic" pool read them/)).toBeTruthy();
   expect(screen.getByRole("button", { name: /Read the tables again/ })).toBeTruthy();
-  const columns = await screen.findByRole("region", { name: "Columns of visits" });
-  expect(within(columns).getByText("note")).toBeTruthy();
-  expect(within(columns).getByText(/Reached only through a worker: read-only\./)).toBeTruthy();
-  // No rows are read from it here, and nothing offers to write them.
-  expect(calls.some((call) => call.url.includes("/source-rows/"))).toBe(false);
+  expect(await screen.findByText("Booster due")).toBeTruthy();
+  expect(screen.getByRole("grid", { name: "Rows of visits" })).toBeTruthy();
+  // Why nothing can be added, changed or deleted is said once, and nothing offers to.
+  expect(screen.getAllByText("Reached only through a worker: read-only.")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: /Add row/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Keys/ })).toBeNull();
+});
+
+test("with no worker of the pool online, the rows say so at once and name the pool (#594)", async () => {
+  clinicPage();
+  const words =
+    'No worker of the "clinic" pool is online to read "erp" (none has ever connected). Start one, then try again.';
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () => [
+    503,
+    { status: 503, code: "no_worker", detail: words },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  const failed = await screen.findByRole("alert");
+  expect(within(failed).getByText(words, { exact: false })).toBeTruthy();
+  expect(within(failed).getByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Add row/ })).toBeNull();
+});
+
+test("a column gone since the tables were read offers to read them again (#594)", async () => {
+  clinicPage();
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () => [
+    409,
+    {
+      status: 409,
+      code: "source_changed",
+      detail:
+        'A table or a column of "erp" is gone or changed since a worker last read its tables. Read the tables again, then try again.',
+    },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  const failed = await screen.findByRole("alert");
+  expect(within(failed).getByRole("button", { name: /Read the tables again/ })).toBeTruthy();
 });

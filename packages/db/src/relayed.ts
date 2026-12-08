@@ -20,6 +20,22 @@ export interface RelayedStatement {
   parameters: readonly unknown[];
 }
 
+/** The adapters of relayed databases: a database, or a transaction of one, is known by its own. */
+const relayed = new WeakSet<object>();
+
+/**
+ * Whether `db` is relayed, so that the row layer sends it nothing but its reads: no session setting
+ * (#594). A stand-in that has no executor (a test's recorder) is not.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: any database
+export function isRelayed(db: Kysely<any>): boolean {
+  try {
+    return relayed.has(db.getExecutor().adapter);
+  } catch {
+    return false;
+  }
+}
+
 /** What answers a statement somewhere else: its rows, as objects by column name. */
 export type Relay = (statement: RelayedStatement) => Promise<Record<string, unknown>[]>;
 
@@ -56,7 +72,7 @@ export function relayedDb(engine: RelayedEngine, relay: Relay): Kysely<any> {
     releaseConnection: async () => {},
     destroy: async () => {},
   };
-  return new Kysely({
+  const db = new Kysely({
     dialect: {
       createDriver: () => driver,
       createQueryCompiler: () =>
@@ -79,4 +95,6 @@ export function relayedDb(engine: RelayedEngine, relay: Relay): Kysely<any> {
             : new PostgresIntrospector(db),
     },
   });
+  relayed.add(db.getExecutor().adapter);
+  return db;
 }

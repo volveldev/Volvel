@@ -194,7 +194,12 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   return send();
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const early = method === "GET" ? takeEarly(path) : undefined;
   const response = await (
     early?.then((kept) => (kept.status === 401 ? undefined : kept)).catch(() => undefined) ??
@@ -204,6 +209,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       kept ??
       apiFetch(path, {
         method,
+        ...(signal ? { signal } : {}),
         ...(body === undefined
           ? {}
           : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
@@ -293,7 +299,8 @@ export function invalidatePrefix(prefix: string) {
 }
 
 export const api = {
-  get: <T>(path: string) => call<T>("GET", path),
+  /** `signal`: the read is let go of when it aborts (the server ends what it asked of a worker). */
+  get: <T>(path: string, signal?: AbortSignal) => call<T>("GET", path, undefined, signal),
   post: <T>(path: string, body: unknown = {}) => call<T>("POST", path, body),
   put: <T>(path: string, body?: unknown) => call<T>("PUT", path, body),
   patch: <T>(path: string, body: unknown) => call<T>("PATCH", path, body),
@@ -339,13 +346,23 @@ export function useLoad<T>(
    * `every`: asked again this often, in milliseconds, while it is on show and
    * the tab is in view. What it last gave stays shown while it asks.
    */
-  options: { every?: number | undefined } = {},
+  options: {
+    every?: number | undefined;
+    /**
+     * `cancel`: a read still waiting when nothing on screen shows it any more (the page was left,
+     * another page asked for) is let go of, so the server stops waiting for it: a read a worker
+     * answers (decision 0024 §3).
+     */
+    cancel?: boolean | undefined;
+  } = {},
 ): Loaded<T> {
   const client = useContext(QueryClientContext) ?? fallbackClient();
   const query = useQuery<T, ApiError>(
     {
       queryKey: [path],
-      queryFn: () => api.get<T>(path as string),
+      queryFn: options.cancel
+        ? ({ signal }) => api.get<T>(path as string, signal)
+        : () => api.get<T>(path as string),
       enabled: path !== null,
       placeholderData: keepPreviousData,
       ...(options.every ? { refetchInterval: options.every } : {}),

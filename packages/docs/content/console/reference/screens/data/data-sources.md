@@ -55,7 +55,7 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Schema** | Not for MySQL. The schema whose tables are offered, letters, digits and underscores, starting with a letter or an underscore, up to 63 characters (128 for SQL Server). `public` when empty, `dbo` for SQL Server. |
 | **Encrypt the connection** | PostgreSQL only. **Yes** or **No**. It starts at **Yes**. Yes checks the server's certificate against the public certificate authorities: a database with a private authority or a self-signed certificate needs **No**. |
 | **Check the server's certificate** | MySQL and SQL Server, which are always encrypted. **Yes** or **No**. It starts at **Yes**, which checks the certificate; **No** encrypts without checking it. |
-| **Reached by** | **This instance** (the start): Volvel connects to it itself, behind its egress guard. **Workers only**: only a worker on the database's own network reaches it, such as a clinic's server that only a worker in the clinic reaches. Volvel then never connects to it: its tables, **Test** and health go through a worker of its pool, and it is read-only. |
+| **Reached by** | **This instance** (the start): Volvel connects to it itself, behind its egress guard. **Workers only**: only a worker on the database's own network reaches it, such as a clinic's server that only a worker in the clinic reaches. Volvel then never connects to it: its tables, rows, **Test** and health go through a worker of its pool, and it is read-only. |
 | **Worker pool** | Optional. The pool of workers that reads it in this workspace, for its extracts and, when only workers reach it, everything else: lowercase letters, digits and dashes, not `default`. Empty: the pool its declaration's `worker:` names, else the default pool. Dev and production can name different pools. |
 
 The dialog's button is **Connect <path>** or **Connect database**. When it works the notice says "<path> was connected."
@@ -91,7 +91,16 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 
 ### A source reached by workers only
 
-Its page never reaches the database itself. Its description says it is reached only through a worker of its pool, and that Volvel never connects to it or writes to it. Over the tables, "Tables as a worker of the "<pool>" pool read them <time ago>." with **Read the tables again**, which asks a worker to read them; while it goes, "Asking a worker to read the tables of <path>…", and the same notices as the extract editor's when no worker answered or the worker could not read the source. Before any worker has read them: "No tables read yet". The chosen table shows its columns as a worker read them, with "Reached only through a worker: read-only." Its rows are not browsed here yet, and no row can be added, changed or deleted: the API refuses each with `409 source_read_only`.
+Its page never reaches the database itself. Its description says it is reached only through a worker of its pool, and that Volvel never connects to it or writes to it. Over the tables, "Tables as a worker of the "<pool>" pool read them <time ago>." with **Read the tables again**, which asks a worker to read them; while it goes, "Asking a worker to read the tables of <path>…", and the same notices as the extract editor's when no worker answered or the worker could not read the source. Before any worker has read them: "No tables read yet". The chosen table shows its rows, read by a worker of its pool as you browse, with "Reached only through a worker: read-only." said once over them. No row can be added, changed or deleted: there is no button for it, and the API refuses each with `409 source_read_only`.
+
+| State | What you see |
+| --- | --- |
+| Waiting for a worker | Past a second, "Asking a worker of the "<pool>" pool…" under the rows. A read waits up to 30 seconds for a worker. Leaving the page, or asking for another page, stops waiting. |
+| No worker online | At once, with no wait: 'No worker of the "<pool>" pool is online to read "<path>" (last seen <time>). Start one, then try again.', with **Try again**. A widget fed by the source and the assistant say the same. |
+| A column or table gone | 'A table or a column of "<path>" is gone or changed since a worker last read its tables. Read the tables again, then try again.', with **Read the tables again**. The API answers `409 source_changed`. |
+| A long answer | A worker gives at most 200 rows and 256 KB at a time: past that, the page offers the next rows as usual. A value longer than 16 KB is cut, and ends with "… (cut: <n> characters in all)". |
+
+Identical reads of the source in the same 30 seconds share one worker's answer: who may read the source is checked for each person before an answer is shared. A widget, a query input and the assistant read it the same way as the page. Its rows are kept only until 30 seconds after the read ends.
 
 ## What a source can be
 

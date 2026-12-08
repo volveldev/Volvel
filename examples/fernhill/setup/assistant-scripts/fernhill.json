@@ -582,6 +582,35 @@
     },
     {
       "when": "contains",
+      "text": "latest visits in the old records",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": {
+            "source": "old-records",
+            "table": "visit",
+            "columns": ["visit_no", "branch", "seen_at", "fee_amt", "status"],
+            "sort": ["-seen_at"],
+            "limit": 5
+          }
+        },
+        { "type": "usage", "input": 1960, "output": 24 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "latest visits in the old records",
+      "events": [
+        {
+          "type": "text",
+          "text": "I asked the old records database for its five latest visits: the card above has its answer. It is only read, and I never change rows in an outside database."
+        },
+        { "type": "usage", "input": 2600, "output": 22 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

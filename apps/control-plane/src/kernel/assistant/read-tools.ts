@@ -14,6 +14,7 @@
  * Approvals, health and figures come from the shared list of #265, as MCP has them.
  */
 import { type JSONValue, leanSchema } from "@volvel/assistant";
+import { isRelayed } from "@volvel/db";
 import {
   type BundleManifest,
   platformKinds,
@@ -760,7 +761,10 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       return new HttpError(
         error.statusCode < 500 ? error.statusCode : 422,
         error.problemCode,
-        said(error.message),
+        // Read through a worker (decision 0024 §6): asking again before one starts finds none.
+        error.problemCode === "no_worker"
+          ? `${said(error.message)} Tell the person this once, and do not read this source again until they say a worker is running.`
+          : said(error.message),
         error.issues,
       );
     }
@@ -1338,10 +1342,11 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         if (source !== undefined) {
           const { target, totals } = await onBound(workspace, source, async (open) => {
             const target = await sourceTarget(open, source, table);
-            // In a transaction of its own, so the totals' shorter time limit holds there too.
-            const totals = await open.db
-              .transaction()
-              .execute((trx) => aggregateRows(trx, target, query));
+            // In a transaction of its own, so the totals' shorter time limit holds there too. One
+            // read through a worker is held to the worker's own limit, and holds no transaction.
+            const totals = isRelayed(open.db)
+              ? await aggregateRows(open.db, target, query)
+              : await open.db.transaction().execute((trx) => aggregateRows(trx, target, query));
             return { target, totals };
           });
           return fitList(
