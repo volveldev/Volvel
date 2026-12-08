@@ -64,12 +64,15 @@ export function describedRowTarget(
     table: table.name,
     key: table.key,
     columns: table.columns.map((column): ColumnMeta => {
-      const meta = sourceColumnMeta(column);
+      // Mapped by the source's own half of the one type map, whatever the column is tagged with.
+      const meta = sourceColumnMeta({ ...column, connector } as typeof column);
       return {
         name: column.name,
         physicalName: column.name,
         type: meta.type,
         ...(meta.conversion ? { conversion: meta.conversion } : {}),
+        // SQL Server's row layer writes a value as text by its type (`sqlserverTextSql`).
+        ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
         required: !column.nullable,
         hasDefault: false,
         writable: false,
@@ -123,10 +126,13 @@ export function fromWorkerText(
   if (text === null) return null;
   switch (type) {
     case "boolean":
-      // Postgres writes `t`; MySQL a `tinyint(1)` as its digit, a `bit(1)` as its byte.
+      // Postgres writes `t`; MySQL a `tinyint(1)` as its digit, a `bit(1)` as its byte; SQL
+      // Server's worker a `bit` as `1` or `0`.
       return connector === "mysql"
         ? !(text === "0" || text === "\u0000" || text === "")
-        : text === "t";
+        : connector === "sqlserver"
+          ? text === "1"
+          : text === "t";
     case "json":
       try {
         return JSON.parse(text);
@@ -187,7 +193,7 @@ export async function scriptReadThroughWorker(
     throw new HttpError(
       409,
       "source_reached_by_workers",
-      `Totals of the data source "${source}" are not worked out through a worker in this version: read its rows with find, and total them in the script.`,
+      `Totals of the data source "${source}" are not worked out through a worker: read its rows with find, and total them in the script.`,
     );
   }
   const binding = await bindingReach(kernel.db, at, source);

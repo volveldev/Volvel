@@ -27,9 +27,11 @@ import { Connection, Request, TYPES } from "tedious";
 import {
   columnChanged,
   FETCH_ROWS,
+  fitted,
   type ListedTable,
   type ReadColumn,
   type ReadSummary,
+  SELECT_MS,
   type ServedSqlServer,
   SOURCE_STATEMENT_MS,
   type SourceAllowance,
@@ -371,6 +373,27 @@ export function openSqlServerReader(
         }
       }),
 
+    select: (statement, limits) =>
+      hold(async (db) => {
+        // SQL Server has no read-only transaction: a statement that is not a read is refused here,
+        // and whatever one does is rolled back, in the words of a source that only lets its user read.
+        if (!/^\s*(select|with)\b/i.test(statement.sql))
+          throw Object.assign(new Error("Only a read is run."), { code: "25006" });
+        const isolation = await isolationOf(db);
+        await batch(
+          db,
+          `set transaction isolation level ${isolation === "snapshot" ? "snapshot" : "read committed"}; begin transaction;`,
+        );
+        try {
+          const { columns, rows } = await selected(db, statement);
+          return fitted(columns, rows, limits);
+        } catch (error) {
+          throw changedOr(error, path, statement.table);
+        } finally {
+          await batch(db, "if @@trancount > 0 rollback").catch(() => {});
+        }
+      }),
+
     read(table, columns, readOptions = {}) {
       let summary: ReadSummary | undefined;
       const fetchRows = readOptions.fetchRows ?? FETCH_ROWS;
@@ -497,6 +520,54 @@ export function openSqlServerReader(
       made?.close();
     },
   };
+}
+
+/**
+ * The rows of a statement the control plane compiled (decision 0024 §9), bound as Kysely's SQL
+ * Server driver binds them (`@1`, `@2`), each value as its text. The row layer's select list
+ * already writes a decimal, a time and a date as text (`sqlserverTextSql`); a `bit` is `1` or `0`.
+ */
+function selected(
+  db: Connection,
+  statement: { sql: string; parameters: unknown[] },
+): Promise<{ columns: string[]; rows: SourceRow[] }> {
+  return new Promise((resolve, reject) => {
+    let columns: string[] = [];
+    const rows: SourceRow[] = [];
+    const request = new Request(statement.sql, (error) =>
+      error ? reject(error) : resolve({ columns, rows }),
+    );
+    request.setTimeout(SELECT_MS);
+    statement.parameters.forEach((value, index) => {
+      request.addParameter(String(index + 1), parameterType(value), value);
+    });
+    request.on("columnMetadata", (described) => {
+      const list = Array.isArray(described) ? described : Object.values(described);
+      columns = list.map((column) => (column as { colName: string }).colName);
+    });
+    request.on("row", (found: { value: unknown }[]) =>
+      rows.push(found.map((column) => valueText(column.value))),
+    );
+    db.execSql(request);
+  });
+}
+
+/** The type Kysely's SQL Server driver binds a value as. */
+function parameterType(value: unknown) {
+  if (typeof value === "bigint" || (typeof value === "number" && Number.isInteger(value)))
+    return value < -2147483648 || value > 2147483647 ? TYPES.BigInt : TYPES.Int;
+  if (typeof value === "number") return TYPES.Float;
+  if (typeof value === "boolean") return TYPES.Bit;
+  return TYPES.NVarChar;
+}
+
+/** A value as `tedious` gives it, as text. */
+function valueText(value: unknown): Value {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "boolean") return value ? "1" : "0";
+  if (value instanceof Date) return value.toISOString();
+  if (Buffer.isBuffer(value)) return `\\x${value.toString("hex")}`;
+  return String(value);
 }
 
 /**

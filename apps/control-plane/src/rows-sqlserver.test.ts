@@ -1,4 +1,4 @@
-import { type Kysely, openExternalPostgres, sql } from "@volvel/db";
+import { type Kysely, openExternalPostgres, relayedDb, sql } from "@volvel/db";
 import { openExternalSqlServer } from "@volvel/db/external-sqlserver";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import {
@@ -6,6 +6,7 @@ import {
   sourceEngineMissing,
   type TestMssqlDatabase,
 } from "@volvel/db/testing-sources";
+import { openSourceReader } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   aggregateRows,
@@ -15,6 +16,7 @@ import {
   insertRows,
   type RowTarget,
 } from "./kernel/data/rows.js";
+import { describedRowTarget, rowsOfAnswer } from "./kernel/data/source-script-reads.js";
 import { sourceTables } from "./kernel/data/sources.js";
 import { sqlserverIsolation, sqlserverTables } from "./kernel/data/sources-sqlserver.js";
 
@@ -276,5 +278,84 @@ describe.skipIf(missing)("the row layer on a SQL Server source", () => {
       isolation: "snapshot",
       database: mssql.database,
     });
+  });
+
+  test("a statement the control plane compiled gives, through a worker, the rows a direct read gives", async () => {
+    // As a script reads a source only workers reach (decision 0024 §9): the same row layer compiles
+    // the statement, and the worker's reader runs it and answers its values as text.
+    const reader = openSourceReader("ledger", {
+      connector: "sqlserver",
+      host: mssql.host,
+      port: mssql.port,
+      database: mssql.database,
+      schema: "dbo",
+      // The test server signs its own certificate.
+      tls: "encrypt",
+      signIn: { kind: "sql-login", user: mssql.readUser, password: mssql.readPassword },
+    });
+    try {
+      const [described] = await reader.describe(["visit"]);
+      if (!described) throw new Error("not described");
+      const target = describedRowTarget(described, "sqlserver", "dbo");
+      const through = relayedDb("sqlserver", async (statement) =>
+        rowsOfAnswer(
+          await reader.select(
+            { ...statement, parameters: [...statement.parameters], table: "visit" },
+            { rows: 201, bytes: 240 * 1024 },
+          ),
+          target,
+        ),
+      );
+      for (const query of [
+        { limit: 200 },
+        { sort: ["-amount"], limit: 60 },
+        { filter: { column: "flag", op: "eq", value: true }, limit: 200 },
+        { filter: { column: "at", op: "gte", value: "2026-01-05T04:00:01.234Z" }, limit: 200 },
+        { filter: { column: "name", op: "contains", value: "n" } },
+        { filter: { column: "day", op: "lt", value: "2026-02-01" }, sort: ["at"] },
+      ]) {
+        const viaWorker = await findRows(through, target, query as never);
+        expect(viaWorker.items.length).toBeGreaterThan(0);
+        expect(viaWorker).toEqual(await findRows(onMssql, msTable, query as never));
+      }
+      let viaWorker = await findRows(through, target, { sort: ["at"], limit: 40 });
+      let direct = await findRows(onMssql, msTable, { sort: ["at"], limit: 40 });
+      expect(viaWorker).toEqual(direct);
+      viaWorker = await findRows(through, target, {
+        sort: ["at"],
+        limit: 40,
+        after: viaWorker.nextAfter as unknown[],
+      });
+      direct = await findRows(onMssql, msTable, {
+        sort: ["at"],
+        limit: 40,
+        after: direct.nextAfter as unknown[],
+      });
+      expect(viaWorker).toEqual(direct);
+      expect(await getRow(through, target, "17")).toEqual(await getRow(onMssql, msTable, "17"));
+      // Only a read is run, and what a statement did is rolled back.
+      await expect(
+        reader.select(
+          { sql: "delete from visit", parameters: [], table: "visit" },
+          { rows: 1, bytes: 1024 },
+        ),
+      ).rejects.toThrow('The data source "ledger" only lets its user read.');
+      await expect(
+        reader.select(
+          { sql: "select 1 as one; delete from visit", parameters: [], table: "visit" },
+          { rows: 1, bytes: 1024 },
+        ),
+      ).rejects.toThrow();
+      expect(await countRows(onMssql, msTable)).toBe(240);
+      // A page of more than its limits says there is more.
+      const many = await reader.select(
+        { sql: "select id from visit order by id", parameters: [], table: "visit" },
+        { rows: 201, bytes: 240 * 1024 },
+      );
+      expect(many).toMatchObject({ columns: ["id"], more: true });
+      expect(many.rows).toHaveLength(201);
+    } finally {
+      await reader.close();
+    }
   });
 });

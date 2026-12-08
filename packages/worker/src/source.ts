@@ -756,6 +756,7 @@ function lazyReader(
     describe: async (tables) => (await reader()).describe(tables),
     list: async (asked) => (await reader()).list(asked),
     sample: async (table, columns, rows) => (await reader()).sample(table, columns, rows),
+    select: async (statement, limits) => (await reader()).select(statement, limits),
     read(table, columns, readOptions) {
       let inner: SourceRead | undefined;
       return {

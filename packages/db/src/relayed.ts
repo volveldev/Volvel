@@ -2,6 +2,9 @@ import {
   type DatabaseConnection,
   type Driver,
   Kysely,
+  MssqlAdapter,
+  MssqlIntrospector,
+  MssqlQueryCompiler,
   MysqlAdapter,
   MysqlIntrospector,
   MysqlQueryCompiler,
@@ -20,8 +23,8 @@ export interface RelayedStatement {
 /** What answers a statement somewhere else: its rows, as objects by column name. */
 export type Relay = (statement: RelayedStatement) => Promise<Record<string, unknown>[]>;
 
-/** The engines a statement can be compiled for and relayed. SQL Server's comes with its rows (#591). */
-export type RelayedEngine = "postgres" | "mysql";
+/** The engines a statement can be compiled for and relayed. */
+export type RelayedEngine = "postgres" | "mysql" | "sqlserver";
 
 /**
  * A database the platform does not connect to (decision 0024 §3): a statement is compiled here in
@@ -53,14 +56,27 @@ export function relayedDb(engine: RelayedEngine, relay: Relay): Kysely<any> {
     releaseConnection: async () => {},
     destroy: async () => {},
   };
-  const mysql = engine === "mysql";
   return new Kysely({
     dialect: {
       createDriver: () => driver,
-      createQueryCompiler: () => (mysql ? new MysqlQueryCompiler() : new PostgresQueryCompiler()),
-      createAdapter: () => (mysql ? new MysqlAdapter() : new PostgresAdapter()),
+      createQueryCompiler: () =>
+        engine === "mysql"
+          ? new MysqlQueryCompiler()
+          : engine === "sqlserver"
+            ? new MssqlQueryCompiler()
+            : new PostgresQueryCompiler(),
+      createAdapter: () =>
+        engine === "mysql"
+          ? new MysqlAdapter()
+          : engine === "sqlserver"
+            ? new MssqlAdapter()
+            : new PostgresAdapter(),
       createIntrospector: (db) =>
-        mysql ? new MysqlIntrospector(db) : new PostgresIntrospector(db),
+        engine === "mysql"
+          ? new MysqlIntrospector(db)
+          : engine === "sqlserver"
+            ? new MssqlIntrospector(db)
+            : new PostgresIntrospector(db),
     },
   });
 }
