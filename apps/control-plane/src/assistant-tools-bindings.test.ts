@@ -405,7 +405,7 @@ describe("who is offered it, and what it asks", () => {
       },
     });
     // The card names the secret it asks for by it: a client secret here.
-    expect((described?.diff as Any).binding.signIn).toBe("entra-secret");
+    expect((described as { diff: Any }).diff.binding.signIn).toBe("entra-secret");
     const refused = await refusal(
       Promise.resolve(
         tool.describe?.({
