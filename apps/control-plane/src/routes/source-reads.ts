@@ -211,7 +211,6 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("path", "=", path)
           .executeTakeFirst();
         const at = { tenantId: params.t, workspaceId: params.w };
-        const tables = await readSourceTables(db, at, path);
         const asked = (await db
           .selectFrom("task")
           .selectAll()
@@ -226,6 +225,9 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .limit(1)
           .executeTakeFirst()) as TaskRow | undefined;
         const latest = asked ? await schemaReadOf(asked, path) : undefined;
+        // The tables are read after the read's state, never before (#624): a part that ends
+        // between the two is then in the list, not missing from a read said to have ended.
+        const tables = await readSourceTables(db, at, path);
         const newest = tables.reduce<Date | null>(
           (most, one) => (most === null || one.at > most ? one.at : most),
           null,
