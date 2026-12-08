@@ -1141,8 +1141,14 @@ function SnapshotRead({ snapshot }: { snapshot: NonNullable<ModelRun["snapshot"]
         <>
           <span>as it was at</span>
           <WindowAt value={snapshot.at} />
+          {snapshot.isolation === "read committed" ? (
+            <span className="text-ink-muted">(row by row: read committed)</span>
+          ) : null}
         </>
       )}
+      {snapshot.note ? (
+        <span className="basis-full text-ink-muted [overflow-wrap:anywhere]">{snapshot.note}</span>
+      ) : null}
     </span>
   );
 }

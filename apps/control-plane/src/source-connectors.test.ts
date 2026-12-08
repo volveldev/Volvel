@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { ROW_DIALECTS } from "./kernel/data/dialect.js";
 import { DESCRIBE_WAIT_MS, describeWait } from "./kernel/data/source-descriptions.js";
 import { servedSecret, servedSource } from "./kernel/data/sources.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -8,9 +9,9 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
 /**
  * A data source says which database it is (decision 0023, #587): the binding is checked against its
  * connector's own settings and stores the connector with its port written out; a binding whose
- * definition now declares another kind is not used until it is set up again; SQL Server is declared
- * and bound before this instance reads it, and says so (409), never a connection of another engine
- * to its address. MySQL is read (#590).
+ * definition now declares another kind is not used until it is set up again; a kind this instance
+ * has no dialect for says so (409), never a connection of another engine to its address. MySQL
+ * (#590) and SQL Server (#591) are read.
  */
 
 const PASSWORD = "a-good-long-password";
@@ -221,31 +222,40 @@ describe("a binding is checked against its connector", () => {
   });
 });
 
-describe("until this instance reads SQL Server", () => {
+describe("an engine this instance has no dialect for", () => {
   test("Test, the table list and rows say so, and never reach the address", async () => {
-    const checked = await alice.post(`${ws(dev)}/data-source-checks/ledger`, {});
-    expect(checked.status).toBe(200);
-    expect(checked.body).toMatchObject({
-      ok: false,
-      problem:
-        'This version of Volvel does not read SQL Server data sources. "ledger" is set up, and is read once the instance is updated to a version that reads SQL Server.',
-    });
-    const tables = await alice.get(`${ws(dev)}/data-source-tables/ledger`);
-    expect(tables.status).toBe(409);
-    // One code for "this version cannot read this kind", whether a binding or a table is asked.
-    expect(tables.body).toMatchObject({
-      code: "source_unsupported",
-      detail: expect.stringContaining("does not read SQL Server data sources"),
-    });
-    const rows = await alice.get(`${ws(dev)}/source-rows/visits/ledger`);
-    expect(rows.status).toBe(409);
+    // Every engine is read in this version: one taken away stands for one it does not read.
+    const sqlserver = ROW_DIALECTS.sqlserver;
+    delete ROW_DIALECTS.sqlserver;
+    try {
+      const checked = await alice.post(`${ws(dev)}/data-source-checks/ledger`, {});
+      expect(checked.status).toBe(200);
+      expect(checked.body).toMatchObject({
+        ok: false,
+        problem:
+          'This version of Volvel does not read SQL Server data sources. "ledger" is set up, and is read once the instance is updated to a version that reads SQL Server.',
+      });
+      const tables = await alice.get(`${ws(dev)}/data-source-tables/ledger`);
+      expect(tables.status).toBe(409);
+      // One code for "this version cannot read this kind", whether a binding or a table is asked.
+      expect(tables.body).toMatchObject({
+        code: "source_unsupported",
+        detail: expect.stringContaining("does not read SQL Server data sources"),
+      });
+      const rows = await alice.get(`${ws(dev)}/source-rows/visits/ledger`);
+      expect(rows.status).toBe(409);
+    } finally {
+      if (sqlserver) ROW_DIALECTS.sqlserver = sqlserver;
+    }
   });
 
-  test("MySQL is read: its Test reaches for its address, and says what it found there", async () => {
-    const checked = await alice.post(`${ws(dev)}/data-source-checks/vetsupply`, {});
-    expect(checked.status).toBe(200);
-    expect(checked.body.ok).toBe(false);
-    expect(checked.body.problem).not.toMatch(/does not read/);
+  test("MySQL and SQL Server are read: Test reaches for the address, and says what it found", async () => {
+    for (const path of ["vetsupply", "ledger"]) {
+      const checked = await alice.post(`${ws(dev)}/data-source-checks/${path}`, {});
+      expect(checked.status).toBe(200);
+      expect(checked.body.ok).toBe(false);
+      expect(checked.body.problem).not.toMatch(/does not read/);
+    }
   });
 
   test("a worker is served each one in its own shape, its secret where it goes", async () => {

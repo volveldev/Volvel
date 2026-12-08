@@ -264,25 +264,18 @@ describe("a worker's reader of a Postgres data source", () => {
   });
 
   test("a kind of database this worker has no reader for is refused in words that name it", () => {
-    // MySQL is read (#590); SQL Server comes with #591.
-    for (const [served, title] of [
-      [
-        {
-          connector: "sqlserver",
-          host: "db",
-          port: 1433,
-          database: "ledger",
-          schema: "dbo",
-          tls: "verify",
-          signIn: { kind: "sql-login", user: "reader" },
-        },
-        "SQL Server",
-      ],
-    ] as const) {
-      expect(() => openSourceReader("vetsupply", served)).toThrow(
-        `This worker does not read ${title} data sources, so it cannot read "vetsupply". Run a worker of a release that reads ${title}.`,
-      );
-    }
+    // MySQL (#590) and SQL Server (#591) are read: a kind a later release adds stands for one this
+    // worker does not.
+    const served = {
+      connector: "oracle",
+      host: "db",
+      port: 1521,
+      database: "ledger",
+      user: "reader",
+    } as unknown as Parameters<typeof openSourceReader>[1];
+    expect(() => openSourceReader("vetsupply", served)).toThrow(
+      /^This worker does not read .* data sources, so it cannot read "vetsupply"\. Run a worker of a release that reads /,
+    );
   });
 
   test("a column is compared in the platform's terms: the same column type and conversion pass (#606)", async () => {

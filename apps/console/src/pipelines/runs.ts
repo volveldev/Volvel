@@ -79,7 +79,16 @@ export interface ModelRun {
    * For an extract: the source table its worker read, the source's clock at the snapshot, and the
    * rows it gave. `at` and `rows` are null until the worker has read them.
    */
-  snapshot?: { source: string; table: string; at: string | null; rows: number | null } | null;
+  snapshot?: {
+    source: string;
+    table: string;
+    at: string | null;
+    rows: number | null;
+    /** How the read was one moment, where the database chose (SQL Server's, decision 0023 §5). */
+    isolation?: "snapshot" | "read committed";
+    /** What a read that was not one moment says, with what to ask of the database's owner. */
+    note?: string;
+  } | null;
   /** With a code model's stack, and where in its file it failed. */
   error: {
     code: string;

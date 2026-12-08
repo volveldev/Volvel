@@ -150,6 +150,7 @@ The same extract in code is `defineModel({ path: "vetbase/visits", extract: { so
 - **`` `updated_at` is a column every derived table has of its own.``** Give the source's column another name under `extract.rename`, as the refusal suggests.
 - **A run that waits.** Until a worker takes the read, the run is Queued, and after 10 minutes with none it fails: `No worker took the read of old-records.visit in time.`
 - **The source could not be reached, refused the password, or its table changed.** The run says which, and the table keeps the rows it had. A worker host that may not reach the source's address says it needs `WORKER_SOURCE_ALLOW`: ask your operator.
+- **A SQL Server source that does not allow snapshot reads.** The run reads its rows row by row (read committed), so a copy may mix rows changed during it, and the run says so: `This database does not allow snapshot reads, so a copy may mix rows changed during it. Ask its administrator to allow them: ALTER DATABASE [<database>] SET ALLOW_SNAPSHOT_ISOLATION ON.` Once that is done, the next run reads in one snapshot.
 - **`tests failed`.** A test of the rows failed, so none of them was kept. With a test that lists the statuses `C` and `X` only, the run says `"status" holds a value not in its list in 145 rows.` Models that read the table are Blocked and keep their rows too.
 
 The source's faults, each with the run's words, are listed in [Models in detail](../../reference/pipelines/models-in-detail#extract-runs).

@@ -36,7 +36,7 @@ import { Id, NullableTime } from "./shared.js";
 /** The most rows the extract editor's preview asks a worker for. */
 const PREVIEW_ROWS = { default: 20, most: 100 } as const;
 
-const SourceName = Type.String({ minLength: 1, maxLength: 63 });
+const SourceName = Type.String({ minLength: 1, maxLength: 128 });
 
 /** A task's state as the extract editor follows it. */
 const Reading = Type.Object(
@@ -269,7 +269,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     columns: one.table.columns.map((column) => ({
                       name: column.name,
                       sourceType: column.domain ?? column.columnType ?? column.type,
-                      type: sourceColumnType(column).type,
+                      type: sourceColumnType(column, one.table?.connector).type,
                       nullable: column.nullable,
                     })),
                   },

@@ -248,12 +248,24 @@ export const ModelRunSchema = Type.Object({
         table: Type.String({ description: "The table read, by its name in the source's schema." }),
         at: NullableString,
         rows: Type.Union([Type.Integer(), Type.Null()]),
+        isolation: Type.Optional(
+          Type.String({
+            description:
+              "How the read was one moment, where the database chose (decision 0023 §5): SQL Server's `snapshot`, `read committed snapshot` or `read committed`. Absent for Postgres, whose read is always one snapshot.",
+          }),
+        ),
+        note: Type.Optional(
+          Type.String({
+            description:
+              "What the run says of its read, when it was not one moment: a SQL Server database that allows no snapshot read, with what to ask of its administrator.",
+          }),
+        ),
       }),
       Type.Null(),
     ],
     {
       description:
-        "For an extract: the source table its worker read, the source's clock when the snapshot was taken (`at`, as Postgres wrote it) and the rows it gave. `at` and `rows` are null until the worker has read them. Null for a model that is not an extract.",
+        "For an extract: the source table its worker read, the source's clock when the snapshot was taken (`at`, as the source wrote it) and the rows it gave. `at` and `rows` are null until the worker has read them. Null for a model that is not an extract.",
     },
   ),
   error: RunError,
@@ -365,7 +377,14 @@ const toModelRun =
     window_to: string | null;
     watermark: string | null;
     window_by: string | null;
-    snapshot: { source: string; table: string; at: string | null; rows: number | null } | null;
+    snapshot: {
+      source: string;
+      table: string;
+      at: string | null;
+      rows: number | null;
+      isolation?: string;
+      note?: string;
+    } | null;
     error: {
       code: string;
       message: string;
@@ -424,6 +443,8 @@ const toModelRun =
           table: row.snapshot.table,
           at: row.snapshot.at ?? null,
           rows: row.snapshot.rows ?? null,
+          ...(row.snapshot.isolation ? { isolation: row.snapshot.isolation } : {}),
+          ...(row.snapshot.note ? { note: row.snapshot.note } : {}),
         }
       : null,
     error: row.error,

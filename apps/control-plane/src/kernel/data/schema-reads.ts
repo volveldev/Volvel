@@ -38,7 +38,7 @@ function listed(result: unknown): { names: string[]; sizes: number[]; more: bool
   const names: string[] = [];
   const sizes: number[] = [];
   found.names.forEach((name, at) => {
-    if (typeof name !== "string" || name.length === 0 || name.length > 63) return;
+    if (typeof name !== "string" || name.length === 0 || name.length > 128) return;
     const size = Number((found.sizes as unknown[])[at]);
     names.push(name);
     // A table measured as nothing is counted as large: a part is never sized by a guess too small.

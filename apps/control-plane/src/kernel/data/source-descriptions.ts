@@ -65,23 +65,31 @@ const CONNECTORS = new Set(["postgres", "mysql", "sqlserver"]);
  * Server's `maxLength`, `precision` and `scale`.
  */
 export function describedTable(table: unknown): AnyDescribedTable | undefined {
-  const text = (value: unknown, most = 63): value is string =>
+  // A name is at most 63 bytes in Postgres, 64 characters in MySQL, 128 in SQL Server.
+  const text = (value: unknown, most = 128): value is string =>
     typeof value === "string" && value.length > 0 && value.length <= most;
   const whole = (value: unknown): value is number =>
     typeof value === "number" && Number.isInteger(value) && value >= -1 && value <= 2 ** 31;
   const { name, columns, key, connector, engine } = (table ?? {}) as Record<string, unknown>;
-  // MySQL's names run to 64 characters, Postgres's to 63.
-  if (!text(name, 64) || !Array.isArray(columns) || columns.length > 1600) return undefined;
+  // SQL Server's names run to 128 characters, MySQL's to 64, Postgres's to 63.
+  if (!text(name) || !Array.isArray(columns) || columns.length > 1600) return undefined;
   const kept = columns.flatMap((column) => {
     const one = (column ?? {}) as Record<string, unknown>;
-    if (!text(one.name, 64) || !text(one.type)) return [];
-    // A MySQL column keeps its tag: its half of the type map reads `columnType` (#590).
-    const mysql = one.connector === "mysql";
+    if (!text(one.name) || !text(one.type)) return [];
+    // A column of another engine keeps its tag, or takes its table's: its half of the type map
+    // answers it (MySQL's reads `columnType`, #590; SQL Server's its length and scale, #591).
+    const engine = one.connector ?? connector;
+    const tagged =
+      engine === "mysql"
+        ? ("mysql" as const)
+        : engine === "sqlserver"
+          ? ("sqlserver" as const)
+          : undefined;
     return [
       {
         name: one.name,
         type: one.type,
-        ...(mysql ? { connector: "mysql" as const } : {}),
+        ...(tagged ? { connector: tagged } : {}),
         typtype: text(one.typtype, 1) ? one.typtype : "b",
         category: text(one.category, 1) ? one.category : "U",
         ...(text(one.domain) ? { domain: one.domain } : {}),
@@ -102,7 +110,7 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
       : {}),
     name,
     columns: kept,
-    key: text(key, 64) ? key : null,
+    key: text(key) ? key : null,
     // A MySQL table that keeps no snapshot (MyISAM): its extract's review says so (#590).
     ...(text(engine) ? { engine } : {}),
   };

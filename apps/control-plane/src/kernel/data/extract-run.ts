@@ -4,7 +4,9 @@ import {
   MODEL_KIND,
   type ModelBody,
   type ModelExtract,
+  noSnapshotWords,
   noSourceReaderWords,
+  type SqlServerIsolation,
   sourceChanged,
 } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
@@ -40,8 +42,35 @@ interface ExtractSummary {
   rows: number;
   at: string;
   highMark: string | null;
-  /** `none` for a read that was not one moment (a MySQL table that keeps no snapshot). */
-  isolation?: "none";
+  /**
+   * How much the read was one moment: `none` for a MySQL table that keeps no snapshot; SQL
+   * Server's `snapshot`, `read committed snapshot` or `read committed` (decision 0023 §5).
+   */
+  isolation?: string;
+}
+
+/** The isolations a run record keeps (decision 0023 §5): MySQL's `none`, and SQL Server's. */
+const ISOLATIONS: readonly (SqlServerIsolation | "none")[] = [
+  "none",
+  "snapshot",
+  "read committed snapshot",
+  "read committed",
+];
+
+/** The database a source is bound to in a workspace, for the words that name it. */
+async function sourceDatabase(
+  db: Trx,
+  workspaceId: string,
+  path: string,
+): Promise<string | undefined> {
+  const binding = await db
+    .selectFrom("data_source_binding")
+    .select("config")
+    .where("workspace_id", "=", workspaceId)
+    .where("path", "=", path)
+    .executeTakeFirst();
+  const database = (binding?.config as { database?: unknown } | undefined)?.database;
+  return typeof database === "string" ? database : undefined;
 }
 
 /** Why it stopped, in words that end the same way: the derived table was not touched. */
@@ -386,13 +415,23 @@ async function extractEnded(
     const rows = typeof found.rows === "number" ? found.rows : null;
     const at = typeof found.at === "string" ? found.at : null;
     const high = typeof found.highMark === "string" ? found.highMark : null;
-    // A read that was not one moment says so: a MySQL table that keeps no snapshot (decision 0023 §5).
-    const isolation = found.isolation === "none" ? { isolation: "none" } : {};
+    // How the read was one moment, where the database chose (decision 0023 §5): one of the words
+    // the run record knows, never what a worker made up. A MySQL table that keeps no snapshot is
+    // `none`.
+    const isolation = ISOLATIONS.find((one) => one === found.isolation);
+    // A SQL Server copy that was not one moment says so on its run, with what to ask of the
+    // database's owner.
+    const note =
+      isolation === "read committed" || isolation === "read committed snapshot"
+        ? noSnapshotWords(
+            await sourceDatabase(db, task.workspace_id, String(task.request.source ?? "")),
+          )
+        : undefined;
     // The snapshot, and an incremental read's upper bound: the highest value in it, included.
     await db
       .updateTable("model_run")
       .set({
-        snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows, ...isolation })}::jsonb`,
+        snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows, ...(isolation ? { isolation } : {}), ...(note ? { note } : {}) })}::jsonb`,
         window_to: sql`case when window_from is not null and slice is null then ${high}::text else window_to end`,
       })
       .where("id", "=", runId)

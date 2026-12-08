@@ -1,0 +1,388 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  createTestMssql,
+  sourceEngineMissing,
+  type TestMssqlDatabase,
+} from "@volvel/db/testing-sources";
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { Worker } from "@volvel/worker";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { type Client, startTestApp, type TestApp } from "./testing.js";
+
+/**
+ * A SQL Server data source signed in to with a SQL login (#591, decisions 0023 and 0025): bound,
+ * tested, browsed and extracted, read-only. Two of #586's databases stand for a client's: one that
+ * allows snapshot reads, one that does not.
+ */
+const missing = await sourceEngineMissing("mssql");
+
+const PASSWORD = "a-good-long-password";
+let t: TestApp;
+let url: string;
+let alice: Client;
+let tenant: string;
+let dev: string;
+let worker: Worker | undefined;
+let working: Promise<unknown> | undefined;
+let ledger: TestMssqlDatabase;
+let archive: TestMssqlDatabase;
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+type Any = any;
+const ws = () => `/tenants/${tenant}/workspaces/${dev}`;
+
+const manifest = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
+  kind,
+  schemaVersion: 1,
+  path,
+  ownership: "code",
+  body,
+});
+const SOURCES = [
+  manifest("data_source", "ledger", { connector: "sqlserver" }),
+  manifest("data_source", "archive", { connector: "sqlserver" }),
+];
+const extract = (source: string, path: string) =>
+  manifest("model", path, {
+    extract: { source, table: "visit", zones: { seen_at: "America/Los_Angeles" } },
+    writeMode: "merge",
+    mergeKey: ["visit_no"],
+    incremental: { by: "changed_at", lookback: "1 hour" },
+  });
+
+async function deploy(manifests: BundleManifest[]) {
+  const unsigned = {
+    formatVersion: 1 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests,
+    code: "",
+  };
+  const stored = await alice.post(`${ws()}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
+  expect([200, 201], JSON.stringify(stored.body)).toContain(stored.status);
+  const answer = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body;
+}
+
+const bind = (path: string, db: TestMssqlDatabase, password = db.readPassword) =>
+  alice.put(`${ws()}/data-source-bindings/${path}`, {
+    config: {
+      host: db.host,
+      port: db.port,
+      database: db.database,
+      // The test server signs its own certificate.
+      tls: "encrypt",
+      signIn: { kind: "sql-login", user: db.readUser },
+    },
+    password,
+  });
+
+async function ran(body: Record<string, unknown>): Promise<{ pipelineRun: Any; modelRuns: Any[] }> {
+  const started = await alice.post(`${ws()}/models/run`, body);
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const id = started.body.pipelineRun.id as string;
+  for (let i = 0; i < 600; i += 1) {
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const now = await alice.get(`${ws()}/pipeline-runs/${id}`);
+    if (now.body.pipelineRun.finishedAt) return now.body;
+    await sleep(100);
+  }
+  throw new Error("the pipeline run did not end");
+}
+
+const VISITS = `
+  create table visit (
+    visit_no int primary key,
+    seen_at datetime2(3),
+    fee_amt decimal(10, 2),
+    paid bit not null,
+    photo varbinary(max),
+    changed_at datetimeoffset(7) not null
+  );
+  with n as (select top 300 row_number() over (order by (select null)) as i from sys.all_columns)
+  insert into visit (visit_no, seen_at, fee_amt, paid, changed_at)
+    select i, dateadd(day, i, cast('2019-03-01T10:45:00' as datetime2(3))), i * 1.5, i % 2,
+      dateadd(minute, i, cast('2026-01-01T00:00:00+00:00' as datetimeoffset(7)))
+    from n;
+`;
+
+beforeAll(async () => {
+  if (missing) return;
+  t = await startTestApp();
+  url = await t.app.listen({ host: "127.0.0.1", port: 0 });
+  const roles = Object.fromEntries(
+    (
+      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+    ).map((role) => [role.name, role.id]),
+  );
+  tenant = (await t.admin.post("/tenants", { slug: "acme", name: "acme" })).body.id;
+  const grant = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+    reason: "Setup",
+    roleId: roles.tenant_admin,
+  });
+  const member = await t.admin.post(`/tenants/${tenant}/members`, {
+    email: "alice@acme.example",
+    name: "alice",
+    password: PASSWORD,
+  });
+  await t.admin.post(`/tenants/${tenant}/bindings`, {
+    principalType: "member",
+    principalId: member.body.id,
+    roleId: roles.tenant_admin,
+  });
+  await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
+  alice = await t.signIn("alice@acme.example", PASSWORD);
+  dev = (
+    await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug: "main-dev",
+      name: "Dev",
+      type: "dev",
+      triggersPaused: false,
+    })
+  ).body.id;
+
+  ledger = await createTestMssql();
+  archive = await createTestMssql(undefined, { snapshot: false });
+  for (const db of [ledger, archive]) await db.query(VISITS);
+
+  await deploy(SOURCES);
+  for (const [path, db] of [
+    ["ledger", ledger],
+    ["archive", archive],
+  ] as const) {
+    const bound = await bind(path, db);
+    expect(bound.status, JSON.stringify(bound.body)).toBe(204);
+  }
+  const token = (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "reader" })).body
+    .token;
+  worker = new Worker({ url, token, claimWaitSeconds: 1 });
+  working = worker.run();
+}, 180_000);
+
+afterAll(async () => {
+  worker?.stop();
+  await working;
+  await t?.stop();
+  await ledger?.drop();
+  await archive?.drop();
+}, 60_000);
+
+describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
+  test("Test signs in, and a wrong password is said in words", async () => {
+    const checked = await alice.post(`${ws()}/data-source-checks/ledger`, {});
+    expect(checked.status).toBe(200);
+    expect(checked.body, JSON.stringify(checked.body)).toMatchObject({ ok: true });
+    expect((await bind("archive", archive, "not-its-password")).status).toBe(204);
+    try {
+      const refused = await alice.post(`${ws()}/data-source-checks/archive`, {});
+      expect(refused.body).toMatchObject({
+        ok: false,
+        problem: 'The data source "archive" refused the SQL login or its password.',
+      });
+    } finally {
+      expect((await bind("archive", archive)).status).toBe(204);
+    }
+  });
+
+  test("its tables are browsed, read-only, saying when a copy may not be one moment", async () => {
+    const tables = await alice.get(`${ws()}/data-source-tables/ledger`);
+    expect(tables.status, JSON.stringify(tables.body)).toBe(200);
+    const visit = (tables.body.items as Any[]).find((one) => one.name === "visit");
+    expect(visit).toMatchObject({
+      key: "visit_no",
+      readOnly: "SQL Server sources are read-only in this version.",
+    });
+    expect(tables.body.note ?? null).toBeNull();
+    const rc = await alice.get(`${ws()}/data-source-tables/archive`);
+    expect(rc.body.note).toBe(
+      `This database does not allow snapshot reads, so a copy may mix rows changed during it. Ask its administrator to allow them: ALTER DATABASE [${archive.database}] SET ALLOW_SNAPSHOT_ISOLATION ON.`,
+    );
+
+    const rows = await alice.get(`${ws()}/source-rows/visit/ledger?limit=2&sort=-visit_no`);
+    expect(rows.status, JSON.stringify(rows.body)).toBe(200);
+    expect(rows.body.items[0]).toMatchObject({
+      visit_no: 300,
+      fee_amt: 450,
+      paid: false,
+      seen_at: "2019-12-26T10:45:00.000Z",
+      changed_at: "2026-01-01T05:00:00.000Z",
+    });
+    const written = await alice.post(`${ws()}/source-rows/visit/ledger`, { visit_no: 999 });
+    expect(written.status).toBe(409);
+    expect(written.body).toMatchObject({
+      code: "source_read_only",
+      detail: "SQL Server sources are read-only in this version.",
+    });
+  });
+
+  test("an extract reads every row, then the rows past its watermark, snapshot or not", async () => {
+    await deploy([
+      ...SOURCES,
+      extract("ledger", "ledger_visits"),
+      extract("archive", "archive_visits"),
+    ]);
+    for (const [path, isolation] of [
+      ["ledger_visits", "snapshot"],
+      ["archive_visits", "read committed"],
+    ] as const) {
+      const first = await ran({ model: path });
+      const run = first.modelRuns.find((one) => one.path === path);
+      expect(first.pipelineRun.status, JSON.stringify(first.modelRuns)).toBe("succeeded");
+      expect(run.rows).toMatchObject({ given: 300, inserted: 300 });
+      expect(run.snapshot).toMatchObject({
+        rows: 300,
+        isolation,
+        at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?\+00$/),
+      });
+      expect(Boolean(run.snapshot.note)).toBe(isolation === "read committed");
+      expect(run.window.watermark).toBe("2026-01-01 05:00:00+00");
+      const page = await alice.get(`${ws()}/rows/${path}?limit=1&sort=visit_no`);
+      // A time without a zone, in Los Angeles's, as the moment it was (decision 0018 §6).
+      expect(page.body.items[0]).toMatchObject({
+        visit_no: 1,
+        seen_at: "2019-03-02T18:45:00.000Z",
+        fee_amt: 1.5,
+        paid: true,
+        changed_at: "2026-01-01T00:01:00.000Z",
+      });
+      expect(page.body.items[0]).not.toHaveProperty("photo");
+    }
+
+    await ledger.query(
+      "update visit set fee_amt = 99, changed_at = '2026-01-02T00:00:00+00:00' where visit_no = 7",
+    );
+    const second = await ran({ model: "ledger_visits" });
+    const next = second.modelRuns.find((one) => one.path === "ledger_visits");
+    expect(next.window).toEqual({
+      by: "changed_at",
+      from: "2026-01-01 04:00:00+00",
+      to: "2026-01-02 00:00:00+00",
+      watermark: "2026-01-02 00:00:00+00",
+    });
+    expect(next.rows).toMatchObject({ given: 62, inserted: 0, updated: 1 });
+  }, 120_000);
+
+  test("a schema of 1,000 tables is read in parts, each a task's result can hold (#607)", async () => {
+    const columns = Array.from({ length: 12 }, (_, at) => `, c${at} nvarchar(50)`).join("");
+    const names = Array.from({ length: 1000 }, (_, at) => `wide_${String(at).padStart(4, "0")}`);
+    for (let at = 0; at < names.length; at += 100) {
+      await ledger.query(
+        names
+          .slice(at, at + 100)
+          .map((name) => `create table ${name} (id int primary key${columns});`)
+          .join("\n"),
+      );
+    }
+    try {
+      const asked = await alice.post(`${ws()}/data-source-reads/ledger`);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      let read: Any;
+      for (let i = 0; i < 600; i++) {
+        read = (await alice.get(`${ws()}/data-source-reads/ledger`)).body;
+        if (read.reading === null || read.reading.status === "failed") break;
+        await sleep(100);
+      }
+      expect(read.reading).toBeNull();
+      const wide = read.items.filter((one: Any) => one.name.startsWith("wide_"));
+      expect(wide.map((one: Any) => one.name)).toEqual(names);
+      expect(wide.every((one: Any) => one.columns.length === 13 && one.key === "id")).toBe(true);
+      const parts = (
+        await t.db
+          .selectFrom("task")
+          .select(["request", "result"])
+          .where("workspace_id", "=", dev)
+          .where("kind", "=", "describe-source")
+          .orderBy("created_at", "desc")
+          .limit(6)
+          .execute()
+      ).filter((one) => Array.isArray((one.request as Any).tables));
+      expect(parts.length).toBeGreaterThanOrEqual(5);
+      for (const part of parts) {
+        expect((part.request as Any).tables.length).toBeLessThanOrEqual(200);
+        expect(Buffer.byteLength(JSON.stringify(part.result))).toBeLessThan(256 * 1024);
+      }
+    } finally {
+      for (let at = 0; at < names.length; at += 100) {
+        await ledger.query(`drop table if exists ${names.slice(at, at + 100).join(", ")}`);
+      }
+    }
+  }, 180_000);
+});
+
+describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)", () => {
+  test("its Test, health and tables go through a worker of its pool that reads SQL Server", async () => {
+    const config = {
+      host: ledger.host,
+      port: ledger.port,
+      database: ledger.database,
+      tls: "encrypt",
+      signIn: { kind: "sql-login", user: ledger.readUser },
+    };
+    const bound = await alice.put(`${ws()}/data-source-bindings/ledger`, {
+      config,
+      reach: "workers",
+      pool: null,
+    });
+    expect(bound.status, JSON.stringify(bound.body)).toBe(204);
+    try {
+      // The worker of the default pool says it reads SQL Server, and is asked.
+      const checked = await alice.post(`${ws()}/data-source-checks/ledger`, {});
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      expect(checked.body).toMatchObject({ ok: true, problem: null });
+      const task = await t.db
+        .selectFrom("task")
+        .select(["kind", "connector", "request"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "read-source")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      expect(task).toMatchObject({ connector: "sqlserver", request: { op: "check" } });
+      const listed = (await alice.get(`${ws()}/data-source-bindings`)).body.items.find(
+        (one: Any) => one.path === "ledger",
+      );
+      expect(listed).toMatchObject({
+        connector: "sqlserver",
+        reach: "workers",
+        pool: null,
+        health: { ok: true },
+      });
+
+      // Its tables are as a worker read them.
+      let tables: Any;
+      for (let i = 0; i < 300; i += 1) {
+        tables = (await alice.get(`${ws()}/data-source-tables/ledger`)).body;
+        if (tables.reach === "workers" && tables.items?.some((one: Any) => one.name === "visit"))
+          break;
+        if (i === 0) await alice.post(`${ws()}/data-source-reads/ledger`);
+        await sleep(100);
+      }
+      expect(tables.reach).toBe("workers");
+      const visit = tables.items.find((one: Any) => one.name === "visit");
+      expect(visit.columns.map((one: Any) => [one.name, one.type])).toEqual(
+        expect.arrayContaining([
+          ["paid", "boolean"],
+          ["seen_at", "timestamp"],
+          ["changed_at", "timestamp"],
+          ["fee_amt", "number"],
+        ]),
+      );
+      // Volvel itself never connects to it.
+      const rows = await alice.get(`${ws()}/source-rows/visit/ledger`);
+      expect(rows.status).toBe(409);
+      expect(rows.body.code).toBe("source_reached_by_workers");
+    } finally {
+      const back = await alice.put(`${ws()}/data-source-bindings/ledger`, {
+        config,
+        password: ledger.readPassword,
+        reach: "instance",
+      });
+      expect(back.status, JSON.stringify(back.body)).toBe(204);
+    }
+  }, 120_000);
+});

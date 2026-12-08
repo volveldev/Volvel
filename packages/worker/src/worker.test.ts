@@ -512,7 +512,7 @@ describe("tasks", () => {
     expect(claims).toContainEqual(
       expect.objectContaining({
         kinds: [...all, "read-source"],
-        connectors: ["postgres", "mysql"],
+        connectors: ["postgres", "mysql", "sqlserver"],
       }),
     );
     // One slot of its four is kept for the short tasks a person waits for (decision 0024 §3).
