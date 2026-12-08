@@ -57,6 +57,10 @@ export const PATH_STATE: PathState[] = [
   { table: "health_check", column: "path", also: ["kind"], clash: "drop old" },
   { table: "connection_oauth_state", column: "path", also: [], clash: "drop old" },
   { table: "app_domain", column: "app_path", also: [], clash: "drop old" },
+  // A change found in a data source that breaks an extract (decision 0026 §6) follows the extract.
+  // Any left at the new path were an earlier model's: the moved one is dropped, and found again at
+  // the next read of the source's table.
+  { table: "data_source_finding", column: "model_path", also: [], clash: "drop old" },
   {
     table: "member_recent_item",
     column: "ref",

@@ -15,6 +15,7 @@ import { openFindings } from "../kernel/data/source-versions.js";
 import { badRequest } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { listOf } from "../pagination.js";
 import { WildParams, wildPath } from "./data.js";
 import { Id, NullableTime } from "./shared.js";
 
@@ -148,19 +149,17 @@ export function sourceSchemaRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["data sources"],
           params: Type.Object({ t: Id, w: Id }),
           response: {
-            200: Type.Object({
-              items: Type.Array(
-                Type.Object({
-                  path: Type.String(),
-                  bound: Type.Boolean(),
-                  tables: Type.Integer({ description: "Tables a worker has read here." }),
-                  readAt: NullableTime,
-                  findings: Type.Integer({
-                    description: "Open findings: changes that break an extract.",
-                  }),
+            200: listOf(
+              Type.Object({
+                path: Type.String(),
+                bound: Type.Boolean(),
+                tables: Type.Integer({ description: "Tables a worker has read here." }),
+                readAt: NullableTime,
+                findings: Type.Integer({
+                  description: "Open findings: changes that break an extract.",
                 }),
-              ),
-            }),
+              }),
+            ),
           },
         },
       },

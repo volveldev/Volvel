@@ -423,11 +423,11 @@ export async function checkDownstream(
               }))
             : []),
         ];
-        await sql
-          .raw(
-            `create temporary table "${physical}" (${all.map((column) => `"${column.name.replaceAll('"', '""')}" ${column.type}`).join(", ")}) on commit drop`,
-          )
-          .execute(trx);
+        // DDL takes no bound parameter: each type is one the platform's map gives (`SQL_TYPE`) or
+        // Postgres's catalog names (`describeSelect`), never a request's text.
+        await sql`create temporary table ${sql.id(physical)} (${sql.join(
+          all.map((column) => sql`${sql.id(column.name)} ${sql.raw(column.type)}`),
+        )}) on commit drop`.execute(trx);
         direct.set(name, {
           schema: "pg_temp",
           table: physical,
@@ -613,6 +613,8 @@ export async function findingState(
     .select(["id", "body"])
     .where("workspace_id", "=", workspaceId)
     .where("kind", "=", MODEL_KIND)
+    // By the exact path: a rename carries the finding's path (`PATH_STATE`), so one no longer
+    // there was removed.
     .where("path", "=", finding.extract)
     .executeTakeFirst();
   const body = resource?.body as unknown as ModelBody | undefined;

@@ -32,6 +32,9 @@ const ALLOWED: Record<string, number> = {
   // The pool of the data source an extract names, as deployed now, to say which worker to start:
   // the deploy being refused names it at this path, so a source renamed away is not followed (#520).
   "kernel/data/source-descriptions.ts": 1,
+  // The extract a finding names, as deployed now (#597): a rename carries the finding's path with
+  // it (`PATH_STATE`), so a model no longer at the path has been removed, never renamed away.
+  "kernel/data/source-versions.ts": 1,
   // The live resource at the exact path a draft is saved at, to compare the draft with it (moved
   // from routes/authoring.ts by #330; Phase 24 M2 had already made it the shared `fits` check).
   "kernel/drafts.ts": 1,
