@@ -397,7 +397,7 @@ test("an extract from a database without snapshot reads says its copy may mix ro
   ];
   show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m1" />);
   const panel = await screen.findByRole("region", { name: /ledger_visits/ });
-  expect(within(panel).getByText(", row by row (read committed)")).toBeTruthy();
+  expect(within(panel).getByText("(row by row: read committed)")).toBeTruthy();
   expect(within(panel).getByText(note)).toBeTruthy();
 });
 
