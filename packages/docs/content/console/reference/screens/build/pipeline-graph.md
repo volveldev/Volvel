@@ -63,7 +63,7 @@ For a model:
 | Part | What it holds |
 | --- | --- |
 | Tags | **Derived**, **In the console** or **In the repository**, and a **Draft** mark. |
-| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. For an extract whose data source is not set up here: "*source* is not set up in this workspace, so a worker has nothing to read: the extract's runs fail, and the models that read it are not run.", with a link to **Data sources**. |
+| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. For an extract whose data source is not set up here: "*source* is not set up in this workspace, so a worker has nothing to read: the extract's runs fail, and the models that read it are not run. Connect it on Data sources, then deploy again.", whose link opens **Data sources** with its **Connect database** form open on the source. |
 | Facts | **Last run**, **Next run**, **Folder**, **Writes** (how it writes, and what its last run wrote), **Rows**, **Tests** and **Starts**. |
 | **Reads**, **Read by** | The models and tables it reads and the models that read it, each a button that chooses it. |
 | **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |

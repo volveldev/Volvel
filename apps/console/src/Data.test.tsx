@@ -1207,8 +1207,10 @@ test("an Entra service principal's IDs are checked at their fields, and its clie
   expect(await within(dialog).findByText(/Type one of the app's client secrets/)).toBeTruthy();
   fireEvent.input(within(dialog).getByLabelText("Client secret"), { target: { value: "s3cret" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
-  expect(await within(dialog).findByText(/The application \(client\) ID, a GUID/)).toBeTruthy();
-  expect(within(dialog).getByText(/The directory \(tenant\) ID, a GUID/)).toBeTruthy();
+  expect(
+    await within(dialog).findByText(/Not a GUID\. Copy the Application \(client\) ID/),
+  ).toBeTruthy();
+  expect(within(dialog).getByText(/Not a GUID or a domain\./)).toBeTruthy();
   expect(calls.find((call) => call.method === "PUT")).toBeUndefined();
   // What was typed stays (POLISH-012).
   expect((within(dialog).getByLabelText("Host") as HTMLInputElement).value).toBe(
@@ -1320,7 +1322,7 @@ test("a change of how a SQL Server signs in says, before it is saved, that the s
   });
   expect(
     within(dialog).getByText(
-      "How it signs in changed, so the stored password will not be sent there. Type the client secret again.",
+      "How it signs in changed, so the stored password will not be sent there. Type the client secret.",
     ),
   ).toBeTruthy();
   // A password is removed only from a way of signing in that takes one.

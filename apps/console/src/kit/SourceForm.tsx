@@ -115,6 +115,17 @@ const signInKind = (values: Record<string, string | undefined>): SqlServerSignIn
     ? (values.signIn as SqlServerSignInKind)
     : "sql-login";
 
+/**
+ * Each way of signing in as the choice names it: short enough for a phone's select (POLISH-005).
+ * The hint under it says the rest, Microsoft's whole name included.
+ */
+const SIGN_IN_LABELS: Record<SqlServerSignInKind, string> = {
+  "sql-login": SQLSERVER_SIGN_IN_TITLES["sql-login"],
+  "entra-secret": "Entra service principal, secret",
+  "entra-certificate": "Entra service principal, certificate",
+  "azure-identity": SQLSERVER_SIGN_IN_TITLES["azure-identity"],
+};
+
 /** What each way of signing in to a SQL Server means, said under the choice while it is chosen. */
 const SIGN_IN_HINTS: Record<SqlServerSignInKind, string> = {
   "sql-login":
@@ -199,12 +210,12 @@ function checkSignIn(connector: SourceConnectorName, values: Record<string, stri
     if (!signInPattern(kind, "tenantId").test(tenant))
       at(
         "tenantId",
-        "The directory (tenant) ID, a GUID, or the tenant's domain such as contoso.onmicrosoft.com: on the app registration's Overview.",
+        "Not a GUID or a domain. Copy the Directory (tenant) ID from the app registration's Overview.",
       );
     if (!signInPattern(kind, "clientId").test(client))
       at(
         "clientId",
-        "The application (client) ID, a GUID such as 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0: on the app registration's Overview.",
+        "Not a GUID. Copy the Application (client) ID from the app registration's Overview.",
       );
   }
   if (kind === "azure-identity") {
@@ -212,7 +223,7 @@ function checkSignIn(connector: SourceConnectorName, values: Record<string, stri
     if (client && !signInPattern(kind, "clientId").test(client))
       at(
         "identityClientId",
-        "The user-assigned identity's client ID, a GUID: on the identity's Overview in the Azure portal. Leave it empty for the machine's system-assigned identity.",
+        "Not a GUID. Copy the identity's client ID from its Overview in the Azure portal, or leave it empty.",
       );
     if (values.reach !== "workers")
       at(
@@ -264,7 +275,7 @@ export function CertificateField({
         disabled={disabled}
         aria-describedby={`${id}-hint`}
         {...(error ? { "aria-invalid": true } : {})}
-        className="min-w-0 text-body-sm [overflow-wrap:anywhere]"
+        className="min-w-0 text-body-sm [overflow-wrap:anywhere] file:mr-3 file:rounded-control file:border file:border-line-control file:bg-field file:px-3 file:py-1.5 file:text-ink"
         onChange={async (event) => {
           const chosen = event.currentTarget.files?.[0];
           setFile(chosen?.name);
@@ -319,9 +330,11 @@ export function sourceFields(
     definitionPool?: string | null | undefined;
     /** The certificate stored now, for a bound SQL Server signed in to with one. */
     certificate?: StoredCertificate | undefined;
+    /** A secret is stored now, so leaving its field empty may keep it. */
+    stored?: boolean | undefined;
   } = {},
 ): CreateConfig["fields"] {
-  const { fixed, definitionPool, certificate } = options;
+  const { fixed, definitionPool, certificate, stored = false } = options;
   const one = fixed ? sourceConnector(fixed) : undefined;
   const sqlserver = (values: Record<string, string>) => connectorOf(values) === "sqlserver";
   const signingIn = (values: Record<string, string>) =>
@@ -415,7 +428,7 @@ export function sourceFields(
             value={kind}
             options={offered.map((option) => ({
               value: option,
-              label: SQLSERVER_SIGN_IN_TITLES[option],
+              label: SIGN_IN_LABELS[option],
             }))}
             hint={`${SIGN_IN_HINTS[kind]}${workers ? "" : " The worker's Azure identity is offered when Reached by is Workers only."}`}
             {...(error ? { error } : {})}
@@ -456,7 +469,8 @@ export function sourceFields(
       name: "clientSecret",
       label: secret.label,
       type: "password",
-      required: false,
+      // An app always signs in with one: asked for unless one is stored.
+      required: !stored,
       when: (values) => signingIn(values) === "entra-secret",
       hint: secret.hint,
     },
@@ -638,7 +652,9 @@ function dropWords(
   if (!words) return `${first}: it is dropped, as the worker's Azure identity keeps none.`;
   if (secretOf(connector, values))
     return `${first}: the ${words.label.toLowerCase()} typed here replaces it.`;
-  return `${first}. ${words.label === "Certificate" ? "Choose the certificate file" : `Type the ${words.label.toLowerCase()}`} again.`;
+  // "Again" only for the same kind of secret: a client secret was never typed for a SQL login.
+  const again = words.label.toLowerCase() === stored ? " again" : "";
+  return `${first}. ${words.label === "Certificate" ? "Choose the certificate file" : `Type the ${words.label.toLowerCase()}`}${again}.`;
 }
 
 /** The certificate a bound SQL Server signs in with, as its config lists it. */
@@ -752,6 +768,7 @@ export function ChangeSource({
               fixed: connector,
               definitionPool: declaredPool(row),
               certificate: storedCertificate(row),
+              stored: row.hasPassword,
             }),
             {
               // Before it is saved, not after (POLISH-010): what the change does to the stored secret.
