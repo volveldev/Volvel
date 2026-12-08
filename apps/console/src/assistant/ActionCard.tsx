@@ -2,7 +2,7 @@ import { Button } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import { invalidatePrefix, useLoad } from "../api.ts";
 import { StateAnnouncer } from "../kit/Announce.tsx";
-import { ANY_CREDENTIAL, CREDENTIAL, SOURCE_PASSWORD } from "../kit/credentialWords.ts";
+import { ANY_CREDENTIAL, CREDENTIAL } from "../kit/credentialWords.ts";
 import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
@@ -16,6 +16,7 @@ import {
   useEditorOpenFor,
 } from "../kit/proposals.tsx";
 import { SecretField } from "../kit/SecretField.tsx";
+import { CertificateField, sourceSecretWords } from "../kit/SourceForm.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
@@ -119,6 +120,8 @@ export interface BindingProposal {
   stored: boolean;
   /** Leaving the field empty keeps the stored one. */
   keepsStored: boolean;
+  /** How a SQL Server data source signs in: its secret is named by it, and the Azure identity has none. */
+  signIn?: string;
 }
 
 export const bindingOf = (diff: unknown): BindingProposal | undefined => {
@@ -133,14 +136,18 @@ export const bindingOf = (diff: unknown): BindingProposal | undefined => {
         connector: one.connector,
         stored: one.stored === true,
         keepsStored: one.keepsStored === true,
+        ...(typeof one.signIn === "string" ? { signIn: one.signIn } : {}),
       }
     : undefined;
 };
 
-/** What the binding's secret is called on the card, in the words of its own screen. */
+/**
+ * What the binding's secret is called on the card, in the words of its own screen: a data
+ * source's by how it signs in (kit/SourceForm.tsx). None for one that keeps no secret.
+ */
 export const secretWords = (binding: BindingProposal) =>
   binding.kind === "data_source"
-    ? SOURCE_PASSWORD
+    ? sourceSecretWords(binding.signIn)
     : (CREDENTIAL[binding.connector] ?? ANY_CREDENTIAL);
 
 /** What the tool answered for this action, as the conversation keeps it. */
@@ -487,6 +494,7 @@ export function ActionCard({
         }
       : undefined);
   const binding = bindingOf(action.diff);
+  const words = binding ? secretWords(binding) : undefined;
   // Typed on this card only, sent with Do it, and forgotten once it is pressed (#379).
   const [secret, setSecret] = useState("");
   const here = useEditorOpenFor(proposal?.kind, proposal?.path);
@@ -677,19 +685,31 @@ export function ActionCard({
           </Button>
         </div>
       ) : null}
-      {binding && onDecide && (state === "waiting" || state === "working") ? (
+      {binding && onDecide && (state === "waiting" || state === "working") && words ? (
         // The password is typed here, and goes with Do it to this instance only (#379). There is
-        // no form: Enter in the field never presses Do it (POLISH-010).
+        // no form: Enter in the field never presses Do it (POLISH-010). A certificate is a file,
+        // chosen as on Data sources (kit/SourceForm.tsx); the worker's Azure identity keeps none.
         <div className="flex min-w-0 flex-col gap-1" data-binding-secret="">
-          <SecretField
-            label={secretWords(binding).label}
-            name={`assistant-secret-${action.id}`}
-            stored={binding.keepsStored}
-            value={secret}
-            onChange={setSecret}
-            disabled={working || held}
-            hint={`${secretWords(binding).hint} It goes to this instance, sealed, and never to the assistant.`}
-          />
+          {binding.signIn === "entra-certificate" ? (
+            <CertificateField
+              value={secret}
+              error={undefined}
+              stored={binding.keepsStored ? {} : undefined}
+              disabled={working || held}
+              onChange={setSecret}
+              after=" It goes to this instance, sealed, and never to the assistant."
+            />
+          ) : (
+            <SecretField
+              label={words.label}
+              name={`assistant-secret-${action.id}`}
+              stored={binding.keepsStored}
+              value={secret}
+              onChange={setSecret}
+              disabled={working || held}
+              hint={`${words.hint} It goes to this instance, sealed, and never to the assistant.`}
+            />
+          )}
         </div>
       ) : null}
       <ConfirmationRequest>

@@ -71,6 +71,39 @@ describe("the binding card", () => {
     expect(screen.getByRole("button", { name: "Replace the password" })).toBeTruthy();
   });
 
+  test("a SQL Server's secret is named by how it signs in, as on Data sources (#598)", () => {
+    const sqlserver = { ...source, connector: "sqlserver" };
+    const { unmount } = show(
+      <ActionCard
+        tenantId="t1"
+        action={action({ ...sqlserver, signIn: "entra-secret" })}
+        onDecide={vi.fn()}
+      />,
+    );
+    expect((screen.getByLabelText("Client secret") as HTMLInputElement).type).toBe("password");
+    unmount();
+    // A certificate is a file, its line breaks kept.
+    const second = show(
+      <ActionCard
+        tenantId="t1"
+        action={action({ ...sqlserver, signIn: "entra-certificate" })}
+        onDecide={vi.fn()}
+      />,
+    );
+    expect((screen.getByLabelText("Certificate") as HTMLInputElement).type).toBe("file");
+    second.unmount();
+    // The worker's Azure identity keeps no secret: there is no field.
+    show(
+      <ActionCard
+        tenantId="t1"
+        action={action({ ...sqlserver, signIn: "azure-identity" })}
+        onDecide={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(document.querySelector("[data-binding-secret]")).toBeNull();
+  });
+
   test("a connection's field is named as on the Connections screen", () => {
     show(
       <ActionCard

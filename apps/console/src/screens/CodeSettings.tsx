@@ -1,3 +1,4 @@
+import { sourceConnectorTitle } from "@volvel/manifest";
 import {
   CheckboxField,
   MultiSelectField,
@@ -7,6 +8,7 @@ import {
   TextField,
 } from "@volvel/ui";
 import { useLoad } from "../api.ts";
+import { formConnector, type SourceBinding } from "../kit/SourceForm.tsx";
 
 /**
  * What a script, a trigger source or a code model runs with: the settings the script editor, the
@@ -43,14 +45,31 @@ export const NO_USES: Uses = { connections: [], secrets: [], variables: [] };
 export const usesOf = (of: LimitsBody): Uses => ({ ...NO_USES, ...of.uses });
 
 /** Reads the names a workspace offers for a script's `uses`. */
-export function useChoices(root: string, list: string, key: string): Option[] {
+export function useChoices(
+  root: string,
+  list: string,
+  key: string,
+  /** What each says under its name; its description when left out. */
+  hintOf: (item: Record<string, string>) => string | undefined = (item) => item.description,
+): Option[] {
   const loaded = useLoad<{ items: Record<string, string>[] }>(`${root}/${list}`);
-  return (loaded.data?.items ?? []).map((item) => ({
-    value: item[key] as string,
-    label: item[key] as string,
-    ...(item.description ? { hint: item.description } : {}),
-  }));
+  return (loaded.data?.items ?? []).map((item) => {
+    const hint = hintOf(item);
+    return {
+      value: item[key] as string,
+      label: item[key] as string,
+      ...(hint ? { hint } : {}),
+    };
+  });
 }
+
+/** A data source as a script's choice says it: a kind Volvel only reads says so (POLISH-009). */
+const sourceHint = (item: Record<string, string>) => {
+  const connector = formConnector(item as Pick<SourceBinding, "declaredConnector" | "connector">);
+  if (connector === "postgres") return item.description || undefined;
+  const kind = `${sourceConnectorTitle(connector)}, read-only.`;
+  return item.description ? `${kind} ${item.description}` : kind;
+};
 
 /** Every list a script's settings choose from. */
 export function useCodeChoices(root: string) {
@@ -62,7 +81,7 @@ export function useCodeChoices(root: string) {
     secrets: useChoices(root, "secrets", "name"),
     variables: useChoices(root, "variable-values", "path"),
     tables: useChoices(root, "tables", "name"),
-    sources: useChoices(root, "data-source-bindings", "path"),
+    sources: useChoices(root, "data-source-bindings", "path", sourceHint),
     groups: useChoices(root, "connection-groups", "path"),
     events: useChoices(root, "resources?kind=event", "path"),
     scripts: useChoices(root, "scripts", "path"),

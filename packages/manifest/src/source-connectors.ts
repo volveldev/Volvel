@@ -300,6 +300,13 @@ export const sourceConnectorTitle = (name: unknown): string =>
   isSourceConnectorName(name) ? SOURCE_CONNECTORS[name].title : String(name);
 
 /**
+ * What a source Volvel only reads says of itself (MySQL and SQL Server): a refused write, its
+ * table's page and the console's binding form say the same words.
+ */
+export const sourceReadOnlyWords = (name: unknown): string =>
+  `Volvel reads ${sourceConnectorTitle(name)} sources and does not write to them.`;
+
+/**
  * Who a binding signs in as, whichever connector it is for: the user, an Entra sign-in's client
  * ID, or the worker's own Azure identity.
  */

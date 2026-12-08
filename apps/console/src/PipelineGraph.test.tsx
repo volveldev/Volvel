@@ -201,7 +201,8 @@ test("an extract whose data source is not set up here says so in the list and it
     ),
   ).toBeTruthy();
   expect(within(drawer).getByRole("link", { name: "Data sources" }).getAttribute("href")).toBe(
-    `${link}/sources`,
+    // It opens the one Connect form there, with the source in (kit/SourceForm.tsx).
+    `${link}/sources?setup=old-records`,
   );
 });
 

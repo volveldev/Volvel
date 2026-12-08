@@ -53,6 +53,13 @@ type Kind = "data_source" | "connection";
 export const SECRET_STAYS =
   "Type the password on this card: it goes from your browser to this instance, sealed, and never to the assistant.";
 
+/**
+ * A SQL Server's other ways of signing in (decision 0025), said when its config does not fit
+ * rather than in the tool's description, which every request carries.
+ */
+const SQLSERVER_SIGN_IN_WORDS =
+  ' Its signIn is one of {kind: "sql-login", user}, {kind: "entra-secret" or "entra-certificate", tenantId, clientId} (a Microsoft Entra service principal; the person gives its secret or certificate on the card), or {kind: "azure-identity", clientId?} (the worker\'s own Azure identity, with reach "workers" only).';
+
 /** How long Do it waits for a worker to test a connection, before saying the Test goes on. */
 export const TEST_WAIT = { ms: 20_000 };
 
@@ -67,6 +74,11 @@ export interface BindingProposal {
     stored: boolean;
     /** Leaving the field empty keeps the stored one: it still points the same way. */
     keepsStored: boolean;
+    /**
+     * How a SQL Server data source signs in (decision 0025): the card names its secret by it (a
+     * password, a client secret or a certificate), and draws none for the worker's Azure identity.
+     */
+    signIn?: string;
   };
 }
 
@@ -156,7 +168,9 @@ function setUpBinding(
           `The data source's config does not fit a ${described.title} database: ${issues
             .slice(0, 5)
             .map((issue) => `${issue.path || "config"} ${issue.message}`)
-            .join("; ")}. It takes ${takes.join(", ")}.`,
+            .join(
+              "; ",
+            )}. It takes ${takes.join(", ")}.${connector === "sqlserver" ? SQLSERVER_SIGN_IN_WORDS : ""}`,
         );
       }
       const existing = await db
@@ -196,6 +210,10 @@ function setUpBinding(
         existing: existing !== undefined,
         stored,
         keepsStored,
+        signIn:
+          connector === "sqlserver"
+            ? String((now as { signIn?: { kind?: unknown } }).signIn?.kind ?? "")
+            : undefined,
         where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${now.host}:${now.port ?? described.defaultPort}/${now.database} as \`${sourceUser(now)}\`${encrypted ? ", encrypted" : ""}${reach === "workers" ? `, reached only through workers${pool ? ` of the \`${pool}\` pool` : ""}, read-only` : ""}`,
       };
     }
@@ -238,6 +256,7 @@ function setUpBinding(
       config,
       connector,
       declared: declared !== undefined,
+      signIn: undefined,
       dev: workspaceRow.type === "dev",
       existing: existing !== undefined,
       stored,
@@ -332,6 +351,7 @@ function setUpBinding(
           connector: prepared.connector,
           stored: prepared.stored,
           keepsStored: prepared.keepsStored,
+          ...(prepared.signIn ? { signIn: prepared.signIn } : {}),
         },
       };
       return {

@@ -2,14 +2,9 @@ import {
   displayGuess,
   ENUM_COLORS,
   enumColor,
-  type SourceConfig,
   type SourceConnectorName,
-  type SqlServerSignIn,
-  signInSecretName,
   sourceConnector,
   sourceConnectorTitle,
-  sourcePointsElsewhere,
-  sourceUser,
 } from "@volvel/manifest";
 import {
   Button,
@@ -61,7 +56,7 @@ import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
 import { count, counted } from "../kit/format.ts";
-import { type Health, HealthCell } from "../kit/health.tsx";
+import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
@@ -80,12 +75,23 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
+import {
+  boundAs,
+  byWorkers,
+  ChangeSource,
+  ConnectSource,
+  connectConfig,
+  formConnector,
+  poolPhrase,
+  type SourceBinding,
+  useSourceWrite,
+} from "../kit/SourceForm.tsx";
 import { SourceTableList } from "../kit/SourceTableList.tsx";
 import { Code, DraftMark, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
-import { type CreateConfig, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
 import { DerivedPartitions } from "../pipelines/DerivedPartitions.tsx";
 import {
   DerivedFacts,
@@ -3990,60 +3996,6 @@ function Definition({
 
 // ----- External data sources -----
 
-interface SourceBinding {
-  path: string;
-  description: string;
-  /** Some resource of the workspace declares it, so there is a declaration to edit. */
-  defined: boolean;
-  bound: boolean;
-  /** Declared by a workspace linked to this one: it arrives with the next promotion. */
-  arrives?: boolean;
-  /** The kind of database its binding here was made for. An older instance does not say: Postgres. */
-  connector?: SourceConnectorName | null;
-  /** The kind of database its definition declares. */
-  declaredConnector?: SourceConnectorName | null;
-  /** Why the binding is not used until it is set up again, when it was made for another kind. */
-  setUpAgain?: string | null;
-  /** Who reaches it here (decision 0024): Volvel itself, or only workers of its pool. */
-  reach?: SourceReach | null;
-  /** The pool its binding here names. Null: its definition's, else the default pool. */
-  pool?: string | null;
-  /** The pool of workers that reads it here, and who names it. */
-  readBy?: { pool: string | null; by: "binding" | "definition" | "default" };
-  /** For a source only workers reach: whether a worker of its pool is online to read it. */
-  workers?: { online: boolean; lastSeenAt: string | null } | null;
-  health?: Health | null;
-  config: {
-    host?: string;
-    port?: number;
-    database?: string;
-    user?: string;
-    schema?: string;
-    ssl?: boolean;
-    tls?: "verify" | "encrypt";
-    signIn?: SqlServerSignIn;
-  } | null;
-  hasPassword: boolean;
-}
-
-/** The kind of database a source's form is for: what declares it, else what it was set up for. */
-const formConnector = (row: SourceBinding | undefined): SourceConnectorName =>
-  row?.declaredConnector ?? row?.connector ?? "postgres";
-
-/** Who reaches a data source (decision 0024): Volvel itself, or only workers of its pool. */
-type SourceReach = "instance" | "workers";
-
-/** Whether a source is reached only by workers here. */
-const byWorkers = (row: SourceBinding | undefined) => row?.reach === "workers";
-
-/** What a pool is called in a sentence. */
-const poolPhrase = (pool: string | null | undefined) =>
-  pool ? `the "${pool}" pool` : "the default pool";
-
-/** The pool a definition names, shown where the binding's own is left empty. */
-const declaredPool = (row: SourceBinding | undefined) =>
-  row?.readBy?.by === "definition" ? (row.readBy.pool ?? null) : null;
-
 /**
  * Why a source only workers reach is not being checked now (decision 0024 §7), or undefined while
  * a worker of its pool is online: not checked is not failing.
@@ -4057,384 +4009,6 @@ function notCheckedWords(row: SourceBinding): ReactNode | undefined {
     </>
   ) : (
     `No worker of ${pool} has ever connected.`
-  );
-}
-
-/** What is said once a source's reach was set: what happens next (decision 0024 §1). */
-function reachDone(was: SourceBinding | undefined, values: Record<string, string>) {
-  const now: SourceReach = values.reach === "workers" ? "workers" : "instance";
-  const pool = values.pool?.trim() || declaredPool(was) || null;
-  if (now === "workers" && !byWorkers(was))
-    return ` From now on Volvel does not connect to it: a worker of ${poolPhrase(pool)} reads its tables, Test and health, once one is online. It is read-only.`;
-  if (now === "instance" && byWorkers(was))
-    return " Volvel connects to it itself again: test it to see that it can.";
-  return "";
-}
-
-/**
- * The fields of a source's form, for the kind of database `connectorOf` says (decision 0023 §2):
- * MySQL has no schema and is always encrypted, SQL Server's user is its SQL login. `fixed` is the
- * kind when the form is for one source, so the defaults can be shown in place.
- */
-function sourceFields(
-  connectorOf: (values: Record<string, string>) => SourceConnectorName,
-  fixed?: SourceConnectorName,
-  /** The pool its definition names, shown in place of an empty pool. */
-  definitionPool?: string | null,
-  /**
-   * A SQL Server's sign-in that is not a SQL login, kept as it is (decision 0025): it has no user,
-   * and its secret is a client secret, a certificate, or nothing. Its own fields are #598's.
-   */
-  kept?: KeptSignIn,
-): CreateConfig["fields"] {
-  const one = fixed ? sourceConnector(fixed) : undefined;
-  const secret = signInSecretName(kept);
-  const fields: CreateConfig["fields"] = [
-    { name: "host", label: "Host", placeholder: "db.example.com" },
-    {
-      name: "port",
-      label: "Port",
-      type: "number",
-      required: false,
-      ...(one
-        ? { placeholder: String(one.defaultPort) }
-        : { hint: "Left empty: 5432 for PostgreSQL, 3306 for MySQL, 1433 for SQL Server." }),
-    },
-    {
-      name: "database",
-      label: "Database",
-      ...(fixed === "mysql"
-        ? { hint: "Its tables are the ones offered: a MySQL database is its own schema." }
-        : {}),
-    },
-    {
-      name: "user",
-      label: fixed === "sqlserver" ? "SQL login" : "User",
-      // Decision 0018: an extract hands the password to a worker of this workspace for its read.
-      hint: "For a source that extract models copy from, a user that may only read (select) is safest: a worker is given its password for each copy.",
-    },
-    {
-      name: "password",
-      label:
-        secret === "password"
-          ? "Password"
-          : secret === "certificate"
-            ? "Certificate"
-            : "Client secret",
-      type: "password",
-      required: false,
-      ...(kept?.kind === "entra-certificate"
-        ? { hint: "The certificate and its unencrypted private key, as PEM text." }
-        : {}),
-    },
-    {
-      name: "schema",
-      label: "Schema",
-      required: false,
-      when: (values) => connectorOf(values) !== "mysql",
-      ...(one?.defaultSchema
-        ? { placeholder: one.defaultSchema, hint: "The schema whose tables are offered." }
-        : {
-            hint: "The schema whose tables are offered. Left empty: public for PostgreSQL, dbo for SQL Server.",
-          }),
-    },
-    {
-      name: "ssl",
-      label: "Encrypt the connection",
-      // A new source starts encrypted. The server's certificate is checked, so a database with a
-      // private certificate authority needs No until that is arranged (D41).
-      initial: "yes",
-      hint: "The server's certificate is checked. Choose No for a database whose certificate a public authority did not sign.",
-      when: (values) => connectorOf(values) === "postgres",
-      options: [
-        { value: "yes", label: "Yes" },
-        { value: "no", label: "No" },
-      ],
-    },
-    {
-      // MySQL and SQL Server are always encrypted (decision 0023 §2): only the check is a choice.
-      name: "tls",
-      label: "Check the server's certificate",
-      initial: "verify",
-      when: (values) => connectorOf(values) !== "postgres",
-      options: [
-        {
-          value: "verify",
-          label: "Yes",
-          hint: "The connection is encrypted, and the server's certificate is checked.",
-        },
-        {
-          value: "encrypt",
-          label: "No",
-          hint: "The connection is encrypted, and the certificate is not checked: for a server whose certificate a public authority did not sign.",
-        },
-      ],
-    },
-    {
-      // Decision 0024: said by the binding, never guessed from failures.
-      name: "reach",
-      label: "Reached by",
-      initial: "instance",
-      options: [
-        {
-          value: "instance",
-          label: "This instance",
-          hint: "Volvel connects to it itself, behind its egress guard: its tables and rows are read here.",
-        },
-        {
-          value: "workers",
-          label: "Workers only",
-          hint: "Only a worker on the database's own network reaches it. Volvel never connects to it: its tables, Test and health go through a worker of its pool, and it is read-only.",
-        },
-      ],
-    },
-    {
-      name: "pool",
-      label: "Worker pool",
-      required: false,
-      placeholder: definitionPool ?? "default",
-      hint: definitionPool
-        ? `The pool of workers that reads it in this workspace. Left empty: "${definitionPool}", the one its definition names.`
-        : "The pool of workers that reads it in this workspace, for extracts and, when only workers reach it, everything else. Left empty: the pool its definition names, else the default pool.",
-    },
-  ];
-  if (!kept) return fields;
-  // No user; and the worker's Azure identity keeps no secret at all.
-  return fields.filter(
-    (field) =>
-      field.name !== "user" && !(field.name === "password" && kept.kind === "azure-identity"),
-  );
-}
-
-/** A SQL Server's sign-in that is not a SQL login, which the form keeps as it is (decision 0025). */
-type KeptSignIn = Exclude<SqlServerSignIn, { kind: "sql-login" }>;
-
-/** The sign-in a bound SQL Server keeps through a change of its other details, or none. */
-function keptSignIn(row: SourceBinding | undefined): KeptSignIn | undefined {
-  const signIn = row?.config?.signIn;
-  if (row?.connector !== "sqlserver" || !signIn || signIn.kind === "sql-login") return undefined;
-  if (row.setUpAgain) return undefined;
-  return signIn as KeptSignIn;
-}
-
-/** The config a form of a source's details makes, for the kind of database it is. */
-function sourceConfig(
-  connector: SourceConnectorName,
-  {
-    host = "",
-    port,
-    database = "",
-    user = "",
-    schema,
-    ssl,
-    tls,
-  }: Record<string, string | undefined>,
-  kept?: KeptSignIn,
-): SourceConfig {
-  const at = { host, port: port ? Number(port) : sourceConnector(connector).defaultPort, database };
-  const check = tls === "encrypt" ? ("encrypt" as const) : ("verify" as const);
-  if (connector === "mysql") return { ...at, user, tls: check };
-  if (connector === "sqlserver")
-    return {
-      ...at,
-      ...(schema ? { schema } : {}),
-      signIn: kept ?? { kind: "sql-login", user },
-      tls: check,
-    };
-  return { ...at, user, ...(schema ? { schema } : {}), ...(ssl === "yes" ? { ssl: true } : {}) };
-}
-
-/**
- * What a form of a source's details sends. Who reaches it and its pool are sent when they differ
- * from what it is now (`was`; a new binding: the instance, its definition's pool): left out, the
- * server keeps them.
- */
-function sourceBody(
-  connector: SourceConnectorName,
-  values: Record<string, string | undefined>,
-  was?: SourceBinding,
-) {
-  const reach: SourceReach = values.reach === "workers" ? "workers" : "instance";
-  const pool = values.pool?.trim() || null;
-  return {
-    // Postgres's is what the server takes when none is said, as before other kinds could be bound.
-    ...(connector === "postgres" ? {} : { connector }),
-    config: sourceConfig(connector, values, keptSignIn(was)),
-    ...(values.password ? { password: values.password } : {}),
-    ...(reach !== (was?.reach ?? "instance") ? { reach } : {}),
-    ...(pool !== (was?.pool ?? null) ? { pool } : {}),
-  };
-}
-
-/** Whether a password kept for the source would reach somewhere else: the server's own rule (D10). */
-function pointsElsewhere(
-  row: SourceBinding,
-  connector: SourceConnectorName,
-  now: Record<string, string | undefined>,
-) {
-  if (!row.config) return false;
-  return sourcePointsElsewhere(
-    { connector: row.connector ?? "postgres", config: row.config as SourceConfig },
-    { connector, config: sourceConfig(connector, now, keptSignIn(row)) },
-  );
-}
-
-/** Who a bound source signs in as, whichever kind of database it is. */
-const boundUser = (config: SourceBinding["config"]) =>
-  config ? sourceUser(config as SourceConfig) : undefined;
-
-/**
- * Who a bound source signs in as, in a sentence, and the ID an Entra sign-in is known by, said on
- * a line of its own: a GUID in the sentence makes the row tall (decision 0025).
- */
-function boundAs(config: SourceBinding["config"]): { as: string; id?: string } {
-  const signIn = config?.signIn;
-  if (signIn?.kind === "entra-secret" || signIn?.kind === "entra-certificate")
-    return { as: "a Microsoft Entra app", id: `App ${signIn.clientId}` };
-  if (signIn?.kind === "azure-identity")
-    return {
-      as: "the worker's Azure identity",
-      ...(signIn.clientId ? { id: `Identity ${signIn.clientId}` } : {}),
-    };
-  return { as: boundUser(config) ?? "" };
-}
-
-/** Changes how a connected source is reached, from what it is now. The password stays unless one is typed. */
-function ChangeSource({
-  root,
-  row,
-  onDone,
-  need,
-}: {
-  root: string;
-  row: SourceBinding;
-  onDone: () => void;
-  need: { can: boolean; reason?: string | undefined };
-}) {
-  const [open, setOpen] = useState(false);
-  const config = row.config;
-  const connector = formConnector(row);
-  // Made for another kind of database than it is now declared as: set up again, for that kind.
-  const again = Boolean(row.setUpAgain);
-  const title = sourceConnector(connector).title;
-  return (
-    <>
-      <Button
-        size="small"
-        {...(again ? { variant: "primary" as const } : {})}
-        disabled={!need.can}
-        {...(need.reason ? { tooltip: need.reason } : {})}
-        {...(again ? { "aria-label": `Set up ${row.path} again` } : {})}
-        onClick={() => setOpen(true)}
-      >
-        {again ? "Set up again" : "Change"}
-      </Button>
-      <CreateDialog
-        open={open}
-        onClose={() => setOpen(false)}
-        initial={{
-          host: config?.host ?? "",
-          // Another kind of database listens on its own port: the old one is not carried over.
-          port: config?.port !== undefined && !again ? String(config.port) : "",
-          database: config?.database ?? "",
-          user: boundUser(config) ?? "",
-          schema: again ? "" : (config?.schema ?? ""),
-          ssl: config?.ssl ? "yes" : "no",
-          tls: config?.tls ?? "verify",
-          reach: row.reach ?? "instance",
-          pool: row.pool ?? "",
-        }}
-        onCreated={() => {
-          setOpen(false);
-          onDone();
-        }}
-        config={{
-          action: again ? `Set up ${row.path} again` : `Change ${row.path}`,
-          description: again
-            ? `${row.path} is now declared as a ${title} database. Where this workspace reaches it, as a ${title} database: type the password again, as the stored one was given for the other kind. Nothing is sent to it until this is done.`
-            : `How ${row.path} is reached. Leave the password empty to keep the stored one. It is dropped when the host, port or user changes or ${connector === "postgres" ? "encryption is turned off" : "the certificate is no longer checked"}: then type it again. Scripts that use it read the new details at once.`,
-          fields: [
-            ...sourceFields(() => connector, connector, declaredPool(row), keptSignIn(row)),
-            ...(row.hasPassword
-              ? [
-                  {
-                    name: "removePassword",
-                    label: "Remove the stored password",
-                    type: "checkbox" as const,
-                    required: false,
-                    hint: "For a database that lets this user in without one. Scripts that use it then connect with no password.",
-                  },
-                ]
-              : []),
-          ],
-          done: (_result, values) =>
-            `${again ? `${row.path} was set up again.` : `${row.path} was changed.`}${reachDone(row, values)}`,
-          submit: (values) => {
-            // The stored password does not go to another address: it is asked for here, not lost in silence.
-            if (row.hasPassword && !values.password && pointsElsewhere(row, connector, values))
-              throw new Error(
-                again
-                  ? `The stored password was given for another kind of database, so it will not be sent to ${title}. Type the password again.`
-                  : "The host, port, user or encryption changed, so the stored password will not be sent there. Type the password again.",
-              );
-            const body = sourceBody(connector, values, row);
-            if (values.removePassword === "true" && values.password)
-              throw new Error("Either type a new password or remove the stored one, not both.");
-            return api.put(
-              `${root}/data-source-bindings/${row.path}`,
-              values.removePassword === "true" ? { ...body, password: null } : body,
-            );
-          },
-        }}
-      />
-    </>
-  );
-}
-
-/** Connects a source that is declared and not yet reached: its own button, with its name already in. */
-function ConnectSource({
-  root,
-  row,
-  onDone,
-}: {
-  root: string;
-  row: SourceBinding;
-  onDone: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const need = useSourceWrite(root);
-  return (
-    <>
-      <Button
-        size="small"
-        variant="primary"
-        disabled={!need.can}
-        {...(need.reason ? { tooltip: need.reason } : {})}
-        aria-label={`Connect ${row.path}`}
-        onClick={() => setOpen(true)}
-      >
-        Connect
-      </Button>
-      <CreateDialog
-        open={open}
-        onClose={() => setOpen(false)}
-        onCreated={() => {
-          setOpen(false);
-          onDone();
-        }}
-        config={{
-          action: `Connect ${row.path}`,
-          description: `Where this workspace reaches the ${sourceConnector(formConnector(row)).title} database. The password is stored sealed and never shown again. Volvel never changes the database's structure.`,
-          fields: sourceFields(() => formConnector(row), formConnector(row), declaredPool(row)),
-          done: (_result, values) => `${row.path} was connected.${reachDone(undefined, values)}`,
-          submit: (values) =>
-            api.put(
-              `${root}/data-source-bindings/${row.path}`,
-              sourceBody(formConnector(row), values),
-            ),
-        }}
-      />
-    </>
   );
 }
 
@@ -4633,48 +4207,39 @@ export function Sources({ root, link }: { root: string; link: string }) {
         title: "No data sources yet",
         text: "Connect a PostgreSQL, MySQL or SQL Server database you already have. Its tables can then be browsed here and used by scripts.",
       }}
-      create={{
-        action: "Connect database",
-        description:
-          "Connecting a source that is already connected replaces its details. Leave the password empty to keep the stored one. It is dropped when the host, port or user changes or encryption is turned off: then type it again. Volvel never changes the database's structure.",
-        fields: [
-          {
-            name: "path",
-            label: "Source",
-            hint: "The data sources this workspace's resources declare.",
-            choose: {
-              path: `${root}/data-source-bindings`,
-              option: (item: SourceBinding) => {
-                // Which kind each is, so the fields below are the chosen one's.
-                declared.current.set(item.path, formConnector(item));
-                return {
-                  value: item.path,
-                  label: item.path,
-                  ...(item.description ? { hint: item.description } : {}),
-                };
+      // The one form every place that binds a source draws (kit/SourceForm.tsx, POLISH-013).
+      create={connectConfig(
+        root,
+        (values) => values.path ?? "",
+        (values) => declared.current.get(values.path ?? "") ?? "postgres",
+        {
+          action: "Connect database",
+          description:
+            "Connecting a source that is already connected replaces its details. Leave the password or secret empty to keep the stored one. It is dropped when the host, port, user or way of signing in changes or the connection is protected less: then type it again. Volvel never changes the database's structure.",
+          first: [
+            {
+              name: "path",
+              label: "Source",
+              hint: "The data sources this workspace's resources declare.",
+              choose: {
+                path: `${root}/data-source-bindings`,
+                option: (item: SourceBinding) => {
+                  // Which kind each is, so the fields below are the chosen one's.
+                  declared.current.set(item.path, formConnector(item));
+                  const kind = sourceConnector(formConnector(item)).title;
+                  return {
+                    value: item.path,
+                    label: item.path,
+                    hint: item.description ? `${kind}. ${item.description}` : kind,
+                  };
+                },
               },
             },
-          },
-          ...sourceFields((values) => declared.current.get(values.path ?? "") ?? "postgres"),
-        ],
-        submit: ({ path = "", ...details }) =>
-          api.put(
-            `${root}/data-source-bindings/${path}`,
-            sourceBody(declared.current.get(path) ?? "postgres", details),
-          ),
-        done: (_result, values) => `${values.path} was connected.${reachDone(undefined, values)}`,
-      }}
+          ],
+        },
+      )}
     />
   );
-}
-
-/** What the server asks to test, connect, change or remove a source here: `data_source:write`. */
-function useSourceWrite(root: string) {
-  return useNeeds({
-    base: root,
-    permission: "data_source:write",
-    what: "this workspace's data sources",
-  });
 }
 
 /** Test, Change and Remove from here of a bound data source: the list's row and the source's own page share them. */
