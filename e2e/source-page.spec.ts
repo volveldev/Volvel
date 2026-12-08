@@ -34,7 +34,7 @@ const call = (page: Page, method: string, path: string, body?: unknown): Promise
     [method, path, body] as const,
   );
 
-test("a change in a source that breaks a model is shown on the source's page, the graph and the model's editor before the next run (#599) @data @pipelines", async ({
+test("a change in a source that breaks a model is shown on the source's page, the graph and the model's editor before the next run (#599) @sources @pipelines", async ({
   browser,
 }) => {
   test.setTimeout(300_000);
