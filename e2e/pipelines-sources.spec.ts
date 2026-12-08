@@ -268,13 +268,16 @@ test.beforeAll(async ({ browser }) => {
   setUp.lab = there(MODELS.results);
 });
 
-test.afterAll(async () => {
-  test.setTimeout(120_000);
-  if (!page) return;
-  // The console's pipeline is removed: its tables are retired with their rows, as a removed
-  // model's are. A model never deployed (a run that stopped early) has only its draft to drop.
+/**
+ * Removes models this run made, deployed or not: a model never deployed (a run that stopped early)
+ * has only its draft to drop. A broken pipeline is removed as soon as its test is done, so that the
+ * next deploy is not refused for it.
+ */
+async function removeModels(paths: string[]) {
   const deployed: string[] = [];
-  for (const path of made) {
+  for (const path of paths) {
+    const at = made.indexOf(path);
+    if (at >= 0) made.splice(at, 1);
     await call(page, "DELETE", `${W}/drafts/${path}`).catch(() => undefined);
     const there = await call(page, "GET", `${W}/resources/${path}`).then(
       () => true,
@@ -292,6 +295,14 @@ test.afterAll(async () => {
   if (deployed.length > 0) {
     await call(page, "POST", `${W}/changes/deploy`, { paths: deployed }).catch(() => undefined);
   }
+}
+
+test.afterAll(async () => {
+  test.setTimeout(120_000);
+  if (!page) return;
+  // The console's pipeline is removed: its tables are retired with their rows, as a removed
+  // model's are.
+  await removeModels([...made]);
   // The sources declared for the change: unbound, then removed.
   for (const path of declared) {
     await call(page, "DELETE", `${W}/data-source-bindings/${path}`).catch(() => undefined);
@@ -562,6 +573,7 @@ test("a column a MySQL extract copies is dropped, and the change is said on the 
     await dropAndDescribe(copy, "ALTER TABLE product DROP COLUMN list_price", "product");
     await changeIsSaid(copy);
   } finally {
+    await removeModels([`${FOLDER}/mysql_copy`, `${FOLDER}/mysql_dear`]);
     await db.drop();
   }
 });
@@ -588,6 +600,7 @@ test("a column a SQL Server extract copies through the clinic's worker is droppe
     await dropAndDescribe(copy, "ALTER TABLE dbo.result DROP COLUMN value", "result");
     await changeIsSaid(copy);
   } finally {
+    await removeModels([`${FOLDER}/sqlserver_copy`, `${FOLDER}/sqlserver_dear`]);
     await db.drop();
   }
 });
