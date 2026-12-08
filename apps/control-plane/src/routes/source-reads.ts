@@ -174,10 +174,17 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     columns: Type.Array(
                       Type.Object({
                         name: Type.String(),
-                        sourceType: Type.String({ description: "As Postgres names it." }),
+                        sourceType: Type.String({
+                          description:
+                            "As the source names it: Postgres's, MySQL's or SQL Server's own name.",
+                        }),
                         type: Type.Union([Type.String(), Type.Null()], {
                           description:
                             "The column type it becomes through the one type map. Null for one a table cannot hold, which an extract leaves out.",
+                        }),
+                        zone: Type.Boolean({
+                          description:
+                            "Whether it is a time without a time zone (Postgres's `timestamp`, MySQL's `datetime`, SQL Server's `datetime2`, `datetime` or `smalldatetime`): read as UTC unless the extract names its zone under `zones`.",
                         }),
                         nullable: Type.Boolean(),
                       }),
@@ -270,6 +277,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                       name: column.name,
                       sourceType: column.domain ?? column.columnType ?? column.type,
                       type: sourceColumnType(column, one.table?.connector).type,
+                      zone: sourceColumnType(column, one.table?.connector).conversion === "zone",
                       nullable: column.nullable,
                     })),
                   },

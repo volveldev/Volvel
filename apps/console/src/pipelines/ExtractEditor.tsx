@@ -60,7 +60,14 @@ export interface ReadTableOfSource {
   name: string;
   key: string | null;
   describedAt: string;
-  columns: { name: string; sourceType: string; type: string | null; nullable: boolean }[];
+  columns: {
+    name: string;
+    sourceType: string;
+    type: string | null;
+    /** A time without a time zone, by any engine's name for one: its zone may be named. */
+    zone: boolean;
+    nullable: boolean;
+  }[];
 }
 
 /** What a worker last read of a source's tables, and how its latest read went. */
@@ -664,7 +671,7 @@ export function ExtractColumnFields({
                       }
                     />
                   </div>
-                  {column.sourceType === "timestamp" ? (
+                  {column.zone ? (
                     <div className="min-w-0 flex-[1_1_10rem]">
                       <TextField
                         name={`zone-${column.name}`}
