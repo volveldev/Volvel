@@ -507,7 +507,7 @@ export type DashboardBody = {
 export type DataSourceBody = {
   /** What kind of database it is: `postgres` (PostgreSQL), `mysql` (MySQL 8.4 and later) or `sqlserver` (SQL Server 2017 and later). Its binding in each workspace is checked against it. Volvel reads MySQL and SQL Server sources and never writes to them. */
   connector: "postgres" | "mysql" | "sqlserver";
-  /** The worker pool that reads this source for extract models, for a database only a worker in a particular place can reach, such as inside a client's network. Without it, a worker of the default pool. Apps, its pages and scripts' `uses.sources` still reach it from the control plane. */
+  /** The worker pool that reads this source for extract models, for a database only a worker in a particular place can reach, such as inside a client's network. Without it, a worker of the default pool; a workspace's binding may name another. Where the binding says only workers reach the source, every read of it (its tables, Test, its rows and scripts' `uses.sources`) is a task on a worker of this pool, and nothing writes to it. Otherwise apps, its pages and scripts' `uses.sources` reach it from the control plane. */
   worker?: string;
   /** What it is for, in plain text. */
   description?: string;

@@ -244,8 +244,56 @@ export interface SourceReader {
   sample(table: string, columns: ReadColumn[], rows: number): Promise<SourceRow[]>;
   /** Every row (or every row past the watermark) of one moment, in chunks. */
   read(table: string, columns: ReadColumn[], options?: ReadOptions): SourceRead;
+  /**
+   * One statement the control plane compiled (decision 0024 §3), run in a read-only transaction
+   * that is rolled back after, cut off after `SELECT_MS`: its rows as text, within `limits`.
+   */
+  select(statement: SelectStatement, limits: SelectLimits): Promise<SelectAnswer>;
   /** Closes the connection. A reader is not used again. */
   close(): Promise<void>;
+}
+
+/** A statement the control plane compiled in the source's dialect, and the table it reads. */
+export interface SelectStatement {
+  sql: string;
+  parameters: unknown[];
+  /** The table it reads, named in the words when it is gone. */
+  table: string;
+}
+
+/** The most an answer holds: rows, and bytes of them as JSON. */
+export interface SelectLimits {
+  rows: number;
+  bytes: number;
+}
+
+/** A statement's rows, as text in the order of `columns`, and whether more were cut off by the limits. */
+export interface SelectAnswer {
+  columns: string[];
+  rows: SourceRow[];
+  more: boolean;
+}
+
+/** A statement a person or a script waits on is cut off after this (decision 0024 §3). */
+export const SELECT_MS = 15_000;
+
+/**
+ * The rows that fit `limits`: it stops before the row that would pass either, and says there
+ * were more. Every connector's `select` answers through it.
+ */
+export function fitted(columns: string[], rows: SourceRow[], limits: SelectLimits): SelectAnswer {
+  // The answer's own JSON, its column names and brackets, counts against its bytes too.
+  let bytes = Buffer.byteLength(JSON.stringify({ columns, rows: [], more: false }));
+  const kept: SourceRow[] = [];
+  for (const row of rows) {
+    const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (kept.length >= limits.rows || bytes + size > limits.bytes) {
+      return { columns, rows: kept, more: true };
+    }
+    bytes += size;
+    kept.push(row);
+  }
+  return { columns, rows: kept, more: false };
 }
 
 /** A fault reading a source, in the words `sourceProblem` gives it, with its code. */
@@ -647,6 +695,28 @@ export function openSourceReader(
         },
       };
     },
+
+    select: (statement, limits) =>
+      hold(async (db) => {
+        await db.query("begin transaction isolation level read committed, read only");
+        try {
+          await db.query(`select set_config('statement_timeout', '${SELECT_MS}', true)`);
+          const found = await db.query({
+            text: statement.sql,
+            values: statement.parameters,
+            rowMode: "array",
+          });
+          return fitted(
+            found.fields.map((field) => field.name),
+            found.rows as SourceRow[],
+            limits,
+          );
+        } catch (error) {
+          throw changedOr(error, path, statement.table);
+        } finally {
+          await db.query("rollback").catch(() => {});
+        }
+      }),
 
     async close() {
       const open = client;

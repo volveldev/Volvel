@@ -342,7 +342,7 @@ export const ERROR_CODES = {
   source_reached_by_workers: code(
     409,
     "This data source is reached only through a worker",
-    "Its binding says only workers of a pool reach it, so Volvel does not connect to it itself. The response names the pool. Its tables, Test and health go through a worker of that pool.",
+    "Its binding says only workers of a pool reach it, so Volvel does not connect to it itself. The response names the pool. Its tables, Test, health and scripts' reads of its rows go through a worker of that pool.",
   ),
   no_worker: code(
     503,
