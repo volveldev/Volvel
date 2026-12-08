@@ -28,7 +28,8 @@ import {
   updateRow,
   withData,
 } from "../kernel/data/rows.js";
-import { refuseWriteThroughWorkers } from "../kernel/data/source-reach.js";
+import { reachedByWorkers, refuseWriteThroughWorkers } from "../kernel/data/source-reach.js";
+import { scriptReadThroughWorker } from "../kernel/data/source-script-reads.js";
 import { openSource, servedSource, sourceFailure, sourceTable } from "../kernel/data/sources.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { readConnection, readGroupMember } from "../kernel/execution/bindings.js";
@@ -619,7 +620,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Read the data source a task reads",
           description:
-            "For an `extract` or `describe-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018), in the shape of its kind of database (`connector`). A binding made for another kind than its definition now declares is refused with 409. Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
+            "For an `extract`, `describe-source` or `read-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018), in the shape of its kind of database (`connector`). A binding made for another kind than its definition now declares is refused with 409. Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
           tags: ["worker protocol"],
           params: TaskParams,
           response: {
@@ -698,6 +699,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               // What a person's read asked of it (decision 0024 §10).
               ...(typeof task.request.op === "string" ? { op: task.request.op } : {}),
               ...(typeof model === "string" ? { model } : {}),
+              // For a script's read, the run and its script (decision 0024 §10).
+              ...(typeof task.request.run === "string" ? { run: task.request.run } : {}),
+              ...(typeof task.request.script === "string" ? { script: task.request.script } : {}),
               workerId: task.worker_id,
             },
           },
@@ -1262,13 +1266,46 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (!(script.uses.sources ?? []).includes(path)) {
             throw forbiddenBecause(`This needs a declared use of the data source "${path}".`);
           }
+          const at = { tenantId: run.tenant_id, workspaceId: run.workspace_id };
           // A source only workers reach is only read (decision 0024 §4), in the rows routes' words.
           if (body.op === "insert" || body.op === "update" || body.op === "delete") {
             await refuseWriteThroughWorkers(
               db,
-              { tenantId: run.tenant_id, workspaceId: run.workspace_id },
+              at,
               await pathNow(db, run.workspace_id, path, "data_source"),
             );
+          }
+          // Read through a worker of its pool, never by the script's own process (decision 0024 §9).
+          const reached = await pathNow(db, run.workspace_id, path, "data_source");
+          if (await reachedByWorkers(db, at, reached)) {
+            const result = await scriptReadThroughWorker(
+              kernel,
+              at,
+              {
+                source: reached,
+                table: body.table,
+                op: body.op,
+                args,
+                run: { id: run.id, script: run.script_path },
+              },
+              {
+                // Said once in the run's log while the read waits, so the run says what it waits for.
+                onWait: (words) =>
+                  void db
+                    .insertInto("run_log")
+                    .values({
+                      run_id: run.id,
+                      attempt: body.attempt,
+                      logged_at: new Date(),
+                      level: "info",
+                      message: words,
+                      fields: JSON.stringify({ source: reached }),
+                    })
+                    .execute()
+                    .catch(() => {}),
+              },
+            );
+            return { result };
           }
           let connector: NonNullable<RowTarget["connector"]> = "postgres";
           try {

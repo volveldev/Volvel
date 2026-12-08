@@ -12,6 +12,8 @@ By default a tenant does not think about workers. When a script has to run and n
 
 Some scripts must run somewhere in particular: inside a client's network, where a database that is not on the internet can be reached. A script says so with `worker`, in its definition, and names a pool. Only a worker that signed in with a credential for that pool takes it. The worker makes outbound calls only, so nothing needs to reach into the network.
 
+A script does not need to run in a client's pool to read a data source there. When the source's connection says it is reached by workers only, each read of it, a script's included, is asked of a worker of the source's pool, and the script can run anywhere.
+
 A script that names no pool runs in the **default pool**. The default pool is not a record: it always exists, and it cannot be made or removed, and no pool can be named `default`.
 
 ## The pieces

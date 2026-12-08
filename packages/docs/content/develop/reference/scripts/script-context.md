@@ -17,7 +17,7 @@ This page is the same for a script written in the console, whose function is `ex
 | `ctx.secret(name)` | The value of a secret the script declared, as a string. |
 | `ctx.variable(path)` | The value of a variable the script declared. Always a string. |
 | `ctx.table(table)` | A `TableClient` for a table the script declared. Typed when given the table's definition. |
-| `ctx.source(path).table(name)` | A `TableClient` for a table of a data source the script declared. `as` has no effect there. |
+| `ctx.source(path).table(name)` | A `TableClient` for a table of a data source the script declared. `as` has no effect there. For a source reached only through workers, see below. |
 | `ctx.files` | `put(name, content, contentType?)` stores a file in the workspace and gives `{ id }`, at most 25 MB. `get(id)` gives `{ name, contentType, content }`. |
 | `ctx.events.publish(event, payload)` | Publishes an event the script declared, with a payload checked against the event's schema. Its subscribers are started before the call returns. |
 | `ctx.log` | `debug`, `info`, `warn` and `error`, each `(message, fields?)`. Each line is kept with the run. |
@@ -51,6 +51,19 @@ This page is the same for a script written in the console, whose function is `ex
 | `delete(id)` | Removes a row. |
 | `aggregate(options?)` | Counts, sums, averages, least and most, over the rows or over groups. `group` up to 3 columns (a date can be gathered with `created_at:month`, `day`, `week` or `year`), `measures` up to 5 (`count`, `count:column`, `sum:column`, `avg:column`, `min:column`, `max:column`), `filter`, `sort`, and `limit` (default 200, at most 1,000). Gives `{ items, truncated }`. |
 | `as(principalId)` | The same table as one person sees it: its row rules apply as they would to that person. Use `ctx.table(orders).as(ctx.run.startedBy.id)` in a script started from an app. |
+
+### A source reached only through workers
+
+A data source whose connection in the workspace says it is reached by **workers only** (a database on a client's network) is read through a worker of its pool, whatever pool the script runs on. The script's own process is never given the source's password. The same calls work, with these differences:
+
+| Call | Through a worker |
+| --- | --- |
+| `find(options?)` | Read by a worker of the source's pool. At most 200 rows at a time, whatever `limit` says; page with `offset`. Rows of more than about 240 KB at once fail: ask for fewer. |
+| `get(id)` | Read by a worker of the source's pool. |
+| `insert`, `insertMany`, `update`, `delete` | Refused before anything reaches the source: `409 source_read_only`. Volvel only reads such a source. |
+| `aggregate(options?)` | Refused: read the rows with `find` and total them in the script. |
+
+The columns are the ones a worker last read of the table. A read is answered at once when no worker of the pool has been seen for a minute: 'No worker of the "clinic" pool is online to read "lab" (last seen …). Start one, then try again.' Otherwise it waits up to 30 seconds for one, and a read still waiting after a second says so in the run's log: 'Waiting for a worker of the "clinic" pool to read "lab".' Each time a worker is given the source for a read, the audit log says `data_source.served` with the run and the script.
 
 A filter is a condition `{ column, op?, value? }` or `{ and: [...] }` or `{ or: [...] }`. `op` is `eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `has`, `contains`, `not_contains` or `is_null`.
 

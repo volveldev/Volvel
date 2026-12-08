@@ -1,3 +1,4 @@
+import { openExternalMysql, relayedDb } from "@volvel/db";
 import {
   createTestMysql,
   sourceEngineMissing,
@@ -5,6 +6,9 @@ import {
 } from "@volvel/db/testing-sources";
 import { openSourceReader, type SourceReader, type SourceRow } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { findRows, getRow } from "./kernel/data/rows.js";
+import { describedRowTarget, rowsOfAnswer } from "./kernel/data/source-script-reads.js";
+import { mysqlSourceTables } from "./kernel/data/sources-mysql.js";
 
 /**
  * The worker's reader of a MySQL source (decision 0023, #590), against #586's MySQL 8.4, read by a
@@ -406,6 +410,55 @@ describe.skipIf(missing)("a MySQL source, read on a worker", () => {
       );
     } finally {
       await reader.close();
+    }
+  });
+
+  test("a statement the control plane compiled gives, through the worker, the rows a direct read gives", async () => {
+    if (!db) throw new Error("no MySQL");
+    // As the control plane reads a source it reaches (decision 0023), and as a script reads one only
+    // workers reach (decision 0024 §9): the same statement, compiled by the same row layer.
+    const direct = openExternalMysql({
+      host: db.host,
+      port: db.port,
+      database: db.database,
+      user: db.readUser,
+      password: db.readPassword,
+      tls: "encrypt",
+    });
+    const reader = openSourceReader("vetsupply", served());
+    try {
+      const table = (await mysqlSourceTables(direct, db.database)).find(
+        (one) => one.name === "products",
+      );
+      if (!table) throw new Error("no products");
+      const [described] = await reader.describe(["products"]);
+      if (!described) throw new Error("not described");
+      const target = describedRowTarget(described, "mysql", db.database);
+      const through = relayedDb("mysql", async (statement) =>
+        rowsOfAnswer(
+          await reader.select(
+            { ...statement, parameters: [...statement.parameters], table: "products" },
+            { rows: 201, bytes: 240 * 1024 },
+          ),
+          target,
+        ),
+      );
+      for (const query of [{ sort: ["sku"] }, { filter: { column: "in_stock", value: true } }]) {
+        const viaWorker = await findRows(through, target, query);
+        expect(viaWorker.items.length).toBeGreaterThan(0);
+        expect(viaWorker).toEqual(await findRows(direct, table, query));
+      }
+      expect(await getRow(through, target, "A-1")).toEqual(await getRow(direct, table, "A-1"));
+      // Its transaction is read-only, whatever the statement.
+      await expect(
+        reader.select(
+          { sql: "create table should_not_be (id int)", parameters: [], table: "products" },
+          { rows: 1, bytes: 1024 },
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await reader.close();
+      await direct.destroy();
     }
   });
 });

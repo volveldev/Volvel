@@ -106,6 +106,29 @@ export function diagnose(run: FailedRun): Diagnosis | undefined {
       next: `Set it under ${named.label}, then run it again.`,
       ...(named.section ? { section: named.section } : {}),
     };
+  // A data source's read (`ctx.source`): Volvel's own answers, never a service's. A source only
+  // workers reach is read by a worker of its pool, and only read (decision 0024).
+  const noWorker =
+    /answered 503: No worker of (the "[^"]+" pool|the default pool) (?:is online|answered in \d+ seconds) to read (?:the data source )?"([^"]+)"/.exec(
+      text,
+    );
+  if (noWorker)
+    return {
+      cause: `No worker of ${noWorker[1]} was there to read the data source "${noWorker[2]}", which only workers of that pool reach.${exhausted}`,
+      next: "Start a worker of that pool where it can reach the source, then run it again. Workers lists the pools and when each was last seen.",
+    };
+  const readOnly = /answered 409: "([^"]+)" is reached only through a worker\b/.exec(text);
+  if (readOnly)
+    return {
+      cause: `The script tried to change rows of the data source "${readOnly[1]}", which Volvel only reads: only a worker reaches it.`,
+      next: "Only read its rows, and keep what the script writes in a table of the workspace.",
+    };
+  const source = /answered (?:409|413|50[24]): [^\n]*?\bdata source "([^"]+)"/.exec(text);
+  if (source)
+    return {
+      cause: `Reading the data source "${source[1]}" failed, in the words above.${exhausted}`,
+      next: "Check it under Data, Data sources, where Test reaches it, then run it again.",
+    };
   const limit = /took longer than its limit of (\d+) seconds/.exec(text);
   if (limit)
     return {

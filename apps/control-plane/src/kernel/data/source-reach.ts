@@ -165,6 +165,13 @@ export async function awaitTask(
       .selectAll()
       .where("id", "=", task.id)
       .executeTakeFirstOrThrow()) as TaskRow;
+    // Ended by the sweep before any worker took it: no worker answered, said as one (#595).
+    if (now.status === "failed" && now.started_at === null) {
+      armed.cancel();
+      throw noWorker(
+        (await noReaderFor(kernel.db, now)) ?? noWorkerForSource(options.source, now.pool),
+      );
+    }
     if (now.status === "succeeded" || now.status === "failed") {
       armed.cancel();
       return now;

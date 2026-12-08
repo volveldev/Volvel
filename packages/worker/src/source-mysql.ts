@@ -27,8 +27,10 @@ import {
   CONNECT_MS,
   columnChanged,
   FETCH_ROWS,
+  fitted,
   type ReadColumn,
   type ReadSummary,
+  SELECT_MS,
   type ServedMysql,
   SOURCE_STATEMENT_MS,
   type SourceAllowance,
@@ -40,6 +42,14 @@ import {
   sourceGuard,
   sourceWords,
 } from "./source.js";
+
+/** A `bit` value as the unsigned number its bytes hold, as text. */
+const bitText = (bytes: Buffer | null) => {
+  if (bytes == null) return null;
+  let value = 0n;
+  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
+  return value.toString();
+};
 
 /** How long a source may wait for the reader to take rows before it closes the connection: past the idle limit. */
 const NET_WRITE_SECONDS = 600;
@@ -280,6 +290,42 @@ export function openMysqlReader(
           return read.map(shaped);
         } catch (error) {
           throw changedOr(error, path, table);
+        } finally {
+          await run(db, "rollback").catch(() => {});
+        }
+      }),
+
+    select: (statement, limits) =>
+      hold(async (db) => {
+        // This connection reads one statement for its task, so its limit is the statement's.
+        await run(db, `set session max_execution_time = ${SELECT_MS}`);
+        await run(db, "start transaction read only");
+        try {
+          const [rows, fields] = await new Promise<[Value[][], { name: string }[]]>(
+            (resolve, reject) => {
+              db.query(
+                {
+                  sql: statement.sql,
+                  values: statement.parameters,
+                  rowsAsArray: true,
+                  // A `bit` as its number, as the control plane's own read gives it; all else as text.
+                  typeCast: (field) =>
+                    field.type === "BIT" ? bitText(field.buffer()) : field.string(),
+                },
+                (error, found, described) =>
+                  error
+                    ? reject(error)
+                    : resolve([found as Value[][], (described ?? []) as { name: string }[]]),
+              );
+            },
+          );
+          return fitted(
+            fields.map((field) => field.name),
+            rows as SourceRow[],
+            limits,
+          );
+        } catch (error) {
+          throw changedOr(error, path, statement.table);
         } finally {
           await run(db, "rollback").catch(() => {});
         }

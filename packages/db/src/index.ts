@@ -33,6 +33,12 @@ export {
   type JobState,
   MAX_GROUP_LIMIT,
 } from "./queue.js";
+export {
+  type Relay,
+  type RelayedEngine,
+  type RelayedStatement,
+  relayedDb,
+} from "./relayed.js";
 export { type TenantHandle, TenantRouter } from "./router.js";
 export type {
   AssistantActionStatus,
