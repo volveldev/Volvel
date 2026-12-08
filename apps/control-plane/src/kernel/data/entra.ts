@@ -68,6 +68,17 @@ interface ReadCertificate {
   notAfter: string;
 }
 
+/** The first PEM block of a label, found by position, not by a pattern: the text is the user's. */
+function pemBlock(pem: string, label: string): string | undefined {
+  const begin = `-----BEGIN ${label}-----`;
+  const end = `-----END ${label}-----`;
+  const start = pem.indexOf(begin);
+  if (start < 0) return undefined;
+  const stop = pem.indexOf(end, start + begin.length);
+  if (stop < 0 || stop === start + begin.length) return undefined;
+  return pem.slice(start, stop + end.length);
+}
+
 /**
  * Reads a certificate and its unencrypted private key, given as PEM (decision 0025 §2): refuses a
  * `.pfx`, a key with a password, a key that is not the certificate's, a key that is not RSA, and a
@@ -86,12 +97,11 @@ export function readCertificate(pem: string, now = Date.now()): ReadCertificate 
     throw badRequest(
       `The private key has a password, and Volvel takes it without one, sealed. Remove the password with: ${OPENSSL_KEY}`,
     );
-  const certificateText = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/.exec(
-    pem,
-  )?.[0];
-  const keyText = /-----BEGIN (RSA |EC )?PRIVATE KEY-----[\s\S]+?-----END \1PRIVATE KEY-----/.exec(
-    pem,
-  )?.[0];
+  const certificateText = pemBlock(pem, "CERTIFICATE");
+  const keyText =
+    pemBlock(pem, "PRIVATE KEY") ??
+    pemBlock(pem, "RSA PRIVATE KEY") ??
+    pemBlock(pem, "EC PRIVATE KEY");
   if (!certificateText || !keyText)
     throw badRequest(
       `Give the certificate and its private key together, as PEM: both "BEGIN CERTIFICATE" and "BEGIN PRIVATE KEY". A .pfx file is turned into one with: ${OPENSSL_PFX}`,
