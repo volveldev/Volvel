@@ -1,0 +1,43 @@
+schemaVersion: 1
+body:
+  description: "VetSupply's catalog, copied from its MySQL database: each product, what it costs now and whether VetSupply has it. Each night only the products changed since the last copy are read, and merged on the SKU."
+  extract:
+    source: vetsupply
+    table: product
+    rename:
+      updated_at: changed_at
+    zones:
+      updated_at: America/Chicago
+  writeMode: merge
+  mergeKey:
+    - sku
+  incremental:
+    by: changed_at
+    lookback: 1 day
+  columns:
+    sku:
+      description: "VetSupply's code for the product, the same as the sku of Fernhill's inventory lines."
+    list_price:
+      description: What VetSupply asks for it now, in dollars. MySQL's decimal(9,2).
+    in_stock:
+      description: "Whether VetSupply has it to send: MySQL's tinyint(1), read as true or false."
+    changed_at:
+      description: "When VetSupply last changed the row: its updated_at, which VetSupply keeps in Central time without a zone, read as Chicago time."
+  triggers:
+    - type: schedule
+      cron: 0 3 * * *
+      timezone: America/Los_Angeles
+  tests:
+    - type: not_null
+      column: sku
+    - type: unique
+      columns:
+        - sku
+    - type: accepted_values
+      column: category
+      values:
+        - Vaccines
+        - Medicines
+        - Anaesthesia
+        - Consumables
+        - Diets

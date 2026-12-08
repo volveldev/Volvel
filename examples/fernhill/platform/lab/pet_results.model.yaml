@@ -1,0 +1,50 @@
+schemaVersion: 1
+body:
+  description: "Each lab result beside the pet it is for and the pet's clinic: the analyser's results joined to Fernhill's pets by the pet's label."
+  sql: |
+    select r.result_id,
+        c.code as clinic,
+        p.label as pet,
+        p.species,
+        r.test_code,
+        r.test_name,
+        r.value,
+        r.unit,
+        r.ref_low,
+        r.ref_high,
+        r.abnormal,
+        r.taken_at
+      from "lab/results" r
+      join pets p on p.label = r.patient
+      join clinics c on c.id = p.clinic
+  columns:
+    clinic:
+      description: "The pet's clinic: riverside, where the analyser is, for every result."
+    pet:
+      description: "The pet, by its label: its name and its owner's."
+    abnormal:
+      description: Whether the analyser flagged the result outside its reference range.
+    taken_at:
+      description: When the sample was run.
+  # A clinic's group reads its own pets' results, as with `pets`, which this reads through
+  # `clinic.code`. A pet owner does not read this table: their pet's results reach them by a vet.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: result_id
+    - type: unique
+      columns:
+        - result_id
+    - type: sql
+      name: abnormal_is_out_of_range
+      description: A result the analyser flagged abnormal is outside its reference range.
+      sql: |
+        select result_id, pet, test_code, value, ref_low, ref_high
+          from this
+          where abnormal and value between ref_low and ref_high

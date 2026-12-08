@@ -1,0 +1,42 @@
+schemaVersion: 1
+body:
+  description: "Riverside's lab results, copied from the analyser's SQL Server in the clinic by a worker on the clinic's network: each night only the results changed since the last copy, merged on the analyser's number for the result."
+  extract:
+    source: lab
+    table: result
+    rename:
+      updated_at: changed_at
+    zones:
+      taken_at: America/Los_Angeles
+      updated_at: America/Los_Angeles
+  writeMode: merge
+  mergeKey:
+    - result_id
+  incremental:
+    by: changed_at
+    lookback: 1 day
+  columns:
+    result_id:
+      description: "The analyser's number for the result."
+    patient:
+      description: "The pet as the clinic's system named it to the analyser: its label, such as Biscuit (George Lewis)."
+    value:
+      description: "The result, in unit. SQL Server's decimal(9,2)."
+    abnormal:
+      description: "Whether the analyser flagged it outside the reference range: SQL Server's bit, read as true or false."
+    taken_at:
+      description: When the sample was run. The analyser keeps Pacific time without a zone; it is read as Los Angeles time.
+    changed_at:
+      description: "When the analyser last changed the row: its updated_at, read as Los Angeles time. A corrected result moves it."
+  triggers:
+    - type: schedule
+      cron: 30 2 * * *
+      timezone: America/Los_Angeles
+  tests:
+    - type: not_null
+      column: result_id
+    - type: unique
+      columns:
+        - result_id
+    - type: not_null
+      column: patient

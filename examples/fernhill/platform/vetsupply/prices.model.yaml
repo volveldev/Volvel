@@ -1,0 +1,38 @@
+schemaVersion: 1
+body:
+  description: "Every price VetSupply has asked for each product, copied from its MySQL database: one row a change, from the day it took effect. Each night only the changes entered or corrected since the last copy are read, and merged on VetSupply's number for the change."
+  extract:
+    source: vetsupply
+    table: price_change
+    rename:
+      updated_at: changed_at
+    zones:
+      effective_at: America/Chicago
+      updated_at: America/Chicago
+  writeMode: merge
+  mergeKey:
+    - change_id
+  incremental:
+    by: changed_at
+    lookback: 1 day
+  columns:
+    change_id:
+      description: "VetSupply's number for the change."
+    price:
+      description: The price from effective_at on, in dollars.
+    effective_at:
+      description: When the price took effect, in Central time at VetSupply, read as Chicago time.
+    changed_at:
+      description: When VetSupply entered or last corrected the change, read as Chicago time. A correction made days later moves it.
+  triggers:
+    - type: schedule
+      cron: 0 3 * * *
+      timezone: America/Los_Angeles
+  tests:
+    - type: not_null
+      column: change_id
+    - type: unique
+      columns:
+        - change_id
+    - type: not_null
+      column: sku
