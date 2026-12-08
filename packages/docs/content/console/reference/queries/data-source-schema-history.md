@@ -52,6 +52,7 @@ When a change breaks an extract, each SQL model downstream is checked against th
 
 | Where | What |
 | --- | --- |
+| The source's page | The findings at the top, under "Changes that break an extract" |
 | The extract's editor | The finding, with what to do |
 | A broken model's editor | "A change in <source> breaks this model: <Postgres's words>" |
 | The pipeline graph | The extract and the models that break are marked, in the graph and its list view |
