@@ -690,6 +690,40 @@
               "table"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "description": "A rule in SQL: a SELECT of the rows that break it, from `this`, the rows the run is writing. It passes when it gives none.",
+            "properties": {
+              "type": {
+                "const": "sql",
+                "description": "Always `sql`."
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$",
+                "maxLength": 63,
+                "description": "Its name, unique among the model's tests: small letters, digits and `_`, as `completed_not_over_visits`."
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "What the rule means, said on the run's page when it fails."
+              },
+              "sql": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000,
+                "description": "One SELECT of the rows that break the rule. `this` names the rows the run is writing: every row for a replace, the rows added or changed for an append or a merge, and only the window's for an incremental or partitioned model. It may read the tables the model may read, by path. It is checked as a model's SQL is."
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "sql"
+            ],
+            "additionalProperties": false
           }
         ]
       }

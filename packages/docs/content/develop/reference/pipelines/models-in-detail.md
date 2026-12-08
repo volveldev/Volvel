@@ -205,8 +205,31 @@ incremental:
 | `unique` | Two rows hold the same values in `columns` (one to five of them). | Looks at the whole table, since a row written now may repeat one written before. |
 | `accepted_values` | A row's `column` is not one of `values` (up to 200). | An empty value passes. A number is matched as a number. |
 | `references` | A row's `column` is not in the `to` column of `table`, a table or a derived table. `to` is `id` when left out. | An empty value passes. |
+| `sql` | Its `sql`, a SELECT of the rows that break a rule, gives any row. | `name` is required and no other test of the model has it. `description` says what the rule means. See [SQL tests](#sql-tests). |
 
 All but `unique` look at the rows the run wrote: every row for `replace`, and for `append` and `merge` the rows added or changed by this run. A run that wrote no row passes them. A failed test keeps the count of rows that broke it, and up to 5 of them, by the table's column names. For `unique`, up to 5 values with the number of rows that hold each. Each failure is also said in a sentence, such as `"clinic" holds a value not in its list in 1 row.`
+
+### SQL tests
+
+A SQL test holds the rows to a rule the other tests cannot say, such as a day's completed visits never being more than its visits:
+
+```yaml
+tests:
+  - type: sql
+    name: completed_not_over_visits
+    description: A day's completed visits are never more than its visits.
+    sql: |
+      select day, clinic, visits, completed
+        from this
+        where completed > visits
+```
+
+- **`this`** is the rows the run is writing, by the derived table's column names, with `id`, `created_at` and `updated_at`. It is the rows the other tests look at: every row for `replace`; the rows added or changed for `append` and `merge`; the current versions opened or changed for `history`; and for an incremental or partitioned model, only the rows of the run's window, never the rest of the table. A run that wrote no row gives `this` no row, so the test passes.
+- **It may read** the tables and derived tables the model may read, by path, beside `this`. Its own table is `this`, never its path.
+- **It is checked as a model's SQL is**: one SELECT, no writes, only the functions a query may call, no parameters, and only names the workspace has. It must read `this`. `volvel build`, every deploy and the console's editor check it. A deploy also asks Postgres to describe it against the table, so a column the table lacks refuses the deploy in Postgres's words: `Postgres cannot run the test` followed by the test's name and Postgres's error.
+- **When it runs**, it runs in the run's transaction after the write, with the run's statement timeout. Its rows are counted, and only the first 20 are read and kept, with its columns in the order the SELECT gives them. A SQL test that gives a row fails the run as `tests failed`, says `The test "completed_not_over_visits" found 3 rows that break its rule: A day's completed visits are never more than its visits.`, and the table keeps the rows it had. The run's page and `volvel run` show its name, its description, the count and those rows.
+
+For how to write one, see [Hold a model's rows to a rule](../../how-to/pipelines/test-a-models-rows).
 
 ## Statuses
 

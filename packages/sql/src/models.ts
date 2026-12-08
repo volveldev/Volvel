@@ -8,6 +8,7 @@ import {
   isExtractModel,
   lookbackParts,
   MODEL_KIND,
+  MODEL_TEST_THIS,
   type ModelBody,
   type ModelExtract,
   type ModelPlace,
@@ -41,7 +42,9 @@ import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./p
  * - every column the body names (mergeKey, notes, display, indexes, rules, tests)
  *   is one the SELECT gives;
  * - a column refers to a table, never to a derived table; the rules of a
- *   derived table only let people read; its triggers can all hold at once.
+ *   derived table only let people read; its triggers can all hold at once;
+ * - each SQL test is one SELECT a query could run, reading `this` and the
+ *   tables the model may read, with a name no other test has (#629).
  *
  * A code model (`language: typescript`, decision 0017) is checked the same way, with its inputs
  * taken from `reads` and its columns from its declared `output`, typed by the one map of
@@ -233,6 +236,7 @@ export async function checkModels(
     const body = model.body;
     const writeMode = body.writeMode ?? "replace";
     checkBody(model, scope, modelPaths, say);
+    await checkSqlTests(model, scope, known, say);
     if (!checkShape(model, say)) {
       reads.set(model.path, []);
       nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs: [] });
@@ -417,9 +421,16 @@ function located(
       field === "/path"
         ? 1
         : (fields[top] ?? (top === "mergeKey" ? fields.writeMode : undefined) ?? fields[""]);
-    problem.file = sql
-      ? { name: model.place.file, ...fileAt(model.place, sql) }
-      : { name: model.place.file, ...(line !== undefined ? { line } : {}) };
+    // A SQL test's SQL is placed by its own block (#629); a test whose SQL is not a block, on
+    // the line of `tests:`.
+    const test = /^\/body\/tests\/(\d+)\/sql$/.exec(field);
+    const testPlace = test ? model.place.tests?.[Number(test[1])] : undefined;
+    problem.file =
+      sql && testPlace
+        ? { name: model.place.file, ...fileAt(testPlace, sql) }
+        : sql && !test
+          ? { name: model.place.file, ...fileAt(model.place, sql) }
+          : { name: model.place.file, ...(line !== undefined ? { line } : {}) };
   } else if (model.file !== undefined) {
     problem.file = { name: model.file };
   }
@@ -442,6 +453,79 @@ export function modelProblemText(problem: ModelProblem): string {
     return `${problem.file.name} (model ${problem.model}): ${problem.field}${where} ${problem.message}`;
   }
   return `${problem.model} (model): ${problem.field}${where} ${problem.message}`;
+}
+
+/**
+ * A model's SQL tests (#629): each one SELECT that a query could run, checked as the model's own
+ * SQL is, reading `this` (the rows the run is writing) and the tables the model may read, with no
+ * parameters; and each with a name of its own among the model's tests. The columns it names are
+ * the database's to know: the deploy describes it.
+ */
+async function checkSqlTests(
+  model: ModelInput,
+  scope: ModelScope,
+  known: ReadonlySet<string>,
+  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
+): Promise<void> {
+  const names = new Set<string>();
+  for (const [index, test] of (model.body.tests ?? []).entries()) {
+    if (test.type !== "sql") continue;
+    if (names.has(test.name)) {
+      say(
+        `/body/tests/${index}/name`,
+        `Two tests are called \`${test.name}\`. Give each SQL test a name of its own.`,
+      );
+    }
+    names.add(test.name);
+    const field = `/body/tests/${index}/sql`;
+    let checked: CheckedQuery;
+    try {
+      checked = await checkQuery(test.sql, {
+        schema: "q",
+        tables: new Set([...known, MODEL_TEST_THIS]),
+        anyTable: true,
+      });
+    } catch (error) {
+      if (!(error instanceof QueryRefused)) throw error;
+      say(
+        field,
+        error.message.replace("A query reads", "A test's SQL reads"),
+        error.line !== undefined && error.column !== undefined
+          ? { line: error.line, column: error.column }
+          : undefined,
+      );
+      continue;
+    }
+    if (checked.parameters > 0) {
+      say(
+        field,
+        `A test is given nothing when it runs, so its SQL takes no parameters: it uses $${checked.parameters}.`,
+      );
+    }
+    if (!checked.tables.includes(MODEL_TEST_THIS)) {
+      say(
+        field,
+        "A SQL test reads `this`, the rows the run is writing, and gives the ones that break its rule: `select … from this where …`.",
+      );
+    }
+    for (const read of checked.reads) {
+      const at = { line: read.line, column: read.column };
+      if (read.name === MODEL_TEST_THIS) continue;
+      if (read.name === model.path) {
+        say(
+          field,
+          `A test reads the rows the run is writing as \`this\`, not by the model's path "${read.name}".`,
+          at,
+        );
+      } else if (!known.has(read.name) && !scope.anyTable) {
+        say(
+          field,
+          `${noTable(read.name, scope, nearestNames(read.name, known))} A table is named by its path, in double quotes when it has a "/" or a "-".`,
+          at,
+        );
+      }
+    }
+  }
 }
 
 /** What the body says that the SQL has no part in. */
@@ -948,7 +1032,7 @@ function checkColumns(
       for (const [place, name] of test.columns.entries()) {
         missing(`/body/tests/${index}/columns/${place}`, name);
       }
-    } else {
+    } else if (test.type !== "sql") {
       missing(`/body/tests/${index}/column`, test.column);
     }
   });

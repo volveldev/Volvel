@@ -594,3 +594,93 @@ describe("a code model, checked by the same check (decision 0017)", () => {
     ]);
   });
 });
+
+describe("a rule in SQL (#629)", () => {
+  const rule = (sql: string, name = "the_rule") => ({ type: "sql" as const, name, sql });
+  const ruled = (...tests: ReturnType<typeof rule>[]) =>
+    model("sales/daily", "select region, sum(amount) as total from orders group by 1", { tests });
+
+  test("one SELECT of `this` and the tables the model may read passes", async () => {
+    expect(
+      await messages([
+        ruled(
+          rule("select region from this where total < 0"),
+          rule(
+            "select t.region from this t join customers c on c.region = t.region where false",
+            "other",
+          ),
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  test("one that writes, calls what it may not, takes a parameter or reads no `this` is refused, in words", async () => {
+    const said = async (sql: string) => (await messages([ruled(rule(sql))])).join("\n");
+    expect(await said("delete from this")).toContain(
+      "sales/daily (model): /body/tests/0/sql: Only SELECT is allowed. A test's SQL reads, and changes nothing.",
+    );
+    expect(await said("select set_config('a', 'b', false) from this")).toContain(
+      "The function set_config() is not one a query may call.",
+    );
+    expect(await said("with gone as (delete from orders returning *) select * from this")).toMatch(
+      /\/body\/tests\/0\/sql/,
+    );
+    expect(await said("select * from this where total > $1")).toContain(
+      "A test is given nothing when it runs, so its SQL takes no parameters: it uses $1.",
+    );
+    expect(await said("select * from orders where amount < 0")).toContain(
+      "A SQL test reads `this`, the rows the run is writing",
+    );
+  });
+
+  test("one that names a table the workspace lacks, or the model's own by path, is refused on its place", async () => {
+    expect(await messages([ruled(rule("select *\nfrom this join ordrs on true"))])).toEqual([
+      'sales/daily (model): /body/tests/0/sql line 2, column 16 of the SQL: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+    ]);
+    expect(
+      (await messages([ruled(rule('select * from this, "sales/daily"'))])).join("\n"),
+    ).toContain("A test reads the rows the run is writing as `this`, not by the model's path");
+  });
+
+  test("two with one name are refused", async () => {
+    expect(
+      await messages([
+        ruled(rule("select * from this where false"), rule("select * from this where false")),
+      ]),
+    ).toEqual([
+      "sales/daily (model): /body/tests/1/name: Two tests are called `the_rule`. Give each SQL test a name of its own.",
+    ]);
+  });
+
+  test("a problem in its SQL is said on the file's line, and the console writes it as a block", async () => {
+    const content =
+      "schemaVersion: 1\nbody:\n  sql: |\n    select region from orders\n  tests:\n    - type: not_null\n      column: region\n    - type: sql\n      name: the_rule\n      sql: |\n        select *\n          from this join ordrs on true\n";
+    const result = modelPlace("platform/sales/daily.model.yaml", content);
+    if (!result || !("place" in result)) throw new Error(JSON.stringify(result));
+    expect(result.place.tests).toEqual({ 1: { line: 11, indent: 8 } });
+    const { manifests } = parseResourceFiles([{ path: "sales/daily.model.yaml", content }]);
+    const { models, scope } = modelsOf(manifests, {
+      places: new Map([["sales/daily", result.place]]),
+      tables: ["orders"],
+    });
+    expect((await checkModels(models, scope)).problems.map(modelProblemText)).toEqual([
+      'platform/sales/daily.model.yaml:12:26: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+    ]);
+
+    const [written] = renderResourceFiles(
+      [
+        {
+          kind: "model",
+          schemaVersion: 1,
+          path: "m",
+          ownership: "ui",
+          body: { sql: "select 1 as x", tests: [rule("select * from this where x < 0")] },
+        },
+      ],
+      [modelKind],
+    );
+    expect(written?.content).toMatch(/ {6}sql: \|-?\n {8}select \* from this where x < 0/);
+    const back = parseResourceFiles([written as { path: string; content: string }]);
+    expect(back.manifests[0]?.body.tests).toEqual([rule("select * from this where x < 0")]);
+  });
+});

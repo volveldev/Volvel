@@ -1688,8 +1688,26 @@ export const HISTORY_GONE = ["close", "keep"] as const;
 /** What starts a model's run, beside a person, the CLI or the API asking for one. */
 export const MODEL_TRIGGER_TYPES = ["schedule", "manual", "inputs"] as const;
 
-/** The basic tests a model's run holds its rows to before they are kept. */
-export const MODEL_TEST_TYPES = ["not_null", "unique", "accepted_values", "references"] as const;
+/**
+ * The tests a model's run holds its rows to before they are kept: the four basic ones, and a rule
+ * in SQL, a SELECT of the rows that break it (#629).
+ */
+export const MODEL_TEST_TYPES = [
+  "not_null",
+  "unique",
+  "accepted_values",
+  "references",
+  "sql",
+] as const;
+
+/** The name a SQL test calls the rows the run is writing by (#629). */
+export const MODEL_TEST_THIS = "this";
+
+/** How many of the rows that broke a SQL test a run keeps to show (#629). */
+export const MODEL_SQL_TEST_SAMPLE = 20;
+
+/** The longest a SQL test's SELECT may be. */
+export const MAX_MODEL_TEST_SQL_LENGTH = 10_000;
 
 /** The defaults of an `inputs` trigger: how long its inputs are quiet, and the longest it waits. */
 export const MODEL_INPUTS_QUIET_SECONDS = 60;
@@ -2167,6 +2185,36 @@ export const modelKind: KindDefinition = {
               required: ["type", "column", "table"],
               additionalProperties: false,
             },
+            {
+              type: "object",
+              description:
+                "A rule in SQL: a SELECT of the rows that break it, from `this`, the rows the run is writing. It passes when it gives none.",
+              properties: {
+                type: { const: "sql", description: "Always `sql`." },
+                name: {
+                  type: "string",
+                  pattern: "^[a-z][a-z0-9_]*$",
+                  maxLength: 63,
+                  description:
+                    "Its name, unique among the model's tests: small letters, digits and `_`, as `completed_not_over_visits`.",
+                },
+                description: {
+                  type: "string",
+                  minLength: 1,
+                  maxLength: 500,
+                  description: "What the rule means, said on the run's page when it fails.",
+                },
+                sql: {
+                  type: "string",
+                  minLength: 1,
+                  maxLength: MAX_MODEL_TEST_SQL_LENGTH,
+                  description:
+                    "One SELECT of the rows that break the rule. `this` names the rows the run is writing: every row for a replace, the rows added or changed for an append or a merge, and only the window's for an incremental or partitioned model. It may read the tables the model may read, by path. It is checked as a model's SQL is.",
+                },
+              },
+              required: ["type", "name", "sql"],
+              additionalProperties: false,
+            },
           ],
         },
       },
@@ -2236,7 +2284,8 @@ export type ModelTest =
   | { type: "not_null"; column: string }
   | { type: "unique"; columns: string[] }
   | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
-  | { type: "references"; column: string; table: string; to?: string };
+  | { type: "references"; column: string; table: string; to?: string }
+  | { type: "sql"; name: string; description?: string; sql: string };
 
 /** How a history model keeps versions (decision 0020 §1). */
 export interface ModelHistory {

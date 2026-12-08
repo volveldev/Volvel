@@ -25,7 +25,8 @@ export type ModelTest =
   | { type: "not_null"; column: string }
   | { type: "unique"; columns: string[] }
   | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
-  | { type: "references"; column: string; table: string; to?: string };
+  | { type: "references"; column: string; table: string; to?: string }
+  | { type: "sql"; name: string; description?: string; sql: string };
 
 /** What a code model's code may use at run time, as a script's (decision 0017 §1). */
 export interface CodeModelUses {
@@ -438,5 +439,8 @@ export function testText(test: ModelTest): string {
           : `${test.column || "The column"} is one of ${test.values.length} values.`;
     case "references":
       return `Every ${test.column || "value"} is in ${test.table || "another table"}${test.to && test.to !== "id" ? `.${test.to}` : ""}.`;
+    case "sql":
+      // A rule in SQL says what it means when it says so, else its name.
+      return test.description || test.name || "A rule in SQL.";
   }
 }

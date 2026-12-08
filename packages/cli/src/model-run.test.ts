@@ -423,3 +423,52 @@ test("a path that is no deployed model is said plainly", async () => {
     err: expect.stringContaining('no deployed model "nope"'),
   });
 });
+
+test("a rule in SQL that failed is said with its name, what it means, the count and its first rows (#629)", async () => {
+  const sample = Array.from({ length: 20 }, (_, at) => ({
+    day: `2026-03-${String(at + 1).padStart(2, "0")}`,
+    visits: 3,
+    completed: 4,
+  }));
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "failed", error: "daily failed its tests" }),
+      modelRuns: [
+        modelRun("m1", "daily", "tests_failed", {
+          rows: { inserted: null, updated: null, deleted: null },
+          error: {
+            code: "tests_failed",
+            message:
+              'A test of the rows failed, so they were not kept: the table holds the rows it had. The test "completed_not_over_visits" found 31 rows that break its rule: Completed visits are never more than visits.',
+          },
+          tests: [
+            { test: { type: "not_null", column: "day" }, passed: true, failing: 0, sample: [] },
+            {
+              test: {
+                type: "sql",
+                name: "completed_not_over_visits",
+                description: "Completed visits are never more than visits.",
+                sql: "select day, visits, completed from this where completed > visits",
+              },
+              passed: false,
+              failing: 31,
+              sample,
+              columns: ["day", "visits", "completed"],
+            },
+          ],
+        }),
+      ],
+    },
+  ];
+  const failed = await cli(["run", "daily"]);
+  expect(failed.code).toBe(1);
+  const lines = failed.out.split("\n");
+  const at = lines.indexOf(
+    "  completed_not_over_visits: 31 rows break it. Completed visits are never more than visits. The first 20:",
+  );
+  expect(at).toBeGreaterThan(0);
+  expect(lines[at - 1]).toMatch(/^daily: tests failed\. A test of the rows failed/);
+  expect(lines[at + 1]).toBe("    day=2026-03-01  visits=3  completed=4");
+  expect(lines[at + 20]).toBe("    day=2026-03-20  visits=3  completed=4");
+  expect(lines[at + 21]).toBe("Failed. daily failed its tests");
+});

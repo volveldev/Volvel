@@ -65,7 +65,10 @@ import { buildRepository } from "./build.js";
 // #593 took it to 25,494 (+80) with no new tool: set_up_binding's `reach` and `pool`, bare, so a
 // data source only a worker on the client's network reaches is set up by the assistant as in the
 // console (decision 0024 §1).
-const BUDGET = 25_550;
+// #629 took it to 25,592 (+98) with no new tool: draft_resource's sentence of a model's body names
+// a SQL test (`type: sql`, its `name`, and `sql` selecting the rows of `this` that break its rule),
+// so the assistant drafts one without a refused card first, which costs a step and a card.
+const BUDGET = 25_600;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

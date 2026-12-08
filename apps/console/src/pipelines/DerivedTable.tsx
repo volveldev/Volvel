@@ -39,6 +39,8 @@ export interface DerivedTestResult {
   passed: boolean;
   failing: number;
   sample: Record<string, unknown>[];
+  /** For a SQL test: its SELECT's columns, in order (#629). */
+  columns?: string[];
 }
 
 /** One run of a derived table's model, as the table's detail lists it (decision 0014, section 1). */
@@ -501,7 +503,8 @@ export function DerivedTests({
           }
         >
           The model <Code wrap>{builtBy}</Code> holds its rows to no test. A test can say a column
-          is never empty, is unique, is one of a list, or is found in another table.
+          is never empty, is unique, is one of a list, or is found in another table, or hold the
+          rows to a rule written in SQL.
         </EmptyState>
       ) : (
         <ul aria-label="Tests" className="m-0 flex list-none flex-col gap-2 p-0">
@@ -529,7 +532,17 @@ export function TestResultItem({
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-panel border border-line px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
+        {test.type === "sql" ? (
+          // A rule in SQL by its name, and what it means when it says so (#629).
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <Code wrap>{test.name}</Code>
+            {test.description ? (
+              <span className="[overflow-wrap:anywhere]">{test.description}</span>
+            ) : null}
+          </span>
+        ) : (
+          <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
+        )}
         {result ? (
           <StatePill
             state={result.passed ? "succeeded" : "tests_failing"}
@@ -545,8 +558,25 @@ export function TestResultItem({
           <StatePill state="never_built">Not run yet</StatePill>
         )}
       </div>
+      {test.type === "sql" ? (
+        <details className="min-w-0">
+          <summary className="cursor-pointer text-meta">The rule's SQL</summary>
+          <pre className="m-0 mt-2 whitespace-pre-wrap rounded-control border border-line bg-sunken p-3 font-mono text-code [overflow-wrap:anywhere]">
+            {test.sql}
+          </pre>
+        </details>
+      ) : null}
       {result && !result.passed && result.sample.length > 0 ? (
-        <FailingRows sample={result.sample} />
+        <>
+          {test.type === "sql" ? (
+            <p className="m-0 text-body-sm text-ink-muted">
+              {result.failing > result.sample.length
+                ? `The first ${count(result.sample.length)} of the ${count(result.failing)} rows its SELECT gave.`
+                : `The ${result.failing === 1 ? "row" : `${count(result.failing)} rows`} its SELECT gave.`}
+            </p>
+          ) : null}
+          <FailingRows sample={result.sample} columns={result.columns} />
+        </>
       ) : null}
     </li>
   );
@@ -556,39 +586,76 @@ export function TestResultItem({
 const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"]);
 
 /**
- * A few of the rows that failed a test, as a small table of their columns: the model's own
- * first, then the ones every table has, six at most.
+ * A few of the rows that failed a test, as a small table of their columns: for a basic test, the
+ * model's own first, then the ones every table has, six at most; for a SQL test, its SELECT's.
  */
-function FailingRows({ sample }: { sample: Record<string, unknown>[] }) {
+function FailingRows({
+  sample,
+  columns: given,
+}: {
+  sample: Record<string, unknown>[];
+  /** A SQL test's columns, in the order its SELECT gives them (#629). */
+  columns?: string[] | undefined;
+}) {
   const all = [...new Set(sample.flatMap((row) => Object.keys(row)))];
-  const columns = [
-    ...all.filter((name) => !SYSTEM_COLUMNS.has(name)),
-    ...all.filter((name) => SYSTEM_COLUMNS.has(name)),
-  ].slice(0, 6);
+  // A SQL test's columns are the ones its SELECT chose to say why a row breaks the rule: each is
+  // shown at every width, eight at most. A basic test's are the model's own, then the ones every
+  // table has, six at most, the third on from a tablet up.
+  const columns = given
+    ? given.slice(0, 8)
+    : [
+        ...all.filter((name) => !SYSTEM_COLUMNS.has(name)),
+        ...all.filter((name) => SYSTEM_COLUMNS.has(name)),
+      ].slice(0, 6);
+  const said = (value: unknown) =>
+    value === null || value === undefined
+      ? "empty"
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
+  const table = (
+    <DataTable<{ at: number; row: Record<string, unknown> }>
+      variant="static"
+      framed
+      label="Rows that failed"
+      rows={sample.map((row, at) => ({ at, row }))}
+      rowKey={(one) => String(one.at)}
+      empty={null}
+      columns={columns.map((name, index) => ({
+        key: name,
+        header: name,
+        ...(index > 1 && !given ? { priority: 2 as const } : {}),
+        cell: (one) => (
+          <span className="font-mono text-code [overflow-wrap:anywhere]">
+            {said(one.row[name])}
+          </span>
+        ),
+      }))}
+    />
+  );
+  if (!given) return <div className="min-w-0 overflow-x-auto">{table}</div>;
+  // On a phone, a SQL test's rows are a list, each row its columns and values, so that no column
+  // the rule is about is dropped or cut.
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <DataTable<{ at: number; row: Record<string, unknown> }>
-        variant="static"
-        framed
-        label="Rows that failed"
-        rows={sample.map((row, at) => ({ at, row }))}
-        rowKey={(one) => String(one.at)}
-        empty={null}
-        columns={columns.map((name, index) => ({
-          key: name,
-          header: name,
-          ...(index > 1 ? { priority: 2 as const } : {}),
-          cell: (one) => (
-            <span className="font-mono text-code [overflow-wrap:anywhere]">
-              {one.row[name] === null || one.row[name] === undefined
-                ? "empty"
-                : typeof one.row[name] === "object"
-                  ? JSON.stringify(one.row[name])
-                  : String(one.row[name])}
-            </span>
-          ),
-        }))}
-      />
-    </div>
+    <>
+      <ul aria-label="Rows that failed" className="m-0 flex list-none flex-col gap-1 p-0 sm:hidden">
+        {sample.map((row, at) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a sample row has no key but its place
+          <li key={at}>
+            <dl className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 rounded-control border border-line px-3 py-2">
+              {columns.map((name) => (
+                <div key={name} className="flex min-w-0 gap-1.5">
+                  <dt className="text-ink-muted">{name}</dt>
+                  <dd className="m-0 min-w-0 font-mono text-code [overflow-wrap:anywhere]">
+                    {said(row[name])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden min-w-0 overflow-x-auto sm:block">{table}</div>
+    </>
   );
 }

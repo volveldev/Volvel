@@ -391,6 +391,146 @@ describe("tests", () => {
   });
 });
 
+describe("a rule in SQL (#629)", () => {
+  const SELECT = "select region, status, amount from orders";
+
+  test("that gives no row lets the rows be kept; one that gives rows fails the run and keeps the rows there were", async () => {
+    await deploy([
+      manifest("model", "ruled/orders", {
+        sql: SELECT,
+        tests: [
+          {
+            type: "sql",
+            name: "no_big_orders",
+            description: "No order is over 100.",
+            sql: "select amount from this where amount > 100",
+          },
+        ],
+      }),
+    ]);
+    const passed = await run("ruled/orders");
+    expect(passed.status, JSON.stringify(passed.error)).toBe("succeeded");
+    expect((passed.tests as Any[])[0]).toMatchObject({ passed: true, failing: 0, sample: [] });
+    const kept = await rowsOf("ruled/orders");
+    expect(kept.length).toBeGreaterThan(0);
+
+    // Every row breaks it ten times over: counted whole, and the first 20 kept, in its columns' order.
+    await deploy([
+      manifest("model", "ruled/orders", {
+        sql: SELECT,
+        tests: [
+          {
+            type: "sql",
+            name: "no_small_orders",
+            description: "No order is under 100.",
+            sql: "select status, amount, g as copy from this, generate_series(1, 10) as g where amount < 100",
+          },
+        ],
+      }),
+    ]);
+    const failed = await run("ruled/orders");
+    expect(failed.status).toBe("tests_failed");
+    expect(failed.error?.message).toContain(
+      `The test "no_small_orders" found ${kept.length * 10} rows that break its rule: No order is under 100.`,
+    );
+    const [result] = failed.tests as Any[];
+    expect(result).toMatchObject({ passed: false, failing: kept.length * 10 });
+    expect(result.sample).toHaveLength(20);
+    expect(result.columns).toEqual(["status", "amount", "copy"]);
+    expect([failed.rows_inserted, failed.rows_updated, failed.rows_deleted]).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    // Readers keep the rows of the last good run.
+    expect((await rowsOf("ruled/orders")).map((row) => row.id)).toEqual(kept.map((row) => row.id));
+  });
+
+  test("sees only the rows the run wrote: a merge that changed nothing gives it none", async () => {
+    const merged = (tests: unknown[]) =>
+      manifest("model", "ruled/by_region", {
+        sql: "select region, sum(amount)::integer as total from orders where region is not null group by region",
+        writeMode: "merge",
+        mergeKey: ["region"],
+        tests,
+      });
+    await deploy([merged([])]);
+    expect((await run("ruled/by_region")).status).toBe("succeeded");
+    // A rule every row breaks, but the next run changes no row, so it reads none.
+    await deploy([
+      merged([{ type: "sql", name: "any_row", sql: "select region from this where total > 0" }]),
+    ]);
+    const again = await run("ruled/by_region");
+    expect(again.status, JSON.stringify(again.error)).toBe("succeeded");
+    expect((again.tests as Any[])[0]).toMatchObject({ passed: true, failing: 0 });
+  });
+
+  test("reads the tables the model may read, by path, beside `this`", async () => {
+    await deploy([
+      manifest("model", "ruled/customers", {
+        sql: "select customer, amount from orders",
+        tests: [
+          {
+            type: "sql",
+            name: "known_customers",
+            sql: "select t.customer from this t left join customers c on c.id = t.customer where t.customer is not null and c.id is null",
+          },
+        ],
+      }),
+    ]);
+    const done = await run("ruled/customers");
+    expect(done.status, JSON.stringify(done.error)).toBe("succeeded");
+  });
+
+  test("is refused at deploy when it writes, calls what it may not, names what is not there, or a column the table lacks", async () => {
+    const refused = async (sql: string) => {
+      const bundle = {
+        formatVersion: 1 as const,
+        sdkVersion: "0.5.0",
+        core: { min: "0.0.0", below: "99.0.0" },
+        manifests: [
+          ORDERS,
+          CUSTOMERS,
+          RAW,
+          ...LISTENER,
+          ...models.values(),
+          manifest("model", "ruled/refused", {
+            sql: SELECT,
+            tests: [{ type: "sql", name: "the_rule", sql }],
+          }),
+        ],
+        code: "export const sink = { execute: async () => ({}) };\n",
+      };
+      const stored = await alice.post(`${ws()}/bundles`, {
+        ...bundle,
+        digest: bundleDigest(bundle),
+      });
+      if (stored.status !== 201) return JSON.stringify(stored.body);
+      const deployed = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+      expect(deployed.status, JSON.stringify(deployed.body)).toBeGreaterThanOrEqual(400);
+      return JSON.stringify(deployed.body);
+    };
+    expect(await refused("delete from this")).toContain("Only SELECT is allowed");
+    expect(await refused("select pg_sleep(1) from this")).toContain(
+      "The function pg_sleep() is not one a query may call",
+    );
+    expect(await refused("select * from this join secrets on true")).toContain(
+      'There is no table \\"secrets\\" in this workspace',
+    );
+    expect(await refused("select * from this where colour = 'red'")).toContain(
+      'Postgres cannot run the test `the_rule`: column \\"colour\\" does not exist',
+    );
+    // Nothing of a refused deploy is there.
+    const table = await t.db
+      .selectFrom("data_table")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("name", "=", "ruled/refused")
+      .executeTakeFirst();
+    expect(table).toBeUndefined();
+  });
+});
+
 describe("limits", () => {
   test("a run past the temporary files' limit says which setting stopped it (#494)", () => {
     const said = stopped(

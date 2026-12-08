@@ -81,12 +81,12 @@ A page with no partition built says "No partition built in these days".
 
 ### Tests
 
-The tab opens with "A run checks its rows against these before they are kept. When one fails, the run keeps nothing and readers keep the rows of the last good run." and, when a run has tested, "Results of the run that ended *how long ago*." Each test is a sentence ("No row leaves *column* empty.", "No two rows have the same *column*.") with the result of the last run that got as far as its tests:
+The tab opens with "A run checks its rows against these before they are kept. When one fails, the run keeps nothing and readers keep the rows of the last good run." and, when a run has tested, "Results of the run that ended *how long ago*." Each test is a sentence ("No row leaves *column* empty.", "No two rows have the same *column*."), and a rule in SQL is its name, what it means when the model says, and **The rule's SQL**, which opens to show its SELECT. Each has the result of the last run that got as far as its tests:
 
 | Result | Meaning |
 | --- | --- |
 | **Passed** | The test held in that run. |
-| **Failed** | It did not hold, with how many rows failed it, and a sample of those rows, up to six of their columns. |
+| **Failed** | It did not hold, with how many rows failed it, and a sample of those rows, up to six of their columns. For a rule in SQL, "The first *N* of the *M* rows its SELECT gave." and those rows, 20 at most, in its columns' order, up to eight of them; on a phone, each row is a list of its columns and values. |
 | **Not run yet** | No run has tested it yet. |
 
 A run that failed or was blocked never ran its tests, so the tab shows the last run that did.
@@ -98,7 +98,7 @@ A run that failed or was blocked never ran its tests, so the tab shows the last 
 | Never built | **Status** says **Never built**, and "It has not run yet. Readers see an empty table." **Rows** is empty. **History** says "Never built", "The model *path* has not run yet, so nothing has written this table and readers see it empty. Each run will be listed here, with the rows it added, changed and removed, and how its tests went." |
 | Failed, tests failing, blocked | **Status** says so, and **History** lists the run with its error. Readers see the rows of the last good run. |
 | Running | **Status** says **Running**; the rows change all at once when the run ends. |
-| No tests | **Tests** says "No tests", "The model *path* holds its rows to no test. A test can say a column is never empty, is unique, is one of a list, or is found in another table." with the link **Add a test to the model**. |
+| No tests | **Tests** says "No tests", "The model *path* holds its rows to no test. A test can say a column is never empty, is unique, is one of a list, or is found in another table, or hold the rows to a rule written in SQL." with the link **Add a test to the model**. |
 | Retired | A retired table has no tabs. It shows the notice of a retired table, and **Delete for good**, but not **Bring back**. See [Tables](tables). |
 
 ## Permissions
