@@ -195,6 +195,29 @@ describe("a test's checks as it is typed", () => {
     expect(testProblem(notNull, [notNull])?.words).toBe("The model has this test already.");
   });
 
+  test("a column holds one test of each kind, as the Columns tab's + Test offers (#719)", () => {
+    const pointsTo: ModelTest = { type: "references", column: "clinic", table: "clinics" };
+    const elsewhere: ModelTest = { ...pointsTo, table: "rooms" };
+    expect(testProblem(elsewhere, [pointsTo])?.words).toBe(
+      "clinic has a Points to test already. Change that one.",
+    );
+    const oneOf: ModelTest = { type: "accepted_values", column: "clinic", values: ["a"] };
+    expect(testProblem({ ...oneOf, values: ["b"] }, [oneOf])?.field).toBe("column");
+    expect(
+      testProblem({ type: "unique", columns: ["clinic"] }, [
+        { type: "unique", columns: ["clinic"] },
+      ]),
+    ).toBeDefined();
+    // A Unique on several columns is its own test; a test is not refused for clashing with itself.
+    expect(
+      testProblem({ type: "unique", columns: ["clinic"] }, [
+        { type: "unique", columns: ["clinic", "day"] },
+      ]),
+    ).toBeUndefined();
+    expect(testProblem(elsewhere, [])).toBeUndefined();
+    expect(testProblem(elsewhere, [{ ...pointsTo, column: "room" }])).toBeUndefined();
+  });
+
   test("Postgres's error is put on the line it names", () => {
     expect(lineOfError("select *\n  frm this", 'syntax error at or near "frm"')).toBe(2);
     expect(lineOfError("select nope\nfrom this", 'column "nope" does not exist')).toBe(1);
