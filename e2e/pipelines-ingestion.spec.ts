@@ -1,6 +1,14 @@
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { checksPass, doneWith, modelSheet, modelTab, pickUpdates, setKey } from "./model-editor.ts";
+import {
+  checksPass,
+  doneWith,
+  modelSheet,
+  modelTab,
+  pickUpdates,
+  segment,
+  setKey,
+} from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -325,7 +333,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
       await copied.getByLabel(`Time zone of ${column}`).fill("America/Los_Angeles");
     }
     drawer = await updates();
-    await drawer.getByRole("radio", { name: "Only rows newer than…" }).check();
+    await segment(drawer, "Each run reads", "Only rows newer than…");
     await drawer.getByLabel("By", { exact: true }).selectOption("changed_at");
     await doneWith(drawer);
     await save(mine("visits"));
@@ -344,10 +352,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     await drawer.getByLabel("By", { exact: true }).selectOption("day");
     await drawer.getByRole("spinbutton", { name: "Look back", exact: true }).fill("2");
     // Stored by month: each run rewrites whole months.
-    await drawer
-      .getByRole("group", { name: "Store by" })
-      .getByRole("radio", { name: "Month" })
-      .check();
+    await segment(drawer, "Store by", "Month");
     await doneWith(drawer);
     await save(mine("daily"));
     await complete(mine("daily"), {

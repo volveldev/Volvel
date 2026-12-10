@@ -55,6 +55,17 @@ export async function setKey(updates: Locator, key: readonly string[]) {
   }
 }
 
+/**
+ * One choice of a segmented control in How it updates (#680): "Each run reads" or "Store by". Its
+ * radios are hidden under their labels, so the label is pressed, then the radio is checked.
+ */
+export async function segment(updates: Locator, group: string, name: string) {
+  const choice = updates.getByRole("group", { name: group });
+  await expect(choice.getByRole("radio", { name, exact: true })).toBeEnabled();
+  await choice.locator("label").filter({ hasText: name }).click();
+  await expect(choice.getByRole("radio", { name, exact: true })).toBeChecked();
+}
+
 /** Closes a part's sheet with its Done. */
 export async function doneWith(sheet: Locator) {
   await sheet.getByRole("button", { name: "Done", exact: true }).click();

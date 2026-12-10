@@ -1,5 +1,12 @@
 import { signInAs } from "./as.ts";
-import { checksPass, doneWith, modelSheet, pickUpdates, saveModel } from "./model-editor.ts";
+import {
+  checksPass,
+  doneWith,
+  modelSheet,
+  pickUpdates,
+  saveModel,
+  segment,
+} from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -100,7 +107,7 @@ test("a model set in the editor to read only new rows says so, runs twice, and i
   await page.goto(`${link}/pipelines/edit/sales/orders`);
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByRole("radio", { name: "Only rows newer than…" }).check();
+  await segment(updates, "Each run reads", "Only rows newer than…");
   await updates.getByLabel("By", { exact: true }).selectOption("changed_at");
   await doneWith(updates);
   // The rail says it in a sentence, the one every screen says (#680).

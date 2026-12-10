@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { checksPass, modelSheet, pickUpdates, saveModel } from "./model-editor.ts";
+import { checksPass, modelSheet, pickUpdates, saveModel, segment } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -199,7 +199,7 @@ test("the model's settings offer its partitions where they apply, and what it ke
   expect(saved.body).toMatchObject({ partition: "day", keep: "90 days" });
   // Reading every row, it cannot be stored by date, and says why (F12).
   await pickUpdates(updates, "Update rows by key");
-  await updates.getByRole("radio", { name: "Every row" }).check();
+  await segment(updates, "Each run reads", "Every row");
   await expect(storeBy.getByRole("radio", { name: "Month" })).toBeDisabled();
   await expect(updates.getByText("Pick Rewrite recent days or a By column first.")).toBeVisible();
 });

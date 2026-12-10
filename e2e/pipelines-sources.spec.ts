@@ -5,7 +5,7 @@ import {
 } from "../packages/db/src/testing-sources.ts";
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { checksPass, doneWith, modelSheet } from "./model-editor.ts";
+import { checksPass, doneWith, modelSheet, segment } from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -195,7 +195,7 @@ async function newExtract(name: Name, source: string, table: string, zones: stri
       .fill(source === "vetsupply" ? "America/Chicago" : "America/Los_Angeles");
   }
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByRole("radio", { name: "Only rows newer than…" }).check();
+  await segment(updates, "Each run reads", "Only rows newer than…");
   await updates.getByLabel("By", { exact: true }).selectOption("changed_at");
   await doneWith(updates);
   await save(path);
