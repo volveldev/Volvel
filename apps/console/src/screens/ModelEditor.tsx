@@ -92,6 +92,7 @@ import { deployDraft, RunMenu } from "../pipelines/ModelRun.tsx";
 import type { KnownColumn } from "../pipelines/ModelSettings.tsx";
 import { testsCounted, useTestsTab } from "../pipelines/ModelTests.tsx";
 import {
+  changedBody,
   folderOf,
   inSql,
   isCodeModel,
@@ -99,6 +100,7 @@ import {
   MODEL,
   type ModelBody,
   type ModelChange,
+  type ModelChangeFrom,
   type ModelCheckAnswer,
   type ModelExtract,
   type ModelIssue,
@@ -311,16 +313,20 @@ function OpenModel({
       setVersion((n) => n + 1);
     },
   );
-  const change = (next: ModelChange, label: string, key?: string) => {
+  // Each change reads the draft as the change before it left it, drawn or not: two clicks in one
+  // tick both count (#713).
+  const change = (next: ModelChangeFrom, label: string, key?: string) => {
     if (readOnly) return;
     history.record(label, key);
-    const merged = { ...latest.current, ...next } as ModelBody;
+    const merged = changedBody(latest.current, next);
+    latest.current = merged;
     setBody(merged);
     keep.edit(merged);
   };
   const changeSql = (sql: string) => {
     if (readOnly || sql === latest.current.sql) return;
     const merged = { ...latest.current, sql };
+    latest.current = merged;
     setBody(merged);
     keep.edit(merged);
   };
@@ -330,6 +336,7 @@ function OpenModel({
       ...latest.current,
       source: { language: "typescript", code: text },
     };
+    latest.current = merged;
     setBody(merged);
     keep.edit(merged);
   };

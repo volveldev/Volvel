@@ -10,7 +10,7 @@ import { objectHref } from "../kit/objects.tsx";
 import { Link } from "../router.tsx";
 import {
   type ModelBody,
-  type ModelChange,
+  type ModelChangeFrom,
   type ModelInputRead,
   type ModelIssue,
   settingOf,
@@ -112,7 +112,7 @@ export function ModelSettings({
   /** The body as it is deployed, or nothing for a model only a draft makes. */
   deployed: ModelBody | undefined;
   /** A setting changed. `label` names it for Undo; `key` joins changes typed into one field. */
-  change: (next: ModelChange, label: string, key?: string) => void;
+  change: (next: ModelChangeFrom, label: string, key?: string) => void;
   readOnly: boolean;
   /** The columns the SELECT gives, or nothing while only the database can say (a `*`). */
   columns: KnownColumn[] | undefined;

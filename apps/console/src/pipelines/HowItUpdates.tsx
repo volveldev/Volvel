@@ -27,7 +27,7 @@ import { Code } from "../kit/status.tsx";
 import { PART_KEYS, type SettingsProps, WritesKeys } from "./ModelEditors.tsx";
 import { DayStrip, dayWords, lookbackMs } from "./ModelRail.tsx";
 import type { KnownColumn } from "./ModelSettings.tsx";
-import type { ModelBody, ModelChange } from "./model.ts";
+import type { ModelBody, ModelChange, ModelChangeFrom } from "./model.ts";
 
 // ----- The five options -----
 
@@ -674,7 +674,7 @@ function KeyChips({
   deployed: ModelBody | undefined;
   columns: KnownColumn[] | undefined;
   readOnly: boolean;
-  change: (next: ModelChange, label: string) => void;
+  change: (next: ModelChangeFrom, label: string) => void;
 }) {
   const key = body.mergeKey ?? [];
   const names = [
@@ -704,10 +704,17 @@ function KeyChips({
               disabled={readOnly || (!on && (!ok || key.length >= 5))}
               title={ok ? undefined : "A list or a JSON value can't be a key"}
               onClick={() =>
-                change(
-                  { mergeKey: on ? key.filter((one) => one !== name) : [...key, name] },
-                  "the change to the key",
-                )
+                // From the key as it is now: a chip clicked before the screen draws again counts (#713).
+                change((now) => {
+                  const was = now.mergeKey ?? [];
+                  return {
+                    mergeKey: was.includes(name)
+                      ? was.filter((one) => one !== name)
+                      : was.length >= 5
+                        ? was
+                        : [...was, name],
+                  };
+                }, "the change to the key")
               }
               className={`inline-flex items-center gap-1 rounded-inner border px-1.5 py-0.5 font-mono text-code-sm disabled:cursor-default disabled:opacity-50 ${
                 on
@@ -715,7 +722,13 @@ function KeyChips({
                   : "border-line bg-sunken text-ink hover:border-line-strong"
               }`}
             >
-              {on ? <KeyRound aria-hidden="true" size={14} /> : null}
+              {/* Every chip has the icon, faint until picked: picking one doesn't widen it and move
+                  the chips after it, so a second quick click lands where it was aimed (#713). */}
+              <KeyRound
+                aria-hidden="true"
+                size={14}
+                className={on ? undefined : "text-ink-subtle"}
+              />
               {name}
             </button>
           );

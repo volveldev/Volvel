@@ -98,6 +98,16 @@ export interface ModelExtract {
 /** A change to some settings of a body: a setting given as nothing is taken out. */
 export type ModelChange = { [K in keyof ModelBody]?: ModelBody[K] | undefined };
 
+/**
+ * A change, or one worked out from the body as it is when the change is made: a list a click adds
+ * to or takes from reads the latest draft, not the one its screen last drew (#713).
+ */
+export type ModelChangeFrom = ModelChange | ((now: ModelBody) => ModelChange);
+
+/** The body with a change made to it. */
+export const changedBody = (now: ModelBody, next: ModelChangeFrom): ModelBody =>
+  ({ ...now, ...(typeof next === "function" ? next(now) : next) }) as ModelBody;
+
 /** The kind and version a model's draft is saved as. */
 export const MODEL = { kind: "model", schemaVersion: 1 } as const;
 
