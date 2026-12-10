@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * Build › Pipelines (#405, #675): one row per pipeline, its models opened in place under it, on a
@@ -194,7 +194,7 @@ for (const [width, height] of [
     browser,
   }) => {
     const page = await signedIn(browser, width, height);
-    await page.evaluate(() => localStorage.setItem("vx-theme", "dark"));
+    await pinTheme(page, "dark");
     await page.goto(made.list);
     await expect(
       page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),

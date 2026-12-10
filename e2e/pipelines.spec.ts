@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * The pipelines' shared pieces (#402), on the kit sheet, where every pipelines screen (#403 to
@@ -12,7 +12,7 @@ import { expectNoAxeViolations } from "./visual.ts";
 async function kit(browser: Browser, width: number, height: number, theme: "light" | "dark") {
   const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
   await signInAs(page, "operator");
-  await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
+  await pinTheme(page, theme);
   await page.goto("/instance/kit");
   const heading = page.getByRole("heading", { name: "Models and derived tables" });
   await heading.scrollIntoViewIfNeeded();

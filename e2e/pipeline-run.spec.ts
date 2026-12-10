@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * A pipeline run's page (#406): a cascade of three in which the middle model's test fails and
@@ -197,7 +197,7 @@ for (const [width, height] of [
   }) => {
     const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
     await signInAs(page, "operator");
-    await page.evaluate(() => localStorage.setItem("vx-theme", "dark"));
+    await pinTheme(page, "dark");
     await page.goto(`${link}/pipeline-runs/${runId}`);
     await expect(page.getByText(/Failed at/)).toBeVisible();
     // The list first at every width, and the graph beside it, on a phone too (#506).

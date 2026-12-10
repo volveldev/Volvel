@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * The deploy review for models (#407): before a model's draft is deployed, the release screen says
@@ -122,7 +122,7 @@ for (const [width, height] of [
   }) => {
     const narrow = await (await browser.newContext({ viewport: { width, height } })).newPage();
     await signInAs(narrow, "operator");
-    await narrow.evaluate(() => localStorage.setItem("vx-theme", "dark"));
+    await pinTheme(narrow, "dark");
     await narrow.goto(`${link}/release`);
     await expect(narrow.getByRole("region", { name: "Models and their tables" })).toBeVisible();
     const sideways = await narrow.evaluate(

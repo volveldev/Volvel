@@ -10,7 +10,7 @@ import {
   saveModel,
 } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 // The `pg` of the database package: an extract's source is a table in somebody else's database.
 // biome-ignore lint/suspicious/noExplicitAny: a client used for a few statements
@@ -417,7 +417,7 @@ for (const [width, height] of [
   }) => {
     const narrow = await (await browser.newContext({ viewport: { width, height } })).newPage();
     await signInAs(narrow, "operator");
-    await narrow.evaluate(() => localStorage.setItem("vx-theme", "dark"));
+    await pinTheme(narrow, "dark");
     await narrow.goto(
       `${link}/pipelines/edit/sales/weekly_totals_for_each_shop_and_each_kind_of_order`,
     );
