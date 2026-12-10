@@ -29,6 +29,7 @@ import {
   workspaceModelGraph,
   workspacePipelines,
 } from "../kernel/models.js";
+import { resolveResource } from "../kernel/resolve.js";
 import { ProblemIssue } from "../problem.js";
 import { AnyObject, WorkspaceParams, WriteMode } from "./shared.js";
 
@@ -429,13 +430,9 @@ export const modelRoutes =
           throw badRequest("Say who to check as: `as`, an end user, or `asGroup`, a group.");
         }
         const at = { tenantId: params.t, workspaceId: params.w };
-        const model = await db
-          .selectFrom("resource")
-          .select(["id", "body"])
-          .where("workspace_id", "=", params.w)
-          .where("kind", "=", MODEL_KIND)
-          .where("path", "=", body.path)
-          .executeTakeFirst();
+        // The model at the path, or the one renamed from it while its old path lasts.
+        const model = (await resolveResource(db, params.w, body.path, { kind: MODEL_KIND }))
+          ?.resource;
         const resourceAt = { ...at, ...(model ? { resourceId: model.id } : {}) };
         await ctx.authorize("resource:read", resourceAt);
         await ctx.authorize("data_all:read", resourceAt);
