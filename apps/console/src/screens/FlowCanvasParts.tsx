@@ -33,7 +33,12 @@ import {
 } from "../flowCanvas.ts";
 import { counted } from "../kit/format.ts";
 import type { OwnedIn } from "../kit/ownership.ts";
-import { type ModelStatus, ModelStatusPill, type WriteMode } from "../kit/pipelines.tsx";
+import {
+  type ModelStatus,
+  ModelStatusPill,
+  type WriteMode,
+  writeModeSentence,
+} from "../kit/pipelines.tsx";
 import {
   type DraftChange,
   DraftMark,
@@ -460,13 +465,9 @@ export interface PipelineCardData {
 
 const pipelineData = (data: CanvasNode["data"]) => data.node as unknown as PipelineCardData;
 
-/** How a model writes, in a few words, for its card; the drawer says the whole sentence. */
-const WRITES: Record<WriteMode, string> = {
-  replace: "Replaces all rows",
-  append: "Adds rows",
-  merge: "Merges on its key",
-  history: "Keeps each version",
-};
+/** How a model updates its table, in the sentence's words without its full stop (#680). */
+const writesWords = (mode: WriteMode, key: readonly string[] | undefined) =>
+  writeModeSentence(mode, { key: key ?? [], brief: true }).replace(/\.$/, "");
 
 /** The card's outline: its status's colour, the action's when chosen, dashed when only a draft has it. */
 function pipelineCardClass(selected: boolean, dimmed: boolean, draftOnly: boolean): string {
@@ -542,15 +543,9 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
         </span>
         <span
           className="truncate text-meta text-ink-muted"
-          title={
-            mode === "merge" && card.mergeKey?.length
-              ? `Merges on ${card.mergeKey.join(", ")}`
-              : WRITES[mode]
-          }
+          title={writesWords(mode, card.mergeKey)}
         >
-          {mode === "merge" && card.mergeKey?.length
-            ? `Merges on ${card.mergeKey.join(", ")}`
-            : WRITES[mode]}
+          {writesWords(mode, card.mergeKey)}
         </span>
       </div>
       <div className="flex min-w-0 flex-col gap-1 border-line border-t bg-sunken/60 px-3 py-1.5 text-meta">

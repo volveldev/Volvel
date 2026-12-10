@@ -67,11 +67,12 @@ export function modelOriginWords(model: NonNullable<DraftProposal["model"]>): st
 }
 
 /**
- * A partitioned model's table, for its card (#531, decision 0021): "Cut into partitions by month,
- * each rewritten whole; 24 months kept."
+ * A partitioned model's table, for its card (#531, decision 0021; #680): "Partitions are months
+ * in UTC, each rewritten whole; it deletes what is older than 24 months." The sentence above it
+ * says "stored by month".
  */
 export function partitionWords(partition: { grain: string; keep?: string }): string {
-  return `Cut into partitions by ${partition.grain}, each rewritten whole${partition.keep ? `; ${partition.keep} kept` : ""}.`;
+  return `Partitions are ${partition.grain}s in UTC, each rewritten whole${partition.keep ? `; it deletes what is older than ${partition.keep}` : ""}.`;
 }
 
 /** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
@@ -681,6 +682,7 @@ export function ActionCard({
               mode={proposal.model.writeMode}
               keys={proposal.model.mergeKey ?? []}
               reads={proposal.model.incremental}
+              stored={proposal.model.partition?.grain as "day" | "week" | "month" | undefined}
               // A new model has not run; a change to a deployed one says nothing of its runs (#494).
               ran={proposal.base.create ? false : undefined}
             />

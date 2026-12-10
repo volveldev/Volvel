@@ -93,7 +93,7 @@ export {
   SegmentedControl,
   type SegmentOption,
 } from "./Pickers.tsx";
-export { Popover } from "./Popover.tsx";
+export { PanelPopover, Popover } from "./Popover.tsx";
 export { PAGE_ICONS, pageIconOf } from "./pageIcons.ts";
 export { Appear, Closing, useLast, useOpening } from "./presence.tsx";
 export {

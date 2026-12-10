@@ -68,6 +68,7 @@ export interface ModelResource {
     description?: string;
     mergeKey?: string[];
     incremental?: IncrementalReads;
+    partition?: "day" | "week" | "month";
     triggers?: ModelTrigger[];
     tests?: ModelTest[];
   };
@@ -82,6 +83,8 @@ export interface PipelineModel {
   writeMode: WriteMode | null;
   mergeKey: string[];
   incremental: IncrementalReads | null;
+  /** The grain its table is stored by, when it is partitioned (decision 0021). */
+  stored?: "day" | "week" | "month" | undefined;
   /** An extract: the data source and table it copies (decision 0018). */
   copies: { path: string; table: string } | null;
   /** The models it reads, by path. */
@@ -276,6 +279,7 @@ export function pipelineRows(
       writeMode: found?.writeMode ?? null,
       mergeKey: resource?.body.mergeKey ?? [],
       incremental: resource?.body.incremental?.by ? resource.body.incremental : null,
+      stored: resource?.body.incremental?.by ? resource.body.partition : undefined,
       copies: found?.source ? { path: found.source.path, table: found.source.table } : null,
       after: inputs
         .filter((one) => one.kind === "model" && models.has(one.name))

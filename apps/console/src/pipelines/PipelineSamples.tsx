@@ -90,8 +90,8 @@ export function PipelineSamples() {
             </p>
           </Panel>
           <Panel className="flex min-w-0 flex-col gap-3 p-4">
-            <span className="text-meta text-ink-subtle">How a model writes its table</span>
-            <ul aria-label="Write modes" className="m-0 flex list-none flex-col gap-2 p-0">
+            <span className="text-meta text-ink-subtle">How a model updates its table</span>
+            <ul aria-label="How it updates" className="m-0 flex list-none flex-col gap-2 p-0">
               <li>
                 <WriteModeSentence mode="replace" last={{ inserted: 1204, deleted: 1198 }} />
               </li>
@@ -124,7 +124,11 @@ export function PipelineSamples() {
                 />
               </li>
               <li>
-                <WriteModeSentence mode="replace" reads={{ by: "day", lookback: "2 days" }} />
+                <WriteModeSentence
+                  mode="replace"
+                  reads={{ by: "day", lookback: "2 days" }}
+                  stored="month"
+                />
               </li>
               <li>
                 <WriteModeSentence

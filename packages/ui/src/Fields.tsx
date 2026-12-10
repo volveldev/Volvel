@@ -277,8 +277,11 @@ export interface SelectFieldProps extends Common {
   value?: string;
   required?: boolean;
   disabled?: boolean;
-  /** With `group`, the options of one group are listed together under its name. */
-  options: { value: string; label: string; group?: string }[];
+  /**
+   * With `group`, the options of one group are listed together under its name. A `disabled` one
+   * is listed, greyed, with its reason in its label ("status · text, needs a date").
+   */
+  options: { value: string; label: string; group?: string; disabled?: boolean }[];
   onChange?: (value: string) => void;
   /** Drawn inside the box before the value: the table's icon, as the boards' selects have it. */
   icon?: ReactNode;
@@ -297,7 +300,7 @@ export function SelectField({
   ...select
 }: SelectFieldProps) {
   const option = (one: (typeof options)[number]) => (
-    <option key={one.value} value={one.value}>
+    <option key={one.value} value={one.value} disabled={one.disabled}>
       {one.label}
     </option>
   );

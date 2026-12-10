@@ -21,7 +21,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useRef, useState } from "react";
 import { count, counted, hm, listOf, zonedRunWords } from "../kit/format.ts";
 import { objectHref } from "../kit/objects.tsx";
 import {
@@ -29,6 +29,7 @@ import {
   ModelStatusPill,
   type WriteMode,
   WriteModeSentence,
+  writeModeSentence,
 } from "../kit/pipelines.tsx";
 import { Code } from "../kit/status.tsx";
 import { Link } from "../router.tsx";
@@ -412,35 +413,17 @@ export function RailDraft({
 
 // ----- How it updates -----
 
-/** Its partitions, said after how it writes: "Stored by month, in UTC, keeping 24 months." */
-function storedWords(body: ModelBody): string {
-  if (!body.partition) return "";
-  return ` Stored by ${body.partition}, in UTC${body.keep ? `, keeping ${body.keep}` : ""}.`;
-}
-
-/** An extract's sentence: "Copies changed rows, by visit_no", or "Copies the whole table". */
-export function copiesWords(body: ModelBody): ReactNode {
-  const mode = body.writeMode ?? "replace";
-  const by = body.incremental?.by;
-  if (by && mode !== "append") {
-    return (
-      <>
-        Copies changed rows, by <Code>{by}</Code>
-      </>
-    );
-  }
-  if (mode === "merge" && (body.mergeKey?.length ?? 0) > 0) {
-    return (
-      <>
-        Copies the whole table, merged on <Code>{body.mergeKey?.join(", ")}</Code>
-      </>
-    );
-  }
-  return "Copies the whole table";
-}
-
-/** The day strip (board 05): this month in UTC, the days a run would rewrite marked. */
-export function DayStrip({ from, now = new Date() }: { from: Date; now?: Date }) {
+/** The day strip (board 05): this month in UTC, the days a run would rewrite (or read) marked. */
+export function DayStrip({
+  from,
+  now = new Date(),
+  word = "rewritten",
+}: {
+  from: Date;
+  now?: Date;
+  /** What the marked days are: "rewritten", or "read" for a merge that reads only new rows. */
+  word?: "rewritten" | "read";
+}) {
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
@@ -451,8 +434,8 @@ export function DayStrip({ from, now = new Date() }: { from: Date; now?: Date })
   const days = Array.from({ length: last }, (_, at) => at + 1);
   const label =
     firstRewritten === today
-      ? `${MONTHS[month]} ${today} rewritten`
-      : `${MONTHS[month]} ${firstRewritten} – ${today} rewritten`;
+      ? `${MONTHS[month]} ${today} ${word}`
+      : `${MONTHS[month]} ${firstRewritten} – ${today} ${word}`;
   return (
     <span
       className="flex min-w-0 flex-col gap-1"
@@ -498,70 +481,114 @@ export function lookbackMs(lookback: string | number | undefined): number | unde
 }
 
 /** A UTC day as "Jun 27, 2023", or "Dec 8" in this year. */
-function dayWords(at: Date, now = new Date()): string {
+export function dayWords(at: Date, now = new Date()): string {
   const day = `${MONTHS[at.getUTCMonth()]} ${at.getUTCDate()}`;
   return at.getUTCFullYear() === now.getUTCFullYear() ? day : `${day}, ${at.getUTCFullYear()}`;
 }
 
-/**
- * What its next run reads: the day strip when that is within this month, else the day it starts
- * from in words. A copy reads changed rows, so it is said, not drawn as days rewritten.
- */
-export function NextReads({
-  from,
-  copies,
-  rewrites,
-  now = new Date(),
-}: {
-  from: Date;
-  copies: boolean;
-  rewrites: boolean;
-  now?: Date;
-}) {
-  const thisMonth =
-    from.getUTCFullYear() === now.getUTCFullYear() && from.getUTCMonth() === now.getUTCMonth();
-  if (!copies && rewrites && thisMonth) return <DayStrip from={from} now={now} />;
-  return (
-    <RailNote>
-      Its next run reads {copies ? "rows changed" : "rows"} from {dayWords(from, now)} on
-      {!copies && rewrites ? ", and rewrites what they cover" : ""}, in UTC
-    </RailNote>
-  );
-}
+/** The keys How it updates writes, for the Draft mark: what differs from what is deployed. */
+const UPDATE_KEYS = [
+  "writeMode",
+  "mergeKey",
+  "history",
+  "incremental",
+  "partition",
+  "keep",
+] as const;
 
-/** HOW IT UPDATES: its sentence, the day strip for a model that rewrites recent days, its pencil. */
+/**
+ * HOW IT UPDATES (#680, boards 05, 06 and 11): the sentence every screen says of how a model
+ * updates its table, then what its next run reads (the day strip for a model that rewrites recent
+ * days). The sentence and its pencil open the popover beside the card (`popover`), and the focus
+ * comes back to the sentence when it closes (POLISH-007). A draft that changes it is marked, with
+ * what is deployed (F10).
+ */
 export function RailHowItUpdates({
   body,
+  deployed,
   copies,
-  rewritesFrom,
-  edit,
+  readOnly,
+  next,
+  popover,
 }: {
   body: ModelBody;
+  /** What is deployed, to mark a draft that changes how it updates. */
+  deployed?: ModelBody | undefined;
   copies: boolean;
-  /** The first day its next run rewrites, from its table's newest value less the lookback. */
-  rewritesFrom?: Date | undefined;
-  edit?: ReactNode;
+  readOnly: boolean;
+  /** What its next run reads, under the sentence: the strip, or a line. */
+  next: ReactNode;
+  /** The popover, given where to open and where the focus goes back to. */
+  popover: (at: {
+    open: boolean;
+    onClose: () => void;
+    anchor: RefObject<HTMLDivElement | null>;
+    returnFocus: RefObject<HTMLButtonElement | null>;
+  }) => ReactNode;
 }) {
-  const mode = body.writeMode ?? "replace";
-  const reads = body.incremental?.by ? body.incremental : undefined;
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const sentence = useRef<HTMLButtonElement>(null);
+  const said = (one: ModelBody) => (
+    <WriteModeSentence
+      mode={one.writeMode ?? "replace"}
+      keys={one.mergeKey ?? []}
+      reads={one.incremental?.by ? one.incremental : undefined}
+      stored={one.partition}
+      copies={copies}
+      brief
+    />
+  );
+  // A draft that changes how it updates says what is deployed beside it (F10).
+  const drafted =
+    deployed !== undefined &&
+    UPDATE_KEYS.some(
+      (key) => JSON.stringify(deployed[key] ?? null) !== JSON.stringify(body[key] ?? null),
+    );
+  const deployedWords = deployed
+    ? writeModeSentence(deployed.writeMode ?? "replace", {
+        key: deployed.mergeKey ?? [],
+        reads: deployed.incremental?.by ? deployed.incremental : undefined,
+        stored: deployed.partition,
+        copies,
+        brief: true,
+      })
+    : "";
   return (
-    <RailSection label="How it updates">
-      <RailRow edit={edit}>
-        <span data-rail-sentence="updates">
-          {copies ? (
-            copiesWords(body)
-          ) : (
-            <>
-              <WriteModeSentence mode={mode} keys={body.mergeKey ?? []} reads={reads} />
-              {storedWords(body)}
-            </>
-          )}
-        </span>
-        {rewritesFrom && reads ? (
-          <NextReads from={rewritesFrom} copies={copies} rewrites={mode !== "append"} />
-        ) : null}
-      </RailRow>
-    </RailSection>
+    <div ref={anchor} data-rail-updates={open ? "open" : ""}>
+      <RailSection label="How it updates">
+        <RailRow
+          edit={
+            <RailPencil
+              label="Change how it updates"
+              readOnly={readOnly}
+              onClick={() => setOpen(true)}
+            />
+          }
+        >
+          <button
+            ref={sentence}
+            type="button"
+            data-rail-sentence="updates"
+            onClick={() => setOpen(true)}
+            className="min-w-0 rounded-inner text-left text-ink [overflow-wrap:anywhere] hover:text-action"
+          >
+            {said(body)}
+          </button>
+          {drafted && deployed ? (
+            <span
+              className="text-meta text-attention [overflow-wrap:anywhere]"
+              data-updates-drafted=""
+            >
+              Changed in your draft. Deployed, it {deployedWords.charAt(0).toLowerCase()}
+              {deployedWords.slice(1)}
+            </span>
+          ) : null}
+          {next ? <RailNote>{next}</RailNote> : null}
+        </RailRow>
+      </RailSection>
+      {popover({ open, onClose: () => setOpen(false), anchor, returnFocus: sentence })}
+    </div>
   );
 }
 

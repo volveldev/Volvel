@@ -348,43 +348,6 @@ export function lookbackWords(lookback: string | number | undefined): string {
 }
 
 /**
- * An extract's sentence (decision 0018; #527), what it copies of its source table and how: "Copies
- * the whole table each run, in place of the rows it had." or "Copies the rows whose `updated_at`
- * is past the last copy, looking back 2 days, merged on `id`." A name is `{ code }`.
- */
-function copyParts(
-  mode: WriteMode,
-  key: readonly string[],
-  reads: IncrementalReads | null | undefined,
-): (string | { code: string })[] {
-  const keys = (lead: string) => [
-    lead,
-    ...(key.length === 0
-      ? [" its key"]
-      : key.flatMap((one, index) => [
-          index === 0 ? " " : index === key.length - 1 ? " and " : ", ",
-          { code: one },
-        ])),
-    ".",
-  ];
-  // Append is never incremental (decision 0019, owner).
-  if (reads?.by && mode !== "append") {
-    const start = [
-      "Copies the rows whose ",
-      { code: reads.by },
-      ` is past the last copy, looking back ${lookbackWords(reads.lookback)},`,
-    ];
-    if (mode === "merge") return [...start, ...keys(" merged on")];
-    if (mode === "history") return [...start, ...keys(" keeping each version by")];
-    return [...start, " in place of the rows of that window."];
-  }
-  if (mode === "merge") return keys("Copies the whole table each run, merged on");
-  if (mode === "history") return keys("Copies the whole table each run, keeping each version by");
-  if (mode === "append") return ["Copies the whole table each run, added to the rows it has."];
-  return ["Copies the whole table each run, in place of the rows it had."];
-}
-
-/**
  * What becomes of a row deleted at the source (#521, decision 0018 §8): a data source does not
  * say a row is gone, so only a read of the whole table sees it. Nothing for a model that replaces
  * the whole table, which drops it at its next run.
@@ -397,77 +360,13 @@ export function sourceDeletesSentence(
     return "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.";
   }
   if (mode === "merge") {
-    return "A row deleted at the source stays here: a merge adds and changes rows, and removes none. Replace all rows to drop it.";
+    return "A row deleted at the source stays here: updating rows by key adds and changes rows, and removes none. Rebuild the whole table to drop it.";
   }
   if (mode === "append") return "Each run adds every row of the source again.";
   if (mode === "history") {
     return "A row deleted at the source has its current version closed at the next run, which reads the whole table, unless it keeps keys no longer given.";
   }
   return undefined;
-}
-
-/** The parts of the sentence: the mode, the merge key, how it reads, and what the last run wrote. */
-function writeModeParts(
-  mode: WriteMode,
-  key: readonly string[],
-  last: WriteCounts | null | undefined,
-  ran: boolean | undefined,
-  reads: IncrementalReads | null | undefined,
-): {
-  lead: string;
-  keys: readonly string[];
-  /** What ends the first sentence, after the keys. */
-  close: string;
-  /** " Reads only new rows by", then `by` as code, then `rest`: said only of an incremental model. */
-  reads?: { by: string; rest: string } | undefined;
-  after: string;
-} {
-  const lastRun = (said: string) => ` Last run: ${said}.`;
-  // Only a model known not to have run says so. One that ran without a row count (a run that
-  // failed), and one whose runs the caller does not know, say nothing of its runs (#494).
-  const never = ran === false ? " Not run yet." : "";
-  // Append is never incremental (decision 0019, owner): the check refuses it, so it says none.
-  const read =
-    reads?.by && mode !== "append"
-      ? { by: reads.by, rest: `, looking back ${lookbackWords(reads.lookback)}.` }
-      : undefined;
-  if (mode === "merge") {
-    return {
-      lead: key.length > 0 ? "Merges on" : "Merges on its key",
-      keys: key,
-      close: ".",
-      reads: read,
-      after: last
-        ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`)
-        : never,
-    };
-  }
-  if (mode === "history") {
-    const closed = (last?.closed ?? 0) + (last?.gone ?? 0);
-    return {
-      lead: key.length > 0 ? "Keeps each version by" : "Keeps each version by its key",
-      keys: key,
-      close: ".",
-      reads: read,
-      after: last ? lastRun(`${count(last.inserted)} opened, ${count(closed)} closed`) : never,
-    };
-  }
-  if (mode === "append") {
-    return {
-      lead: "Adds rows.",
-      keys: [],
-      close: "",
-      after: last ? lastRun(`${count(last.inserted)} added`) : never,
-    };
-  }
-  // A replace that reads only new rows replaces the rows of its window (decision 0019 §4).
-  return {
-    lead: read ? "Replaces the rows of its window." : "Replaces all rows.",
-    keys: [],
-    close: "",
-    reads: read,
-    after: last ? lastRun(counted(last.inserted, "row")) : never,
-  };
 }
 
 /**
@@ -584,29 +483,135 @@ export function partitionsCovered(
   return { words: span, count: n };
 }
 
+// ----- How it updates: one sentence for every screen (#680) -----
+
+/** A part of the sentence: words, or a name set as code. */
+type SentencePart = string | { code: string };
+
+/** "`day` + `clinic`": a key's columns, as the rail says them; "its key" when it has none yet. */
+function keyParts(key: readonly string[]): SentencePart[] {
+  if (key.length === 0) return ["its key"];
+  return key.flatMap((one, index) => [...(index === 0 ? [] : [" + "]), { code: one }]);
+}
+
+/**
+ * "the last 2 days", "the last day", "the last 1,000": how far back a run rewrites, after "Rewrites".
+ * A lookback of nothing rewrites from the newest value on.
+ */
+function lastWords(lookback: string | number | undefined): string | undefined {
+  const said = lookbackWords(lookback);
+  if (/^0( |$)/.test(said)) return undefined;
+  const one = /^1 (\w+)$/.exec(said);
+  return one ? `the last ${one[1]}` : `the last ${said}`;
+}
+
+/** "Reads rows newer than its newest `updated_at`, less 1 day.": an incremental read, said after. */
+function readsParts(reads: IncrementalReads): SentencePart[] {
+  const lookback = lookbackWords(reads.lookback);
+  return [
+    "Reads rows newer than its newest ",
+    { code: reads.by },
+    /^0( |$)/.test(lookback) ? "." : `, less ${lookback}.`,
+  ];
+}
+
+/**
+ * The sentence of how a model updates its table (decision 0012, 0018–0021), in the words of the
+ * rail and the How it updates popover (#680): "Rebuilds the whole table.", "Adds rows.",
+ * "Rewrites the last 2 days, by `day`, stored by month.", "Updates rows by `day` + `clinic`.",
+ * "Keeps every version by `code`.", "Copies changed rows, by `visit_no`." `reads` is the second
+ * sentence, said of a merge or a history that reads only new rows.
+ */
+function updatesParts(
+  mode: WriteMode,
+  key: readonly string[],
+  reads: IncrementalReads | null | undefined,
+  stored: PartitionGrain | null | undefined,
+  copies: boolean,
+): { lead: SentencePart[]; reads: SentencePart[] } {
+  // Append is never incremental (decision 0019, owner): the check refuses it, so it says none.
+  const by = reads?.by && mode !== "append" ? reads : undefined;
+  // Only a model that reads by a column is stored by its days (decision 0021).
+  const store = by && stored ? `, stored by ${stored}` : "";
+  if (copies) {
+    const then: SentencePart[] =
+      mode === "merge"
+        ? [", updating rows by ", ...keyParts(key)]
+        : mode === "history"
+          ? [", keeping every version by ", ...keyParts(key)]
+          : mode === "append"
+            ? [", added to the rows it has"]
+            : [];
+    if (by) {
+      const lookback = lookbackWords(by.lookback);
+      return {
+        lead: ["Copies changed rows, by ", { code: by.by }, ...then, "."],
+        reads: /^0( |$)/.test(lookback) ? [] : [`Looks back ${lookback}.`],
+      };
+    }
+    return { lead: ["Copies the whole table", ...then, "."], reads: [] };
+  }
+  if (mode === "append") return { lead: ["Adds rows."], reads: [] };
+  if (mode === "merge") {
+    return {
+      lead: ["Updates rows by ", ...keyParts(key), `${store}.`],
+      reads: by ? readsParts(by) : [],
+    };
+  }
+  if (mode === "history") {
+    return {
+      lead: ["Keeps every version by ", ...keyParts(key), "."],
+      reads: by ? readsParts(by) : [],
+    };
+  }
+  if (!by) return { lead: ["Rebuilds the whole table."], reads: [] };
+  const last = typeof by.lookback === "number" ? undefined : lastWords(by.lookback);
+  if (last) return { lead: [`Rewrites ${last}, by `, { code: by.by }, `${store}.`], reads: [] };
+  // A whole number, or no lookback: said as how far below its newest value.
+  const lookback = lookbackWords(by.lookback);
+  return {
+    lead: [
+      "Rewrites the rows from its newest ",
+      { code: by.by },
+      /^0( |$)/.test(lookback) ? "" : ` less ${lookback}`,
+      `${store}.`,
+    ],
+    reads: [],
+  };
+}
+
+/** What the last run wrote, after the sentence: " Last run: 32 new, 118 changed.", or " Not run yet." */
+function lastRunWords(
+  mode: WriteMode,
+  last: WriteCounts | null | undefined,
+  ran: boolean | undefined,
+): string {
+  // Only a model known not to have run says so. One that ran without a row count (a run that
+  // failed), and one whose runs the caller does not know, say nothing of its runs (#494).
+  if (!last) return ran === false ? " Not run yet." : "";
+  const said =
+    mode === "merge"
+      ? `${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`
+      : mode === "history"
+        ? `${count(last.inserted)} opened, ${count((last.closed ?? 0) + (last.gone ?? 0))} closed`
+        : mode === "append"
+          ? `${count(last.inserted)} added`
+          : counted(last.inserted, "row");
+  return ` Last run: ${said}.`;
+}
+
 /**
  * The sentence said of one run (#625): how it wrote, and of an incremental model, what it read
  * this time. An extract's run that read a window does not say it copied the whole table, and a
  * partitioned model's says the whole partitions it rewrote. A run made before 0.12, which kept
  * neither its key nor its lookback, says "its key" and no lookback, never more than it knows.
  */
-function runParts(mode: WriteMode, copies: boolean, run: RunRead): (string | { code: string })[] {
+function runParts(mode: WriteMode, copies: boolean, run: RunRead): SentencePart[] {
   const key = run.reads?.key ?? [];
-  const keys = (lead: string) => [
-    lead,
-    ...(key.length === 0
-      ? [" its key"]
-      : key.flatMap((one, index) => [
-          index === 0 ? " " : index === key.length - 1 ? " and " : ", ",
-          { code: one },
-        ])),
-    ".",
-  ];
   const window = run.window;
   const from = window?.from ?? null;
   // Append is never incremental (decision 0019, owner).
   const windowed = Boolean(window && from !== null && mode !== "append");
-  const incremental = Boolean(run.reads?.by || window);
   const lookback = run.reads ? lookbackWords(run.reads.lookback ?? undefined) : undefined;
   const grain = run.reads?.partition ?? null;
   const covered =
@@ -617,82 +622,95 @@ function runParts(mode: WriteMode, copies: boolean, run: RunRead): (string | { c
     ? `${covered.count === 1 ? `a whole ${grain}` : `whole ${grain}s`}: ${covered.words}`
     : "";
   if (copies) {
-    if (!windowed) {
-      // It read every row: each run of a model that is not incremental does; an incremental
-      // one's did this time (a first run, a full refresh), so not "each run".
-      const lead = incremental ? "Copies the whole table" : "Copies the whole table each run";
-      if (mode === "merge") return keys(`${lead}, merged on`);
-      if (mode === "history") return keys(`${lead}, keeping each version by`);
-      if (mode === "append") return [`${lead}, added to the rows it has.`];
-      return [`${lead}, in place of the rows it had.`];
-    }
-    const start: (string | { code: string })[] = run.slice
-      ? ["Copies the rows of its slice,"]
-      : [
-          "Copies the rows whose ",
-          { code: window?.by ?? "" },
-          ` is past the last copy${lookback ? `, looking back ${lookback}` : ""},`,
-        ];
-    if (mode === "merge") return [...start, ...keys(" merged on")];
-    if (mode === "history") return [...start, ...keys(" keeping each version by")];
-    return [...start, ` in place of the rows of that ${run.slice ? "slice" : "window"}.`];
+    const then: SentencePart[] =
+      mode === "merge"
+        ? [", updating rows by ", ...keyParts(key)]
+        : mode === "history"
+          ? [", keeping every version by ", ...keyParts(key)]
+          : mode === "append"
+            ? [", added to the rows it has"]
+            : [];
+    if (!windowed) return ["Copies the whole table", ...then, "."];
+    if (run.slice) return ["Copies the rows of its slice", ...then, "."];
+    return [
+      "Copies changed rows, by ",
+      { code: window?.by ?? "" },
+      ...then,
+      lookback ? `. Looks back ${lookback}.` : ".",
+    ];
   }
-  const lead: (string | { code: string })[] =
+  const lead: SentencePart[] =
     mode === "merge"
-      ? keys("Merges on")
+      ? ["Updates rows by ", ...keyParts(key), "."]
       : mode === "history"
-        ? keys("Keeps each version by")
+        ? ["Keeps every version by ", ...keyParts(key), "."]
         : mode === "append"
           ? ["Adds rows."]
           : !windowed
-            ? ["Replaces all rows."]
+            ? ["Rebuilds the whole table."]
             : covered
               ? [`Rewrites ${whole}.`]
-              : [`Replaces the rows of its ${run.slice ? "slice" : "window"}.`];
+              : [`Rewrites the rows of its ${run.slice ? "slice" : "window"}.`];
   if (!windowed) return lead;
   // A merge's or a history's partitions: read whole, as a replace's are rewritten.
   const partitions = covered && mode !== "replace" ? `, in ${whole}` : "";
   if (run.slice) return partitions ? [...lead, ` Reads ${whole}.`] : lead;
   return [
     ...lead,
-    " Reads only new rows by ",
+    " Reads rows newer than its newest ",
     { code: window?.by ?? "" },
-    `${lookback ? `, looking back ${lookback}` : ""}${partitions}.`,
+    `${lookback ? `, less ${lookback}` : ""}${partitions}.`,
   ];
 }
 
+/** The options of the sentence, for a model rather than one of its runs. */
+interface SentenceOptions {
+  /** The merge key's columns, for a merge or a history. */
+  key?: readonly string[] | undefined;
+  last?: WriteCounts | null | undefined;
+  /** Whether it has run, whatever the last run wrote. Only `false` says "Not run yet". */
+  ran?: boolean | undefined;
+  /** How it reads only new rows, for an incremental model (decision 0019). */
+  reads?: IncrementalReads | null | undefined;
+  /** The grain its table is stored by, when it is partitioned (decision 0021). */
+  stored?: PartitionGrain | null | undefined;
+  /** An extract (decision 0018; #527): said as what it copies of its source table. */
+  copies?: boolean | undefined;
+  /** Said of one run, as it read (#625): its page's sentence. `key` and `reads` are not read. */
+  run?: RunRead | undefined;
+  /** Only the first sentence: the rail says how it reads on its own line. */
+  brief?: boolean | undefined;
+}
+
+/** The sentence's parts, in order, for text or for drawing. */
+function sentenceParts(mode: WriteMode, options: SentenceOptions): SentencePart[] {
+  if (options.run) return runParts(mode, options.copies === true, options.run);
+  const parts = updatesParts(
+    mode,
+    options.key ?? [],
+    options.reads,
+    options.stored,
+    options.copies === true,
+  );
+  return [
+    ...parts.lead,
+    ...(options.brief || parts.reads.length === 0 ? [] : [" ", ...parts.reads]),
+    ...(options.brief ? [] : [lastRunWords(mode, options.last, options.ran)]),
+  ].filter((part) => part !== "");
+}
+
 /**
- * "Replaces all rows. Last run: 1,204 rows.", "Merges on day. Last run: 32 new, 118 changed.",
- * "Adds rows. Last run: 40 added.", "Keeps each version by code. Reads only new rows by
- * changed_at, looking back 1 day.": how a model writes and reads, and what its last run wrote, as
- * text. The one sentence the editor, the graph's drawer, a derived table's page, a run's page and
- * the deploy review say (POLISH-002).
+ * "Rebuilds the whole table. Last run: 1,204 rows.", "Updates rows by day + clinic. Last run: 32
+ * new, 118 changed.", "Adds rows. Last run: 40 added.", "Rewrites the last 2 days, by day, stored
+ * by month.", "Keeps every version by code. Reads rows newer than its newest changed_at, less 1
+ * day.": how a model updates its table and what its last run wrote, as text. The one sentence the
+ * model editor's rail and its How it updates popover, the pipelines list, a pipeline's page, a
+ * derived table's page, a run's page and the assistant's action card say (POLISH-002, #680).
  */
-export function writeModeSentence(
-  mode: WriteMode,
-  options: {
-    key?: readonly string[];
-    last?: WriteCounts | null;
-    ran?: boolean;
-    reads?: IncrementalReads | null | undefined;
-    /** An extract (decision 0018; #527): said as what it copies of its source table. */
-    copies?: boolean | undefined;
-    /** Said of one run, as it read (#625): its page's sentence. `key` and `reads` are not read. */
-    run?: RunRead | undefined;
-  } = {},
-): string {
-  if (options.run) {
-    return runParts(mode, options.copies === true, options.run)
-      .map((part) => (typeof part === "string" ? part : part.code))
-      .join("");
-  }
-  const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran, options.reads);
-  if (options.copies) {
-    return `${copyParts(mode, options.key ?? [], options.reads)
-      .map((part) => (typeof part === "string" ? part : part.code))
-      .join("")}${parts.after}`;
-  }
-  return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.close}${parts.reads ? ` Reads only new rows by ${parts.reads.by}${parts.reads.rest}` : ""}${parts.after}`;
+export function writeModeSentence(mode: WriteMode, options: SentenceOptions = {}): string {
+  return sentenceParts(mode, options)
+    .map((part) => (typeof part === "string" ? part : part.code))
+    .join("");
 }
 
 /** The same sentence, with the merge key's columns and the column it reads by set as code. */
@@ -702,8 +720,10 @@ export function WriteModeSentence({
   last,
   ran,
   reads,
+  stored,
   copies,
   run,
+  brief,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
@@ -715,6 +735,8 @@ export function WriteModeSentence({
   ran?: boolean | undefined;
   /** How it reads only new rows, for an incremental model (decision 0019). */
   reads?: IncrementalReads | null | undefined;
+  /** The grain its table is stored by, when it is partitioned (decision 0021). */
+  stored?: PartitionGrain | null | undefined;
   /** An extract (decision 0018; #527): said as what it copies of its source table. */
   copies?: boolean | undefined;
   /**
@@ -722,58 +744,32 @@ export function WriteModeSentence({
    * today's definition. `keys`, `reads`, `last` and `ran` are not read.
    */
   run?: RunRead | undefined;
+  /** Only the first sentence, without its full stop's second sentence or the last run. */
+  brief?: boolean | undefined;
 }) {
-  if (run) {
-    const by = run.window?.from != null ? run.window.by : undefined;
-    return (
-      <span data-write-mode={mode} data-run-read {...(by ? { "data-reads-by": by } : {})}>
-        {runParts(mode, copies === true, run).map((part, index) =>
-          typeof part === "string" ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
-            <span key={index}>{part}</span>
-          ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
-            <Code key={index}>{part.code}</Code>
-          ),
-        )}
-      </span>
-    );
-  }
-  const parts = writeModeParts(mode, keys, last, ran, reads);
-  if (copies) {
-    return (
-      <span data-write-mode={mode} {...(reads?.by ? { "data-reads-by": reads.by } : {})}>
-        {copyParts(mode, keys, reads).map((part, index) =>
-          typeof part === "string" ? (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
-            <span key={index}>{part}</span>
-          ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
-            <Code key={index}>{part.code}</Code>
-          ),
-        )}
-        {parts.after}
-      </span>
-    );
-  }
+  const by = run
+    ? run.window?.from != null
+      ? run.window.by
+      : undefined
+    : reads?.by && mode !== "append"
+      ? reads.by
+      : undefined;
+  const parts = sentenceParts(mode, { key: keys, last, ran, reads, stored, copies, run, brief });
   return (
-    <span data-write-mode={mode} {...(parts.reads ? { "data-reads-by": parts.reads.by } : {})}>
-      {parts.lead}
-      {parts.keys.map((one, index) => (
-        <span key={one}>
-          {index === 0 ? " " : index === parts.keys.length - 1 ? " and " : ", "}
-          <Code>{one}</Code>
-        </span>
-      ))}
-      {parts.close}
-      {parts.reads ? (
-        <>
-          {" "}
-          Reads only new rows by <Code>{parts.reads.by}</Code>
-          {parts.reads.rest}
-        </>
-      ) : null}
-      {parts.after}
+    <span
+      data-write-mode={mode}
+      {...(run ? { "data-run-read": "" } : {})}
+      {...(by ? { "data-reads-by": by } : {})}
+    >
+      {parts.map((part, index) =>
+        typeof part === "string" ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+          <span key={index}>{part}</span>
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+          <Code key={index}>{part.code}</Code>
+        ),
+      )}
     </span>
   );
 }
@@ -945,7 +941,10 @@ export function rebuiltFromScratch(
     };
   }
   if (mode === "replace" && !reads?.by) {
-    return { fromScratch: true, why: "A replace model writes every row again at each run." };
+    return {
+      fromScratch: true,
+      why: "Rebuilding the whole table writes every row again at each run.",
+    };
   }
   return { fromScratch: false };
 }

@@ -95,12 +95,12 @@ describe("history", () => {
       />,
     );
     const said = document.querySelector("[data-write-mode]")?.textContent ?? "";
-    expect(said).toBe("Replaces all rows.");
+    expect(said).toBe("Rebuilds the whole table.");
     expect(said).not.toContain("Not run yet");
     cleanup();
     render(<DerivedHistory link="/w" builtBy="sales/daily" model={facts({ runs: [run()] })} />);
     expect(document.querySelector("[data-write-mode]")?.textContent).toBe(
-      "Replaces all rows. Last run: 1,204 rows.",
+      "Rebuilds the whole table. Last run: 1,204 rows.",
     );
   });
 

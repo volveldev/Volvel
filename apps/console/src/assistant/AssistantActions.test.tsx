@@ -606,7 +606,7 @@ describe("other kinds", () => {
       });
       await opened();
       const model = within(card()).getByTestId("draft-model");
-      expect(model.textContent).toMatch(/Merges on clinic\. Not run yet\./);
+      expect(model.textContent).toMatch(/Updates rows by clinic\. Not run yet\./);
       expect(model.textContent).toMatch(/Read by 1 model/);
       expect(model.textContent).toContain("reports/top");
     });
@@ -618,7 +618,7 @@ describe("other kinds", () => {
       });
       await opened();
       const model = within(card()).getByTestId("draft-model");
-      expect(model.textContent).toMatch(/Replaces all rows\. Not run yet\./);
+      expect(model.textContent).toMatch(/Rebuilds the whole table\. Not run yet\./);
       expect(model.textContent).toContain("Nothing reads it.");
     });
 
@@ -641,7 +641,7 @@ describe("other kinds", () => {
         "Copies the table visit of the data source old-records, read by a worker.",
       );
       expect(model.textContent).toMatch(
-        /Merges on visit_no\. Reads only new rows by changed_at, looking back 1 day\. Not run yet\./,
+        /Updates rows by visit_no\. Reads rows newer than its newest changed_at, less 1 day\. Not run yet\./,
       );
     });
 
@@ -687,8 +687,9 @@ describe("other kinds", () => {
       });
       await opened();
       const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toContain("Updates rows by day, stored by month.");
       expect(model.textContent).toContain(
-        "Cut into partitions by month, each rewritten whole; 24 months kept.",
+        "Partitions are months in UTC, each rewritten whole; it deletes what is older than 24 months.",
       );
     });
 
