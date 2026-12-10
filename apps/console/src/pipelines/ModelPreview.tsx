@@ -144,7 +144,10 @@ export function ModelPreview({
               {limits ? `, and stops at ${limits.timeoutSeconds} seconds.` : "."}
             </>
           ) : maySql ? (
-            LEFT_OUT
+            <>
+              {limits ? `A preview stops after ${limits.timeoutSeconds} seconds. ` : null}
+              {LEFT_OUT}
+            </>
           ) : null}
         </p>
       </div>

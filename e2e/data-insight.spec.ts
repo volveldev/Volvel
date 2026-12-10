@@ -293,5 +293,6 @@ test("a query that is not allowed says why and where, and runs nothing @data", a
   await expect(page.getByRole("alert").filter({ hasText: "Line 1, column 27:" })).toContainText(
     "The function pg_sleep() is not one a query may call",
   );
-  await expect(page.getByLabel("The query's result")).toHaveCount(0);
+  // Nothing ran: the Rows tab holds the refusal and no rows.
+  await expect(page.getByRole("tabpanel").getByRole("cell")).toHaveCount(0);
 });

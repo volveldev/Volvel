@@ -143,12 +143,16 @@ const SEP = "\u0000";
 function Count({ n }: { n: number | undefined }) {
   if (n === undefined) return null;
   return (
-    <span className="shrink-0 font-mono text-code-sm text-ink-subtle tabular-nums">{count(n)}</span>
+    // The space keeps the row's visible text and its name alike: "pets 30" (WCAG 2.5.3).
+    <span className="shrink-0 font-mono text-code-sm text-ink-subtle tabular-nums">
+      {" "}
+      {count(n)}
+    </span>
   );
 }
 
 function Tag({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 font-mono text-code-sm text-action">{children}</span>;
+  return <span className="shrink-0 font-mono text-code-sm text-action"> {children}</span>;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -253,6 +257,7 @@ export function TableBrowser({
       label: column.name,
       trailing: (
         <span className="max-w-[45%] shrink-0 truncate text-meta text-ink-subtle">
+          {" "}
           {column.references ? `→ ${column.references}` : column.type}
         </span>
       ),
@@ -269,7 +274,7 @@ export function TableBrowser({
       id: SOURCE + one.path,
       label: one.path,
       icon: <Database aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />,
-      trailing: <span className="shrink-0 text-meta text-ink-subtle">read only</span>,
+      trailing: <span className="shrink-0 text-meta text-ink-subtle"> read only</span>,
       children: read?.names
         ? read.names.map((name) => ({ id: `${SOURCE}${one.path}${SEP}${name}`, label: name }))
         : [
