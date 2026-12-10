@@ -358,8 +358,10 @@ function LiveLine({
       </p>
     );
   }
-  const verb = mode === "replace" ? "rewrites" : "reads";
-  const span = `${dayWords(window.start, now)} to now`;
+  const verb = copies ? "copies the rows changed" : mode === "replace" ? "rewrites" : "reads";
+  const span = copies
+    ? `from ${dayWords(window.start, now)} on`
+    : `${dayWords(window.start, now)} to now`;
   const newest = dayWords(window.newest, now);
   const before = `${window.lookback} before the newest ${window.by} it has, ${newest}`;
   const thisMonth =
@@ -372,7 +374,9 @@ function LiveLine({
         {window.grain && window.start.getTime() !== window.from.getTime()
           ? `the whole ${window.grain} that holds ${dayWords(window.from, now)}, ${before}.`
           : `${before}.`}
-        {mode === "replace" ? ` Older ${window.grain ? `${window.grain}s` : "rows"} stay.` : ""}
+        {mode === "replace" && !copies
+          ? ` Older ${window.grain ? `${window.grain}s` : "rows"} stay.`
+          : ""}
       </p>
       {thisMonth && window.start <= now ? (
         <DayStrip from={window.start} now={now} word={verb === "rewrites" ? "rewritten" : "read"} />
@@ -441,7 +445,7 @@ function ReadsBy({
   const lookbackOf = (n: number, u: string) => `${n} ${u}${n === 1 ? "" : "s"}`;
   return (
     <div className="flex min-w-0 flex-wrap items-end gap-3">
-      <div className="min-w-0 flex-[2_1_10rem]">
+      <div className="min-w-0 flex-[1_1_8rem]">
         {columns ? (
           <SelectField
             name="incrementalBy"
@@ -493,46 +497,52 @@ function ReadsBy({
           />
         </div>
       ) : (
-        <div className="flex min-w-0 flex-[1_1_9rem] items-end gap-1.5">
-          <div className="w-20 shrink-0">
-            <NumberField
-              key={`lookback-${version}`}
-              name="lookback"
-              label="Look back"
-              value={amount}
-              min={0}
-              max={999999}
-              disabled={readOnly}
-              onChange={(next) =>
-                set(
-                  {
-                    by: reads.by,
-                    lookback: lookbackOf(
-                      Math.min(999999, Math.max(0, Math.round(next ?? 0))),
-                      units.includes(unit) ? unit : "day",
-                    ),
-                  },
-                  "the change to how far it looks back",
-                  "lookback",
-                )
-              }
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <SelectField
-              name="lookback-unit"
-              label="Look back, in"
-              labelHidden
-              value={units.includes(unit) ? unit : "day"}
-              options={units.map((one) => ({ value: one, label: `${one}s` }))}
-              disabled={readOnly}
-              onChange={(next) =>
-                set(
-                  { by: reads.by, lookback: lookbackOf(amount, next) },
-                  "the change to how far it looks back",
-                )
-              }
-            />
+        <div className="flex min-w-0 shrink-0 flex-col gap-1">
+          <span aria-hidden="true" className="text-body-sm font-medium text-ink">
+            Look back
+          </span>
+          <div className="flex items-end gap-1.5">
+            <div className="w-16 shrink-0">
+              <NumberField
+                key={`lookback-${version}`}
+                name="lookback"
+                label="Look back"
+                labelHidden
+                value={amount}
+                min={0}
+                max={999999}
+                disabled={readOnly}
+                onChange={(next) =>
+                  set(
+                    {
+                      by: reads.by,
+                      lookback: lookbackOf(
+                        Math.min(999999, Math.max(0, Math.round(next ?? 0))),
+                        units.includes(unit) ? unit : "day",
+                      ),
+                    },
+                    "the change to how far it looks back",
+                    "lookback",
+                  )
+                }
+              />
+            </div>
+            <div className="w-28 shrink-0">
+              <SelectField
+                name="lookback-unit"
+                label="Look back, in"
+                labelHidden
+                value={units.includes(unit) ? unit : "day"}
+                options={units.map((one) => ({ value: one, label: `${one}s` }))}
+                disabled={readOnly}
+                onChange={(next) =>
+                  set(
+                    { by: reads.by, lookback: lookbackOf(amount, next) },
+                    "the change to how far it looks back",
+                  )
+                }
+              />
+            </div>
           </div>
         </div>
       )}
@@ -705,7 +715,7 @@ function KeyChips({
                   : "border-line bg-sunken text-ink hover:border-line-strong"
               }`}
             >
-              {on ? <KeyRound aria-hidden="true" size={12} /> : null}
+              {on ? <KeyRound aria-hidden="true" size={14} /> : null}
               {name}
             </button>
           );
@@ -901,18 +911,23 @@ export function HowItUpdatesEditor({
   settings,
   window,
   bar,
+  memory,
 }: {
   settings: SettingsProps;
   window: NextWindow;
   /** Why it is read only, and Take over… (F11): the editor's own bar. */
   bar?: ReactNode;
+  /**
+   * What an option took out, kept while the editor is open again and again, so picking the
+   * option back puts it back.
+   */
+  memory: { current: Partial<ModelBody> };
 }) {
   const { body, deployed, change, readOnly, columns, problems, version } = settings;
   const code = settings.code !== undefined;
   const extract = settings.extract !== undefined;
   const typeOf = (name: string) => columns?.find((one) => one.name === name)?.type;
   const { choice, inFile } = choiceOf(body, typeOf);
-  const memory = useRef<Partial<ModelBody>>({});
   const dropped = useRef<string[]>([]);
   // A date or a time first; a column whose type no preview has said yet may be one.
   const firstTime = (
@@ -1040,7 +1055,7 @@ export function HowItUpdatesEditor({
     <div className="flex min-w-0 flex-col gap-3" data-how-it-updates="">
       {readOnly && bar ? <div className="[&>*]:rounded-control">{bar}</div> : null}
       <div
-        className="flex min-w-0 flex-col gap-2 rounded-control bg-sunken px-3 py-2.5 text-body-sm"
+        className="flex min-w-0 flex-col gap-2 rounded-control bg-sunken px-3 py-2 text-body-sm"
         data-live-line=""
         aria-live="polite"
       >
@@ -1080,7 +1095,7 @@ export function HowItUpdatesEditor({
               key={option.value}
               data-update-choice={option.value}
               data-selected={on ? "" : undefined}
-              className={`flex min-w-0 flex-col gap-3 rounded-control border px-3 py-2.5 ${
+              className={`flex min-w-0 flex-col gap-3 rounded-control border px-3 py-3 ${
                 on ? "border-action bg-action-soft/40" : "border-line"
               }`}
             >
@@ -1175,7 +1190,10 @@ export function HowItUpdatesPopover({
   saveFailure?: string | undefined;
 }) {
   const title = "How each run updates its table";
-  const body = open ? <HowItUpdatesEditor settings={settings} window={window} bar={bar} /> : null;
+  const memory = useRef<Partial<ModelBody>>({});
+  const body = open ? (
+    <HowItUpdatesEditor settings={settings} window={window} bar={bar} memory={memory} />
+  ) : null;
   const footer = <Footer settings={settings} onClose={onClose} saveFailure={saveFailure} />;
   if (beside) {
     return (

@@ -34,8 +34,10 @@ import {
 import { counted } from "../kit/format.ts";
 import type { OwnedIn } from "../kit/ownership.ts";
 import {
+  type IncrementalReads,
   type ModelStatus,
   ModelStatusPill,
+  type PartitionGrain,
   type WriteMode,
   writeModeSentence,
 } from "../kit/pipelines.tsx";
@@ -449,6 +451,9 @@ export interface PipelineCardData {
   label?: string;
   writeMode?: WriteMode;
   mergeKey?: string[];
+  /** How it reads only new rows, and the grain it is stored by (decision 0019, 0021). */
+  incremental?: IncrementalReads;
+  partition?: PartitionGrain;
   rows?: number | null;
   tests?: number;
   place?: OwnedIn | null;
@@ -466,8 +471,14 @@ export interface PipelineCardData {
 const pipelineData = (data: CanvasNode["data"]) => data.node as unknown as PipelineCardData;
 
 /** How a model updates its table, in the sentence's words without its full stop (#680). */
-const writesWords = (mode: WriteMode, key: readonly string[] | undefined) =>
-  writeModeSentence(mode, { key: key ?? [], brief: true }).replace(/\.$/, "");
+const writesWords = (card: PipelineCardData) =>
+  writeModeSentence(card.writeMode ?? "replace", {
+    key: card.mergeKey ?? [],
+    reads: card.incremental,
+    stored: card.partition,
+    copies: card.dataSource !== undefined,
+    brief: true,
+  }).replace(/\.$/, "");
 
 /** The card's outline: its status's colour, the action's when chosen, dashed when only a draft has it. */
 function pipelineCardClass(selected: boolean, dimmed: boolean, draftOnly: boolean): string {
@@ -485,7 +496,6 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
   const status = useContext(NodeRuns).get(id)?.state as ModelStatus | undefined;
   const dimmed = useContext(NodeUnreached).has(id);
   const size = cardSize({ type: "model" }, "horizontal");
-  const mode = card.writeMode ?? "replace";
   return (
     <div
       className={pipelineCardClass(selected, dimmed, card.draft === "new")}
@@ -541,11 +551,8 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
             </span>
           ) : null}
         </span>
-        <span
-          className="truncate text-meta text-ink-muted"
-          title={writesWords(mode, card.mergeKey)}
-        >
-          {writesWords(mode, card.mergeKey)}
+        <span className="truncate text-meta text-ink-muted" title={writesWords(card)}>
+          {writesWords(card)}
         </span>
       </div>
       <div className="flex min-w-0 flex-col gap-1 border-line border-t bg-sunken/60 px-3 py-1.5 text-meta">

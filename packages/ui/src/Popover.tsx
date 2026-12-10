@@ -1,6 +1,7 @@
 import { Popover as Base } from "@base-ui/react/popover";
 import { X } from "lucide-react";
 import type { ReactElement, ReactNode, RefObject } from "react";
+import { keepTabInside } from "./SideSheet.tsx";
 
 /**
  * A small panel of words or controls that opens from a control and closes on
@@ -133,6 +134,7 @@ export function PanelPopover({
         >
           <Base.Popup
             data-panel-popover=""
+            onKeyDown={keepTabInside}
             {...(returnFocus ? { finalFocus: returnFocus } : {})}
             style={{ width, maxWidth: "calc(100vw - 1rem)" }}
             className="flex max-h-(--available-height) flex-col overflow-hidden rounded-panel border border-line-strong bg-raised text-ink shadow-overlay transition-opacity motion-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
@@ -150,7 +152,7 @@ export function PanelPopover({
               {children}
             </div>
             {footer ? (
-              <div className="flex shrink-0 items-center justify-between gap-3 border-line border-t px-4 py-2.5">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-line border-t px-4 py-3">
                 {footer}
               </div>
             ) : null}
