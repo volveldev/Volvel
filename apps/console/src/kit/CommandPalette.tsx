@@ -213,6 +213,7 @@ export function pageOf(tenantId: string, found: Found): string {
     case "data_source":
     case "event":
     case "model":
+    case "pipeline":
       return objectHref(ws, found.kind, found.ref);
     case "pipeline_run":
       return `${ws}/pipeline-runs/${found.id}`;

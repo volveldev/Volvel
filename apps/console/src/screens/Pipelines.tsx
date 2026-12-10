@@ -163,7 +163,7 @@ export function Pipelines({
                 <DraftMark draft={row.drafted > 0} />
               </span>
               {row.description ? (
-                <span className="line-clamp-2 text-ink-muted">{row.description}</span>
+                <span className="line-clamp-2 text-meta text-ink-muted">{row.description}</span>
               ) : null}
               <span className="truncate text-meta text-ink-subtle">
                 {counted(row.models.length, "model")}
