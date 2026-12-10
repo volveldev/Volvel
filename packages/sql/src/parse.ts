@@ -79,6 +79,12 @@ export interface QueryScope {
    * no view, and the views can be made again while it runs.
    */
   direct?: ReadonlyMap<string, DirectTable>;
+  /**
+   * Names the platform's own WITH defines around the query, as a model's preview defines `this`
+   * as its SELECT's rows to try its tests on (#669). They are read as named, as a name the query's
+   * own WITH defines is: not a table, so not one of `tables` or `reads`.
+   */
+  defined?: ReadonlySet<string>;
 }
 
 /** Where a table's rows are, and its live columns, for a query that reads it directly. */
@@ -458,7 +464,7 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
   }
   // The columns are read before the walk, which rewrites the names of the tables in the tree.
   const columns = outputColumns(statement.SelectStmt as Node, walk);
-  walk.value(statement, new Set());
+  walk.value(statement, new Set(scope.defined ?? []));
   if (walk.direct.size > 0) await readDirectly(statement, walk.direct);
   return {
     sql: await deparse(tree as Parameters<typeof deparse>[0]),

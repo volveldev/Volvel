@@ -29,6 +29,7 @@ import {
   flowProblems,
   inWords,
   type ModelBody,
+  type ModelTest,
   type ModelWriteMode,
   PATH_PATTERN,
   type ProblemEdge,
@@ -39,6 +40,7 @@ import {
   type TableBody,
 } from "@volvel/manifest";
 import { checkedDraftBody, devWorkspace, isCodeKind, pathTaken } from "../authoring.js";
+import { previewTestsAs, testLabel } from "../data/query/preview-tests.js";
 import { mayDraft, mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js";
 import { badRequest, conflict, forbiddenBecause } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
@@ -139,6 +141,12 @@ export interface ModelCard {
   readers: ReaderOfTable[];
   /** What the check every deploy runs finds wrong with it, in the CLI's words. Empty when nothing. */
   problems: string[];
+  /**
+   * For a SQL model with tests (#669): each test tried on its preview, over the rows the person
+   * may see, before it is proposed. Counts and refusals only, never rows. Left out when the person
+   * may not preview (`sql:read`) or the SELECT cannot run.
+   */
+  tests?: { test: string; passed: boolean; broke: number; error?: string }[];
 }
 
 /** What is at a path now: its draft, and what is deployed. */
@@ -684,12 +692,17 @@ export function makeDraftTools(
    * is, unfinished, as the editor holds it: what is wrong is said, and a deploy refuses it.
    */
   async function modelCardOf(path: string, body: Record<string, unknown>): Promise<ModelCard> {
-    const [checked, readers] = await Promise.all([
-      checkWorkspaceModel(kernel.db, workspace.id, { path, body: body as unknown as ModelBody }),
+    const model = body as unknown as ModelBody;
+    const [checked, readers, tried] = await Promise.all([
+      checkWorkspaceModel(kernel.db, workspace.id, { path, body: model }),
       tableReaders(kernel.db, workspace.id, path, { drafts: true, leaveOut: path }),
+      // Its tests tried on the rows its SELECT gives now, so a test is checked before it is
+      // proposed (#669).
+      typeof model.sql === "string" && Array.isArray(model.tests) && model.tests.length > 0
+        ? previewTestsAs(kernel, caller, workspace, { path, sql: model.sql, tests: model.tests })
+        : undefined,
     ]);
     const mode = body.writeMode;
-    const model = body as unknown as ModelBody;
     const by = model.incremental?.by;
     return {
       writeMode: mode === "append" || mode === "merge" || mode === "history" ? mode : "replace",
@@ -736,6 +749,16 @@ export function makeDraftTools(
           ? `on line ${one.line}, column ${one.column ?? 1} of its SQL: ${one.sentence ?? one.message}`
           : `in \`${one.field ?? "its body"}\`: ${one.sentence ?? one.message}`,
       ),
+      ...(tried
+        ? {
+            tests: tried.map((one) => ({
+              test: testLabel(model.tests?.[one.index] as ModelTest),
+              passed: one.passed,
+              broke: one.broke,
+              ...(one.error !== null ? { error: one.error } : {}),
+            })),
+          }
+        : {}),
     };
   }
 
@@ -864,6 +887,17 @@ export function makeDraftTools(
     if (model && model.problems.length > 0) {
       const n = model.problems.length;
       summary += ` A deploy would refuse it as it is: ${n === 1 ? "1 problem" : `${n} problems`}, the first ${model.problems[0]}`;
+    }
+    const failing = (model?.tests ?? []).filter((one) => !one.passed);
+    if (failing.length > 0) {
+      const said = failing
+        .map((one) =>
+          one.error !== undefined
+            ? `\`${one.test}\` could not be tried: ${one.error}`
+            : `\`${one.test}\` breaks on ${one.broke === 1 ? "1 row" : `${one.broke} rows`}`,
+        )
+        .join("; ");
+      summary += ` On the preview, over the rows you can see, ${failing.length === 1 ? "a test does not pass" : `${failing.length} tests do not pass`}: ${said}.`;
     }
     return { kind, path, title: options.title, body, proposal, summary };
   }

@@ -805,3 +805,175 @@ describe("the database", () => {
     ).not.toHaveProperty("code");
   });
 });
+
+describe("tests on a preview (#669)", () => {
+  const SELECT = "select region, status, amount, customer from orders";
+  const TESTS = [
+    { type: "not_null", column: "region" },
+    { type: "unique", columns: ["region"] },
+    { type: "accepted_values", column: "status", values: ["paid"] },
+    { type: "references", column: "customer", table: "customers" },
+    {
+      type: "sql",
+      name: "no_small_orders",
+      description: "No order is under 6.",
+      sql: "select region, amount from this where amount < 6",
+    },
+  ];
+
+  test("count each test as a run of a replace counts it, on the whole result, writing nothing", async () => {
+    await deploy([manifest("model", "tried/orders", { sql: SELECT, tests: TESTS })]);
+    const done = await run("tried/orders");
+    expect(done.status).toBe("tests_failed");
+    const ran = (done.tests as Any[]).map((one) => [one.passed, one.failing]);
+
+    // A sample of one row: the tests still read every row the SELECT gives.
+    const preview = await alice.post(`${ws()}/models/preview`, {
+      sql: SELECT,
+      limit: 1,
+      tests: TESTS,
+      path: "tried/orders",
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.rows).toHaveLength(1);
+    expect(preview.body).toMatchObject({ scope: "whole_result", readAs: "caller" });
+    const tried = preview.body.tests as Any[];
+    expect(tried.map((one) => [one.passed, one.broke])).toEqual(ran);
+    expect(tried.map((one) => [one.index, one.type, one.error, one.ran])).toEqual([
+      [0, "not_null", null, true],
+      [1, "unique", null, true],
+      [2, "accepted_values", null, true],
+      [3, "references", null, true],
+      [4, "sql", null, true],
+    ]);
+    expect(tried[4].name).toBe("no_small_orders");
+    expect(tried[0].examples).toEqual([expect.objectContaining({ region: null, amount: 1 })]);
+    expect(tried[1].examples).toEqual(
+      expect.arrayContaining([expect.objectContaining({ region: "north", rows: 2 })]),
+    );
+    expect(tried[4].examples).toEqual(
+      expect.arrayContaining([
+        { region: "north", amount: 5 },
+        { region: null, amount: 1 },
+      ]),
+    );
+
+    // The audit entry names the tests, never their rows.
+    const entry = await t.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "sql.run")
+      .where("workspace_id", "=", dev)
+      .orderBy("occurred_at", "desc")
+      .executeTakeFirstOrThrow();
+    expect((entry.details as Any).tests).toEqual([
+      "not_null region",
+      "unique (region)",
+      "accepted_values status",
+      "references customer → customers.id",
+      "no_small_orders",
+    ]);
+  });
+
+  test("try one SQL test before it is added, and say a passing one passes", async () => {
+    const tried = await alice.post(`${ws()}/models/preview`, {
+      sql: SELECT,
+      tests: [{ type: "sql", name: "draft", sql: "select * from this where amount > 1000" }],
+    });
+    expect(tried.status, JSON.stringify(tried.body)).toBe(200);
+    expect(tried.body.tests).toEqual([
+      {
+        index: 0,
+        type: "sql",
+        name: "draft",
+        passed: true,
+        broke: 0,
+        examples: [],
+        error: null,
+        ran: true,
+      },
+    ]);
+  });
+
+  test("refuse an SQL test on that test in the deploy's words, and the others still answer", async () => {
+    const refused = [
+      { type: "sql", name: "writes", sql: "delete from this" },
+      { type: "sql", name: "elsewhere", sql: "select * from this join nowhere on true" },
+      { type: "sql", name: "sleeps", sql: "select pg_sleep(1) from this" },
+      { type: "sql", name: "broken", sql: "select missing_column from this" },
+      { type: "not_null", column: "amount" },
+    ];
+    const checked = await alice.post(`${ws()}/models/check`, {
+      path: "tried/refused",
+      body: { sql: SELECT, tests: refused },
+    });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    const said = (index: number) =>
+      (checked.body.problems as Any[])
+        .filter((one) => one.field === `/body/tests/${index}/sql`)
+        .map((one) => one.sentence)
+        .join(" ");
+    const preview = await alice.post(`${ws()}/models/preview`, {
+      sql: SELECT,
+      tests: refused,
+      path: "tried/refused",
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const tests = preview.body.tests as Any[];
+    for (const index of [0, 1, 2]) {
+      expect(said(index)).not.toBe("");
+      expect(tests[index]).toMatchObject({ error: said(index), ran: false, passed: false });
+    }
+    // Postgres's own words, on that test only.
+    expect(tests[3]).toMatchObject({ ran: false, passed: false });
+    expect(tests[3].error).toMatch(/column "missing_column" does not exist/);
+    expect(tests[4]).toMatchObject({ ran: true, passed: true, broke: 0, error: null });
+  });
+
+  test("past the SQL time limit, say which tests did not run", async () => {
+    const limits = t.kernel.config.limits as { sqlStatementTimeoutMs: number };
+    const was = limits.sqlStatementTimeoutMs;
+    limits.sqlStatementTimeoutMs = 1500;
+    try {
+      const preview = await alice.post(`${ws()}/models/preview`, {
+        sql: SELECT,
+        tests: [
+          { type: "not_null", column: "amount" },
+          {
+            type: "sql",
+            name: "slow",
+            sql: "select g from this, generate_series(1, 1000000000) as g where g < 0",
+          },
+          { type: "not_null", column: "status" },
+        ],
+      });
+      expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+      const tests = preview.body.tests as Any[];
+      expect(tests[0]).toMatchObject({ ran: true, passed: true });
+      for (const index of [1, 2]) {
+        expect(tests[index]).toMatchObject({ ran: false, passed: false, broke: 0 });
+        expect(tests[index].error).toMatch(
+          /did not run: the preview reached the instance's SQL time limit/,
+        );
+      }
+    } finally {
+      limits.sqlStatementTimeoutMs = was;
+    }
+  });
+
+  test("refuse tests the schema refuses, before anything runs", async () => {
+    const bad = await alice.post(`${ws()}/models/preview`, {
+      sql: SELECT,
+      tests: [{ type: "not_null" }],
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  test("leave a preview without tests as it was", async () => {
+    const plain = await alice.post(`${ws()}/models/preview`, { sql: SELECT });
+    expect(plain.status).toBe(200);
+    expect(Object.keys(plain.body).sort()).toEqual(
+      ["columns", "keyRepeats", "rows", "tables", "timeoutSeconds", "tookMs", "truncated"].sort(),
+    );
+  });
+});

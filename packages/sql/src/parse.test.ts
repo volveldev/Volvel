@@ -149,6 +149,19 @@ describe("what a query may be", () => {
     expect(sql).toContain('q_w1."lending/requests" AS r');
     expect(sql).toContain("FROM late");
   });
+
+  test("a name the platform's own WITH defines is read as named, not as a table (#669)", async () => {
+    const checked = await checkQuery("select l.id from this join loans l on l.id = this.id", {
+      ...scope,
+      defined: new Set(["this"]),
+    });
+    const sql = flat(checked.sql);
+    expect(checked.tables).toEqual(["loans"]);
+    expect(checked.reads.map((one) => one.name)).toEqual(["loans"]);
+    expect(sql).toContain("FROM this JOIN q_w1.loans");
+    // Without it, `this` is a table the workspace does not have.
+    await expect(checkQuery("select * from this", scope)).rejects.toThrow(/no table "this"/);
+  });
 });
 
 describe("what a query may not be", () => {
