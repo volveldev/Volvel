@@ -42,6 +42,7 @@ export function doesWords(node: PipelineNode): string {
   return writeModeSentence(node.writeMode, {
     key: node.mergeKey ?? [],
     reads: node.incremental ?? null,
+    stored: node.partition,
     copies: Boolean(node.dataSource),
   }).replace(/\.$/, "");
 }

@@ -1,7 +1,7 @@
 /**
- * Where the rail's sentences open (#679), until each gets its own editor: How it updates (#680)
- * and When it runs (#681) open a sheet beside the rail, and Columns (#682), Tests (#683) and
- * Access (#684) are tabs under the SQL. Each holds the part of the settings it names, and ends with
+ * Where the rail's sentences open (#679), until each gets its own editor: How it updates has its
+ * popover (#680, `HowItUpdates.tsx`), When it runs (#681) opens a sheet beside the rail, and
+ * Columns (#682), Tests (#683) and Access (#684) are tabs under the SQL. Each holds the part of the settings it names, and ends with
  * the keys of the file it writes (decision 5), so no setting is out of reach meanwhile
  * (POLISH-015). Each is its own component, which its issue replaces.
  */
@@ -23,7 +23,7 @@ export function WritesKeys({ keys }: { keys: readonly string[] }) {
 
 /** The keys each part writes, as the file has them. */
 export const PART_KEYS: Record<
-  Exclude<SettingsPart, "status" | "about">,
+  Exclude<SettingsPart, "about">,
   (kind: { code: boolean; extract: boolean }) => string[]
 > = {
   lineage: () => ["reads"],
@@ -58,7 +58,7 @@ export function SettingsSheet({
   open: boolean;
   onClose: () => void;
   title: string;
-  part: "lineage" | "updates" | "runs";
+  part: "lineage";
   settings: SettingsProps;
 }) {
   const kind = { code: settings.code !== undefined, extract: settings.extract !== undefined };

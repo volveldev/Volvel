@@ -177,10 +177,15 @@ afterEach(() => {
 const puts = () => calls.filter((call) => call.method === "PUT");
 /** A change is saved on its own, a moment after the last (#679): no Save to press. */
 const saved = (n: number) => waitFor(() => expect(puts()).toHaveLength(n), { timeout: 4000 });
-/** Opens a part of the rail's settings in its sheet (#679): "how it updates", "when it runs". */
+/**
+ * Opens a part of the rail's settings (#679): "when it runs" in its sheet, "how it updates" in its
+ * popover, titled "How each run updates its table" (#680).
+ */
 const change = async (part: string) => {
   fireEvent.click(await screen.findByRole("button", { name: `Change ${part}` }));
-  return screen.findByRole("dialog", { name: new RegExp(part, "i") });
+  return screen.findByRole("dialog", {
+    name: part === "how it updates" ? /how each run updates its table/i : new RegExp(part, "i"),
+  });
 };
 const open = (path: string | null = "sales/daily", editable = true) =>
   show(<ModelEditor root={root} link={link} path={path ?? undefined} editable={editable} />);
@@ -255,9 +260,11 @@ test("only a SQL model is offered partitions: an incremental extract has no Part
   };
   open("old/visits");
   const sheet = await change("how it updates");
-  await within(sheet).findByLabelText("Write mode");
-  expect(within(sheet).queryByLabelText("Partitions")).toBeNull();
-  expect(within(sheet).queryByLabelText("Keep only recent partitions")).toBeNull();
+  expect(
+    ((await within(sheet).findByRole("radio", { name: /Update rows by key/ })) as HTMLInputElement)
+      .checked,
+  ).toBe(true);
+  expect(within(sheet).queryByRole("group", { name: "Store by" })).toBeNull();
   cleanup();
   resource = {
     ...resource,
@@ -265,7 +272,15 @@ test("only a SQL model is offered partitions: an incremental extract has no Part
     body: { sql: "select day from orders", incremental: { by: "day" } },
   };
   open();
-  expect(await within(await change("how it updates")).findByLabelText("Partitions")).toBeTruthy();
+  const popover = await change("how it updates");
+  expect(
+    (
+      (await within(popover).findByRole("radio", {
+        name: /Rewrite recent days/,
+      })) as HTMLInputElement
+    ).checked,
+  ).toBe(true);
+  expect(within(popover).getByRole("group", { name: "Store by" })).toBeTruthy();
 });
 
 test("an extract is edited as its source, its table and its columns, and previews through a worker (#527)", async () => {
@@ -450,7 +465,7 @@ test("New model › Extract picks a bound source and a table, kept in the addres
   fireEvent.click(within(tables).getByRole("button", { name: /visit/ }));
   expect(new URLSearchParams(location.search).get("table")).toBe("visit");
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("visit");
-  fireEvent.change(screen.getByLabelText("Write mode"), { target: { value: "merge" } });
+  fireEvent.change(screen.getByLabelText("How it updates"), { target: { value: "merge" } });
   fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
   await waitFor(() => expect(puts().length).toBe(1));
   expect(puts()[0]?.body?.body).toEqual({
@@ -525,14 +540,27 @@ test("a model made in the console says In the console, and is edited at once (#4
   expect(screen.queryByRole("button", { name: "Take over…" })).toBeNull();
 });
 
-test("changing the write mode to merge saves the draft with a key, and its footer names the keys it writes", async () => {
+test("picking Update rows by key saves the draft with a key, and its footer names the keys it writes", async () => {
   open();
   await screen.findByText("Checks pass");
   const sheet = await change("how it updates");
-  const mode = (await within(sheet).findByLabelText("Write mode")) as HTMLSelectElement;
   expect(within(sheet).getByText(/Writes writeMode · mergeKey/)).toBeTruthy();
-  fireEvent.change(mode, { target: { value: "merge" } });
-  await waitFor(() => expect(mode.value).toBe("merge"));
+  expect(
+    within(sheet).getByText(
+      "Takes effect on the next run. Old rows aren't rewritten; Backfill does that.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("radio", { name: /Update rows by key/ }));
+  await waitFor(() =>
+    expect(
+      (within(sheet).getByRole("radio", { name: /Update rows by key/ }) as HTMLInputElement)
+        .checked,
+    ).toBe(true),
+  );
+  // The rail says it at once, in the words every screen says it (#680).
+  expect(document.querySelector("[data-rail-sentence='updates']")?.textContent).toBe(
+    "Updates rows by day.",
+  );
   // The first column the check names is offered as the key until one is chosen.
   await saved(1);
   const put = puts()[0] as Call;
@@ -557,8 +585,7 @@ test("a save over an existing draft names the draft's revision", async () => {
   open();
   await screen.findByText("Checks pass");
   const sheet = await change("how it updates");
-  const mode = (await within(sheet).findByLabelText("Write mode")) as HTMLSelectElement;
-  fireEvent.change(mode, { target: { value: "append" } });
+  fireEvent.click(await within(sheet).findByRole("radio", { name: /Add new rows/ }));
   await saved(1);
   expect((puts()[0] as Call).body?.revision).toBe(3);
   expect((puts()[0] as Call).body?.body.writeMode).toBe("append");
@@ -600,12 +627,41 @@ test("the model editor has the table browser Queries has, and a column goes into
   expect(screen.getByText("Drag a table or column into the SQL.")).toBeTruthy();
 });
 
-test("a deployed model with no draft says what each run writes, not what a draft would (#494)", async () => {
+test("the popover's live line says what the next run reads, and Done gives the focus back to the sentence (#680)", async () => {
   open();
   await screen.findByText("Checks pass");
   const sheet = await change("how it updates");
-  expect(await within(sheet).findByText(/Each run of this model writes 1 table\./)).toBeTruthy();
-  expect(within(sheet).queryByText(/Once deployed, this draft/)).toBeNull();
+  expect(
+    within(sheet).getByText(/The next run reads every row of its inputs and replaces every row/),
+  ).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("radio", { name: /Rewrite recent days/ }));
+  // Never run by a column: the first run reads every row.
+  expect(await within(sheet).findByText("The first run reads every row.")).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-rail-sentence")).toBe("updates"),
+  );
+});
+
+test("a combination the five options cannot say is shown as the file has it (#680)", async () => {
+  resource = {
+    ...resource,
+    body: {
+      sql: "select day, total from orders",
+      writeMode: "append",
+      incremental: { by: "day" },
+    },
+  };
+  open();
+  await screen.findByText("Checks pass");
+  const sheet = await change("how it updates");
+  expect(await within(sheet).findByText("Set in the file")).toBeTruthy();
+  expect(within(sheet).getByText(/incremental: \{ by: day \}/)).toBeTruthy();
+  expect(
+    within(sheet)
+      .getAllByRole("radio")
+      .some((one) => (one as HTMLInputElement).checked),
+  ).toBe(false);
 });
 
 test("columns of SQL typed over are not offered until the check catches up (#494)", async () => {
@@ -617,9 +673,9 @@ test("columns of SQL typed over are not offered until the check catches up (#494
   });
   // Before the check answers, the merge key offers none of the old SQL's columns.
   const sheet = await change("how it updates");
-  const mode = within(sheet).getByRole("combobox", { name: /Write mode/ });
-  fireEvent.change(mode, { target: { value: "merge" } });
-  expect(screen.queryByRole("option", { name: "day" })).toBeNull();
+  fireEvent.click(within(sheet).getByRole("radio", { name: /Update rows by key/ }));
+  const chips = await within(sheet).findByRole("group", { name: "Key" });
+  expect(within(chips).queryByRole("button", { name: "day" })).toBeNull();
 });
 
 test("a merge whose key repeats says so after a preview", async () => {

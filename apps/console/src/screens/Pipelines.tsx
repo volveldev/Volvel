@@ -718,6 +718,7 @@ function ModelRow({
           ? writeModeSentence(model.writeMode, {
               key: model.mergeKey,
               reads: model.incremental,
+              stored: model.stored,
               copies: model.copies !== null,
             })
           : "A draft removes it."}

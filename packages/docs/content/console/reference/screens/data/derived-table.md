@@ -55,7 +55,7 @@ The sentence "Built by *model*. Change the model, not the rows." links to the mo
 
 ### History
 
-The tab opens with how the model writes ("Replaces all rows.", "Adds rows." or "Merges on *key*."), then what the last run that ended wrote ("Last run: 1,204 rows.", "Last run: 32 new, 118 changed." or "Last run: 40 added."), or "Not run yet." when no run has ended. A model whose runs the page does not know says nothing of them. Then "Each run of the model writes its rows in one step: readers see the rows of the last good run until the next one ends." It then lists the runs, newest first, the newest 20.
+The tab opens with how the model updates its table ("Rebuilds the whole table.", "Adds rows.", "Rewrites the last 2 days, by *day*." or "Updates rows by *key*."), then what the last run that ended wrote ("Last run: 1,204 rows.", "Last run: 32 new, 118 changed." or "Last run: 40 added."), or "Not run yet." when no run has ended. A model whose runs the page does not know says nothing of them. Then "Each run of the model writes its rows in one step: readers see the rows of the last good run until the next one ends." It then lists the runs, newest first, the newest 20.
 
 | Column | What it shows |
 | --- | --- |

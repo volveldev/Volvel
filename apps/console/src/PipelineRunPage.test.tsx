@@ -302,7 +302,7 @@ test("an incremental model's run says which rows it read and the highest value i
   expect(within(panel).getByText("Rows read")).toBeTruthy();
   // Its sentence says how this run read, with the key and lookback it kept (#625).
   expect(panel.querySelector("[data-run-read]")?.textContent).toBe(
-    "Merges on order_id. Reads only new rows by changed_at, looking back 2 days.",
+    "Updates rows by order_id. Reads rows newer than its newest changed_at, less 2 days.",
   );
   expect(within(panel).getAllByText("changed_at")).toHaveLength(2);
   // Times are shown in the reader's zone, from the instant Postgres wrote.

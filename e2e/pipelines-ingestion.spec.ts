@@ -1,6 +1,14 @@
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { checksPass, doneWith, modelSheet, modelTab } from "./model-editor.ts";
+import {
+  checksPass,
+  doneWith,
+  modelSheet,
+  modelTab,
+  pickUpdates,
+  segment,
+  setKey,
+} from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -135,12 +143,6 @@ async function pick(within: Locator, label: string, value: string) {
   await page.keyboard.press("Escape");
 }
 
-/** Takes away the key's chips, which a merge or a history starts with. */
-async function clearKey(drawer: Locator) {
-  const chips = drawer.getByRole("button", { name: /^Remove (?!test|schedule)\w+$/ });
-  while ((await chips.count()) > 0) await chips.first().click();
-}
-
 const repository = async (name: Name) =>
   (await call(page, "GET", `${W}/resources/${MODELS[name]}`)).body as Row;
 
@@ -267,9 +269,8 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
   await paste(String(hours.sql));
   await expect(checksPass(page)).toBeVisible();
   let drawer = await updates();
-  await drawer.getByLabel("Write mode").selectOption("history");
-  await clearKey(drawer);
-  await pick(drawer, "Key", "clinic");
+  await pickUpdates(drawer, "Keep every version");
+  await setKey(drawer, ["clinic"]);
   for (const column of (hours.history as { track: string[] }).track) {
     await pick(drawer, "Opens a version when these change", column);
   }
@@ -288,9 +289,8 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     timeout: 90_000,
   });
   drawer = await updates();
-  await drawer.getByLabel("Write mode").selectOption("merge");
-  await clearKey(drawer);
-  await pick(drawer, "Key", "order_id");
+  await pickUpdates(drawer, "Update rows by key");
+  await setKey(drawer, ["order_id"]);
   await doneWith(drawer);
   await save(mine("orders"));
   await complete(mine("orders"), { uses: orders.uses, tests: orders.tests });
@@ -322,7 +322,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     await tables.getByRole("button", { name: /\bvisit\b/ }).click({ timeout: 90_000 });
     await expect(page.getByLabel("Pipeline", { exact: true })).toHaveValue(FOLDER);
     await page.getByLabel("Name").fill("visits");
-    await page.getByLabel("Write mode").selectOption("merge");
+    await page.getByRole("combobox", { name: "How it updates" }).selectOption("merge");
     await page.getByRole("button", { name: "Make the model" }).click();
     await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${mine("visits")}$`));
     made.push(mine("visits"));
@@ -333,7 +333,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
       await copied.getByLabel(`Time zone of ${column}`).fill("America/Los_Angeles");
     }
     drawer = await updates();
-    await drawer.getByLabel("Each run reads").selectOption("new");
+    await segment(drawer, "Each run reads", "Only rows newer than…");
     await drawer.getByLabel("By", { exact: true }).selectOption("changed_at");
     await doneWith(drawer);
     await save(mine("visits"));
@@ -348,11 +348,11 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     await expect(reads.getByRole("link", { name: mine("visits") })).toBeVisible();
     await expect(checksPass(page)).toBeVisible();
     drawer = await updates();
-    await drawer.getByLabel("Each run reads").selectOption("new");
+    await pickUpdates(drawer, "Rewrite recent days");
     await drawer.getByLabel("By", { exact: true }).selectOption("day");
-    await drawer.getByLabel("Looking back", { exact: true }).fill("2");
-    // Partitioned by month: each run rewrites whole months.
-    await drawer.getByLabel("Partitions", { exact: true }).selectOption("month");
+    await drawer.getByRole("spinbutton", { name: "Look back", exact: true }).fill("2");
+    // Stored by month: each run rewrites whole months.
+    await segment(drawer, "Store by", "Month");
     await doneWith(drawer);
     await save(mine("daily"));
     await complete(mine("daily"), {

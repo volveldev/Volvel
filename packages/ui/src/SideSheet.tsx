@@ -87,7 +87,7 @@ function tabbables(root: HTMLElement): HTMLElement[] {
  * Tab and Shift+Tab stay in the sheet: from its last control to its first, and back. The page
  * beneath is not reached, whatever the sheet holds (fields, a picker, a footer).
  */
-function keepTabInside(event: React.KeyboardEvent<HTMLElement>) {
+export function keepTabInside(event: React.KeyboardEvent<HTMLElement>) {
   if (event.key !== "Tab" || event.defaultPrevented) return;
   const root = event.currentTarget;
   const all = tabbables(root);

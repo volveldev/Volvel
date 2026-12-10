@@ -73,6 +73,12 @@ import {
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
 import { factsOf, type ModelStatusList } from "../pipelines/graph.ts";
+import {
+  HowItUpdatesPopover,
+  NextReadsLine,
+  nextWindow,
+  WRITE_MODE_TITLES,
+} from "../pipelines/HowItUpdates.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import {
   PART_KEYS,
@@ -90,7 +96,6 @@ import {
 } from "../pipelines/ModelPreview.tsx";
 import {
   draftChanges,
-  lookbackMs,
   RailAccess,
   RailColumns,
   RailDraft,
@@ -714,7 +719,8 @@ function OpenModel({
   // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
   const memory = useWorkbenchMemory(root, "model");
   const setTab = memory.setTab;
-  const [editing, setEditing] = useState<"updates" | "runs" | "lineage">();
+  // What a code model reads, in a sheet beside the rail: the one part still edited in one (#679).
+  const [editingReads, setEditingReads] = useState(false);
   const [comparing, setComparing] = useState(false);
   // Wide, the rail is a column of its own; narrower, it is the Settings tab beside Preview.
   const railShown = useWide(WIDE.inspector);
@@ -1231,23 +1237,18 @@ function OpenModel({
   );
 
   // ----- The rail: the model's settings as sentences, in a fixed order (#679). -----
-  const pencil = (part: "updates" | "runs" | "lineage", label: string) => (
-    <RailPencil label={label} readOnly={readOnly} onClick={() => setEditing(part)} />
+  const pencil = (label: string) => (
+    <RailPencil label={label} readOnly={readOnly} onClick={() => setEditingReads(true)} />
   );
   const tabLink = (id: "columns" | "tests" | "access", label: string) => (
     <RailOpen label={label} onClick={() => setTab(id)} />
   );
-  const kept0 = answered?.kept;
-  const lookback = lookbackMs(body.incremental?.lookback);
-  const watermark = kept0?.watermark ? new Date(kept0.watermark) : undefined;
-  const rewritesFrom =
-    kept0 &&
-    body.incremental?.by === kept0.by &&
-    watermark &&
-    !Number.isNaN(watermark.getTime()) &&
-    lookback
-      ? new Date(watermark.getTime() - lookback)
-      : undefined;
+  // What its next run reads: from the draft's values and what its last run kept (#680).
+  const updatesWindow = nextWindow(
+    body,
+    deployed ? (statusAnswer.data ? (answered?.kept ?? null) : undefined) : null,
+    deployed !== undefined,
+  );
   // When it runs (#681): where the workspace's alerts go (decision 3), what it runs after, and
   // what holds its schedule.
   const alertsSet = alerts.data
@@ -1353,9 +1354,29 @@ function OpenModel({
       ) : null}
       <RailHowItUpdates
         body={body}
+        deployed={deployed?.body}
         copies={extracting}
-        rewritesFrom={rewritesFrom}
-        edit={pencil("updates", "Change how it updates")}
+        readOnly={readOnly}
+        next={
+          <NextReadsLine
+            body={body}
+            window={updatesWindow}
+            copies={extracting}
+            code={Boolean(code)}
+          />
+        }
+        popover={(at) => (
+          <HowItUpdatesPopover
+            {...at}
+            beside={railShown}
+            settings={settings}
+            window={updatesWindow}
+            bar={readOnly ? bar : undefined}
+            saveFailure={
+              saving === "failed" ? (saveFailure ?? "the draft could not be saved.") : undefined
+            }
+          />
+        )}
       />
       <RailWhenItRuns
         body={body}
@@ -1417,7 +1438,7 @@ function OpenModel({
               : undefined
         }
         from={code ? "Runs after what it reads." : extracting ? undefined : "From the SQL."}
-        edit={code ? pencil("lineage", "Change what it reads") : undefined}
+        edit={code ? pencil("Change what it reads") : undefined}
       />
       <RailColumns
         columns={knownColumns?.map((one) => one.name)}
@@ -1564,12 +1585,6 @@ function OpenModel({
     />
   );
 
-  const editorLabel =
-    editing === "updates"
-      ? "How it updates"
-      : editing === "runs"
-        ? "When it runs"
-        : "What it reads";
   return (
     <WorkbenchFrame
       browser={
@@ -1610,10 +1625,10 @@ function OpenModel({
         </div>
       </section>
       <SettingsSheet
-        open={editing !== undefined}
-        onClose={() => setEditing(undefined)}
-        title={editorLabel}
-        part={editing ?? "updates"}
+        open={editingReads}
+        onClose={() => setEditingReads(false)}
+        title="What it reads"
+        part="lineage"
         settings={settings}
       />
       <Dialog
@@ -2037,12 +2052,12 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
           )}
           <SelectField
             name="writeMode"
-            label="Write mode"
+            label="How it updates"
             value={writeMode}
             options={[
-              { value: "replace", label: "Replace all rows" },
-              { value: "append", label: "Add rows" },
-              { value: "merge", label: "Merge on a key" },
+              { value: "replace", label: WRITE_MODE_TITLES.replace },
+              { value: "append", label: WRITE_MODE_TITLES.append },
+              { value: "merge", label: WRITE_MODE_TITLES.merge },
             ]}
             {...(language === "extract"
               ? {

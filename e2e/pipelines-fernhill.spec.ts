@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillRows, fernhillTenant } from "./fernhill.ts";
-import { addTest, checksPass, doneWith, modelSheet } from "./model-editor.ts";
+import { addTest, checksPass, doneWith, modelSheet, pickUpdates, setKey } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -188,12 +188,9 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await expect(reads.getByRole("link", { name: "clinics" })).toBeVisible();
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByLabel("Write mode").selectOption("merge");
-  // A merge is offered a column as its key: the key is chosen, day and clinic.
-  const chips = updates.getByRole("button", { name: /^Remove (?!test|schedule)\w+$/ });
-  while ((await chips.count()) > 0) await chips.first().click();
-  await pick(updates, "Key", "day");
-  await pick(updates, "Key", "clinic");
+  await pickUpdates(updates, "Update rows by key");
+  // A merge is offered a column as its key: the key is picked from its chips, day and clinic.
+  await setKey(updates, ["day", "clinic"]);
   await doneWith(updates);
   // Its tests are a tab under the SQL (#679), each picked from + Test (#683).
   expect(daily.tests.map((one: Row) => one.type)).toEqual([

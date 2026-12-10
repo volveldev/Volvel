@@ -129,10 +129,10 @@ describe("derived tables", () => {
 describe("the write-mode sentence", () => {
   test("as the issue words it", () => {
     expect(writeModeSentence("replace", { last: { inserted: 1204, deleted: 1100 } })).toBe(
-      "Replaces all rows. Last run: 1,204 rows.",
+      "Rebuilds the whole table. Last run: 1,204 rows.",
     );
     expect(writeModeSentence("merge", { key: ["day"], last: { inserted: 32, updated: 118 } })).toBe(
-      "Merges on day. Last run: 32 new, 118 changed.",
+      "Updates rows by day. Last run: 32 new, 118 changed.",
     );
     expect(writeModeSentence("append", { last: { inserted: 40 } })).toBe(
       "Adds rows. Last run: 40 added.",
@@ -143,7 +143,7 @@ describe("the write-mode sentence", () => {
         key: ["code"],
         last: { inserted: 11, updated: 2, closed: 10, gone: 1 },
       }),
-    ).toBe("Keeps each version by code. Last run: 11 opened, 11 closed.");
+    ).toBe("Keeps every version by code. Last run: 11 opened, 11 closed.");
   });
 
   test("a history's run, as its page says it (decision 0020 §8)", () => {
@@ -170,10 +170,10 @@ describe("the write-mode sentence", () => {
     // Whose runs are not known: nothing is said of them (#494).
     expect(writeModeSentence("append")).toBe("Adds rows.");
     expect(writeModeSentence("merge", { key: ["day", "region"], last: null, ran: false })).toBe(
-      "Merges on day and region. Not run yet.",
+      "Updates rows by day + region. Not run yet.",
     );
     expect(writeModeSentence("replace", { last: { inserted: 1 } })).toBe(
-      "Replaces all rows. Last run: 1 row.",
+      "Rebuilds the whole table. Last run: 1 row.",
     );
   });
 
@@ -185,7 +185,7 @@ describe("the write-mode sentence", () => {
         last={{ inserted: 0, updated: 3 }}
       />,
     );
-    expect(container.textContent).toBe("Merges on day and region. Last run: 0 new, 3 changed.");
+    expect(container.textContent).toBe("Updates rows by day + region. Last run: 0 new, 3 changed.");
     expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
       "day",
       "region",
@@ -195,21 +195,35 @@ describe("the write-mode sentence", () => {
   test("every mode that reads only new rows says by what, and how far back (#528)", () => {
     const reads = { by: "changed_at" };
     expect(writeModeSentence("merge", { key: ["order_id"], reads })).toBe(
-      "Merges on order_id. Reads only new rows by changed_at, looking back 1 day.",
+      "Updates rows by order_id. Reads rows newer than its newest changed_at, less 1 day.",
     );
     expect(writeModeSentence("history", { key: ["code"], reads, ran: false })).toBe(
-      "Keeps each version by code. Reads only new rows by changed_at, looking back 1 day. Not run yet.",
+      "Keeps every version by code. Reads rows newer than its newest changed_at, less 1 day. Not run yet.",
     );
     expect(
       writeModeSentence("replace", {
         reads: { by: "day", lookback: "2 days" },
         last: { inserted: 32 },
       }),
-    ).toBe(
-      "Replaces the rows of its window. Reads only new rows by day, looking back 2 days. Last run: 32 rows.",
+    ).toBe("Rewrites the last 2 days, by day. Last run: 32 rows.");
+    // Stored by a grain, said after (decision 0021; #680).
+    expect(
+      writeModeSentence("replace", { reads: { by: "day", lookback: "2 days" }, stored: "month" }),
+    ).toBe("Rewrites the last 2 days, by day, stored by month.");
+    expect(writeModeSentence("replace", { reads: { by: "seen_at" } })).toBe(
+      "Rewrites the last day, by seen_at.",
     );
+    // Brief, as the rail says it: no second sentence, nothing of its runs.
+    expect(
+      writeModeSentence("merge", {
+        key: ["day", "clinic"],
+        reads: { by: "day" },
+        last: { inserted: 1 },
+        brief: true,
+      }),
+    ).toBe("Updates rows by day + clinic.");
     expect(writeModeSentence("merge", { key: ["id"], reads: { by: "seq", lookback: 1000 } })).toBe(
-      "Merges on id. Reads only new rows by seq, looking back 1,000.",
+      "Updates rows by id. Reads rows newer than its newest seq, less 1,000.",
     );
     // Append never reads only new rows: the check refuses it, and the sentence says none.
     expect(writeModeSentence("append", { reads })).toBe("Adds rows.");
@@ -409,11 +423,9 @@ describe("the draft mark and where a thing is kept", () => {
 
 describe("an extract's sentence (#527)", () => {
   test("says what it copies, and how, in text and with its names as code", () => {
-    expect(writeModeSentence("replace", { copies: true })).toBe(
-      "Copies the whole table each run, in place of the rows it had.",
-    );
+    expect(writeModeSentence("replace", { copies: true })).toBe("Copies the whole table.");
     expect(writeModeSentence("merge", { copies: true, key: ["id"] })).toBe(
-      "Copies the whole table each run, merged on id.",
+      "Copies the whole table, updating rows by id.",
     );
     expect(
       writeModeSentence("merge", {
@@ -423,16 +435,16 @@ describe("an extract's sentence (#527)", () => {
         last: { inserted: 3, updated: 1 },
       }),
     ).toBe(
-      "Copies the rows whose updated_at is past the last copy, looking back 2 days, merged on id. Last run: 3 new, 1 changed.",
+      "Copies changed rows, by updated_at, updating rows by id. Looks back 2 days. Last run: 3 new, 1 changed.",
     );
     expect(writeModeSentence("append", { copies: true, ran: false })).toBe(
-      "Copies the whole table each run, added to the rows it has. Not run yet.",
+      "Copies the whole table, added to the rows it has. Not run yet.",
     );
     const { container } = render(
       <WriteModeSentence mode="history" keys={["code"]} reads={{ by: "changed_at" }} copies />,
     );
     expect(container.textContent).toBe(
-      "Copies the rows whose changed_at is past the last copy, looking back 1 day, keeping each version by code.",
+      "Copies changed rows, by changed_at, keeping every version by code. Looks back 1 day.",
     );
     expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
       "changed_at",
@@ -459,7 +471,7 @@ describe("a run's sentence, as the run read (#625)", () => {
 
   test("an incremental extract's run says it copied its window, not the whole table", () => {
     expect(writeModeSentence("merge", { copies: true, run: { reads: visits, window } })).toBe(
-      "Copies the rows whose changed_at is past the last copy, looking back 1 day, merged on visit_no.",
+      "Copies changed rows, by changed_at, updating rows by visit_no. Looks back 1 day.",
     );
     // Its first run, or a full refresh, read every row: this time, not each run.
     expect(
@@ -467,13 +479,13 @@ describe("a run's sentence, as the run read (#625)", () => {
         copies: true,
         run: { reads: visits, window: { ...window, from: null, to: null } },
       }),
-    ).toBe("Copies the whole table, merged on visit_no.");
+    ).toBe("Copies the whole table, updating rows by visit_no.");
     expect(
       writeModeSentence("replace", { copies: true, run: { reads: visits, window: null } }),
-    ).toBe("Copies the whole table, in place of the rows it had.");
+    ).toBe("Copies the whole table.");
     expect(
       writeModeSentence("merge", { copies: true, run: { reads: visits, window, slice: true } }),
-    ).toBe("Copies the rows of its slice, merged on visit_no.");
+    ).toBe("Copies the rows of its slice, updating rows by visit_no.");
   });
 
   test("a full extract keeps its sentence", () => {
@@ -482,15 +494,15 @@ describe("a run's sentence, as the run read (#625)", () => {
         copies: true,
         run: { reads: { key: ["id"], by: null, lookback: null, partition: null }, window: null },
       }),
-    ).toBe("Copies the whole table each run, merged on id.");
+    ).toBe("Copies the whole table, updating rows by id.");
   });
 
   test("a run made before 0.12 says no more than it kept", () => {
     expect(writeModeSentence("merge", { copies: true, run: { reads: null, window } })).toBe(
-      "Copies the rows whose changed_at is past the last copy, merged on its key.",
+      "Copies changed rows, by changed_at, updating rows by its key.",
     );
     expect(writeModeSentence("replace", { run: { reads: null, window } })).toBe(
-      "Replaces the rows of its window. Reads only new rows by changed_at.",
+      "Rewrites the rows of its window. Reads rows newer than its newest changed_at.",
     );
   });
 
@@ -498,7 +510,7 @@ describe("a run's sentence, as the run read (#625)", () => {
     const daily = { key: [], by: "day", lookback: "2 days", partition: null };
     const days = { by: "day", from: "2026-12-05", to: "2026-12-08" };
     expect(writeModeSentence("replace", { run: { reads: daily, window: days } })).toBe(
-      "Replaces the rows of its window. Reads only new rows by day, looking back 2 days.",
+      "Rewrites the rows of its window. Reads rows newer than its newest day, less 2 days.",
     );
     const monthly = { ...daily, partition: "month" as const };
     expect(
@@ -506,7 +518,7 @@ describe("a run's sentence, as the run read (#625)", () => {
         run: { reads: monthly, window: { ...days, from: "2026-11-01" } },
       }),
     ).toBe(
-      "Rewrites whole months: November and December 2026. Reads only new rows by day, looking back 2 days.",
+      "Rewrites whole months: November and December 2026. Reads rows newer than its newest day, less 2 days.",
     );
     expect(
       writeModeSentence("replace", {
@@ -525,12 +537,12 @@ describe("a run's sentence, as the run read (#625)", () => {
         },
       }),
     ).toBe(
-      "Merges on day and clinic. Reads only new rows by day, looking back 2 days, in a whole month: December 2026.",
+      "Updates rows by day + clinic. Reads rows newer than its newest day, less 2 days, in a whole month: December 2026.",
     );
     // A full refresh replaces every row.
     expect(
       writeModeSentence("replace", { run: { reads: monthly, window: { ...days, from: null } } }),
-    ).toBe("Replaces all rows.");
+    ).toBe("Rebuilds the whole table.");
     const { container } = render(
       <WriteModeSentence mode="replace" run={{ reads: daily, window: days }} />,
     );

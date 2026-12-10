@@ -56,7 +56,7 @@ A run reads every row its inputs hold, runs the `SELECT`, and writes the result 
 | `merge` | Adds a row whose `mergeKey` is new, and changes the row that has it, only where a value changed. The row keeps its ID. The key is one to five columns. |
 | `history` | Keeps each version of a row: when the values of a key change, its current row is closed and a new one opened. Volvel adds `valid_from`, `valid_to` and `is_current`. The key is `mergeKey`. |
 
-In the console the modes are **Replace all rows**, **Add rows**, **Merge on a key** and **Keep each version**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again. Fernhill's `practice/clinic_hours` keeps each version of a clinic's opening hours, so the hours on any past day can be looked up.
+In the console a model's **How it updates** is one of five: **Rebuild the whole table** (`replace`), **Add new rows** (`append`), **Rewrite recent days** (`replace` reading only recent rows), **Update rows by key** (`merge`) and **Keep every version** (`history`). `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again. Fernhill's `practice/clinic_hours` keeps each version of a clinic's opening hours, so the hours on any past day can be looked up.
 
 A merge needs a key that the `SELECT` gives once for each row. A `SELECT` that repeats a key writes nothing: the run fails, and says which key repeats and in how many rows.
 

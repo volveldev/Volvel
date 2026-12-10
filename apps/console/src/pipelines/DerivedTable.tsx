@@ -289,6 +289,7 @@ export function DerivedHistory({
               mode={model.writeMode}
               keys={model.mergeKey}
               reads={model.incremental}
+              stored={model.partition}
               last={runs.find((run) => run.finishedAt)?.rows ?? null}
               ran={runs.some((run) => run.finishedAt)}
               copies={model.extract !== undefined}

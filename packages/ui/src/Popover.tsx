@@ -1,5 +1,7 @@
 import { Popover as Base } from "@base-ui/react/popover";
+import { X } from "lucide-react";
 import type { ReactElement, ReactNode, RefObject } from "react";
+import { keepTabInside } from "./SideSheet.tsx";
 
 /**
  * A small panel of words or controls that opens from a control and closes on
@@ -80,6 +82,80 @@ export function Popover({
                 {children}
               </Base.Description>
             )}
+          </Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.Root>
+  );
+}
+
+/**
+ * A panel that opens beside what it changes, for one decision (the How it updates popover of a
+ * model's rail): a title with a close button, one scroll region, and a footer kept in view. It is
+ * placed against `anchor`, holds the focus while open, and closes on Escape, a click outside or
+ * its close button; the focus then goes to `returnFocus`. Its height is the room the window has,
+ * so a short window scrolls its body, never the page.
+ */
+export function PanelPopover({
+  open,
+  onClose,
+  anchor,
+  title,
+  children,
+  footer,
+  returnFocus,
+  side = "left",
+  align = "start",
+  width = "27rem",
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** What it opens beside: the card of the setting it changes. */
+  anchor: RefObject<Element | null>;
+  title: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  returnFocus?: RefObject<HTMLElement | null>;
+  side?: "top" | "bottom" | "left" | "right";
+  align?: "start" | "center" | "end";
+  /** A CSS width; it never passes the window's. */
+  width?: string;
+}) {
+  return (
+    <Base.Root open={open} onOpenChange={(next: boolean) => !next && onClose()} modal="trap-focus">
+      <Base.Portal>
+        <Base.Positioner
+          side={side}
+          align={align}
+          sideOffset={8}
+          collisionPadding={8}
+          anchor={anchor}
+          className="layer-popover"
+        >
+          <Base.Popup
+            data-panel-popover=""
+            onKeyDown={keepTabInside}
+            {...(returnFocus ? { finalFocus: returnFocus } : {})}
+            style={{ width, maxWidth: "calc(100vw - 1rem)" }}
+            className="flex max-h-(--available-height) flex-col overflow-hidden rounded-panel border border-line-strong bg-raised text-ink shadow-overlay transition-opacity motion-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2">
+              <Base.Title className="m-0 text-body font-semibold">{title}</Base.Title>
+              <Base.Close
+                aria-label="Close"
+                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+              >
+                <X aria-hidden="true" size={16} />
+              </Base.Close>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3" data-panel-popover-body="">
+              {children}
+            </div>
+            {footer ? (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-line border-t px-4 py-3">
+                {footer}
+              </div>
+            ) : null}
           </Base.Popup>
         </Base.Positioner>
       </Base.Portal>
