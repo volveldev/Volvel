@@ -3,9 +3,9 @@ import { type Browser, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
- * Build › Pipelines (#405): one row per folder of models, on a workspace of its own with two
- * pipelines deployed and a draft that adds, changes and removes models. Runs of models are not
- * recorded yet (#401), so every pipeline reads Never built and its last cascade Never.
+ * Build › Pipelines (#405, #675): one row per pipeline, its models opened in place under it, on a
+ * workspace of its own with two pipelines deployed and a draft that adds, changes and removes
+ * models. A dev workspace starts paused, and no model has run.
  */
 
 const stamp = Date.now().toString(36);
@@ -102,38 +102,87 @@ test("a workspace is given a table and two pipelines, one drafted on @pipelines"
   await page.context().close();
 });
 
-test("each folder is one row with its health, what starts it and where it is kept; a row opens its models @pipelines", async ({
+test("each pipeline is one row with what starts it, its runs and where it lives; its chevron opens its models in place @pipelines", async ({
   browser,
 }) => {
   const page = await signedIn(browser, 1440, 900);
   await page.goto(made.list);
   const reporting = page.getByRole("link", { name: "reporting", exact: true });
   await expect(reporting).toHaveAttribute("href", `${made.list}/graph?folder=reporting`);
-  await expect(page.getByText("3 models · 1 in a draft")).toBeVisible();
-  await expect(page.getByText("Never built").first()).toBeVisible();
-  await expect(page.getByText("Schedule · every day at 06:00")).toBeVisible();
-  await expect(page.getByText("Inputs changed")).toBeVisible();
+  await expect(
+    page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),
+  ).toBeVisible();
+  // A dev workspace starts paused: its models with a schedule say so, and run next by no clock.
+  await expect(page.getByText("Paused").first()).toBeVisible();
   // Each model was made and deployed in the console, so it is kept there (#485).
-  await expect(page.getByText("In the console").first()).toBeVisible();
+  await expect(page.getByText("In the console").first()).toBeAttached();
   await expect(page.getByText("In the repository")).toHaveCount(0);
-  await expect(page.getByRole("radio", { name: /Drafted/ })).toContainText("2");
+  await expect(page.getByRole("radio", { name: /Has drafts/ })).toContainText("2");
   await expectNoAxeViolations(page, "the Pipelines list");
 
-  await page.getByText("3 models · 1 in a draft").click();
-  const models = page.getByRole("list", { name: "Its models" });
+  // Opening a pipeline moves only the rows below it: the long folder's comes before reporting.
+  const above = page.getByRole("link", {
+    name: "a_very_long_folder_name_for_the_reconciliation_of_outstanding_orders",
+    exact: true,
+  });
+  const [aboveAt, rowAt] = [await above.boundingBox(), await reporting.boundingBox()];
+  const long = page.getByRole("button", { name: /^Show the models of a_very_long_folder/ });
+  await long.click();
+  await expect
+    .poll(async () => (await reporting.boundingBox())?.y)
+    .toBeGreaterThan((rowAt?.y ?? 0) + 30);
+  expect((await above.boundingBox())?.y).toBe(aboveAt?.y);
+  await page.getByRole("button", { name: /^Hide the models of a_very_long_folder/ }).click();
+  await expect.poll(async () => (await reporting.boundingBox())?.y).toBe(rowAt?.y);
+  await page.getByRole("button", { name: "Show the models of reporting" }).click();
+  const models = page.getByRole("list", { name: "The models of reporting" });
   await expect(models.getByRole("listitem")).toHaveCount(3);
-  await expect(models.getByRole("link", { name: "by_week" })).toHaveAttribute(
+  await expect(models.getByRole("link", { name: "reporting/by_week" })).toHaveAttribute(
     "href",
     `${made.list}/edit/reporting/by_week`,
   );
   await expect(models.getByText("Draft, never deployed")).toBeVisible();
-  // The chosen pipeline is in the address, so a reload keeps it open.
+  await expect(models.getByText("Every day at 06:00")).toBeVisible();
+  // The open pipelines are in the address, so a reload keeps them open.
+  await expect(page).toHaveURL(/[?&]open=reporting/);
   await page.reload();
-  await expect(page.getByRole("list", { name: "Its models" })).toBeVisible();
-  // Open the graph opens the workspace's graph on this folder (#404).
-  await page.getByRole("button", { name: "Open the graph" }).click();
+  await expect(page.getByRole("list", { name: "The models of reporting" })).toBeVisible();
+  // Open goes to the pipeline, and Back returns to the list as it was.
+  await page
+    .getByRole("listitem")
+    .filter({ has: reporting })
+    .getByRole("button", { name: "Open", exact: true })
+    .first()
+    .click();
   await expect(page).toHaveURL(/\/pipelines\/graph\?folder=reporting$/);
   await expect(page.getByRole("heading", { name: "Pipeline reporting" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("list", { name: "The models of reporting" })).toBeVisible();
+  // A search for a model opens the pipeline it is in, with the model marked.
+  await page.goto(`${made.list}?q=by_week`);
+  const found = page.getByRole("list", { name: "The models of reporting" });
+  await expect(found.locator("[data-marked]")).toContainText("reporting/by_week");
+  await page.context().close();
+});
+
+test("New pipeline saves a draft of its pipeline.yaml, and opens it in place to add its first model @pipelines", async ({
+  browser,
+}) => {
+  const page = await signedIn(browser, 1440, 900);
+  await page.goto(made.list);
+  await page.getByRole("button", { name: "New pipeline" }).click();
+  const dialog = page.getByRole("dialog", { name: "New pipeline" });
+  await dialog.getByLabel("Name").fill("billing");
+  await dialog.getByLabel(/What it is for/).fill("Invoices per clinic");
+  await dialog.getByRole("button", { name: "Create draft and open" }).click();
+  await expect(dialog).toBeHidden();
+  const models = page.getByRole("list", { name: "The models of billing" });
+  await expect(models.getByText("Add its first model.")).toBeVisible();
+  await expect(page.getByText("Invoices per clinic")).toBeVisible();
+  await models.getByRole("button", { name: "New model in billing" }).click();
+  await expect(page).toHaveURL(/\/pipelines\/new\?folder=billing$/);
+  const W = made.list.replace(/^\/t\//, "/tenants/").replace(/\/pipelines$/, "");
+  await call(page, "DELETE", `${W}/drafts/billing`);
   await page.context().close();
 });
 
@@ -141,25 +190,31 @@ for (const [width, height] of [
   [768, 1024],
   [390, 844],
 ] as const) {
-  test(`at ${width} px, in dark, the list fits, a row opens by keyboard, and a long folder fits @pipelines`, async ({
+  test(`at ${width} px, in dark, the list fits, a pipeline opens by keyboard, and a long name fits @pipelines`, async ({
     browser,
   }) => {
     const page = await signedIn(browser, width, height);
     await page.evaluate(() => localStorage.setItem("vx-theme", "dark"));
     await page.goto(made.list);
-    await expect(page.getByText("3 models · 1 in a draft")).toBeVisible();
+    await expect(
+      page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),
+    ).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
     ).toBeLessThanOrEqual(0);
-    // The row of the folder whose only model a draft removes says so in its inspector.
-    const row = page.getByRole("row").filter({ hasText: "a_very_long_folder" });
-    await row.locator("td").first().focus();
+    // The pipeline whose only model a draft removes says so once it is opened, by Enter, and
+    // closes by Space.
+    const chevron = page.getByRole("button", { name: /the models of a_very_long_folder/ });
+    await chevron.focus();
     await page.keyboard.press("Enter");
-    const models = page.getByRole("list", { name: "Its models" });
+    await expect(chevron).toHaveAttribute("aria-expanded", "true");
+    const models = page.getByRole("list", { name: /The models of a_very_long_folder/ });
     await expect(models.getByText("Removing")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Open the graph" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(models).toBeHidden();
+    // Next run and where it lives are on the row, never only in a hidden column.
+    await expect(page.getByText("Only by hand").first()).toBeVisible();
+    await expect(page.getByText("Console", { exact: true }).first()).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(chevron).toHaveAttribute("aria-expanded", "false");
     await page.context().close();
   });
 }

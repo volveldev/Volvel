@@ -15,11 +15,13 @@ import {
   GitBranch,
   Hourglass,
   Info,
+  Layers,
   LinkBroken,
   LoaderCircle,
   Lock,
   type LucideIcon,
   Mail,
+  Monitor,
   OctagonMinus,
   PencilLine,
   ShieldAlert,
@@ -280,7 +282,9 @@ export function Tag({
 }) {
   return (
     <span
-      className={`inline-flex items-center rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${wrap ? "max-w-full" : "shrink-0 whitespace-nowrap"} ${TAGS[tone]}`}
+      // Wrapped, its words break at their spaces only, even in a cell that breaks anywhere: never
+      // "REPOSIT / ORY" (#675).
+      className={`inline-flex items-center gap-1 rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${wrap ? "max-w-full [overflow-wrap:normal] [word-break:normal]" : "shrink-0 whitespace-nowrap"} ${TAGS[tone]}`}
     >
       {children}
     </span>
@@ -309,16 +313,48 @@ export function DraftMark({
   return <StatePill state="draft">{children ?? word}</StatePill>;
 }
 
+/** Each place's icon: a short badge carries one (F14). */
+const PLACE_ICON: Record<OwnedIn | "both", LucideIcon> = {
+  repository: GitBranch,
+  console: Monitor,
+  both: Layers,
+};
+
 /**
- * Where a thing is kept, in the same words everywhere: "In the repository" or "In the console".
- * Fixed when the thing is made, so a tag and not a state. `ownedIn` in `ownership.ts` turns a
- * resource's `ownership` into the place.
+ * Where a thing is kept, in the same words everywhere: "In the repository" or "In the console",
+ * with its icon. Fixed when the thing is made, so a tag and not a state. `ownedIn` in
+ * `ownership.ts` turns a resource's `ownership` into the place. `short` is the word alone, under
+ * a heading that says the rest ("Lives in": Repository, Console, or Both for a pipeline kept in
+ * both, #675); it is read out in full.
  */
-export function OwnershipTag({ place }: { place: OwnedIn }) {
+export function OwnershipTag({
+  place,
+  short = false,
+}: {
+  place: OwnedIn | "both";
+  short?: boolean;
+}) {
+  const Icon = PLACE_ICON[place];
+  const word = place === "both" ? "In both" : ownedInWord(place);
+  const shown = short
+    ? place === "both"
+      ? "Both"
+      : place === "repository"
+        ? "Repository"
+        : "Console"
+    : word;
   // Three words, longer than the one-word tags it replaced: in a narrow cell they wrap.
   return (
     <Tag wrap tone={place === "repository" ? "repository" : "neutral"}>
-      {ownedInWord(place)}
+      <Icon aria-hidden="true" size={14} className="shrink-0" />
+      {short ? (
+        <>
+          <span aria-hidden="true">{shown}</span>
+          <span className="sr-only">{word}</span>
+        </>
+      ) : (
+        word
+      )}
     </Tag>
   );
 }
