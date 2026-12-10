@@ -265,7 +265,9 @@ function DescriptionCell({
       ref={shown}
       type="button"
       data-describe={name}
-      aria-label={value ? `Change what ${name} holds: ${value}` : `Say what ${name} holds`}
+      aria-label={
+        value ? `${value} (what ${name} holds; change it)` : `${DESCRIBE_PLACEHOLDER}: ${name}`
+      }
       title={value || undefined}
       onClick={() => {
         setText(value);
@@ -684,7 +686,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
               key={`${testKey(test)}-${at}`}
               type="button"
               title={said}
-              aria-label={`${said}. Change it`}
+              aria-label={`${chipWords(test)}: ${said}. Change it`}
               onClick={() => open(row.name, at, test)}
               className={`${look} cursor-pointer bg-transparent hover:bg-hover`}
             >

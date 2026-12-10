@@ -155,7 +155,9 @@ describe("the Columns tab (#682)", () => {
   test("a description is kept on Enter, put back on Esc, and taken out when emptied", () => {
     show(<Tab />);
     fireEvent.click(
-      within(row("invoices")).getByRole("button", { name: "Say what invoices holds" }),
+      within(row("invoices")).getByRole("button", {
+        name: "Say what one row of it holds: invoices",
+      }),
     );
     const box = screen.getByRole("textbox", { name: "What invoices holds" });
     fireEvent.change(box, { target: { value: "How many invoices were issued." } });
@@ -163,13 +165,13 @@ describe("the Columns tab (#682)", () => {
     expect(latest.columns?.invoices?.description).toBe("How many invoices were issued.");
     expect(screen.getByTestId("end").textContent).toBe("5 of 5 described");
 
-    fireEvent.click(within(row("day")).getByRole("button", { name: /^Change what day holds/ }));
+    fireEvent.click(within(row("day")).getByRole("button", { name: /what day holds; change it/ }));
     const day = screen.getByRole("textbox", { name: "What day holds" });
     fireEvent.change(day, { target: { value: "Something else" } });
     fireEvent.keyDown(day, { key: "Escape" });
     expect(latest.columns?.day?.description).toBe("The day the invoices were issued.");
 
-    fireEvent.click(within(row("day")).getByRole("button", { name: /^Change what day holds/ }));
+    fireEvent.click(within(row("day")).getByRole("button", { name: /what day holds; change it/ }));
     const again = screen.getByRole("textbox", { name: "What day holds" });
     fireEvent.change(again, { target: { value: "" } });
     fireEvent.blur(again);
