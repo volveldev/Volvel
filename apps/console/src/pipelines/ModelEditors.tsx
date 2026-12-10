@@ -58,7 +58,7 @@ export function SettingsSheet({
   open: boolean;
   onClose: () => void;
   title: string;
-  part: "lineage" | "runs";
+  part: "lineage";
   settings: SettingsProps;
 }) {
   const kind = { code: settings.code !== undefined, extract: settings.extract !== undefined };

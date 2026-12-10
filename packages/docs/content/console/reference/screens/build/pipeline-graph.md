@@ -31,7 +31,7 @@ The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a 
 
 The graph is three columns. **From** holds what the pipeline reads from outside it, as dashed cards: a table ("Table · N rows"), a data source's table an extract copies (its source's name, and "Not set up here" when the source is not set up in this workspace), or a model of another pipeline. **Models, in run order** holds the pipeline's models, each a card, top to bottom in the order they run, a line from each to the model that reads it. **Used by** holds what reads the last of them from outside the pipeline, or a dashed card that says "Nothing reads it yet. Use it in a query, an app or another model." The legend says what a dashed card, a model's card and, with drafts, a dashed line mean.
 
-A model's card shows its path, a **Draft** mark, what it does ("Replaces all rows", "Merges on day and clinic", "Copies the rows whose changed_at is past the last copy…"), a change found in its source or that breaks it (in red), its status, its rows, its tests and what starts it. Its edge takes the color of its status.
+A model's card shows its path, a **Draft** mark, how it updates, in the words every page says ("Rebuilds the whole table", "Updates rows by day + clinic", "Rewrites the last 2 days, by day, stored by month", "Copies changed rows, by changed_at…"), a change found in its source or that breaks it (in red), its status, its rows, its tests and what starts it. Its edge takes the color of its status.
 
 Pressing a card's name chooses it and opens its panel; the arrow keys move between the cards in run order, and :kbd[Enter] chooses one. The canvas has **Zoom in**, **Zoom out**, **Fit in view** and **Actual size**.
 

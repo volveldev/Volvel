@@ -719,7 +719,8 @@ function OpenModel({
   // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
   const memory = useWorkbenchMemory(root, "model");
   const setTab = memory.setTab;
-  const [editing, setEditing] = useState<"runs" | "lineage">();
+  // What a code model reads, in a sheet beside the rail: the one part still edited in one (#679).
+  const [editingReads, setEditingReads] = useState(false);
   const [comparing, setComparing] = useState(false);
   // Wide, the rail is a column of its own; narrower, it is the Settings tab beside Preview.
   const railShown = useWide(WIDE.inspector);
@@ -1236,8 +1237,8 @@ function OpenModel({
   );
 
   // ----- The rail: the model's settings as sentences, in a fixed order (#679). -----
-  const pencil = (part: "runs" | "lineage", label: string) => (
-    <RailPencil label={label} readOnly={readOnly} onClick={() => setEditing(part)} />
+  const pencil = (label: string) => (
+    <RailPencil label={label} readOnly={readOnly} onClick={() => setEditingReads(true)} />
   );
   const tabLink = (id: "columns" | "tests" | "access", label: string) => (
     <RailOpen label={label} onClick={() => setTab(id)} />
@@ -1437,7 +1438,7 @@ function OpenModel({
               : undefined
         }
         from={code ? "Runs after what it reads." : extracting ? undefined : "From the SQL."}
-        edit={code ? pencil("lineage", "Change what it reads") : undefined}
+        edit={code ? pencil("Change what it reads") : undefined}
       />
       <RailColumns
         columns={knownColumns?.map((one) => one.name)}
@@ -1584,7 +1585,6 @@ function OpenModel({
     />
   );
 
-  const editorLabel = editing === "runs" ? "When it runs" : "What it reads";
   return (
     <WorkbenchFrame
       browser={
@@ -1625,10 +1625,10 @@ function OpenModel({
         </div>
       </section>
       <SettingsSheet
-        open={editing !== undefined}
-        onClose={() => setEditing(undefined)}
-        title={editorLabel}
-        part={editing ?? "runs"}
+        open={editingReads}
+        onClose={() => setEditingReads(false)}
+        title="What it reads"
+        part="lineage"
         settings={settings}
       />
       <Dialog

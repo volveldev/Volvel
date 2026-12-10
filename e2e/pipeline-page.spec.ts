@@ -125,7 +125,7 @@ test("its models are columns in run order, between the table they read and the m
   await expect(page.getByRole("heading", { name: "Models, in run order" })).toBeVisible();
   const daily = card(page, "sales/daily_revenue");
   await expect(daily).toContainText("When orders changes");
-  await expect(daily).toContainText("Replaces all rows");
+  await expect(daily).toContainText("Rebuilds the whole table");
   await expect(daily).toContainText("Never built");
   // What it reads and what reads it from outside are dashed cards beside it; no folder is a card.
   await expect(page.locator("[data-outside]").filter({ hasText: "orders" })).toBeVisible();
