@@ -64,7 +64,7 @@ Leaving with unsaved changes asks first: "Your changes to *path* are not saved."
 
 | Control | What it does |
 | --- | --- |
-| **Limit** | How many rows to show: **100**, **1,000** or the most the check allows. It starts at 100. Its name is "Rows to return: N". |
+| **Limit** | How many rows to show: **100**, **1,000** or the most the check allows. It starts at 100. Its name is "Limit N rows to return". |
 | **Preview** | Runs the `SELECT` on a sample, read only, as a query runs. While it runs it says "Running for" and how long, and "and stops at *N* seconds." |
 | The answer | **Its table's columns** with their types, "And id, created_at, updated_at, which Volvel adds. The deploy sets each column's type from the SQL.", a line of "*N* rows" (", and there are more" when it stopped at the limit), the time in ms and the tables read, and a sample of the rows. For a merge it says whether each value of the key is on one row. |
 

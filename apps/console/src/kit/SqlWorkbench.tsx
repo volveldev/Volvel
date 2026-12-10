@@ -591,7 +591,7 @@ export function LimitChip({
           <ChevronDown aria-hidden="true" size={14} />
         </>
       }
-      ariaLabel={`Rows to return: ${count(value)}`}
+      ariaLabel={`Limit ${count(value)} rows to return`}
       align="end"
       triggerClassName="inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line px-2 text-meta text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:h-8"
       items={choices.map((n) => ({

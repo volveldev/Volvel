@@ -139,7 +139,7 @@ describe("running a saved query without sql:read (QSD-MP7)", () => {
 describe("how many rows a run returns (QSD-MP8, #674)", () => {
   test("the limit is a chip: 1,000 to begin with, then 100, 1,000 or the most the server gives", async () => {
     await write("select 1");
-    const chip = await screen.findByRole("button", { name: "Rows to return: 1,000" });
+    const chip = await screen.findByRole("button", { name: "Limit 1,000 rows to return" });
     fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
     await waitFor(() => expect(ran()).toHaveLength(1));
     expect((ran()[0]?.body as { limit: number } | undefined)?.limit).toBe(1000);
@@ -147,7 +147,7 @@ describe("how many rows a run returns (QSD-MP8, #674)", () => {
     const offered = (await screen.findAllByRole("menuitem")).map((one) => one.textContent);
     expect(offered).toEqual(["100", "1,000", "10,000, the most"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "10,000, the most" }));
-    await screen.findByRole("button", { name: "Rows to return: 10,000" });
+    await screen.findByRole("button", { name: "Limit 10,000 rows to return" });
     fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
     await waitFor(() => expect(ran()).toHaveLength(2));
     expect((ran()[1]?.body as { limit: number } | undefined)?.limit).toBe(10_000);

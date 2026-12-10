@@ -546,9 +546,9 @@ test("Ctrl+Enter in the SQL previews as many rows as the limit chip says (#494, 
   await screen.findByText("Passes the checks a deploy runs.");
   // The limit is a chip, the one Queries has: 100 to begin with, then 100, 1,000 or the most.
   expect(screen.queryByRole("spinbutton", { name: /Rows to preview/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Rows to return: 100" }));
+  fireEvent.click(screen.getByRole("button", { name: "Limit 100 rows to return" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "1,000" }));
-  await screen.findByRole("button", { name: "Rows to return: 1,000" });
+  await screen.findByRole("button", { name: "Limit 1,000 rows to return" });
   fireEvent.keyDown(await screen.findByRole("textbox", { name: "SQL of sales/daily" }), {
     key: "Enter",
     ctrlKey: true,
@@ -816,7 +816,7 @@ test("a code model opens its code, with what it reads and runs on in its setting
   expect(within(columns).getByText("day")).toBeTruthy();
   expect(within(columns).getByText("date")).toBeTruthy();
   // No SQL preview, and no field for SQL.
-  expect(screen.queryByRole("button", { name: /^Rows to return/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /rows to return$/ })).toBeNull();
   expect(screen.queryByLabelText("SQL of sales/daily")).toBeNull();
 });
 
