@@ -1,7 +1,8 @@
 // The pictures of the area "pipelines". Each entry is described at SHOTS in ../screenshots.mjs.
-// They are Fernhill's Sandbox as the seed leaves it, with the pipeline of
-// examples/fernhill/platform/revenue deployed and run once: the scene is the built-in "fernhill"
-// (Sandbox), nothing is added or changed, and nothing is pressed.
+// They are Fernhill's Sandbox as the seed leaves it (examples/fernhill/setup/setup.mjs): the
+// pipelines of examples/fernhill/platform deployed and run once, each with its pipeline.yaml, and
+// supplies taken over in the console. The scene is the built-in "fernhill" (Sandbox), and nothing
+// is changed: a popover or a dialog is opened, and nothing in it is saved or started.
 import { THEMES, TIMES, VIEW } from "./common.mjs";
 
 const MAYA = "fernhill:maya.brooks@fernhill.example";
@@ -27,30 +28,71 @@ const shot = (name, address, ready, extra = {}) => ({
   ...extra,
 });
 
+/** Revenue's daily model, which boards 10 to 14 of the redesign draw (#686). */
+const DAILY = "pipelines/edit/revenue/daily_by_clinic";
+/** The time of the last run, in the status part of the rail (#679). */
+const RAIL = [...TIMES, "[data-rail-status]"];
+
 export default [
-  shot("console/pipelines-list", "pipelines?view=list", [{ role: "link", name: "revenue" }], {
-    mask: [...TIMES, AGO],
-  }),
-  shot("console/pipeline-graph", "pipelines/p/revenue", [
+  // The list, with revenue's models open in place (#675).
+  shot("console/pipelines-list", "pipelines?view=list&open=revenue", [
+    { role: "link", name: "revenue" },
+    { text: "revenue/clinic_summary" },
+  ]),
+  // Lineage: a lane for each pipeline, with the tables they read (#677).
+  shot("console/pipelines-lineage", "pipelines?view=lineage", [
+    { role: "heading", level: 1, name: "Pipelines" },
+    { text: "Adds up each clinic's invoices" },
+  ]),
+  // A pipeline's page (#676): revenue's models in run order, between what they read and what
+  // reads them.
+  shot("console/pipeline-page", "pipelines/p/revenue", [
     { role: "heading", name: "revenue" },
     { text: "revenue/clinic_summary" },
   ]),
-  shot(
-    "console/pipelines-model-editor",
-    "pipelines/edit/revenue/daily_by_clinic",
-    [{ text: "Checks pass" }],
-    {
-      // The time of the last run, in the status part of the rail (#679).
-      mask: [...TIMES, "[data-rail-status]"],
-    },
-  ),
+  // The model editor (#679): the SQL, its rows and the rail's sentences. Revenue is kept in the
+  // repository, so the thin read-only bar is over the SQL.
+  shot("console/pipelines-model-editor", DAILY, [{ text: "Checks pass" }], { mask: RAIL }),
+  // How it updates (#680), opened from the rail.
+  shot("console/model-how-it-updates", DAILY, [{ text: "Checks pass" }], {
+    steps: [
+      { click: { role: "button", name: "See how it updates" } },
+      { role: "dialog", name: "How each run updates its table" },
+    ],
+    mask: RAIL,
+  }),
+  // When it runs (#681): two schedules, the next runs, and stale after.
+  shot("console/model-when-it-runs", DAILY, [{ text: "Checks pass" }], {
+    steps: [
+      { click: { role: "button", name: "See when it runs" } },
+      { role: "dialog", name: "When it runs" },
+    ],
+    mask: RAIL,
+  }),
+  // The tabs under the SQL, each opened by its address (#682, #683, #684).
+  shot("console/model-columns", `${DAILY}?tab=columns`, [{ role: "table", name: "Its columns" }], {
+    mask: RAIL,
+  }),
+  shot("console/model-tests", `${DAILY}?tab=tests`, [{ text: "paid_not_over_billed" }], {
+    mask: RAIL,
+  }),
+  shot("console/model-access", `${DAILY}?tab=access`, [{ text: "A reader sees a row when its" }], {
+    mask: RAIL,
+  }),
+  // New model (#678): the kind cards, over the page of supplies, which is kept in the console.
+  shot("console/model-new", "pipelines/p/supplies", [{ role: "heading", name: "supplies" }], {
+    steps: [
+      { click: { role: "button", name: /^Model$/ } },
+      { role: "dialog", name: "New model in supplies" },
+    ],
+  }),
   // The extract of the old records (examples/fernhill/platform/vetbase/visits.model.yaml): the
   // seed binds old-records and deploys it, so its columns are those a worker read at the deploy.
   shot(
     "console/pipelines-extract-editor",
     "pipelines/edit/vetbase/visits",
     [{ within: { role: "region", name: "Its columns from the source" }, text: "visit_no" }],
-    { mask: [...TIMES, "[data-rail-status]"] },
+    { mask: RAIL },
   ),
   // VetBase's visits by day, partitioned by month: the seed's first run wrote every month, and
   // its backfill May 2023 again, so the page of July 2021 to June 2023 is Succeeded throughout.
@@ -61,21 +103,20 @@ export default [
     [{ role: "grid", name: "Partitions of vetbase/daily_visits" }],
     { mask: [...TIMES, AGO] },
   ),
-  // The backfill sheet from the table's page, on Last month (the clock's February 2026): what it
-  // would run, as the instance's check answers it. Nothing is started.
+  // Backfill (#685): the months of VetBase's daily visits, in UTC, with May 2023 picked and its
+  // numbered plan, as the instance's check answers it. Nothing is started.
   shot(
-    "console/backfill-sheet",
-    "tables/vetbase/daily_visits",
+    "console/backfill-months",
+    "pipelines/edit/vetbase/daily_visits",
     [{ role: "button", name: "Backfill…" }],
     {
       steps: [
         { click: { role: "button", name: "Backfill…" } },
-        { click: { role: "button", name: "Last month" } },
-        { role: "button", name: /^Backfill \d+ slices?$/ },
+        { role: "grid", name: "The months of vetbase/daily_visits" },
+        { click: { role: "gridcell", name: /^May 2023/ } },
+        { role: "region", name: "What it will do" },
       ],
-      // The connection's state is under the sheet, which covers it: masked, its box would be
-      // drawn over the sheet's title.
-      mask: TIMES.filter((one) => one !== "[data-volatile]"),
+      mask: RAIL,
     },
   ),
   shot("console/derived-table", "tables/revenue/clinic_summary", [
