@@ -1,14 +1,14 @@
 /**
  * The model editor's settings (#403), each where the file has it, so that what they show is what
- * the file says (parity): what it reads, its columns and who sees its rows. How it updates is
- * `HowItUpdates.tsx` (#680), when it runs `WhenItRuns.tsx` (#681), its tests `ModelTests.tsx` (#683).
+ * the file says (parity): what it reads and what it is for. How it updates is
+ * `HowItUpdates.tsx` (#680), when it runs `WhenItRuns.tsx` (#681), its tests `ModelTests.tsx` (#683),
+ * who sees its rows `ModelAccess.tsx` (#684).
  */
 import { TextAreaField } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { SectionLabel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import { Link } from "../router.tsx";
-import { type Policy, RowRulesEditor } from "../screens/RowRules.tsx";
 import {
   type ModelBody,
   type ModelChange,
@@ -105,16 +105,13 @@ export function InputChip({
 }
 
 export function ModelSettings({
-  root,
   link,
   body,
   change,
   readOnly,
-  columns,
   inputs,
   problems,
   onReveal,
-  version,
   code,
   extract,
   only,
@@ -202,29 +199,6 @@ export function ModelSettings({
               ))}
             </ul>
           )}
-        </Part>
-      ) : null}
-
-      {show("access") ? (
-        <Part label="Who sees its rows" problems={of("rules")}>
-          <p className="m-0 text-body-sm text-ink-muted">
-            A model reads every row of what it reads. Its table has its own rules, and its own{" "}
-            <code className="font-mono">data:read</code>: rows of an input that some people may not
-            see can reach its table.
-          </p>
-          <RowRulesEditor
-            key={version}
-            policy={(body.rules ?? { type: "open" }) as Policy}
-            columns={(columns ?? []).map((column) => ({
-              name: column.name,
-              // Until a preview says, a column may be compared as text: the check says if it cannot.
-              type: column.type === "number" ? "integer" : (column.type ?? "text"),
-            }))}
-            root={root}
-            readsOnly
-            readOnly={readOnly}
-            onChange={(policy) => change({ rules: policy }, "the change to who sees rows")}
-          />
         </Part>
       ) : null}
 

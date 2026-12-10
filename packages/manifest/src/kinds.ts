@@ -1433,8 +1433,12 @@ const ruleColumn = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$";
 const ruleColumnHelp =
   " A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`.";
 
-/** Who may read and change a table's rows: a table's `policy`, and a model's `rules` for its derived table. */
-const tablePolicy = {
+/**
+ * Who may read and change a table's rows: a table's `policy`, and a model's `rules` for its derived
+ * table. A table's rules hold at least one rule; a model's may hold none (#684): its table is then
+ * read only by people with the all-rows permission.
+ */
+const policyOf = (fewestRules: 0 | 1) => ({
   description:
     "Who may read and change the rows of the table, beyond what a role gives. Left out, the rows are open to whoever the roles allow.",
   oneOf: [
@@ -1467,8 +1471,11 @@ const tablePolicy = {
         type: { const: "rules", description: "Always `rules`." },
         rules: {
           type: "array",
-          description: "The rules, each saying who it lets in and what it lets them do.",
-          minItems: 1,
+          description:
+            fewestRules === 0
+              ? "The rules, each saying who it lets in and what it lets them do. With none, only people with the all-rows permission see a row."
+              : "The rules, each saying who it lets in and what it lets them do.",
+          minItems: fewestRules,
           maxItems: 20,
           items: {
             type: "object",
@@ -1555,7 +1562,8 @@ const tablePolicy = {
       additionalProperties: false,
     },
   ],
-};
+});
+const tablePolicy = policyOf(1);
 
 /** The indexes a table keeps: a table's, and a derived table's. */
 const tableIndexes = {
@@ -2035,9 +2043,9 @@ export const modelKind: KindDefinition = {
           "The column that stands for a row where it is shown in place of its ID. Left out, its `name`, else its `title`, else its first text column.",
       },
       rules: {
-        ...tablePolicy,
+        ...policyOf(0),
         description:
-          "Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads.",
+          "Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. `rules: []` lets only people with the all-rows permission see a row. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads.",
       },
       indexes: {
         ...tableIndexes,

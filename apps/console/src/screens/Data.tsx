@@ -146,14 +146,7 @@ import {
 } from "./ColumnControls.tsx";
 import { filterNode, toFilter } from "./gridFilter.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
-import {
-  type Policy,
-  policyText,
-  RowRulesEditor,
-  type Rule,
-  ruleText,
-  SeeItAs,
-} from "./RowRules.tsx";
+import { type Policy, policyText, RowRulesEditor, type Rule, SeeItAs } from "./RowRules.tsx";
 import { draftBase, TableDraftNotice, type TableDraftRow, useTableDraft } from "./TableDraft.tsx";
 
 const PAGE = 50;
@@ -3777,16 +3770,16 @@ function Definition({
             }}
           />
         ) : (
-          <div className="max-w-measure">
-            <p className="m-0">{policyText(table.policy)}.</p>
-            {table.policy.type === "rules" ? (
-              <ul className="mt-2 mb-0 pl-5">
-                {(table.policy.rules ?? []).map((rule) => (
-                  <li key={ruleText(rule)}>{ruleText(rule)}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
+          // Read only, as the same cards and sentences (POLISH-002): a derived table's rules only
+          // let people read, and may be none.
+          <RowRulesEditor
+            key={`${table.name}:${JSON.stringify(table.policy)}`}
+            policy={table.policy as Policy}
+            columns={active}
+            root={root}
+            readsOnly={Boolean(table.builtBy)}
+            readOnly
+          />
         )}
         {table.policy.type !== "open" && tenantBase ? (
           <SeeItAs

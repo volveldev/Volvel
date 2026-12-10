@@ -9,6 +9,8 @@ import {
   type ModelBody,
   type ModelWriteMode,
   modelBrokenWords,
+  rulesExposure,
+  showsEveryRow,
   type TablePolicy,
 } from "@volvel/manifest";
 import { checkModels, extractShape } from "@volvel/sql";
@@ -600,15 +602,9 @@ function policyWords(policy: TablePolicy): string {
   return "whose rows everyone with `data:read` sees";
 }
 
-/** Whether a policy shows every row to everyone with `data:read`: open, or a rule for everyone. */
-const showsAll = (policy: TablePolicy) =>
-  policy.type === "open" ||
-  (policy.type === "rules" && policy.rules.some((rule) => "everyone" in rule.when));
-
 /**
- * What the review says about a derived table's row rules against an input's (#395, #505). Each
- * rule lets a person read the rows it matches, whatever else it allows, so a table's rules are a
- * list of conditions any one of which shows a row.
+ * What the review says about a derived table's row rules against an input's (#395, #505), by
+ * `rulesExposure`: the test the model editor's Access tab makes too (#684).
  *
  * - A `warning` when the table may show someone rows the input hides: it shows every row while
  *   the input does not, or it has rules over an input whose rows each person sees only their own of.
@@ -622,9 +618,15 @@ export function rulesCheck(
   input: string,
   inputPolicy: TablePolicy,
 ): { warning: string } | { note: string } | undefined {
-  if (showsAll(inputPolicy)) return undefined;
+  const exposure = rulesExposure(modelPolicy, inputPolicy);
+  if (!exposure) return undefined;
+  if (exposure === "unsure") {
+    return {
+      note: `${code(model)}: its row rules differ from those of ${code(input)}, and the review cannot tell whether they are as strict. Check that they show no one what those of ${code(input)} would hide.`,
+    };
+  }
   const reads = `A model reads every row of what it reads, so its table is built from rows some people cannot see in ${code(input)}.`;
-  if (showsAll(modelPolicy)) {
+  if (showsEveryRow(modelPolicy)) {
     const sees =
       modelPolicy.type === "open"
         ? "everyone with `data:read` sees every row of its table"
@@ -633,21 +635,10 @@ export function rulesCheck(
       warning: `${code(model)}: ${sees}, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give it row rules as strict as those of ${code(input)}.`,
     };
   }
-  if (modelPolicy.type === "rules" && inputPolicy.type === "owner") {
-    return {
-      warning: `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`,
-    };
-  }
-  if (modelPolicy.type === "rules" && inputPolicy.type === "rules") {
-    const among = modelPolicy.rules.every((rule) =>
-      inputPolicy.rules.some((one) => same(one.when, rule.when)),
-    );
-    if (among) return undefined;
-    return {
-      note: `${code(model)}: its row rules differ from those of ${code(input)}, and the review cannot tell whether they are as strict. Check that they show no one what those of ${code(input)} would hide.`,
-    };
-  }
-  return undefined;
+  // Rules over an input whose rows each person sees only their own of.
+  return {
+    warning: `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`,
+  };
 }
 
 /** The sentences for a derived table's columns: the catalog before the deploy against after. */

@@ -79,13 +79,13 @@ import {
   nextWindow,
   WRITE_MODE_TITLES,
 } from "../pipelines/HowItUpdates.tsx";
+import { ModelAccess } from "../pipelines/ModelAccess.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { useColumnsTab } from "../pipelines/ModelColumns.tsx";
 import {
   PART_KEYS,
   type SettingsProps,
   SettingsSheet,
-  SettingsTab,
   WritesKeys,
 } from "../pipelines/ModelEditors.tsx";
 import { ModelPreview, previewLimit, previewNote, usePreview } from "../pipelines/ModelPreview.tsx";
@@ -1587,7 +1587,7 @@ function OpenModel({
           id: "access",
           label: "Access",
           ...(rulesCount !== undefined ? { note: counted(rulesCount, "rule") } : {}),
-          content: <SettingsTab part="access" settings={settings} />,
+          content: <ModelAccess settings={settings} />,
         },
         ...(railShown
           ? []

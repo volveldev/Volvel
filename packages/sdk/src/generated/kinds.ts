@@ -1345,7 +1345,7 @@ export type ModelBody = {
   };
   /** The column that stands for a row where it is shown in place of its ID. Left out, its `name`, else its `title`, else its first text column. */
   display?: string;
-  /** Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads. */
+  /** Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. `rules: []` lets only people with the all-rows permission see a row. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads. */
   rules?: {
     /** Always `open`. */
     type: "open";
@@ -1357,7 +1357,7 @@ export type ModelBody = {
   } | {
     /** Always `rules`. */
     type: "rules";
-    /** The rules, each saying who it lets in and what it lets them do. */
+    /** The rules, each saying who it lets in and what it lets them do. With none, only people with the all-rows permission see a row. */
     rules: {
       /** What the rule lets a person do with the rows it matches. */
       allow: "read" | "write" | "all";

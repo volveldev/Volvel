@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { type Policy, policyText, RowRulesEditor, ruleText, SeeItAs } from "./screens/RowRules.tsx";
+import {
+  type Policy,
+  policyText,
+  RowRulesEditor,
+  ruleStarts,
+  ruleText,
+  SeeItAs,
+  untestable,
+} from "./screens/RowRules.tsx";
 import { show } from "./testing.tsx";
 
 afterEach(cleanup);
@@ -15,6 +23,12 @@ const columns = [
   { name: "clinic", type: "enum" },
 ];
 
+/** The values a select offers, and the ones it offers grayed. */
+const offered = (select: HTMLSelectElement) =>
+  [...select.options].filter((one) => !one.disabled).map((one) => one.value);
+const grayed = (select: HTMLSelectElement) =>
+  [...select.options].filter((one) => one.disabled).map((one) => one.textContent);
+
 test("a policy and a rule are each said in words", () => {
   expect(policyText({ type: "open" })).toBe("Everyone with access");
   expect(policyText({ type: "owner", column: "owner_id" })).toBe(
@@ -23,6 +37,7 @@ test("a policy and a rule are each said in words", () => {
   expect(policyText({ type: "rules", rules: [{ allow: "read", when: { everyone: true } }] })).toBe(
     "By 1 rule",
   );
+  expect(policyText({ type: "rules", rules: [] })).toBe("Only the all-rows permission");
   expect(ruleText({ allow: "read", when: { column: "team", in: "groups" } })).toBe(
     "People in the group named in team may read the row.",
   );
@@ -34,7 +49,7 @@ test("a policy and a rule are each said in words", () => {
   );
 });
 
-test("rules are built from choices, and nothing is saved until every rule is whole", async () => {
+test("a table's ways are cards, and a rule is one sentence with blanks that follow the column's type", async () => {
   const saved: Policy[] = [];
   render(
     <RowRulesEditor
@@ -43,39 +58,50 @@ test("rules are built from choices, and nothing is saved until every rule is who
       onSave={async (policy) => void saved.push(policy)}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Who sees rows"), { target: { value: "rules" } });
-  // It starts with one rule that changes nothing: everyone reads.
-  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "groups" } });
-  // A column that cannot hold a name or an ID is not offered. An enum can hold a group's key.
-  const offered = () =>
-    [...(screen.getByLabelText("Column") as HTMLSelectElement).options].map(
-      (option) => option.value,
-    );
-  expect(offered()).toEqual(["", "number", "team", "assignee", "clinic"]);
-  // A person's ID is never one of an enum's values.
-  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "principal" } });
-  expect(offered()).toEqual(["", "number", "team", "assignee"]);
-  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "groups" } });
-  fireEvent.change(screen.getByLabelText("Column"), { target: { value: "team" } });
-
-  fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));
-  fireEvent.change(screen.getAllByLabelText("Who")[1] as HTMLElement, {
-    target: { value: "attribute" },
-  });
-  // An attribute rule with no attribute named cannot be saved.
+  // A table has its owner card, and no "all-rows only": its rules hold at least one.
+  expect(screen.getAllByRole("radio").map((one) => one.closest("label")?.textContent)).toEqual([
+    "Anyone who can read dataEvery row, to everyone with data:read.",
+    "Each person their own rowsA column names who owns each row.",
+    "Rules decideA person sees and changes the rows a rule lets them.",
+  ]);
+  fireEvent.click(screen.getByRole("radio", { name: /Rules decide/ }));
+  // No rule yet, and nothing to save.
+  expect(screen.getByText(/No rule yet/)).toBeTruthy();
   const save = screen.getByRole("button", { name: "Save who sees rows" }) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Attribute"), { target: { value: "customer_id" } });
-  fireEvent.change(screen.getAllByLabelText("May")[1] as HTMLElement, { target: { value: "all" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rule" }));
+  const column = screen.getByLabelText("Rule 1: column") as HTMLSelectElement;
+  // Every column is listed; one no rule can test is grayed, with why (F12).
+  expect(offered(column)).toEqual(["number", "team", "assignee", "total", "clinic"]);
+  expect(grayed(column)).toEqual([
+    "paid — a yes-or-no: a rule tests text, IDs, whole numbers or choices",
+  ]);
+  // It starts as the likeliest rule: a group-like column "is one of their groups".
+  expect(column.value).toBe("team");
+  expect((screen.getByLabelText("Rule 1: what it compares with") as HTMLSelectElement).value).toBe(
+    "groups",
+  );
+  fireEvent.change(column, { target: { value: "team" } });
+  // "equal to" offers their email and them; a whole number only "equal to" an attribute.
+  fireEvent.change(screen.getByLabelText("Rule 1: how it compares"), {
+    target: { value: "equal" },
+  });
+  const value = screen.getByLabelText("Rule 1: what it compares with") as HTMLSelectElement;
+  expect(offered(value)).toEqual(["attr:email", "attr:", "principal"]);
+  fireEvent.change(column, { target: { value: "total" } });
+  expect(screen.queryByLabelText("Rule 1: how it compares")).toBeNull();
+  expect(
+    offered(screen.getByLabelText("Rule 1: what it compares with") as HTMLSelectElement),
+  ).toEqual(["attr:email", "attr:"]);
+  fireEvent.change(screen.getByLabelText("Rule 1: what it lets them do"), {
+    target: { value: "all" },
+  });
   expect(save.disabled).toBe(false);
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({
     type: "rules",
-    rules: [
-      { allow: "read", when: { column: "team", in: "groups" } },
-      { allow: "all", when: { column: "number", equals: { attribute: "customer_id" } } },
-    ],
+    rules: [{ allow: "all", when: { column: "total", equals: { attribute: "email" } } }],
   });
   expect(screen.getByText("Saved. It applies from the next request.")).toBeTruthy();
 });
@@ -102,6 +128,129 @@ test("an owner column may be text or uuid, and an existing policy is shown as it
   fireEvent.change(owner, { target: { value: "team" } });
   fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith({ type: "owner", column: "team" }));
+});
+
+test("a model's rules: three cards, all-rows only as no rule, and leaving Rules decide says the rules go (POLISH-012)", () => {
+  const told: Policy[] = [];
+  render(
+    <RowRulesEditor
+      policy={{ type: "rules", rules: [{ allow: "read", when: { column: "team", in: "groups" } }] }}
+      columns={columns}
+      readsOnly
+      onChange={(policy) => told.push(policy)}
+    />,
+  );
+  expect(screen.getAllByRole("radio").map((one) => one.closest("label")?.textContent)).toEqual([
+    "Anyone who can read dataEvery row, to everyone with data:read.",
+    "Rules decideA reader sees the rows a rule lets them.",
+    "Only the all-rows permissionNobody else sees any row.",
+  ]);
+  // A reader only reads: there is no "and may" blank.
+  expect(screen.queryByLabelText("Rule 1: what it lets them do")).toBeNull();
+  expect(screen.getByText(/A reader sees a row when its/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /Only the all-rows permission/ }));
+  expect(told.at(-1)).toEqual({ type: "rules", rules: [] });
+  expect(
+    screen.getByText("Its 1 rule is left out of the draft. Choose Rules decide to put it back."),
+  ).toBeTruthy();
+  // Back to Rules decide, the rule is still there.
+  fireEvent.click(screen.getByRole("radio", { name: /Rules decide/ }));
+  expect(told.at(-1)).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "team", in: "groups" } }],
+  });
+});
+
+test("a rule's ⋯ duplicates it and removes it, and a removal can be undone", async () => {
+  const told: Policy[] = [];
+  show(
+    <RowRulesEditor
+      policy={{ type: "rules", rules: [{ allow: "read", when: { column: "team", in: "groups" } }] }}
+      columns={columns}
+      readsOnly
+      onChange={(policy) => told.push(policy)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "More for rule 1" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+  await waitFor(() => expect(screen.getByLabelText("Rule 2: column")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "More for rule 2" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for rule 1" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  await waitFor(() =>
+    expect(screen.getByText(/No rule yet: nobody but the all-rows/)).toBeTruthy(),
+  );
+  expect(told.at(-1)).toEqual({ type: "rules", rules: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(told.at(-1)).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "team", in: "groups" } }],
+  });
+});
+
+test("a rule naming a column the table does not have says so on its row, with the fix", () => {
+  const told: Policy[] = [];
+  render(
+    <RowRulesEditor
+      policy={{ type: "rules", rules: [{ allow: "read", when: { column: "tema", in: "groups" } }] }}
+      columns={columns}
+      readsOnly
+      onChange={(policy) => told.push(policy)}
+      problemsAt={(index) => (index === 0 ? ["The check says so too."] : [])}
+    />,
+  );
+  expect(screen.getByText("tema is not a column of this table. Did you mean team?")).toBeTruthy();
+  expect(screen.getByText("The check says so too.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Use team" }));
+  expect(told.at(-1)).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "team", in: "groups" } }],
+  });
+  expect(screen.queryByText(/is not a column of this table/)).toBeNull();
+});
+
+test("rules to start from are built from the table's columns, and only ones that can work here", () => {
+  const choices = [
+    { value: "vet_email", type: "text" },
+    { value: "clinic", type: "text" },
+    { value: "status", type: "enum" },
+    { value: "owner_id", type: "uuid" },
+    { value: "amount", type: "number", reason: untestable("number") as string },
+  ];
+  expect(ruleStarts(choices, []).map((one) => one.label)).toEqual([
+    "vet_email is their email",
+    "clinic is one of their groups",
+    "owner_id is them",
+  ]);
+  // One the table already has is not offered again; a status is never compared with a value.
+  expect(
+    ruleStarts(choices, [{ allow: "read", when: { column: "clinic", in: "groups" } }]).map(
+      (one) => one.label,
+    ),
+  ).toEqual(["vet_email is their email", "owner_id is them"]);
+  expect(ruleStarts([{ value: "status", type: "enum" }], [])).toEqual([]);
+
+  const told: Policy[] = [];
+  render(
+    <RowRulesEditor
+      policy={{ type: "rules", rules: [] }}
+      columns={[
+        { name: "day", type: "date" },
+        { name: "clinic", type: "text" },
+      ]}
+      readsOnly
+      onChange={(policy) => told.push(policy)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: /Rules decide/ }));
+  const starts = screen.getByText("or start from").parentElement as HTMLElement;
+  fireEvent.click(within(starts).getByRole("button", { name: "clinic is one of their groups" }));
+  expect(told.at(-1)).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "clinic", in: "groups" } }],
+  });
+  expect(screen.queryByText("or start from")).toBeNull();
 });
 
 test("See it as finds an end user past the first page by searching, and shows each value as the grid does (TAB-40)", async () => {
@@ -181,7 +330,8 @@ test("w-data 5: a group's count has its thousands marked and says 'the first 20'
       columns={[{ name: "note", type: "text" }]}
     />,
   );
-  const box = await screen.findByRole("combobox", { name: "See it as a group" });
+  // People and groups are one list: the same picker as a model's Check as (POLISH-002).
+  const box = await screen.findByRole("combobox", { name: "See it as" });
   fireEvent.click(box);
   fireEvent.keyDown(box, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: /Crew/ }));
@@ -220,22 +370,18 @@ test("a rule can read a column of the row a reference points to, offered under t
       onSave={async (policy) => void saved.push(policy)}
     />,
   );
-  const select = () => screen.getByLabelText("Column") as HTMLSelectElement;
-  const offered = () => [...select().options].map((one) => one.value);
+  const select = () => screen.getByLabelText("Rule 1: column") as HTMLSelectElement;
   expect(screen.getByText(/Loading the columns of the tables/)).toBeTruthy();
-  // The clinic's columns, under the reference; a date or a retired column is not offered. The
-  // clients could not be read, and that is said.
-  await waitFor(() => expect(offered()).toContain("clinic.code"));
-  expect(offered()).toEqual(["", "name", "clinic.code"]);
+  // The clinic's columns, under the reference; a date is grayed, a retired column not listed.
+  // The clients could not be read, and that is said.
+  await waitFor(() => expect(offered(select())).toContain("clinic.code"));
+  expect(offered(select())).toEqual(["name", "clinic.code"]);
   expect(select().querySelector("optgroup")?.label).toBe("Through clinic, a row of clinics");
+  expect(grayed(select())).toContain(
+    "clinic.opened — a date: a rule tests text, IDs, whole numbers or choices",
+  );
   expect(screen.getByText(/The columns of clients could not be read/)).toBeTruthy();
   fireEvent.change(select(), { target: { value: "clinic.code" } });
-  // The rule says in words that it reads through the reference.
-  expect(
-    screen.getByText(
-      "People in the group named in the code of its clinic may read and change the row.",
-    ),
-  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({
@@ -282,6 +428,9 @@ test("a rule can follow two references, offered under the second (#281)", async 
         { name: "home", type: "reference", references: "clinics", status: "active" },
       ]);
     }
+    if (url.pathname.endsWith("/attribute-names")) {
+      return new Response(JSON.stringify({ items: [{ name: "x", count: 2 }] }));
+    }
     return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
   });
   const saved: Policy[] = [];
@@ -299,21 +448,17 @@ test("a rule can follow two references, offered under the second (#281)", async 
       onSave={async (policy) => void saved.push(policy)}
     />,
   );
-  const select = () => screen.getByLabelText("Column") as HTMLSelectElement;
-  const offered = () => [...select().options].map((one) => one.value);
+  const select = () => screen.getByLabelText("Rule 1: column") as HTMLSelectElement;
   // The pets, then the clients their reference points to. Not a third step: the clinics are
   // never asked for.
-  await waitFor(() => expect(offered()).toContain("pet.client.code"));
-  expect(offered()).toEqual(["", "reason", "pet.name", "pet.client.code", "pet.client.owner"]);
+  await waitFor(() => expect(offered(select())).toContain("pet.client.code"));
+  expect(offered(select())).toEqual(["reason", "pet.name", "pet.client.code", "pet.client.owner"]);
   expect([...select().querySelectorAll("optgroup")].map((one) => one.label)).toEqual([
     "Through pet, a row of pets",
     "Through pet, then its client, a row of clients",
   ]);
   expect(asked.some((one) => one.endsWith("/tables/clinics"))).toBe(false);
   fireEvent.change(select(), { target: { value: "pet.client.code" } });
-  expect(
-    screen.getByText("People whose x is in the code of the client of its pet may read the row."),
-  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({
@@ -366,7 +511,7 @@ test("See it as names a referenced row by its display and an enum value by its l
   vi.unstubAllGlobals();
 }, 30_000);
 
-test("a rule's Attribute lists the names people have, narrows as typed, and keeps a new one with a warning (#297)", async () => {
+test("a rule's value lists the attributes people have, and another is typed with a warning when no one has it (#297)", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", async (address: string) => {
     const url = new URL(address, "http://x");
@@ -393,45 +538,47 @@ test("a rule's Attribute lists the names people have, narrows as typed, and keep
       onSave={async (policy) => void saved.push(policy)}
     />,
   );
-  // Nothing is read until a rule matches an attribute.
+  // A rule for everyone reads as one; nothing is read until a rule may compare an attribute.
+  expect(screen.getByText("A person sees every row.")).toBeTruthy();
   expect(asked.some((path) => path.endsWith("attribute-names"))).toBe(false);
-  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "attribute" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rule" }));
+  fireEvent.change(screen.getByLabelText("Rule 2: how it compares"), {
+    target: { value: "equal" },
+  });
+  const value = () => screen.getByLabelText("Rule 2: what it compares with") as HTMLSelectElement;
+  await waitFor(() => expect(offered(value())).toContain("attr:client_id"));
+  expect(offered(value())).toEqual([
+    "attr:email",
+    "attr:client_id",
+    "attr:clinic",
+    "attr:",
+    "principal",
+  ]);
+  fireEvent.change(value(), { target: { value: "attr:" } });
   const box = screen.getByLabelText("Attribute");
-  fireEvent.keyDown(box, { key: "ArrowDown" });
-  // Listed before anything is typed, the most carried first, with how many people carry each.
-  await waitFor(() =>
-    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
-      "client_id4 people",
-      "email (built in)email4 people",
-      "clinic1 person",
-    ]),
-  );
-  fireEvent.change(box, { target: { value: "cli" } });
-  await waitFor(() =>
-    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
-      "client_id4 people",
-      "clinic1 person",
-    ]),
-  );
-  fireEvent.change(box, { target: { value: "client_id" } });
-  await screen.findByText("4 people have client_id.");
-  // A misspelt or new name is kept, and said in words before it is saved.
+  // An attribute with no name yet cannot be saved.
+  expect(
+    (screen.getByRole("button", { name: "Save who sees rows" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
   fireEvent.change(box, { target: { value: "clientid" } });
   await screen.findByText(
     "No one has the attribute clientid yet. The rule lets no one in by it until someone does.",
   );
-  fireEvent.keyDown(box, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
+  const save = screen.getByRole("button", { name: "Save who sees rows" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({
     type: "rules",
-    rules: [{ allow: "read", when: { column: "number", equals: { attribute: "clientid" } } }],
+    rules: [
+      { allow: "read", when: { everyone: true } },
+      { allow: "read", when: { column: "team", equals: { attribute: "clientid" } } },
+    ],
   });
   vi.unstubAllGlobals();
 }, 30_000);
 
-test("a rule's Attribute says when the names could not be read, and still takes one (#297)", async () => {
+test("a rule's attribute says when the names could not be read, and is still kept (#297)", async () => {
   vi.stubGlobal(
     "fetch",
     async () => new Response(JSON.stringify({ message: "No." }), { status: 403 }),
@@ -450,7 +597,8 @@ test("a rule's Attribute says when the names could not be read, and still takes 
   await screen.findByText(
     "The attribute names people have could not be read, so this one is not checked.",
   );
-  fireEvent.keyDown(screen.getByLabelText("Attribute"), { key: "ArrowDown" });
-  await screen.findByText("The attribute names could not be read. Type a name.");
+  expect((screen.getByLabelText("Rule 1: what it compares with") as HTMLSelectElement).value).toBe(
+    "attr:client_id",
+  );
   vi.unstubAllGlobals();
 }, 30_000);
