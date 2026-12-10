@@ -74,10 +74,10 @@ test("a table's ways are cards, and a rule is one sentence with blanks that foll
   // Every column is listed; one no rule can test is grayed, with why (F12).
   expect(offered(column)).toEqual(["number", "team", "assignee", "total", "clinic"]);
   expect(grayed(column)).toEqual([
-    "paid — a yes-or-no column: a rule compares text, an ID, a whole number or a choice",
+    "paid — a yes-or-no: a rule tests text, IDs, whole numbers or choices",
   ]);
-  // It starts as the first column a group can be named in: "is one of their groups".
-  expect(column.value).toBe("number");
+  // It starts as the likeliest rule: a group-like column "is one of their groups".
+  expect(column.value).toBe("team");
   expect((screen.getByLabelText("Rule 1: what it compares with") as HTMLSelectElement).value).toBe(
     "groups",
   );
@@ -378,7 +378,7 @@ test("a rule can read a column of the row a reference points to, offered under t
   expect(offered(select())).toEqual(["name", "clinic.code"]);
   expect(select().querySelector("optgroup")?.label).toBe("Through clinic, a row of clinics");
   expect(grayed(select())).toContain(
-    "clinic.opened — a date column: a rule compares text, an ID, a whole number or a choice",
+    "clinic.opened — a date: a rule tests text, IDs, whole numbers or choices",
   );
   expect(screen.getByText(/The columns of clients could not be read/)).toBeTruthy();
   fireEvent.change(select(), { target: { value: "clinic.code" } });
@@ -572,7 +572,7 @@ test("a rule's value lists the attributes people have, and another is typed with
     type: "rules",
     rules: [
       { allow: "read", when: { everyone: true } },
-      { allow: "read", when: { column: "number", equals: { attribute: "clientid" } } },
+      { allow: "read", when: { column: "team", equals: { attribute: "clientid" } } },
     ],
   });
   vi.unstubAllGlobals();

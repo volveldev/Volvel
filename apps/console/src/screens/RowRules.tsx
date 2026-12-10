@@ -113,7 +113,7 @@ const TYPE_WORDS: Record<string, string> = {
 export function untestable(type: string): string | undefined {
   if (kindsFor(type).length > 0) return undefined;
   if (type === "reference") return "a reference: choose a column of the row it points to";
-  return `a ${TYPE_WORDS[type] ?? type} column: a rule compares text, an ID, a whole number or a choice`;
+  return `a ${TYPE_WORDS[type] ?? type}: a rule tests text, IDs, whole numbers or choices`;
 }
 
 export interface RuleColumn {
@@ -175,7 +175,11 @@ function useReferenced(root: string | undefined, wanted: string[]) {
   return { loading, tables: found?.key === key ? found.tables : {} };
 }
 
-const sameWhen = (a: Condition, b: Condition) => JSON.stringify(a) === JSON.stringify(b);
+/** Two conditions are the same when they say the same, in whatever order the store kept their keys. */
+const sameWhen = (a: Condition, b: Condition) =>
+  kindOf(a) === kindOf(b) &&
+  ("column" in a ? a.column : "") === ("column" in b ? b.column : "") &&
+  ("equals" in a ? a.equals.attribute : "") === ("equals" in b ? b.equals.attribute : "");
 
 /** A start for a new rule, in the words its chip says. */
 export interface RuleStart {
@@ -266,7 +270,7 @@ function Blank({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
-        className={`h-7 max-w-full min-w-0 cursor-pointer appearance-none truncate rounded-control border border-line-control bg-field pr-6 pl-2 text-ink outline-offset-2 hover:border-line-strong focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-60 ${
+        className={`h-7 max-w-full min-w-0 cursor-pointer [field-sizing:content] appearance-none truncate rounded-control border border-line-control bg-field pr-6 pl-2 text-ink outline-offset-2 hover:border-line-strong focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-60 ${
           mono ? "font-mono text-code-sm" : "text-body-sm"
         }`}
       >
@@ -338,7 +342,10 @@ function RuleSentence({
   const attribute = "equals" in when ? when.equals.attribute : undefined;
   const [typing, setTyping] = useState(attribute === "");
   const values = useLoad<{ values: { value: string; count: number; label?: string }[] }>(
-    valuesOf && choice && !column.includes(".") && !choice.reason ? valuesOf(column) : null,
+    // A text or choice column's: what a group's key or an attribute would have to match.
+    valuesOf && choice && !column.includes(".") && ["text", "enum"].includes(choice.type)
+      ? valuesOf(column)
+      : null,
   );
   const more = (
     <Menu
@@ -503,10 +510,8 @@ function RuleSentence({
             <option value="one">one of</option>
             <option value="equal">equal to</option>
           </Blank>
-        ) : op === "one" ? (
-          "one of"
         ) : (
-          "equal to"
+          <span>{op === "one" ? "one of" : "equal to"}</span>
         )}
       </Words>
       <Blank
@@ -742,13 +747,15 @@ export function RowRulesEditor({
   };
   const firstFit = (kind: Exclude<Kind, "everyone">) =>
     choices.find((one) => !one.reason && !one.group && COMPARES[kind].includes(one.type));
+  const starts = ruleStarts(choices, rules);
+  // A new rule is the likeliest start, else the first column a group can be named in.
   const newRule = (): Rule => {
+    if (starts[0]) return starts[0].rule;
     const group = firstFit("groups");
     if (group) return { allow: "read", when: { column: group.value, in: "groups" } };
     const other = firstFit("attribute");
     return { allow: "read", when: { column: other?.value ?? "", equals: { attribute: "email" } } };
   };
-  const starts = ruleStarts(choices, rules);
   const lead = readsOnly ? "A reader" : "A person";
 
   const whole = rules.every(
