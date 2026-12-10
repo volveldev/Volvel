@@ -13,6 +13,14 @@ export async function snap(page: Page, name: string, options: { fullPage?: boole
   const size = page.viewportSize();
   if (size) await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+  // A page whose theme is pinned is drawn in it before its picture is taken.
+  const theme = pinned.get(page);
+  if (theme) {
+    await expect(page.locator("html"), `${name} is in ${theme}`).toHaveAttribute(
+      "data-theme",
+      theme,
+    );
+  }
   await page.waitForTimeout(300);
   // Soft: one run reports every screen that differs, not just the first.
   await expect.soft(page).toHaveScreenshot(`${name}.png`, {
@@ -22,6 +30,41 @@ export async function snap(page: Page, name: string, options: { fullPage?: boole
     caret: "hide",
     fullPage: options.fullPage ?? false,
   });
+}
+
+type Theme = "light" | "dark";
+const pinned = new WeakMap<Page, Theme>();
+
+/**
+ * Draws this page in one theme, whatever else runs on the instance (#710). The theme is one of
+ * the member's settings, kept on the server: every spec signed in as the same person shares it,
+ * so a spec beside this one that chose dark turned this page dark the next time it loaded its
+ * settings. Pinned, the page reads this theme in the server's answer, keeps its own choice to
+ * itself rather than sending it, and `snap` waits until the page is drawn in it.
+ *
+ * The page must be on the console already (signed in): the choice is written to its storage, so
+ * that the next page load draws in it from the first paint.
+ */
+export async function pinTheme(page: Page, theme: Theme) {
+  if (!pinned.has(page)) {
+    await page.route("**/api/v1/me/preferences", async (route) => {
+      const choice = pinned.get(page);
+      if (route.request().method() !== "GET" || !choice) return route.fallback();
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const body = (await response.json()) as { items: { key: string; value: unknown }[] };
+      const items = body.items.filter((item) => item.key !== "theme");
+      items.push({ key: "theme", value: choice });
+      return route.fulfill({ response, json: { ...body, items } });
+    });
+    // Not sent to the member's settings, where it would turn every other spec's pages.
+    await page.route("**/api/v1/me/preferences/theme", (route) => route.fulfill({ status: 204 }));
+  }
+  pinned.set(page, theme);
+  await page.evaluate((choice) => {
+    localStorage.removeItem("vx-theme");
+    localStorage.setItem("vx-pref:theme", JSON.stringify(choice));
+  }, theme);
 }
 
 /** No serious or critical accessibility violation on the page as it is now. */

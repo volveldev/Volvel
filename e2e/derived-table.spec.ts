@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * A derived table's page (#408): Data › Tables lists it with the Derived tag; its page says its
@@ -149,7 +149,7 @@ for (const [width, height] of [
   }) => {
     const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
     await signInAs(page, "operator");
-    await page.evaluate(() => localStorage.setItem("vx-theme", "dark"));
+    await pinTheme(page, "dark");
     await open(page);
     // The heading and the model's path both end inside the window: they break, not run off.
     const heading = page.getByRole("heading", { level: 1, name: LONG });

@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * Workspace lineage (#677, decision 0028): every pipeline as a lane in a fixed place, the tables
@@ -97,7 +97,7 @@ async function open(browser: Browser, width: number, theme: "light" | "dark", qu
     })
   ).newPage();
   await signInAs(page, "operator");
-  await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
+  await pinTheme(page, theme);
   await page.goto(`${link}/pipelines${query}`);
   return page;
 }

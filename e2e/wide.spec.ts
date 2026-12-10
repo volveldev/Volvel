@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations, readEveryList, snap } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme, readEveryList, snap } from "./visual.ts";
 
 /**
  * Wide screens (phase 15, P3-8): from 1920 px the runs list gives each column
@@ -94,7 +94,8 @@ test.beforeAll(async ({ browser }) => {
 for (const theme of ["light", "dark"] as const) {
   test(`at 2200 px the runs list, a run and the overview use the room, in ${theme} @polish`, async () => {
     await page.setViewportSize(WIDE);
-    await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
+    // The theme is the operator's, shared with every spec signed in as them: pinned here (#710).
+    await pinTheme(page, theme);
 
     // The runs list with a run open beside it: no column more than twice what it holds.
     await page.goto(`${link}/runs?run=${failed}`);

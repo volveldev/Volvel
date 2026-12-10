@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
-import { expectNoAxeViolations } from "./visual.ts";
+import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
  * A pipeline's page (#676, decision 0028): its models in run order between what they read and
@@ -105,7 +105,7 @@ async function open(
     })
   ).newPage();
   await signInAs(page, "operator");
-  await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
+  await pinTheme(page, theme);
   await page.goto(`${link}/pipelines/p/${pipeline}${query}`);
   await expect(page.locator("h1", { hasText: pipeline })).toBeVisible();
   return page;
