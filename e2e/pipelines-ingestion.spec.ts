@@ -285,7 +285,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
   // The output's columns come from the saved code, read by a worker.
   await save(mine("orders"));
   const columns = await modelTab(page, "Columns");
-  await expect(columns.getByRole("list", { name: "Its columns" })).toContainText("payload", {
+  await expect(columns.getByRole("table", { name: "Its columns" })).toContainText("payload", {
     timeout: 90_000,
   });
   drawer = await updates();

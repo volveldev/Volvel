@@ -39,7 +39,7 @@ export const PART_KEYS: Record<
     "freshness",
     ...(code ? ["worker", "timeoutSeconds", "memoryMb", "retries", "uses"] : []),
   ],
-  columns: () => ["columns", "display", "indexes"],
+  columns: () => ["columns", "display", "indexes", "tests"],
   tests: () => ["tests"],
   access: () => ["rules"],
 };
@@ -83,13 +83,13 @@ export function SettingsSheet({
   );
 }
 
-/** A tab under the SQL that holds a part of the settings: Columns, Access. Tests are `ModelTests.tsx` (#683). */
+/** A tab under the SQL that holds a part of the settings: Access. Columns are `ModelColumns.tsx` (#682), Tests `ModelTests.tsx` (#683). */
 export function SettingsTab({
   part,
   settings,
   before,
 }: {
-  part: "columns" | "access";
+  part: "access";
   settings: SettingsProps;
   before?: ReactNode;
 }) {

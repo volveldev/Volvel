@@ -231,8 +231,9 @@ describe("the Tests tab", () => {
     expect(rows[0]?.textContent).toContain("Passed at");
     expect(rows[1]?.textContent).toContain("the key already makes this true");
     expect(rows[0]?.textContent).not.toContain("the key already makes this true");
-    // Not until the Columns tab shows them (#682).
-    expect(rows[0]?.textContent).not.toContain("also on the Columns tab");
+    // A column's test is on the Columns tab too (#682); a test of two columns is not.
+    expect(rows[0]?.textContent).toContain("also on the Columns tab");
+    expect(rows[1]?.textContent).not.toContain("also on the Columns tab");
     expect(screen.getByTestId("note").textContent).toBe("3 pass");
   });
 
