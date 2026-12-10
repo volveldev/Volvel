@@ -267,7 +267,7 @@ describe("where it is used", () => {
     ]);
   });
 
-  test("Queries removes a saved query beside Save, and keeps one drafted for removal", async () => {
+  test("Queries removes a saved query from its ⋯ menu, and keeps one drafted for removal", async () => {
     routes[`GET ${api}/queries/schema`] = () => [200, { tables: [], functions: [], maySql: true }];
     routes[`GET ${api}/queries`] = () => [
       200,
@@ -294,7 +294,10 @@ describe("where it is used", () => {
     ];
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    // A rare and costly action is under ⋯, not beside Save (POLISH-003, F9; #674).
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "More for reports/fees" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
     await answer("Remove");
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]).toMatchObject({
@@ -342,9 +345,10 @@ describe("where it is used", () => {
     history.replaceState(null, "", "/?query=reports/fresh");
     const before = history.length;
     show(<Queries root={root} link={link} />);
-    const discard = await screen.findByRole("button", { name: "Discard draft" });
-    discard.focus();
-    fireEvent.click(discard);
+    const more = await screen.findByRole("button", { name: "More for reports/fresh" });
+    more.focus();
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
     await answer("Discard");
     await waitFor(() => expect(location.search).toBe(""));
     // The button went with the query: the keyboard is not left on the page body.

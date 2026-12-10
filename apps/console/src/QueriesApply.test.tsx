@@ -83,7 +83,9 @@ describe("Apply in the open query editor", () => {
     });
     expect(applied).toEqual({ applied: true });
     expect(box.value).toBe("select 2 as n");
-    expect((screen.getByLabelText("What it is for") as HTMLInputElement).value).toBe(
+    // What it is for is in the Details tab beside the rows (#674).
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    expect(((await screen.findByLabelText("What it is for")) as HTMLInputElement).value).toBe(
       "Fees by reader",
     );
     // Saved by Save, as typing is.

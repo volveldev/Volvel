@@ -235,9 +235,9 @@ test("an enum column is added, given colours that can be read, and chosen from i
 
 test("a question is asked of two tables in SQL, with the editor offering what the workspace has, and kept by name @data", async () => {
   await page.goto(`${link}/queries`);
-  await expect(page.getByRole("heading", { name: "Queries", exact: true })).toBeVisible();
-  // The tables are there to read, with what each column is.
-  await page.getByText("loans", { exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "A new query", exact: true })).toBeVisible();
+  // The tables are there to read in the workbench's browser, with what each column is (#674).
+  await page.getByRole("treeitem", { name: /^loans/ }).click();
   await expect(page.getByText("→ devices")).toBeVisible();
 
   const editor = page.locator(".monaco-editor").first();
@@ -261,11 +261,11 @@ test("a question is asked of two tables in SQL, with the editor offering what th
   await expect(page.locator(".monaco-editor .view-lines").first()).toContainText(
     "order by fees desc",
   );
-  await page.getByRole("button", { name: "Run" }).click();
+  await page.getByRole("button", { name: /^Run/ }).click();
 
-  const result = page.getByRole("region", { name: "Result" });
-  await expect(result).toContainText("2 rows");
-  await expect(result).toContainText("read devices, loans");
+  await expect(page.getByRole("tab", { name: /^Rows/ })).toContainText("2 rows");
+  const result = page.getByRole("tabpanel");
+  await expect(result).toContainText("Read devices, loans");
   const cells = await result.getByRole("cell").allTextContents();
   expect(cells.map((text) => text.trim())).toEqual(["Laptop", "50", "Camera", "30"]);
 
@@ -274,8 +274,12 @@ test("a question is asked of two tables in SQL, with the editor offering what th
   const asked = page.getByRole("dialog");
   await asked.getByRole("textbox").fill("reports/fees");
   await asked.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("link", { name: /reports\/fees/ })).toBeVisible();
-  await expect(page.getByText("Draft, never deployed")).toBeVisible();
+  await expect(
+    page
+      .getByRole("tree", { name: "Saved queries" })
+      .getByRole("treeitem", { name: /reports\/fees/ }),
+  ).toBeVisible();
+  await expect(page.getByText("Draft, never deployed").first()).toBeVisible();
 });
 
 test("a query that is not allowed says why and where, and runs nothing @data", async () => {
@@ -285,9 +289,9 @@ test("a query that is not allowed says why and where, and runs nothing @data", a
   await page.keyboard.type("select * from loans where pg_sleep(1) is null", { delay: 15 });
   // The list of what could come next is put away, so the keys go to the editor.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Run" }).click();
-  await expect(
-    page.getByText(/Line 1, column 27: The function pg_sleep\(\) is not one a query may call/),
-  ).toBeVisible();
-  await expect(page.getByRole("region", { name: "Result" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Run/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Line 1, column 27:" })).toContainText(
+    "The function pg_sleep() is not one a query may call",
+  );
+  await expect(page.getByLabel("The query's result")).toHaveCount(0);
 });

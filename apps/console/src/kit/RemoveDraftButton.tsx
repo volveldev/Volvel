@@ -34,24 +34,7 @@ export function removeWords(state: RemoveState, noun: string, then?: string) {
   };
 }
 
-/**
- * Removing a resource, or discarding its draft, from where it is shown. It
- * asks first and says what it will do. A draft that was changed goes back to how
- * it was deployed; a deployed resource gets a draft that removes it, which the
- * release screen shows and which can be taken back until it is deployed.
- */
-export function RemoveDraftButton({
-  root,
-  kind,
-  path,
-  noun,
-  state,
-  also = [],
-  then,
-  disabled = false,
-  size,
-  onDone,
-}: {
+interface RemoveOptions {
   root: string;
   kind: string;
   path: string;
@@ -62,61 +45,95 @@ export function RemoveDraftButton({
   also?: { kind: string; path: string }[];
   /** More that a person should know first, said after the standard text. */
   then?: string;
-  disabled?: boolean;
-  size?: "small";
   onDone: (result: RemoveResult) => void;
-}) {
+}
+
+/**
+ * Removing a resource, or discarding its draft, from wherever it is offered: a button, or an item
+ * of a ⋯ menu (F9). It asks first and says what it will do. `offered` is false for one the
+ * repository keeps, which is removed there.
+ */
+export function useRemoveDraft({
+  root,
+  kind,
+  path,
+  noun,
+  state,
+  also = [],
+  then,
+  onDone,
+}: RemoveOptions) {
   const [busy, setBusy] = useState(false);
   const words = removeWords(state, noun, then);
+  const draft = state === "draft" || state === "removed";
+  const run = async (opener?: HTMLElement | null) => {
+    const settle = keepPlace(opener ?? null);
+    const sure = await ask.confirm({
+      title: words.title,
+      text: words.text,
+      action: words.action,
+      danger: state !== "removed",
+    });
+    if (!sure) return;
+    setBusy(true);
+    try {
+      for (const [at, one] of [{ kind, path }, ...also].entries()) {
+        // What goes along may have no draft or no deployed copy to act on: that is not a failure.
+        const apart = (error: unknown) => {
+          if (at > 0 && error instanceof ApiError && error.status === 404) return;
+          throw error;
+        };
+        if (draft) await api.delete(`${root}/drafts/${one.path}`).catch(apart);
+        else
+          await putOnDraftNow(root, one.path, {
+            kind: one.kind,
+            schemaVersion: 1,
+            body: {},
+            deleted: true,
+          }).catch(apart);
+      }
+      onDone(state === "removed" ? "kept" : draft ? "discarded" : "removed");
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setBusy(false);
+      settle();
+    }
+  };
+  return { words, busy, run, offered: state !== "repository" };
+}
+
+/**
+ * Removing a resource, or discarding its draft, from where it is shown. It
+ * asks first and says what it will do. A draft that was changed goes back to how
+ * it was deployed; a deployed resource gets a draft that removes it, which the
+ * release screen shows and which can be taken back until it is deployed.
+ */
+export function RemoveDraftButton({
+  disabled = false,
+  size,
+  ...options
+}: RemoveOptions & {
+  disabled?: boolean;
+  size?: "small";
+}) {
+  const { words, busy, run, offered } = useRemoveDraft(options);
+  const { noun, state } = options;
   // The repository's own are removed there: the server refuses a draft that removes one,
   // so no button is offered that would only be refused (POLISH-010).
-  if (state === "repository") {
+  if (!offered) {
     return (
       <span className="text-meta text-ink-muted">
         Managed in the repository: the {noun} is removed there.
       </span>
     );
   }
-  const draft = state === "draft" || state === "removed";
   return (
     <Button
       variant={state === "removed" ? "secondary" : "danger"}
       {...(size ? { size } : {})}
       disabled={disabled || busy}
-      onClick={async (event) => {
-        const settle = keepPlace(event.currentTarget);
-        const sure = await ask.confirm({
-          title: words.title,
-          text: words.text,
-          action: words.action,
-          danger: state !== "removed",
-        });
-        if (!sure) return;
-        setBusy(true);
-        try {
-          for (const [at, one] of [{ kind, path }, ...also].entries()) {
-            // What goes along may have no draft or no deployed copy to act on: that is not a failure.
-            const apart = (error: unknown) => {
-              if (at > 0 && error instanceof ApiError && error.status === 404) return;
-              throw error;
-            };
-            if (draft) await api.delete(`${root}/drafts/${one.path}`).catch(apart);
-            else
-              await putOnDraftNow(root, one.path, {
-                kind: one.kind,
-                schemaVersion: 1,
-                body: {},
-                deleted: true,
-              }).catch(apart);
-          }
-          onDone(state === "removed" ? "kept" : draft ? "discarded" : "removed");
-        } catch (error) {
-          notify.error(error);
-        } finally {
-          setBusy(false);
-          settle();
-        }
-      }}
+      onClick={(event) => void run(event.currentTarget)}
     >
       {words.button}
     </Button>

@@ -29,7 +29,9 @@ beforeEach(() => {
     const path = address.split("?")[0] as string;
     calls.push({ method, url: path, body, query: address.split("?")[1] ?? "" });
     if (path === `${api}/queries/schema`) {
-      return new Response(JSON.stringify({ tables: [], functions: [], maySql, maySave }));
+      return new Response(
+        JSON.stringify({ tables: [], functions: [], maySql, maySave, mostRows: 10_000 }),
+      );
     }
     if (path.startsWith(`${api}/queries/saved/`)) {
       return new Response(
@@ -128,24 +130,27 @@ describe("running a saved query without sql:read (QSD-MP7)", () => {
     maySql = false;
     show(<Queries root={root} link={link} />);
     await screen.findByText(/sql:read/);
-    expect((screen.getByRole("button", { name: /Run/ }) as HTMLButtonElement).disabled).toBe(true);
+    // The browser is there; Run is not, and one line says what it takes (#674, POLISH-010).
+    expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "Find a table or column" })).toBeDefined();
   });
 });
 
-describe("how many rows a run returns (QSD-MP8)", () => {
-  test("up to 10,000 can be asked for, and more is said on the field", async () => {
+describe("how many rows a run returns (QSD-MP8, #674)", () => {
+  test("the limit is a chip: 1,000 to begin with, then 100, 1,000 or the most the server gives", async () => {
     await write("select 1");
-    const field = await screen.findByLabelText("Rows to return");
-    expect((field as HTMLInputElement).value).toBe("1000");
-    fireEvent.change(field, { target: { value: "5000" } });
-    fireEvent.click(screen.getByRole("button", { name: /Run/ }));
+    const chip = await screen.findByRole("button", { name: "Rows to return: 1,000" });
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
     await waitFor(() => expect(ran()).toHaveLength(1));
-    expect((ran()[0]?.body as { limit: number } | undefined)?.limit).toBe(5000);
-    fireEvent.change(field, { target: { value: "10001" } });
-    await screen.findByText("Must be a whole number from 1 to 10,000.");
-    fireEvent.click(screen.getByRole("button", { name: /Run/ }));
-    await Promise.resolve();
-    expect(ran()).toHaveLength(1);
+    expect((ran()[0]?.body as { limit: number } | undefined)?.limit).toBe(1000);
+    fireEvent.click(chip);
+    const offered = (await screen.findAllByRole("menuitem")).map((one) => one.textContent);
+    expect(offered).toEqual(["100", "1,000", "10,000, the most"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "10,000, the most" }));
+    await screen.findByRole("button", { name: "Rows to return: 10,000" });
+    fireEvent.click(screen.getByRole("button", { name: /^Run/ }));
+    await waitFor(() => expect(ran()).toHaveLength(2));
+    expect((ran()[1]?.body as { limit: number } | undefined)?.limit).toBe(10_000);
   });
 });
 
@@ -153,6 +158,7 @@ describe("what a query says of itself (QSD-MP3)", () => {
   test("its description and what each parameter is are saved with it", async () => {
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
     fireEvent.change(await screen.findByLabelText("What it is for"), {
       target: { value: "Fees by device" },
     });
@@ -176,6 +182,7 @@ describe("what a query says of itself (QSD-MP3)", () => {
   test("a name that is not a name, and a default that does not fit, are said where they are", async () => {
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
     fireEvent.change(await screen.findByLabelText("Name of parameter 1"), {
       target: { value: "Least Fee" },
     });
@@ -188,7 +195,7 @@ describe("what a query says of itself (QSD-MP3)", () => {
   });
 });
 
-describe("the list of saved queries (DAT-30)", () => {
+describe("the saved queries in the table browser (DAT-30, #674)", () => {
   test("a title is shown with its path, and a rename says what it was", async () => {
     listed = [
       {
@@ -203,14 +210,111 @@ describe("the list of saved queries (DAT-30)", () => {
       },
     ];
     show(<Queries root={root} link={link} />);
-    await screen.findByText("Fees by device");
-    expect(screen.getByText("reports/fees")).toBeDefined();
-    expect(screen.getByText(/Renamed from reports\/old/)).toBeDefined();
+    const list = await screen.findByRole("tree", { name: "Saved queries" });
+    await within(list).findByText("Fees by device");
+    expect(within(list).getByText(/reports\/fees, renamed from reports\/old/)).toBeDefined();
+  });
+
+  test("one opens from the browser, by a click or by Enter", async () => {
+    show(<Queries root={root} link={link} />);
+    const list = await screen.findByRole("tree", { name: "Saved queries" });
+    const row = await within(list).findByRole("treeitem", { name: /reports\/fees/ });
+    fireEvent.keyDown(row, { key: "Enter" });
+    await waitFor(() => expect(decodeURIComponent(location.search)).toContain("reports/fees"));
+    await screen.findByRole("heading", { name: "reports/fees" });
+  });
+});
+
+describe("the table browser (#674)", () => {
+  const schemaWith = (body: Record<string, unknown>) => {
+    const before = globalThis.fetch;
+    vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      if (address.split("?")[0] === `${api}/queries/schema`) {
+        return new Response(
+          JSON.stringify({ functions: [], maySql: true, maySave: true, mostRows: 10_000, ...body }),
+        );
+      }
+      if (address.split("?")[0] === `${api}/data-source-bindings`) {
+        return Response.json({ items: [{ path: "old-records", bound: true }] });
+      }
+      return before(address, init);
+    });
+  };
+  const tables = [
+    {
+      name: "appointments",
+      display: null,
+      rows: 14,
+      columns: [{ name: "id", type: "uuid", references: null }],
+    },
+    {
+      name: "invoices",
+      display: null,
+      rows: 2774,
+      columns: [{ name: "total", type: "number", references: null }],
+    },
+    {
+      name: "vetbase/visits",
+      display: null,
+      builtBy: "vetbase/visits",
+      columns: [
+        { name: "visit_no", type: "text", references: null },
+        { name: "seen_at", type: "timestamp", references: null },
+      ],
+    },
+  ];
+
+  test("the workspace's tables with their counts, those pipelines build, and the data sources", async () => {
+    schemaWith({ tables });
+    show(<Queries root={root} link={link} />);
+    const own = await screen.findByRole("tree", { name: "Workspace tables" });
+    expect(within(own).getByRole("treeitem", { name: /appointments 14/ })).toBeDefined();
+    expect(within(own).getByRole("treeitem", { name: /invoices 2,774/ })).toBeDefined();
+    const built = screen.getByRole("tree", { name: "Built by pipelines" });
+    expect(within(built).getByRole("treeitem", { name: /vetbase\/visits model/ })).toBeDefined();
+    const sources = await screen.findByRole("tree", { name: "Data sources" });
+    expect(within(sources).getByRole("treeitem", { name: /old-records read only/ })).toBeDefined();
+    expect(screen.getByText("Drag a table or column into the SQL.")).toBeDefined();
+  });
+
+  test("a column is found by typing, and Enter puts it at the cursor (POLISH-007)", async () => {
+    schemaWith({ tables });
+    await write("select  from t");
+    const box = screen.getByLabelText("The query") as HTMLTextAreaElement;
+    box.setSelectionRange(7, 7);
+    fireEvent.select(box);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a table or column" }), {
+      target: { value: "seen" },
+    });
+    const column = await screen.findByRole("treeitem", { name: /seen_at timestamp/ });
+    expect(screen.queryByRole("treeitem", { name: /appointments/ })).toBeNull();
+    fireEvent.keyDown(column, { key: "Enter" });
+    await waitFor(() =>
+      expect((screen.getByLabelText("The query") as HTMLTextAreaElement).value).toContain(
+        "seen_at",
+      ),
+    );
+  });
+
+  test("nothing found says what was looked for; no tables says where to make one", async () => {
+    schemaWith({ tables });
+    show(<Queries root={root} link={link} />);
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Find a table or column" }), {
+      target: { value: "xyz" },
+    });
+    await screen.findByText("No table or column matches “xyz”.");
+    cleanup();
+    schemaWith({ tables: [] });
+    show(<Queries root={root} link={link} />);
+    await screen.findByText(/No tables yet\. Make one in/);
+    expect(screen.getByRole("link", { name: "Data › Tables" }).getAttribute("href")).toBe(
+      `${link}/tables`,
+    );
   });
 });
 
 describe("the header of an open query", () => {
-  test("w-data 3: its state is an item of its own beside a long path, so it wraps and never runs under the buttons", async () => {
+  test("w-data 3: its state is an item of its own beside a long name, so it wraps and never runs under the buttons", async () => {
     listed = [
       {
         path: "reports/a-rather-long-path/of-many/parts/fees-by-device-and-week",
@@ -228,14 +332,16 @@ describe("the header of an open query", () => {
       "/?query=reports/a-rather-long-path/of-many/parts/fees-by-device-and-week",
     );
     show(<Queries root={root} link={link} />);
-    const pill = await screen.findByText("Draft, never deployed");
-    const path = screen
-      .getAllByText(/fees-by-device-and-week$/, { selector: "span" })
-      .find((one) => one.className.includes("font-mono")) as HTMLElement;
-    expect(path.contains(pill)).toBe(false);
-    expect(path.className).toContain("break-all");
-    expect(path.parentElement?.className).toContain("flex-wrap");
-    expect(pill.closest("span.shrink-0")?.parentElement).toBe(path.parentElement);
+    const title = await screen.findByRole("heading", { name: "Fees" });
+    const pill = within(title.parentElement as HTMLElement).getByText("Draft, never deployed");
+    expect(title.contains(pill)).toBe(false);
+    // The whole path is said when the title is pointed at; a long title is cut, not wrapped mid-word.
+    expect(within(title).getByText("Fees").getAttribute("title")).toBe(
+      "reports/a-rather-long-path/of-many/parts/fees-by-device-and-week",
+    );
+    expect(title.className).toContain("truncate");
+    expect(title.parentElement?.className).toContain("flex-wrap");
+    expect(pill.closest("span.shrink-0")?.parentElement).toBe(title.parentElement);
   });
 });
 
@@ -263,6 +369,7 @@ describe("what uses a saved query (REL-MP7)", () => {
     });
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
     const list = await screen.findByRole("list", { name: "What uses reports/fees" });
     expect(list.textContent).toContain("boards/fees");
   });
@@ -272,20 +379,16 @@ describe("what the Queries screen offers, and what it says of one that is not th
   test("Save is not offered to someone who may not keep a query, and the words say what it takes (DAT-24)", async () => {
     maySave = false;
     await write("select 1");
-    expect((screen.getByRole("button", { name: "Save as…" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(screen.getByText(/resource:write/)).toBeTruthy();
+    await screen.findByText(/resource:write/);
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   }, 30_000);
 
   test("Save is not offered in a production workspace, where queries are promoted (DAT-24)", async () => {
     show(<Queries root={root} link={link} editable={false} />);
     const box = (await screen.findByLabelText("The query")) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "select 1" } });
-    expect((screen.getByRole("button", { name: "Save as…" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    expect(screen.getByText(/dev workspace/)).toBeTruthy();
+    await screen.findByText(/dev workspace/);
+    expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   }, 30_000);
 
   test("one that the repository keeps says that saving takes it over (DAT-24)", async () => {
@@ -309,7 +412,8 @@ describe("what the Queries screen offers, and what it says of one that is not th
     show(<Queries root={root} link={link} />);
     await screen.findByText(/There is no query at reports\/gone/);
     expect(screen.queryByText("A new query")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "New query" }));
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New query" }));
     await screen.findByText("A new query");
     expect(window.location.search).toBe("");
   }, 30_000);
@@ -421,7 +525,9 @@ describe("what the Queries screen offers, and what it says of one that is not th
     });
     history.replaceState(null, "", "/?query=reports/costs");
     show(<Queries root={root} link={link} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    // A rare and costly action is under ⋯ (POLISH-003, F9).
+    fireEvent.click(await screen.findByRole("button", { name: "More for reports/costs" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
     fireEvent.click(
       await within(await screen.findByRole("dialog")).findByRole("button", { name: "Discard" }),
     );

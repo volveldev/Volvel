@@ -298,13 +298,18 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
 
   // A query: the same.
   await owner.goto(`${L}/queries?query=${ROOT}/query`);
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
+  // On Queries, Remove is under the ⋯ menu (#674, F9).
+  const removeQuery = async () => {
+    await owner.getByRole("button", { name: `More for ${ROOT}/query`, exact: true }).click();
+    await owner.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  };
+  await removeQuery();
   await say(owner, "Remove");
   await expect(owner.getByRole("button", { name: "Keep this query" })).toBeVisible();
   await owner.getByRole("button", { name: "Keep this query" }).click();
   await say(owner, "Keep");
   await expect.poll(() => draftOf(owner, W, `${ROOT}/query`)).toBe("none");
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
+  await removeQuery();
   await say(owner, "Remove");
   await expect(owner.getByRole("button", { name: "Keep this query" })).toBeVisible();
 

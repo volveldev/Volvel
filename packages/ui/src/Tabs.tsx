@@ -13,6 +13,8 @@ export interface TabItem {
   icon?: ReactNode;
   /** A count after the label. */
   count?: number;
+  /** A few quiet words after the label: what the tab holds now, such as `3 rows · 22 ms`. */
+  note?: string;
 }
 
 export interface TabsProps {
@@ -30,6 +32,13 @@ export interface TabsProps {
    * sharing its width.
    */
   variant?: "underline" | "pills";
+  /** Drawn at the end of the row of tabs, on its line while there is room: a line or a chip. */
+  end?: ReactNode;
+  /**
+   * The tabs fill the height they are given: the row of tabs stays, and the open tab's content
+   * scrolls on its own, one scroll region (F8).
+   */
+  fill?: boolean;
 }
 
 /** Sections of one page, one visible at a time. The arrow keys move between the tabs. */
@@ -40,56 +49,84 @@ export function Tabs({
   onChange,
   dense = false,
   variant = "underline",
+  end,
+  fill = false,
 }: TabsProps) {
   const pills = variant === "pills";
+  const list = (
+    <Base.List
+      aria-label={label}
+      className={
+        pills
+          ? "grid auto-cols-fr grid-flow-col gap-0.5 overflow-x-auto rounded-control border border-line bg-track p-1"
+          : `flex ${dense ? "gap-0" : "gap-1"} overflow-x-auto border-b border-line`
+      }
+    >
+      {tabs.map((tab) => (
+        <Base.Tab
+          key={tab.id}
+          value={tab.id}
+          disabled={tab.disabled === true}
+          className={
+            pills
+              ? "inline-flex h-7 items-center justify-center gap-1.5 rounded-inner px-2 text-body-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:bg-raised data-[active]:text-ink data-[active]:shadow-[0_0_0_1px_var(--vx-line-strong)] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50"
+              : `-mb-px border-b-2 border-transparent forced-colors:border-[Canvas] ${dense ? "px-2 text-body-sm" : "px-3"} py-2 font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:border-action data-[active]:text-action forced-colors:data-[active]:border-[Highlight] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50`
+          }
+        >
+          {tab.icon ? (
+            <span aria-hidden="true" className="mr-1.5 inline-flex shrink-0 align-text-bottom">
+              {tab.icon}
+            </span>
+          ) : null}
+          {tab.label}
+          {tab.count !== undefined ? (
+            <span className={`text-meta text-ink-subtle tabular-nums ${pills ? "" : "ms-1.5"}`}>
+              {tab.count}
+            </span>
+          ) : null}
+          {tab.note !== undefined ? (
+            <span className="ms-1.5 font-mono text-code-sm font-normal text-ink-subtle tabular-nums">
+              {tab.note}
+            </span>
+          ) : null}
+          {tab.attention ? (
+            <>
+              <span
+                aria-hidden="true"
+                data-attention=""
+                className="size-1.5 rounded-full bg-attention"
+              />
+              <span className="sr-only">, needs fixing: {tab.attention}</span>
+            </>
+          ) : null}
+        </Base.Tab>
+      ))}
+    </Base.List>
+  );
   return (
     <Base.Root
       {...(value === undefined ? { defaultValue: tabs[0]?.id } : { value })}
       onValueChange={(next: string) => onChange?.(next)}
+      {...(fill ? { className: "flex min-h-0 flex-1 flex-col" } : {})}
     >
-      <Base.List
-        aria-label={label}
-        className={
-          pills
-            ? "grid auto-cols-fr grid-flow-col gap-0.5 overflow-x-auto rounded-control border border-line bg-track p-1"
-            : `flex ${dense ? "gap-0" : "gap-1"} overflow-x-auto border-b border-line`
-        }
-      >
-        {tabs.map((tab) => (
-          <Base.Tab
-            key={tab.id}
-            value={tab.id}
-            disabled={tab.disabled === true}
-            className={
-              pills
-                ? "inline-flex h-7 items-center justify-center gap-1.5 rounded-inner px-2 text-body-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:bg-raised data-[active]:text-ink data-[active]:shadow-[0_0_0_1px_var(--vx-line-strong)] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50"
-                : `-mb-px border-b-2 border-transparent forced-colors:border-[Canvas] ${dense ? "px-2 text-body-sm" : "px-3"} py-2 font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:border-action data-[active]:text-action forced-colors:data-[active]:border-[Highlight] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50`
-            }
-          >
-            {tab.icon ? (
-              <span aria-hidden="true" className="mr-1.5 inline-flex shrink-0 align-text-bottom">
-                {tab.icon}
-              </span>
-            ) : null}
-            {tab.label}
-            {tab.count !== undefined ? (
-              <span className="text-meta text-ink-subtle tabular-nums">{tab.count}</span>
-            ) : null}
-            {tab.attention ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  data-attention=""
-                  className="size-1.5 rounded-full bg-attention"
-                />
-                <span className="sr-only">, needs fixing: {tab.attention}</span>
-              </>
-            ) : null}
-          </Base.Tab>
-        ))}
-      </Base.List>
+      {end === undefined ? (
+        list
+      ) : (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-x-3 ${pills ? "" : "border-b border-line"}`}
+        >
+          <div className="min-w-0 ps-1 [&>[role=tablist]]:border-b-0">{list}</div>
+          <div className="flex min-w-0 items-center gap-2 px-3 py-1">{end}</div>
+        </div>
+      )}
       {tabs.map((tab) => (
-        <Base.Panel key={tab.id} value={tab.id} className={pills ? "pt-3" : "pt-4"}>
+        <Base.Panel
+          key={tab.id}
+          value={tab.id}
+          className={
+            fill ? "min-h-0 flex-1 overflow-auto data-[hidden]:hidden" : pills ? "pt-3" : "pt-4"
+          }
+        >
           {tab.content}
         </Base.Panel>
       ))}

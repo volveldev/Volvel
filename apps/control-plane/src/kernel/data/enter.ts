@@ -194,6 +194,39 @@ async function rowCount(kernel: Kernel, params: TablePlace, physicalName: string
   return Number(count.rows[0]?.n ?? 0);
 }
 
+/** Below this many rows, as Postgres guesses them, a table's rows are counted exactly. */
+const COUNTED_BELOW = 10_000;
+
+/**
+ * About how many rows each of these workspace tables holds, by physical name (#674): exactly,
+ * as `GET …/tables` counts them, for a table Postgres guesses is small or has not measured yet;
+ * Postgres's own estimate for a larger one, so a list of every table stays quick to read.
+ */
+export async function rowEstimates(
+  kernel: Kernel,
+  params: TablePlace,
+  physicalNames: readonly string[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (physicalNames.length === 0) return out;
+  const data = (await kernel.data.forTenant(params.t)).owner;
+  const guessed = await sql<{ name: string; guess: number }>`
+    select c.relname as name, c.reltuples::float8 as guess
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = ${workspaceSchema(params.w)}
+      and c.relname in (${sql.join([...physicalNames])})`.execute(data);
+  const guesses = new Map(guessed.rows.map((row) => [row.name, Number(row.guess)]));
+  for (const name of physicalNames) {
+    const guess = guesses.get(name);
+    if (guess === undefined) continue;
+    out.set(
+      name,
+      guess < 0 || guess < COUNTED_BELOW ? await rowCount(kernel, params, name) : Math.round(guess),
+    );
+  }
+  return out;
+}
+
 /**
  * The workspace's deployed tables, active and retired, each with its columns counted, how many
  * rows it holds, who manages it and its policy: the tables list, before drafts are laid over it.

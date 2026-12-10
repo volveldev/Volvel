@@ -362,6 +362,8 @@ const WORKBENCHES: RegExp[] = [
   /^sources\/.+/,
   // The pipeline graph's canvas, or its list, beside the drawer of what is chosen.
   /^pipelines\/graph$/,
+  // The SQL workbench (#674): the tables, the SQL and the rows, each scrolling on its own.
+  /^queries$/,
 ];
 /** The same, for a tenant's screens. */
 const TENANT_WORKBENCHES: RegExp[] = [

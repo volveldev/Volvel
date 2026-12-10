@@ -33,6 +33,12 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { SchemaReading } from "../kit/SchemaReading.tsx";
+import {
+  insertAtCursor,
+  TableBrowser,
+  WorkbenchFrame,
+  type WorkbenchSchema,
+} from "../kit/SqlWorkbench.tsx";
 import { DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
@@ -79,17 +85,7 @@ const CodeEditor = lazy(() =>
   import("../editor/CodeEditor.tsx").then((module) => ({ default: module.CodeEditor })),
 );
 
-interface Schema {
-  tables: {
-    name: string;
-    inSql?: boolean;
-    display: string | null;
-    columns: { name: string; type: string; references: string | null }[];
-  }[];
-  functions: string[];
-  maySql: boolean;
-  maySave?: boolean;
-}
+type Schema = WorkbenchSchema;
 
 interface Deployed {
   key: string;
@@ -541,9 +537,9 @@ function OpenModel({
   // An extract (#527) or a code model (#526) has no SQL to show or preview: it reads as empty.
   const sql = body.sql ?? "";
   const runPreview = () => {
-    // As many rows as the preview's own field asks for (#494): none while it says what is wrong.
-    const limit = previewLimit(preview.wanted, check?.preview?.mostRows ?? 1000);
-    if (!schema.data?.maySql || sql.trim() === "" || limit === undefined) return;
+    // As many rows as the preview's limit chip asks for (#494, #674).
+    const limit = previewLimit(preview.limit, check?.preview?.mostRows ?? 1000);
+    if (!schema.data?.maySql || sql.trim() === "") return;
     void preview.run(
       sql,
       { limit, mergeKey: body.writeMode === "merge" ? body.mergeKey : undefined },
@@ -684,272 +680,294 @@ function OpenModel({
       ) : null}
       {check?.finding ? <FindingNotice finding={check.finding} link={link} /> : null}
 
-      <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start">
-        <ApplyingNotice applying={applying} />
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <SegmentedControl
-              label="Show"
-              size="small"
-              value={view}
-              options={[
-                { value: "sql", label: code ? "Code" : extracting ? "Extract" : "SQL" },
-                { value: "source", label: "Source" },
-              ]}
-              onChange={(next) => setView(next)}
-            />
-            <CheckLine check={check} failed={checkFailed} />
-          </div>
-          {code ? (
-            <div className={view === "sql" ? "flex flex-col gap-2" : "hidden"}>
-              {body.source ? (
+      {/* The workbench's table browser, the one Queries has (#674, POLISH-002). A name goes into
+          the SQL; a code model or an extract has no SQL to put it in, and reads it from here. */}
+      <WorkbenchFrame
+        sticky
+        browser={
+          <TableBrowser
+            root={root}
+            link={link}
+            schema={schema}
+            leaveOut={path}
+            {...(code || extracting || readOnly || view !== "sql"
+              ? {}
+              : {
+                  onInsert: (name: string) =>
+                    insertAtCursor(sqlEditor, name, latest.current.sql ?? "", changeSql),
+                })}
+          />
+        }
+      >
+        <div className="relative flex min-w-0 flex-col gap-5 lg:ps-4 xl:flex-row xl:items-start">
+          <ApplyingNotice applying={applying} />
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <SegmentedControl
+                label="Show"
+                size="small"
+                value={view}
+                options={[
+                  { value: "sql", label: code ? "Code" : extracting ? "Extract" : "SQL" },
+                  { value: "source", label: "Source" },
+                ]}
+                onChange={(next) => setView(next)}
+              />
+              <CheckLine check={check} failed={checkFailed} />
+            </div>
+            {code ? (
+              <div className={view === "sql" ? "flex flex-col gap-2" : "hidden"}>
+                {body.source ? (
+                  <Suspense fallback={<Loading />}>
+                    <CodeEditor
+                      label={`Code of ${path}`}
+                      handle={codeEditor}
+                      language="typescript"
+                      path={`models/${path}.model.ts`}
+                      declarations={declarations}
+                      value={body.source.code}
+                      onChange={changeCode}
+                      readOnly={readOnly}
+                      height="24rem"
+                      onMarkers={setCodeMarkers}
+                      onRun={readOnly ? undefined : () => startCodePreview.current()}
+                      onSave={readOnly ? undefined : () => void save()}
+                      reveal={reveal}
+                    />
+                  </Suspense>
+                ) : (
+                  // Kept in the repository: its code is in the bundle, read-only here.
+                  <RepositorySource root={root} path={path} />
+                )}
+                <SchemaReading
+                  waiting={describing.waiting}
+                  slow={describing.slow}
+                  failed={readingFailed}
+                />
+                {codeMarkers.length > 0 ? (
+                  <section aria-label="Problems in the code" className="flex flex-col gap-1">
+                    <CodeProblemList
+                      markers={codeMarkers}
+                      build={[]}
+                      onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
+                    />
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
+            {extracting && body.extract ? (
+              <div className={view === "sql" ? "flex min-w-0 flex-col gap-5" : "hidden"}>
+                <ExtractSourceFields
+                  link={link}
+                  reads={sourceReads}
+                  source={body.extract.source}
+                  table={body.extract.table}
+                  readOnly={readOnly}
+                  problems={problems}
+                  onSource={(next) =>
+                    changeExtract({ source: next, table: "" }, "the data source it copies")
+                  }
+                  onTable={pickTable}
+                />
+                {(() => {
+                  const found = sourceReads.read.data?.items.find(
+                    (one) => one.name === body.extract?.table,
+                  );
+                  return found && body.extract ? (
+                    <ExtractColumnFields
+                      extract={body.extract}
+                      table={found}
+                      readOnly={readOnly}
+                      problems={problems}
+                      lines={check?.extract?.lines ?? []}
+                      onChange={changeExtract}
+                    />
+                  ) : null;
+                })()}
+              </div>
+            ) : null}
+            {code || extracting ? null : (
+              <div className={view === "sql" ? "" : "hidden"}>
                 <Suspense fallback={<Loading />}>
                   <CodeEditor
-                    label={`Code of ${path}`}
-                    handle={codeEditor}
-                    language="typescript"
-                    path={`models/${path}.model.ts`}
-                    declarations={declarations}
-                    value={body.source.code}
-                    onChange={changeCode}
+                    label={`SQL of ${path}`}
+                    handle={sqlEditor}
+                    language="sql"
+                    path={`models/${path}.sql`}
+                    value={sql}
+                    onChange={changeSql}
                     readOnly={readOnly}
-                    height="24rem"
-                    onMarkers={setCodeMarkers}
-                    onRun={readOnly ? undefined : () => startCodePreview.current()}
-                    onSave={readOnly ? undefined : () => void save()}
+                    height="18rem"
+                    problems={sqlMarkers}
+                    onRun={runPreview}
+                    onSave={() => void save()}
                     reveal={reveal}
                   />
                 </Suspense>
-              ) : (
-                // Kept in the repository: its code is in the bundle, read-only here.
-                <RepositorySource root={root} path={path} />
-              )}
-              <SchemaReading
-                waiting={describing.waiting}
-                slow={describing.slow}
-                failed={readingFailed}
-              />
-              {codeMarkers.length > 0 ? (
-                <section aria-label="Problems in the code" className="flex flex-col gap-1">
-                  <CodeProblemList
-                    markers={codeMarkers}
-                    build={[]}
-                    onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
+              </div>
+            )}
+            {view === "source" ? (
+              <div className="flex flex-col gap-2">
+                <p className="m-0 text-body-sm text-ink-muted">
+                  The file as it is committed to the repository
+                  {source ? (
+                    <>
+                      , at <code className="font-mono text-code">platform/{source.name}</code>
+                    </>
+                  ) : null}
+                  {code ? (
+                    <>
+                      , beside its code in{" "}
+                      <code className="font-mono text-code">{path}.model.ts</code>. Every setting of
+                      the drawer is in it. Change it in the code and the drawer.
+                    </>
+                  ) : extracting ? (
+                    ". Every setting of the extract and the drawer is in it. Change it there."
+                  ) : (
+                    ". Every setting of the drawer is in it. Change it in the SQL and the drawer."
+                  )}
+                </p>
+                {source ? (
+                  <Suspense fallback={<Loading />}>
+                    <CodeEditor
+                      label={`File of ${path}`}
+                      language="yaml"
+                      path={`models/${path}.model.yaml`}
+                      value={source.text}
+                      readOnly
+                      height="18rem"
+                      problems={source.markers}
+                    />
+                  </Suspense>
+                ) : (
+                  <Loading what="the file" />
+                )}
+              </div>
+            ) : null}
+            <ProblemList problems={problems} onShow={show} onUse={readOnly ? undefined : putName} />
+            {code ? (
+              // Shown to whoever may edit the model, as saving its draft is (decision 0017 §8).
+              readOnly ? null : (
+                <section className="flex flex-col gap-2">
+                  <SectionLabel>Preview</SectionLabel>
+                  <CodePreview
+                    preview={codePreview}
+                    trigger={startCodePreview}
+                    path={path}
+                    code={body.source?.code ?? ""}
+                    columns={codeColumns ?? []}
+                    pool={body.worker}
+                    limitSeconds={body.timeoutSeconds}
+                    dirty={keep.dirty || !draft}
+                    describing={describing.waiting}
+                    describeFailed={readingFailed !== undefined}
+                    onSaveFirst={() => keep.save(true)}
+                    onPlace={show}
                   />
                 </section>
-              ) : null}
-            </div>
-          ) : null}
-          {extracting && body.extract ? (
-            <div className={view === "sql" ? "flex min-w-0 flex-col gap-5" : "hidden"}>
-              <ExtractSourceFields
-                link={link}
-                reads={sourceReads}
-                source={body.extract.source}
-                table={body.extract.table}
-                readOnly={readOnly}
-                problems={problems}
-                onSource={(next) =>
-                  changeExtract({ source: next, table: "" }, "the data source it copies")
-                }
-                onTable={pickTable}
-              />
-              {(() => {
-                const found = sourceReads.read.data?.items.find(
-                  (one) => one.name === body.extract?.table,
-                );
-                return found && body.extract ? (
-                  <ExtractColumnFields
-                    extract={body.extract}
-                    table={found}
-                    readOnly={readOnly}
-                    problems={problems}
-                    lines={check?.extract?.lines ?? []}
-                    onChange={changeExtract}
-                  />
-                ) : null;
-              })()}
-            </div>
-          ) : null}
-          {code || extracting ? null : (
-            <div className={view === "sql" ? "" : "hidden"}>
-              <Suspense fallback={<Loading />}>
-                <CodeEditor
-                  label={`SQL of ${path}`}
-                  handle={sqlEditor}
-                  language="sql"
-                  path={`models/${path}.sql`}
-                  value={sql}
-                  onChange={changeSql}
-                  readOnly={readOnly}
-                  height="18rem"
-                  problems={sqlMarkers}
-                  onRun={runPreview}
-                  onSave={() => void save()}
-                  reveal={reveal}
-                />
-              </Suspense>
-            </div>
-          )}
-          {view === "source" ? (
-            <div className="flex flex-col gap-2">
-              <p className="m-0 text-body-sm text-ink-muted">
-                The file as it is committed to the repository
-                {source ? (
-                  <>
-                    , at <code className="font-mono text-code">platform/{source.name}</code>
-                  </>
-                ) : null}
-                {code ? (
-                  <>
-                    , beside its code in{" "}
-                    <code className="font-mono text-code">{path}.model.ts</code>. Every setting of
-                    the drawer is in it. Change it in the code and the drawer.
-                  </>
-                ) : extracting ? (
-                  ". Every setting of the extract and the drawer is in it. Change it there."
-                ) : (
-                  ". Every setting of the drawer is in it. Change it in the SQL and the drawer."
-                )}
-              </p>
-              {source ? (
-                <Suspense fallback={<Loading />}>
-                  <CodeEditor
-                    label={`File of ${path}`}
-                    language="yaml"
-                    path={`models/${path}.model.yaml`}
-                    value={source.text}
-                    readOnly
-                    height="18rem"
-                    problems={source.markers}
-                  />
-                </Suspense>
-              ) : (
-                <Loading what="the file" />
-              )}
-            </div>
-          ) : null}
-          <ProblemList problems={problems} onShow={show} onUse={readOnly ? undefined : putName} />
-          {code ? (
-            // Shown to whoever may edit the model, as saving its draft is (decision 0017 §8).
-            readOnly ? null : (
+              )
+            ) : extracting && body.extract ? (
               <section className="flex flex-col gap-2">
                 <SectionLabel>Preview</SectionLabel>
-                <CodePreview
-                  preview={codePreview}
-                  trigger={startCodePreview}
-                  path={path}
-                  code={body.source?.code ?? ""}
-                  columns={codeColumns ?? []}
-                  pool={body.worker}
-                  limitSeconds={body.timeoutSeconds}
-                  dirty={keep.dirty || !draft}
-                  describing={describing.waiting}
-                  describeFailed={readingFailed !== undefined}
-                  onSaveFirst={() => keep.save(true)}
+                <ExtractPreview
+                  preview={extractPreview}
+                  extract={body.extract}
+                  pool={sourceReads.read.data?.pool ?? null}
+                  link={link}
+                  ready={
+                    !body.extract.source
+                      ? "Choose a data source to preview its rows."
+                      : !body.extract.table
+                        ? "Choose a table to preview its rows."
+                        : !sourceReads.read.data?.bound
+                          ? "The data source is not set up here."
+                          : !sourceReads.read.data.items.some(
+                                (one) => one.name === body.extract?.table,
+                              )
+                            ? "Read the source's tables to preview this one."
+                            : undefined
+                  }
+                />
+              </section>
+            ) : (
+              <section className="flex flex-col gap-2">
+                <SectionLabel>Preview</SectionLabel>
+                <ModelPreview
+                  preview={preview}
+                  sql={sql}
+                  mergeKey={body.mergeKey}
+                  writeMode={body.writeMode ?? "replace"}
+                  limits={check?.preview}
+                  maySql={maySql}
                   onPlace={show}
                 />
               </section>
-            )
-          ) : extracting && body.extract ? (
-            <section className="flex flex-col gap-2">
-              <SectionLabel>Preview</SectionLabel>
-              <ExtractPreview
-                preview={extractPreview}
-                extract={body.extract}
-                pool={sourceReads.read.data?.pool ?? null}
-                link={link}
-                ready={
-                  !body.extract.source
-                    ? "Choose a data source to preview its rows."
-                    : !body.extract.table
-                      ? "Choose a table to preview its rows."
-                      : !sourceReads.read.data?.bound
-                        ? "The data source is not set up here."
-                        : !sourceReads.read.data.items.some(
-                              (one) => one.name === body.extract?.table,
-                            )
-                          ? "Read the source's tables to preview this one."
-                          : undefined
-                }
-              />
-            </section>
-          ) : (
-            <section className="flex flex-col gap-2">
-              <SectionLabel>Preview</SectionLabel>
-              <ModelPreview
-                preview={preview}
-                sql={sql}
-                mergeKey={body.mergeKey}
-                writeMode={body.writeMode ?? "replace"}
-                limits={check?.preview}
-                maySql={maySql}
-                onPlace={show}
-              />
-            </section>
-          )}
+            )}
+          </div>
+          <aside
+            aria-label="The model's settings"
+            className="flex w-full shrink-0 flex-col gap-5 xl:w-80"
+          >
+            <ModelSettings
+              root={root}
+              link={link}
+              path={path}
+              body={body}
+              deployed={deployed?.body}
+              change={change}
+              readOnly={readOnly}
+              columns={code ? codeColumns : extracting ? extractColumns : columns}
+              extract={
+                extracting && body.extract
+                  ? { source: body.extract.source, table: body.extract.table }
+                  : undefined
+              }
+              tables={tableNames}
+              inputs={check?.inputs}
+              problems={problems.filter((problem) => !inSql(problem))}
+              onReveal={show}
+              version={version}
+              isNew={!deployed}
+              drafted={!deployed || draft !== undefined || keep.dirty}
+              code={
+                code
+                  ? {
+                      reads: (
+                        <MultiSelectField
+                          label="Tables its code reads"
+                          hint="Its inputs on the graph: it runs after the models it reads, and ctx.table reads only these."
+                          value={body.reads ?? []}
+                          options={[
+                            ...tableNames.map((name) => ({ value: name, label: name })),
+                            ...(body.reads ?? [])
+                              .filter((name) => !tableNames.includes(name))
+                              .map((name) => ({ value: name, label: `${name} (not found)` })),
+                          ]}
+                          disabled={readOnly}
+                          placeholder="None"
+                          onChange={(next) =>
+                            change({ reads: next }, "the change to what it reads")
+                          }
+                        />
+                      ),
+                      runsOn: (
+                        <CodeRunsOn
+                          root={root}
+                          body={body}
+                          readOnly={readOnly}
+                          problems={problems}
+                          change={(next) =>
+                            change(next as ModelChange, "the change to how it runs", "runs")
+                          }
+                        />
+                      ),
+                    }
+                  : undefined
+              }
+            />
+          </aside>
         </div>
-        <aside
-          aria-label="The model's settings"
-          className="flex w-full shrink-0 flex-col gap-5 lg:w-80"
-        >
-          <ModelSettings
-            root={root}
-            link={link}
-            path={path}
-            body={body}
-            deployed={deployed?.body}
-            change={change}
-            readOnly={readOnly}
-            columns={code ? codeColumns : extracting ? extractColumns : columns}
-            extract={
-              extracting && body.extract
-                ? { source: body.extract.source, table: body.extract.table }
-                : undefined
-            }
-            tables={tableNames}
-            inputs={check?.inputs}
-            problems={problems.filter((problem) => !inSql(problem))}
-            onReveal={show}
-            version={version}
-            isNew={!deployed}
-            drafted={!deployed || draft !== undefined || keep.dirty}
-            code={
-              code
-                ? {
-                    reads: (
-                      <MultiSelectField
-                        label="Tables its code reads"
-                        hint="Its inputs on the graph: it runs after the models it reads, and ctx.table reads only these."
-                        value={body.reads ?? []}
-                        options={[
-                          ...tableNames.map((name) => ({ value: name, label: name })),
-                          ...(body.reads ?? [])
-                            .filter((name) => !tableNames.includes(name))
-                            .map((name) => ({ value: name, label: `${name} (not found)` })),
-                        ]}
-                        disabled={readOnly}
-                        placeholder="None"
-                        onChange={(next) => change({ reads: next }, "the change to what it reads")}
-                      />
-                    ),
-                    runsOn: (
-                      <CodeRunsOn
-                        root={root}
-                        body={body}
-                        readOnly={readOnly}
-                        problems={problems}
-                        change={(next) =>
-                          change(next as ModelChange, "the change to how it runs", "runs")
-                        }
-                      />
-                    ),
-                  }
-                : undefined
-            }
-          />
-        </aside>
-      </div>
+      </WorkbenchFrame>
     </Page>
   );
 }
