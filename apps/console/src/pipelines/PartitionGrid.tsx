@@ -1,13 +1,14 @@
 /**
  * The partition grid (#529, decision 0021): models down, partitions across, newest first, each
  * cell its state in the shared words and icons (`partitionState`, POLISH-002). From a cell, open
- * its last run, or run it, or it and the models that read it, through the impact preview; select
- * a range of a model's cells (Shift with an arrow or a click) to run them as one backfill.
+ * its last run, or backfill it; select a range of a model's cells (Shift with an arrow or a click)
+ * to backfill them, in the backfill sheet with those cells picked (#685).
  *
  * One piece for every place that shows partitions (POLISH-013):
  * - a pipeline run's page, for what a backfill did (`gridOfRun`);
  * - a partitioned derived table's page, for that table's partitions (`gridOfModel`);
- * - the backfill dialog (#530), for its progress, which may pass `onRun` to take the run over.
+ * Each passes `onRun`, which opens the backfill sheet (`usePartitionRuns`); without it the grid
+ * offers no run.
  *
  * It is a real grid for the keyboard and screen readers: arrows move, Home and End go to a row's
  * ends, Enter opens a cell, Escape lets the choice go, and each cell is named "<model>, <partition>,
@@ -19,8 +20,8 @@
  * (`only=failed`), so a reload or a link shows the same (POLISH-006).
  */
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import { Button, EmptyState, Notice, SideSheet } from "@volvel/ui";
-import { ClockAlert, Play } from "lucide-react";
+import { Button, EmptyState } from "@volvel/ui";
+import { ClockAlert, RotateCcw } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -30,24 +31,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useLoad } from "../api.ts";
-import { failureText, notify } from "../ask.tsx";
-import { permissionTo, useMay } from "../kit/Can.tsx";
+import { useMay } from "../kit/Can.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
 import { FilterChips, useWide, WIDE } from "../kit/layout.tsx";
-import {
-  ImpactPreview,
-  type ImpactTable,
-  PARTITION_STATES,
-  partitionSentence,
-  partitionState,
-} from "../kit/pipelines.tsx";
-import type { Reference } from "../kit/references.tsx";
+import { PARTITION_STATES, partitionSentence, partitionState } from "../kit/pipelines.tsx";
 import { Code, lookUp, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { Link, useUrlParam } from "../router.tsx";
-import type { ModelGraphAnswer } from "./graph.ts";
+import { MAY_NOT_RUN_BACKFILL } from "./Backfill.tsx";
 import {
   cellOf,
   columnHeading,
@@ -71,7 +63,7 @@ export interface PartitionRunAsk {
   /** How many partitions, and the words for them. */
   partitions: number;
   words: string;
-  /** With every model that reads it, directly or not. */
+  /** With every model that reads it, directly or not: the sheet's "Rebuild what reads it". */
   downstream: boolean;
 }
 
@@ -137,8 +129,8 @@ export function PartitionGrid({
   /** Above the grid, beside its filter: a page's name and its arrows. */
   heading?: ReactNode;
   /**
-   * Starts a run of the partitions asked for. Left out, the grid asks with its own sheet, which
-   * says first what the run changes (POLISH-010).
+   * Backfills the partitions asked for: the backfill sheet, with them picked, says first what the
+   * run changes (POLISH-010). Left out, the grid offers no run.
    */
   onRun?: ((ask: PartitionRunAsk) => void) | undefined;
   /** Said in place of the grid when it has no column at all. */
@@ -151,7 +143,6 @@ export function PartitionGrid({
   const wide = useWide(WIDE.rail);
   const [only, setOnly] = useUrlParam<"all" | "failed">("only", "all");
   const [opened, setOpened] = useUrlParam("cell");
-  const [asked, setAsked] = useState<PartitionRunAsk>();
   const failedCount = useMemo(
     () =>
       allRows.reduce(
@@ -167,7 +158,6 @@ export function PartitionGrid({
     [only, all, allRows],
   );
   const open = cellOf(opened);
-  const run = onRun ?? setAsked;
 
   if (all.length === 0) {
     return <>{empty ?? <EmptyState title="No partitions to show" />}</>;
@@ -207,7 +197,7 @@ export function PartitionGrid({
               hrefOf={hrefOf}
               grain={grain}
               chosen={chosen}
-              onRun={run}
+              onRun={onRun}
               onClose={() => setOpened(undefined)}
             />
           )}
@@ -216,14 +206,6 @@ export function PartitionGrid({
         <PartitionList grain={grain} columns={shown.columns} rows={shown.rows} hrefOf={hrefOf} />
       )}
       <PartitionLegend />
-      {onRun ? null : (
-        <PartitionRunSheet
-          root={root}
-          link={link}
-          ask={asked}
-          onClose={() => setAsked(undefined)}
-        />
-      )}
     </div>
   );
 }
@@ -598,7 +580,7 @@ function CellDetails({
   hrefOf: (cell: GridCell) => string;
   grain: Grain;
   chosen: Chosen;
-  onRun: (ask: PartitionRunAsk) => void;
+  onRun: ((ask: PartitionRunAsk) => void) | undefined;
   onClose: () => void;
 }) {
   const may = useMay(root, "model_run:write");
@@ -611,15 +593,15 @@ function CellDetails({
   const words = many
     ? `${counted(columns.length, "partition")}, ${spanWords(span)}`
     : partitionWords(column, grain);
-  const ask = (downstream: boolean): PartitionRunAsk => ({
+  const ask: PartitionRunAsk = {
     model: row.model,
     from: span.starts,
     to: span.last,
     grain,
     partitions: columns.length,
     words,
-    downstream,
-  });
+    downstream: false,
+  };
   const state = cell?.state;
   const states = many
     ? [
@@ -684,9 +666,10 @@ function CellDetails({
           ) : null}
         </dl>
       ) : null}
-      {many ? null : (
+      {many || !onRun ? null : (
         <p className="m-0 text-meta text-ink-muted">
-          Shift with an arrow, or a click, chooses more of this model's partitions to run at once.
+          Shift with an arrow, or a click, chooses more of this model's partitions to backfill at
+          once.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -698,31 +681,27 @@ function CellDetails({
             Open its last run
           </Link>
         ) : null}
-        <Button
-          size="small"
-          variant="primary"
-          disabled={!mayRun}
-          {...(mayRun ? {} : { tooltip: MAY_NOT_RUN })}
-          onClick={() => onRun(ask(false))}
-        >
-          <Play aria-hidden="true" size={14} />
-          {many ? `Run these ${count(columns.length)} partitions…` : "Run it…"}
-        </Button>
-        <Button
-          size="small"
-          disabled={!mayRun}
-          {...(mayRun ? {} : { tooltip: MAY_NOT_RUN })}
-          onClick={() => onRun(ask(true))}
-        >
-          {many ? "Run these and what reads it…" : "Run it and what reads it…"}
-        </Button>
-        {mayRun ? null : <span className="text-meta text-ink-muted">{MAY_NOT_RUN}</span>}
+        {onRun ? (
+          <>
+            <Button
+              size="small"
+              variant="primary"
+              disabled={!mayRun}
+              {...(mayRun ? {} : { tooltip: MAY_NOT_RUN_BACKFILL })}
+              onClick={() => onRun(ask)}
+            >
+              <RotateCcw aria-hidden="true" size={14} />
+              {many ? `Backfill these ${count(columns.length)}…` : "Backfill it…"}
+            </Button>
+            {mayRun ? null : (
+              <span className="text-meta text-ink-muted">{MAY_NOT_RUN_BACKFILL}</span>
+            )}
+          </>
+        ) : null}
       </div>
     </section>
   );
 }
-
-const MAY_NOT_RUN = `Running a model takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
 
 /** A phone's form: each model with its partitions in a list, newest first. Status and history only. */
 function PartitionList({
@@ -799,151 +778,5 @@ function PartitionList({
         );
       })}
     </div>
-  );
-}
-
-/** Every model that reads `from`, directly or not, in the order they run. */
-function downstreamOf(graph: ModelGraphAnswer, from: string): string[] {
-  const seen = new Set<string>();
-  const next = [from];
-  while (next.length > 0) {
-    const at = next.shift() as string;
-    for (const edge of graph.edges) {
-      if (edge.from !== at || edge.draft || seen.has(edge.to)) continue;
-      seen.add(edge.to);
-      next.push(edge.to);
-    }
-  }
-  seen.delete(from);
-  return graph.order.filter((path) => seen.has(path));
-}
-
-/**
- * Running some partitions: what the run changes first (POLISH-010), then Run. A run of a range of
- * partitions is a backfill of it (decision 0021 §3): each partition, oldest first, read again and
- * written whole; with what reads it, those models after it.
- */
-export function PartitionRunSheet({
-  root,
-  link,
-  ask,
-  onClose,
-}: {
-  root: string;
-  link: string;
-  ask: PartitionRunAsk | undefined;
-  onClose: () => void;
-}) {
-  const may = useMay(root, "model_run:write");
-  const mayRun = may("model_run:write");
-  const graph = useLoad<ModelGraphAnswer>(ask?.downstream ? `${root}/models/graph` : null);
-  const references = useLoad<{ items: Reference[] }>(ask ? `${root}/references?kind=table` : null);
-  const [starting, setStarting] = useState(false);
-  const [refused, setRefused] = useState<string>();
-  // A new ask starts clean.
-  const key = ask ? `${ask.model}|${ask.from}|${ask.to}|${ask.downstream}` : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: what is refused belongs to one ask
-  useEffect(() => setRefused(undefined), [key]);
-
-  const tables = useMemo((): ImpactTable[] | undefined => {
-    if (!ask || !references.data || (ask.downstream && !graph.data)) return undefined;
-    const items = references.data.items;
-    const paths = [
-      ask.model,
-      ...(ask.downstream && graph.data ? downstreamOf(graph.data, ask.model) : []),
-    ];
-    const readsIt = (path: string) =>
-      (graph.data?.edges ?? [])
-        .filter((edge) => edge.from === path && !edge.draft)
-        .map((edge) => ({ kind: "model", path: edge.to, how: "reads it in its SELECT" }));
-    return paths.map((path) => ({
-      path,
-      builtBy: path,
-      fromScratch: false,
-      about:
-        path === ask.model
-          ? ask.partitions === 1
-            ? `Runs ${ask.words} again: the partition is read again and written whole. Readers see its rows as they were until the run ends.`
-            : `Runs ${ask.words}, oldest first, one after another: each partition is read again and written whole. Readers see its rows as they were until its run ends.`
-          : "Runs the same partitions after it if it reads new rows by a date or a time, or else once, after the last.",
-      readers: [
-        ...(ask.downstream ? readsIt(path) : []),
-        ...items
-          .filter((one) => one.target.name === path && (one.by.kind !== "model" || !ask.downstream))
-          .map((one) => ({
-            kind: one.by.kind,
-            path: one.by.path,
-            how: one.how,
-            ...(one.draft ? { draft: true } : {}),
-          })),
-      ],
-    }));
-  }, [ask, references.data, graph.data]);
-
-  const start = async () => {
-    if (!ask) return;
-    setStarting(true);
-    setRefused(undefined);
-    try {
-      const { pipelineRun } = await api.post<{ pipelineRun: { id: string } }>(
-        `${root}/models/run`,
-        {
-          model: ask.model,
-          range: { from: ask.from, to: ask.to },
-          slice: ask.grain,
-          ...(ask.downstream ? { downstream: true } : {}),
-        },
-      );
-      onClose();
-      notify.success(`Started a run of ${ask.model}, ${ask.words}.`, {
-        link: { label: "Open the run", href: `${link}/pipeline-runs/${pipelineRun.id}` },
-      });
-    } catch (caught) {
-      // Said where the person is looking, not in a toast behind the sheet.
-      setRefused(failureText(caught));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const error = references.error ?? graph.error;
-  return (
-    <SideSheet
-      open={ask !== undefined}
-      onClose={onClose}
-      title={ask?.downstream ? "Run these partitions and what reads them" : "Run these partitions"}
-      size="wide"
-      footer={
-        <div className="flex flex-col gap-2">
-          {refused ? <Notice tone="danger">{refused}</Notice> : null}
-          {mayRun ? null : <p className="m-0 text-meta text-ink-muted">{MAY_NOT_RUN}</p>}
-          <span className="flex flex-wrap gap-2">
-            <Button variant="primary" disabled={!mayRun || starting} onClick={() => void start()}>
-              <Play size={14} aria-hidden />
-              {starting ? "Starting…" : "Run"}
-            </Button>
-            <Button onClick={onClose}>Close</Button>
-          </span>
-        </div>
-      }
-    >
-      {ask ? (
-        <div className="flex min-w-0 flex-col gap-3">
-          <p className="m-0">
-            <Code wrap>{ask.model}</Code>, {ask.words}.
-          </p>
-          <ImpactPreview
-            action={ask.downstream ? "run_downstream" : "run"}
-            tables={tables}
-            error={error ? error.message : undefined}
-            onRetry={() => {
-              void references.reload();
-              void graph.reload();
-            }}
-            link={link}
-          />
-        </div>
-      ) : null}
-    </SideSheet>
   );
 }

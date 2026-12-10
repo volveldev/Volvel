@@ -18,19 +18,72 @@ const GRAPH = {
       writeMode: "replace",
       inputs: [{ name: "orders", line: 1, column: 15, kind: "table" }],
     },
+    {
+      path: "sales/top",
+      folder: "sales",
+      writeMode: "replace",
+      inputs: [{ name: "sales/daily", line: 1, column: 15, kind: "model" }],
+    },
   ],
-  edges: [],
-  order: ["sales/daily"],
+  edges: [{ from: "sales/daily", to: "sales/top" }],
+  order: ["sales/daily", "sales/top"],
 };
 
 let wide = true;
 let incremental = true;
-let checks: unknown[] = [];
+let partition: string | undefined;
+let refuse: string | undefined;
+let runningRun: { id: string; since: string } | null = null;
+let checks: Record<string, unknown>[] = [];
+let starts: Record<string, unknown>[] = [];
+
+/** November 2026 has rows; the last backfill wrote May 2023; nothing before 2023. */
+const PARTITIONS = {
+  model: "sales/daily",
+  grain: "month",
+  keep: "24 months",
+  firstKept: "2025-01-01",
+  from: "1997-01-01",
+  to: "2026-12-10",
+  inputsChanged: [],
+  partitions: [
+    {
+      starts: "2026-12-01",
+      last: "2026-12-31",
+      state: "succeeded",
+      rows: 106,
+      modelRunId: "m2",
+      pipelineRunId: "p2",
+    },
+    {
+      starts: "2026-11-01",
+      last: "2026-11-30",
+      state: "succeeded",
+      rows: 360,
+      modelRunId: "m1",
+      pipelineRunId: "p1",
+    },
+    {
+      starts: "2023-05-01",
+      last: "2023-05-31",
+      state: "succeeded",
+      rows: 106,
+      modelRunId: "m0",
+      pipelineRunId: "bf",
+    },
+  ],
+};
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
   wide = true;
   incremental = true;
+  partition = undefined;
+  refuse = undefined;
+  runningRun = null;
   checks = [];
+  starts = [];
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
     media: query,
@@ -38,19 +91,37 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
-    const [path] = address.split("?");
+    const [path, query] = address.split("?");
     if ((init?.method ?? "GET") !== "GET") {
       const asked = JSON.parse(init?.body as string);
+      if (!asked.check) {
+        starts.push(asked);
+        return new Response(JSON.stringify({ pipelineRun: { id: `run-${starts.length}` } }), {
+          status: 201,
+        });
+      }
       checks.push(asked);
+      if (refuse && asked.range) {
+        return new Response(JSON.stringify({ status: 400, title: "Bad", detail: refuse }), {
+          status: 400,
+          headers: { "content-type": "application/problem+json" },
+        });
+      }
       return new Response(
         JSON.stringify({
           plan: {
-            range: { ...asked.range, slice: "day" },
+            range: asked.range ? { ...asked.range, slice: "day" } : null,
             slices: 3,
             most: 366,
             modelRuns: 3,
-            words: "Backfill the model `sales/daily`.",
-            models: [{ path: "sales/daily", slices: 3, paused: false, last: null }],
+            words: null,
+            models: [
+              { path: "sales/daily", slices: 3, paused: false, last: null },
+              ...(asked.downstream
+                ? [{ path: "sales/top", slices: null, paused: false, last: null }]
+                : []),
+            ],
+            runningRun,
           },
         }),
         { status: 200 },
@@ -65,45 +136,182 @@ beforeEach(() => {
                 {
                   path: "sales/daily",
                   ownership: "ui",
-                  body: incremental ? { incremental: { by: "day" } } : {},
+                  body: incremental
+                    ? { incremental: { by: "day" }, ...(partition ? { partition } : {}) }
+                    : {},
                 },
+                { path: "sales/top", ownership: "ui", body: {} },
               ],
             }
           : path === `${api}/models/status`
             ? { runsAtOnce: 4, pausedFolders: [], models: [] }
-            : { items: [] };
+            : path === `${api}/models/sales/daily/partitions`
+              ? PARTITIONS
+              : path === `${api}/pipeline-runs` && query?.includes("backfill=true")
+                ? {
+                    items: [{ id: "bf", range: { from: "2023-05-01", to: "2023-05-31" } }],
+                    nextCursor: null,
+                  }
+                : { items: [] };
     return new Response(JSON.stringify(body), { status: 200 });
   });
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-test("the model editor's and a derived table's Backfill… open the graph's sheet over what is deployed (#530)", async () => {
+const openSheet = async () => {
   show(<BackfillButton root={root} link={link} path="sales/daily" />);
   fireEvent.click(await screen.findByRole("button", { name: "Backfill…" }));
-  const sheet = await screen.findByRole("dialog", { name: "Backfill sales/daily" });
-  await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByLabelText("From")));
-  // The same check as the graph's: what is deployed, never a draft.
-  await waitFor(() => expect(checks).toHaveLength(1));
-  expect(checks[0]).toMatchObject({ model: "sales/daily", check: true });
+  return screen.findByRole("dialog", { name: "Backfill sales/daily" });
+};
+
+test("opens with nothing picked, asks whether a run is going, and plans what is picked (#685)", async () => {
+  const sheet = await openSheet();
+  // Not stored by a grain: a calendar month of days, this one, in UTC.
+  const grid = await within(sheet).findByRole("grid", { name: "The days of sales/daily" });
+  expect(within(sheet).getByText("Pick the days to rebuild.")).toBeTruthy();
+  expect(sheet.textContent).toContain("Days are in UTC.");
+  await waitFor(() => expect(checks).toEqual([{ model: "sales/daily", check: true }]));
+  expect(within(sheet).getByRole("button", { name: "Backfill" })).toHaveProperty("disabled", true);
+
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^3 December 2026/ }));
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^4 December 2026/ }));
+  await waitFor(() =>
+    expect(checks.at(-1)).toEqual({
+      model: "sales/daily",
+      range: { from: "2026-12-03", to: "2026-12-04" },
+      slice: "day",
+      check: true,
+    }),
+  );
+  const plan = within(sheet).getByRole("region", { name: "What it will do" });
+  await waitFor(() =>
+    expect(
+      within(plan)
+        .getAllByRole("listitem")
+        .map((one) => one.textContent),
+    ).toEqual(["13 December 2026", "24 December 2026"]),
+  );
+  // Today and after are not yet.
+  const today = within(grid).getByRole("gridcell", { name: /^10 December 2026, so far/ });
+  expect(today.getAttribute("aria-disabled")).toBeNull();
+  const tomorrow = within(grid).getByRole("gridcell", { name: /^11 December 2026: Not yet/ });
+  expect(tomorrow.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(tomorrow);
+  expect(within(sheet).getByText("2 picked")).toBeTruthy();
+
+  // Cut by week, nothing is widened: one slice per week, cut to the days picked.
+  fireEvent.click(within(sheet).getByRole("radio", { name: "A week" }));
+  await waitFor(() => expect(checks.at(-1)).toMatchObject({ slice: "week" }));
+  const button = await within(sheet).findByRole("button", { name: "Backfill 1 week" });
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(starts).toEqual([
+      { model: "sales/daily", range: { from: "2026-12-03", to: "2026-12-04" }, slice: "week" },
+    ]),
+  );
+});
+
+test("by keyboard: arrows move, Space picks, Shift with an arrow picks on the way", async () => {
+  const sheet = await openSheet();
+  const grid = await within(sheet).findByRole("grid", { name: "The days of sales/daily" });
+  const first = within(grid).getByRole("gridcell", { name: /^1 December 2026/ });
+  first.focus();
+  fireEvent.keyDown(first, { key: " " });
+  fireEvent.keyDown(first, { key: "ArrowRight", shiftKey: true });
+  const second = within(grid).getByRole("gridcell", { name: /^2 December 2026/ });
+  fireEvent.keyDown(second, { key: "ArrowRight", shiftKey: true });
+  await waitFor(() =>
+    expect(
+      within(grid)
+        .getAllByRole("gridcell", { selected: true })
+        .map((one) => one.getAttribute("data-pick")),
+    ).toEqual(["2026-12-01", "2026-12-02", "2026-12-03"]),
+  );
+  // Picks that do not follow one another are backfills of their own, each its own lines.
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^7 December 2026/ }));
+  await waitFor(() => expect(checks.filter((one) => one.range).length).toBeGreaterThanOrEqual(2));
+  expect(await within(sheet).findByText("Backfill 1 of 2")).toBeTruthy();
+  expect(within(sheet).getByText("Backfill 2 of 2")).toBeTruthy();
+});
+
+test("stored by month: years of months, rows or none, what it keeps greyed, the last backfill ringed", async () => {
+  partition = "month";
+  const sheet = await openSheet();
+  const grid = await within(sheet).findByRole("grid", { name: "The months of sales/daily" });
+  // From the first year with rows to this one.
+  expect(
+    within(grid)
+      .getAllByRole("rowheader")
+      .map((one) => one.textContent),
+  ).toEqual(["2023", "2024", "2025", "2026"]);
+  expect(within(grid).getByRole("gridcell", { name: "November 2026: 360 rows" })).toBeTruthy();
+  expect(
+    within(grid).getByRole("gridcell", {
+      name: "May 2023: Older than it keeps (24 months), last backfill",
+    }),
+  ).toBeTruthy();
+  expect(sheet.textContent).toContain("Months are in UTC.");
+  // The rows the last backfill wrote: its partitions' rows, where it is still their last run.
+  expect(within(sheet).getByText(/^Last backfill: /).textContent).toBe(
+    "Last backfill: May 2023, 106 rows",
+  );
+
+  fireEvent.click(within(sheet).getByRole("button", { name: "Last 3 months" }));
+  const plan = within(sheet).getByRole("region", { name: "What it will do" });
+  await waitFor(() =>
+    expect(
+      within(plan)
+        .getAllByRole("listitem")
+        .map((one) => one.textContent),
+    ).toEqual(["1October 2026", "2November 2026≈ 360 rows", "3December 2026, so far≈ 106 rows"]),
+  );
+  expect(plan.textContent).toContain("Each month is rewritten whole; other months aren't touched.");
+  // A partitioned model's slice is its grain: no slice is sent.
+  await waitFor(() =>
+    expect(checks.at(-1)).toEqual({
+      model: "sales/daily",
+      range: { from: "2026-10-01", to: "2026-12-31" },
+      check: true,
+    }),
+  );
+  // What reads it: a line for each model, named.
+  fireEvent.click(within(sheet).getByRole("checkbox", { name: /Rebuild what reads it, after/ }));
+  await waitFor(() => expect(plan.textContent).toContain("sales/top, once, after the last"));
+  expect(await within(sheet).findByRole("button", { name: "Backfill 3 months" })).toBeTruthy();
+});
+
+test("a refusal is said at the plan, and a model running holds the button", async () => {
+  refuse =
+    "From 1990-01-01 to 2026-12-04 is 13,488 slices, more than the 366 one backfill may have.";
+  runningRun = { id: "going", since: "2026-12-10T11:00:00Z" };
+  const sheet = await openSheet();
+  expect(await within(sheet).findByText(/is running/)).toBeTruthy();
+  expect(within(sheet).getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
+    `${link}/pipeline-runs/going`,
+  );
+  const grid = within(sheet).getByRole("grid");
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^3 December 2026/ }));
+  expect(await within(sheet).findByText(/more than the 366 one backfill may have/)).toBeTruthy();
 });
 
 test("a model that does not read only new rows offers no backfill", async () => {
   incremental = false;
   const { container } = show(<BackfillButton root={root} link={link} path="sales/daily" />);
-  await waitFor(() => expect(checks).toHaveLength(0));
   await new Promise((done) => setTimeout(done, 50));
   expect(screen.queryByRole("button", { name: "Backfill…" })).toBeNull();
   expect(container.textContent).toBe("");
 });
 
-test("on a phone it says where a backfill is started", async () => {
+test("on a phone it is offered too: the sheet is the screen", async () => {
   wide = false;
   show(<BackfillButton root={root} link={link} path="sales/daily" />);
-  expect(await screen.findByText("A backfill is started from a wider screen.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Backfill…" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Backfill…" }));
+  expect(await screen.findByRole("dialog", { name: "Backfill sales/daily" })).toBeTruthy();
 });
 
 function FromGrid() {
@@ -121,14 +329,13 @@ function FromGrid() {
   );
 }
 
-test("the partition grid opens it on the days chosen, with what reads it when asked", async () => {
+test("the partition grid opens it with the cells picked, with what reads it when asked", async () => {
   show(<FromGrid />);
-  await waitFor(() => expect(checks).toHaveLength(0));
-  // The pipeline loads before the sheet can open on it.
   await new Promise((done) => setTimeout(done, 50));
   fireEvent.click(screen.getByRole("button", { name: "Run these days" }));
   const sheet = await screen.findByRole("dialog", { name: "Backfill sales/daily" });
-  expect(within(sheet).getByLabelText("From")).toBeTruthy();
+  // It opens on the month of the cells.
+  expect(await within(sheet).findByText("February 2026")).toBeTruthy();
   await waitFor(() =>
     expect(checks.at(-1)).toMatchObject({
       range: { from: "2026-02-01", to: "2026-02-03" },
@@ -139,38 +346,35 @@ test("the partition grid opens it on the days chosen, with what reads it when as
 
 function Grid() {
   const runs = usePartitionRuns(root, link, "sales/daily");
-  const ask = (partitions: number) => ({
-    model: "sales/daily",
-    from: "2026-02-01",
-    to: partitions === 1 ? "2026-02-01" : "2026-02-03",
-    grain: "day" as const,
-    partitions,
-    words: partitions === 1 ? "1 February 2026" : "3 partitions, 1 to 3 February 2026",
-    downstream: false,
-  });
   return (
     <>
-      <button type="button" onClick={() => runs.onRun(ask(3))}>
-        Run these 3 partitions…
-      </button>
-      <button type="button" onClick={() => runs.onRun(ask(1))}>
-        Run it…
+      <button
+        type="button"
+        onClick={() =>
+          runs.onRun({
+            model: "sales/daily",
+            from: "2026-02-01",
+            to: "2026-02-01",
+            grain: "day",
+            partitions: 1,
+            words: "1 February 2026",
+            downstream: false,
+          })
+        }
+      >
+        Backfill it…
       </button>
       {runs.sheets}
     </>
   );
 }
 
-test("a range of the grid's cells is a backfill in its sheet; one cell is run again with the grid's own", async () => {
+test("one cell of the grid opens the same sheet, with it picked (POLISH-013)", async () => {
   show(<Grid />);
   await new Promise((done) => setTimeout(done, 50));
-  fireEvent.click(screen.getByRole("button", { name: "Run these 3 partitions…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Backfill it…" }));
   expect(await screen.findByRole("dialog", { name: "Backfill sales/daily" })).toBeTruthy();
   await waitFor(() =>
-    expect(checks.at(-1)).toMatchObject({ range: { from: "2026-02-01", to: "2026-02-03" } }),
+    expect(checks.at(-1)).toMatchObject({ range: { from: "2026-02-01", to: "2026-02-01" } }),
   );
-  cleanup();
-  show(<Grid />);
-  fireEvent.click(screen.getByRole("button", { name: "Run it…" }));
-  expect(await screen.findByRole("dialog", { name: "Run these partitions" })).toBeTruthy();
 });
