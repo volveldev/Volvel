@@ -16,7 +16,7 @@ By the end you have an extract model, `vetbase/visits`, that copies the visits o
 - A worker that can reach the source. The deploy and every run read it on the tenant's worker, not on the instance. A worker started beside the instance reaches what the instance's `EGRESS_ALLOW` lets it; on a worker host, a source on a private address needs the operator's `WORKER_SOURCE_ALLOW`. See [What an instance connects to](../../../self-host/explanation/running/egress-and-offline).
 - A database user for the source that may only read (`select`): a worker is given its password for each read.
 - To deploy: `bundle:write` and `deployment:write`. To run: `model_run:write`. See the [permissions reference](../../../administer/reference/permissions).
-- No folder `vetbase/` in the repository yet. Fernhill's repository already holds the file below.
+- No `vetbase/` folder in the repository yet. Fernhill's repository already holds the file below.
 
 ## Write the extract
 
@@ -122,10 +122,10 @@ The same extract can be made in a dev workspace's console, by someone with `bund
    ::screenshot{name=console/pipelines-extract-editor alt="The model editor for vetbase/visits: its Extract view with the data source old-records, the table public.visit with 10 columns as a worker read them, and a box for each column with its name in the table; in the panel, Each run reads Only new rows by changed_at."}
 5. In the rail, press the **How it updates** sentence. **Update rows by key** is already chosen, on `visit_no`, with **Each run reads** **Only rows newer than…** by `changed_at`; keep **Look back** at 1 day, its default. Under it, the popover says that "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." Add the schedule under **When it runs** and the tests under **Tests**.
 6. Press **Preview**. A worker reads the first 20 rows, as the extract will, and nothing is written. It shows the source's own text, as VetBase's `10:45` with no zone: the run turns each value into its column's type, reading the times in the zone you named.
-7. Press :kbd[Ctrl+S] to save the draft, then deploy it from **Changes**, and run it from the pipeline graph. On the graph, the source's table is a card of its own before the extract, with **Open the data source**.
+7. Press :kbd[Ctrl+S] to save the draft, then deploy it from **Changes**, and run it from **Run ▾** on its pipeline's page. There the source's table is a dashed card of its own under **From**, before the extract, with its source's name.
 :::
 
-The file the console wrote is the one above: the editor's **Source** view shows it.
+The file the console wrote is the one above: the editor's **File** tab shows it.
 
 ## The result
 

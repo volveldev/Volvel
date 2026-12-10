@@ -37,3 +37,11 @@
 - The deploy of the model in code (only previewed).
 - A deploy refused by a model whose SELECT gives a type a column cannot hold (read from `derived.ts:68-77`).
 - Fernhill's own `sandbox` workspace: the files are unchanged copies of Fernhill's, run against simpler tables of the same names.
+
+## Walked again for #686, 2026-12-10
+
+- The file block of `platform/revenue/daily_by_clinic.model.yaml` on the page was copied from `examples/fernhill/platform/revenue/daily_by_clinic.model.yaml` as it is now and compared with it. In a scratch repository with the two `revenue` models (and cut-down `invoices` and `clinics` tables), `volvel build` listed `model revenue/clinic_summary`, `model revenue/daily_by_clinic` and `pipeline   revenue`. Exit 0.
+
+### Not run
+
+- The deploy and run steps: not rerun. The page's output is from the earlier run; the file now has a second schedule and a test of its own, which a deploy and a run do not change in the lines the page shows.

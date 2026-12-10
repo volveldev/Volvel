@@ -32,9 +32,9 @@ Search and the window apply together. An ID older than the window is found only 
 
 The chips filter by state and each carries the count of runs in the current search and window: **All**, **Failed**, **Running**, **Waiting for approval**, **Waiting for a time**, **Queued**, **Succeeded**, **Canceled**. A run set to start later counts under **Waiting for a time**, not **Queued**.
 
-When the list is narrowed to a script, flow or model, to a pipeline, to a derived table, or by tag, a chip appears for each: **Of** *path* with an ✕, **In the pipeline** *folder* with an ✕, **Writing** *table* with an ✕, and **Tagged** *tag* with an ✕ (several tags must all match). A tag on a row is a button that adds that filter.
+When the list is narrowed to a script, flow or model, to a pipeline, to a derived table, or by tag, a chip appears for each: **Of** *path* with an ✕, **In the pipeline** *name* with an ✕, **Writing** *table* with an ✕, and **Tagged** *tag* with an ✕ (several tags must all match). A tag on a row is a button that adds that filter.
 
-**In the pipeline** keeps the model runs that ran a model in that folder, and **Writing** keeps the model runs that wrote that derived table. They are set from the row menu (**Only runs in the pipeline** *folder*) or by the address (`?folder=` and `?table=`). They apply to model runs, so a list narrowed by either shows no script or flow run.
+**In the pipeline** keeps the model runs that ran a model of that pipeline, and **Writing** keeps the model runs that wrote that derived table. They are set from the row menu (**Only runs in the pipeline** *name*) or by the address (`?folder=`, the pipeline's path, and `?table=`). They apply to model runs, so a list narrowed by either shows no script or flow run.
 
 ### Toolbar
 
@@ -78,7 +78,7 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 | **On another version…** | a flow run that has finished and was not started by a trigger source | Opens **Run *flow* on another version**. |
 | **Cancel** | a run that is queued, running, waiting for approval or waiting for a time | Asks "Cancel this run of *path*?" ("The run stops where it is." or, for a flow, "The flow stops, with every step it has going." or, for a model run, "Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.") with **Cancel the run** and **Keep it**. |
 | **Only runs of *path*** | always | Narrows the list to that script, flow or model. |
-| **Only runs in the pipeline** *folder* | a model run whose model is in a folder | Narrows the list to model runs of that folder. |
+| **Only runs in the pipeline** *name* | a model run whose model is in a pipeline | Narrows the list to model runs of that pipeline. |
 | **Copy the run ID**, **Copy a link to it** | always | Copies, and says "Run ID copied." or "Link copied." |
 
 ### Checked rows

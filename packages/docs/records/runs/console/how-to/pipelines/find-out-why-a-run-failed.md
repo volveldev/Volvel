@@ -33,3 +33,32 @@
 - The **Re-run** menu held **Again, as asked…** only: nothing had failed, so **Retry what failed** was not offered. **Retry this model** asked "Retry revenue/daily_by_clinic?" "Runs again: revenue/daily_by_clinic. Each model reads its inputs again, on what is deployed now." **Retry**; the new run's page opened, **Started by** "A retry, from the console", with **Retry of a run**.
 - **Graph** (`?view=graph`) drew a card for the model with "Took 39 ms", "Merges on its key", "No row changed", "3 passed". At 390 px the page had no tabs, only the list.
 - Not run: a run that fails. The texts "Failed at", "Why it failed", "Why its rows were not kept" and the menu's **Retry what failed (N models)…** are from the code (`PipelineRunPage.tsx`).
+
+## Walked again for #686, 2026-12-10
+
+- Instance `http://localhost:8686`, a throwaway Fernhill seed, commit `59ff3e24` plus the branch's uncommitted changes, as Maya Brooks, 1440 x 900, light. The failures were made in a pipeline of the walk's own, `docswalk` (removed at the end; see the other logs of this folder).
+
+### Seen
+
+1. `docswalk/daily_by_clinic` set to **Update rows by key** on `day` only (a slip that is also a good fault): **Run** ended **Failed**: the rail said "Failed", "Last run 11:13", "The key (day) is given more than once by the SELECT: 49 keys, in 139 rows, such as (2026-12-02), … Nothing was written. Change the SELECT so that each key comes once, or merge on more columns." with **Open the run**.
+2. With the key corrected, a test `no_big_days` added and the model set to **Rebuild the whole table**, a run ended with the tests failing. **Build > Pipelines**: the header said "Tests failing 1 of 10", the chips **All 5**, **Needs attention 1**, **Has drafts 1**, and the model's row **Last run** "Tests failing".
+3. **Operate > Runs**, Kind **Models** (the walk read the list as it was, without choosing the **Failed** chip): the row "docswalk/daily_by_clinic" with **Result** "…A test of the rows failed, so they were not kept: the table holds the rows it had. The test "no_big_days" found 133 rows that break its rule: No day bills more than 100,000…", **By hand**. Pressing the row's state: the panel at `runs?run=<id>` with **Run**, the target, **Failed**, the message, **Asked for** "docswalk/daily_by_clinic", **Started**, **Finished**, **Started by** "By hand, from the console", **Version** "v9" and **Open full view**.
+4. The run's page `pipeline-runs/<id>`: the title, **Failed**, "By hand, from the console", "version 9", "This model alone", **Re-run**, "Failed at docswalk/daily_by_clinic: A test of the rows failed, …", **List** and **Graph**, the row "docswalk/daily_by_clinic Tests failing Nothing was kept 1 of 2 failed 28 ms", then the model's panel: **Open the model**, **Open its table**, "Why its rows were not kept", **Retry this model**, Queued/Started/Finished/Took, **Writes** "Updates rows by day + clinic.", **ROWS** (Read clinics 3 rows, invoices 2,761 rows, "Its SELECT gave 139 rows", "Written Nothing was kept: its tests failed, and its table holds the rows it had."), **TESTS** (`paid_not_over_billed` Passed, `no_big_days` Failed 133 rows, **The rule's SQL**, "The first 20 of the 133 rows its SELECT gave." with the rows), **THE STATEMENT THAT RAN**.
+5. **Re-run** menu: **Retry what failed (1 model)…** and **Again, as asked…** (not pressed).
+6. **Data > Tables > docswalk/daily_by_clinic** (`tables/docswalk/daily_by_clinic`): "DERIVED", **Status** "Tests failing" "Its last run's tests failed, so its rows were not kept. Readers see the rows of its last good run."; **Tests** tab: each test with **Passed**, `no_big_days` **Failed** "133 rows"; **History**: "Rebuilds the whole table. Each run of the model writes its rows in one step: readers see the rows of the last good run until the next one ends." and a row **Tests failing** with the message.
+7. The model's editor **Tests** tab: "no_big_days · Failed at 11:43 · 133 rows broke it · Show the rows"; the rail's **Tests** "1 of 6 tests failed at 11:43: its rows were not kept".
+8. The same SQL test, left on a model that merges, passed at the next run of an unchanged table: a test checks only the rows a run added or changed.
+
+### What the page got wrong
+
+- **Health** and the **Failing** chip: the list has **Last run** and **Needs attention**. Fixed.
+- The fix steps said **Save**, **Review and deploy**, "tick the model's draft" and **Deploy the 1 chosen**. The editor autosaves and has **Deploy draft**. Fixed.
+- "open it from Pipelines, and use Preview" now also names **Open model**, **Edit** and **Try it**.
+- The bullet "The graph says only a draft makes the model" had no screen behind it. Replaced with the rail's "Never deployed. It runs once you deploy it."
+- The example in step 2 quoted the old model's test; replaced with the walk's.
+
+### Not run
+
+- **Retry what failed…** and **Again, as asked…**: only the menu was opened, to leave the walk's models as they were.
+- **Blocked**, the entries of **If it does not work**, and the **Everything kept** window.
+- The new run's page ("Retry of a run").

@@ -7,7 +7,7 @@ since: "0.10"
 
 ## Write a model in the repository
 
-By the end you have two models in a folder, `revenue`, that build two derived tables from Fernhill's invoices. They are deployed to a dev workspace, they have run, and you have read what they wrote.
+By the end you have two models in a pipeline, `revenue`, that build two derived tables from Fernhill's invoices. They are deployed to a dev workspace, they have run, and you have read what they wrote.
 
 ## Before you start
 
@@ -15,11 +15,11 @@ By the end you have two models in a folder, `revenue`, that build two derived ta
 - A dev workspace to deploy to. This page uses the tenant `fernhill` and its dev workspace `sandbox`; see [Set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example).
 - In that workspace, the tables `invoices` and `clinics`. Fernhill's `invoices` has the columns `clinic` (a reference to `clinics`), `total` (whole cents), `status` (`unpaid`, `paid` or `void`) and `issued_on` (a date); `clinics` has a text column `code`.
 - To deploy: `bundle:write` and `deployment:write`. To run: `model_run:write`. The built-in role Workspace admin holds all three. Developer holds `bundle:write` and `model_run:write`, and the role Deployer holds `deployment:write`. See the [permissions reference](../../../administer/reference/permissions).
-- No folder `revenue/` in the repository yet. Fernhill's own repository already holds the two files below in `examples/fernhill/platform/revenue/`; start from a repository without them to write them yourself.
+- No `revenue/` folder in the repository yet. Fernhill's own repository already holds the two files below in `examples/fernhill/platform/revenue/`; start from a repository without them to write them yourself.
 
 ## Write the first model
 
-A model is one SELECT and how its rows are written into a table. The file is named `<path>.model.yaml`, and its path is also the path of the table it builds. The folder is the pipeline: the two files here make the pipeline `revenue`.
+A model is one SELECT and how its rows are written into a table. The file is named `<path>.model.yaml`, and its path is also the path of the table it builds. The models in a folder are a pipeline: the two files here make the pipeline `revenue`. A `pipeline.yaml` beside them can say what the pipeline is for: see [Describe a pipeline in pipeline.yaml](describe-a-pipeline).
 
 :::steps
 1. Make the file `platform/revenue/daily_by_clinic.model.yaml`. If your repository keeps its console files in another folder, put it there; see [Repository layout](../../reference/command-line/repository-layout).
@@ -51,6 +51,13 @@ A model is one SELECT and how its rows are written into a table. The file is nam
          description: What the day's invoices ask for, in cents.
        paid_cents:
          description: What of it has been paid, in cents.
+     display: clinic
+     # Why these rules differ from those of `invoices`: `invoices` lets a clinic's group read its
+     # invoices through `clinic.code`, and a client read their own through `client.code`. This table
+     # has a clinic's code in `clinic` and no client, and each row adds up a clinic's day, so only the
+     # clinic's group reads it: no one sees a figure built from invoices they could not see. `clinics`
+     # lets everyone read. The deploy review cannot compare the two shapes, so it says to check them
+     # (a note, not a warning).
      rules:
        type: rules
        rules:
@@ -61,6 +68,10 @@ A model is one SELECT and how its rows are written into a table. The file is nam
      triggers:
        - type: schedule
          cron: 0 * * * *
+         timezone: America/Los_Angeles
+       # Again on weekday mornings, before the clinics open, for the morning's figures.
+       - type: schedule
+         cron: 30 6 * * 1-5
          timezone: America/Los_Angeles
      freshness:
        withinSeconds: 7200
@@ -77,17 +88,24 @@ A model is one SELECT and how its rows are written into a table. The file is nam
            - northside
            - riverside
            - hilltop
+       - type: sql
+         name: paid_not_over_billed
+         description: A day's paid cents are never more than its billed cents.
+         sql: |
+           select day, clinic, billed_cents, paid_cents
+             from this
+             where paid_cents > billed_cents
    ```
 
    What each part does:
 
    - `sql` is one SELECT. Each column of the derived table is named by the SELECT, so every expression has an `as`. Write the SQL as a block (`sql: |`), with the SQL on the lines below it: the build refuses a model file whose SQL is written any other way, and reports a problem in the SQL on its line.
    - `writeMode: merge` with a `mergeKey` adds a row whose `day` and `clinic` are new and changes the row that has them. Left out, a model replaces all its rows at each run.
-   - `columns` are notes about columns. The columns and their types come from the SELECT.
+   - `columns` are notes about columns: what each holds. The columns and their types come from the SELECT. `display` says which column stands for a row where it is shown, here the clinic.
    - `rules` says who reads the rows: here, a person who is in a group named by the row's `clinic`.
-   - `triggers` starts a run on a schedule: on the hour, in Pacific time. With no triggers, a model runs only when someone asks.
+   - `triggers` starts a run on a schedule: on the hour, and again at 06:30 on weekdays, in Pacific time. With no triggers, a model runs only when someone asks.
    - `freshness` marks the table stale when its last good run is older than two hours.
-   - `tests` hold each run's rows back if they fail. Every field is on [the model kind](../../reference/kinds/model).
+   - `tests` hold each run's rows back if they fail. The last is a test of your own: a SELECT of the rows that break a rule, here a day's paid cents above its billed cents. See [Hold a model's rows to a rule](test-a-models-rows). Every field is on [the model kind](../../reference/kinds/model).
 2. Check it:
 
    ```bash

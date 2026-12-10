@@ -44,3 +44,11 @@ Commit `6c27126c` with the working tree of the docs lane. Written by the writer,
 | The example tree lists `revenue/daily_by_clinic.model.yaml` under `platform/`. | `examples/fernhill/platform/revenue/` | second agent, 2026-12-04 | holds |
 | `volvel.yaml` keys `entry` and `resources` set the entry file and the console's folder; defaults `src/index.ts` and `platform`. | `cli/src/build.ts:257-264` | second agent, 2026-12-04 | holds |
 | The starter's `tsconfig.json` includes `scripts` and `.platform/*.d.ts`; its `package.json` asks `@volvel/sdk` at `^0.9.1`. | `cli/src/local.ts:213,224-244` | second agent, 2026-12-04 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The models in a folder are a pipeline; an optional `<folder>/pipeline.yaml` says what it is for; `<path>.pipeline.yaml` is refused; a folder with only that file is refused | `packages/manifest/src/files.ts:55-59`; `packages/manifest/src/bundle-check.ts:652` | writer (#686), 2026-12-10 | holds; ran `volvel build` |

@@ -40,3 +40,13 @@ Checked by the writer on 2026-12-10, from the code and a walk on a Fernhill inst
 | Click, drag, Shift-click; arrows, Space, Shift with an arrow; the quick picks | `Backfill.tsx` (`PickGrid`); `backfillPicks.ts` (`quickPick`); walk | writer, 2026-12-10 | holds |
 | UTC, nothing widened; a model not stored by a grain cut by **Each run reads** | `backfillPicks.ts` (`slicesOf`); `apps/control-plane/src/kernel/backfill.ts` (`slicesOf`) | writer, 2026-12-10 | holds |
 | **What it will do**: one numbered line per run, about how many rows, then each model that reads it; picks apart are backfills of their own | `Backfill.tsx` (`PlanBox`, `startBackfill`) | writer, 2026-12-10 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Backfill…** is in the model editor's header, on a pipeline's page (**Run ▾**, for a model or the pipeline) and on the derived table's page | `pipelines/ModelBackfill.tsx:94-106`; `pipelines/PipelinePage.tsx:744-748,1616-1625`; `pipelines/PartitionGrid.tsx:694` | writer (#686), 2026-12-10 | holds |
+| By month the grid is a row of months per year; by week a year of weeks with **Previous** and **Next**; by day a calendar month with **Previous** and **Next** | `pipelines/Backfill.tsx:436-480` | writer (#686), 2026-12-10 | holds; walked (months) |
+| The console guide is `console/how-to/pipelines/backfill-months` | written by the other writer of #686 | writer (#686), 2026-12-10 | link target to check when that page exists |

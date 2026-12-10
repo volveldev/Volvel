@@ -38,3 +38,12 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | The console labels **Data** › **Tables**, **Derived**, **Take it over**, **In the repository**. | `apps/console/src/nav.ts:149`; `kit/pipelines.tsx:204`; `screens/ModelEditor.tsx:458`; `kit/ownership.ts:15` | second agent, 2026-12-04 | holds |
 | The circle message, word for word (a 2-cycle gives `"A" reads "B", which reads "A"`). | `packages/sql/src/models.ts:273-279` | second agent, 2026-12-04 | holds |
 | `defineModel` exists and takes `path` and the body's fields. | `packages/sdk/src/index.ts:702-715` | second agent, 2026-12-04 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The file `platform/revenue/daily_by_clinic.model.yaml` on the page is the example's file as it is now: `display: clinic`, two schedules, `freshness`, the rules, four tests and the SQL test `paid_not_over_billed` | `examples/fernhill/platform/revenue/daily_by_clinic.model.yaml` | writer (#686), 2026-12-10 | holds; the block was copied from the file and compared |
+| `volvel build` on a repository with the two models builds them | ran, in a scratch repository | writer (#686), 2026-12-10 | holds; ran |

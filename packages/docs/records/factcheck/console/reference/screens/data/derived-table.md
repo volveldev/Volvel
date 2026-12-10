@@ -66,3 +66,12 @@ Checked by the writer on 2026-12-06, from the code merged from `main` and the wa
 | --- | --- | --- | --- |
 | The No tests state's words, with "or hold the rows to a rule written in SQL" | `apps/console/src/pipelines/DerivedTable.tsx:505-507` | writer, 2026-12-07 | holds |
 | A rule in SQL on the Tests tab: its name, what it means, **The rule's SQL**; "The first *N* of the *M* rows its SELECT gave."; 20 rows at most, in the SELECT's columns' order, up to eight; a list on a phone | `apps/console/src/pipelines/DerivedTable.tsx:540-660`; `packages/manifest/src/kinds.ts:1707`; walk at 1440, 768 and 390 | writer, 2026-12-07 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Backfill…** and a Partitions cell's **Backfill it…** / **Backfill these N…** open the one backfill grid, described on the model editor page; the link is `model-editor#backfill` | `pipelines/PartitionGrid.tsx:694`; `pipelines/Backfill.tsx:489-493` | writer (#686), 2026-12-10 | holds |
+| The pipeline link goes to `pipeline-page` | `packages/docs/content/console/reference/screens/data/derived-table.md` | writer (#686), 2026-12-10 | holds |

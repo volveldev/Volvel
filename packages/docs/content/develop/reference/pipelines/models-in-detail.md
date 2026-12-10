@@ -152,7 +152,7 @@ A code model's rows come from TypeScript, run on the tenant's worker. In a repos
 
 - **Its columns** are the fields of `output`, in their order: an integer, a number, a boolean, a string (`z.iso.datetime()`, `z.iso.date()` and `z.uuid()` become a timestamp, a date and a uuid), or `json` for an object or an array. `volvel build` reads them from the code, so a deploy waits on no worker.
 - **`raw()`** declares an output that lands each item as it comes: the whole item in the `json` column `payload`, and when it came in `received_at`. `raw({ key: "order_id", from: "id" })` also keeps the item's `id` as the text column `order_id`, for `mergeKey`. An item that is not an object, or has no key, fails the run with its number and the field. A SQL model downstream flattens `payload`: see [Land an API's JSON and flatten it](../../how-to/pipelines/land-json-and-flatten-it).
-- **What it reads.** `reads` names the tables its code reads with `ctx.table(…)`, which puts it on the pipeline graph and in order with the other models. It reads nothing else, and does not insert, update or delete, publish events or keep files. Its connections, secrets, variables and data sources are those in its `uses`.
+- **What it reads.** `reads` names the tables its code reads with `ctx.table(…)`, which puts it in order with the other models of its pipeline, and on its pipeline's page. It reads nothing else, and does not insert, update or delete, publish events or keep files. Its connections, secrets, variables and data sources are those in its `uses`.
 - **On a worker.** A worker of the model's pool (`worker`, or the default pool) runs it, with `timeoutSeconds` (900 by default, at most 3,600), `memoryMb` (512) and `retries` (none by default, up to 10). The worker checks each row against `output` and hands the rows to Volvel in chunks; Volvel writes and tests them in one transaction, as it writes a SQL model's rows. A row that does not match fails the run, naming the row and the field. Nothing of a failed run is written. A retry starts again from nothing.
 - **Waiting for a worker.** The run's page says **Waiting for a worker** until a worker takes the code. One that no worker takes in 10 minutes fails, and the models that read it are Blocked.
 - **A production deploy** is refused while a connection, secret, variable or data source the code uses is not set there, as for a script.
@@ -233,7 +233,7 @@ For how to write one, see [Hold a model's rows to a rule](../../how-to/pipelines
 
 ## Statuses
 
-A model's status is one word, the same in the console, the graph and the table's page. It is worked out in this order: what is going now, what went wrong last, a pause, then whether its inputs moved on.
+A model's status is one word, the same on the pipelines list, a pipeline's page, the model editor and the table's page. It is worked out in this order: what is going now, what went wrong last, a pause, then whether its inputs moved on.
 
 | Status | When | What readers of the table see |
 | --- | --- | --- |
@@ -247,13 +247,13 @@ A model's status is one word, the same in the console, the graph and the table's
 | Stale | An input changed after its last good run read it, or its last good run is older than `freshness.withinSeconds`. | The rows of its last good run. |
 | Fresh | None of the above. | Rows built from the newest inputs. |
 
-A pipeline, the models in one folder, shows the worst of its models' statuses: Failed, Tests failing, Blocked, Stale, Running, Queued, Paused, Never built, Fresh, in that order.
+A pipeline shows the worst of its models' statuses: Failed, Tests failing, Blocked, Stale, Running, Queued, Paused, Never built, Fresh, in that order.
 
 A run's own status is a different word, as the API and `volvel run` print it. A model run is `waiting` (for the models it reads or for another run of itself), `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` (paused) or `cancelled`. A pipeline run, which is one start of one or more models, is `running`, `succeeded`, `failed` or `cancelled`.
 
 ## A pipeline's file
 
-A pipeline is the models in one folder, and its optional file: `pipeline.yaml` in that folder, of kind `pipeline`. The file `platform/vetbase/pipeline.yaml` is the pipeline `vetbase`, and says what its models are for:
+A pipeline is the models that sit directly in one folder, and its optional file: `pipeline.yaml` in that folder, of kind `pipeline`. The file `platform/vetbase/pipeline.yaml` is the pipeline `vetbase`, and says what its models are for:
 
 ```yaml
 schemaVersion: 1
@@ -261,9 +261,30 @@ body:
   description: Copies VetBase visits each night, then counts them per clinic and day.
 ```
 
-`description` is plain text, at most 500 characters, and it is all the file holds: any other key is refused. A folder of models with no `pipeline.yaml` is a pipeline still, with no description. A `pipeline.yaml` in a folder with no models is refused by `volvel build` and by the deploy: `vetbase has a pipeline.yaml and no models. Add a model, or remove the file.` One named as other kinds are, `vetbase.pipeline.yaml`, is refused with the name it is to have. The models at the top of the folder of resources are in no pipeline, and a `pipeline.yaml` there is refused.
+`description` is plain text, at most 500 characters, and it is all the file holds: any other key is refused. Models with no `pipeline.yaml` beside them are a pipeline still, with no description. A `pipeline.yaml` in a folder with no models is refused by `volvel build` and by the deploy: `vetbase has a pipeline.yaml and no models. Add a model, or remove the file.` One named as other kinds are, `vetbase.pipeline.yaml`, is refused with the name it is to have. The models at the top of the folder of resources are in no pipeline, and a `pipeline.yaml` there is refused.
 
-The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the folder's, `PUT …/models/pauses/{folder}`, and is not in the file. The fields are on [the pipeline kind](../kinds/pipeline).
+A pipeline's file takes its folder's path, and a path belongs to one resource of any kind in a workspace. A `pipeline.yaml` whose folder's path is another resource's is refused: `platform/lab/pipeline.yaml: the path lab is already used by platform/lab.data_source.yaml.` That is why Fernhill's `lab` and `vetsupply` pipelines have no `pipeline.yaml`: a data source of each name holds the path.
+
+The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the pipeline's, `PUT …/models/pauses/{folder}`, with the pipeline's path as `{folder}`, and is not in the file. The fields are on [the pipeline kind](../kinds/pipeline).
+
+In the console the file's one key, `description`, is written in place under the pipeline's name on [a pipeline's page](../../../console/reference/screens/build/pipeline-page), and in its **Settings** tab, as a draft of the file. **New pipeline** on the Pipelines screen saves such a draft, with the description it asks for; a draft of a `pipeline.yaml` with no model in it is refused when it is deployed, as the build refuses it. **New pipeline…** in the New model dialog writes no file: the pipeline is made by its first model. See [Describe a pipeline in pipeline.yaml](../../how-to/pipelines/describe-a-pipeline).
+
+## Where the console writes each key
+
+A model in the console is the same file, and each part of the editor writes some of its keys. The foot of each popover and tab says which, as "Writes writeMode · mergeKey". A key not in the table is written where the model is made: `sql` by the SQL editor, `language`, `source`, `entry`, `output` and `schemaSource` by a code model's **Code** tab, and `extract` by **Copy a table** and the extract editor (its foot in the New model dialog says "Writes extract · writeMode · mergeKey · incremental").
+
+| Key | Written by, in [the model editor](../../../console/reference/screens/build/model-editor) |
+| --- | --- |
+| `writeMode`, `mergeKey`, `history`, `incremental`, `partition`, `keep` | The **How it updates** popover: **Rebuild the whole table**, **Add new rows**, **Rewrite recent days**, **Update rows by key** or **Keep every version**. An extract has no `partition` or `keep`; a code model has no `incremental`. Its foot: "Writes writeMode · mergeKey · history · incremental · partition · keep". |
+| `triggers`, `freshness` | The **When it runs** popover: **Schedules**, **Also run when … change** and **If it falls behind**. Its foot: "Writes triggers · freshness". For a code model it also writes `worker`, `timeoutSeconds`, `memoryMb`, `retries` and `uses`, under **Runs on a worker**. |
+| `columns`, `display`, `indexes`, `tests` | The **Columns** tab: **What it holds** (`columns.*.description`, and `columns.*.references` for a `uuid`), **Shown as** (`display`), **Look up fast** (one-column `indexes`) and a column's own **Tests**. An index of several columns in the file is shown read only, "set in the file". Its foot: "Writes columns · display · indexes · tests". |
+| `tests` | The **Tests** tab: **Not empty**, **Unique**, **One of**, **Points to** and **SQL**. Its foot: "Writes tests". |
+| `rules` | The **Access** tab: **Anyone who can read data** (`type: open`), **Rules decide** (`type: rules`) and **Only the all-rows permission** (`rules: { type: rules, rules: [] }`). A rule compares a column with the reader: their groups, an attribute of theirs such as their email, or them. Its foot: "Writes rules". |
+| `description` | The line under the model's name. |
+| `reads` | For a code model, the rail's **Lineage** sheet, "Tables it reads". Its foot: "Writes reads". |
+| A model's path | **Name and path**, the pencil beside the name, which moves the model and its table. |
+
+A setting the file has that a part cannot say, such as a merge that looks back hours on a date column, is shown as the file has it, and picking an option replaces it. A model the repository owns shows every part read only, until **Take over…**.
 
 ## Triggers
 
@@ -277,7 +298,7 @@ The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clon
 
 A schedule and `inputs` run the models that read the model's table too, after it. A start by trigger is skipped when a run of the model is already waiting to start: that run reads the newest rows anyway.
 
-A pause holds a model's schedule and its `inputs`, and the runs a model it reads would start after it. A model, a folder of models, a workspace whose triggers are paused (a new dev workspace starts so) and the instance can each hold one. A run that a person asks for still runs the model asked for. Pause with `PUT …/models/pauses/<path>` and resume with `DELETE`; both need `trigger:write`.
+A pause holds a model's schedule and its `inputs`, and the runs a model it reads would start after it. A model, a pipeline, a workspace whose triggers are paused (a new dev workspace starts so) and the instance can each hold one. A run that a person asks for still runs the model asked for. Pause with `PUT …/models/pauses/<path>` and resume with `DELETE`; both need `trigger:write`.
 
 When a model's last good run is older than `freshness.withinSeconds` (60 to 31,536,000), it is Stale and the workspace's failure alert is sent once, until a run succeeds. A model that has never run is not stale.
 
@@ -305,14 +326,14 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 
 | Route | What it does | Needs |
 | --- | --- | --- |
-| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `upstream` runs every model it reads first, extracts included; `to` runs only the models on a path from it to those named, at most 50, and goes with neither. `pipeline` (a folder's path) in place of `model` runs every deployed model in that folder, in run order, and with `downstream` what reads them outside it; a model it reads outside the folder is read as it is. `check: true` starts nothing, and says what would run, with each model's `window` (what its run would rewrite), `whole`, and `running` (a run of it that is going). `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
-| `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` or `status`. | `model_run:read` |
+| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `upstream` runs every model it reads first, extracts included; `to` runs only the models on a path from it to those named, at most 50, and goes with neither. `pipeline` (a pipeline's path, which is its folder's) in place of `model` runs every deployed model of that pipeline, in run order, and with `downstream` what reads them outside it; a model it reads outside the pipeline is read as it is. `check: true` starts nothing, and says what would run, with each model's `window` (what its run would rewrite), `whole`, and `running` (a run of it that is going). `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
+| `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` (a pipeline's path) or `status`. | `model_run:read` |
 | `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
-| `POST …/pipeline-runs/{id}/retry` | A new pipeline run that says which run it retries. With no body, the same models, asked for the same way: a pipeline's run runs the models in its folder then. With `{"only": "failed"}`, the models of the run that failed, failed their tests, were blocked or were canceled. With `{"model": "<path>"}`, that model of the run alone, and with `"downstream": true` too, it and every model of the run that reads it, directly or not. Each model reads its inputs again. Refused with 409 for a run that has not ended and for `only` when no model failed, with 404 for a model that is not in the run, and with 400 for `only` with `model`, or `downstream` without `model`. | `model_run:write` |
+| `POST …/pipeline-runs/{id}/retry` | A new pipeline run that says which run it retries. With no body, the same models, asked for the same way: a pipeline's run runs the models of the pipeline then. With `{"only": "failed"}`, the models of the run that failed, failed their tests, were blocked or were canceled. With `{"model": "<path>"}`, that model of the run alone, and with `"downstream": true` too, it and every model of the run that reads it, directly or not. Each model reads its inputs again. Refused with 409 for a run that has not ended and for `only` when no model failed, with 404 for a model that is not in the run, and with 400 for `only` with `model`, or `downstream` without `model`. | `model_run:write` |
 | `GET …/models/status` | Each deployed model's current and last run, whether its inputs changed, whether it is stale or paused, and when its schedule next runs. | `model_run:read` |
 | `GET …/models/{path}/partitions` | A partitioned model's partitions and the last run that wrote each, newest first, at most 366. Refused with 409 for a model that is not partitioned. | `model_run:read` |
-| `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a folder of models. | `trigger:write` |
+| `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a pipeline (`{path}` is the pipeline's path). | `trigger:write` |
 | `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
 | `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |
 | `GET …/models/graph` | The models, the tables they read, the order they run in, and each pipeline with what its `pipeline.yaml` says and where the file is kept; with `drafts=true`, as the drafts will make it. | `resource:read` |

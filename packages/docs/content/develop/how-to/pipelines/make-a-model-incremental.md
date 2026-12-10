@@ -91,7 +91,7 @@ volvel run vetbase/daily_visits --full-refresh --tenant fernhill --workspace san
 vetbase/daily_visits: succeeded. 2304 inserted, 0 updated, 2304 deleted. Read every row: a full refresh. Highest kept: 2023-06-29.
 ```
 
-To read again only some days, backfill them: see [Backfill a range of days](backfill-a-range). An incremental model's **Run** menu on the pipeline graph also has **Run a full refresh…**, which says what it will do first.
+To read again only some days, backfill them: see [Backfill a range of days](backfill-a-range). In the console, **Run ▾** on the model's panel on [its pipeline's page](../../../console/reference/screens/build/pipeline-page#run) also has **Run a full refresh…**, which says what it will do first.
 
 ## If it does not work
 

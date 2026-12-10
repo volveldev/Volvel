@@ -15,3 +15,11 @@ Lines are current at commit `80398e30`. Written and checked by the writer, from 
 | **Run a full refresh…** on the graph's Run menu | `.changeset/pipelines-528.md`; `apps/console/src/pipelines/PipelineGraph.tsx` | writer, 2026-12-06 | holds |
 | The refusal for a `by` of another type | `packages/sql/src/models.ts:979-988` | writer, 2026-12-06 | holds |
 | A full read past `MODEL_ROWS_MOST` fails and says to backfill | `packages/docs/content/develop/reference/pipelines/models-in-detail.md` (Incremental models); `apps/control-plane/src/kernel/data/model-run.ts` | writer, 2026-12-06 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Run a full refresh…** is on **Run ▾** of a model's panel on its pipeline's page, for a model that reads only new rows; it says "Reads every row and replaces its table whole" | `pipelines/ModelRun.tsx:33,50-51,88-92` | writer (#686), 2026-12-10 | holds |

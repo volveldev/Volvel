@@ -25,3 +25,14 @@
 ## Seen, and not changed here
 
 - The sheet's impact line says "This backfill changes 1 table, about 2,300 rows" for one month: the shared impact preview counts the table's rows, while the line under it says the slice rewrites its month. Raised in the pull request.
+
+## Walked again for #686, 2026-12-10
+
+- Instance: a throwaway one at http://localhost:8686 on the branch `build/686-pipelines-docs` (on `7be4f4d5`), Fernhill's sandbox, Maya Brooks, 1440 px, light.
+- Opened `pipelines/edit/vetbase/daily_visits`: **Backfill…** is in the header beside **Run**. It opened the side sheet "Backfill vetbase/daily_visits", "Runs the model again over months you pick, oldest first.", with **This month**, **Last 3 months** and **Every month with rows**, a row of months for each year from 2019 to 2026, the legend (**Has rows**, **No rows**, **Picked**, **Last backfill**), "It's stored by month, so you pick whole months; click or drag. Months are in UTC.", **Rebuild what reads it, after** with "· nothing reads it", **What it will do** with "Pick the months to rebuild.", "Last backfill: May 2023, 53 rows", **Cancel** and **Backfill**. **This month** picked one cell and said "1 picked" with **Clear**.
+- The page says a model stored by week has a year of weeks with **Previous** and **Next**, and by day a month. Read from `pipelines/Backfill.tsx:436-480`; not walked.
+
+### Not run
+
+- Starting a backfill from the sheet, **Show the slices** and the **Slices** view: not run, to leave Fernhill's runs as seeded. The CLI steps are those of the earlier runs.
+- Backfill from **Run ▾** on the pipeline's page: read from `pipelines/PipelinePage.tsx:744-748`; the pipeline `revenue` has no model that reads only new rows, so the menu does not offer it there.

@@ -21,3 +21,22 @@ Rewritten for #676, when a pipeline's page replaced the pipeline graph at the sa
 | States: Loading the pipeline, the error, runs not read, No pipeline, Add its first model | PP:380-410, PP:797, PP:815 | writer, 2026-12-10 | holds |
 | Statuses follow the stream and are read every 10 s while it is down | PP:168 | writer, 2026-12-10 | holds |
 | The picture `console/pipeline-graph` is the revenue pipeline's page | `packages/docs/shots/pipelines.mjs` | writer, 2026-12-10 | holds |
+
+## Edits for #686 (renamed from pipeline-graph)
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section. This record was `pipeline-graph.md`; the page moved to `pipeline-page` and has `moved_from: console/reference/screens/build/pipeline-graph`.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The screenshot is `console/pipeline-page` | `packages/docs/content/console/reference/screens/build/pipeline-page.md` | writer (#686), 2026-12-10 | holds when the shots land |
+| A repository-owned pipeline says "Read-only. The repository owns this pipeline; change it there, or take it over to change it here." with **Take over…**; taking it over takes the `pipeline.yaml` alone | `kit/ReadOnlyBar.tsx:54`; `pipelines/PipelinePage.tsx:372,1703` | writer (#686), 2026-12-10 | holds; walked (revenue) |
+| The heading's button is **Model** (with a plus), shown when the window is as wide as the rail (1,280 px); narrower, **Add a model** is in **⋯** | `pipelines/PipelinePage.tsx:143,689,722-728` | writer (#686), 2026-12-10 | holds |
+| **⋯**: **Pause this pipeline** or **Resume this pipeline** only once a model is deployed; **Rename…** and **Remove…** when writable | `pipelines/PipelinePage.tsx:686-722` | writer (#686), 2026-12-10 | holds |
+| **Rename…**: **New name**, "Its models move with it, each table to the new name, as a draft you deploy.", **Rename in a draft**; **Remove…**: "Remove *path*?", **Remove in a draft**, **Keep it** | `pipelines/PipelinePage.tsx:1847-1880,1948-1962` | writer (#686), 2026-12-10 | holds |
+| The pipeline's **Backfill…** says "Rewrites the days you pick, in UTC, then what reads them" and is offered when every model reads only new rows with one partition | `pipelines/PipelinePage.tsx:597-605,744-748` | writer (#686), 2026-12-10 | holds |
+| A model's **Backfill…** says "Rewrites the days you pick, in UTC", for a model that reads only new rows | `pipelines/PipelinePage.tsx:1616-1625` | writer (#686), 2026-12-10 | holds |
+| Run ▾ choices: **Run the pipeline**, **Run this model**, **Run what it reads, then it**, **Run it and what reads it**, **Run a full refresh…** (a model reading only new rows) | `pipelines/ModelRun.tsx:29-35,88-92` | writer (#686), 2026-12-10 | holds |
+| **Settings**: **Description** with "Writes pipeline.yaml · description", **Lives in** with Take over…, **Pause**; the paused-workspace sentence | `pipelines/PipelinePage.tsx:1682-1730,1745-1753` | writer (#686), 2026-12-10 | holds; walked |
+| The model panel's ⋯ has **Open its table** and **Pause this model** or **Resume this model** | `pipelines/PipelinePage.tsx:1580-1600` | writer (#686), 2026-12-10 | holds |
+| Lineage is its own page, linked from **Open pipeline** | `packages/docs/content/console/reference/screens/build/lineage.md` | writer (#686), 2026-12-10 | holds |
+| Runs tab: "Each run of this pipeline's models: a run is one request to run one model or several. Kept 30 days." | walked, `/pipelines/p/revenue?tab=runs` | writer (#686), 2026-12-10 | holds; walked |

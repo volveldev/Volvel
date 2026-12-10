@@ -2,26 +2,28 @@
 title: A pipeline's page
 description: "Every control, state and permission of a pipeline's page: what feeds it, its models in the order they run and what uses them, the panel of a model, Run and what each choice will do, its runs, and its settings: its description, where it lives and its pause."
 subjects: [pipelines, models]
-since: "0.10"
+since: "0.12.2"
+moved_from:
+  - console/reference/screens/build/pipeline-graph
 ---
 
 A pipeline's page shows one pipeline: the tables it reads from outside, its models in the order they run, and what uses the last of them. It has three tabs: **Models**, **Runs** and **Settings**. It is in the **Build** area, under **Pipelines**, at `pipelines/p/{pipeline}`, with the tab as `?tab=runs` or `?tab=settings`, the model chosen as `?model=`, the view as `?view=list`, and what is typed in the search as `?find=`, so a reload, Back or a shared link keeps them.
 
-The page opens from a pipeline's name or **Open** on [the Pipelines screen](pipelines), from **Open pipeline** on a lane of [lineage](pipelines#lineage), from a model's chip or card in lineage, from the pipeline's name in the title of [the model editor](model-editor), and from a source's count of the models that read an extract. An address of the workspace's graph from before 0.12.2, `pipelines/graph?…`, opens the new place: one that names a model (`model=` or `focus=`) opens its pipeline with it chosen, one that names a folder (`folder=`) opens that pipeline, `view=list` opens the list of pipelines, and any other opens lineage. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+The page opens from a pipeline's name or **Open** on [the Pipelines screen](pipelines), from **Open pipeline** on a lane of [lineage](lineage), from a model's chip or card in lineage, from the pipeline's name in the title of [the model editor](model-editor), and from a source's count of the models that read an extract. An address of the workspace's graph from before 0.12.2, `pipelines/graph?…`, opens the new place: one that names a model (`model=` or `focus=`) opens its pipeline with it chosen, one that names a pipeline (`folder=`) opens that pipeline, `view=list` opens the list of pipelines, and any other opens lineage. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
-::screenshot{name=console/pipeline-graph alt="The page of the revenue pipeline: the tables invoices and clinics under From, the models revenue/daily_by_clinic and revenue/clinic_summary in run order, each card with what it does, its status, rows, tests and what starts it, and a dashed card under Used by: nothing reads the last one yet."}
+::screenshot{name=console/pipeline-page alt="The page of the revenue pipeline: the tables invoices and clinics under From, the models revenue/daily_by_clinic and revenue/clinic_summary in run order, each card with what it does, its status, rows, tests and what starts it, and a dashed card under Used by: nothing reads the last one yet."}
 
 ## The heading
 
-The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a draft changes it or one of its models. Under it is its description, from its `pipeline.yaml`: in a dev workspace, when the console keeps the pipeline, pressing it edits it in place, and saving writes a draft of the file ("Say what this pipeline is for" when there is none). Then its facts, as [the Pipelines screen](pipelines) says them: its status ("Fresh", "Failed", "Paused" and the others, with "*n* of *m*" when not every model shares it), what starts it ("Every day at 02:00, Pacific", "By hand"), its last run ("Last run 03:13, took 1.7 s") and where it lives (**Repository**, **Console** or both). A pipeline the repository keeps says "Read-only. The repository owns this pipeline; change it there.", with **Take over** where the console may take it.
+The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a draft changes it or one of its models. Under it is its description, from its `pipeline.yaml`: in a dev workspace, when the console keeps the pipeline, pressing it edits it in place, and saving writes a draft of the file ("Say what this pipeline is for" when there is none). Then its facts, as [the Pipelines screen](pipelines) says them: its status ("Fresh", "Failed", "Paused" and the others, with "*n* of *m*" when not every model shares it), what starts it ("Every day at 02:00, Pacific", "By hand"), its last run ("Last run 03:13, took 1.7 s") and where it lives (**Repository**, **Console** or both). A pipeline the repository keeps says "Read-only. The repository owns this pipeline; change it there, or take it over to change it here.", with **Take over…** where the console may take it.
 
 | Control | What it does |
 | --- | --- |
-| **+ Model** | Opens [New model](model-editor#a-new-model) over the page, in this pipeline. Shown in a dev workspace, with `resource:write`, when the console may change the pipeline; on a phone it is in **⋯**. |
-| **Run ▾** | **Run the pipeline**, and **Backfill…** when its first model reads only new rows. See [Run](#run). |
-| **⋯** | **Pause this pipeline** or **Resume this pipeline** (`trigger:write`), **Rename…** and **Remove…** (a dev workspace, `resource:write`, a pipeline the console keeps). |
+| **Model** | Opens [New model](model-editor#a-new-model) over the page, in this pipeline. Shown in a dev workspace, with `resource:write`, when the console may change the pipeline. Under 1,280 px it is **Add a model** in **⋯**. |
+| **Run ▾** | **Run the pipeline**, and **Backfill…** when every model reads only new rows and they are stored the same way. See [Run](#run). |
+| **⋯** | **Pause this pipeline** or **Resume this pipeline** (`trigger:write`, once a model is deployed), **Rename…** and **Remove…** (a dev workspace, `resource:write`, a pipeline the console keeps). |
 
-**Rename…** asks for the new name, says what reads the pipeline's tables first, and moves each model, its table and the `pipeline.yaml` to the new name in one draft; the page then opens at the new name. A pipeline that a draft removes a model from is not renamed until that draft is deployed or discarded. **Remove…** says what reads its tables, then removes each model and the `pipeline.yaml` in a draft ("Once deployed, their tables are dropped."); a pipeline that was only ever a draft is gone at once. Either way the list of pipelines opens.
+**Rename…** asks for the **New name**, says what reads the pipeline's tables first, and **Rename in a draft** moves each model, its table and the `pipeline.yaml` to the new name in one draft; the page then opens at the new name. A pipeline that a draft removes a model from is not renamed until that draft is deployed or discarded. **Remove…** says what reads its tables, then **Remove in a draft** removes each model and the `pipeline.yaml` ("Once deployed, their tables are dropped."); **Keep it** closes it. A pipeline that was only ever a draft is gone at once. Either way the list of pipelines opens.
 
 ## Models
 
@@ -75,7 +77,7 @@ The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower
 | **Run what it reads, then it** | "vetbase/visits first, then this one". |
 | **Run it and what reads it** | The models after it, or "No model reads it, so it runs alone". |
 | **Run a full refresh…** | For a model that reads only new rows: "Reads every row and replaces its table whole". |
-| **Backfill…** | "Rewrites the days you pick, in UTC": opens the backfill sheet, as [the derived table](../data/derived-table) does. On the heading it backfills the pipeline's first model with what reads it. |
+| **Backfill…** | On a model: "Rewrites the days you pick, in UTC"; on the heading: "Rewrites the days you pick, in UTC, then what reads them". It opens the backfill grid, as [the model editor](model-editor#backfill) and [the derived table](../data/derived-table) do: months, weeks or days, in UTC. On the heading it backfills the pipeline's first model and what reads it. |
 
 A choice the instance would refuse is grayed out, with its reason. While a run is going it says "Running since 03:36 · Open the run", and opens that run. Choosing one shows the plan, each model with what its run rewrites, then **Run** or **Run N models** starts it and says "Started a run of N models." with **Open the run**. A run runs what is deployed: a draft says so. Without `model_run:write`, **Run** is disabled and says why.
 
@@ -87,8 +89,8 @@ The pipeline's runs, newest first: the [Runs](../operate/runs) list kept to this
 
 | Setting | What it is |
 | --- | --- |
-| **Description** | What the pipeline is for: `pipeline.yaml` · `description`, edited in place as on the heading. |
-| **Lives in** | **Repository**, **Console** or both, with how many files are in each, and **Take over** for a pipeline the repository keeps. |
+| **Description** | What the pipeline is for, edited in place as on the heading, up to 500 characters. Its foot says "Writes pipeline.yaml · description". |
+| **Lives in** | **Repository**, **Console** or **Both**, with how many files are in each, and **Take over** for a pipeline the repository keeps. It takes the `pipeline.yaml` alone: each model is taken over in its editor. |
 | **Pause** | **Pause this pipeline**: "Its schedules and inputs-changed starts wait. Run still runs." Once paused it says who paused it and when. A pipeline held by a paused workspace says "It waits now because this workspace is paused. Resuming the workspace starts it again." |
 
 ## States
@@ -99,7 +101,7 @@ The pipeline's runs, newest first: the [Runs](../operate/runs) list kept to this
 | Not loaded | The error state for "the pipeline", with a retry. |
 | Runs not read | A notice that the runs of its models could not be read, with **Try again**. Each model's status reads **Not known**. |
 | No such pipeline | "No pipeline *name*", with "No model is in a pipeline of this name, deployed or in a draft. It may have been renamed or removed." and **Every pipeline**. |
-| No models | "Add its first model", with **+ Model** where models may be added. |
+| No models | "Add its first model", with **Model** where models may be added. |
 | Live | The statuses follow the workspace's live stream. While it is not connected they are read again every 10 seconds. |
 
 ## Permissions
@@ -110,13 +112,14 @@ The pipeline's runs, newest first: the [Runs](../operate/runs) list kept to this
 | See statuses, last runs and runs | `model_run:read` |
 | **Run ▾** | `model_run:write` |
 | **Pause this pipeline**, **Pause this model** and their resumes | `trigger:write` |
-| **+ Model**, the description, **Rename…**, **Remove…** | `resource:write`, in a dev workspace |
+| **Model**, the description, **Rename…**, **Remove…** | `resource:write`, in a dev workspace |
 
 See the [permissions reference](../../../../administer/reference/permissions).
 
 ## Related
 
-- [Pipelines](pipelines): the list of pipelines, and lineage.
+- [Pipelines](pipelines): the list of pipelines.
+- [Lineage](lineage): every pipeline as a lane.
 - [The model editor](model-editor): write and check one model.
 - [Derived tables](../data/derived-table)
 - [Runs](../operate/runs)

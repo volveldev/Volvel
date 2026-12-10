@@ -90,3 +90,15 @@ Lines are current at commit `80398e30`, 2026-12-06. Written and checked by the w
 | Every derived table is in the workspace's Postgres; no second store | `docs/adr/0022-the-lake-postgres-only-for-now.md` | writer, 2026-12-06 | holds |
 | "What is not there": custom SQL tests are not there; only an extract reads a data source | `packages/manifest/src/kinds.ts` (tests); `packages/sql/src/models.ts` | writer, 2026-12-06 | holds |
 | Removed: "a model that runs code is not in this release" and "a model does not read a data source", which 0.11 made false (POLISH-009) | — | writer, 2026-12-06 | corrected |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline is the models directly in one folder (`platform/revenue/`), with an optional `pipeline.yaml`; the screens call the models at the top **Not in a pipeline** | `packages/manifest/src/kinds.ts:2298`; `pipelines/Lineage.tsx:594`; `pipelines/NewModel.tsx:342,999` | writer (#686), 2026-12-10 | holds |
+| The console words the tests **Not empty**, **Unique**, **One of**, **Points to**, and a test of your own **SQL**; the kinds are `not_null`, `unique`, `accepted_values`, `references`, `sql` | `pipelines/testWords.tsx:12-17`; `packages/manifest/src/kinds.ts` (model `tests`) | writer (#686), 2026-12-10 | holds |
+| `daily_by_clinic` runs at the top of every hour and at 06:30 on weekdays, both in America/Los_Angeles | `examples/fernhill/platform/revenue/daily_by_clinic.model.yaml` (`triggers`) | writer (#686), 2026-12-10 | holds; walked ("Every hour at :00 and weekdays at 06:30, Pacific") |
+| A tenant admin lists models and pipelines the assistant may run in Auto | `screens/AssistantSettings.tsx:86,108,786` | writer (#686), 2026-12-10 | holds |
+| A paused pipeline skips its models in a run a schedule starts | `apps/control-plane/src/routes/pipelines.ts` (`pipelinePauses`); `pipelines/PipelinePage.tsx:1717-1730` | writer (#686), 2026-12-10 | holds |

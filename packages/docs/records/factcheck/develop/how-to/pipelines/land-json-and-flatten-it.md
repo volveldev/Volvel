@@ -17,3 +17,11 @@ Lines are current at commit `80398e30`. Written and checked by the writer, from 
 | An item that is not an object, or lacks the key, fails with its number and field | `packages/sdk/src/index.ts:895-913`; `.changeset/pipelines-518.md` | writer, 2026-12-06 | holds |
 | **Waiting for a worker**, and failure after 10 minutes | `.changeset/pipelines-517.md`; `apps/control-plane/src/kernel/execution/tasks.ts` | writer, 2026-12-06 | holds |
 | The run's page shows the code's log, the rows it gave, and where the code failed | `.changeset/pipelines-517.md`; `apps/console/src/pipelines/PipelineRunPage.tsx` | writer, 2026-12-06 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `supplies` is a pipeline of two models | `examples/fernhill/platform/supplies/` | writer (#686), 2026-12-10 | holds (prose only) |

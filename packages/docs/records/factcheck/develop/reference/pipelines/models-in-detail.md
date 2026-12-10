@@ -113,3 +113,20 @@ Checked by the writer on 2026-12-07, on the branch of #629. No second agent: the
 | It may read the tables the model may read, by path; its own table is `this`, never its path | `apps/control-plane/src/kernel/data/derived.ts:255-275`; `packages/sql/src/models.ts:510-525` | writer, 2026-12-07 | holds |
 | Checked as a model's SQL by `volvel build`, every deploy and the editor; must read `this`; described by Postgres at deploy, "Postgres cannot run the test" | `packages/sql/src/models.ts:464-530`; `apps/control-plane/src/kernel/data/derived.ts:309-350`; `apps/control-plane/src/model-runs.test.ts` ("is refused at deploy …") | writer, 2026-12-07 | holds |
 | Runs in the run's transaction with its timeout; counted, the first 20 kept with their columns in order; the sentence | `apps/control-plane/src/kernel/data/model-run.ts:1681,1717-1760`; `packages/manifest/src/kinds.ts:1707` | writer, 2026-12-07 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline is the models directly in one folder, and its optional `pipeline.yaml`; a `pipeline.yaml` has one key, `description`, at most 500 characters | `packages/manifest/src/kinds.ts:2298`; `packages/cli/src/build.test.ts:699-702` | writer (#686), 2026-12-10 | holds; ran `volvel build` with an extra key and with 501 characters |
+| A `pipeline.yaml` in a folder with no models is refused: "lab has a pipeline.yaml and no models. Add a model, or remove the file." | `packages/manifest/src/bundle-check.ts:652`; `packages/cli/src/build.test.ts:692` | writer (#686), 2026-12-10 | holds; ran |
+| Models only in a folder inside it do not count | ran `volvel build` with `lab/pipeline.yaml` and a model in `lab/sub/` | writer (#686), 2026-12-10 | holds; ran |
+| A pipeline's file takes its folder's path and a path is unique across kinds: "platform/lab/pipeline.yaml: the path lab is already used by platform/lab.data_source.yaml." | `packages/manifest/src/files.ts:812,883`; `examples/fernhill/platform/lab.data_source.yaml` | writer (#686), 2026-12-10 | holds; ran |
+| A `pipeline.yaml` at the top of `platform/` is refused; `<name>.pipeline.yaml` is refused naming `platform/<name>/pipeline.yaml` | `packages/manifest/src/files.ts:55-59` | writer (#686), 2026-12-10 | holds; ran |
+| In the console the description is written on the pipeline's page and in its Settings tab as a draft of the file; **New pipeline** saves such a draft; **New pipeline…** in New model writes no file | `pipelines/PipelinePage.tsx:274,1682`; `screens/Pipelines.tsx:788-870`; `pipelines/NewModel.tsx:270-290` | writer (#686), 2026-12-10 | holds |
+| Each part writes: How it updates `writeMode · mergeKey · history · incremental · partition · keep` (no `incremental` for code; no `partition`/`keep` for code or extract); When it runs `triggers · freshness`, plus `worker · timeoutSeconds · memoryMb · retries · uses` for code; Columns `columns · display · indexes · tests`; Tests `tests`; Access `rules`; the Lineage sheet `reads` | `pipelines/ModelEditors.tsx:26-47` | writer (#686), 2026-12-10 | holds |
+| Copy a table writes `extract · writeMode · mergeKey · incremental` | `pipelines/NewModel.tsx:744-747` (`copyKeys`); `pipelines/model.test.ts` | writer (#686), 2026-12-10 | holds |
+| A rule compares a column with the reader's groups, an attribute or the reader; `rules: { type: rules, rules: [] }` for **Only the all-rows permission** | `screens/RowRules.tsx:49,793-833`; kind page `rules.rules.*.when` | writer (#686), 2026-12-10 | holds |
+| The pause API keeps `{folder}` and `folder=` | `apps/control-plane/src/routes/pipelines.ts`; `screens/Runs.tsx:791` | writer (#686), 2026-12-10 | holds (API names kept, prose says pipeline) |

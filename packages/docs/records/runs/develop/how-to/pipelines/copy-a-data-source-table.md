@@ -35,3 +35,11 @@
 ## The page got wrong (and was corrected)
 
 - A first draft of the console's step 6 said the preview shows the times in UTC. It shows the source's text; the run reads the times in the zone. Corrected.
+
+## Walked again for #686, 2026-12-10
+
+- Only the words that name screens changed (the pipeline's page in place of the graph, the editor's **File** tab in place of **Source**, "No `vetbase/` folder"). The seeded sandbox has `vetbase/visits` and its pipeline: its page (`pipelines/p/vetbase`) read "Copies VetBase visits from the old-records database each night, then counts them per clinic and day.".
+
+### Not run
+
+- The console steps (**Model**, **Copy a table**, the new pipeline, **Create draft and open**): not run again. `vetbase/visits` is Fernhill's own model and its path is taken, so making it again in the sandbox would be a second draft of the same file. The labels were read from `pipelines/NewModel.tsx`, `pipelines/ExtractEditor.tsx` and `screens/ModelEditor.tsx:1092-1097`.

@@ -7,7 +7,7 @@ since: "0.11"
 
 ## Land an API's JSON and flatten it
 
-By the end you have two models in the folder `supplies`. `supplies/vetsupply_orders` is a code model: it pages Fernhill's supplier's API on a worker and keeps each order as the API gave it, one order a row. `supplies/order_lines` is a SQL model that turns each order's lines into rows with typed columns. Nothing of the order's shape is written in the code, so a field the supplier adds is an edit to the SQL model.
+By the end you have two models in the pipeline `supplies`. `supplies/vetsupply_orders` is a code model: it pages Fernhill's supplier's API on a worker and keeps each order as the API gave it, one order a row. `supplies/order_lines` is a SQL model that turns each order's lines into rows with typed columns. Nothing of the order's shape is written in the code, so a field the supplier adds is an edit to the SQL model.
 
 ## Before you start
 
