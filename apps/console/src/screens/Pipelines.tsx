@@ -13,6 +13,7 @@ import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import {
   folderName,
   type GraphModel,
+  type GraphPipeline,
   isBehind,
   isFailing,
   type ModelResource,
@@ -46,7 +47,7 @@ export function Pipelines({
 }) {
   // In a dev workspace the list is the graph as the drafts will make it, with what they change
   // marked, as the Flows and Scripts lists show their drafts.
-  const graph = useLoad<{ models: GraphModel[] }>(
+  const graph = useLoad<{ models: GraphModel[]; pipelines?: GraphPipeline[] }>(
     `${root}/models/graph${editable ? "?drafts=true" : ""}`,
   );
   const deployed = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
@@ -79,6 +80,7 @@ export function Pipelines({
         (filter === "draft" && row.drafted > 0)) &&
       (!wanted ||
         row.folder.toLowerCase().includes(wanted) ||
+        row.description.toLowerCase().includes(wanted) ||
         row.models.some((one) => one.path.toLowerCase().includes(wanted))),
   );
   const open = all.find((row) => keyOf(row) === chosen);
@@ -98,7 +100,7 @@ export function Pipelines({
     <CollectionView<PipelineRow>
       title="Pipelines"
       needs={{ base: root, permission: "resource:write", what: "this workspace's models" }}
-      description="A pipeline is a folder of models. A model is a SQL query whose result Volvel keeps in a derived table, and runs after the models it reads."
+      description="A pipeline is the models in one folder, and what its pipeline.yaml says of them. A model is a SQL query whose result Volvel keeps in a derived table, and runs after the models it reads."
       actions={writable ? newModel() : undefined}
       toolbar={
         <div className="flex flex-wrap items-center gap-3">
@@ -160,6 +162,9 @@ export function Pipelines({
                 </Link>
                 <DraftMark draft={row.drafted > 0} />
               </span>
+              {row.description ? (
+                <span className="line-clamp-2 text-ink-muted">{row.description}</span>
+              ) : null}
               <span className="truncate text-meta text-ink-subtle">
                 {counted(row.models.length, "model")}
                 {row.drafted > 0 ? ` · ${row.drafted} in a draft` : ""}
@@ -275,6 +280,9 @@ export function Pipelines({
             }
           >
             <div className="flex flex-col gap-4">
+              {open.description ? (
+                <p className="m-0 break-words text-ink-muted">{open.description}</p>
+              ) : null}
               {unknown && runner.error ? (
                 <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
               ) : (

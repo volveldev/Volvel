@@ -97,6 +97,65 @@ test("a model last deployed from the repository is kept there; one made in the c
   expect(rows[0]?.places).toEqual({ console: 1, repository: 1 });
 });
 
+test("a pipeline says what its pipeline.yaml says it is for; the top level and a folder with no file say nothing (#668)", () => {
+  const rows = pipelineRows(
+    {
+      models: [model("vetbase/visits"), model("lab/results"), model("loose")],
+      pipelines: [
+        { path: "lab", description: null, file: false, keptIn: null, draft: false },
+        {
+          path: "vetbase",
+          description: "Copies VetBase visits each night.",
+          file: true,
+          keptIn: "repository",
+          draft: false,
+        },
+      ],
+    },
+    [],
+  );
+  expect(rows.map((row) => [row.folder, row.description])).toEqual([
+    ["", ""],
+    ["lab", ""],
+    ["vetbase", "Copies VetBase visits each night."],
+  ]);
+});
+
+test("the list shows a pipeline's description under its name, and finds it by it", async () => {
+  graph = [model("vetbase/visits"), model("lab/results")];
+  resources = [deployed("vetbase/visits"), deployed("lab/results")];
+  vi.stubGlobal("fetch", async (address: string) => {
+    const path = address.split("?")[0] as string;
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (path === `${api}/models/graph`) {
+      return json({
+        models: graph,
+        edges: [],
+        order: [],
+        pipelines: [
+          { path: "lab", description: null, file: false, keptIn: null, draft: false },
+          {
+            path: "vetbase",
+            description: "Copies VetBase visits each night.",
+            file: true,
+            keptIn: "console",
+            draft: false,
+          },
+        ],
+      });
+    }
+    if (path === `${api}/resources`) return json({ items: resources });
+    return json({ items: [] });
+  });
+  show(<Pipelines root={root} link={link} />);
+  expect(await screen.findByText("Copies VetBase visits each night.")).toBeTruthy();
+  fireEvent.change(screen.getByPlaceholderText("Find by folder or model"), {
+    target: { value: "each night" },
+  });
+  expect(await screen.findByText("Copies VetBase visits each night.")).toBeTruthy();
+  expect(screen.queryByText("lab")).toBeNull();
+});
+
 test("a pipeline's health is its worst model's, once runs say how each went", () => {
   const rows = pipelineRows({ models: graph }, resources, {
     "sales/daily_revenue": { last: { status: "succeeded" }, built: true, cascadeAt: "2026-12-01" },

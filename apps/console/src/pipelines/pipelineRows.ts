@@ -1,10 +1,12 @@
 /**
- * Build › Pipelines (#405): the workspace's models, one row per folder. A pipeline is a folder of
- * models (#412). What the list shows is worked out here from what the server answers, so the
- * screen draws plain rows and the rules are tested without one.
+ * Build › Pipelines (#405): the workspace's models, one row per folder. A pipeline is the models
+ * in one folder, and its optional `pipeline.yaml` (decision 0027). What the list shows is worked
+ * out here from what the server answers, so the screen draws plain rows and the rules are tested
+ * without one.
  *
  * - `GET …/models/graph` (#398): each model with its folder, write mode and inputs, and with
- *   `drafts` the graph as it will be once the drafts are deployed.
+ *   `drafts` the graph as it will be once the drafts are deployed; and each pipeline with what
+ *   its file says.
  * - `GET …/resources?kind=model`: each deployed model with where it is kept and its triggers.
  * - Runs (#401) are not recorded yet. Until they are, every model is Never built and no pipeline
  *   has a last cascade; `runs` is where they come in.
@@ -25,6 +27,15 @@ export interface GraphModel {
   folder: string;
   writeMode: WriteMode;
   inputs: { name: string; kind: "model" | "table" | "unknown" }[];
+  draft: boolean;
+}
+
+/** A pipeline in `GET …/models/graph` (decision 0027): what its optional `pipeline.yaml` says. */
+export interface GraphPipeline {
+  path: string;
+  description: string | null;
+  file: boolean;
+  keptIn: OwnedIn | null;
   draft: boolean;
 }
 
@@ -62,6 +73,8 @@ export interface PipelineModel {
 export interface PipelineRow {
   /** The folder's path. Empty for the models at the top of the workspace. */
   folder: string;
+  /** What its `pipeline.yaml` says it is for. Empty when it has none, or it says nothing. */
+  description: string;
   models: PipelineModel[];
   /** How many of its models a draft adds, changes or removes. */
   drafted: number;
@@ -119,11 +132,12 @@ export const newModelHref = (link: string, folder?: string): string =>
  * first; a folder's models in the order of their paths.
  */
 export function pipelineRows(
-  graph: { models: GraphModel[] },
+  graph: { models: GraphModel[]; pipelines?: GraphPipeline[] },
   deployed: readonly ModelResource[],
   runs: ModelRuns = {},
 ): PipelineRow[] {
   const byPath = new Map(deployed.map((one) => [one.path, one]));
+  const described = new Map((graph.pipelines ?? []).map((one) => [one.path, one.description]));
   const inGraph = new Set(graph.models.map((one) => one.path));
   const model = (
     path: string,
@@ -177,6 +191,8 @@ export function pipelineRows(
         .sort();
       return {
         folder,
+        // The models at the top are in no pipeline, and nothing describes them.
+        description: (folder && described.get(folder)) || "",
         models: sorted,
         drafted: sorted.filter((one) => one.draft !== null).length,
         places: {

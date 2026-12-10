@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kinds/pipeline.v1.schema.json",
+  "title": "pipeline body, version 1",
+  "type": "object",
+  "description": "What a pipeline is for: the models in one folder are a pipeline, and its optional file, `pipeline.yaml` in that folder, says what they do together. The pipeline's path is its folder's: `vetbase/pipeline.yaml` is the pipeline `vetbase`. A folder of models with no `pipeline.yaml` is a pipeline still, and a `pipeline.yaml` in a folder with no models is refused.",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "What the pipeline is for, in a sentence a person reads beside its name: \"Copies VetBase visits each night, then counts them per clinic and day.\" Plain text."
+    }
+  },
+  "additionalProperties": false
+}

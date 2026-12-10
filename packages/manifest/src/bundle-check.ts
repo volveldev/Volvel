@@ -10,6 +10,7 @@ import {
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
+import { PIPELINE_FILE, PIPELINE_KIND } from "./files.js";
 import { checkFlow, type FlowBody, flowExpressions, flowGrants, flowReferences } from "./flow.js";
 import { RESERVED_STEP_NAMES, scopeAtPath } from "./flow-scope.js";
 import { checkForm, type FormTrigger } from "./form.js";
@@ -635,6 +636,21 @@ export function checkBundleManifests(
           );
         }
       }
+    }
+  }
+
+  // A pipeline is the models in one folder (decision 0027): its file says what they are for, and
+  // a file with no models beside it says that of nothing.
+  const folders = new Set(
+    manifests
+      .filter((manifest) => manifest.kind === "model")
+      .map((manifest) => manifest.path.slice(0, Math.max(0, manifest.path.lastIndexOf("/")))),
+  );
+  for (const pipeline of manifests.filter((manifest) => manifest.kind === PIPELINE_KIND)) {
+    if (!folders.has(pipeline.path)) {
+      problems.push(
+        `${pipeline.path} has a ${PIPELINE_FILE} and no models. Add a model, or remove the file.`,
+      );
     }
   }
 

@@ -1790,8 +1790,9 @@ const sourceName = { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_$]*$", maxLe
  * A model: one SELECT over the workspace's tables, and how its result is
  * written into the table it builds, its derived table (decisions 0012 and
  * 0013). The model and its derived table are one resource at one path:
- * `sales/daily.model.yaml` builds the table `sales/daily`. A folder of models
- * is a pipeline.
+ * `sales/daily.model.yaml` builds the table `sales/daily`. The models in one
+ * folder are a pipeline, which may have a `pipeline.yaml` of its own
+ * (`pipelineKind`, decision 0027).
  *
  * The derived table's columns are not written here: they are the columns the
  * SELECT gives, described by Postgres when the model is deployed. What this
@@ -2269,6 +2270,31 @@ export const modelKind: KindDefinition = {
     },
     // `sql`, code or `extract`: which one, and the words when it is none or more than one, are
     // `checkModels`'s, so that the problem is said on the line of the file it is on.
+    additionalProperties: false,
+  },
+};
+
+/**
+ * A pipeline: the models in one folder, and this, its optional file (decision 0027). It is kept
+ * in the folder as `pipeline.yaml`: `vetbase/pipeline.yaml` is the pipeline `vetbase`, the
+ * folder of the models `vetbase/visits` and `vetbase/daily_visits`. A folder of models with no
+ * file is a pipeline still, with nothing said of it. The file says what the pipeline is for, and
+ * nothing else yet: what may be added later, and how, is in the decision.
+ */
+export const pipelineKind: KindDefinition = {
+  kind: "pipeline",
+  schemaVersion: 1,
+  body: {
+    type: "object",
+    description:
+      "What a pipeline is for: the models in one folder are a pipeline, and its optional file, `pipeline.yaml` in that folder, says what they do together. The pipeline's path is its folder's: `vetbase/pipeline.yaml` is the pipeline `vetbase`. A folder of models with no `pipeline.yaml` is a pipeline still, and a `pipeline.yaml` in a folder with no models is refused.",
+    properties: {
+      description: {
+        ...aboutIt,
+        description:
+          'What the pipeline is for, in a sentence a person reads beside its name: "Copies VetBase visits each night, then counts them per clinic and day." Plain text.',
+      },
+    },
     additionalProperties: false,
   },
 };
@@ -2844,6 +2870,8 @@ export const platformKinds: KindDefinition[] = [
   tableKind,
   // After the tables a model reads, and before the queries that may read the table it builds.
   modelKind,
+  // Beside its models: nothing refers to it, and it refers to nothing.
+  pipelineKind,
   queryKind,
   dataSourceKind,
   eventKind,

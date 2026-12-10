@@ -102,6 +102,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   table: Table2,
   // A model and the derived table it builds are one thing (decision 0013): found as the table.
   model: Table2,
+  pipeline: Network,
   trigger: Zap,
   schedule: Zap,
   connection: Plug,
@@ -125,6 +126,7 @@ const KIND_LABEL: Record<string, string> = {
   interface: "App Builder",
   table: "Table",
   model: "Derived table",
+  pipeline: "Pipeline",
   trigger: "Trigger",
   schedule: "Schedule",
   connection: "Connection",

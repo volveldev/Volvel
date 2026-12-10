@@ -1,4 +1,10 @@
-import { isExtractModel, MODEL_KIND, type ModelBody, type ModelWriteMode } from "@volvel/manifest";
+import {
+  isExtractModel,
+  MODEL_KIND,
+  type ModelBody,
+  type ModelWriteMode,
+  PIPELINE_KIND,
+} from "@volvel/manifest";
 import {
   checkModels,
   type ExtractColumn,
@@ -16,6 +22,7 @@ import { type LastDescription, lastDescriptions, refKey } from "./data/source-de
 import { badRequest } from "./errors.js";
 import type { KindHook } from "./kinds.js";
 import { workspaceReferences } from "./references.js";
+import { keptInOf } from "./resources.js";
 
 /**
  * The control plane's side of the one model check (`checkModels` in
@@ -263,6 +270,86 @@ export async function workspaceModelGraph(
     })),
     order: graph.order,
   };
+}
+
+/** A pipeline as the graph and the status answers carry it (decision 0027). */
+export interface WorkspacePipeline {
+  /** Its folder, which is its path. */
+  path: string;
+  /** What its `pipeline.yaml` says it is for. Null when it has no file, or the file says nothing. */
+  description: string | null;
+  /** Whether it has a `pipeline.yaml`. */
+  file: boolean;
+  /** Where its file is kept, as a model's place is said (#485). Null when it has no file. */
+  keptIn: "console" | "repository" | null;
+  /** Whether a draft changes its file. Only with `drafts`. */
+  draft: boolean;
+}
+
+/**
+ * The workspace's pipelines: each folder that has models, and each `pipeline.yaml`, with what the
+ * file says (decision 0027). The models at the top of the workspace are in no pipeline. With
+ * `drafts`, as they will be once the drafts are deployed, and `folders` are the graph's with drafts.
+ */
+export async function workspacePipelines(
+  db: Db | Trx,
+  workspaceId: string,
+  folders: Iterable<string>,
+  options: { drafts?: boolean } = {},
+): Promise<WorkspacePipeline[]> {
+  const rows = await db
+    .selectFrom("resource")
+    .select(["key", "path", "body", "ownership", "meta"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", PIPELINE_KIND)
+    .execute();
+  type File = Pick<WorkspacePipeline, "path" | "draft"> & {
+    body: { description?: string };
+    keptIn: "console" | "repository";
+  };
+  const byKey = new Map<string, File>(
+    rows.map((row) => [
+      row.key,
+      {
+        path: row.path,
+        body: row.body as { description?: string },
+        keptIn: keptInOf({ ownership: row.ownership, meta: row.meta }),
+        draft: false,
+      },
+    ]),
+  );
+  if (options.drafts) {
+    const held = await db
+      .selectFrom("resource_draft")
+      .select(["key", "path", "body", "deleted"])
+      .where("workspace_id", "=", workspaceId)
+      .where("kind", "=", PIPELINE_KIND)
+      .execute();
+    for (const draft of held) {
+      if (draft.deleted) byKey.delete(draft.key);
+      else {
+        // A file a draft changes is the console's once it is deployed.
+        const body = draft.body as { description?: string };
+        byKey.set(draft.key, { path: draft.path, body, keptIn: "console", draft: true });
+      }
+    }
+  }
+  const files = new Map([...byKey.values()].map((one) => [one.path, one]));
+  const paths = new Set([...folders].filter((folder) => folder !== ""));
+  for (const path of files.keys()) paths.add(path);
+  return [...paths]
+    .sort((a, b) => a.localeCompare(b))
+    .map((path) => {
+      const file = files.get(path);
+      const description = file?.body.description;
+      return {
+        path,
+        description: description?.trim() ? description : null,
+        file: file !== undefined,
+        keptIn: file?.keptIn ?? null,
+        draft: file?.draft ?? false,
+      };
+    });
 }
 
 /**

@@ -141,7 +141,7 @@ const Resource = Type.Object({
   ownership: Type.Union([Type.Literal("code"), Type.Literal("ui")]),
   keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
     description:
-      "Where it is kept: `repository` when it is defined in code, or for a model last deployed from the repository's files (`volvel deploy`, CI, a git sync pull); `console` otherwise. A model kept in the repository is changed there, or taken over in its editor.",
+      "Where it is kept: `repository` when it is defined in code, or for a model or a pipeline's file last deployed from the repository's files (`volvel deploy`, CI, a git sync pull); `console` otherwise. One kept in the repository is changed there, or taken over in the console.",
   }),
   version: Type.Integer(),
   body: AnyObject,
