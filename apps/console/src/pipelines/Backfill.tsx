@@ -15,7 +15,6 @@ import { PermissionTo, permissionTo } from "../kit/Can.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
-import type { ImpactTable } from "../kit/pipelines.tsx";
 import { Code } from "../kit/status.tsx";
 import { Link, navigate } from "../router.tsx";
 import {
@@ -114,11 +113,6 @@ export function BackfillSheet({
   opening?: number;
   open: boolean;
   onClose: () => void;
-  /**
-   * Was the run preview's impact (POLISH-002). The plan now names each model that reads it, so
-   * this is no longer read; kept so the pipeline page's Run menu can pass it while it is rebuilt.
-   */
-  impactOf?: ((paths: string[]) => ImpactTable[]) | undefined;
   /** The graph shows drafts: a backfill runs what is deployed. */
   drafts: boolean;
   mayRun: boolean;
