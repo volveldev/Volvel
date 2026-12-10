@@ -44,7 +44,7 @@ Each number is held by the instance or the console as written. A limit that can 
 
 | What | Limit |
 | --- | --- |
-| Settings kept for you | 200, each up to 4 KB. The kinds are fixed: the theme, whether the panel is open, single-key shortcuts, editor settings, row density, panel splits, underlined terms, palette pins, notices you have dismissed and the operator strip. |
+| Settings kept for you | 200, each up to 4 KB. The kinds are fixed: the theme, whether the panel is open, single-key shortcuts, editor settings, row density, panel splits, underlined terms, palette pins, the Pipelines view (list or lineage) of each tenant, notices you have dismissed and the operator strip. |
 | A change to a setting | Is sent to the instance about 0.4 seconds later. A setting changed less than that before you sign out is not kept. |
 
 ## Notices and live updates

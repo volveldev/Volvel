@@ -7,6 +7,7 @@ import { ago } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
 import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
+import { folderOf, pipelineHref } from "../pipelines/pipelineRows.ts";
 import { Link } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
 
@@ -250,7 +251,7 @@ export function Alerts({
                       one.kind === "pipeline_run"
                         ? `${link}/pipeline-runs/${one.id}`
                         : one.kind === "model_stale"
-                          ? `${link}/pipelines/graph?view=list&model=${encodeURIComponent(one.name)}`
+                          ? pipelineHref(link, folderOf(one.name), one.name)
                           : `${link}/runs/${one.id}`
                     }
                     className="font-mono text-code"

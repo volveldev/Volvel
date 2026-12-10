@@ -20,13 +20,13 @@ Under the title, one sentence ("Each pipeline is a set of models that build tabl
 
 | Control | What it does |
 | --- | --- |
-| **List** and **Lineage** | **List** is this list. **Lineage** opens the workspace's [pipeline graph](pipeline-graph). |
+| **List** and **Lineage** | **List** is this list. **Lineage** shows the same pipelines as [lanes](#lineage). The choice is in the address and kept for you in each tenant. |
 | **New pipeline** | Asks for a name and what the pipeline is for, then **Create draft and open** saves a draft of its `pipeline.yaml` and opens it in the list, with **Add its first model**. Shown in a dev workspace. Grayed without `resource:write`. |
 | **Model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace. Grayed without `resource:write`. |
 | **Find a pipeline, model or table** | Keeps the pipelines whose name or description holds the words typed, and those with a model whose path, or a table it reads, holds them. A pipeline found by one of its models is opened, with the model marked. The words are in the address (`?q=`). |
 | **Show** | Chips that filter the list: **All**, **Needs attention** (a model's last run failed, its tests failed, it was blocked, or it is stale) and **Has drafts**. Each carries a count. **Needs attention** opens each pipeline it keeps, with the models that need attention marked. The choice is in the address (`?filter=`). |
 | The chevron | Opens the pipeline's models under its row, or closes them. A press elsewhere on the row does the same. Which pipelines are open is in the address (`?open=vetbase,revenue`), so a reload, Back and a shared link keep them open. |
-| **Open** | Opens the pipeline, at `pipelines/graph?folder={pipeline}`. The pipeline's name is the same link. |
+| **Open** | Opens the pipeline's [graph](pipeline-graph), at `pipelines/p/{pipeline}`. The pipeline's name is the same link. |
 
 The models at the top of the workspace, in no folder, are one group named **Not in a pipeline**, with no **Open**.
 
@@ -84,6 +84,28 @@ A model's own status is worked out from its runs: a run under way (**Running** o
 | Empty, production workspace | "No pipelines yet", and "Pipelines reach a production workspace by promotion from its dev workspace, or with `volvel deploy`." |
 | A search or filter finds none | "No pipeline matches", with what was looked for and **Show every pipeline**. |
 | May read, not change | A line under the title names `resource:write` and what it is for ("this workspace's models"), and **New pipeline** and **Model** are grayed. |
+| Not loaded | The error state, with a retry. |
+
+## Lineage
+
+**List** and **Lineage**, beside the title, switch the screen between the list and lineage. The choice is in the address (`?view=list`, `?view=lineage`), and the last one chosen is kept for you in each tenant, so `pipelines` opens it again.
+
+Lineage answers which tables feed which pipelines, and whether any of it is failing. Its line of facts says how many pipelines and models the workspace has, and their worst status with how many models have it. **Find a pipeline, model or table** (`?q=`) marks the lanes, models and tables whose names hold the words typed; when nothing does it says "No pipeline, model or table here is called …", with **Clear the search**.
+
+| Part | What it shows |
+| --- | --- |
+| **Tables and sources** | A card for each table and data source's table a pipeline reads: its name and "Table · N rows", "Table · Not in this workspace", or "Data source · *source*" ("Not set up here" when it is not). A card is beside the first lane that reads it, with a line into each lane that does. It opens the table's page, or the source's page on that table. |
+| A lane | One pipeline, always in the same place, in the order of their names; the models in no pipeline are the last lane, **Not in a pipeline**, with no page of its own. Its head is the name (a button that opens and closes it, also by :kbd[Enter] or :kbd[Space]), how many models it has, its worst status (or **Paused**), a **Draft** mark when a draft touches it, and **Open pipeline**. Under it, what its `pipeline.yaml` says it is for. A line on the right joins a lane to another whose models it reads. |
+| A closed lane | Each model as a chip, in the order they run: a dot in its status's color, and the status in a word too when it is **Failed**, **Tests failing**, **Blocked**, **Stale**, **Running** or **Paused**. A chip a draft makes or changes is dashed. The arrow keys move between chips. |
+| An open lane | Each model as a card, left to right in the order they run: what it does, its status, rows and tests, and what starts it ("When invoices changes", "After revenue/invoice_days", "Every day at 02:00"). Opening a lane grows it down from its own top; only the lanes below move. The open lanes are in the address (`?open=`). |
+
+A chip or a card opens its model on its pipeline's [graph](pipeline-graph). At a tablet's width the tables are a row of chips above the lanes, and each lane says what it reads. On a phone lineage opens as the list, with "Lineage is wider than this screen, so the pipelines are listed." and **Show lineage**.
+
+| State | What you see |
+| --- | --- |
+| Loading | "Loading the pipelines' lineage". |
+| No models | "No pipelines yet", with how a pipeline is written in the repository. |
+| Runs not read | The same notice as the list; no status is drawn. |
 | Not loaded | The error state, with a retry. |
 
 ## Permissions

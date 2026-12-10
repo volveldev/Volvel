@@ -549,7 +549,7 @@ async function changeIsSaid(copy: Copy) {
   await page.goto(`${L}/sources/${copy.path}`);
   const top: Locator = page.getByRole("region", { name: "Changes that break an extract" });
   await expect(top).toContainText(`it breaks ${copy.extract}`);
-  await page.goto(`${L}/pipelines/graph?view=list`);
+  await page.goto(`${L}/pipelines/p/${FOLDER}?view=list`);
   await expect(page.getByText(`it breaks ${copy.extract}`).first()).toBeVisible();
   await page.goto(`${L}/pipelines/edit/${copy.downstream}`);
   await expect(page.locator('[data-finding="breaks"]')).toBeVisible({ timeout: 30_000 });

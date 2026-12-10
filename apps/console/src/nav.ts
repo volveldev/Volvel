@@ -360,10 +360,10 @@ const WORKBENCHES: RegExp[] = [
   /^tables\/.+/,
   // A data source's tables beside the rows of the one chosen.
   /^sources\/.+/,
-  // The pipeline graph's canvas, or its list, beside the drawer of what is chosen.
-  /^pipelines\/graph$/,
   // The SQL workbench (#674): the tables, the SQL and the rows, each scrolling on its own.
   /^queries$/,
+  // A pipeline's page: its graph's canvas, or its list, beside the drawer of what is chosen.
+  /^pipelines\/p\/.+/,
 ];
 /** The same, for a tenant's screens. */
 const TENANT_WORKBENCHES: RegExp[] = [

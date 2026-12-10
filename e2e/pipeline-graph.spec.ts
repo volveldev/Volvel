@@ -90,7 +90,13 @@ test.beforeAll(async ({ browser }) => {
   await page.context().close();
 });
 
-async function open(browser: Browser, width: number, theme: "light" | "dark", query = "") {
+async function open(
+  browser: Browser,
+  width: number,
+  theme: "light" | "dark",
+  query = "",
+  pipeline = "sales",
+) {
   // A phone is touched (#506).
   const phone = width === 390;
   const page = await (
@@ -101,8 +107,8 @@ async function open(browser: Browser, width: number, theme: "light" | "dark", qu
   ).newPage();
   await signInAs(page, "operator");
   await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
-  await page.goto(`${link}/pipelines/graph${query}`);
-  await expect(page.locator("h1", { hasText: "Pipeline graph" })).toBeVisible();
+  await page.goto(`${link}/pipelines/p/${pipeline}${query}`);
+  await expect(page.locator("h1", { hasText: pipeline })).toBeVisible();
   return page;
 }
 
@@ -122,12 +128,22 @@ test("each model is one card with its table below, tables it reads are plain car
   await expect(daily).toContainText("Replaces all rows");
   await expect(daily).toContainText("1 test");
   await expect(graph.locator('.react-flow__node[data-id="orders"]')).toContainText("Table");
-  // Deployed, there is nothing in a draft to draw.
+  // Only this pipeline is drawn, with what it reads and what reads it: no pipeline is a node.
+  await expect(
+    graph.locator('.react-flow__node[data-id="reports/revenue_by_region"]'),
+  ).toBeVisible();
+  await expect(page.locator("main").getByText(/folder/i)).toHaveCount(0);
+  // Deployed, there is nothing in a draft to draw; the draft's model is on its own pipeline's page.
+  await page.goto(`${link}/pipelines/p/reports`);
+  await expect(
+    graph.locator('.react-flow__node[data-id="reports/revenue_by_region"]'),
+  ).toBeVisible();
   await expect(graph.locator('.react-flow__node[data-id="reports/weekly_digest"]')).toHaveCount(0);
   await page.getByRole("radio", { name: "With drafts" }).click();
   await expect(page).toHaveURL(/show=drafts/);
   const digest = graph.locator('.react-flow__node[data-id="reports/weekly_digest"]');
-  await expect(digest).toBeVisible();
+  // Drawn, whether or not the fit has brought it into view yet.
+  await expect(digest).toHaveCount(1);
   await expect(digest).toHaveAttribute("aria-label", /only in a draft/);
   await expect(graph.locator('.react-flow__edge-path[style*="dasharray"]')).toHaveCount(1);
   const legend = page.getByRole("list", { name: "Legend" });
@@ -170,8 +186,8 @@ test("by keyboard, a card takes the focus and Enter opens it; the list view says
     .getByTestId("pipeline-graph")
     .locator('.react-flow__node[data-id="sales/daily_revenue"]');
   await expect(card).toBeVisible();
-  // Tab goes through the cards in run order, left to right, whatever order they were drawn in,
-  // and a folder's own control comes just before its first card (#491).
+  // Tab goes through the cards in run order, left to right, whatever order they were drawn in
+  // (#491). No pipeline is a node, so nothing comes between them.
   const order = await page
     .getByTestId("pipeline-graph")
     .locator(".react-flow__node")
@@ -182,8 +198,6 @@ test("by keyboard, a card takes the focus and Enter opens it; the list view says
     );
   expect(order).toEqual(["orders", "sales/daily_revenue", "reports/revenue_by_region"]);
   await page.getByTestId("pipeline-graph").locator('.react-flow__node[data-id="orders"]').focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Collapse the folder sales" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(card).toBeFocused();
   await page.keyboard.press("Enter");

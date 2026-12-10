@@ -22,6 +22,7 @@ import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import {
   folderName,
   type ListGraph,
+  lineageHref,
   type ModelResource,
   modelMatches,
   modelStartWords,
@@ -76,11 +77,14 @@ export function Pipelines({
   root,
   link,
   editable = false,
+  viewSwitch,
 }: {
   root: string;
   link: string;
   /** Whether models can be written here: true in a dev workspace. */
   editable?: boolean;
+  /** `List | Lineage` (`PipelinesViewSwitch`, #677), kept with the tenant's choice. */
+  viewSwitch?: ReactNode;
 }) {
   // In a dev workspace the list is the pipelines as the drafts will make them, with what they
   // change marked, as the Flows and Scripts lists show their drafts.
@@ -111,7 +115,13 @@ export function Pipelines({
   const opened = new Set(openParam.split(",").filter(Boolean));
   // A pipeline a search or a filter opens is closed again by its chevron until they change.
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
-  const [making, setMaking] = useState(false);
+  // New pipeline on lineage comes here with `?new=pipeline` (#677): the dialog opens at once.
+  const [asked, setAsked] = useUrlParam("new", "");
+  const [making, setMaking] = useState(asked === "pipeline");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is read once, then let go
+  useEffect(() => {
+    if (asked) setAsked(undefined);
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new search or filter opens what it finds again
   useEffect(() => setShut(new Set()), [search, filter]);
 
@@ -200,7 +210,7 @@ export function Pipelines({
           description="Each pipeline is a set of models that build tables from other tables. Open one to see its models in order."
           meta={
             items && all.length > 0 ? (
-              <Facts
+              <PipelineFacts
                 pipelines={pipelines.length}
                 models={models.length}
                 health={health}
@@ -210,18 +220,19 @@ export function Pipelines({
           }
           actions={
             <>
-              <SegmentedControl<"list" | "lineage">
-                label="View"
-                value="list"
-                options={[
-                  { value: "list", label: "List" },
-                  { value: "lineage", label: "Lineage" },
-                ]}
-                // Lineage is the workspace's graph until the lanes replace it (#677).
-                onChange={(view) => {
-                  if (view === "lineage") navigate(`${link}/pipelines/graph`);
-                }}
-              />
+              {viewSwitch ?? (
+                <SegmentedControl<"list" | "lineage">
+                  label="View"
+                  value="list"
+                  options={[
+                    { value: "list", label: "List" },
+                    { value: "lineage", label: "Lineage" },
+                  ]}
+                  onChange={(view) => {
+                    if (view === "lineage") navigate(lineageHref(link));
+                  }}
+                />
+              )}
               {offer(
                 <>
                   {newPipeline}
@@ -386,7 +397,7 @@ export function Pipelines({
 }
 
 /** The line under the title: how many, whether all are fresh, and what runs next. */
-function Facts({
+export function PipelineFacts({
   pipelines,
   models,
   health,

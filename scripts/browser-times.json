@@ -55,6 +55,7 @@
   "pipelines-partitions.spec.ts": 45,
   "pipelines-json.spec.ts": 12,
   "pipelines-list.spec.ts": 29,
+  "pipelines-lineage.spec.ts": 45,
   "pipelines.spec.ts": 35,
   "polish-behaviour.spec.ts": 31,
   "polish-layout.spec.ts": 788,

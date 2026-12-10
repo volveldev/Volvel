@@ -97,7 +97,7 @@ test.afterAll(async () => {
 
 test("a month backfilled by week says what it will run, follows its slices, and retries the ones that did not succeed @pipelines", async () => {
   test.setTimeout(180_000);
-  await page.goto(`${link}/pipelines/graph?view=list&model=sales/daily`);
+  await page.goto(`${link}/pipelines/p/sales?view=list&model=sales/daily`);
   const opener = page.getByRole("button", { name: "Backfill…" });
   await opener.click();
   const sheet = page.getByRole("dialog", { name: "Backfill sales/daily" });
@@ -188,7 +188,7 @@ for (const width of [768, 390]) {
     );
     expect(over).toBeLessThanOrEqual(0);
     if (width === 390) {
-      await narrow.goto(`${link}/pipelines/graph?view=list&model=sales/daily`);
+      await narrow.goto(`${link}/pipelines/p/sales?view=list&model=sales/daily`);
       await expect(narrow.getByText(/A run or a backfill is started from a wider/)).toBeVisible();
       await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
     }

@@ -5,8 +5,6 @@ import {
   buildPipeline,
   drawnGraph,
   factsOf,
-  folderBoxes,
-  folderNode,
   layOut,
   layoutKey,
   type ModelGraphAnswer,
@@ -15,7 +13,6 @@ import {
   runSet,
   startsOf,
   within,
-  worstOf,
 } from "./graph.ts";
 
 const read = (name: string, kind: "model" | "table" | "unknown" = "table") => ({
@@ -177,25 +174,6 @@ test("what a model reaches, its neighbourhood by levels, and what a run to chose
   expect(runSet(pipeline, "sales/weekly", ["sales/daily"])).toEqual(["sales/weekly"]);
 });
 
-test("a collapsed folder is one node, with the edges that cross it merged and its worst status", () => {
-  const pipeline = buildPipeline({ deployed: DEPLOYED, tables: TABLES });
-  const graph = drawnGraph(pipeline, { collapsed: new Set(["sales"]) });
-  const folder = graph.nodes.find((node) => node.id === folderNode("sales"));
-  expect(folder).toMatchObject({
-    type: "folder",
-    models: ["sales/daily", "sales/weekly"],
-    status: "never_built",
-  });
-  expect(graph.nodes.map((node) => node.id).sort()).toEqual(
-    ["folder:sales", "orders", "reports/summary", "stock"].sort(),
-  );
-  expect(graph.edges.map((edge) => `${edge.from}>${edge.to}`).sort()).toEqual(
-    ["folder:sales>reports/summary", "orders>folder:sales", "stock>reports/summary"].sort(),
-  );
-  expect(worstOf(["fresh", "stale", "never_built"])).toBe("stale");
-  expect(worstOf(["fresh", "failed", "stale"])).toBe("failed");
-});
-
 test("what is kept leaves the rest out, and a search finds by path or folder", () => {
   const pipeline = buildPipeline({ deployed: DEPLOYED, tables: TABLES });
   const graph = drawnGraph(pipeline, { keep: new Set(["sales/daily", "orders"]) });
@@ -207,7 +185,7 @@ test("what is kept leaves the rest out, and a search finds by path or folder", (
   expect(weekly && matches(weekly, "reports")).toBe(false);
 });
 
-test("one dagre pass lays a pipeline out left to right, and an open folder's box holds its models", () => {
+test("one dagre pass lays a pipeline out left to right", () => {
   const pipeline = buildPipeline({ deployed: DEPLOYED, tables: TABLES });
   const graph = drawnGraph(pipeline);
   const at = layOut(graph);
@@ -215,13 +193,6 @@ test("one dagre pass lays a pipeline out left to right, and an open folder's box
   expect(x("orders")).toBeLessThan(x("sales/daily"));
   expect(x("sales/daily")).toBeLessThan(x("sales/weekly"));
   expect(x("sales/weekly")).toBeLessThan(x("reports/summary"));
-  const [sales] = folderBoxes(graph, at).filter((box) => box.folder === "sales");
-  expect(sales?.models.sort()).toEqual(["sales/daily", "sales/weekly"]);
-  for (const id of ["sales/daily", "sales/weekly"]) {
-    const point = at[id] as { x: number; y: number };
-    expect(point.x).toBeGreaterThan(sales?.x ?? 0);
-    expect(point.x + PIPELINE_CARD.model.width).toBeLessThan((sales?.x ?? 0) + (sales?.width ?? 0));
-  }
   // The same graph is kept by the same key, whatever the order it came in.
   expect(layoutKey(graph)).toBe(
     layoutKey({ nodes: [...graph.nodes].reverse(), edges: [...graph.edges].reverse() }),

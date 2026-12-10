@@ -140,7 +140,7 @@ test("a model whose rows the new SQL did not make offers a full refresh, linked 
     within(offered[0] as HTMLElement)
       .getByRole("link")
       .getAttribute("href"),
-  ).toBe(`${link}/pipelines/graph?model=sales%2Forders`);
+  ).toBe(`${link}/pipelines/p/sales?model=sales%2Forders`);
   expect(container.textContent).toContain("It now reads only new rows, by changed_at");
 });
 

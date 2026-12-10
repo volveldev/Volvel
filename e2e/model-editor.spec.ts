@@ -321,7 +321,7 @@ test("an extract made in the console picks a source's table, previews a few rows
     expect((await call(page, "GET", `${W}/rows/old/visits`)).items).toHaveLength(2);
 
     // The graph draws the source's table before the extract.
-    await page.goto(`${link}/pipelines/graph?view=list`);
+    await page.goto(`${link}/pipelines/p/old?view=list`);
     await expect(page.getByText(`Extract from old-records`).first()).toBeVisible();
   } finally {
     await client.query(`drop table if exists ${table}`);

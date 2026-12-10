@@ -129,7 +129,7 @@ test("a model set in the editor to read only new rows says so, runs twice, and i
   await expect(page.getByText("Highest kept")).toBeVisible();
 
   // The Run menu offers a full refresh, with what it does said first.
-  await page.goto(`${link}/pipelines/graph?view=list&model=sales/orders`);
+  await page.goto(`${link}/pipelines/p/sales?view=list&model=sales/orders`);
   await page.getByRole("button", { name: "Run a full refresh…" }).click();
   const sheet = page.getByRole("dialog", { name: "Run a full refresh" });
   await expect(sheet).toContainText("This full refresh changes 1 table");

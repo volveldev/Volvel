@@ -108,7 +108,7 @@ test("each pipeline is one row with what starts it, its runs and where it lives;
   const page = await signedIn(browser, 1440, 900);
   await page.goto(made.list);
   const reporting = page.getByRole("link", { name: "reporting", exact: true });
-  await expect(reporting).toHaveAttribute("href", `${made.list}/graph?folder=reporting`);
+  await expect(reporting).toHaveAttribute("href", `${made.list}/p/reporting`);
   await expect(
     page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),
   ).toBeVisible();
@@ -154,8 +154,8 @@ test("each pipeline is one row with what starts it, its runs and where it lives;
     .getByRole("button", { name: "Open", exact: true })
     .first()
     .click();
-  await expect(page).toHaveURL(/\/pipelines\/graph\?folder=reporting$/);
-  await expect(page.getByRole("heading", { name: "Pipeline reporting" })).toBeVisible();
+  await expect(page).toHaveURL(/\/pipelines\/p\/reporting$/);
+  await expect(page.getByRole("heading", { name: "reporting", exact: true })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("list", { name: "The models of reporting" })).toBeVisible();
   // A search for a model opens the pipeline it is in, with the model marked.

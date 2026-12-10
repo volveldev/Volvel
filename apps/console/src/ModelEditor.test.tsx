@@ -748,7 +748,7 @@ test("its status is what the runner says of it, with its last failure and the wa
   open();
   expect(await screen.findByText("The table orders has no column day.")).toBeTruthy();
   expect(screen.getByText("Failed")).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Run from the graph/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Run from its pipeline/ })).toBeTruthy();
 });
 
 // ----- Code models (#526, decision 0017). -----

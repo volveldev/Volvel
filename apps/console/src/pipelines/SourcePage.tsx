@@ -35,6 +35,7 @@ import {
   within,
 } from "./graph.ts";
 import type { SourceFindingMark } from "./model.ts";
+import { folderOf, pipelineHref } from "./pipelineRows.ts";
 
 // ----- What the server says -----
 
@@ -467,15 +468,20 @@ export function consistencyWords(snapshot: { isolation?: string } | null | undef
   }
 }
 
-/** A graph open at a model, with everything downstream of it. */
+/**
+ * The extract on its pipeline's page, focused on it and everything that reads it (#677). An
+ * extract in no pipeline has no page: its editor opens.
+ */
 const graphAt = (link: string, path: string) =>
-  `${link}/pipelines/graph?${new URLSearchParams({ model: path, focus: path, up: "1", down: "all" })}`;
+  folderOf(path)
+    ? `${pipelineHref(link, folderOf(path), path)}&${new URLSearchParams({ focus: path, up: "1", down: "all" })}`
+    : pipelineHref(link, "", path);
 
 /**
  * The extracts that copy the source's tables: those of the open table first, then the others.
  * Each says its schedule, its last copy (when, rows read and written, the window, how the read was
  * one moment, why it failed) with its run to open, and how many models are downstream of it,
- * which opens the graph there (POLISH-006).
+ * which opens its pipeline's page there (POLISH-006).
  */
 export function SourceExtracts({
   link,
@@ -619,7 +625,7 @@ function ExtractList({
                 <span className="text-ink-muted">No model reads its table yet</span>
               ) : (
                 <Link to={graphAt(link, one.path)} className="text-action">
-                  {counted(one.downstream.length, "model")} on the graph
+                  {counted(one.downstream.length, "model")} read it
                 </Link>
               )}
             </dd>

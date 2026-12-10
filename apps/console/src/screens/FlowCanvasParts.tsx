@@ -13,9 +13,6 @@ import {
   Clock,
   Database,
   FileCode2,
-  Folder,
-  FolderOpen,
-  Minimize2,
   Plus,
   Table2,
   TableProperties,
@@ -420,12 +417,12 @@ export function FlowEdge({
 
 /**
  * What a pipeline's card shows, as the graph hands it over: a model and its derived table, a
- * table a model reads, or a folder collapsed into one card. Its status comes from `NodeRuns`,
+ * table a model reads. Its status comes from `NodeRuns`,
  * what is dimmed from `NodeUnreached`, as a step's do.
  */
 export interface PipelineCardData {
-  type: "model" | "input" | "folder" | "folderBox";
-  /** The path, or the folder's name. */
+  type: "model" | "input";
+  /** The path. */
   name: string;
   /** What starts it, in words ("By hand", "When its inputs change"). */
   starts?: string[];
@@ -453,8 +450,6 @@ export interface PipelineCardData {
   draft?: DraftChange | null;
   built?: boolean;
   missing?: boolean;
-  /** A folder's models. */
-  models?: number;
   /**
    * On a run's graph (#406), what this model's run did, in place of what the table holds now and
    * how many tests it has: "3 new, 1 changed", "2 of 3 tests failed". The top line is `starts`,
@@ -462,11 +457,6 @@ export interface PipelineCardData {
    */
   ran?: { rows: string; tests: string };
 }
-
-/** What a pipeline's folders offer: to be collapsed into one card, and opened again. */
-export const FolderActions = createContext<{
-  toggle: (folder: string) => void;
-}>({ toggle: () => {} });
 
 const pipelineData = (data: CanvasNode["data"]) => data.node as unknown as PipelineCardData;
 
@@ -652,100 +642,10 @@ export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
   );
 }
 
-/** A folder collapsed into one card: how many models it holds, and the worst status among them. */
-export function FolderNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
-  const card = pipelineData(data);
-  const status = useContext(NodeRuns).get(id)?.state as ModelStatus | undefined;
-  const dimmed = useContext(NodeUnreached).has(id);
-  const { toggle } = useContext(FolderActions);
-  const size = cardSize({ type: "folder" }, "horizontal");
-  return (
-    <div
-      className={pipelineCardClass(selected, dimmed, false)}
-      style={{
-        width: size.width,
-        minHeight: size.height,
-        ...(status && !selected ? { borderColor: stateStroke(status) } : {}),
-      }}
-    >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2">
-        <span className="flex min-w-0 items-center gap-2">
-          <Folder size={14} aria-hidden className="shrink-0 text-ink-muted" />
-          <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
-            {card.name}
-          </span>
-          {card.draft ? (
-            <span className="ml-auto shrink-0 text-meta">
-              <DraftMark draft />
-            </span>
-          ) : null}
-        </span>
-        <span className="text-meta text-ink-muted">
-          {counted(card.models ?? 0, "model")}, collapsed
-        </span>
-        <span className="flex min-w-0 items-center justify-between gap-2 text-meta">
-          {status ? <ModelStatusPill status={status} /> : <span />}
-          <button
-            type="button"
-            className="nodrag nopan inline-flex shrink-0 items-center gap-1 rounded-control px-1 text-action hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggle(card.name);
-            }}
-            aria-label={`Open the folder ${card.name}`}
-          >
-            <FolderOpen size={14} aria-hidden />
-            Open
-          </button>
-        </span>
-      </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
-    </div>
-  );
-}
-
-/**
- * An open folder: a box drawn behind its models, sized from where they were placed (decision
- * 0015, section 3), with its name and the way to collapse it.
- */
-export function FolderBoxNode({ data }: NodeProps<CanvasNode>) {
-  const card = pipelineData(data);
-  const { toggle } = useContext(FolderActions);
-  return (
-    // panel-allowed: an open folder is a box drawn on the canvas, behind its models, not a panel.
-    <div className="h-full w-full rounded-panel border border-line bg-surface/50">
-      <div className="flex items-center gap-2 px-3 pt-2 text-meta text-ink-muted">
-        <FolderOpen size={14} aria-hidden className="shrink-0" />
-        <span className="min-w-0 truncate font-mono" title={card.name}>
-          {card.name}
-        </span>
-        <button
-          type="button"
-          className="nodrag nopan ml-auto inline-flex shrink-0 items-center gap-1 rounded-control px-1 text-action hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-          // The box takes no pointer (it is not chosen): its button does.
-          style={{ pointerEvents: "all" }}
-          onClick={() => toggle(card.name)}
-          aria-label={`Collapse the folder ${card.name}`}
-        >
-          <Minimize2 size={14} aria-hidden />
-          Collapse
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** The words a screen reader gets for a pipeline's card: its name, what it is, and its status. */
 export function pipelineCardName(card: PipelineCardData, status: State | undefined): string {
   const what =
-    card.type === "model"
-      ? "model"
-      : card.type === "folder"
-        ? `folder of ${counted(card.models ?? 0, "model")}`
-        : card.missing
-          ? "table, not in this workspace"
-          : "table";
+    card.type === "model" ? "model" : card.missing ? "table, not in this workspace" : "table";
   return [
     card.name,
     what,
@@ -768,7 +668,5 @@ export const nodeTypes = {
   flow: FlowNodeCard,
   model: ModelNodeCard,
   input: InputNodeCard,
-  folder: FolderNodeCard,
-  folderBox: FolderBoxNode,
 };
 export const edgeTypes = { flow: FlowEdge };
