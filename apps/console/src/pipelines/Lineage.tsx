@@ -317,6 +317,7 @@ function LanesPanel({
   return (
     <div
       data-lineage=""
+      data-canvas=""
       // panel-allowed: lineage's canvas is the one scroll region of the screen, not a card.
       className="relative min-h-0 flex-1 overflow-y-auto rounded-panel border border-line bg-structure p-4 md:p-8"
     >

@@ -969,6 +969,7 @@ function Columns({
     <div
       ref={scroller}
       data-pipeline-columns=""
+      data-canvas=""
       // panel-allowed: the columns are the Models tab's one scroll region, not a card.
       className="relative flex min-h-0 flex-1 flex-col overflow-auto rounded-panel border border-line bg-structure"
     >
