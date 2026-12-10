@@ -7,8 +7,8 @@ import { expectNoAxeViolations } from "./visual.ts";
  * The partition grid (#529, decision 0021): a model partitioned by day is backfilled over three
  * days, one of which fails its tests. The run's page shows its slices as a grid of models by
  * partitions, and the table's page its partitions; from the failed cell, after its data is put
- * right, it is run again through the impact preview, and its cell says it succeeded. The model's
- * settings offer its partitions and what it keeps.
+ * right, it is backfilled again in the backfill sheet with that day picked (#685), and its cell
+ * says it succeeded. The model's settings offer its partitions and what it keeps.
  */
 
 const stamp = Date.now().toString(36);
@@ -148,18 +148,22 @@ test("a backfill's failed slice is seen in the grid, opened, and run again from 
   await expect(page).toHaveURL(/cell=2026-11-02%2Fsales%2Fdaily|cell=2026-11-02\/sales\/daily/);
   await expectNoAxeViolations(page, "a derived table's partitions");
 
-  // Put right, it runs again from its cell, through what the run changes.
+  // Put right, it is backfilled again from its cell: the sheet opens with that day picked.
   await call(page, "POST", `${W}/rows/shop/sales`, { rows: [{ day: "2026-11-02", amount: 20 }] });
-  await details.getByRole("button", { name: "Run it…" }).click();
-  const sheet = page.getByRole("dialog", { name: "Run these partitions" });
-  await expect(sheet).toContainText("This run changes 1 table");
-  await expect(sheet).toContainText("Runs 2 November 2026 again");
-  await sheet.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(sheet).toBeHidden();
-  await expect(
-    table.getByRole("gridcell", { name: "sales/daily, 2 November 2026, Succeeded" }),
-  ).toBeVisible({ timeout: 90_000 });
-  await page.reload();
+  await details.getByRole("button", { name: "Backfill it…" }).click();
+  const sheet = page.getByRole("dialog", { name: "Backfill sales/daily" });
+  await expect(sheet.getByRole("gridcell", { name: /^2 November 2026/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const plan = sheet.getByRole("region", { name: "What it will do" });
+  await expect(plan.getByRole("listitem")).toHaveCount(1);
+  await expect(plan).toContainText("2 November 2026");
+  await expect(sheet).toContainText("Days are in UTC.");
+  await sheet.getByRole("button", { name: "Backfill 1 day" }).click();
+  await page.waitForURL(/\/pipeline-runs\/[0-9a-f-]{36}$/);
+  expect(await ended(page.url().split("/").pop() as string)).toBe("succeeded");
+  await page.goto(`${link}/tables/sales/daily?view=partitions&through=2026-11`);
   await expect(
     page
       .getByRole("grid", { name: "Partitions of sales/daily" })
@@ -176,7 +180,7 @@ test("a phone shows each model's partitions as a list, with no run @pipelines", 
     "Succeeded",
   );
   await expect(page.getByRole("grid")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Run it…" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Backfill it…" })).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 

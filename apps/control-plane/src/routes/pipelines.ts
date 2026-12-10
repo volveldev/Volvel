@@ -839,7 +839,8 @@ export const pipelineRoutes =
           description:
             "One for each start of one or more models. `model`, `table` and `folder` match a " +
             "pipeline run any of whose model runs is of that model, wrote that derived table, or " +
-            "is of a model in that folder.",
+            "is of a model in that folder. `backfill: true` keeps only backfills (a run with a " +
+            "`range`): the backfill sheet's last backfill is the first of these.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           querystring: Type.Object({
@@ -847,6 +848,9 @@ export const pipelineRoutes =
             table: Type.Optional(Type.String({ maxLength: 255 })),
             folder: Type.Optional(Type.String({ maxLength: 255 })),
             status: Type.Optional(PipelineStatus),
+            backfill: Type.Optional(
+              Type.Boolean({ description: "Only backfills: runs with a `range`." }),
+            ),
             limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
             cursor: Type.Optional(Type.String()),
           }),
@@ -868,6 +872,7 @@ export const pipelineRoutes =
           ${query.table ? of(sql`m.table_path = ${query.table}`) : sql``}
           ${query.folder ? of(sql`starts_with(m.model_path, ${`${query.folder}/`})`) : sql``}
           ${query.status ? sql`and p.status = ${query.status}` : sql``}
+          ${query.backfill ? sql`and p.range_from is not null` : sql``}
           ${args.after ? sql`and p.id < ${args.after}` : sql``}
           order by p.id desc limit ${args.limit + 1}`.execute(db);
         return toPage(rows.rows, args, (row) => row.id, toPipelineRun);

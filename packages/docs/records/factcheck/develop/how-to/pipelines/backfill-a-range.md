@@ -28,3 +28,15 @@ Checked by the writer on 2026-12-06, from the code merged from `main` and a run.
 | The run page's panel, **Show the slices**, the **Slices** view | `apps/console/src/pipelines/BackfillProgress.tsx:47`; `apps/console/src/pipelines/PipelineRunPage.tsx:121-235` | writer, 2026-12-06 | holds |
 | Started from a tablet's width up; followed at every width | `packages/docs/content/console/reference/screens/operate/pipeline-run.md` (A backfill's progress) | writer, 2026-12-06 | holds |
 | `--check` output; `check: true` on the API | `.changeset/pipelines-530.md`; run | writer, 2026-12-06 | holds |
+
+## The grid (#685)
+
+Checked by the writer on 2026-12-10, from the code and a walk on a Fernhill instance. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Backfill…** on the table's page, in the model editor and the pipeline's **Run** menu; every width, full-screen on a phone | `apps/console/src/pipelines/ModelBackfill.tsx`; `apps/console/src/pipelines/Backfill.tsx` (`SideSheet width={480}`); walk at 390 px | writer, 2026-12-10 | holds |
+| Months by year, weeks by month, days as a calendar with **Previous** and **Next**; has rows, no rows, last backfill ringed | `apps/console/src/pipelines/backfillPicks.ts` (`monthRows`, `weekRows`, `dayRows`); `Backfill.tsx` (`PickGrid`, `Legend`) | writer, 2026-12-10 | holds |
+| Click, drag, Shift-click; arrows, Space, Shift with an arrow; the quick picks | `Backfill.tsx` (`PickGrid`); `backfillPicks.ts` (`quickPick`); walk | writer, 2026-12-10 | holds |
+| UTC, nothing widened; a model not stored by a grain cut by **Each run reads** | `backfillPicks.ts` (`slicesOf`); `apps/control-plane/src/kernel/backfill.ts` (`slicesOf`) | writer, 2026-12-10 | holds |
+| **What it will do**: one numbered line per run, about how many rows, then each model that reads it; picks apart are backfills of their own | `Backfill.tsx` (`PlanBox`, `startBackfill`) | writer, 2026-12-10 | holds |

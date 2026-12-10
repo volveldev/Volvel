@@ -65,7 +65,7 @@ import { Link, navigate, useUrlParam } from "../router.tsx";
 import { LivesIn } from "../screens/Pipelines.tsx";
 import { RunsWorkbench } from "../screens/Runs.tsx";
 import { useStreamConnected } from "../stream.ts";
-import { BackfillSheet, quickRange } from "./Backfill.tsx";
+import { BackfillSheet } from "./Backfill.tsx";
 import { useDraftBodies } from "./draftBodies.ts";
 import { FindingNotice, SourceNotSetUp } from "./ExtractEditor.tsx";
 import {
@@ -570,10 +570,11 @@ export function PipelinePage({
         opening={backfill?.opening ?? 0}
         open={backfill?.open === true}
         onClose={() => setBackfill((was) => (was ? { ...was, open: false } : was))}
-        impactOf={(paths) => impactOf(pipeline, paths, readers)}
         drafts={editable}
         mayRun={mayRun}
-        {...(backfill?.downstream ? { initial: { ...quickRange("week"), downstream: true } } : {})}
+        // The pipeline's Backfill… backfills its first model and what reads it: the grid opens
+        // with nothing picked and what reads it ticked (#685).
+        {...(backfill?.downstream ? { initial: { downstream: true } } : {})}
       />
     </Shell>
   );

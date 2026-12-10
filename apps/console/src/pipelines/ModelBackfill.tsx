@@ -2,8 +2,6 @@ import { Button } from "@volvel/ui";
 import { type ReactNode, useMemo, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useMay } from "../kit/Can.tsx";
-import { useWide, WIDE } from "../kit/layout.tsx";
-import { useReferences } from "../kit/references.tsx";
 import { BackfillSheet, type BackfillStart, MAY_NOT_RUN_BACKFILL } from "./Backfill.tsx";
 import {
   buildPipeline,
@@ -13,19 +11,16 @@ import {
   type ModelStatusList,
   type TableAnswer,
 } from "./graph.ts";
-import { impactOf } from "./impact.tsx";
-import { type PartitionRunAsk, PartitionRunSheet } from "./PartitionGrid.tsx";
+import type { PartitionRunAsk } from "./PartitionGrid.tsx";
 
 /**
- * A backfill of one model, started from a screen that is not the graph (#530): the model
- * editor, a derived table's page and its partition grid. It opens the graph's own sheet over the
- * pipeline as it is deployed, which is what a backfill runs, so each place says the same plan
- * and the same impact (POLISH-013).
+ * A backfill of one model, started from a screen that is not the pipeline's (#530, #685): the
+ * model editor, a derived table's page and its partition grid, and a backfill's run page. It opens
+ * the one backfill sheet over the pipeline as it is deployed, which is what a backfill runs, so
+ * each place picks and plans the same way (POLISH-013).
  *
- * `offered` is whether a backfill can be started here: the model is deployed, reads only new
- * rows, and the screen is a tablet's width or wider (on a phone the pipelines are status and
- * history, as the graph's are, #404). `incremental` says the model could be backfilled at all,
- * so a phone can say where it is started instead.
+ * `offered` is whether a backfill can be started here: the model is deployed and reads only new
+ * rows. The sheet is full-screen on a phone, so it is offered at every width (#685).
  */
 export function useModelBackfill(
   root: string,
@@ -40,13 +35,11 @@ export function useModelBackfill(
   open: (initial?: BackfillStart, model?: string) => void;
   sheet: ReactNode;
 } {
-  const wide = useWide(WIDE.rail);
   const on = path !== undefined;
   const deployed = useLoad<ModelGraphAnswer>(on ? `${root}/models/graph` : null);
   const resources = useLoad<{ items: ModelResource[] }>(on ? `${root}/resources?kind=model` : null);
   const tables = useLoad<{ items: TableAnswer[] }>(on ? `${root}/tables` : null);
   const runner = useLoad<ModelStatusList>(on ? `${root}/models/status` : null);
-  const readers = useReferences(root, "table", on);
   const may = useMay(on ? root : null, "model_run:write");
   const mayRun = may("model_run:write");
   const [state, setState] = useState<{
@@ -77,7 +70,7 @@ export function useModelBackfill(
   const chosen = state.model ?? path;
   return {
     incremental,
-    offered: incremental && wide,
+    offered: incremental,
     mayRun,
     open: (initial, model) =>
       setState((was) => ({ open: true, opening: was.opening + 1, initial, model })),
@@ -86,11 +79,10 @@ export function useModelBackfill(
         root={root}
         link={link}
         pipeline={pipeline}
-        model={isIncremental(chosen) ? chosen : undefined}
+        model={chosen}
         opening={state.opening}
         open={state.open}
         onClose={() => setState((was) => ({ ...was, open: false }))}
-        impactOf={(paths) => impactOf(pipeline, paths, readers)}
         drafts={false}
         mayRun={mayRun}
         initial={state.initial}
@@ -99,40 +91,30 @@ export function useModelBackfill(
   };
 }
 
-/**
- * "Backfill…" beside a model's other actions, shown only for a model that reads only new rows.
- * On a phone it says where a backfill is started instead.
- */
+/** "Backfill…" beside a model's other actions, shown only for a model that reads only new rows. */
 export function BackfillButton({ root, link, path }: { root: string; link: string; path: string }) {
   const backfill = useModelBackfill(root, link, path);
   if (!backfill.incremental) return null;
   return (
     <>
-      {backfill.offered ? (
-        <Button
-          size="small"
-          onClick={() => backfill.open()}
-          disabled={!backfill.mayRun}
-          {...(backfill.mayRun ? {} : { tooltip: MAY_NOT_RUN_BACKFILL })}
-        >
-          Backfill…
-        </Button>
-      ) : (
-        // Its own line, after the other actions, so it does not sit between two buttons.
-        <span className="order-last basis-full text-body-sm text-ink-muted">
-          A backfill is started from a wider screen.
-        </span>
-      )}
+      <Button
+        size="small"
+        onClick={() => backfill.open()}
+        disabled={!backfill.mayRun}
+        {...(backfill.mayRun ? {} : { tooltip: MAY_NOT_RUN_BACKFILL })}
+      >
+        Backfill…
+      </Button>
       {backfill.sheet}
     </>
   );
 }
 
 /**
- * A partition grid's runs (#529): a range of partitions is a backfill of it (decision 0021 §3),
- * so it opens the backfill's sheet on those days, with what reads it when asked; one partition is
- * run again with the grid's own sheet. Each grid that offers runs takes these, so the derived
- * table's grid and a run's grid say the same (POLISH-013).
+ * A partition grid's runs (#529, #685): a partition, or a range of them, is a backfill of it
+ * (decision 0021 §3), so it opens the backfill sheet with those cells picked. Each grid that
+ * offers runs takes these, so the derived table's grid and a run's grid say the same
+ * (POLISH-013).
  */
 export function usePartitionRuns(
   root: string,
@@ -141,18 +123,9 @@ export function usePartitionRuns(
   model: string | undefined,
 ): { onRun: (ask: PartitionRunAsk) => void; sheets: ReactNode } {
   const backfill = useModelBackfill(root, link, model);
-  const [one, setOne] = useState<PartitionRunAsk>();
   return {
-    onRun: (ask) => {
-      if (ask.partitions > 1)
-        backfill.open({ from: ask.from, to: ask.to, downstream: ask.downstream }, ask.model);
-      else setOne(ask);
-    },
-    sheets: (
-      <>
-        {backfill.sheet}
-        <PartitionRunSheet root={root} link={link} ask={one} onClose={() => setOne(undefined)} />
-      </>
-    ),
+    onRun: (ask) =>
+      backfill.open({ from: ask.from, to: ask.to, downstream: ask.downstream }, ask.model),
+    sheets: backfill.sheet,
   };
 }

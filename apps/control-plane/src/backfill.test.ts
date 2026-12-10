@@ -321,6 +321,12 @@ describe("a backfill of March by day", () => {
     const rows = (log.body.items as Any[]).filter((one) => one.id === first);
     expect(rows).toHaveLength(1);
     expect(rows[0].range).toEqual({ ...MARCH, slice: "day" });
+
+    // The backfill sheet's last backfill: only runs with a range, newest first.
+    const backfills = await alice.get(`${ws()}/pipeline-runs?model=bf/daily&backfill=true`);
+    expect(backfills.status, JSON.stringify(backfills.body)).toBe(200);
+    expect(backfills.body.items[0].id).toBe(first);
+    expect((backfills.body.items as Any[]).every((one) => one.range !== null)).toBe(true);
   });
 
   test("a check says the slices, the models downstream and what a slice of the same grain wrote", async () => {
