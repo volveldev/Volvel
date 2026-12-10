@@ -81,6 +81,7 @@ const KIND_WORDS: Record<string, string> = {
   flow: "flow",
   table: "table",
   model: "model",
+  pipeline: "pipeline",
   interface: "app",
   app: "app",
   trigger: "trigger",

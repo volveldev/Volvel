@@ -7,7 +7,7 @@ since: "0.10"
 
 A derived table is a table that a model builds. Its rows come from the model's `SELECT`, and only the model's runs change them. Its page is the page of any table, [Tables](tables), with a **Derived** tag, a region of facts above the tabs, and two more tabs, **History** and **Tests**. This page lists what is different. What a table's grid, filters and views do is on the [Tables](tables) page.
 
-A derived table is reached from **Data**, then **Tables**, where the list marks it with **Derived** after its name, and from **Open its table** in a model's panel on [a pipeline's page](../build/pipeline-graph) and its links in [the model editor](../build/model-editor). It has the same path as the model that builds it. F1 (**Help for this page**) opens the help topic `data-tables`.
+A derived table is reached from **Data**, then **Tables**, where the list marks it with **Derived** after its name, and from **Open its table** in a model's panel on [a pipeline's page](../build/pipeline-page) and its links in [the model editor](../build/model-editor). It has the same path as the model that builds it. F1 (**Help for this page**) opens the help topic `data-tables`.
 
 ::screenshot{name=console/derived-table alt="The page of the derived table revenue/clinic_summary: the Derived tag, its status, when its rows last changed, the model that built it, the tabs Rows, Schema, History and Tests, and its three rows read only."}
 
@@ -18,7 +18,7 @@ A derived table is reached from **Data**, then **Tables**, where the list marks 
 | Control | What it does |
 | --- | --- |
 | Title and **Derived** | The table's path, and the tag **Derived**. The tag is fixed when the table is made. |
-| **Backfill…** | Only when the model that builds the table reads only new rows. Opens the backfill sheet, the same as **Backfill…** on [a pipeline's page](../build/pipeline-graph): its months, weeks or days picked from a grid, in UTC, and a numbered plan of what each run rewrites before it starts. A cell or a range of cells chosen in **Partitions**, with **Backfill it…** or **Backfill these *N*…**, opens the same sheet with those cells picked. Disabled, with why, for someone without `model_run:write`. On a phone the sheet takes the screen. |
+| **Backfill…** | Only when the model that builds the table reads only new rows. Opens [the backfill grid](../build/model-editor#backfill), the same as **Backfill…** on [a pipeline's page](../build/pipeline-page): its months, weeks or days picked from a grid, in UTC, and a numbered plan of what each run rewrites before it starts. A cell or a range of cells chosen in **Partitions**, with **Backfill it…** or **Backfill these *N*…**, opens the same sheet with those cells picked. Disabled, with why, for someone without `model_run:write`. On a phone the sheet takes the screen. |
 | **New model reading this** | Opens [New model](../build/model-editor#a-new-model) over the page, on SQL that selects this table's columns, in the pipeline that builds it. Every table that is not retired has it, for someone who holds `resource:write`; without it the button is not shown. |
 | The description line | The table's description, how many rows it holds, and the sentence for who sees rows. It does not say how the table is managed: the facts below say **In the console** or **In the repository**, as the model does. |
 
@@ -75,7 +75,7 @@ For a table whose model is partitioned (`partition: day`, `week` or `month`). It
 
 A grid of the model's partitions, each cell named "*model*, *partition*, *state*" in the states of the legend under it: Succeeded, Failed, Tests failing, Running, Queued, Canceled, Blocked, "Built, no record" (rows written before the model was partitioned, with no run recorded) and Never run. The model's row says "Inputs changed since its last run" when they have. The arrow keys move between cells, :kbd[Home] and :kbd[End] go to a row's ends, :kbd[Enter] or :kbd[Space] opens a cell, kept as `&cell=`, and :kbd[Escape] lets it go. Shift with an arrow key, or Shift and a click, chooses a range of the model's partitions.
 
-From a cell, from 768 px: **Open its last run**, and **Backfill it…** (**Backfill these *N*…** for a range), which opens the backfill sheet with those partitions picked; it says what the run rewrites before it starts. Without `model_run:write` they are disabled, with why. Below 768 px the grid is a list: the model's states as counts, and its partitions, each with its state and a link to its run.
+From a cell, from 768 px: **Open its last run**, and **Backfill it…** (**Backfill these *N*…** for a range), which opens [the backfill grid](../build/model-editor#backfill) with those partitions picked; it says what the run rewrites before it starts. Without `model_run:write` they are disabled, with why. Below 768 px the grid is a list: the model's states as counts, and its partitions, each with its state and a link to its run.
 
 A page with no partition built says "No partition built in these days".
 
@@ -118,5 +118,5 @@ See the [permissions reference](../../../../administer/reference/permissions).
 - [Tables](tables)
 - [Pipelines](../build/pipelines)
 - [The model editor](../build/model-editor)
-- [A pipeline's page](../build/pipeline-graph)
+- [A pipeline's page](../build/pipeline-page)
 - [Runs](../operate/runs)

@@ -50,7 +50,7 @@ By the end you have rebuilt three months of Fernhill's `vetbase/daily_visits`, M
 
 :::tabs
 ::::tab{label=Console}
-**Backfill…**, beside the model's other actions, opens the backfill sheet: on the pipeline graph's **Run** section, in the model editor, and on the derived table's page. A range of cells chosen in a table's **Partitions** tab opens it too. See [In the console](#in-the-console).
+**Backfill…**, beside the model's other actions, opens the backfill grid: in the model editor, on a pipeline's page (in **Run ▾**, for a model or for the whole pipeline), and on the derived table's page. A range of cells chosen in a table's **Partitions** tab opens it too. See [In the console](#in-the-console).
 ::::
 ::::tab{label=CLI}
 `volvel run <model> --from <day> --until <day> [--slice day|week|month] [--downstream]`. `--until`, not `--to`: `--to` names the models to run to.
@@ -77,11 +77,11 @@ A range the instance would refuse is refused here, in the same words.
 
 ## In the console
 
-In a dev or production workspace, by someone with `model_run:write`:
+In a dev or production workspace, by someone with `model_run:write`. The console's own guide to it, from the picks to a month that failed, is [Backfill months](../../../console/how-to/pipelines/backfill-months); these are its steps on Fernhill:
 
 :::steps
-1. Open the model's table under **Data** › **Tables**, here `vetbase/daily_visits`, and press **Backfill…** beside its tabs. (The model editor and the pipeline's **Run** menu have it too. It is offered only for a model that reads only new rows.)
-2. Pick what to rebuild from the grid. A model stored by month shows a row of months for each year; by week, a row of weeks for each month; by day, a calendar month with **Previous** and **Next**. Each cell says whether it has rows, and the last backfill's cells are ringed. Click a cell, drag across cells, or Shift-click to pick a range; by keyboard, the arrows move, Space picks, and Shift with an arrow picks on the way. **This month**, **Last 3 months** and **Every month with rows** pick for you. Months, weeks and days are in UTC, and nothing picked is widened. A model not stored by a grain is picked by days, and **Each run reads** cuts them into days, weeks or months. Tick **Rebuild what reads it, after** to backfill the models that read it too.
+1. Open the model's table under **Data** › **Tables**, here `vetbase/daily_visits`, and press **Backfill…** beside its tabs. (The model editor's header, and **Run ▾** on a model's panel on its pipeline's page, have it too. It is offered only for a model that reads only new rows.)
+2. Pick what to rebuild from the grid. A model stored by month shows a row of months for each year; by week, a year of weeks with **Previous** and **Next**; by day, a calendar month with **Previous** and **Next**. Each cell says whether it has rows, and the last backfill's cells are ringed. Click a cell, drag across cells, or Shift-click to pick a range; by keyboard, the arrows move, Space picks, and Shift with an arrow picks on the way. **This month**, **Last 3 months** and **Every month with rows** pick for you. Months, weeks and days are in UTC, and nothing picked is widened. A model not stored by a grain is picked by days, and **Each run reads** cuts them into days, weeks or months. Tick **Rebuild what reads it, after** to backfill the models that read it too.
 3. Read **What it will do**: one numbered line per run, oldest first, with about how many rows it rewrites, then each model that reads it. It is the instance's answer, as `--check` gives it. Picks that don't follow one another are backfills of their own, started in order.
 4. Press **Backfill *N* months** (or weeks, or days). The run opens. Above its models, a panel named for its range counts the slices as they end, with **Show the slices**, which opens the **Slices** view: each model's slices as a grid, newest first, each cell a slice's run.
 :::

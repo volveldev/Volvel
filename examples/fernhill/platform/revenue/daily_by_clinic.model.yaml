@@ -24,6 +24,7 @@ body:
       description: What the day's invoices ask for, in cents.
     paid_cents:
       description: What of it has been paid, in cents.
+  display: clinic
   # Why these rules differ from those of `invoices`: `invoices` lets a clinic's group read its
   # invoices through `clinic.code`, and a client read their own through `client.code`. This table
   # has a clinic's code in `clinic` and no client, and each row adds up a clinic's day, so only the
@@ -41,6 +42,10 @@ body:
     - type: schedule
       cron: 0 * * * *
       timezone: America/Los_Angeles
+    # Again on weekday mornings, before the clinics open, for the morning's figures.
+    - type: schedule
+      cron: 30 6 * * 1-5
+      timezone: America/Los_Angeles
   freshness:
     withinSeconds: 7200
   tests:
@@ -56,3 +61,10 @@ body:
         - northside
         - riverside
         - hilltop
+    - type: sql
+      name: paid_not_over_billed
+      description: A day's paid cents are never more than its billed cents.
+      sql: |
+        select day, clinic, billed_cents, paid_cents
+          from this
+          where paid_cents > billed_cents

@@ -135,6 +135,8 @@ interface Deployed {
   body: ModelBody;
 }
 
+/** The tabs under the SQL that an address may open with `?tab=`. */
+export const MODEL_TABS = ["preview", "columns", "tests", "access"] as const;
 /** A model as the editor opened it: what is deployed, and the draft over it. */
 interface Opened {
   deployed: Deployed | undefined;
@@ -696,7 +698,15 @@ function OpenModel({
 
   // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
   const memory = useWorkbenchMemory(root, "model");
-  const setTab = memory.setTab;
+  // A link may open one tab (`?tab=columns`, the assistant's links): it is shown until another
+  // tab is chosen, which is then kept as every choice is.
+  const [askedTab, setAskedTab] = useQueryValue("tab");
+  const tab =
+    askedTab && (MODEL_TABS as readonly string[]).includes(askedTab) ? askedTab : memory.tab;
+  const setTab = (next: string) => {
+    memory.setTab(next);
+    if (askedTab !== null) setAskedTab(null);
+  };
   // What a code model reads, in a sheet beside the rail: the one part still edited in one (#679).
   const [editingReads, setEditingReads] = useState(false);
   // ----- Its columns (#682): each on its row, with its tests and whether a rule uses it. -----
@@ -1538,7 +1548,7 @@ function OpenModel({
       root={root}
       screen="model"
       label="The model's preview and settings"
-      value={memory.tab}
+      value={tab}
       onChange={setTab}
       tabs={[
         {
@@ -1583,9 +1593,9 @@ function OpenModel({
             ]),
       ]}
       end={
-        memory.tab === "tests" ? (
+        tab === "tests" ? (
           testsTab.actions
-        ) : memory.tab === "columns" ? (
+        ) : tab === "columns" ? (
           columnsTab.end
         ) : code || extracting || !maySql ? (
           <span />

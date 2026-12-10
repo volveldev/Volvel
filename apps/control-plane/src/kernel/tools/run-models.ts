@@ -333,7 +333,7 @@ export async function modelRunner(
           scripts
             ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
             : "Runs a model of this workspace by its path."
-        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model in the folder path.`,
+        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model of the pipeline path.`,
         inputSchema: {
           ...run.inputSchema,
           properties: {

@@ -70,7 +70,7 @@ terms:
   - id: volvel-pipeline
     term: pipeline
     aliases: [pipelines]
-    short: A folder of models. Each model runs after the models whose tables it reads.
+    short: The models of one repository folder, with an optional pipeline.yaml that says what they do together. Each model runs after the models whose tables it reads.
   - id: volvel-model-input
     term: input
     aliases: [inputs]
@@ -129,7 +129,7 @@ A :term[model]{id=volvel-model} is where a table's rows come from, and how they 
 
 Apps, dashboards, queries and scripts read a derived table as they read any table. Only its model writes it: a person, the API, a script or an app that tries to change its rows is refused. Change the model, not the rows.
 
-A folder of models is a :term[pipeline]{id=volvel-pipeline}. Each model runs after the models whose tables it reads, so a change reaches every table downstream. A model runs on a schedule, when an input has changed and been quiet for a while, or when someone runs it from the console, the command line or the API. A run that fails its tests keeps the rows the table had. A model is a resource, so it is a draft until it is deployed, and it is written in the console or kept in a repository as a `<path>.model.yaml` file.
+The models that sit together in one folder are a :term[pipeline]{id=volvel-pipeline}, and an optional `pipeline.yaml` there says what they do together. Each model runs after the models whose tables it reads, so a change reaches every table downstream. A model runs on a schedule, when an input has changed and been quiet for a while, or when someone runs it from the console, the command line or the API. A run that fails its tests keeps the rows the table had. A model is a resource, so it is a draft until it is deployed, and it is written in the console or kept in a repository as a `<path>.model.yaml` file.
 
 ## Who may do what
 

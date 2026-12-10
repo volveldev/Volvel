@@ -1005,6 +1005,23 @@ for (const [where, status] of await Promise.all(
   console.log(`   ${where}: ${status}`);
 }
 
+// The sandbox's supplies pipeline is then taken over in the console, as Maya would with Take
+// over…: each of its models and its pipeline.yaml is drafted as it was deployed, and the drafts
+// are deployed. It is kept in the console from then on, so the Pipelines list says "Console" for
+// it and "Repository" for the others. Nothing in it changes, so a later deploy of the repository
+// to the sandbox is not refused: it takes the pipeline back.
+step("Maya takes the supplies pipeline over in the sandbox");
+const takenOver = ["supplies/vetsupply_orders", "supplies/order_lines", "supplies"];
+for (const path of takenOver) {
+  const { kind, schemaVersion, body } = await maya.get(`${D}/resources/${path}`);
+  await maya.put(`${D}/drafts/${path}`, { kind, schemaVersion, body });
+}
+await maya.post(`${D}/changes/deploy`, {
+  paths: takenOver,
+  message: "Take the supplies pipeline over in the console",
+});
+console.log(`   ${takenOver.join(", ")}: kept in the console`);
+
 // The VetBase pipeline (platform/vetbase/): an extract, read on a worker, copies the old records'
 // visits, merging on the visit's number and reading only those changed since the last copy; a SQL
 // model counts each clinic's visits a day, partitioned by month. Maya runs it once in each

@@ -46,3 +46,21 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The run page opens on the failed model and says "Failed at *model*:"; the Re-run menu, Retry this model and Retry from here; the new run says Retry of a run; the row menu has Retry what failed… and Run again…; Retry what failed leaves out a skipped model; each retry from the run page names the models | apps/console/src/pipelines/PipelineRunPage.tsx:79-86,141-163,236-394,700-728; apps/console/src/screens/Runs.tsx:661-684; apps/control-plane/src/kernel/pipelines.ts:477-518 | second agent, from the code, 2026-12-04 | holds |
+
+## Checked again for #686, 2026-12-10
+
+Code as of commit `59ff3e24` (branch build/686-pipelines-docs). Written by the page's writer, who walked it on `http://localhost:8686`; a second agent has not yet checked these rows. The rows above stand unless a row below replaces it.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Pipelines shows the status as **Last run** (**Tests failing**), the list's chips are **All**, **Needs attention**, **Has drafts**; **Needs attention** counted the failing pipeline (replaces the **Health** and **Failing** claim) | CO/kit/status.tsx:148; CO/screens/Pipelines.tsx:276; CO/kit/pipelines.tsx:108, 583; seen in the run | writer, walked 2026-12-10 | holds |
+| A SQL test's failure: "The test "no_big_days" found 133 rows that break its rule: No day bills more than 100,000 cents." in the run's **Result** | seen in the run (`/runs`, Kind Models) | writer, walked 2026-12-10 | holds |
+| Operate > Runs: pressing a row's **State** cell opens the panel (`?run=`) with **Asked for**, **Started**, **Finished**, **Started by** ("By hand, from the console"), **Version**, then **Open full view** | CO/screens/Runs.tsx:668-672, 1379; seen in the run | writer, walked 2026-12-10 | holds |
+| The run's page: "Failed at *model*: …", **List** / **Graph**, a model's **Why its rows were not kept**, **Retry this model**, **ROWS** (Read, Its SELECT gave, Written), **TESTS** with **The rule's SQL**, the failing rows "The first 20 of the 133 rows its SELECT gave.", **THE STATEMENT THAT RAN** | CO/pipelines/PipelineRunPage.tsx:176, 218, 719; seen in the run | writer, walked 2026-12-10 | holds |
+| **Re-run** menu: **Retry what failed (1 model)…**, **Again, as asked…** | CO/pipelines/PipelineRunPage.tsx:303, 436; seen in the run | writer, walked 2026-12-10 | holds |
+| A derived table whose last run's tests failed: **Status** "Tests failing", "Its last run's tests failed, so its rows were not kept. Readers see the rows of its last good run."; its **Tests** tab lists each test with **Passed**/**Failed**, "133 rows", **The rule's SQL**; **History** shows **Tests failing** and the message | CO/kit/pipelines.tsx:231; CO/pipelines/DerivedTable.tsx:565; seen in the run | writer, walked 2026-12-10 | holds |
+| The editor's **Tests** tab: "Failed at 11:43 · 133 rows broke it · Show the rows"; the rail "1 of 6 tests failed at 11:43: its rows were not kept" | CO/pipelines/ModelTests.tsx:937; seen in the run | writer, walked 2026-12-10 | holds |
+| A model that merges tests only the rows a run adds or changes; a run that wrote no row passes | `develop/reference/pipelines/models-in-detail.md` (Tests); seen in the run (a failing test passed on a rerun of a merge model) | writer, walked 2026-12-10 | holds |
+| The editor autosaves; **Deploy draft** then **Deploy**; **Review** at the top | CO/pipelines/ModelRun.tsx:302; seen in the run (replaces **Save**, **Review and deploy**, **Deploy the 1 chosen** in the fix steps) | writer, walked 2026-12-10 | holds |
+| The rail says "Never deployed. It runs once you deploy it." for a model only a draft makes | CO/pipelines/ModelRail.tsx:376 | writer, walked 2026-12-10 | holds |
+| "Failed" with "The key (day) is given more than once by the SELECT: 49 keys, in 139 rows, … Nothing was written." in **Result** and on the rail (**Open the run**) | seen in the run (CP/kernel/data/model-run.ts) | writer, walked 2026-12-10 | holds |

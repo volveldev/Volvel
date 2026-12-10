@@ -80,3 +80,30 @@ The page was rewritten for the model editor's shell: the header, the description
 | Deploy draft asks "Deploy *path*?" and deploys this path alone | MRun:191-215 | writer | holds |
 | The rail is a column from 1280 px (`WIDE.inspector`), a Settings tab below it; on a phone Backfill and Deploy draft leave the header | ME:678-679,1468; `kit/layout.tsx:40` | writer, walk at 768 and 390 | holds |
 | Permissions: Run and Backfill need `model_run:write` | MRun:~110-125; ME `useMay` | writer | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The editor's **Run ▾** has **Run this model**, **Run what it reads, then it** and **Run it and what reads it**; no full refresh there | `screens/ModelEditor.tsx:1006-1013`; `pipelines/ModelRun.tsx:29-33,88-92` | writer (#686), 2026-12-10 | holds (corrected from "Run it") |
+| The rail runs in the order Status, Draft, How it updates, When it runs, Lineage, Columns, Tests, Who sees its rows | `pipelines/ModelRail.tsx:217,382,559,716,882,958,1016,1068` | writer (#686), 2026-12-10 | holds; walked (revenue/daily_by_clinic) |
+| A model that reads another says "After vetbase/visits" and "And whenever someone presses Run." | walked, `/pipelines/edit/vetbase/daily_visits` | writer (#686), 2026-12-10 | holds; walked |
+| Next runs say "Next:", or "Once resumed:" while it is paused | `pipelines/WhenItRuns.tsx:393` | writer (#686), 2026-12-10 | holds; walked |
+| The How it updates popover: five options and their sentences; **Store by**: Nothing, Day, Week, Month; "Pick Rewrite recent days or a By column first."; footer "Writes writeMode · mergeKey · history · incremental · partition · keep" | walked; `pipelines/ModelEditors.tsx:31-39` | writer (#686), 2026-12-10 | holds; walked |
+| The When it runs popover: **Schedules**, **Also run when … change**, **If it falls behind**, footer "Writes triggers · freshness" | walked; `pipelines/ModelEditors.tsx:40-44` | writer (#686), 2026-12-10 | holds; walked |
+| Columns, Tests, Access tabs with counts and footers "Writes columns · display · indexes · tests", "Writes tests", "Writes rules" | walked; `pipelines/ModelColumns.tsx:37`; `pipelines/ModelEditors.tsx:45-46` | writer (#686), 2026-12-10 | holds; walked |
+| Test kinds are **Not empty**, **Unique**, **One of**, **Points to**, **SQL** | `pipelines/testWords.tsx:12-17` | writer (#686), 2026-12-10 | holds |
+| Access cards **Anyone who can read data**, **Rules decide**, **Only the all-rows permission** | `screens/RowRules.tsx:793-833` | writer (#686), 2026-12-10 | holds |
+| The thin bar says "Read-only. The repository owns this model; change it there, or take it over to change it here." with **Take over…** | `kit/ReadOnlyBar.tsx:54` | writer (#686), 2026-12-10 | holds; walked |
+| **SQL** and **File** tabs; **Show** is the control's label | `screens/ModelEditor.tsx:1092-1097` | writer (#686), 2026-12-10 | holds |
+| **Backfill…** is in the header for a deployed model that reads only new rows, and opens one sheet, **Backfill *path***, "Runs the model again over months you pick, oldest first." | `pipelines/ModelBackfill.tsx:94-106`; `pipelines/Backfill.tsx:489-493` | writer (#686), 2026-12-10 | holds; walked |
+| Months: a row of months per year, all years in one grid; weeks: a year with Previous/Next; days: a month with Previous/Next | `pipelines/Backfill.tsx:436-480` | writer (#686), 2026-12-10 | holds; walked (months) |
+| Quick picks: This month, Last 3 months, Every month with rows; This week, Last 4 weeks, Every week with rows; Today, Last 7 days, Every day with rows | `pipelines/backfillPicks.ts:289-302` | writer (#686), 2026-12-10 | holds; walked (months) |
+| Legend: Has rows, No rows, Picked, Last backfill, Older than it keeps (n) | walked; `pipelines/Backfill.tsx:633-650` | writer (#686), 2026-12-10 | holds; walked |
+| The sentence "It's stored by month, so you pick whole months; click or drag. Months are in UTC."; **Each run reads** A day / A week / A month for a model not stored | `pipelines/Backfill.tsx:477-486,548-560` | writer (#686), 2026-12-10 | holds; walked |
+| **Rebuild what reads it, after**, "· nothing reads it"; **What it will do**, "Pick the months to rebuild."; "Backfill 1 of 2" | `pipelines/Backfill.tsx:595-601,1063,1088` | writer (#686), 2026-12-10 | holds; walked |
+| Foot: "Last backfill: May 2023, 53 rows", **Cancel**, **Backfill** or **Backfill 3 months**; "Started a backfill of *path*, 3 months."; "No rows yet: run it first, or pick what to fill." | `pipelines/Backfill.tsx:317,344,385-394,569` | writer (#686), 2026-12-10 | holds; walked (foot, Cancel, Backfill) |
+| The page's pipeline links go to `pipeline-page` and `lineage` | `packages/docs/content/console/reference/screens/build/model-editor.md` | writer (#686), 2026-12-10 | holds |
+| The screenshot `console/backfill-months` replaces `console/backfill-sheet` | `packages/docs/shots/pipelines.mjs` | writer (#686), 2026-12-10 | to check when the lead's shots are in |

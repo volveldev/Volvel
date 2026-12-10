@@ -43,3 +43,11 @@ Checked by the writer on 2026-12-06. No second agent: the owner asked that this 
 | --- | --- | --- | --- |
 | A model's rows come from a SELECT, code run on a worker, or a data source's table read by a worker; it may keep each version of a row | `packages/manifest/src/kinds.ts:1674,1792` | writer, 2026-12-06 | holds |
 | Removed: "A model is one SELECT over a workspace's tables", which 0.11 made false (POLISH-009) | — | writer, 2026-12-06 | corrected |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The glossary term `volvel-pipeline`: the models of one repository folder, with an optional `pipeline.yaml` that says what they do together; each model runs after the models whose tables it reads | `packages/manifest/src/kinds.ts:2298`; `packages/sql/src/models.ts:96` | writer (#686), 2026-12-10 | holds |

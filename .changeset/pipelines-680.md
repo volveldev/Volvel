@@ -16,5 +16,4 @@
   pipeline's page, a derived table's page, a run's page and the assistant's card now say "Rebuilds
   the whole table.", "Adds rows.", "Rewrites the last 2 days, by day, stored by month.", "Updates
   rows by day + clinic." or "Keeps every version by code.", in place of "Replaces all rows." and
-  "Merges on day.". The new-model page's **Write mode** is now **How it updates**, with the same
-  option names.
+  "Merges on day.".

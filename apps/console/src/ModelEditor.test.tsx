@@ -952,3 +952,13 @@ test("a code model from the repository is read-only, with no preview", async () 
   expect(screen.queryByRole("button", { name: /^Preview/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Deploy draft" })).toBeNull();
 });
+
+test("an address with ?tab= opens that tab, and choosing another takes it out of the address (#686)", async () => {
+  history.replaceState(null, "", "/?tab=tests");
+  open();
+  await screen.findByText("Checks pass");
+  expect(screen.getByRole("tab", { name: /^Tests/ }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: /^Columns/ }));
+  expect(screen.getByRole("tab", { name: /^Columns/ }).getAttribute("aria-selected")).toBe("true");
+  expect(location.search).toBe("");
+});

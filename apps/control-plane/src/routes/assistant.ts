@@ -25,7 +25,7 @@ import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id, TenantParams } from "./shared.js";
 
-/** The most flows, scripts, models and model folders a tenant admin may list as run without asking. */
+/** The most flows, scripts, models and pipelines a tenant admin may list as run without asking. */
 const UNASKED_MAX = 200;
 
 const Provider = Type.Union(
@@ -77,23 +77,26 @@ const UnaskedRun = Type.Union([
   }),
   Type.Object({
     kind: Type.Literal("model_folder"),
-    path: Type.String({ description: "The folder's path, with no slash at either end." }),
+    path: Type.String({
+      description: "The pipeline's path, its folder's, with no slash at either end.",
+    }),
     models: Type.Integer({
       description:
-        "The models deployed under it now, in it or a folder inside it. Each runs without asking.",
+        "The models deployed under it now, in it or a pipeline inside it. Each runs without asking.",
     }),
     workspace: UnaskedWorkspace,
   }),
 ]);
 
-/** A model folder in the list sent: its workspace and its path. */
+/** A pipeline in the list sent (`model_folder`): its workspace and its folder's path. */
 const UnaskedFolder = Type.Object({
   workspaceId: Id,
   folder: Type.String({
     minLength: 1,
     maxLength: 300,
     pattern: "^[^/]+(/[^/]+)*$",
-    description: "A folder of models, such as `reports`: every model under it is listed.",
+    description:
+      "A pipeline, by its folder's path, such as `reports`: every model in it, and in the pipelines inside it, is listed.",
   }),
 });
 
@@ -143,7 +146,7 @@ const Settings = Type.Object({
   thinking: Thinking,
   runWithoutAsking: Type.Array(UnaskedRun, {
     description:
-      "The flows, scripts, models and model folders the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person. A run of several models goes without asking only when each is listed, itself or by a folder it is in.",
+      "The flows, scripts, models and pipelines (`model_folder`) the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person. A run of several models goes without asking only when each is listed, itself or by a pipeline it is in.",
   }),
 });
 
@@ -242,7 +245,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       };
     };
 
-    /** The flows, scripts, models and model folders the assistant may run without asking. */
+    /** The flows, scripts, models and pipelines the assistant may run without asking. */
     const unaskedOf = async (tenantId: string) => {
       const folders = await db
         .selectFrom("assistant_unasked_folder as f")
@@ -405,7 +408,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               Type.Array(Type.Union([Id, UnaskedFolder]), {
                 maxItems: UNASKED_MAX,
                 uniqueItems: true,
-                description: `The whole list the assistant may run without asking in Auto, up to ${UNASKED_MAX}: flows, scripts and models by resource id, each deployed in this tenant, and model folders as \`{workspaceId, folder}\`, each holding a deployed model.`,
+                description: `The whole list the assistant may run without asking in Auto, up to ${UNASKED_MAX}: flows, scripts and models by resource id, each deployed in this tenant, and pipelines as \`{workspaceId, folder}\`, each holding a deployed model.`,
               }),
             ),
           }),
@@ -531,7 +534,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   .executeTakeFirst();
                 if (!held) {
                   throw badRequest(
-                    `No model is deployed in the folder \`${one.folder}\` of that workspace, so it cannot be listed. Read the settings again.`,
+                    `No model is deployed in the pipeline \`${one.folder}\` of that workspace, so it cannot be listed. Read the settings again.`,
                   );
                 }
                 return { workspaceId: one.workspaceId, path: one.folder };

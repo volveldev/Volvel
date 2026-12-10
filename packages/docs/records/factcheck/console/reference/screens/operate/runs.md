@@ -96,3 +96,11 @@ Lines are current at this fix's branch, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | **Retry what failed…** from the row menu asks "Retry what failed?", finds the run's models while it asks and names them as the run page does ("Runs again: *model*, *model*."), with "Each model reads its inputs again, on what is deployed now."; until then "Finding the models that run again…"; on a failure, why, that the retry still runs every model that failed, failed its tests, was blocked or was canceled, and **Look again** | apps/console/src/screens/Runs.tsx:661-672; apps/console/src/screens/runAgain.ts:150-168; apps/console/src/screens/ModelsAgain.tsx:10-59; apps/console/src/pipelines/runs.ts:98-100 | writer, from the code and in a browser | corrected: the page said the row menu does not name them |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The chip says **In the pipeline** and the row menu **Only runs in the pipeline** *name*; the address key stays `folder` | `screens/Runs.tsx:791,1053` | writer (#686), 2026-12-10 | holds |

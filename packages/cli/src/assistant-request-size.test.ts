@@ -76,7 +76,10 @@ import { buildRepository } from "./build.js";
 // reads, then it" and "run the pipeline" are the runs the person confirms on a card and Auto gates,
 // as the console's Run menu offers them. `run`'s sentence of a model's options was made shorter to
 // carry them (+326 before).
-const BUDGET = 25_700;
+// #686 took it to 25,878 (+182) with no new tool: the instructions say what a pipeline is (the
+// models in one folder, with a page and an optional pipeline.yaml) and never to call it a folder,
+// since the console, the docs and the Auto list say pipeline; `run`'s `pipeline` says it too.
+const BUDGET = 25_900;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

@@ -222,7 +222,7 @@ export function Lineage({
         title="No pipelines yet"
         text={
           <>
-            A pipeline is a folder of models that build tables from other tables. In the repository,
+            A pipeline is a set of models that build tables from other tables. In the repository,
             add <Code>{"<pipeline>/<model>.model.yaml"}</Code> and run <Code>volvel deploy</Code>.
           </>
         }
@@ -317,6 +317,7 @@ function LanesPanel({
   return (
     <div
       data-lineage=""
+      data-canvas=""
       // panel-allowed: lineage's canvas is the one scroll region of the screen, not a card.
       className="relative min-h-0 flex-1 overflow-y-auto rounded-panel border border-line bg-structure p-4 md:p-8"
     >

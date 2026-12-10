@@ -68,7 +68,7 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    ```
 
    `--upstream` runs every model the one you name reads, directly or not, extracts included, in the order they read each other, and then it, in one pipeline run. A table people fill is not a model, so it is read as it is. With `--downstream` too, it runs the whole line: what the model reads, the model, and what reads it. `--upstream` does not go with `--to`, nor with a backfill's `--from`.
-5. Run a whole pipeline, every model in its folder:
+5. Run a whole pipeline, every model in it:
 
    ```bash
    volvel run --pipeline revenue --tenant fernhill --workspace sandbox
@@ -81,7 +81,7 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    Succeeded.
    ```
 
-   `--pipeline` takes the folder's path in place of a model. Each deployed model in the folder runs, in the order they read each other; a model in a folder inside it is not one of them. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped. `--pipeline` does not go with a model's path, `--upstream`, `--to` or `--from`.
+   `--pipeline` takes the pipeline's path, which is its folder's, in place of a model. Each deployed model of the pipeline runs, in the order they read each other; a model in a pipeline inside it is not one of them. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped. `--pipeline` does not go with a model's path, `--upstream`, `--to` or `--from`.
 6. To see what a run would do before you start it, add `--check`:
 
    ```bash
@@ -155,7 +155,7 @@ The model you name runs even when it is paused. A paused model that the run reac
 - **`There is no deployed model "revenue/nothing" in sandbox. Deploy it first, or check its path.`** The path is not a model of the workspace's deployed version. `volvel build` lists the paths of the models in the repository. With `--to`, the path named is the one that is not deployed, whichever it is: the model you run or one of the models after it.
 - **`--downstream and --to cannot be used together.`** Use one. So it is for `--upstream` and `--to`, and for `--upstream` and `--from`.
 - **`Run a model or a pipeline, not both`.** Give the model's path, or `--pipeline`.
-- **`Could not run the pipeline nothing. The pipeline "nothing" has no deployed models, so there is nothing in it to run.`** No deployed model is in that folder. Check its path: it is the folder, such as `revenue`, not a model's path.
+- **`Could not run the pipeline nothing. The pipeline "nothing" has no deployed models, so there is nothing in it to run.`** No deployed model is in that pipeline. Check its path: it is the pipeline's, such as `revenue`, not a model's path.
 - **A refusal that names `model_run:write`.** Ask a workspace admin for it.
 - **`Could not run revenue/clinic_summary. "revenue/daily_by_clinic" does not read "revenue/clinic_summary", directly or not, so no run from it reaches it.`** A model named by `--to` does not read the model you ran. `--to` goes from the model you run to models that read it.
 

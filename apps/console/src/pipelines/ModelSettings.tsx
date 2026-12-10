@@ -1,10 +1,9 @@
 /**
  * The model editor's settings (#403), each where the file has it, so that what they show is what
- * the file says (parity): what it reads and what it is for. How it updates is
+ * the file says (parity): what it reads. The description is edited under the name (#679). How it updates is
  * `HowItUpdates.tsx` (#680), when it runs `WhenItRuns.tsx` (#681), its tests `ModelTests.tsx` (#683),
  * who sees its rows `ModelAccess.tsx` (#684).
  */
-import { TextAreaField } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { SectionLabel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
@@ -18,14 +17,7 @@ import {
 } from "./model.ts";
 
 /** A part of the model's settings, as the rail opens them (#679). */
-export type SettingsPart =
-  | "lineage"
-  | "updates"
-  | "runs"
-  | "tests"
-  | "columns"
-  | "access"
-  | "about";
+export type SettingsPart = "lineage" | "updates" | "runs" | "tests" | "columns" | "access";
 
 /** A column the derived table will have: its name, and its type once a preview has said it. */
 export interface KnownColumn {
@@ -106,9 +98,6 @@ export function InputChip({
 
 export function ModelSettings({
   link,
-  body,
-  change,
-  readOnly,
   inputs,
   problems,
   onReveal,
@@ -199,20 +188,6 @@ export function ModelSettings({
               ))}
             </ul>
           )}
-        </Part>
-      ) : null}
-
-      {show("about") ? (
-        <Part label="About" problems={of("description")}>
-          <TextAreaField
-            name="description"
-            label="What it is for"
-            rows={2}
-            maxLength={500}
-            disabled={readOnly}
-            value={body.description ?? ""}
-            onChange={(text) => change({ description: text }, "the description", "description")}
-          />
         </Part>
       ) : null}
     </div>

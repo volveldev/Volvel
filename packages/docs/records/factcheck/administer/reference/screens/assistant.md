@@ -47,3 +47,14 @@ Code as of commit `74f468b4` plus the branch `feat/267-assistant-settings`, 2026
 | Thinking: Light, Standard (the default) or Thorough, each with its line, and the hint under them | apps/console/src/screens/AssistantSettings.tsx:55, :609, :616; apps/control-plane/src/routes/assistant.ts:75, :215 | writer, code and run, 2026-12-02 | holds |
 | Thinking is saved with the save bar and audited as assistant.settings_changed with thinking | apps/console/src/screens/AssistantSettings.tsx:352; apps/control-plane/src/routes/assistant.ts:496 | writer, code, 2026-12-02 | holds |
 | Usage: "By thinking:" with the tokens used and written at each setting used this month | apps/console/src/screens/AssistantSettings.tsx:962; apps/control-plane/src/routes/assistant-conversations.ts:759; apps/control-plane/src/kernel/conversations.ts:220 | writer, code and run, 2026-12-02 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The list says "A pipeline covers every model in it, and in the pipelines inside it." | `screens/AssistantSettings.tsx:786` | writer (#686), 2026-12-10 | holds |
+| A row shows Flow, Script, Model or Pipeline, the path, the title and "in <workspace>"; a pipeline's row says how many models are in it now or "No model is deployed in it now" | `screens/AssistantSettings.tsx:100-110,795-815` | writer (#686), 2026-12-10 | holds |
+| Add offers each pipeline a deployed model is in as "Pipeline reports (2 models)" | `screens/AssistantSettings.tsx:918-924` | writer (#686), 2026-12-10 | holds |
+| A pipeline is listed by its path, as the API's `folder`; a model deployed in it later runs without asking | `screens/AssistantSettings.tsx:88-92` | writer (#686), 2026-12-10 | holds |

@@ -44,6 +44,13 @@ describe("assistantContext", () => {
     });
   });
 
+  test("a pipeline's page gives the pipeline object (#686)", () => {
+    expect(contextOf({ path: `${at}/pipelines/p/revenue`, search: "" }).object).toEqual({
+      kind: "pipeline",
+      ref: "revenue",
+    });
+  });
+
   test("on a run page it gives the run the page registered", () => {
     window.history.replaceState(null, "", `${at}/runs/${RUN}?tab=logs`);
     setSectionTopic("operate-runs");

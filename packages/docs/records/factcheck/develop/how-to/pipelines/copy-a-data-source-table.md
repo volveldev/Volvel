@@ -35,3 +35,12 @@ Checked by the writer on 2026-12-06, from the code merged from `main` and the wa
 | **Preview**: 20 rows, the source's own text, nothing written | `apps/console/src/pipelines/ExtractEditor.tsx:638-720`; walk | writer, 2026-12-06 | holds |
 | The source's table is a card before the extract, with **Open the data source** | `.changeset/pipelines-527.md` | writer, 2026-12-06 | holds |
 | `data_source:read` to read the tables and preview | `packages/docs/content/console/reference/screens/build/model-editor.md` (permissions) | writer, 2026-12-06 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline's page shows the source's table as a dashed card under **From**, with its source's name; the editor's tabs are **SQL** and **File** | `pipelines/PipelinePage.tsx:1331-1333,1453-1460`; `screens/ModelEditor.tsx:1092-1097` | writer (#686), 2026-12-10 | holds |
+| `vetbase/` is a folder of the repository | `examples/fernhill/platform/vetbase/` | writer (#686), 2026-12-10 | holds |

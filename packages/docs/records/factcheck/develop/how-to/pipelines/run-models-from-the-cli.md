@@ -44,3 +44,11 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | `volvel runs <pipeline run id>` shows "Pipeline run of *model*: *status*" and a line for each model, `--json` prints `pipelineRun` and `modelRuns`; a script run's ID shows that run; `Nothing was kept.` when a model's rows were not kept and it has no error; exit 130 says `volvel runs <id> --tenant … --workspace …`; with `--to`, the path reported as not deployed is the one named | packages/cli/src/model-run.ts:43-53,107-112,187-190,202-224; packages/cli/src/cli.ts:1103-1107 | second agent, from the code, 2026-12-04 | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `--pipeline` takes the pipeline's path, which is its folder's | `packages/cli/src/model-run.ts`; `packages/cli/src/commands.ts` | writer (#686), 2026-12-10 | holds (prose only; the output was not rerun) |

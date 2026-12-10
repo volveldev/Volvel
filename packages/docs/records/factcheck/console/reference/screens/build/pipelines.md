@@ -38,3 +38,21 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | --- | --- | --- | --- |
 | Without `model_run:read` the notice reads "…they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant."; Health and Last cascade say Not known | apps/console/src/kit/pipelines.tsx:350-359; apps/console/src/screens/Pipelines.tsx:138,169,188,267,293 | second agent, from the code, 2026-12-04 | corrected: the page left out "the permission to see the runs of models (" and ")" |
 | Without `resource:write`, the dev empty state says "Models are added from the tenant's repository, as `<path>.model.yaml` files and `volvel deploy`, or here by someone who may change this workspace's resources. A folder of models is a pipeline." with no New model (#500) | `apps/console/src/screens/Pipelines.tsx:230-250`; walk as a member without `resource:write`, 1440/768/390 | writer (#500), 2026-12-04 | holds |
+
+## Edits for #686 (pipelines list, lineage moved out)
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Lineage is now a page of its own, `lineage`; this page keeps the list and links to it | `packages/docs/content/console/reference/screens/build/lineage.md` | writer (#686), 2026-12-10 | holds |
+| A pipeline is the models directly in one folder, with an optional `pipeline.yaml` in it | `packages/manifest/src/kinds.ts:2298`; `packages/manifest/src/files.ts:45-50` | writer (#686), 2026-12-10 | holds |
+| Title **Pipelines**; sentence "Each pipeline is a set of models that build tables from other tables. Open one to see its models in order." | `screens/Pipelines.tsx:208-210` | writer (#686), 2026-12-10 | holds; walked |
+| **New pipeline** asks for **Name** and **What it is for** (500 characters at most) and saves a draft of `pipeline.yaml`; a draft file with no model is refused at deploy | `screens/Pipelines.tsx:788-870`; `packages/manifest/src/bundle-check.ts:652`; `packages/cli/src/build.test.ts:692` | writer (#686), 2026-12-10 | holds (the refusal also run with `volvel build`) |
+| Chips **All**, **Needs attention**, **Has drafts**; the box "Find a pipeline, model or table" | `screens/Pipelines.tsx:255-280` | writer (#686), 2026-12-10 | holds; walked |
+| Columns **Pipeline**, **Models**, **Starts**, **Last run**, **Next run**, **Lives in**; Next run and Lives in drop at narrow widths | `screens/Pipelines.tsx:347-362` | writer (#686), 2026-12-10 | holds; walked |
+| **Lives in** says Repository, Console or Both | `kit/status.tsx:341-344` | writer (#686), 2026-12-10 | holds; walked (supplies and docswalk say Console) |
+| Empty states: "No pipelines yet" with New pipeline and Model, and "Or write `<pipeline>/<model>.model.yaml` …"; production's "Pipelines reach a production workspace by promotion…" | `screens/Pipelines.tsx:296-324` | writer (#686), 2026-12-10 | holds |
+| "No pipeline matches" with "Nothing is named …", "No model needs attention: none failed, and none is behind.", "No pipeline has a draft." and **Show every pipeline** | `screens/Pipelines.tsx:326-345` | writer (#686), 2026-12-10 | holds |
+| The models at the top are one group, **Not in a pipeline**, with no **Open** | `pipelines/Lineage.tsx:594,680`; `screens/Pipelines.tsx` (`PipelineRows`) | writer (#686), 2026-12-10 | holds |
+| A pipeline's page is `pipeline-page`; the old link `pipeline-graph` is gone | `packages/docs/content/console/reference/screens/build/pipeline-page.md` | writer (#686), 2026-12-10 | holds |

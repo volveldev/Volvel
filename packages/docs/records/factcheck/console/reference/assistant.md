@@ -76,3 +76,12 @@ Code as of branch `docs/270-assistant-docs-walks-measures`, 2026-12-02. Written 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | `set_up_binding` sets up a PostgreSQL, MySQL or SQL Server source | `apps/control-plane/src/kernel/assistant/binding-tools.ts:217`; `e2e/assistant.spec.ts` "#601: VetSupply's MySQL is set up on a card…", passed on the walk instance | writer, run | holds |
+
+## Edits for #686
+
+Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pass, 2026-12-10. Paths are under `apps/console/src` unless they start `packages/` or `apps/`. Checked against the code by the writer, and against the walk instance (Fernhill's sandbox, http://localhost:8686, 1440 px, light) where the claim says walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| In Auto, a model's run goes without a card when a tenant admin listed the model or a pipeline it is in (or a pipeline inside the listed one) | `screens/AssistantSettings.tsx:86,786,860-862` | writer (#686), 2026-12-10 | holds |
+| A tenant admin lists flows, scripts, models and pipelines | `screens/AssistantSettings.tsx:86,108` | writer (#686), 2026-12-10 | holds |

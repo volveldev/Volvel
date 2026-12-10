@@ -7,7 +7,7 @@ since: "0.10"
 
 A run of models, a request to run one model or several, has a page of its own at `pipeline-runs/<id>` in its workspace. It lists the models of the run in the order they run, draws them as a graph, and shows the run of the model chosen: what it read and wrote, how its tests went, and the statement that ran. A script run or a flow run has [a page of its own](run-page).
 
-The page is reached from the [Runs](runs) list (a model run's row, its **Open** item, or **Open full view** in the inspector), from **Open the run** in the message after **Run** on [a pipeline's page](../build/pipeline-graph), from its **Runs** tab, from the time of a run in the **History** of a [derived table](../data/derived-table), from a pinned or recent entry, from an audit entry, from the assistant's card for a run, or by its address. A model's run has an address too, `pipeline-runs/<id>/models/<model run id>`, which opens the page on that model and can be shared. If the run has no such ID, the page says it is not found and links to **Go to the runs of models**.
+The page is reached from the [Runs](runs) list (a model run's row, its **Open** item, or **Open full view** in the inspector), from **Open the run** in the message after **Run** on [a pipeline's page](../build/pipeline-page), from its **Runs** tab, from the time of a run in the **History** of a [derived table](../data/derived-table), from a pinned or recent entry, from an audit entry, from the assistant's card for a run, or by its address. A model's run has an address too, `pipeline-runs/<id>/models/<model run id>`, which opens the page on that model and can be shared. If the run has no such ID, the page says it is not found and links to **Go to the runs of models**.
 
 ## What the page shows
 
@@ -35,7 +35,7 @@ A run that failed says, above the models, "Failed at *model*:" with the model's 
 
 ### A backfill's progress
 
-A backfill, a run over a range of days in slices, has a panel above the models named for its range, "Backfill, 1 to 28 February 2026, by week". It counts the slices as they end ("2 of 5 slices done, 1 failed, 2 not run", with running and waiting while it goes) with **Show the slices**, which opens the page's **Slices** view: each model's slices as a grid of partitions, newest first, where a cell shows its run and a range of cells can be run again in the backfill's sheet. On a phone the panel is shown as it is: a backfill's progress and history are followed at every width, and one is started from a tablet's width up, from [a pipeline's page](../build/pipeline-graph), [the model editor](../build/model-editor) or [a derived table's page](../data/derived-table).
+A backfill, a run over a range of days in slices, has a panel above the models named for its range, "Backfill, 1 to 28 February 2026, by week". It counts the slices as they end ("2 of 5 slices done, 1 failed, 2 not run", with running and waiting while it goes) with **Show the slices**, which opens the page's **Slices** view: each model's slices as a grid of partitions, newest first, where a cell shows its run and a range of cells can be run again in the backfill's sheet. On a phone the panel is shown as it is: a backfill's progress and history are followed at every width, and one is started from a tablet's width up, from [a pipeline's page](../build/pipeline-page), [the model editor](../build/model-editor) or [a derived table's page](../data/derived-table).
 
 ### The models of the run
 
@@ -116,7 +116,7 @@ A control held back says "It needs `model_run:write`." and whom to ask for acces
 
 - [Runs](runs): the list, with each model run's row and inspector.
 - [The run page](run-page): the page of a script run or a flow run.
-- [A pipeline's page](../build/pipeline-graph): where a run starts.
+- [A pipeline's page](../build/pipeline-page): where a run starts.
 - [Derived table](../data/derived-table): the table a model builds, and its **History**.
 - [Find out why a run failed](../../../how-to/pipelines/find-out-why-a-run-failed)
 - [How pipelines work](../../../explanation/pipelines/how-pipelines-work)

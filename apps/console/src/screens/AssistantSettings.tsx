@@ -82,7 +82,8 @@ interface UnaskedWorkspace {
 }
 /**
  * What the assistant may start without asking: a deployed flow, script or model, by its id, or a
- * folder of models, which covers each model under it (#497).
+ * pipeline, which covers each model in it and in the pipelines inside it (#497). The API keeps its
+ * stored kind, `model_folder`; the screen says "Pipeline" (#686, decision 8 of #687).
  */
 type Unasked =
   | {
@@ -94,20 +95,20 @@ type Unasked =
     }
   | { kind: "model_folder"; path: string; models: number; workspace: UnaskedWorkspace };
 
-/** One listed run's key: its resource, or its folder in its workspace. */
+/** One listed run's key: its resource, or its pipeline in its workspace. */
 const unaskedKey = (one: Unasked) =>
   "resourceId" in one ? one.resourceId : `${one.workspace.id}:${one.path}/`;
-/** How the route takes a listed run: a resource by its id, a folder by workspace and path. */
+/** How the route takes a listed run: a resource by its id, a pipeline by workspace and path. */
 const unaskedSent = (one: Unasked) =>
   "resourceId" in one ? one.resourceId : { workspaceId: one.workspace.id, folder: one.path };
 const KIND_NAME: Record<Unasked["kind"], string> = {
   flow: "Flow",
   script: "Script",
   model: "Model",
-  model_folder: "Model folder",
+  model_folder: "Pipeline",
 };
-/** A listed run's path as the list shows it: a folder ends with a slash. */
-const shownPath = (one: Unasked) => (one.kind === "model_folder" ? `${one.path}/` : one.path);
+/** A listed run's path as the list shows it. */
+const shownPath = (one: Unasked) => one.path;
 
 interface Usage {
   month: string;
@@ -759,7 +760,7 @@ const sameRuns = (a: Unasked[], b: Unasked[]) =>
   a.length === b.length && a.every((one, at) => b[at] && unaskedKey(one) === unaskedKey(b[at]));
 
 /**
- * The flows, scripts, models and model folders the assistant may start in Auto without asking
+ * The flows, scripts, models and pipelines the assistant may start in Auto without asking
  * (#497): a list to remove from, and a picker to add to. The change is kept in the form and saved
  * with the rest.
  */
@@ -782,7 +783,7 @@ function RunsWithoutAsking({
       <legend className="p-0 font-medium">Runs the assistant may start without asking</legend>
       <p className="m-0 text-body-sm text-ink-muted">
         {autoAllowed
-          ? "In Auto, the assistant starts these flows, scripts and models without waiting for a person. A model folder covers every model in it. A run of several models, such as a model with what reads it, goes without asking only when each model is listed. Every other run waits for a person."
+          ? "In Auto, the assistant starts these flows, scripts and models without waiting for a person. A pipeline covers every model in it, and in the pipelines inside it. A run of several models, such as a model with what reads it, goes without asking only when each model is listed. Every other run waits for a person."
           : "This applies only while Auto is allowed. Auto is turned off, so every run waits for a person."}
       </p>
       {runs.length === 0 ? (
@@ -853,7 +854,7 @@ interface Deployed {
   title?: string | null;
 }
 
-/** Every folder a model path is in, the outermost first: `a/b/m` is in `a` and `a/b`. */
+/** Every pipeline a model path is in, the outermost first: `a/b/m` is in `a` and `a/b`. */
 const foldersOf = (path: string): string[] =>
   path
     .split("/")
@@ -861,8 +862,8 @@ const foldersOf = (path: string): string[] =>
     .map((_, at, parts) => parts.slice(0, at + 1).join("/"));
 
 /**
- * Choose a workspace, then one of its deployed flows, scripts or models, or a folder of its
- * models, that is not listed yet.
+ * Choose a workspace, then one of its deployed flows, scripts or models, or one of its pipelines,
+ * that is not listed yet.
  */
 function AddRun({
   base,
@@ -894,7 +895,7 @@ function AddRun({
   const ofKind = (loaded: typeof flows, kind: Deployed["kind"]) =>
     (loaded.data?.items ?? []).filter((one) => one.kind === kind);
   const deployedModels = ofKind(models, "model");
-  // Each folder a deployed model is in, with how many models are under it.
+  // Each pipeline a deployed model is in, with how many models are under it.
   const folders = new Map<string, number>();
   for (const model of deployedModels) {
     for (const folder of foldersOf(model.path)) folders.set(folder, (folders.get(folder) ?? 0) + 1);
@@ -918,7 +919,7 @@ function AddRun({
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([path, count]) => ({
             value: `folder:${path}`,
-            label: `Model folder ${path}/ (${counted(count, "model")})`,
+            label: `Pipeline ${path} (${counted(count, "model")})`,
             run: { kind: "model_folder", path, models: count, workspace } as Unasked,
           })),
       ].filter((one) => !listed.has(unaskedKey(one.run)))

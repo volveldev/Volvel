@@ -55,7 +55,7 @@ When a change breaks an extract, each SQL model downstream is checked against th
 | The source's page | The findings at the top, under "Changes that break an extract" |
 | The extract's editor | The finding, with what to do |
 | A broken model's editor | "A change in <source> breaks this model: <Postgres's words>" |
-| The pipeline graph | The extract and the models that break are marked, in the graph and its list view |
+| A pipeline's page | The panel of the extract and of each model that breaks says what broke it |
 | The deploy review and `volvel deploy` | A line on the extract and on each model downstream |
 | The workspace's failure alert | Sent once per finding |
 | `volvel sources [<path>]`, `GET …/data-source-schemas/<path>` | The source's tables as last read, their versions, newest first, and the open findings |
