@@ -1,8 +1,8 @@
 {
-  "total": 25696,
+  "total": 25878,
   "sizes": {
-    "the instructions": 3855,
-    "tool run": 1025,
+    "the instructions": 4035,
+    "tool run": 1027,
     "tool start": 496,
     "tool describe": 297,
     "tool list_approvals": 183,
