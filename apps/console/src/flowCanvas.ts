@@ -127,13 +127,12 @@ export const PORT_STRIP = { vertical: 26, horizontal: 88 } as const;
 
 /**
  * A pipeline's cards (decision 0015): a model above its derived table, a table it reads (the
- * plain half), and a folder collapsed into one card. As wide as a step's, so the two graphs read
+ * plain half). As wide as a step's, so the two graphs read
  * alike.
  */
 export const PIPELINE_CARD = {
   model: { width: CARD_WIDTH, height: 124 },
   input: { width: CARD_WIDTH, height: 60 },
-  folder: { width: CARD_WIDTH, height: 88 },
 } as const;
 
 export function cardSize(

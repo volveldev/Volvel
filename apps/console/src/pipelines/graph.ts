@@ -7,7 +7,6 @@ import {
   type ModelRunWindow,
   type ModelStatus,
   modelStatusOf,
-  pipelineStatusOf,
   type WriteCounts,
   type WriteMode,
 } from "../kit/pipelines.tsx";
@@ -17,13 +16,15 @@ import type { SourceFindingMark } from "./model.ts";
 
 /**
  * The pipeline graph's data, apart from React (#404, decision 0015): the workspace's models and
- * the tables they read as one graph, what a model reaches, a model's neighbourhood, folders
- * collapsed into one node, the filters, and the layout. The graph and its list view both draw
- * what this gives, so the two always agree.
+ * the tables they read as one graph, what a model reaches, a model's neighbourhood, the filters,
+ * and the layout. The graph and its list view both draw what this gives, so the two always
+ * agree. Lineage's lanes (`lineage.ts`, decision 0028) are drawn from the same graph.
  */
 
 /** `GET …/models/graph` (#398): each model, what it reads, the edges between models, the run order. */
 export interface ModelGraphAnswer {
+  /** What each pipeline's `pipeline.yaml` says (decision 0027). */
+  pipelines?: { path: string; description: string | null; file: boolean; draft: boolean }[];
   models: {
     path: string;
     folder: string;
@@ -534,85 +535,43 @@ export function matches(node: PipelineNode, search: string): boolean {
   return [node.id, node.folder].some((one) => one.toLowerCase().includes(words));
 }
 
-/** The worst of some statuses, as a collapsed folder says it: the rule the Pipelines list uses. */
-export function worstOf(statuses: readonly ModelStatus[]): ModelStatus {
-  return pipelineStatusOf(statuses)?.status ?? "never_built";
-}
-
 // ----- What is drawn -----
 
-/** A folder collapsed into one node: its id on the graph. */
-export const folderNode = (folder: string) => `folder:${folder}`;
-
-/** A node as it is drawn: a model, a table, or a folder collapsed into one. */
-export type DrawnNode =
-  | { id: string; type: "model" | "input"; node: PipelineNode }
-  | {
-      id: string;
-      type: "folder";
-      folder: string;
-      models: string[];
-      status: ModelStatus;
-      draft: boolean;
-    };
+/**
+ * A node as it is drawn: a model or a table. A pipeline is never drawn as a node (decision 0028):
+ * lineage draws it as a lane, and its page as columns.
+ */
+export interface DrawnNode {
+  id: string;
+  type: "model" | "input";
+  node: PipelineNode;
+}
 
 export interface DrawnGraph {
   nodes: DrawnNode[];
   edges: PipelineEdge[];
 }
 
-/**
- * The graph given to the layout: the nodes kept, and each collapsed folder merged into one node
- * whose edges are those that cross its edge, merged (decision 0015, section 3). A merged edge is
- * a draft's only when each edge it stands for is.
- */
+/** The graph given to the layout: the nodes kept, and the edges between them. */
 export function drawnGraph(
   pipeline: Pipeline,
-  {
-    keep,
-    collapsed = new Set(),
-  }: { keep?: ReadonlySet<string> | undefined; collapsed?: ReadonlySet<string> } = {},
+  { keep }: { keep?: ReadonlySet<string> | undefined } = {},
 ): DrawnGraph {
-  const where = new Map<string, string>();
-  const folders = new Map<string, string[]>();
-  for (const node of pipeline.nodes.values()) {
-    if (keep && !keep.has(node.id)) continue;
-    if (node.kind === "model" && collapsed.has(node.folder)) {
-      where.set(node.id, folderNode(node.folder));
-      folders.set(node.folder, [...(folders.get(node.folder) ?? []), node.id]);
-    } else where.set(node.id, node.id);
-  }
   const nodes: DrawnNode[] = [];
   for (const node of pipeline.nodes.values()) {
-    if (where.get(node.id) === node.id) nodes.push({ id: node.id, type: node.kind, node });
+    if (!keep || keep.has(node.id)) nodes.push({ id: node.id, type: node.kind, node });
   }
-  for (const [folder, models] of folders) {
-    const of = models.map((id) => pipeline.nodes.get(id) as PipelineNode);
-    nodes.push({
-      id: folderNode(folder),
-      type: "folder",
-      folder,
-      models,
-      status: worstOf(of.map((one) => one.status ?? "never_built")),
-      draft: of.some((one) => one.draft),
-    });
-  }
-  const merged = new Map<string, PipelineEdge>();
-  for (const edge of pipeline.edges) {
-    const from = where.get(edge.from);
-    const to = where.get(edge.to);
-    if (!from || !to || from === to) continue;
-    const key = edgeKey({ from, to });
-    const was = merged.get(key);
-    merged.set(key, { from, to, draft: was ? was.draft && edge.draft : edge.draft });
-  }
-  return { nodes, edges: [...merged.values()] };
+  const kept = new Set(nodes.map((node) => node.id));
+  return {
+    nodes,
+    edges: pipeline.edges.filter((edge) => kept.has(edge.from) && kept.has(edge.to)),
+  };
 }
 
 /** The size of a drawn node's card, from `flowCanvas.ts`, as a flow step's is. */
 export const drawnSize = (node: DrawnNode) => cardSize({ type: node.type }, "horizontal");
 
-/** Above this many nodes, the layout runs off the main thread and folders open collapsed. */
+/** Above this many nodes, the layout runs off the main thread. */
 export const LARGE = 200;
 
 /** Lays a drawn graph out in one pass (decision 0015, section 2). */
@@ -626,17 +585,17 @@ export function layOut(graph: DrawnGraph): Positions {
   );
 }
 
-/** An open folder's box: around its models' cards, with room above them for its name. */
+/** Room above and around a pipeline's models in a column, so two pipelines' models read apart. */
 export const FOLDER_PAD = { side: 16, top: 36, bottom: 16 } as const;
 
-/** The room between two cards in a column, and between two groups: an open folder's box fits in it. */
+/** The room between two cards in a column, and between two pipelines' models. */
 const GAP = { card: 28, group: FOLDER_PAD.top + FOLDER_PAD.bottom + 12 } as const;
 
 /**
- * One pass does not know folders (decision 0015 keeps dagre's compound graphs out). So each
- * column the pass made is put in order again, the models of a folder together, where the folder
- * sits on average, and spaced so that an open folder's box has room above and below its models.
- * Only the order within a column changes: what runs after what stays left to right.
+ * One pass does not know pipelines (decision 0015 keeps dagre's compound graphs out). So each
+ * column the pass made is put in order again, the models of a pipeline together, where the
+ * pipeline sits on average. Only the order within a column changes: what runs after what stays
+ * left to right. The run page's cascade is laid out by it (decision 0028).
  */
 export function byFolder(graph: DrawnGraph, at: Positions): Positions {
   const groupOf = (node: DrawnNode) =>
@@ -707,46 +666,6 @@ export function layoutKey(graph: DrawnGraph): string {
       .join(","),
     graph.edges.map(edgeKey).sort().join(","),
   ].join("|");
-}
-
-/**
- * The boxes of the open folders, each around its models. A box that would cover a card of
- * another folder, a table, or another box is not drawn: the cards' paths still name their folder,
- * and the drawer collapses it.
- */
-export function folderBoxes(
-  graph: DrawnGraph,
-  positions: Positions,
-): { folder: string; x: number; y: number; width: number; height: number; models: string[] }[] {
-  const byFolder = new Map<string, string[]>();
-  for (const node of graph.nodes) {
-    if (node.type !== "model" || !node.node.folder || !positions[node.id]) continue;
-    byFolder.set(node.node.folder, [...(byFolder.get(node.node.folder) ?? []), node.id]);
-  }
-  const all = [...byFolder].map(([folder, models]) => {
-    const boxes = models.map((id) => {
-      const at = positions[id] as { x: number; y: number };
-      const size = cardSize({ type: "model" }, "horizontal");
-      return { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height };
-    });
-    const left = Math.min(...boxes.map((one) => one.left)) - FOLDER_PAD.side;
-    const top = Math.min(...boxes.map((one) => one.top)) - FOLDER_PAD.top;
-    const right = Math.max(...boxes.map((one) => one.right)) + FOLDER_PAD.side;
-    const bottom = Math.max(...boxes.map((one) => one.bottom)) + FOLDER_PAD.bottom;
-    return { folder, x: left, y: top, width: right - left, height: bottom - top, models };
-  });
-  type Box = { x: number; y: number; width: number; height: number };
-  const overlaps = (a: Box, b: Box) =>
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-  return all.filter((box) => {
-    const mine = new Set(box.models);
-    const covers = graph.nodes.some((node) => {
-      const at = positions[node.id];
-      if (!at || mine.has(node.id)) return false;
-      return overlaps(box, { ...at, ...drawnSize(node) });
-    });
-    return !covers && !all.some((other) => other !== box && overlaps(box, other));
-  });
 }
 
 /** What a model's triggers say on its card: "Every day at 06:00 UTC", "When its inputs change". */

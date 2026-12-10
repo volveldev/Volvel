@@ -5,6 +5,7 @@ import { listOf } from "../kit/format.ts";
 import { ImpactPreview, type ImpactTable } from "../kit/pipelines.tsx";
 import { Mono, Tag, type TagTone } from "../kit/status.tsx";
 import { Link } from "../router.tsx";
+import { folderOf, pipelineHref } from "./pipelineRows.ts";
 
 /**
  * What a deploy does to a model's derived table, as the server's review says it (#407). The same
@@ -89,10 +90,10 @@ function ModelAbout({ model, link }: { model: ModelReview; link?: string | undef
             <>
               :{" "}
               <Link
-                to={`${link}/pipelines/graph?model=${encodeURIComponent(model.path)}`}
+                to={pipelineHref(link, folderOf(model.path), model.path)}
                 className="text-action underline"
               >
-                open {model.path} in the pipeline graph
+                open {model.path} on its pipeline's page
               </Link>{" "}
               and choose Run a full refresh.
             </>

@@ -450,7 +450,7 @@ test("w-builder 1: the link of every kind of Recent item opens what it names", a
   // An app by its path, which the Apps page matches.
   expect(pageOf(T, named("app", "portal/orders"))).toBe(`${ws}/apps?app=portal%2Forders`);
   // A pipeline's file opens where its models are drawn, never as a run (#668).
-  expect(pageOf(T, named("pipeline", "vetbase"))).toBe(`${ws}/pipelines/graph?folder=vetbase`);
+  expect(pageOf(T, named("pipeline", "vetbase"))).toBe(`${ws}/pipelines/p/vetbase`);
   // A run, script or flow, is its own page.
   expect(pageOf(T, named("flow_run", "r2"))).toBe(`${ws}/runs/r2`);
   expect(pageOf(T, named("run", "r1"))).toBe(`${ws}/runs/r1`);

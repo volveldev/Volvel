@@ -32,7 +32,7 @@ A run that a schedule or an inputs change starts also runs every model that read
 ## Run it with what reads it
 
 :::steps
-1. On **Pipelines**, press the pipeline's name, or **Open the graph**. The graph shows each model with the derived table it builds, and the tables it reads before it.
+1. On **Pipelines**, press the pipeline's name, or **Open pipeline**. The graph shows each model with the derived table it builds, and the tables it reads before it.
 2. Choose the model's card, `revenue/daily_by_clinic`. The drawer lists **READS** and **READ BY**, and under **Run** it has three buttons: **Run…**, **Run with what reads it…** and **Run from here to…**. The last two are grayed out for a model that nothing reads, and the drawer says "No model reads it, so it runs alone."
 3. Press **Run with what reads it…**. A sheet opens, titled "Run with what reads it". It says "This run and the models after it change 2 tables" and how many rows, which of them are rebuilt from scratch, and which models read each table.
 4. Press **Run 2 models**. A message says "Started a run of 2 models." with **Open the run**, which opens [the run's page](../../reference/screens/operate/pipeline-run).
@@ -61,7 +61,7 @@ The controls of the graph are in [The pipeline graph](../../reference/screens/bu
 ## If it does not work
 
 - **The run buttons are grayed out.** Starting a run needs `model_run:write` in this workspace, and the drawer says so. Ask whoever manages roles.
-- **The model shows Paused and the schedule does not fire.** The workspace's triggers are paused, or the model or its folder is. The drawer says "Every model in this workspace is paused. It is resumed where it was paused." or offers **Resume** or **Resume the folder**, which takes `trigger:write`. A run by hand starts it whatever its pause.
+- **The model shows Paused and the schedule does not fire.** The workspace's triggers are paused, or the model or its pipeline is. The drawer says "Every model in this workspace is paused. It is resumed where it was paused.", or "Its pipeline is paused", or offers **Resume**; a paused pipeline is resumed by **Pause this pipeline** at the top of its graph. Both take `trigger:write`. A run by hand starts it whatever its pause.
 - **A model in the run says it was skipped.** A model with a pause on it is skipped in a run that did not name it: "It is paused, so it was not run. The models after it ran on the rows it had."
 - **The run waits.** A model runs once at a time, and a workspace runs a limited number of model runs at once: 2 until a tenant admin sets another number from 1 to 10 in the workspace's [settings](../../reference/screens/configure/settings), under **Model runs at once**. The model's run says "Queued: it starts when the workspace runs fewer models than it may at once." and starts when there is room.
 - **"A run of the model is already waiting to start."** A run was already waiting for the same model. Wait for it, or open it in **Runs**.

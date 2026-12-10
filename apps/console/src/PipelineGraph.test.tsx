@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 test("on a phone, the list is in run order, each model with its status, and says it shows status only", async () => {
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   const rows = within(list).getAllByRole("row").slice(1);
   expect(rows.map((row) => row.textContent)).toEqual([
@@ -190,7 +190,7 @@ test("an extract whose data source is not set up here says so in the list and it
     edges: [],
     order: ["vetbase/visits"],
   };
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="vetbase" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   expect(await within(list).findByText(/Extract from old-records, not set up here/)).toBeTruthy();
   fireEvent.click(within(list).getAllByText("vetbase/visits")[0] as HTMLElement);
@@ -238,7 +238,7 @@ test("a change found in a data source marks the extract and the model it breaks,
     order: ["vetbase/visits", "vetbase/daily"],
   };
   history.replaceState(null, "", "/?view=list");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="vetbase" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   await waitFor(() =>
     expect(within(list).getAllByText(/and it breaks vetbase\/visits/)).toHaveLength(2),
@@ -256,7 +256,7 @@ test("a change found in a data source marks the extract and the model it breaks,
 
 test("on a phone the graph is offered beside the list, opens first, and a card's details are a sheet over it", async () => {
   history.replaceState(null, "", "/?model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const views = await screen.findByRole("radiogroup", { name: "View" });
   expect(within(views).getByRole("radio", { name: "Graph" }).getAttribute("aria-checked")).toBe(
     "true",
@@ -268,15 +268,13 @@ test("on a phone the graph is offered beside the list, opens first, and a card's
   expect(within(sheet).getByText(/On a phone the graph shows status only/)).toBeTruthy();
   expect(within(sheet).queryByRole("button", { name: /^Run/ })).toBeNull();
   expect(within(sheet).getByRole("button", { name: /Open editor/ })).toBeTruthy();
-  // The folder can be collapsed from the drawer, as on a wider screen.
-  expect(within(sheet).getByRole("button", { name: /Collapse the folder sales/ })).toBeTruthy();
   fireEvent.click(within(sheet).getByRole("button", { name: "Close the details" }));
   await waitFor(() => expect(location.search).not.toContain("model="));
 });
 
 test("with drafts, a model only a draft makes is marked, with what starts it as drafted", async () => {
   history.replaceState(null, "", "/?show=drafts&view=list");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   await waitFor(() => expect(within(list).getAllByRole("row")).toHaveLength(4));
   const monthly = within(list).getAllByRole("row")[3] as HTMLElement;
@@ -293,7 +291,7 @@ test("each model shows the status the runner gives it, a paused one as paused", 
       fact("sales/weekly", { last: ended("succeeded"), paused: true, pausedBy: "model" }),
     ],
   };
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   await waitFor(() => expect(within(list).getByText("Paused")).toBeTruthy());
   expect(within(list).getByText("Fresh")).toBeTruthy();
@@ -310,7 +308,7 @@ test("a failed run shows as failed, and one whose input moved on as stale", asyn
       fact("sales/weekly", { last: ended("succeeded"), inputsChanged: true }),
     ],
   };
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   await waitFor(() => expect(within(list).getByText("Failed")).toBeTruthy());
   expect(within(list).getByText("Stale")).toBeTruthy();
@@ -318,7 +316,7 @@ test("a failed run shows as failed, and one whose input moved on as stale", asyn
 
 test("when the runs cannot be read, it says the statuses are not known", async () => {
   statusFails = true;
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   expect(await screen.findByText(/their statuses are not known/)).toBeTruthy();
   // No status is shown rather than an untrue one (#494).
   expect(screen.queryByText("Never built")).toBeNull();
@@ -329,7 +327,7 @@ test("when the runs cannot be read, it says the statuses are not known", async (
 test("from a tablet up, a run shows what it changes first, then starts and says where to follow it", async () => {
   wide = true;
   history.replaceState(null, "", "/?view=list&model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   // Wide enough, the drawer is docked beside the list.
   const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
   fireEvent.click(await within(drawer).findByRole("button", { name: "Run with what reads it…" }));
@@ -354,7 +352,7 @@ test("running one model alone asks for that model only, and a refusal is said in
   wide = true;
   runRefusal = { status: 409, message: "This model is paused by its workspace." };
   history.replaceState(null, "", "/?view=list&model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
   fireEvent.click(await within(drawer).findByRole("button", { name: "Run…" }));
   const sheet = await screen.findByRole("dialog", { name: "Run this model" });
@@ -395,7 +393,7 @@ test("a backfill says what it would run before it starts, refuses in the instanc
   });
   checkAnswer = plan(31);
   history.replaceState(null, "", "/?view=list&model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
   // Only an incremental model has days to backfill.
   fireEvent.click(await within(drawer).findByRole("button", { name: "Backfill…" }));
@@ -485,13 +483,13 @@ test("a backfill says what it would run before it starts, refuses in the instanc
 test("a model that does not read new rows offers no backfill", async () => {
   wide = true;
   history.replaceState(null, "", "/?view=list&model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
   await within(drawer).findByRole("button", { name: "Run…" });
   expect(within(drawer).queryByRole("button", { name: "Backfill…" })).toBeNull();
 });
 
-test("a model held by its folder offers to resume the folder", async () => {
+test("a model held by its pipeline says so, and the pipeline is resumed by its own switch (#677)", async () => {
   wide = true;
   status = {
     runsAtOnce: 4,
@@ -499,9 +497,13 @@ test("a model held by its folder offers to resume the folder", async () => {
     models: [fact("sales/daily", { last: ended("succeeded"), paused: true, pausedBy: "folder" })],
   };
   history.replaceState(null, "", "/?view=list&model=sales/daily");
-  show(<PipelineGraph root={root} link={link} editable />);
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
   const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
-  fireEvent.click(await within(drawer).findByRole("button", { name: "Resume the folder" }));
+  expect(await within(drawer).findByText(/Its pipeline is paused/)).toBeTruthy();
+  expect(within(drawer).queryByRole("button", { name: /folder/ })).toBeNull();
+  const pause = await screen.findByRole("switch", { name: /Pause this pipeline/ });
+  expect(pause.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(pause);
   await waitFor(() =>
     expect(posted).toContainEqual({
       path: `${api}/models/pauses/sales`,
@@ -511,7 +513,23 @@ test("a model held by its folder offers to resume the folder", async () => {
   );
 });
 
-test("a workspace with no models says what a model is and where it is written", async () => {
+test("only the pipeline's models are drawn, with what they read, and no pipeline is a node (#677)", async () => {
+  deployedGraph = {
+    models: [
+      ...DEPLOYED.models,
+      { path: "stock/levels", folder: "stock", writeMode: "replace", inputs: [read("stock")] },
+    ],
+    edges: DEPLOYED.edges,
+    order: [...DEPLOYED.order, "stock/levels"],
+  };
+  show(<PipelineGraph root={root} path="sales" link={link} editable />);
+  await screen.findAllByText("sales/weekly");
+  expect(screen.queryByText("stock/levels")).toBeNull();
+  expect(screen.getAllByText("orders").length).toBeGreaterThan(0);
+  expect(document.body.textContent).not.toMatch(/folder/i);
+});
+
+test("a pipeline no model is in says so, with the way to every pipeline", async () => {
   vi.stubGlobal(
     "fetch",
     async () =>
@@ -519,7 +537,8 @@ test("a workspace with no models says what a model is and where it is written", 
         status: 200,
       }),
   );
-  show(<PipelineGraph root={root} link={link} editable={false} />);
-  expect(await screen.findByText("No models yet")).toBeTruthy();
+  show(<PipelineGraph root={root} path="sales" link={link} editable={false} />);
+  expect(await screen.findByText("No pipeline sales")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Every pipeline" })).toBeTruthy();
   expect(screen.queryByRole("radiogroup", { name: "What the graph shows" })).toBeNull();
 });

@@ -19,6 +19,8 @@ import {
   RemoveButton,
   when,
 } from "../ListScreen.tsx";
+import { PipelinesScreen } from "../pipelines/PipelinesScreen.tsx";
+import { graphAddressNow } from "../pipelines/pipelineRows.ts";
 import { Link, match, navigate } from "../router.tsx";
 import { EffectiveAccess, MemberPage } from "./Access.tsx";
 import { type KeyRow, keyColumns, keyExpiryField, newKeyBody, showNewKey } from "./Account.tsx";
@@ -39,7 +41,6 @@ import { NotFound } from "./NotFound.tsx";
 import { OldPaths } from "./OldPaths.tsx";
 import { ApprovalsQueue, EventsWorkbench, TriggersWorkbench } from "./Operate.tsx";
 import { Overview } from "./Overview.tsx";
-import { Pipelines } from "./Pipelines.tsx";
 import { Release } from "./Release.tsx";
 import { EDITED_KINDS, isEditedKind, ResourceEditor } from "./ResourceEditor.tsx";
 import { definedWhere, type NamedResource, ResourceIdentity } from "./ResourceIdentity.tsx";
@@ -767,10 +768,17 @@ function WorkspaceScreens({
           />
         </Suspense>
       ) : tab === "pipelines" && rest === "graph" ? (
-        // The pipeline graph (#404). Build › Pipelines, the list of folders, is #405's.
+        // The workspace's pipeline graph is gone (decision 0028): its old addresses still arrive.
+        <ToRunPage
+          to={graphAddressNow(`/t/${tenantId}/workspaces/${workspaceId}`, location.search)}
+        />
+      ) : tab === "pipelines" && rest.startsWith("p/") && rest.length > 2 ? (
+        // A pipeline's page (decision 0028): its graph, until the pipeline page (#676).
         <Suspense fallback={<Loading />}>
           <PipelineGraph
+            key={rest}
             root={root}
+            path={rest.slice("p/".length)}
             link={`/t/${tenantId}/workspaces/${workspaceId}`}
             editable={workspace.data.type === "dev"}
           />
@@ -900,9 +908,10 @@ function WorkspaceScreens({
           production={workspace.data.type === "production"}
         />
       ) : tab === "pipelines" && !rest ? (
-        <Pipelines
+        <PipelinesScreen
           root={root}
           link={`/t/${tenantId}/workspaces/${workspaceId}`}
+          tenantId={tenantId}
           editable={workspace.data.type === "dev"}
         />
       ) : tab === "scripts" ? (

@@ -163,17 +163,45 @@ export const folderOf = (path: string): string =>
 export const folderName = (folder: string): string => folder || "Not in a pipeline";
 
 /**
- * The address of a pipeline: where Open on its row goes. Until the pipeline's page (#676), the
- * workspace's graph opened on it, with the model chosen when one is given. The models in no
- * pipeline have no page: theirs is the whole graph.
+ * The address of a pipeline's page (#676, decision 0028): `pipelines/p/<pipeline>`, with the
+ * model chosen as `?model=`. The `p/` cannot clash with the words after `pipelines/` that name
+ * other screens (`new`, `edit/…`, `graph`), whatever a pipeline is called. The models in no
+ * pipeline have no page (#687, settled default 9): one opens in its editor, and none opens
+ * lineage.
  */
 export const pipelineHref = (link: string, folder: string, model?: string): string => {
-  const query = new URLSearchParams();
-  if (folder) query.set("folder", folder);
-  if (model) query.set("model", model);
-  const text = query.toString();
-  return `${link}/pipelines/graph${text ? `?${text}` : ""}`;
+  if (!folder) return model ? `${link}/pipelines/edit/${encodeURI(model)}` : lineageHref(link);
+  return `${link}/pipelines/p/${encodeURI(folder)}${model ? `?model=${encodeURIComponent(model)}` : ""}`;
 };
+
+/** Build › Pipelines in its list view, or in lineage (#677). */
+export const pipelinesHref = (link: string, view: "list" | "lineage"): string =>
+  `${link}/pipelines?view=${view}`;
+
+/**
+ * Where New pipeline goes from lineage: the list, which asks for the new pipeline's name and
+ * description (#675).
+ */
+export const newPipelineHref = (link: string): string =>
+  `${pipelinesHref(link, "list")}&new=pipeline`;
+
+/** Workspace lineage (#677): every pipeline as a lane. */
+export const lineageHref = (link: string): string => pipelinesHref(link, "lineage");
+
+/**
+ * Where an old address of the pipeline graph (`pipelines/graph?…`, before 0.12.2) goes now: a
+ * model (`model=`, or `focus=`) to its pipeline's page with it chosen; a folder (`folder=`) to
+ * its pipeline's page; `view=list` to the list; anything else to lineage (#677).
+ */
+export function graphAddressNow(link: string, search: string): string {
+  const query = new URLSearchParams(search);
+  const model = query.get("model") || query.get("focus");
+  if (model) return pipelineHref(link, folderOf(model), model);
+  const folder = query.get("folder");
+  if (folder) return pipelineHref(link, folder);
+  if (query.get("view") === "list") return pipelinesHref(link, "list");
+  return lineageHref(link);
+}
 
 /**
  * The model editor's new model (#403), in a pipeline when one is given: `~` for the top level,

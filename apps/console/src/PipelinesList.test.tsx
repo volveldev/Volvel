@@ -5,6 +5,7 @@ import { soonWords } from "./kit/format.ts";
 import { pipelineStatusOf } from "./kit/pipelines.tsx";
 import {
   type GraphModel,
+  graphAddressNow,
   modelStartWords,
   pipelineHref,
   pipelineRows,
@@ -260,18 +261,33 @@ test("a time near now is said by its day: today's by the clock, then Tomorrow, a
   expect(soonWords(new Date(2026, 11, 25, 5, 0), now)).toBe("Dec 25, 05:00");
 });
 
-test("Open goes to the pipeline, until its page the graph opened on it", () => {
-  expect(pipelineHref(link, "sales/eu")).toBe(`${link}/pipelines/graph?folder=sales%2Feu`);
-  expect(pipelineHref(link, "")).toBe(`${link}/pipelines/graph`);
+test("a pipeline opens its page; the models in no pipeline open lineage, or their editor (#677)", () => {
+  expect(pipelineHref(link, "sales/eu")).toBe(`${link}/pipelines/p/sales/eu`);
+  expect(pipelineHref(link, "new")).toBe(`${link}/pipelines/p/new`);
+  expect(pipelineHref(link, "")).toBe(`${link}/pipelines?view=lineage`);
+  expect(pipelineHref(link, "", "orders")).toBe(`${link}/pipelines/edit/orders`);
   expect(pipelineHref(link, "sales", "sales/daily")).toBe(
-    `${link}/pipelines/graph?folder=sales&model=sales%2Fdaily`,
+    `${link}/pipelines/p/sales?model=sales%2Fdaily`,
   );
+});
+
+test("every old address of the pipeline graph has a place now (#677)", () => {
+  expect(graphAddressNow(link, "?view=list&model=sales/daily")).toBe(
+    `${link}/pipelines/p/sales?model=sales%2Fdaily`,
+  );
+  expect(graphAddressNow(link, "?model=sales%2Fdaily&focus=sales%2Fdaily&up=1&down=all")).toBe(
+    `${link}/pipelines/p/sales?model=sales%2Fdaily`,
+  );
+  expect(graphAddressNow(link, "?focus=orders")).toBe(`${link}/pipelines/edit/orders`);
+  expect(graphAddressNow(link, "?folder=vetbase")).toBe(`${link}/pipelines/p/vetbase`);
+  expect(graphAddressNow(link, "?view=list")).toBe(`${link}/pipelines?view=list`);
+  expect(graphAddressNow(link, "")).toBe(`${link}/pipelines?view=lineage`);
 });
 
 test("one row per pipeline, its models' count and what starts it; the models in none are a group of their own", async () => {
   show(<Pipelines root={root} link={link} editable />);
   const sales = await screen.findByRole("link", { name: "sales" });
-  expect(sales.getAttribute("href")).toBe(`${link}/pipelines/graph?folder=sales`);
+  expect(sales.getAttribute("href")).toBe(`${link}/pipelines/p/sales`);
   expect(screen.getByText("Not in a pipeline")).toBeTruthy();
   expect(screen.getAllByText("4 models").length).toBeGreaterThan(0);
   expect(screen.getAllByText(/Every day at 06:00/).length).toBeGreaterThan(0);
@@ -298,9 +314,9 @@ test("the chevron opens a pipeline's models under its row, and the address keeps
     `${link}/pipelines/edit/sales/daily_revenue`,
   );
   expect(within(open).getByRole("button", { name: "Edit sales/daily_revenue" })).toBeTruthy();
-  // A model a draft removes has no editor to open: it opens on the graph.
+  // A model a draft removes has no editor to open: it opens on its pipeline's page.
   expect(within(open).getByRole("link", { name: "sales/gone" }).getAttribute("href")).toBe(
-    `${link}/pipelines/graph?folder=sales&model=sales%2Fgone`,
+    `${link}/pipelines/p/sales?model=sales%2Fgone`,
   );
   expect(within(open).getByText("Removing")).toBeTruthy();
   expect(within(open).getByText("Draft, never deployed")).toBeTruthy();

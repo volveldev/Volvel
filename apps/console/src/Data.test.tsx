@@ -538,8 +538,8 @@ test("a source's page lists the extracts that copy its tables, the open table's 
   expect(within(orders).getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
     "/t/t1/workspaces/w1/pipeline-runs/pr-erp/orders/models/mr-erp/orders",
   );
-  // Both models downstream are counted, and the count opens the graph there (POLISH-006).
-  const downstream = within(orders).getByRole("link", { name: "2 models on the graph" });
+  // Both models downstream are counted, and the count opens its pipeline's page there (POLISH-006).
+  const downstream = within(orders).getByRole("link", { name: "2 models read it" });
   expect(downstream.getAttribute("href")).toContain("model=erp%2Forders");
   expect(downstream.getAttribute("href")).toContain("down=all");
   // The other table's extract is below, with why its last copy failed.

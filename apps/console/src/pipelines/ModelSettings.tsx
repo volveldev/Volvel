@@ -53,6 +53,7 @@ import {
   settingOf,
   testText,
 } from "./model.ts";
+import { folderOf, pipelineHref } from "./pipelineRows.ts";
 
 /** A column the derived table will have: its name, and its type once a preview has said it. */
 export interface KnownColumn {
@@ -1705,13 +1706,14 @@ function ModelStatusLine({
           </div>
         ) : null}
       </dl>
-      <span className={tablet ? "flex flex-wrap items-center gap-2" : "hidden"}>
+      {/* A model in no pipeline has no pipeline page to run it from (#687, settled default 9). */}
+      <span className={tablet && folderOf(path) ? "flex flex-wrap items-center gap-2" : "hidden"}>
         <Button
           size="small"
           disabled={!may("model_run:write")}
-          onClick={() => navigate(`${link}/pipelines/graph?view=list&model=${path}`)}
+          onClick={() => navigate(pipelineHref(link, folderOf(path), path))}
         >
-          Run from the graph…
+          Run from its pipeline…
         </Button>
         {may("model_run:write") ? null : (
           <span className="text-meta text-ink-muted">

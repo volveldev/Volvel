@@ -137,7 +137,7 @@ test("a change in a source that breaks a model is shown on the source's page, th
     ).toBeVisible();
 
     // The graph and the model's editor say the same.
-    await page.goto(`${link}/pipelines/graph?view=list`);
+    await page.goto(`${link}/pipelines/p/fees?view=list`);
     await expect(page.getByText(/it breaks fees\/copy/).first()).toBeVisible();
     await page.goto(`${link}/pipelines/edit/fees/dear`);
     await expect(page.locator('[data-finding="breaks"]')).toBeVisible({ timeout: 30_000 });

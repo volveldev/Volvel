@@ -248,7 +248,7 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   // Both are run with what reads them from the graph, the repository's again too, so both read
   // the invoices as they are now.
   for (const folder of [FOLDER, REPO]) {
-    await page.goto(`${L}/pipelines/graph?folder=${folder}`);
+    await page.goto(`${L}/pipelines/p/${folder}`);
     await page
       .getByTestId("pipeline-graph")
       .locator(`.react-flow__node[data-id="${folder}/${DAILY}"]`)
@@ -327,7 +327,7 @@ test("a failing test keeps the previous rows, in the repository's pipeline and t
   // The console says so, for both: on the graph, and on the daily table's Tests tab with the row
   // that broke the test.
   for (const folder of [REPO, FOLDER]) {
-    await page.goto(`${L}/pipelines/graph?folder=${folder}`);
+    await page.goto(`${L}/pipelines/p/${folder}`);
     const graph = page.getByTestId("pipeline-graph");
     await expect(graph.locator(`.react-flow__node[data-id="${folder}/${DAILY}"]`)).toHaveAttribute(
       "aria-label",

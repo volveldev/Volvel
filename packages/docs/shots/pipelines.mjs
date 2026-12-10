@@ -28,11 +28,11 @@ const shot = (name, address, ready, extra = {}) => ({
 });
 
 export default [
-  shot("console/pipelines-list", "pipelines", [{ role: "link", name: "revenue" }], {
+  shot("console/pipelines-list", "pipelines?view=list", [{ role: "link", name: "revenue" }], {
     mask: [...TIMES, AGO],
   }),
-  shot("console/pipeline-graph", "pipelines/graph?folder=revenue", [
-    { role: "heading", name: "Pipeline revenue" },
+  shot("console/pipeline-graph", "pipelines/p/revenue", [
+    { role: "heading", name: "revenue" },
     { text: "revenue/clinic_summary" },
   ]),
   shot(

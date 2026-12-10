@@ -92,6 +92,10 @@ describe("a member's own settings", () => {
       value: [{ kind: "script", ref: "orders/sync", workspaceId: ws }],
     });
     expect(pins.status).toBe(204);
+    // Build › Pipelines' view, list or lineage, kept per tenant (#677).
+    expect(
+      (await alice.put(`/me/preferences/pipelines.view:${tenant}`, { value: "lineage" })).status,
+    ).toBe(204);
     // Which lists' descriptions a member has read, and the operator strip they hid (phase 16).
     expect((await alice.put("/me/preferences/seen:runs", { value: true })).status).toBe(204);
     expect(
