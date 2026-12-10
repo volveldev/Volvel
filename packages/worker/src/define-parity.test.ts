@@ -383,10 +383,12 @@ describe("every field of a kind's file reaches the manifest of its define*", () 
   test("every kind that is not covered here has no define*", () => {
     const covered = new Set(Object.keys(examples));
     const without = [...files.keys()].filter((kind) => !covered.has(kind));
-    // Kinds made in the console, or by the tenant's access.
+    // Kinds made in the console, or by the tenant's access; and a pipeline's file, which is only a
+    // file in its folder (decision 0027).
     expect(without.sort()).toEqual([
       "end_user_group",
       "group",
+      "pipeline",
       "service_account",
       "tenant_binding",
       "tenant_role",

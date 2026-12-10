@@ -28,6 +28,8 @@ const READ: Record<string, string> = {
   data_source: "data_source:read",
   // A model, and the derived table it builds, read as the model graph is (#485).
   model: "resource:read",
+  // A pipeline's file (decision 0027), read as its models are.
+  pipeline: "resource:read",
 };
 const KINDS = Object.keys(READ);
 const RUN_KINDS = ["run", "flow_run", "pipeline_run"];
@@ -54,7 +56,7 @@ const Result = Type.Object({
   keptIn: Type.Optional(
     Type.Union([Type.Literal("repository"), Type.Literal("console")], {
       description:
-        "For a model: where it is kept, in the repository when it was last deployed from there (#485).",
+        "For a model or a pipeline's file: where it is kept, in the repository when it was last deployed from there (#485).",
     }),
   ),
 });
@@ -267,7 +269,7 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceSlug: slugOf.get(row.workspace_id) ?? null,
             title: row.path,
             hint: row.description,
-            ...(row.kind === "model" ? { keptIn: keptInOf(row) } : {}),
+            ...(row.kind === "model" || row.kind === "pipeline" ? { keptIn: keptInOf(row) } : {}),
           });
         }
         // Secrets are kept apart from resources, and only their names are found: the list that

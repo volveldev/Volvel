@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "files/pipeline.v1.schema.json",
+  "title": "pipeline file, version 1",
+  "type": "object",
+  "properties": {
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$",
+      "description": "The resource's identity, when that is not its path. Say it when you move the file: the path the resource had. It never changes."
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$",
+      "description": "The resource's path, when the file is kept somewhere that does not give it one."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "What people read."
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "body": {
+      "type": "object",
+      "description": "What a pipeline is for: the models in one folder are a pipeline, and its optional file, `pipeline.yaml` in that folder, says what they do together. The pipeline's path is its folder's: `vetbase/pipeline.yaml` is the pipeline `vetbase`. A folder of models with no `pipeline.yaml` is a pipeline still, and a `pipeline.yaml` in a folder with no models is refused.",
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "What the pipeline is for, in a sentence a person reads beside its name: \"Copies VetBase visits each night, then counts them per clinic and day.\" Plain text."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "body"
+  ],
+  "additionalProperties": false
+}

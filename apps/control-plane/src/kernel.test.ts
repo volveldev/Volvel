@@ -796,6 +796,7 @@ describe("resource registry", () => {
       "flow",
       "interface",
       "model",
+      "pipeline",
       "query",
       "role",
       "schedule",

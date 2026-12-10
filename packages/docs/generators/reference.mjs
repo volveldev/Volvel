@@ -148,7 +148,7 @@ function kinds(list) {
         "",
         "## The file",
         "",
-        "A resource is kept as one file, named for its kind: `<path>.<kind>.yaml` for a workspace, where `<path>` is the resource's path, and `<folder>/<key>.<kind>.yaml` for a tenant's access, where the folder is the kind's own. A page of documentation is the exception: a Markdown file, `docs/<path>.md`. A script, a connector or a trigger source keeps its code in a `.ts` file beside its own.",
+        "A resource is kept as one file, named for its kind: `<path>.<kind>.yaml` for a workspace, where `<path>` is the resource's path, and `<folder>/<key>.<kind>.yaml` for a tenant's access, where the folder is the kind's own. There are two exceptions. A page of documentation is a Markdown file, `docs/<path>.md`. A pipeline's file is named for what it is, `<path>/pipeline.yaml`, in the folder of its models, whose path is the pipeline's. A script, a connector or a trigger source keeps its code in a `.ts` file beside its own.",
         "",
         "What a resource says is its body. Around the body a file may say these things, the same for every kind.",
         "",

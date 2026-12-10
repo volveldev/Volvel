@@ -14,7 +14,7 @@ import {
 } from "../kernel/execution/triggers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { workspaceModelGraph } from "../kernel/models.js";
+import { workspaceModelGraph, workspacePipelines } from "../kernel/models.js";
 import { modelPartitions, PARTITIONS_MOST } from "../kernel/partitions.js";
 import {
   cancelPipelineRun,
@@ -25,6 +25,7 @@ import {
   runModels,
   type StartedFrom,
 } from "../kernel/pipelines.js";
+import { PipelineSchema } from "./models.js";
 import {
   Id,
   iso,
@@ -1087,6 +1088,10 @@ export const pipelineRoutes =
                 description: "Folders paused as a whole.",
               }),
               models: Type.Array(Facts),
+              pipelines: Type.Array(PipelineSchema, {
+                description:
+                  "Each pipeline, with what its `pipeline.yaml` says. With `model`, the one it is in.",
+              }),
             }),
           },
         },
@@ -1109,10 +1114,19 @@ export const pipelineRoutes =
         const folderPauses = pauses
           .filter((one) => one.node_id === "" && !graph.models.some((m) => m.path === one.path))
           .map((one) => one.path);
+        const pipelines = await workspacePipelines(
+          db,
+          params.w,
+          nodes.map((one) => one.folder),
+        );
         const empty = {
           runsAtOnce: settings.model_runs_at_once ?? kernel.config.limits.modelRunsAtOnce,
           pausedFolders: folderPauses,
           models: [],
+          // With `model`, the pipeline it is in; without, every one.
+          pipelines: query.model
+            ? pipelines.filter((one) => nodes.some((node) => node.folder === one.path))
+            : pipelines,
         };
         if (paths.length === 0) return empty;
         const resources = await db

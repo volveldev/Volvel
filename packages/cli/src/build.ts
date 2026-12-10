@@ -169,6 +169,7 @@ const KIND_ORDER = [
   "table",
   "query",
   "model",
+  "pipeline",
   "data_source",
   "event",
   "script",

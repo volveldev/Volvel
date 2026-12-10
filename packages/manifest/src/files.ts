@@ -34,6 +34,31 @@ export const RESOURCE_FOLDER = "platform";
 export const DOC_KIND = "doc";
 
 /**
+ * The kind of a pipeline's own file (decision 0027). It is named for what it is and not for its
+ * path: `vetbase/pipeline.yaml` is the pipeline `vetbase`, in the folder of its models.
+ */
+export const PIPELINE_KIND = "pipeline";
+
+/** The name of a pipeline's file, in the folder of its models. */
+export const PIPELINE_FILE = "pipeline.yaml";
+
+/** The folder a pipeline's file is in, when the file is one: `vetbase` for `vetbase/pipeline.yaml`. */
+function pipelineFolder(file: string): string | undefined {
+  if (file === PIPELINE_FILE) return "";
+  return file.endsWith(`/${PIPELINE_FILE}`)
+    ? file.slice(0, -`/${PIPELINE_FILE}`.length)
+    : undefined;
+}
+
+/** What is said of a file named as other kinds are, `<path>.pipeline.yaml`: the name it is to have. */
+const misnamedPipeline = (file: string, path: string) =>
+  `${file}: a pipeline's file is ${resourceFileName(PIPELINE_KIND, path)}, in the folder of its models.`;
+
+/** What is said of a `pipeline.yaml` at the top of a folder of resources, which has no models' folder to be in. */
+const topPipeline = (file: string) =>
+  `${file}: a pipeline.yaml is kept in the folder of its models, as <folder>/${PIPELINE_FILE}. The models at the top are in no pipeline.`;
+
+/**
  * A page of documentation is kept as it is read: one Markdown file,
  * `<path>.md`, under a folder of pages. The file is the page's whole source,
  * frontmatter and all, so what the console saves and what a repository holds
@@ -353,11 +378,14 @@ function renderOne(
 
 /**
  * The name of a resource's file, relative to the folder the console writes to:
- * `<path>.<kind>.yaml`, and for a page of documentation `docs/<path>.md`. The one place
- * that says it, for the files written, the files looked for and the reference.
+ * `<path>.<kind>.yaml`; for a page of documentation `docs/<path>.md`; and for a pipeline
+ * `<path>/pipeline.yaml`, in the folder of its models. The one place that says it, for the
+ * files written, the files looked for and the reference.
  */
 export function resourceFileName(kind: string, path: string): string {
-  return kind === DOC_KIND ? `docs/${path}.md` : `${path}.${kind}.yaml`;
+  if (kind === DOC_KIND) return `docs/${path}.md`;
+  if (kind === PIPELINE_KIND) return `${path}/${PIPELINE_FILE}`;
+  return `${path}.${kind}.yaml`;
 }
 
 const byPath = (a: ResourceFile, b: ResourceFile) =>
@@ -395,6 +423,8 @@ export function isFolderResourceFile(file: string): boolean {
 export function resourceOfFile(file: string): string {
   if (file.startsWith("docs/") && file.endsWith(".md"))
     return file.slice("docs/".length, -".md".length);
+  const pipeline = pipelineFolder(file);
+  if (pipeline !== undefined) return pipeline;
   return file.replace(/\.[a-z_]+\.(yaml|ts)$/, "");
 }
 
@@ -422,7 +452,8 @@ export function fileOf(manifest: BundleManifest, folder: string): string {
       ? found
       : `${folder}/${resourceFileName(manifest.kind, manifest.path)}`;
   }
-  return found?.endsWith(`.${manifest.kind}.yaml`)
+  const named = manifest.kind === PIPELINE_KIND ? `/${PIPELINE_FILE}` : `.${manifest.kind}.yaml`;
+  return found?.endsWith(named)
     ? found
     : `${folder}/${resourceFileName(manifest.kind, manifest.path)}`;
 }
@@ -437,6 +468,12 @@ export function movedFile(file: string, kind: string, from: string, to: string):
     // A page has no way to say its path, so its file always moves with it.
     const page = `/${from}.md`;
     return file.endsWith(page) ? `${file.slice(0, -page.length)}/${to}.md` : file;
+  }
+  if (kind === PIPELINE_KIND) {
+    // A pipeline's file is in its folder, and moves with it: the folder is its path.
+    if (file === `${from}/${PIPELINE_FILE}`) return `${to}/${PIPELINE_FILE}`;
+    const named = `/${from}/${PIPELINE_FILE}`;
+    return file.endsWith(named) ? `${file.slice(0, -named.length)}/${to}/${PIPELINE_FILE}` : file;
   }
   const named = `/${from}.${kind}.yaml`;
   return file.endsWith(named) ? `${file.slice(0, -named.length)}/${to}.${kind}.yaml` : file;
@@ -588,7 +625,10 @@ export function renderRepositoryFiles(
     .flatMap((manifest) => {
       const file = fileOf(manifest, options.folder);
       if (manifest.kind === DOC_KIND) return renderOne(manifest, kinds, file, false);
-      const stem = file.slice(0, -`.${manifest.kind}.yaml`.length);
+      const stem =
+        manifest.kind === PIPELINE_KIND
+          ? (pipelineFolder(file) as string)
+          : file.slice(0, -`.${manifest.kind}.yaml`.length);
       return renderOne(manifest, kinds, file, pathFromPlace(stem, roots) !== manifest.path);
     })
     .sort(byPath);
@@ -623,12 +663,29 @@ export function parseResourceFiles(files: readonly ResourceFile[]): ParsedResour
       pages.set(file.path, { file, path: page });
       continue;
     }
+    const pipeline = pipelineFolder(file.path);
+    if (pipeline !== undefined) {
+      if (pipeline === "") problems.push(topPipeline(file.path));
+      else if (!pathPattern.test(pipeline)) {
+        problems.push(
+          `${file.path}: "${pipeline}" is not a resource path. Use lowercase letters, digits, hyphens and underscores, in folders.`,
+        );
+      } else {
+        const stem = `${pipeline}/pipeline`;
+        yaml.set(stem, { ...file, resource: pipeline, kind: PIPELINE_KIND, stem });
+      }
+      continue;
+    }
     const match = FILE_NAME.exec(file.path);
     if (!match) {
       problems.push(`${file.path}: is not named <path>.<kind>.yaml or <path>.<kind>.ts.`);
       continue;
     }
     const [, resource = "", kind = "", extension] = match;
+    if (kind === PIPELINE_KIND) {
+      problems.push(misnamedPipeline(file.path, resource));
+      continue;
+    }
     if (!pathPattern.test(resource) || !kindPattern.test(kind)) {
       problems.push(
         `${file.path}: "${resource}" is not a resource path. Use lowercase letters, digits, hyphens and underscores, in folders.`,
@@ -733,6 +790,12 @@ function read(
     }
     if (title !== undefined && (typeof title !== "string" || title.trim() === "")) {
       problems.push(`${file.path}: its title must be text.`);
+      continue;
+    }
+    if (file.kind === PIPELINE_KIND && said !== undefined && said !== file.resource) {
+      problems.push(
+        `${file.path}: a pipeline's path is its folder's, and its file says no other. Move the file to ${resourceFileName(PIPELINE_KIND, said as string)}.`,
+      );
       continue;
     }
     const resource = (said as string | undefined) ?? file.resource;
@@ -951,6 +1014,7 @@ export function isResourceFile(
   docs: readonly string[] = [],
 ): boolean {
   if (docStem(path, docs) !== undefined) return true;
+  if (pipelineFolder(path) !== undefined) return kinds.has(PIPELINE_KIND);
   const match = FILE_NAME.exec(path);
   if (!match) return false;
   const [, , kind = "", extension] = match;
@@ -992,7 +1056,21 @@ export function parseRepositoryFiles(
       continue;
     }
     if (!isResourceFile(file.path, options.kinds)) continue;
+    const pipeline = pipelineFolder(file.path);
+    if (pipeline !== undefined) {
+      if (roots.includes(pipeline)) problems.push(topPipeline(file.path));
+      // A file of that name outside every root is somebody else's: a CI system's, say.
+      const resource = pathFromPlace(pipeline, roots);
+      if (resource === undefined) continue;
+      const stem = `${pipeline}/pipeline`;
+      yaml.set(stem, { ...file, resource, kind: PIPELINE_KIND, stem });
+      continue;
+    }
     const [, stem = "", kind = "", extension] = FILE_NAME.exec(file.path) as RegExpExecArray;
+    if (kind === PIPELINE_KIND) {
+      problems.push(misnamedPipeline(file.path, stem));
+      continue;
+    }
     const name = `${stem}.${kind}`;
     if (extension === "ts") {
       sources.set(name, file);

@@ -1470,6 +1470,12 @@ export type ModelBody = {
   };
 };
 
+/** The body of a pipeline resource's file, version 1. */
+export type PipelineBody = {
+  /** What the pipeline is for, in a sentence a person reads beside its name: "Copies VetBase visits each night, then counts them per clinic and day." Plain text. */
+  description?: string;
+};
+
 /** The body of a query resource's file, version 1. */
 export type QueryBody = {
   /** What it is for, in plain text. */

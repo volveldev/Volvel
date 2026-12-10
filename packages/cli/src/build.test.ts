@@ -678,6 +678,34 @@ describe("models", () => {
     ]);
   });
 
+  test("a pipeline's file builds beside its models, and the same refusals as the deploy's (decision 0027)", async () => {
+    const pipeline = "schemaVersion: 1\nbody:\n  description: What each region sold.\n";
+    const { bundle, problems } = await build({ "platform/sales/pipeline.yaml": pipeline });
+    expect(problems).toEqual([]);
+    expect(bundle?.manifests.map((m) => `${m.kind} ${m.path} ${m.ownership}`)).toEqual([
+      "table orders code",
+      "model sales/by-region code",
+      "pipeline sales ui",
+    ]);
+    expect(bundle?.manifests.at(-1)?.body).toEqual({ description: "What each region sold." });
+    // A folder with no models: refused, saying what to do.
+    expect((await build({ "platform/lab/pipeline.yaml": pipeline })).problems).toEqual([
+      "lab has a pipeline.yaml and no models. Add a model, or remove the file.",
+    ]);
+    // Anything but a description: refused, in the words of the kind's schema.
+    expect(
+      (
+        await build({
+          "platform/sales/pipeline.yaml": `${pipeline}  schedule: daily\n`,
+        })
+      ).problems,
+    ).toEqual(["sales (pipeline): /body must NOT have additional properties (schedule)"]);
+    // Named as other kinds are: refused, naming the file it is to be.
+    expect((await build({ "platform/sales.pipeline.yaml": pipeline })).problems).toEqual([
+      "platform/sales.pipeline.yaml: a pipeline's file is platform/sales/pipeline.yaml, in the folder of its models.",
+    ]);
+  });
+
   test("a problem in a model's file is said on its line, and one in code on its SQL's line", async () => {
     const { problems } = await build(
       {

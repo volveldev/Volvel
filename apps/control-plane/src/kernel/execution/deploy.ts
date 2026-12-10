@@ -8,6 +8,7 @@ import {
   keyOf,
   MODEL_KIND,
   type ModelBody,
+  PIPELINE_KIND,
   platformKinds,
   renderResourceFiles,
   sourceConnectorTitle,
@@ -687,7 +688,7 @@ export async function deployBundle(
             .selectFrom("resource")
             .select(["key", "meta"])
             .where("workspace_id", "=", options.promotedFrom)
-            .where("kind", "=", MODEL_KIND)
+            .where("kind", "in", KEPT_KINDS)
             .execute()
         )
           .filter((row) => row.meta.keptIn === "repository")
@@ -699,7 +700,7 @@ export async function deployBundle(
     manifest: BundleManifest,
     stored: { path: string; body: unknown; meta: ResourceMeta } | undefined,
   ): boolean => {
-    if (manifest.kind !== MODEL_KIND || manifest.ownership !== "ui") return false;
+    if (!KEPT_KINDS.includes(manifest.kind) || manifest.ownership !== "ui") return false;
     if (options.repository) return true;
     if (keptBefore) return keptBefore.has(keyOf(manifest));
     if (drafted.has(manifest.path)) return false;
@@ -1364,6 +1365,12 @@ export async function settleDrafts(
   return settled;
 }
 
+/**
+ * The kinds that say where they were last deployed from (#485): a model, and a pipeline's file
+ * (decision 0027), which the console and the repository both edit.
+ */
+const KEPT_KINDS: string[] = [MODEL_KIND, PIPELINE_KIND];
+
 const KIND_ORDER = [
   "role",
   "connector",
@@ -1374,6 +1381,8 @@ const KIND_ORDER = [
   "query",
   // After the tables it reads. Among models, the order is the graph's (`modelRanks`).
   "model",
+  // Beside its models: it refers to nothing.
+  "pipeline",
   "data_source",
   "event",
   "script",

@@ -100,7 +100,7 @@ These terms have one meaning each across the spec, the code and every phase doc.
 | Custom table | A table defined by a tenant and managed as a resource. |
 | Model | One SELECT over a workspace's tables and how its result is written: replace, append, merge or history. A resource. |
 | Derived table | The custom table a model builds, at the model's path. Only its model's runs write it; it is read like any table. |
-| Pipeline | A folder of models. Its models run in the order they read each other. |
+| Pipeline | The models in one folder, and its optional `pipeline.yaml`. Its models run in the order they read each other. |
 | Input | A table a model reads. Not a data source, which is an external database. |
 | Data source | An external database the platform reads, and for Postgres also writes: PostgreSQL, MySQL or SQL Server. |
 | App | A user interface resource built and served by the platform. |

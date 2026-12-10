@@ -16,7 +16,7 @@ import { findingMarks } from "../kernel/data/source-versions.js";
 import { badRequest } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
+import { checkWorkspaceModel, workspaceModelGraph, workspacePipelines } from "../kernel/models.js";
 import { ProblemIssue } from "../problem.js";
 import { AnyObject, WorkspaceParams, WriteMode } from "./shared.js";
 
@@ -118,6 +118,24 @@ export const FindingMarkSchema = Type.Object(
   },
 );
 
+/** A pipeline, with what its optional file says (decision 0027). */
+export const PipelineSchema = Type.Object(
+  {
+    path: Type.String({ description: "Its folder, which is its path." }),
+    description: Type.Union([Type.String(), Type.Null()], {
+      description:
+        "What its `pipeline.yaml` says it is for. Null when it has no file, or the file says nothing.",
+    }),
+    file: Type.Boolean({ description: "Whether it has a `pipeline.yaml`." }),
+    keptIn: Type.Union([Type.Literal("console"), Type.Literal("repository"), Type.Null()], {
+      description:
+        "Where its file is kept: `repository` when it was last deployed from the repository's files, `console` otherwise. Null when it has no file. Its models each say their own.",
+    }),
+    draft: Type.Boolean({ description: "Whether a draft changes its file. Only with `drafts`." }),
+  },
+  { description: "A pipeline: the models in one folder, and its optional `pipeline.yaml`." },
+);
+
 export const ModelGraphSchema = Type.Object({
   models: Type.Array(
     Type.Object({
@@ -166,6 +184,10 @@ export const ModelGraphSchema = Type.Object({
     description:
       "The models in the order they run: each after the models it reads. A model in a circle is left out.",
   }),
+  pipelines: Type.Array(PipelineSchema, {
+    description:
+      "Each pipeline: every folder with models, and every `pipeline.yaml`, by path. The models at the top are in none.",
+  }),
 });
 
 /**
@@ -185,7 +207,8 @@ export const modelRoutes =
           summary: "What the workspace's models read, and the order they run in",
           description:
             "Each model with the folder it is in, the tables its SQL reads, and an edge for each " +
-            "model that reads another's derived table. With `drafts`, the graph as it will be " +
+            "model that reads another's derived table, and each pipeline with what its `pipeline.yaml` " +
+            "says. With `drafts`, the graph as it will be " +
             "when the workspace's drafts are deployed, with what only a draft changes marked.",
           tags: ["pipelines"],
           params: WorkspaceParams,
@@ -194,11 +217,14 @@ export const modelRoutes =
         },
       },
       async ({ params, query }) => {
-        const graph = await workspaceModelGraph(db, params.w, { drafts: query.drafts === true });
+        const drafts = query.drafts === true;
+        const graph = await workspaceModelGraph(db, params.w, { drafts });
         // What a change in a data source breaks, marked on the extract and the models (#597).
         const marks = await findingMarks(db, params.w);
+        const folders = graph.models.map((node) => node.folder);
         return {
           ...graph,
+          pipelines: await workspacePipelines(db, params.w, folders, { drafts }),
           models: graph.models.map((node) => {
             const finding = marks.get(node.path);
             return finding ? { ...node, finding } : node;

@@ -247,9 +247,23 @@ A model's status is one word, the same in the console, the graph and the table's
 | Stale | An input changed after its last good run read it, or its last good run is older than `freshness.withinSeconds`. | The rows of its last good run. |
 | Fresh | None of the above. | Rows built from the newest inputs. |
 
-A pipeline, a folder of models, shows the worst of its models' statuses: Failed, Tests failing, Blocked, Stale, Running, Queued, Paused, Never built, Fresh, in that order.
+A pipeline, the models in one folder, shows the worst of its models' statuses: Failed, Tests failing, Blocked, Stale, Running, Queued, Paused, Never built, Fresh, in that order.
 
 A run's own status is a different word, as the API and `volvel run` print it. A model run is `waiting` (for the models it reads or for another run of itself), `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` (paused) or `cancelled`. A pipeline run, which is one start of one or more models, is `running`, `succeeded`, `failed` or `cancelled`.
+
+## A pipeline's file
+
+A pipeline is the models in one folder, and its optional file: `pipeline.yaml` in that folder, of kind `pipeline`. The file `platform/vetbase/pipeline.yaml` is the pipeline `vetbase`, and says what its models are for:
+
+```yaml
+schemaVersion: 1
+body:
+  description: Copies VetBase visits each night, then counts them per clinic and day.
+```
+
+`description` is plain text, at most 500 characters, and it is all the file holds: any other key is refused. A folder of models with no `pipeline.yaml` is a pipeline still, with no description. A `pipeline.yaml` in a folder with no models is refused by `volvel build` and by the deploy: `vetbase has a pipeline.yaml and no models. Add a model, or remove the file.` One named as other kinds are, `vetbase.pipeline.yaml`, is refused with the name it is to have. The models at the top of the folder of resources are in no pipeline, and a `pipeline.yaml` there is refused.
+
+The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the folder's, `PUT …/models/pauses/{folder}`, and is not in the file. The fields are on [the pipeline kind](../kinds/pipeline).
 
 ## Triggers
 
@@ -301,7 +315,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 | `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a folder of models. | `trigger:write` |
 | `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
 | `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |
-| `GET …/models/graph` | The models, the tables they read and the order they run in; with `drafts=true`, as the drafts will make it. | `resource:read` |
+| `GET …/models/graph` | The models, the tables they read, the order they run in, and each pipeline with what its `pipeline.yaml` says and where the file is kept; with `drafts=true`, as the drafts will make it. | `resource:read` |
 
 A run that ended has a page in the console, [the pipeline run page](../../../console/reference/screens/operate/pipeline-run), which starts the retries above. A run records where it was asked from: `console`, `cli`, `api`, `assistant` or `trigger`. A request with the header `x-volvel-client: cli` is recorded as from the CLI. The permissions are in [the permissions reference](../../../administer/reference/permissions).
 
@@ -312,6 +326,7 @@ Every write to the rows of a derived table, by a person, the API, a script, a pa
 ## Related
 
 - [The model kind](../kinds/model)
+- [The pipeline kind](../kinds/pipeline)
 - [The pipelines API](../api/pipelines)
 - [Run models from the command line](../../how-to/pipelines/run-models-from-the-cli)
 - [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository)

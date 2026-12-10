@@ -5,4 +5,4 @@ pages:
   - models-in-detail
 ---
 
-Written by hand beside [the model kind](../kinds/model), [the pipelines API](../api/pipelines), [the command list](../cli) and [the platform events](../platform-events), which are drawn from the code.
+Written by hand beside [the model kind](../kinds/model), [the pipeline kind](../kinds/pipeline), [the pipelines API](../api/pipelines), [the command list](../cli) and [the platform events](../platform-events), which are drawn from the code.

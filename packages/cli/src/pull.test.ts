@@ -151,3 +151,35 @@ describe("a pull of pages and of a folder with files of its own", () => {
     ]);
   });
 });
+
+describe("a pull of a pipeline's file (decision 0027)", () => {
+  const own = mkdtempSync(join(tmpdir(), "vx-pull-pipeline-"));
+  afterAll(() => rmSync(own, { recursive: true, force: true }));
+  const folder = join(own, "platform");
+  const go = (
+    files: { path: string; content: string }[],
+    drafts: { path: string; revision: number }[] = [],
+  ) => pullInto(folder, pulledFile(own), "ws-1", files, false, drafts);
+  const file = (description: string) => `schemaVersion: 1\nbody:\n  description: ${description}\n`;
+
+  test("is written in the folder of its models, and its draft is taken by the pipeline's path", async () => {
+    const first = await go(
+      [{ path: "vetbase/pipeline.yaml", content: file("Visits, counted each night.") }],
+      [{ path: "vetbase", revision: 2 }],
+    );
+    expect(first.written).toEqual([{ path: "vetbase/pipeline.yaml", how: "new" }]);
+    expect(readFileSync(join(folder, "vetbase/pipeline.yaml"), "utf8")).toBe(
+      file("Visits, counted each night."),
+    );
+    expect(JSON.parse(readFileSync(pulledFile(own), "utf8")).drafts).toEqual({ vetbase: 2 });
+
+    // Changed here since: kept, and the draft at the pipeline's path is not taken.
+    writeFileSync(join(folder, "vetbase/pipeline.yaml"), file("Mine."));
+    const kept = await go(
+      [{ path: "vetbase/pipeline.yaml", content: file("The console's.") }],
+      [{ path: "vetbase", revision: 3 }],
+    );
+    expect(kept.kept.map((one) => one.path)).toEqual(["vetbase/pipeline.yaml"]);
+    expect(JSON.parse(readFileSync(pulledFile(own), "utf8")).drafts).toEqual({});
+  });
+});
