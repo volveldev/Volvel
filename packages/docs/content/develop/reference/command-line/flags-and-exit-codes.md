@@ -19,7 +19,8 @@ The list of every command is [The volvel command](../cli), drawn from the same s
 | `schemas` | `--dir`. |
 | `run <script>` | `--dir`, `--entry`, `--resources`, `--input <json>` or `--input @<file>`. |
 | `run <script or flow> --remote` | `--remote`, `--tenant`, `--workspace`, `--input`, `--dir`, `--entry`, `--resources`, and `--script` or `--flow` to say which when the path is both. |
-| `run <model>` | `--tenant`, `--workspace` (both required), `--downstream` or `--to <model>` (repeat it, or separate models with commas; not both), `--no-wait`, `--json`. Any of `--tenant`, `--workspace`, `--downstream`, `--to` or `--no-wait` makes `run` start a model on the instance, not a script on this machine. |
+| `run <model>` | `--tenant`, `--workspace` (both required), `--downstream`, `--upstream` or `--to <model>` (repeat it, or separate models with commas; `--to` with neither of the others), `--check`, `--no-wait`, `--json`. Any of `--tenant`, `--workspace`, `--downstream`, `--upstream`, `--pipeline`, `--to` or `--no-wait` makes `run` start a model on the instance, not a script on this machine. |
+| `run --pipeline <path>` | `--tenant`, `--workspace` (both required), `--downstream`, `--full-refresh`, `--check`, `--no-wait`, `--json`. No model's path, `--upstream`, `--to` or `--from`. |
 | `dev [app]` | `--tenant`, `--workspace` (both required), `--port <n>`, `--no-strict`, `--dir`, `--entry`, `--resources`. The port is a whole number from 1 to 65535 and defaults to 5174; a port that is taken is replaced by the next free one. |
 | `deploy` | `--tenant`, `--workspace`, `--preview`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--dir`, `--entry`, `--resources`. |
 | `promote` | `--tenant`, `--workspace`, `--preview`, `--confirm-breaking`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--dir`. `--dir` only says where to read the commit for `--message`: there is no `--entry` or `--resources`. |

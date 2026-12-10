@@ -72,7 +72,11 @@ import { buildRepository } from "./build.js";
 // source's change broke and never to change rows of a source said `readOnly` (+86); set_up_binding
 // lost words the card and the connector list already say (-95). MySQL, SQL Server and workers-only
 // sources are said in the tools' answers and refusals, not their descriptions.
-const BUDGET = 25_600;
+// #673 took it to 25,696 (+113) with no new tool: `run`'s `upstream` and `pipeline`, so "run what it
+// reads, then it" and "run the pipeline" are the runs the person confirms on a card and Auto gates,
+// as the console's Run menu offers them. `run`'s sentence of a model's options was made shorter to
+// carry them (+326 before).
+const BUDGET = 25_700;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

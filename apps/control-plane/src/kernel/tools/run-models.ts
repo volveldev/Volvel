@@ -11,7 +11,13 @@ import { HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { workspaceModelGraph } from "../models.js";
-import { type BackfillPlan, backfillPlan, runModels, selection } from "../pipelines.js";
+import {
+  type BackfillPlan,
+  backfillPlan,
+  pipelineModels,
+  runModels,
+  selection,
+} from "../pipelines.js";
 import type { Caller } from "./workspace-tools.js";
 
 /** A pipeline run that ended so: the card says it failed. */
@@ -51,6 +57,42 @@ function rangeOfCall(path: string, call: Record<string, unknown>): BackfillRange
     );
   }
   return { from: given.from, to: given.to, slice };
+}
+
+/**
+ * What a run will do, in the words of the console's Run menu (#673, #686): "Run what it reads, then
+ * it" says what runs first, and "Run the pipeline" says its models in run order. The card says
+ * the same, so a person reads one thing in both places (POLISH-002).
+ */
+export function runWords(
+  order: readonly string[],
+  ask: {
+    model?: string;
+    pipeline?: string;
+    downstream?: boolean;
+    upstream?: boolean;
+    to?: boolean;
+  },
+): string {
+  if (ask.pipeline !== undefined) {
+    const outside = order.filter((one) => !one.startsWith(`${ask.pipeline}/`));
+    const mine = order.filter((one) => one.startsWith(`${ask.pipeline}/`));
+    return `Run the pipeline \`${ask.pipeline}\`: each of its models, in run order, ${listed(mine)}${outside.length > 0 ? `, then what reads them: ${listed(outside)}` : ""}. Each writes its table again.`;
+  }
+  const path = ask.model as string;
+  const at = order.indexOf(path);
+  const before = order.slice(0, Math.max(at, 0));
+  const after = order.slice(at + 1);
+  if (ask.upstream) {
+    const first =
+      before.length === 0
+        ? `\`${path}\` reads no other model, so it runs alone`
+        : `${listed(before)} first, then \`${path}\``;
+    return `Run what \`${path}\` reads, then it: ${first}${after.length > 0 ? `, then what reads it: ${listed(after)}` : ""}. Each writes its table again.`;
+  }
+  return after.length === 0
+    ? `Run the model \`${path}\`: it writes its table again.`
+    : `Run the model \`${path}\`, then ${after.length === 1 ? "the model" : `the ${after.length} models`} ${ask.downstream ? (after.length === 1 ? "that reads it" : "that read it") : "on the way to the models named"}: ${listed(after)}. Each writes its table again.`;
 }
 
 /**
@@ -134,15 +176,50 @@ export async function modelRunner(
     `/t/${workspace.tenantId}/workspaces/${workspace.id}/pipeline-runs/${id}`;
   return {
     has: (path: string) => byPath.has(path),
-    /** The model's own tool for a call of `run`, once what it runs is known: a refusal otherwise. */
+    /**
+     * The model's own tool for a call of `run`, once what it runs is known: a refusal otherwise.
+     * With `pipeline: true`, `path` is a pipeline's folder, and each of its models runs (#673).
+     */
     async resolve(path: string, call: Record<string, unknown>) {
-      const model = byPath.get(path) as { id: string; path: string };
+      const whole = call.pipeline === true;
+      const model = whole ? undefined : (byPath.get(path) as { id: string; path: string });
       if (call.input !== undefined && Object.keys(call.input as object).length > 0) {
-        throw new HttpError(400, "validation_failed", `\`${path}\` is a model: it takes no input.`);
+        throw new HttpError(
+          400,
+          "validation_failed",
+          `\`${path}\` is a ${whole ? "pipeline" : "model"}: it takes no input.`,
+        );
       }
       const downstream = call.downstream === true;
+      const upstream = call.upstream === true;
       const range = rangeOfCall(path, call);
       const to = Array.isArray(call.to) ? (call.to as string[]) : undefined;
+      // Refused here, before a card, in the route's words.
+      if (whole && (upstream || to || range)) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          upstream
+            ? "A pipeline's run reads the tables its models read outside it as they are, so it takes no `upstream`. Run one of its models with `upstream` instead."
+            : to
+              ? "A pipeline runs whole, or with what reads it (`downstream`): it takes no `to`."
+              : "A pipeline is not backfilled whole: backfill one of its models with `range`, and `downstream` for what reads it.",
+        );
+      }
+      if (upstream && to) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          "A run with what the model reads runs up to the model, not past it: ask for `upstream` or for `to`, not both.",
+        );
+      }
+      if (upstream && range) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          "A backfill runs the model alone or with every model that reads it, so it takes no `upstream`. Run what it reads first, then backfill it.",
+        );
+      }
       // A backfill (#531): its slices and the models run in them, checked as a start checks them
       // and refused in the route's words, before a card.
       const plan: BackfillPlan | undefined = range
@@ -150,32 +227,38 @@ export async function modelRunner(
         : undefined;
       // What it runs, in order: refused here, before a card, for a model not deployed or one no
       // run from it reaches, in the route's words.
+      const graph = plan ? undefined : await workspaceModelGraph(kernel.db, workspace.id);
+      const asked = whole && graph ? pipelineModels(graph, path) : [path];
       const order =
         plan?.order ??
-        selection(await workspaceModelGraph(kernel.db, workspace.id), [path], { downstream, to });
+        selection(graph as NonNullable<typeof graph>, asked, { downstream, upstream, to });
       const input: Record<string, unknown> = {
+        ...(whole ? { pipeline: true } : {}),
         ...(downstream ? { downstream: true } : {}),
+        ...(upstream ? { upstream: true } : {}),
         ...(to ? { to } : {}),
         ...(range ? { range } : {}),
       };
-      const after = order.filter((one) => one !== path);
       const tool: Tool = {
         name: "run",
-        description: `Runs the model ${path}.`,
+        description: whole ? `Runs the pipeline ${path}.` : `Runs the model ${path}.`,
         inputSchema: { type: "object", additionalProperties: true },
         outputSchema: MODEL_ANSWER_SCHEMA,
         failed: endedBadly,
         effect: "operate",
-        resourceId: model.id,
+        ...(model ? { resourceId: model.id } : {}),
         // Each model it runs, in order: in Auto it runs by itself only when every one is listed (#497).
         runs: order.map((one) => ({ resourceId: byPath.get(one)?.id ?? "", path: one })),
         permission: "model_run:write",
         describe: () => ({
           summary: plan
             ? backfillWords(path, plan.range, plan)
-            : after.length === 0
-              ? `Run the model \`${path}\`: it writes its table again.`
-              : `Run the model \`${path}\`, then ${after.length === 1 ? "the model" : `the ${after.length} models`} ${downstream ? (after.length === 1 ? "that reads it" : "that read it") : "on the way to the models named"}: ${listed(after)}. Each writes its table again.`,
+            : runWords(order, {
+                ...(whole ? { pipeline: path } : { model: path }),
+                downstream,
+                upstream,
+                to: to !== undefined,
+              }),
         }),
         call: async (_args, options) => {
           await ctx.authorize("model_run:write", target);
@@ -184,8 +267,9 @@ export async function modelRunner(
           await ctx.mutate(async (_trx, audit) => {
             id = await runModels(kernel, {
               workspaceId: workspace.id,
-              models: [path],
+              ...(whole ? { models: [], pipeline: path } : { models: [path] }),
               ...(downstream ? { downstream: true } : {}),
+              ...(upstream ? { upstream: true } : {}),
               ...(to ? { to } : {}),
               ...(range ? { range } : {}),
               trigger: { type: "manual", detail: { via: "assistant", ...contextNow() } },
@@ -200,8 +284,9 @@ export async function modelRunner(
               tenantId: workspace.tenantId,
               workspaceId: workspace.id,
               details: {
-                model: path,
+                ...(whole ? { pipeline: path } : { model: path }),
                 ...(downstream ? { downstream: true } : {}),
+                ...(upstream ? { upstream: true } : {}),
                 ...(to ? { to } : {}),
                 ...(range ? { range } : {}),
                 from: "assistant",
@@ -248,7 +333,7 @@ export async function modelRunner(
           scripts
             ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
             : "Runs a model of this workspace by its path."
-        } A model runs in the background and writes its table; with downstream, the models that read it run after it, or with to, only those on the way to the models named. With range, it backfills those days in slices.`,
+        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model in the folder path.`,
         inputSchema: {
           ...run.inputSchema,
           properties: {
@@ -256,6 +341,8 @@ export async function modelRunner(
             path: { type: "string", minLength: 1, maxLength: 300, description: "Its path." },
             input: { type: "object", description: "What a script takes. A model takes none." },
             downstream: { type: "boolean" },
+            upstream: { type: "boolean" },
+            pipeline: { type: "boolean" },
             to: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50 },
             range: {
               type: "object",

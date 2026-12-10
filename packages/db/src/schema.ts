@@ -812,6 +812,10 @@ export interface PipelineRunTable {
   models: ColumnType<string[], string[], string[]>;
   downstream: Generated<boolean>;
   to_models: ColumnType<string[], string[] | undefined, string[]>;
+  /** Every model the asked model reads, directly or not, ran first (#673). */
+  upstream: Generated<boolean>;
+  /** A run of a whole pipeline: the folder whose models it ran (#673). Null otherwise. */
+  pipeline: ColumnType<string | null, string | null | undefined, string | null>;
   trigger_type: "manual" | "schedule" | "inputs" | "retry";
   trigger_detail: Json<Record<string, unknown>>;
   started_by_type: string;

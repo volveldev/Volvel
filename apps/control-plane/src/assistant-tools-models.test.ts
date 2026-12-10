@@ -250,6 +250,30 @@ beforeAll(async () => {
     [{ type: "text", text: "Both models are running." }],
   );
   say(
+    "run top after what it reads",
+    [
+      {
+        type: "tool_call",
+        id: "call_up",
+        name: "run",
+        input: { path: "reports/top", upstream: true },
+      },
+    ],
+    [{ type: "text", text: "Both models are running." }],
+  );
+  say(
+    "run the reports pipeline",
+    [
+      {
+        type: "tool_call",
+        id: "call_pipeline",
+        name: "run",
+        input: { path: "reports", pipeline: true },
+      },
+    ],
+    [{ type: "text", text: "The pipeline is running." }],
+  );
+  say(
     "run top to by clinic",
     [
       {
@@ -550,6 +574,43 @@ describe("run runs a model and what reads it, as the person (#409)", () => {
     expect(told.builtBy.lastRun).toBeUndefined();
   }, 60_000);
 
+  test("its card says what runs first with upstream, and a pipeline's models in run order, as the Run menu does (#673)", async () => {
+    await drain();
+    const id = await conversation();
+    const up = actionOf((await ask(id, "run top after what it reads")).events);
+    expect(up).toMatchObject({
+      tool: "run",
+      summary:
+        "Run what `reports/top` reads, then it: `reports/by_clinic` first, then `reports/top`. Each writes its table again.",
+    });
+    expect((await decide(id, up.id)).status).toBe(200);
+    const upRun = (await resultOf(up.id)).result;
+    expect(upRun.models.map((one: Any) => one.model)).toEqual(["reports/by_clinic", "reports/top"]);
+    const upRow = await t.db
+      .selectFrom("pipeline_run")
+      .select(["upstream", "models", "pipeline"])
+      .where("id", "=", upRun.pipelineRunId)
+      .executeTakeFirstOrThrow();
+    expect(upRow).toEqual({ upstream: true, models: ["reports/top"], pipeline: null });
+    await drain();
+
+    const whole = actionOf((await ask(id, "run the reports pipeline")).events);
+    expect(whole).toMatchObject({
+      tool: "run",
+      summary:
+        "Run the pipeline `reports`: each of its models, in run order, `reports/by_clinic` and `reports/top`. Each writes its table again.",
+    });
+    expect((await decide(id, whole.id)).status).toBe(200);
+    const wholeRun = (await resultOf(whole.id)).result;
+    const wholeRow = await t.db
+      .selectFrom("pipeline_run")
+      .select(["pipeline", "models"])
+      .where("id", "=", wholeRun.pipelineRunId)
+      .executeTakeFirstOrThrow();
+    expect(wholeRow).toEqual({ pipeline: "reports", models: ["reports/by_clinic", "reports/top"] });
+    await drain();
+  }, 60_000);
+
   test("a run to a model it does not reach is refused before any card, in the route's words", async () => {
     const id = await conversation();
     const { events } = await ask(id, "run top to by clinic");
@@ -583,6 +644,8 @@ describe("run runs a model and what reads it, as the person (#409)", () => {
       "path",
       "input",
       "downstream",
+      "upstream",
+      "pipeline",
       "to",
       "range",
     ]);
@@ -680,6 +743,22 @@ describe("a tenant admin lists models and model folders to run without asking in
       .executeTakeFirstOrThrow();
     expect(audit.details).toMatchObject({ via: "assistant", actionId: row.id, mode: "auto" });
     await drain();
+  }, 60_000);
+
+  test("a listed folder covers a run of its pipeline, and of a model with what it reads (#673)", async () => {
+    await drain();
+    await settings([{ workspaceId: dev, folder: "reports" }]);
+    for (const asked of ["run the reports pipeline", "run top after what it reads"]) {
+      const id = await conversation("auto");
+      const { events } = await ask(id, asked);
+      expect(
+        events.filter((one) => one.event === "action"),
+        asked,
+      ).toEqual([]);
+      const [row] = await autoRows(id);
+      expect(row, asked).toMatchObject({ tool: "run", status: "done", auto: true });
+      await drain();
+    }
   }, 60_000);
 
   test("both models listed one by one: the run goes with no card; in Ask first it still asks", async () => {

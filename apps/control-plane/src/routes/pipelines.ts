@@ -116,6 +116,27 @@ const PlanSchema = Type.Object({
         description: "How many of its slices run; null for a model that runs once, whole.",
       }),
       paused: Type.Boolean({ description: "A pause holds it, so it would be skipped." }),
+      window: Type.Union(
+        [
+          Type.Object({
+            by: Type.String({ description: "The column it reads by." }),
+            from: Type.String({ description: "The lowest value it reads, included." }),
+            to: NullableString,
+          }),
+          Type.Null(),
+        ],
+        {
+          description:
+            "What a run of it now would read, and so rewrite: the rows whose `by` is from `from` (its table's highest value less the lookback; a partitioned model's, the start of that partition) to `to`, not included (now), each written as Postgres writes the column's type, by the same code the run reads its window with. `to` is null for an integer, and for an extract, which reads to its source snapshot's highest value. Null for a model that reads every row: one that is not incremental, a code model, a full refresh, or a first run. Null too for a backfill's slices, which `range` says.",
+        },
+      ),
+      whole: Type.Boolean({
+        description: "It reads every row and replaces its table whole: a replace with no window.",
+      }),
+      running: Type.Union([Type.Object({ pipelineRunId: Id, since: Time }), Type.Null()], {
+        description:
+          "A run of it queued or running now, and since when. One run of a model runs at a time, so this one would wait for it.",
+      }),
       last: Type.Union(
         [
           Type.Object({
@@ -134,15 +155,33 @@ const PlanSchema = Type.Object({
       ),
     }),
   ),
+  running: Type.Boolean({
+    description:
+      "The model asked for, or a model of the pipeline, has a run queued or running now. A start is not refused: it waits for that run.",
+  }),
+  runningRun: Type.Union([Type.Object({ id: Id, since: Time }), Type.Null()], {
+    description: "That run's pipeline run, and since when it has run.",
+  }),
 });
 
 export const PipelineRunSchema = Type.Object({
   id: Id,
   status: PipelineStatus,
-  model: Type.String({ description: "The model asked for: the run log's target." }),
-  models: Type.Array(Type.String(), { description: "The models asked for." }),
+  model: Type.String({
+    description: "The model asked for: the run log's target. A pipeline's run: its first model.",
+  }),
+  models: Type.Array(Type.String(), {
+    description: "The models asked for. A pipeline's run: each of its models, in run order.",
+  }),
   downstream: Type.Boolean(),
   to: Type.Array(Type.String(), { description: "The models a run from here went to." }),
+  upstream: Type.Boolean({
+    description: "Every model the model asked for reads, directly or not, ran first.",
+  }),
+  pipeline: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "A run of a whole pipeline: the folder whose models it ran. A retry of it runs the models in that folder then. Null for a run of models.",
+  }),
   trigger: Type.Union([
     Type.Literal("manual"),
     Type.Literal("schedule"),
@@ -382,6 +421,8 @@ interface PipelineRow {
   models: string[];
   downstream: boolean;
   to_models: string[];
+  upstream: boolean;
+  pipeline: string | null;
   trigger_type: string;
   trigger_detail: Record<string, unknown>;
   started_by_type: string;
@@ -406,6 +447,8 @@ const toPipelineRun = (row: PipelineRow) => ({
   models: row.models,
   downstream: row.downstream,
   to: row.to_models,
+  upstream: row.upstream,
+  pipeline: row.pipeline,
   trigger: row.trigger_type as "manual",
   triggerDetail: row.trigger_detail,
   startedBy: { type: row.started_by_type, id: row.started_by_id },
@@ -598,11 +641,21 @@ export const pipelineRoutes =
       {
         config: { access: access.workspace("model_run:write") },
         schema: {
-          summary: "Run a model, with what reads it, or to chosen models, or backfill a range",
+          summary:
+            "Run a model, with what it reads or what reads it, or to chosen models; run a pipeline; or backfill a range",
           description:
             "Starts a pipeline run of a deployed model. With `downstream`, every model that reads " +
-            "it, directly or not, runs after it. With `to`, only the models on a path from it to " +
-            "those named. Each model runs once the models it reads in the same run have " +
+            "it, directly or not, runs after it. With `upstream`, every model it reads, directly " +
+            "or not, extracts included, runs before it (tables that are not models are read as " +
+            "they are); with both, the whole line through it. With `to`, only the models on a " +
+            "path from it to those named; it goes with neither `downstream` nor `upstream`.\n\n" +
+            "With `pipeline` (a folder's path) in place of `model`, every deployed model in that " +
+            "folder runs, in the order they read each other. A model of it that reads a model " +
+            "outside the folder does not run that one: it reads its table as it is. With " +
+            "`downstream`, the models outside it that read its models run after them. A paused " +
+            "model of the pipeline is skipped, and a check says so. A pipeline takes no " +
+            "`upstream`, `to` or `range`.\n\n" +
+            "Each model runs once the models it reads in the same run have " +
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
             "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
@@ -620,12 +673,39 @@ export const pipelineRoutes =
             "With `check`, nothing starts: the request is checked as a start would be, refused " +
             "in the same words, and answered (200) with what it would run: the range as it " +
             "would run, its slices, each model with how many of its slices run, and the rows " +
-            "the model's last comparable run wrote, as a guide.",
+            "the model's last comparable run wrote, as a guide. Each model says what a run of it " +
+            "now would rewrite: its `window`, worked out as the run works it out, or `whole` for " +
+            "a table replaced whole. A model with a run queued or running says so in `running`: " +
+            "one run of a model runs at a time, so a start waits for it.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
-            model: Type.String({ pattern: PATH_PATTERN, maxLength: 255 }),
-            downstream: Type.Optional(Type.Boolean()),
+            model: Type.Optional(
+              Type.String({
+                pattern: PATH_PATTERN,
+                maxLength: 255,
+                description: "The model to run, by path. Not with `pipeline`.",
+              }),
+            ),
+            pipeline: Type.Optional(
+              Type.String({
+                pattern: PATH_PATTERN,
+                maxLength: 255,
+                description:
+                  "A pipeline to run whole, by its folder's path: each of its models, in run order. Not with `model`.",
+              }),
+            ),
+            downstream: Type.Optional(
+              Type.Boolean({
+                description: "Also every model that reads it, directly or not, after it.",
+              }),
+            ),
+            upstream: Type.Optional(
+              Type.Boolean({
+                description:
+                  "Also every model it reads, directly or not, extracts included, before it. Not with `to`, `range` or `pipeline`.",
+              }),
+            ),
             to: Type.Optional(
               Type.Array(Type.String({ pattern: PATH_PATTERN, maxLength: 255 }), {
                 minItems: 1,
@@ -678,10 +758,16 @@ export const pipelineRoutes =
             }
           : undefined;
         const toModels = body.to;
+        // A model, or a pipeline: the kernel refuses both, or neither, in words (#673).
+        const asked = {
+          models: body.model !== undefined ? [body.model] : [],
+          ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
+          ...(body.upstream ? { upstream: true } : {}),
+        };
         if (body.check) {
           const plan = await checkPipelineRun(kernel, {
             workspaceId: params.w,
-            models: [body.model],
+            ...asked,
             ...(body.downstream ? { downstream: true } : {}),
             ...(toModels ? { to: toModels } : {}),
             ...(range ? { range } : {}),
@@ -697,8 +783,14 @@ export const pipelineRoutes =
               ...plan,
               models: plan.models.map((one) => ({
                 ...one,
+                running: one.running
+                  ? { pipelineRunId: one.running.pipelineRunId, since: iso(one.running.since) }
+                  : null,
                 last: one.last ? { ...one.last, finishedAt: isoOrNull(one.last.finishedAt) } : null,
               })),
+              runningRun: plan.runningRun
+                ? { id: plan.runningRun.id, since: iso(plan.runningRun.since) }
+                : null,
             },
           });
         }
@@ -706,7 +798,7 @@ export const pipelineRoutes =
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {
             workspaceId: params.w,
-            models: [body.model],
+            ...asked,
             ...(body.downstream ? { downstream: true } : {}),
             ...(toModels ? { to: toModels } : {}),
             ...(range ? { range } : {}),
@@ -723,7 +815,9 @@ export const pipelineRoutes =
             tenantId: params.t,
             workspaceId: params.w,
             details: {
-              model: body.model,
+              ...(body.model !== undefined ? { model: body.model } : {}),
+              ...(body.pipeline !== undefined ? { pipeline: body.pipeline } : {}),
+              ...(body.upstream ? { upstream: true } : {}),
               ...(body.downstream ? { downstream: true } : {}),
               ...(toModels ? { to: toModels } : {}),
               ...(range ? { range } : {}),

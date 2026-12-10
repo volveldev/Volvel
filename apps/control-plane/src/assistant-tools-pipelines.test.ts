@@ -600,7 +600,7 @@ describe("run backfills a range as an operate action (#531)", () => {
       inputSchema?: Any;
     }[];
     const run = tools.find((one) => one.name === "run");
-    expect(run?.description).toContain("With range, it backfills those days in slices.");
+    expect(run?.description).toContain("range backfills those days in slices.");
     expect(run?.inputSchema.properties.range).toMatchObject({
       properties: { slice: { enum: ["day", "week", "month"] } },
       required: ["from", "to"],

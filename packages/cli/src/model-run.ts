@@ -95,6 +95,9 @@ interface PipelineRun {
   range?: Range | null;
   model: string;
   models: string[];
+  /** A run of a whole pipeline: its folder (#673). Absent from an older instance. */
+  pipeline?: string | null;
+  upstream?: boolean;
   error: string | null;
 }
 
@@ -227,8 +230,24 @@ interface Plan {
     path: string;
     slices: number | null;
     paused: boolean;
+    /** What a run of it now would read, and so rewrite (#673). Absent from an older instance. */
+    window?: { by: string; from: string; to: string | null } | null;
+    whole?: boolean;
+    running?: { pipelineRunId: string; since: string } | null;
     last: { written: number; slice: { from: string; to: string } | null } | null;
   }[];
+}
+
+/** What a run of a model now would rewrite, as a check says it (#673). */
+function rewrites(one: Plan["models"][number]): string {
+  if (one.window) {
+    const { by, from, to } = one.window;
+    return to === null
+      ? ` Rewrites ${by} from ${from} on.`
+      : ` Rewrites ${by} from ${from} to ${to}.`;
+  }
+  if (one.whole) return " Rewrites its table whole.";
+  return one.window === null && one.slices === null ? " Reads every row." : "";
 }
 
 /** A check's answer, a line for the run and one for each model. */
@@ -247,7 +266,10 @@ export function planLines(plan: Plan): string[] {
       const last = one.last
         ? ` Its last ${one.last.slice ? `slice, ${one.last.slice.from === one.last.slice.to ? one.last.slice.from : `${one.last.slice.from} to ${one.last.slice.to}`},` : "run"} wrote ${one.last.written} ${one.last.written === 1 ? "row" : "rows"}.`
         : "";
-      return `  ${one.path}: ${how}${one.paused ? ", paused, so skipped" : ""}.${last}`;
+      const running = one.running
+        ? ` A run of it is running since ${one.running.since} (pipeline run ${one.running.pipelineRunId}): this one would wait for it.`
+        : "";
+      return `  ${one.path}: ${how}${one.paused ? ", paused, so skipped" : ""}.${one.paused ? "" : rewrites(one)}${last}${running}`;
     }),
   ];
 }
@@ -257,7 +279,8 @@ const SLICES = ["day", "week", "month"];
 
 /**
  * `run <model> --tenant <slug> --workspace <slug>`: starts a run of a deployed model, and of what
- * it asks for, then follows the pipeline run until it ends. With `--from` and `--until` days, a
+ * it asks for, then follows the pipeline run until it ends. `run --pipeline <path>` runs each
+ * model of a pipeline (#673). With `--from` and `--until` days, a
  * backfill of that range in slices (decision 0019 §6). Exits 0 when it succeeded, 1 when it
  * failed, 3 when it was canceled.
  */
@@ -269,6 +292,8 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       tenant: { type: "string" },
       workspace: { type: "string" },
       downstream: { type: "boolean" },
+      upstream: { type: "boolean" },
+      pipeline: { type: "string" },
       to: { type: "string", multiple: true },
       "no-wait": { type: "boolean" },
       json: { type: "boolean" },
@@ -280,12 +305,22 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     },
   });
   const [model, ...extra] = positionals;
-  if (!model) {
+  const pipeline = values.pipeline?.trim().replace(/^\/+|\/+$/g, "");
+  if (values.pipeline !== undefined && !pipeline) {
+    throw new CliError("--pipeline needs the pipeline's path: its folder, such as revenue.");
+  }
+  if (pipeline && model) {
     throw new CliError(
-      "Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>]",
+      `Run a model or a pipeline, not both: volvel run ${model}, or volvel run --pipeline ${pipeline}.`,
+    );
+  }
+  if (!model && !pipeline) {
+    throw new CliError(
+      "Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --upstream | --to <model>], or which pipeline: volvel run --pipeline <path>.",
     );
   }
   if (extra.length > 0) throw new CliError("Run one model at a time: volvel run <model>.");
+  const what = pipeline ? `the pipeline ${pipeline}` : (model as string);
   // A backfill: `--from` and `--until` are its range's first and last days. `--to` names models.
   const range =
     values.from !== undefined || values.until !== undefined ? backfillRange(values) : undefined;
@@ -306,13 +341,33 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       "--downstream and --to cannot be used together. --downstream runs every model that reads this one; --to runs from this model to the models named.",
     );
   }
+  if (values.upstream && to.length > 0) {
+    throw new CliError(
+      "--upstream and --to cannot be used together. --upstream runs every model this one reads, then it; --to runs from this model to the models named.",
+    );
+  }
+  if (values.upstream && range) {
+    throw new CliError(
+      "--upstream and --from cannot be used together. A backfill runs this model, and with --downstream what reads it, over its range: run what it reads first, then backfill it.",
+    );
+  }
+  if (pipeline && (values.upstream || to.length > 0 || range)) {
+    throw new CliError(
+      values.upstream
+        ? "--pipeline and --upstream cannot be used together. A pipeline's run reads the tables its models read outside it as they are; run one of its models with --upstream instead."
+        : to.length > 0
+          ? "--pipeline and --to cannot be used together. A pipeline runs whole, or with --downstream what reads it."
+          : "--pipeline and --from cannot be used together. A pipeline is not backfilled whole: backfill one of its models.",
+    );
+  }
   const settings = await loadSettings(io.env);
   const { base } = await locate(settings, values.tenant, values.workspace);
   const started = await request(settings.url, `${base}/models/run`, settings.token, {
     method: "POST",
     body: {
-      model,
+      ...(pipeline ? { pipeline } : { model }),
       ...(values.downstream ? { downstream: true } : {}),
+      ...(values.upstream ? { upstream: true } : {}),
       ...(to.length > 0 ? { to } : {}),
       // Left out, the instance cuts a partitioned model by its partitions, any other by day.
       ...(range ? { range: { from: range.from, to: range.to } } : {}),
@@ -328,7 +383,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       `There is no deployed model "${missing}" in ${values.workspace}. Deploy it first, or check its path.`,
     );
   }
-  if (started.status >= 300) throw refusal(started, `run ${model}`);
+  if (started.status >= 300) throw refusal(started, `run ${what}`);
   // A check starts nothing: it says what the run would run, as the console's dialog does (#530).
   if (values.check) {
     const plan = started.body.plan as Plan;
@@ -349,7 +404,9 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     io.out(
       first.range
         ? `Pipeline run ${first.id}: a backfill, ${rangeLine(first.range)}: ${models}, ${runs.length === 1 ? "1 run" : `${runs.length} runs`}.`
-        : `Pipeline run ${first.id}: ${models}.`,
+        : pipeline
+          ? `Pipeline run ${first.id}: the pipeline ${pipeline}, ${models}.`
+          : `Pipeline run ${first.id}: ${models}.`,
     );
   }
   if (values["no-wait"]) {
@@ -452,7 +509,7 @@ export async function showPipelineRun(
       ? `, a backfill, ${rangeLine(pipelineRun.range)}`
       : "";
   io.out(
-    `Pipeline run of ${pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${pipelineRun.pipeline}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
   );
   for (const one of modelRuns) {
     io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
@@ -501,6 +558,8 @@ function backfillRange(values: {
 /** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */
 export function isModelRun(args: string[]): boolean {
   return args.some((arg) =>
-    /^--(tenant|workspace|downstream|to|from|until|slice|no-wait|full-refresh)(=|$)/.test(arg),
+    /^--(tenant|workspace|downstream|upstream|pipeline|to|from|until|slice|no-wait|full-refresh)(=|$)/.test(
+      arg,
+    ),
   );
 }

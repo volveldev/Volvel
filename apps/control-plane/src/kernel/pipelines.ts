@@ -22,7 +22,7 @@ import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
-import { runModel, runReadsOf } from "./data/model-run.js";
+import { plannedWindow, runModel, runReadsOf } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
@@ -68,6 +68,17 @@ export interface PipelineStart {
   downstream?: boolean;
   /** Only the models on a path from those asked for to these. */
   to?: string[];
+  /**
+   * Also every model those asked for read, directly or not, first (#673). Not with `to`, nor with
+   * a `range`.
+   */
+  upstream?: boolean | undefined;
+  /**
+   * A run of a whole pipeline (#673): every deployed model in this folder, in the graph's order,
+   * in place of `models`. A model it reads outside the folder is not run: its table is read as it
+   * is. A pause holds each of them, as it holds what a start runs after what it asks for.
+   */
+  pipeline?: string | undefined;
   trigger: { type: "manual" | "schedule" | "inputs" | "retry"; detail?: Record<string, unknown> };
   startedBy: { type: string; id: string | null };
   from: StartedFrom;
@@ -271,13 +282,39 @@ export const coveredBy = (path: string, paused: string) =>
   path === paused || path.startsWith(`${paused}/`);
 
 /**
+ * The models of a pipeline (#673): every deployed model in its folder, not in a folder inside it,
+ * in the graph's order. Refused, in words, for a folder with none.
+ */
+export function pipelineModels(
+  graph: { models: { path: string; folder: string }[]; order: string[] },
+  pipeline: string,
+): string[] {
+  const order = [...new Set([...graph.order, ...graph.models.map((one) => one.path)])];
+  const mine = new Set(
+    graph.models.filter((one) => one.folder === pipeline).map((one) => one.path),
+  );
+  const found = order.filter((one) => mine.has(one));
+  if (found.length === 0) {
+    throw badRequest(
+      `The pipeline "${pipeline}" has no deployed models, so there is nothing in it to run. Deploy a model in its folder first, or check its path.`,
+    );
+  }
+  return found;
+}
+
+/**
  * Which models a start runs, in the order they run: those asked for, with what reads them for
- * `downstream`, or only those on a path to `to`. Refused for a model that is not deployed.
+ * `downstream`, what they read for `upstream` (#673), or only those on a path to `to`. Refused for
+ * a model that is not deployed.
  */
 export function selection(
   graph: { models: { path: string }[]; edges: { from: string; to: string }[]; order: string[] },
   asked: string[],
-  options: { downstream?: boolean | undefined; to?: string[] | undefined },
+  options: {
+    downstream?: boolean | undefined;
+    upstream?: boolean | undefined;
+    to?: string[] | undefined;
+  },
 ): string[] {
   const known = new Set(graph.models.map((one) => one.path));
   for (const path of [...asked, ...(options.to ?? [])]) {
@@ -285,6 +322,11 @@ export function selection(
   }
   if (options.downstream && options.to?.length) {
     throw badRequest("A run goes downstream, or to chosen models, not both.");
+  }
+  if (options.upstream && options.to?.length) {
+    throw badRequest(
+      "A run with what the model reads runs up to the model, not past it: ask for `upstream` or for `to`, not both.",
+    );
   }
   const after = (from: Set<string>, way: "down" | "up") => {
     const found = new Set(from);
@@ -302,7 +344,11 @@ export function selection(
     return found;
   };
   let chosen = new Set(asked);
-  if (options.downstream) chosen = after(chosen, "down");
+  // Up and down from those asked for, not down from what they read: the line through them.
+  if (options.downstream && options.upstream) {
+    chosen = new Set([...after(chosen, "down"), ...after(chosen, "up")]);
+  } else if (options.downstream) chosen = after(chosen, "down");
+  else if (options.upstream) chosen = after(chosen, "up");
   if (options.to?.length) {
     const below = after(chosen, "down");
     const unreachable = options.to.filter((one) => !below.has(one));
@@ -333,7 +379,38 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     .where("id", "=", start.workspaceId)
     .executeTakeFirstOrThrow();
   const graph = await workspaceModelGraph(trx, start.workspaceId);
-  const paths = selection(graph, start.models, start);
+  if (start.pipeline !== undefined) {
+    if (start.models.length > 0) {
+      throw badRequest(
+        "A run is of a model or of a pipeline: give `model` or `pipeline`, not both.",
+      );
+    }
+    if (start.upstream) {
+      throw badRequest(
+        "A pipeline's run reads the tables its models read outside it as they are, so it takes no `upstream`. Run one of its models with `upstream` instead.",
+      );
+    }
+    if (start.to?.length) {
+      throw badRequest(
+        "A pipeline runs whole, or with what reads it (`downstream`): it takes no `to`.",
+      );
+    }
+    if (start.range) {
+      throw badRequest(
+        "A pipeline is not backfilled whole: backfill one of its models with `range`, and `downstream` for what reads it.",
+      );
+    }
+  } else if (start.models.length === 0) {
+    throw badRequest("Say what to run: a `model`, or a `pipeline`.");
+  }
+  if (start.upstream && start.range) {
+    throw badRequest(
+      "A backfill runs the model alone or with every model that reads it, so it takes no `upstream`. Run what it reads first, then backfill it.",
+    );
+  }
+  // A pipeline's models are those asked for, though a pause holds each of them.
+  const asked = start.pipeline !== undefined ? pipelineModels(graph, start.pipeline) : start.models;
+  const paths = selection(graph, asked, start);
   const resources = await trx
     .selectFrom("resource")
     .select(["id", "path", "key", "body"])
@@ -345,7 +422,9 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
   const held = await heldModels(
     trx,
     start.workspaceId,
-    paths.filter((path) => automatic || !start.models.includes(path)),
+    paths.filter(
+      (path) => automatic || start.pipeline !== undefined || !start.models.includes(path),
+    ),
   );
   // A backfill: the range checked, and which models run in its slices (decision 0019 §6). A
   // partitioned model's slices are its partitions, whole (decision 0021 §3).
@@ -364,18 +443,11 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
     sliced = start.slices
       ? new Set(Object.keys(start.slices).filter((path) => paths.includes(path)))
-      : await slicedModels(
-          kernel,
-          workspace.tenant_id,
-          start.workspaceId,
-          paths,
-          start.models,
-          bodies,
-        );
+      : await slicedModels(kernel, workspace.tenant_id, start.workspaceId, paths, asked, bodies);
     range = partitionedRange(
       start.range,
       [...sliced].map((path) => ({ path, body: bodies.get(path) as ModelBody })),
-      start.models,
+      asked,
     );
     count = checkRange(range, kernel.config.limits.backfillSlicesMost);
   }
@@ -385,7 +457,7 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
     const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
     return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
   };
-  return { workspace, graph, paths, resources, held, range, count, sliced, slicesFor };
+  return { workspace, graph, asked, paths, resources, held, range, count, sliced, slicesFor };
 }
 
 /**
@@ -419,11 +491,8 @@ export async function startPipelineRun(
       .executeTakeFirst();
     if (waiting) return { skipped: "overlap" };
   }
-  const { workspace, graph, paths, resources, held, range, slicesFor } = await planPipelineRun(
-    kernel,
-    trx,
-    start,
-  );
+  const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
+    await planPipelineRun(kernel, trx, start);
   const id = newId();
   await trx
     .insertInto("pipeline_run")
@@ -433,10 +502,12 @@ export async function startPipelineRun(
       workspace_id: start.workspaceId,
       bundle_id: workspace.active_bundle_id,
       status: "running",
-      model_path: start.models[0] as string,
-      models: start.models,
+      model_path: asked[0] as string,
+      models: asked,
       downstream: start.downstream ?? false,
       to_models: start.to ?? [],
+      upstream: start.upstream ?? false,
+      pipeline: start.pipeline ?? null,
       trigger_type: start.trigger.type,
       trigger_detail: JSON.stringify(start.trigger.detail ?? {}),
       started_by_type: start.startedBy.type,
@@ -566,6 +637,21 @@ export interface PipelinePlan {
     /** A pause holds it, so it would be skipped. */
     paused: boolean;
     /**
+     * What a run of it now would read, which is what it rewrites (#673): the bounds of `by`, from
+     * its table's highest value less the lookback (a partitioned model's widened to whole
+     * partitions), to now, written as Postgres writes the column's type, as the run then records
+     * them. `to` is null for an integer, and for an extract, read to its snapshot's highest value.
+     * Null for a model that reads every row, and for a backfill's slices, which `range` says.
+     */
+    window: { by: string; from: string; to: string | null } | null;
+    /** It reads every row and replaces its table whole: a replace with no window. */
+    whole: boolean;
+    /**
+     * A run of it that is queued or running now, in another pipeline run: one run of a model runs
+     * at a time (decision 0014 §4), so this one would wait for it.
+     */
+    running: { pipelineRunId: string; since: Date } | null;
+    /**
      * The rows its last comparable run wrote, as a guide: its last slice of the same grain when a
      * backfill cut it so before, or else its last run that succeeded. Null when it has none.
      */
@@ -577,6 +663,10 @@ export interface PipelinePlan {
       finishedAt: Date | null;
     } | null;
   }[];
+  /** A model asked for, or of the pipeline, has a run queued or running now: `runningRun` is it. */
+  running: boolean;
+  /** The pipeline run of the first model asked for that is queued or running now. */
+  runningRun: { id: string; since: Date } | null;
 }
 
 /**
@@ -588,14 +678,41 @@ export async function checkPipelineRun(
   start: PipelineStart,
 ): Promise<PipelinePlan> {
   return await kernel.db.transaction().execute(async (trx) => {
-    const { paths, held, range, count, sliced, slicesFor } = await planPipelineRun(
-      kernel,
-      trx,
-      start,
-    );
+    const { workspace, asked, paths, resources, held, range, count, sliced, slicesFor } =
+      await planPipelineRun(kernel, trx, start);
+    const store = await kernel.data.forTenant(workspace.tenant_id);
+    const busy = await trx
+      .selectFrom("model_run")
+      .innerJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
+      .select([
+        "model_run.model_path",
+        "model_run.pipeline_run_id",
+        "model_run.started_at",
+        "pipeline_run.created_at",
+      ])
+      .where("model_run.workspace_id", "=", start.workspaceId)
+      .where("model_run.model_path", "in", paths)
+      .where("model_run.status", "in", ["queued", "running"])
+      .orderBy("model_run.id")
+      .execute();
     const models: PipelinePlan["models"] = [];
     for (const path of paths) {
       const mine = sliced.has(path);
+      const resource = resources.find((one) => one.path === path);
+      const body = resource?.body as unknown as ModelBody | undefined;
+      const declared = body?.writeMode ?? "replace";
+      const mode = start.fullRefresh && declared !== "history" ? "replace" : declared;
+      // By the code a run reads its window with; a backfill's slices are its range's.
+      const window =
+        resource && !mine
+          ? ((await plannedWindow(
+              kernel,
+              store,
+              { workspace_id: start.workspaceId, model_path: path, resource_id: resource.id },
+              start.fullRefresh === true,
+            )) ?? null)
+          : null;
+      const other = busy.find((one) => one.model_path === path);
       const ran = trx
         .selectFrom("model_run")
         .innerJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
@@ -629,6 +746,14 @@ export async function checkPipelineRun(
         path,
         slices: mine ? slicesFor(path).length : null,
         paused: held.has(path),
+        window,
+        whole: !mine && window === null && mode === "replace",
+        running: other
+          ? {
+              pipelineRunId: other.pipeline_run_id as string,
+              since: other.started_at ?? other.created_at,
+            }
+          : null,
         last: found
           ? {
               written:
@@ -643,12 +768,13 @@ export async function checkPipelineRun(
           : null,
       });
     }
+    const runningOf = models.find((one) => asked.includes(one.path) && one.running);
     return {
       range: range ?? null,
       slices: count,
       most: kernel.config.limits.backfillSlicesMost,
       words: range
-        ? backfillWords(start.models[0] as string, range, {
+        ? backfillWords(asked[0] as string, range, {
             slices: slicesOf(range, count),
             order: paths,
             sliced: paths.filter((path) => sliced.has(path)),
@@ -656,6 +782,10 @@ export async function checkPipelineRun(
         : null,
       modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),
       models,
+      running: runningOf !== undefined,
+      runningRun: runningOf?.running
+        ? { id: runningOf.running.pipelineRunId, since: runningOf.running.since }
+        : null,
     };
   });
 }
@@ -1085,9 +1215,12 @@ export async function retryPipelineRun(
   if (!choice.only && !choice.model) {
     return runModels(kernel, {
       workspaceId: run.workspace_id,
-      models: run.models,
+      // A pipeline's run, again, runs the models in its folder now (#673).
+      models: run.pipeline !== null ? [] : run.models,
       downstream: run.downstream,
       to: run.to_models,
+      upstream: run.upstream,
+      ...(run.pipeline !== null ? { pipeline: run.pipeline } : {}),
       trigger: { type: "retry", detail: { retryOf: run.id } },
       retryOf: run.id,
       tags: run.tags,

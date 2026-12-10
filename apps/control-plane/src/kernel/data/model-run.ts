@@ -9,6 +9,7 @@ import {
 } from "@volvel/db";
 import {
   HISTORY_COLUMNS,
+  isCodeModel,
   isExtractModel,
   keepParts,
   MODEL_KIND,
@@ -1056,6 +1057,65 @@ export async function boundsOf(
   const row = found.rows[0];
   if (!row?.from || row.empty) return undefined;
   return { from: row.from, to: row.to };
+}
+
+/**
+ * The window a run of the model would read if it started now (#673), worked out as `prepare` and
+ * an extract's start work it out, for a check to say which days a run rewrites: its table's
+ * highest value of `by` less the lookback, a partitioned model's widened to whole partitions, to
+ * now. Undefined for a model that reads every row: one that is not incremental, a code model, a
+ * full refresh, or a first run, whose table holds no value of `by` yet. An extract's upper bound is
+ * its snapshot's highest value, known once its worker has read it, so it is null.
+ */
+export async function plannedWindow(
+  kernel: Kernel,
+  store: DataStore,
+  run: { workspace_id: string; model_path: string; resource_id: string | null },
+  full: boolean,
+): Promise<{ by: string; from: string; to: string | null } | undefined> {
+  if (full) return undefined;
+  let target: ModelTarget;
+  try {
+    target = await modelTarget(kernel, store, run);
+  } catch (error) {
+    // Not deployed, or no table yet: its run would say so, and a check reads no window.
+    if (error instanceof RunStopped) return undefined;
+    throw error;
+  }
+  const { body, table, columns } = target;
+  const extract = isExtractModel(body);
+  if (!body.incremental || (isCodeModel(body) && !extract)) return undefined;
+  let found: { by: WrittenColumn; lookback: Lookback };
+  try {
+    found = lookbackOf(body, columns);
+  } catch (error) {
+    if (error instanceof RunStopped) return undefined;
+    throw error;
+  }
+  const { by, lookback } = found;
+  // An extract's worker is asked from the bound with no partition (decision 0019 §9).
+  let partition: Partitioned | undefined;
+  if (
+    !extract &&
+    body.partition &&
+    (by.type === "date" || by.type === "timestamp with time zone")
+  ) {
+    const kept = body.keep ? keepParts(body.keep) : undefined;
+    partition = {
+      grain: body.partition,
+      ...(kept ? { firstKept: firstKeptDay(kept, body.partition, new Date()) } : {}),
+    };
+  }
+  const bounds = await boundsOf(
+    store.owner,
+    run.workspace_id,
+    table.physicalName,
+    by,
+    lookback,
+    partition,
+  );
+  if (!bounds) return undefined;
+  return { by: by.name, from: bounds.from, to: extract ? null : bounds.to };
 }
 
 /** Each partition record, in batches: a full read of years by day is a thousand rows or more. */

@@ -115,8 +115,14 @@ export const COMMANDS = [
   entry(
     "run",
     REPOSITORY,
-    "run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>[,<model>…]] [--full-refresh] [--no-wait] [--json]",
-    "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --to runs from this model to the models named (repeat it or separate them with commas); it cannot go with --downstream. --full-refresh reads every row and replaces each table whole, whatever its write mode: for an incremental model whose SQL changed. An incremental model says which rows it read and the highest value it kept. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled. The flags --tenant and --workspace tell it from a script run on this machine.",
+    "run <model> --tenant <slug> --workspace <slug> [--downstream] [--upstream | --to <model>[,<model>…]] [--full-refresh] [--check] [--no-wait] [--json]",
+    "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --upstream first runs every model it reads, directly or not, extracts included, then it; with --downstream too, the whole line through it. --to runs from this model to the models named (repeat it or separate them with commas); it goes with neither --downstream nor --upstream. --check starts nothing: it prints what would run, and what each model would rewrite: the values of the column it reads by, from and to, or its table whole. --full-refresh reads every row and replaces each table whole, whatever its write mode: for an incremental model whose SQL changed. An incremental model says which rows it read and the highest value it kept. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled. The flags --tenant and --workspace tell it from a script run on this machine.",
+  ),
+  entry(
+    "run",
+    REPOSITORY,
+    "run --pipeline <path> --tenant <slug> --workspace <slug> [--downstream] [--full-refresh] [--check] [--no-wait] [--json]",
+    "Run a whole pipeline: every deployed model in the folder <path>, in the order they read each other, in one pipeline run, followed as a model's run is. A model of it that reads a model outside the folder does not run that one: it reads its table as it is. --downstream also runs the models outside it that read its models. A paused model of it is skipped, and --check says so. It takes no --upstream, --to or --from.",
   ),
   entry(
     "run",

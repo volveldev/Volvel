@@ -137,5 +137,6 @@
   "0136_worker_connectors.sql": "849e0a87ea3e2d3572c1792d31662548fcbf9e0f82c88f664241c1e423bcf8ec",
   "0137_data_source_versions.sql": "cad1a80aad818f5991366ab8db8a3b552212ecac140b20d46c464382efb1d957",
   "0138_source_reach.sql": "24b98cbceeabca8d32d00cf3721ec9d725a1e3f88774c5755ffbcacbbd3f0d4a",
-  "0139_model_run_reads.sql": "7482942f42bc7fb38e5264f51a818252183e28450769f16270590a7e25336d8a"
+  "0139_model_run_reads.sql": "7482942f42bc7fb38e5264f51a818252183e28450769f16270590a7e25336d8a",
+  "0140_pipeline_run_upstream.sql": "bd6e8486fec4bd52512235d5986facd55df57abaae30b0e2c2e1d98fd7875f82"
 }
