@@ -11,6 +11,7 @@ import { ALLOWED_FUNCTIONS } from "@volvel/sql";
 import { Type } from "typebox";
 import { check } from "../kernel/authorize.js";
 import { loadCatalog } from "../kernel/data/apply.js";
+import { rowEstimates } from "../kernel/data/enter.js";
 import { readParameters } from "../kernel/data/query/parameters.js";
 import { reader } from "../kernel/data/query/reader.js";
 import { checkFor, QUERY_ROWS, runQuery } from "../kernel/data/query/run.js";
@@ -197,6 +198,12 @@ export const queryRoutes =
                       "Whether a query can name the table. A path of more than 63 bytes can be put on a page, and cannot be written in SQL.",
                   }),
                   display: NullableString,
+                  rows: Type.Optional(
+                    Type.Integer({
+                      description:
+                        "About how many rows the table holds, all of them, whatever its row rules: exact below 10,000, Postgres's estimate above. Given to a caller who holds `table:read`, as `GET …/tables` gives `rowCount`.",
+                    }),
+                  ),
                   columns: Type.Array(
                     Type.Object({
                       name: Type.String(),
@@ -242,6 +249,9 @@ export const queryRoutes =
                 description:
                   "Whether the caller may keep a query as a draft: whether they hold `resource:write`.",
               }),
+              mostRows: Type.Integer({
+                description: "The most rows one run of a query may ask for (`limit`).",
+              }),
             }),
           },
         },
@@ -268,6 +278,15 @@ export const queryRoutes =
             (one.body as { columns?: Record<string, { description?: string }> } | null)?.columns,
           ]),
         );
+        const at = { tenantId: params.t, workspaceId: params.w };
+        // How many rows each table holds, to whoever may see that on Data › Tables (#674).
+        const counted = (await ctx.allowed("table:read", at))
+          ? await rowEstimates(
+              kernel,
+              params,
+              catalog.map((table) => table.physicalName),
+            )
+          : undefined;
         const tables = [];
         for (const table of catalog) {
           const allowed = await ctx.allowed("data:read", {
@@ -282,6 +301,9 @@ export const queryRoutes =
             // A path too long for Postgres to keep whole cannot be written in SQL, only put on a page.
             inSql: namedInSql(table.name),
             display: table.display ?? null,
+            ...(counted?.has(table.physicalName)
+              ? { rows: counted.get(table.physicalName) as number }
+              : {}),
             columns: [
               { name: "id", type: "uuid", references: null },
               { name: "created_at", type: "timestamp", references: null },
@@ -311,10 +333,15 @@ export const queryRoutes =
             ],
           });
         }
-        const at = { tenantId: params.t, workspaceId: params.w };
         const maySql = await ctx.allowed("sql:read", at);
         const maySave = await ctx.allowed("resource:write", at);
-        return { tables, functions: [...ALLOWED_FUNCTIONS].sort(), maySql, maySave };
+        return {
+          tables,
+          functions: [...ALLOWED_FUNCTIONS].sort(),
+          maySql,
+          maySave,
+          mostRows: QUERY_ROWS.most,
+        };
       },
     );
 

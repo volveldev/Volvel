@@ -67,12 +67,12 @@ export default [
     as: "admin",
     setup: "queries-saved",
     themes: THEMES,
-    // Tall: the result is under the editor and the field.
-    viewport: { width: 1440, height: 1250 },
+    // The workbench fills the window: the tables, the SQL, and the rows under it (#674).
+    viewport: VIEW,
     ready: [{ text: "reports/visits-by-clinic" }],
     steps: [{ click: { role: "button", name: "Run" } }, { text: "3 rows" }],
-    // The line that says how long the run took.
-    mask: [...TIMES, 'p:has-text("3 rows")'],
+    // The rows tab's note, which says how long the run took.
+    mask: [...TIMES, '[role="tab"]:has-text("3 rows")'],
   },
   {
     name: "console/data-sources-list",

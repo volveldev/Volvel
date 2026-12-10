@@ -1,4 +1,5 @@
 import { Button, Dialog, Notice, TextField } from "@volvel/ui";
+import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
@@ -112,6 +113,7 @@ export function ResourceIdentity({
   label = "Rename",
   unsaved = false,
   removing = false,
+  pencil = false,
 }: {
   root: string;
   /** The workspace's address in the console, for the way to the Releases screen. */
@@ -125,6 +127,8 @@ export function ResourceIdentity({
   unsaved?: boolean;
   /** The resource is removed in the person's drafts: a name given to it would be given to nothing. */
   removing?: boolean;
+  /** Drawn as a pencil beside the title it renames (F4), named `label` for the keyboard. */
+  pencil?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   // A rename is told to the screen once the dialog has gone, so the screen it opens does not
@@ -153,14 +157,17 @@ export function ResourceIdentity({
     <>
       <Button
         size="small"
+        {...(pencil
+          ? { variant: "quiet" as const, "aria-label": label, className: "w-7 px-0" }
+          : {})}
         disabled={why !== undefined}
-        {...(why ? { tooltip: why } : {})}
+        {...(why ? { tooltip: why } : pencil ? { tooltip: label } : {})}
         onClick={(event) => {
           opener.current = event.currentTarget;
           setOpen(true);
         }}
       >
-        {label}
+        {pencil ? <Pencil aria-hidden="true" size={14} className="text-ink-muted" /> : label}
       </Button>
       <Dialog
         open={open}

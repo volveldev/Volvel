@@ -1,17 +1,17 @@
 /**
  * A model's preview (#403): its SELECT run on a sample, read-only, as a query runs, with a row
- * limit and the time it may take shown; the columns its derived table will have; and, for a
- * merge, whether its key picks out one row each.
+ * limit (the workbench's chip, #674) and the time it may take shown; the columns its derived
+ * table will have; and, for a merge, whether its key picks out one row each.
  */
-import { Button, type GridColumn, Notice, TextField } from "@volvel/ui";
+import { Button, Notice } from "@volvel/ui";
 import { Play } from "lucide-react";
 import { useState } from "react";
 import { type ApiError, api } from "../api.ts";
 import { PermissionTo } from "../kit/Can.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { count } from "../kit/format.ts";
-import { formatCombo, keysOf } from "../kit/keys.ts";
-import { ReadTable } from "../kit/ReadTable.tsx";
+import { keysOf } from "../kit/keys.ts";
+import { LEFT_OUT, LimitChip, RowsView, rowsNote, runHint } from "../kit/SqlWorkbench.tsx";
 import { Code } from "../kit/status.tsx";
 import { PLATFORM_COLUMNS } from "./model.ts";
 
@@ -35,29 +35,23 @@ function placeOf(error: ApiError): { line: number; column: number } | undefined 
 /** The preview's state, kept by the editor so that it stays when the drawer or the view changes. */
 export interface PreviewState {
   answer?: PreviewAnswer | undefined;
-  refusal?: { message: string; line?: number; column?: number } | undefined;
+  refusal?: { message: string; line?: number; column?: number; code?: string } | undefined;
   /** When the preview that is running started. */
   started?: string | undefined;
   /** The SQL the answer is for: one typed since is not what it shows. */
   sql?: string | undefined;
 }
 
-/**
- * The rows a preview asks for, from the **Rows to preview** field: a whole number from 1 to the
- * most a preview may give, or nothing while the field holds another value.
- */
-export function previewLimit(wanted: string, most: number): number | undefined {
-  const asked = Number(wanted);
-  return Number.isInteger(asked) && asked >= 1 && asked <= most && wanted.trim() !== ""
-    ? asked
-    : undefined;
+/** The rows a preview asks for: the limit chip's choice, held to the most a preview may give. */
+export function previewLimit(limit: number, most: number): number {
+  return Math.max(1, Math.min(limit, most));
 }
 
 export function usePreview(root: string) {
   const [state, setState] = useState<PreviewState>({});
-  // Kept here, not in the field, so the Preview button and Ctrl+Enter in the SQL ask for the same
+  // Kept here, not in the chip, so the Preview button and Ctrl+Enter in the SQL ask for the same
   // number of rows (#494).
-  const [wanted, setWanted] = useState("100");
+  const [limit, setLimit] = useState(100);
   const run = async (
     sql: string,
     options: { limit: number; mergeKey?: string[] | undefined },
@@ -77,12 +71,16 @@ export function usePreview(root: string) {
       const place = placeOf(caught);
       setState({
         sql,
-        refusal: { message: caught.fields?.[0]?.message ?? caught.message, ...(place ?? {}) },
+        refusal: {
+          message: caught.fields?.[0]?.message ?? caught.message,
+          ...(caught.code ? { code: caught.code } : {}),
+          ...(place ?? {}),
+        },
       });
       if (place) onPlace?.(place);
     }
   };
-  return { state, run, clear: () => setState({}), wanted, setWanted };
+  return { state, run, clear: () => setState({}), limit, setLimit };
 }
 
 export function ModelPreview({
@@ -105,47 +103,27 @@ export function ModelPreview({
   onPlace: (at: { line: number; column: number }) => void;
 }) {
   const most = limits?.mostRows ?? 1000;
-  const { wanted, setWanted } = preview;
-  const asked = previewLimit(wanted, most);
-  const rowsProblem =
-    asked === undefined ? `Must be a whole number from 1 to ${count(most)}.` : undefined;
+  const asked = previewLimit(preview.limit, most);
   const { answer, refusal, started } = preview.state;
   const changedSince = preview.state.sql !== undefined && preview.state.sql !== sql;
   const go = () => {
-    if (asked === undefined || sql.trim() === "" || !maySql) return;
+    if (sql.trim() === "" || !maySql) return;
     void preview.run(
       sql,
       { limit: asked, mergeKey: writeMode === "merge" ? mergeKey : undefined },
       onPlace,
     );
   };
-
-  const grid: GridColumn[] = (answer?.columns ?? []).map((column) => ({
-    name: column.name,
-    type: column.type === "number" ? "number" : column.type === "json" ? "json" : "text",
-  }));
-  const rows = (answer?.rows ?? []).map((row, at) => ({
-    ...Object.fromEntries(
-      (answer?.columns ?? []).map((column, index) => [column.name, row[index]]),
-    ),
-    __at: String(at),
-  }));
+  const rowsState = {
+    started,
+    answer: answer ? { ...answer, tookMs: answer.tookMs } : undefined,
+    refusal,
+  };
+  const note = rowsNote(rowsState);
 
   return (
     <section aria-label="Preview" className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-[calc(12rem*var(--vx-type-scale,1))]">
-          <TextField
-            name="previewRows"
-            label="Rows to preview"
-            type="number"
-            required={false}
-            value={wanted}
-            hint={`Up to ${count(most)}.`}
-            {...(rowsProblem ? { error: rowsProblem } : {})}
-            onChange={setWanted}
-          />
-        </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
           variant="primary"
           loading={Boolean(started)}
@@ -155,39 +133,34 @@ export function ModelPreview({
         >
           <Play aria-hidden="true" size={16} /> Preview
         </Button>
-        <p className="m-0 self-center text-body-sm text-ink-muted" aria-live="polite">
+        <LimitChip value={asked} most={most} onChange={preview.setLimit} />
+        {note ? (
+          <span className="font-mono text-code-sm text-ink-subtle tabular-nums">{note}</span>
+        ) : null}
+        <p className="m-0 text-meta text-ink-muted" aria-live="polite">
           {started ? (
             <>
               Running for <Elapsed from={started} />
               {limits ? `, and stops at ${limits.timeoutSeconds} seconds.` : "."}
             </>
-          ) : limits ? (
-            `A preview stops after ${limits.timeoutSeconds} seconds.`
+          ) : maySql ? (
+            <>
+              {limits ? `A preview stops after ${limits.timeoutSeconds} seconds. ` : null}
+              {LEFT_OUT}
+            </>
           ) : null}
         </p>
       </div>
-      {maySql ? (
-        <p className="m-0 text-body-sm text-ink-muted">
-          The preview reads as you do, so rows your access hides are left out of it. A run of the
-          model reads every row.
-        </p>
-      ) : (
+      {maySql ? null : (
         <Notice tone="plain">
-          A preview runs the SQL, which takes <PermissionTo permission="sql:read" />, which a role
-          has only when it names it. Ask whoever manages roles in this tenant. The checks still run
-          as you type.
+          A preview runs the SQL, which takes <PermissionTo permission="sql:read" />. The checks
+          still run as you type.
         </Notice>
       )}
       {changedSince && (answer || refusal) ? (
         <p className="m-0 text-body-sm text-attention">
           The SQL changed since this preview. Preview again to see what it gives now.
         </p>
-      ) : null}
-      {refusal ? (
-        <Notice tone="danger">
-          {refusal.line ? `Line ${refusal.line}, column ${refusal.column}: ` : ""}
-          {refusal.message}
-        </Notice>
       ) : null}
       {answer ? (
         <>
@@ -223,30 +196,21 @@ export function ModelPreview({
               </Notice>
             )
           ) : null}
-          <p className="m-0 text-body-sm text-ink-muted">
-            {count(answer.rows.length)} {answer.rows.length === 1 ? "row" : "rows"}
-            {answer.truncated ? ", and there are more" : ""} · {count(answer.tookMs)} ms
-            {answer.tables.length > 0 ? ` · read ${answer.tables.join(", ")}` : ""}
-          </p>
-          {answer.rows.length === 0 ? (
-            <p className="m-0 rounded-panel border border-line border-dashed px-4 py-3 text-ink-muted">
-              The SELECT ran and gave no rows. Its table would be empty.
-            </p>
-          ) : (
-            <ReadTable
-              label="A sample of its rows"
-              columns={grid}
-              rows={rows}
-              rowKey={(row) => String(row.__at)}
-            />
-          )}
         </>
-      ) : !refusal && !started && maySql ? (
-        <p className="m-0 text-ink-muted">
-          Press Preview, or {formatCombo("Mod+Enter")} in the SQL, to see a sample of the rows it
-          gives and the columns its table will have.
-        </p>
       ) : null}
+      {started ? null : (
+        <div className="-mx-3">
+          <RowsView
+            state={{ answer: rowsState.answer, refusal }}
+            label="A sample of its rows"
+            empty="The SELECT ran and gave no rows. Its table would be empty."
+            onPlace={(at) => onPlace({ line: at.line, column: at.column ?? 1 })}
+            idle={
+              maySql ? <>{runHint("Preview")} A sample of the rows it gives shows here.</> : null
+            }
+          />
+        </div>
+      )}
     </section>
   );
 }

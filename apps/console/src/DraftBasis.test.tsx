@@ -73,8 +73,9 @@ describe("Queries save on the draft they opened", () => {
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
     // The draft's text is what is edited, not the deployed one.
-    await waitFor(() => expect(document.body.textContent).toContain("Limit"));
-    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    const box = (await screen.findByLabelText("The query")) as HTMLTextAreaElement;
+    await waitFor(() => expect(box.value).toBe("select 2 where a = $1"));
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]?.body).toMatchObject({
       kind: "query",
@@ -114,11 +115,12 @@ describe("Queries save on the draft they opened", () => {
     // It opens as its draft, not as what is deployed.
     await waitFor(() => expect(box.value).toBe("select 99"));
     fireEvent.change(box, { target: { value: "select 99 -- typed since" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More for reports/fees" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
     await answer("Discard");
     // The discarded text is gone from the editor: it shows the query as deployed again.
     await waitFor(() => expect(box.value).toBe("select 1"));
-    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]?.body).toMatchObject({ body: { sql: "select 1" } });
     expect(sent("PUT")[0]?.body).not.toHaveProperty("revision");

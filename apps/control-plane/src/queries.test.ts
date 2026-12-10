@@ -274,6 +274,21 @@ describe("asking a question across tables", () => {
     expect((await run(frank.client, "select 1")).status).toBe(403);
   });
 
+  test("each table's rows are counted as Data › Tables counts them, for whoever may see that there (#674)", async () => {
+    const all = (await alice.get(`${ws()}/queries/schema`)).body;
+    const listed = (await alice.get(`${ws()}/tables`)).body.items as Any[];
+    for (const table of all.tables) {
+      const there = listed.find((one) => one.name === table.name);
+      expect(table.rows, table.name).toBe(there.rowCount);
+    }
+    expect(all.tables.find((table: Any) => table.name === "devices").rows).toBe(3);
+    expect(all.mostRows).toBe(10_000);
+    // Erin may read the devices' rows, and not the workspace's tables: no count is given her.
+    const hers = (await erin.client.get(`${ws()}/queries/schema`)).body;
+    expect((await erin.client.get(`${ws()}/tables`)).status).toBe(403);
+    expect(hers.tables[0]).not.toHaveProperty("rows");
+  });
+
   test("it says whether the caller may keep a query, so a screen offers Save only to those who may (DAT-24)", async () => {
     expect((await alice.get(`${ws()}/queries/schema`)).body.maySave).toBe(true);
     expect((await frank.client.get(`${ws()}/queries/schema`)).body.maySave).toBe(false);

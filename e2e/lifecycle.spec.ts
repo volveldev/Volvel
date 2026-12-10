@@ -126,15 +126,19 @@ test("a script, a flow, a query and a docs site are removed, taken back, removed
 
   // A query: the same, from the Queries screen.
   await page.goto(`${L}/queries?query=life/query`);
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  // On Queries, Remove is under the ⋯ menu (#674, F9).
+  const more = page.getByRole("button", { name: "More for life/query", exact: true });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await say(page, "Remove");
   await expect(page.getByRole("button", { name: "Keep this query" })).toBeVisible();
   await page.getByRole("button", { name: "Keep this query" }).click();
   await say(page, "Keep");
   // Kept once the screen says so, as for the flow above: only then is the draft gone.
-  await expect(page.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Keep this query" })).toHaveCount(0);
   expect(await draftOf(page, W, "life/query")).toBe("none");
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await say(page, "Remove");
   await expect(page.getByRole("button", { name: "Keep this query" })).toBeVisible();
 

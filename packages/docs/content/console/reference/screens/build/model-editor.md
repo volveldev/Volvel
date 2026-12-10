@@ -5,7 +5,7 @@ subjects: [pipelines, models]
 since: "0.10"
 ---
 
-The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. The SQL is on the left with the checks of a deploy run as you type, a preview is under it, and every other setting of the model is in the panel on the right.
+The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. The table browser is on the left (the same one as on [Queries](../data/queries)), the SQL beside it with the checks of a deploy run as you type, a preview is under it, and every other setting of the model is in the panel on the right.
 
 The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open editor** on [the pipeline graph](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
@@ -56,7 +56,7 @@ Leaving with unsaved changes asks first: "Your changes to *path* are not saved."
 | Control | What it does |
 | --- | --- |
 | **Show**: **SQL**, **Source** | **SQL** is the editor. **Source** shows the whole file as it will be committed, at `platform/<path>.model.yaml` in the repository: every setting of the panel is in it. It is read only. Change the model in the SQL and the panel. The view is in the address (`?view=source`). |
-| The SQL editor | Completes from the workspace's tables, and offers the other models' names. :kbd[⌘↵] runs the preview for as many rows as **Rows to preview** says, as the **Preview** button does. While that field says what is wrong, :kbd[⌘↵] runs nothing. |
+| The SQL editor | Completes from the workspace's tables, and offers the other models' names. :kbd[⌘↵] runs the preview for as many rows as **Limit** says, as the **Preview** button does. :kbd[Enter] on a column in the table browser puts its name at the cursor. |
 | The check line | "Checking…" while the check runs, "Passes the checks a deploy runs." or "N problems a deploy would refuse." ("1 problem" for one). If the checks could not run it says "The checks could not run:" and why. The check runs 400 ms after the last key. |
 | **Problems** | One line for each problem, in the words of the CLI. A problem with a place has a button **Line N, column M** that shows it in the SQL, and a table name the SQL gets wrong can have **Use** *name* buttons that put the right name in. |
 
@@ -64,7 +64,7 @@ Leaving with unsaved changes asks first: "Your changes to *path* are not saved."
 
 | Control | What it does |
 | --- | --- |
-| **Rows to preview** | How many rows to show, from 1 to the most the check says (1,000 as the editor shows it). It starts at 100. Outside the range it says "Must be a whole number from 1 to 1,000." |
+| **Limit** | How many rows to show: **100**, **1,000** or the most the check allows. It starts at 100. Its name is "Limit N rows to return". |
 | **Preview** | Runs the `SELECT` on a sample, read only, as a query runs. While it runs it says "Running for" and how long, and "and stops at *N* seconds." |
 | The answer | **Its table's columns** with their types, "And id, created_at, updated_at, which Volvel adds. The deploy sets each column's type from the SQL.", a line of "*N* rows" (", and there are more" when it stopped at the limit), the time in ms and the tables read, and a sample of the rows. For a merge it says whether each value of the key is on one row. |
 

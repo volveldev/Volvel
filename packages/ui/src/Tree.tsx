@@ -28,6 +28,12 @@ export interface TreeNode {
   editing?: ReactNode;
   /** Set, even if empty, on a node that opens and closes. */
   children?: TreeNode[];
+  /**
+   * Text the row gives when it is dragged out of the tree, into a text field or an editor: a
+   * table's name, say. A tree with `onMove` moves its rows instead. Whoever gives this gives the
+   * same another way too (Enter on the row), for the keyboard and for a touch screen.
+   */
+  dragText?: string;
 }
 
 /** Where a dragged row is let go: before a row, after it, or into it when it holds others. */
@@ -64,15 +70,31 @@ export function Tree({
   canDrop,
   onMove,
   onRename,
+  expanded,
+  onExpandedChange,
+  clickToggles = false,
+  dense = false,
+  mono = false,
 }: {
   /** Names the tree for screen readers: "Pages". */
   label: string;
   nodes: TreeNode[];
   /** The id of the chosen node. */
   selected?: string;
-  onSelect?: (id: string) => void;
+  /** A row was chosen: by a click or a tap (`pointer`), or by Enter or Space (`keyboard`). */
+  onSelect?: (id: string, how: "pointer" | "keyboard") => void;
   /** The ids open to begin with. Left out, every node is open. */
   defaultExpanded?: string[];
+  /** The ids that are open, for a screen that keeps them itself (through a reload, say). */
+  expanded?: string[];
+  /** A row was opened or closed: the ids open now. */
+  onExpandedChange?: (ids: string[]) => void;
+  /** A click on a row that holds others opens or closes it, in place of choosing it. */
+  clickToggles?: boolean;
+  /** Shorter rows, for a long list in a side pane (a table browser). */
+  dense?: boolean;
+  /** The labels are names in code (tables, columns): drawn in the code face. */
+  mono?: boolean;
   /** Which rows can be picked up. Left out, with `onMove`, every row can. */
   canDrag?: (id: string) => boolean;
   /** Whether a row can be let go there. Left out, with `onMove`, anywhere but on itself. */
@@ -105,8 +127,16 @@ export function Tree({
     visit(nodes);
     return ids;
   }, [nodes]);
-  const [closed, setClosed] = useState<Set<string>>(
+  const [ownClosed, setClosed] = useState<Set<string>>(
     () => new Set(defaultExpanded ? everyBranch.filter((id) => !defaultExpanded.includes(id)) : []),
+  );
+  // Kept by the screen when it gives `expanded`: every other branch is closed.
+  const closed = useMemo(
+    () =>
+      expanded === undefined
+        ? ownClosed
+        : new Set(everyBranch.filter((id) => !expanded.includes(id))),
+    [expanded, ownClosed, everyBranch],
   );
   const rows = useMemo(() => {
     const out: Row[] = [];
@@ -134,6 +164,12 @@ export function Tree({
     list.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus();
   };
   const toggle = (id: string, open: boolean) => {
+    if (expanded !== undefined) {
+      onExpandedChange?.(
+        open ? [...expanded.filter((one) => one !== id), id] : expanded.filter((one) => one !== id),
+      );
+      return;
+    }
     setClosed((before) => {
       const next = new Set(before);
       if (open) next.delete(id);
@@ -180,7 +216,7 @@ export function Tree({
         break;
       case "Enter":
       case " ":
-        onSelect?.(row.node.id);
+        onSelect?.(row.node.id, "keyboard");
         break;
       case "F2":
         if (!onRename) return;
@@ -240,7 +276,8 @@ export function Tree({
               if (node.editing !== undefined) return;
               if ((event.target as HTMLElement).closest("[data-tree-action]")) return;
               setFocused(node.id);
-              onSelect?.(node.id);
+              if (clickToggles && branch) toggle(node.id, !open);
+              else onSelect?.(node.id, "pointer");
             }}
             {...(grabbable && node.editing === undefined
               ? {
@@ -252,7 +289,15 @@ export function Tree({
                   },
                   onDragEnd: endDrag,
                 }
-              : {})}
+              : node.dragText !== undefined && onMove === undefined && node.editing === undefined
+                ? {
+                    draggable: true,
+                    onDragStart: (event) => {
+                      event.dataTransfer.effectAllowed = "copy";
+                      event.dataTransfer.setData("text/plain", node.dragText as string);
+                    },
+                  }
+                : {})}
             {...(onMove
               ? {
                   onDragOver: (event) => {
@@ -293,7 +338,9 @@ export function Tree({
                 }
               : {})}
             style={{ paddingLeft: `${(level - 1) * 18 + 2}px` }}
-            className={`group relative flex min-h-control cursor-pointer items-center gap-1.5 rounded-control py-1 pr-1.5 ${
+            className={`group relative flex cursor-pointer items-center gap-1.5 rounded-control pr-1.5 ${
+              dense ? "min-h-7 py-0.5 text-body-sm" : "min-h-control py-1"
+            } ${
               chosen ? "bg-selected text-ink" : "text-ink hover:bg-sunken"
             } ${here === "inside" ? "bg-action-soft outline outline-1 outline-action -outline-offset-1" : ""} ${
               dragged === node.id ? "opacity-50" : ""
@@ -371,7 +418,17 @@ export function Tree({
                   className={`flex min-w-0 items-center gap-1.5 ${chosen ? "font-medium" : ""}`}
                 >
                   {/* A space before each part that follows is heard; the layout ignores it. */}
-                  <span className="truncate">{node.label}</span>
+                  <span
+                    className={`truncate ${mono ? "font-mono text-code" : ""}`}
+                    // A label cut short says the whole of itself when pointed at.
+                    onPointerEnter={(event) => {
+                      const shown = event.currentTarget;
+                      if (shown.scrollWidth > shown.clientWidth) shown.title = node.label;
+                      else shown.removeAttribute("title");
+                    }}
+                  >
+                    {node.label}
+                  </span>
                   {node.badge !== undefined ? <> {node.badge}</> : null}
                 </span>
                 {node.detail !== undefined ? " " : null}

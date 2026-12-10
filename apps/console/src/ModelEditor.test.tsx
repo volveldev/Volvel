@@ -541,19 +541,28 @@ test("Preview posts the SQL and shows the rows and the columns its table will ha
   expect(screen.getByText(/3 rows/)).toBeTruthy();
 });
 
-test("Ctrl+Enter in the SQL previews as many rows as Rows to preview says (#494)", async () => {
+test("Ctrl+Enter in the SQL previews as many rows as the limit chip says (#494, #674)", async () => {
   open();
   await screen.findByText("Passes the checks a deploy runs.");
-  fireEvent.change(screen.getByRole("spinbutton", { name: /Rows to preview/ }), {
-    target: { value: "25" },
-  });
+  // The limit is a chip, the one Queries has: 100 to begin with, then 100, 1,000 or the most.
+  expect(screen.queryByRole("spinbutton", { name: /Rows to preview/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Limit 100 rows to return" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "1,000" }));
+  await screen.findByRole("button", { name: "Limit 1,000 rows to return" });
   fireEvent.keyDown(await screen.findByRole("textbox", { name: "SQL of sales/daily" }), {
     key: "Enter",
     ctrlKey: true,
   });
   await screen.findByRole("region", { name: "Its table's columns" });
   const post = calls.find((call) => call.url === `${api}/models/preview`);
-  expect(post?.body).toMatchObject({ limit: 25 });
+  expect(post?.body).toMatchObject({ limit: 1000 });
+});
+
+test("the model editor has the table browser Queries has, and a column goes into the SQL (#674)", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  expect(screen.getByRole("searchbox", { name: "Find a table or column" })).toBeTruthy();
+  expect(screen.getByText("Drag a table or column into the SQL.")).toBeTruthy();
 });
 
 test("a deployed model with no draft says what each run writes, not what a draft would (#494)", async () => {
@@ -807,7 +816,7 @@ test("a code model opens its code, with what it reads and runs on in its setting
   expect(within(columns).getByText("day")).toBeTruthy();
   expect(within(columns).getByText("date")).toBeTruthy();
   // No SQL preview, and no field for SQL.
-  expect(screen.queryByLabelText("Rows to preview")).toBeNull();
+  expect(screen.queryByRole("button", { name: /rows to return$/ })).toBeNull();
   expect(screen.queryByLabelText("SQL of sales/daily")).toBeNull();
 });
 
