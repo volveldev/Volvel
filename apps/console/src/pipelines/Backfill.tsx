@@ -512,9 +512,14 @@ function BackfillBody({
                 {many(grain)}
               </h3>
               {picked.size > 0 ? (
-                <span className="text-meta text-action" data-backfill-picked="">
-                  {count(picked.size)} picked
-                </span>
+                <>
+                  <span className="text-meta text-action" data-backfill-picked="">
+                    {count(picked.size)} picked
+                  </span>
+                  <Button size="small" variant="quiet" onClick={() => setPicked(new Set())}>
+                    Clear
+                  </Button>
+                </>
               ) : null}
             </div>
             {canBackfill && !empty ? (
@@ -526,20 +531,23 @@ function BackfillBody({
                       <Button
                         key={one}
                         size="small"
-                        onClick={() =>
-                          setPicked(
-                            new Set(quickPick(one, grain, cells, today).filter((at) => !offOf(at))),
-                          )
-                        }
+                        onClick={() => {
+                          const next = quickPick(one, grain, cells, today).filter(
+                            (at) => !offOf(at),
+                          );
+                          setPicked(new Set(next));
+                          // The newest picked is shown, wherever the grid was scrolled.
+                          const newest = next[next.length - 1];
+                          requestAnimationFrame(() =>
+                            document
+                              .querySelector(`[data-pick="${newest}"]`)
+                              ?.scrollIntoView?.({ block: "nearest" }),
+                          );
+                        }}
                       >
                         {labels[one]}
                       </Button>
                     ))}
-                  {picked.size > 0 ? (
-                    <Button size="small" variant="quiet" onClick={() => setPicked(new Set())}>
-                      Clear
-                    </Button>
-                  ) : null}
                 </div>
                 {pager}
               </>
@@ -582,14 +590,18 @@ function BackfillBody({
               <h3 id="backfill-also" className="m-0 text-label text-ink-subtle uppercase">
                 Also
               </h3>
-              <CheckboxField
-                name="downstream"
-                label="Rebuild what reads it, after"
-                checked={downstream}
-                disabled={readers.length === 0}
-                onChange={setDownstream}
-                hint={readers.length === 0 ? "Nothing reads it." : `Read by ${listOf(readers)}.`}
-              />
+              <div className="flex flex-wrap items-center gap-x-2">
+                <CheckboxField
+                  name="downstream"
+                  label="Rebuild what reads it, after"
+                  checked={downstream}
+                  disabled={readers.length === 0}
+                  onChange={setDownstream}
+                />
+                <span className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
+                  · {readers.length === 0 ? "nothing reads it" : listOf(readers)}
+                </span>
+              </div>
             </section>
           ) : null}
         </div>
@@ -686,6 +698,17 @@ function PickGrid({
   const anchor = useRef<string | undefined>(undefined);
   const drag = useRef<{ from: string; add: boolean; base: Set<string> } | undefined>(undefined);
   const byPointer = useRef(false);
+  // It opens on the cell the keyboard is on: the first picked, or the newest that can be. When the
+  // partitions came after the sheet opened, the focus still on its Close moves to that cell.
+  useEffect(() => {
+    const cell = grid.current?.querySelector<HTMLElement>('[tabindex="0"]');
+    cell?.scrollIntoView?.({ block: "nearest" });
+    const focused = document.activeElement;
+    const dialog = grid.current?.closest('[role="dialog"]');
+    if (cell && dialog?.contains(focused) && focused?.getAttribute("aria-label") === "Close") {
+      cell.focus({ preventScroll: true });
+    }
+  }, []);
 
   // The picks from one cell to another, those that can be picked, added to or taken from `base`.
   const span = (from: string, to: string, add: boolean, base: ReadonlySet<string>) => {
@@ -977,7 +1000,8 @@ function PlanBox({
     const last = plan?.models[0]?.last;
     const guide = !stored && last?.slice && last.grain === slice ? last.written : undefined;
     const own: PlanLine[] = slices.map((one) => {
-      const rows = stored ? facts.get(one.from)?.rows : guide;
+      const fact = facts.get(one.from);
+      const rows = stored ? (fact ? (fact.rows ?? 0) : undefined) : guide;
       const current = one.from <= today && today <= one.to;
       return {
         key: one.from,
