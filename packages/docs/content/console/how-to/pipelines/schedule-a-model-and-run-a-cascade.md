@@ -19,9 +19,9 @@ By the end you will have given a model a schedule, and run Fernhill's `revenue/d
 
 :::steps
 1. Open **Build**, then **Pipelines**, and choose the pipeline's row. Under **Its models**, press the model's name, `paid_by_clinic`. The editor opens.
-2. Under **What starts it**, press **Add a schedule**. **Schedule 1** appears with **How often** (**Hourly**, **Daily**, **Weekly** or **Custom**), the days, a time, **Time zone**, **As cron**, and **NEXT RUNS**. A new schedule is daily at 06:00.
-3. Press **Hourly**. **As cron** reads `0 * * * *` and **NEXT RUNS** lists the next three times, in the schedule's **Time zone**, which a new schedule takes from the workspace. Press **Custom**, or write the cron line, for anything else. **Add a schedule** again for a second time of day.
-4. To run the model when what it reads changes, tick **When a table it reads changes**. **Quiet for** starts at 1 minute and **At most** at 10 minutes: the model runs once the tables have stopped changing for the first, or have kept changing for the second.
+2. In the rail, press the pencil of **When it runs**. Its popover opens, with a line that says what starts the model. Press **+ Schedule**. A schedule opens with **Every** (**Hour**, **Day**, **Week**, **Month** or **Cron**), **On** with the days and **Weekdays**, **At**, and the time zone, which a new schedule takes from the workspace. It starts every day at 06:00.
+3. Press **Hour**. The schedule reads "Every hour at :00", and the line on top lists the next runs, merged across the schedules, in the schedule's zone. Press **Cron** and write the cron line for anything else. Press **+ Schedule** again for a second time of day. A schedule's **⋯** duplicates or removes it.
+4. To run the model when what it reads changes, turn on **Also run when … change**. It waits 1 minute without a change, or 10 minutes at most: the model runs once the tables have stopped changing for the first, or have kept changing for the second. Change either number in the sentence. Press **Done**.
 5. Press **Save**, then **Review and deploy**. In the review, tick the model's draft. It says what changes: "Its when it runs changes." Press **Deploy the 1 chosen**.
 :::
 

@@ -163,8 +163,8 @@ test("a start says what starts the flow", () => {
       ["quote"],
     ),
   ).toBe("Starts every weekday at 08:00, Denver time. Then goes to quote.");
-  expect(say({ type: "trigger", trigger: { type: "schedule", cron: "0 0 1 * *" } })).toBe(
-    "Starts the flow on the schedule 0 0 1 * *. Then the flow ends.",
+  expect(say({ type: "trigger", trigger: { type: "schedule", cron: "0 0 1,15 * *" } })).toBe(
+    "Starts the flow on the schedule 0 0 1,15 * *. Then the flow ends.",
   );
 });
 

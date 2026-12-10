@@ -159,7 +159,7 @@ test("a schedule from the repository opens with its settings, read only until ta
   show(<ResourceEditor root={root} link={link} kind="schedule" path="orders/nightly" editable />);
   // Daily at 02:00, with the cron line kept for reference.
   expect(await screen.findByRole("button", { name: /^As cron 0 2 \* \* \*/ })).toBeTruthy();
-  expect((screen.getByRole("radio", { name: "Daily" }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("radio", { name: "Day" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByText(/^Read-only\. The repository owns this schedule/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Take over…" }));
@@ -224,15 +224,15 @@ test("a schedule can start a flow, with input drawn from its manual trigger, and
   await screen.findByText(/The input does not fit what it starts/);
   expect(saved()).toBeUndefined();
   fireEvent.input(sku, { target: { value: "A-1" } });
-  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
-  fireEvent.input(screen.getByLabelText("As cron"), {
+  fireEvent.click(screen.getByRole("radio", { name: "Cron" }));
+  fireEvent.input(screen.getByLabelText("Cron line"), {
     target: { value: "nonsense" },
   });
   // Said under the times, and among what stops it being saved.
   expect(
     (await screen.findAllByText(/"nonsense" is not a usable cron expression/)).length,
   ).toBeGreaterThan(0);
-  fireEvent.input(screen.getByLabelText("As cron"), {
+  fireEvent.input(screen.getByLabelText("Cron line"), {
     target: { value: "0 3 * * *" },
   });
   await waitFor(() =>
@@ -315,7 +315,7 @@ test("a production workspace shows a resource and offers no way to change it", a
   expect((screen.getByRole("button", { name: /^As cron/ }) as HTMLButtonElement).disabled).toBe(
     true,
   );
-  expect((screen.getByRole("radio", { name: "Custom" }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("radio", { name: "Cron" }) as HTMLInputElement).disabled).toBe(true);
 });
 
 test("a data source is declared with a path and a purpose, and saved as a draft (QSD-MP1)", async () => {

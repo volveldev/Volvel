@@ -132,7 +132,7 @@ test("a schedule that exists keeps its zone, and overlap follows its kind's own 
   show(<Existing overlapDefault="skip" />);
   // Made before the workspace had a zone: it stays in UTC, and that is shown.
   expect(await screen.findByText("08:00 UTC")).toBeTruthy();
-  expect(await screen.findByText("This workspace's zone is Europe/Berlin.")).toBeTruthy();
+  expect(await screen.findByText(/^This workspace's zone is .*Europe\/Berlin\.$/)).toBeTruthy();
   // A flow's schedule skips by default: the box is on, and turning it off says so.
   const overlap = screen.getByLabelText(/Skip a time/) as HTMLInputElement;
   expect(overlap.checked).toBe(true);
@@ -163,7 +163,7 @@ test("Daily, Monday to Friday, at 08:00 is the cron line 0 8 * * 1-5; Custom edi
   }
   show(<Daily />);
   const cron = () => document.querySelector("output")?.textContent;
-  expect((screen.getByRole("radio", { name: "Daily" }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("radio", { name: "Day" }) as HTMLInputElement).checked).toBe(true);
   // Every day is on: Saturday and Sunday are turned off, by the keyboard's Space as by a press.
   fireEvent.click(screen.getByRole("button", { name: "Saturday" }));
   fireEvent.click(screen.getByRole("button", { name: "Sunday" }));
@@ -173,16 +173,16 @@ test("Daily, Monday to Friday, at 08:00 is the cron line 0 8 * * 1-5; Custom edi
   expect(screen.getByRole("button", { name: "Monday" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "Sunday" }).getAttribute("aria-pressed")).toBe("false");
   // Weekly keeps one day; Hourly keeps the days and the minute.
-  fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Week" }));
   expect(cron()).toBe("0 8 * * 1");
-  fireEvent.click(screen.getByRole("radio", { name: "Hourly" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Hour" }));
   expect(cron()).toBe("0 * * * 1");
   // Custom: the line is edited, and said in plain words when it is one of the choices.
-  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
-  fireEvent.change(screen.getByLabelText("As cron"), { target: { value: "30 7 * * 1-5" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Cron" }));
+  fireEvent.change(screen.getByLabelText("Cron line"), { target: { value: "30 7 * * 1-5" } });
   expect(cron()).toBe("30 7 * * 1-5");
   expect(screen.getByText("Reads as every weekday at 07:30.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Daily" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Day" }));
   expect(cron()).toBe("30 7 * * 1-5");
   expect((screen.getByLabelText("At") as HTMLInputElement).value).toBe("07:30");
 });
@@ -213,7 +213,7 @@ test("an invalid cron line says why under Custom, and no next runs are made up",
       overlapDefault="allow"
     />,
   );
-  expect((screen.getByRole("radio", { name: "Custom" }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole("radio", { name: "Cron" }) as HTMLInputElement).checked).toBe(true);
   expect(await screen.findByText(/is not a usable cron expression/)).toBeTruthy();
   expect(screen.getByText("Shown once the cron line is valid.")).toBeTruthy();
 });

@@ -8,6 +8,7 @@
  * opens its editor beside it (the `edit` slot); one with a `›` opens its tab under the SQL (the
  * `open` slot). Nothing here edits.
  */
+import { MODEL_INPUTS_QUIET_SECONDS } from "@volvel/manifest";
 import { Button, Menu } from "@volvel/ui";
 import {
   Bell,
@@ -20,8 +21,8 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import type { ReactNode } from "react";
-import { count, counted, hm, listOf, zoneWords } from "../kit/format.ts";
+import type { ComponentProps, ReactNode } from "react";
+import { count, counted, hm, listOf } from "../kit/format.ts";
 import { objectHref } from "../kit/objects.tsx";
 import {
   type ModelStatus,
@@ -33,18 +34,37 @@ import { Code } from "../kit/status.tsx";
 import { Link } from "../router.tsx";
 import type { Policy } from "../screens/RowRules.tsx";
 import { columnWords } from "../screens/RowRules.tsx";
-import { timeWords } from "../screens/scheduleWords.ts";
+import { scheduleSaid } from "../screens/scheduleWords.ts";
 import type { RunFacts } from "./graph.ts";
 import type { ModelBody, ModelInputRead, ModelTrigger } from "./model.ts";
+import {
+  type AlertsTo,
+  type NextRunsState,
+  orList,
+  type Paused,
+  runChip,
+  zoneName,
+} from "./WhenItRuns.tsx";
 
 // ----- The frame of a section -----
 
 /** A section of the rail: its label in small capitals, then its card. */
-export function RailSection({ label, children }: { label: string; children: ReactNode }) {
+export function RailSection({
+  label,
+  children,
+  active = false,
+}: {
+  label: string;
+  children: ReactNode;
+  /** Its editor is open beside it: the card is ringed, as board 12 draws it. */
+  active?: boolean;
+}) {
   return (
     <section aria-label={label} className="flex min-w-0 flex-col gap-1">
       <h2 className="m-0 text-label text-ink-subtle uppercase">{label}</h2>
-      <div className="flex min-w-0 flex-col rounded-control border border-line bg-surface">
+      <div
+        className={`flex min-w-0 flex-col rounded-control border bg-surface ${active ? "border-action/70 ring-1 ring-action/40" : "border-line"}`}
+      >
         {children}
       </div>
     </section>
@@ -86,16 +106,19 @@ export function RailPencil({
   label,
   onClick,
   readOnly = false,
-}: {
+  ...rest
+}: Omit<ComponentProps<"button">, "onClick"> & {
   /** "Change how it updates". */
   label: string;
-  onClick: () => void;
+  onClick?: (() => void) | undefined;
   /** It opens the editor read only: the pencil says "See". */
   readOnly?: boolean;
 }) {
   const said = readOnly ? label.replace(/^Change /, "See ") : label;
   return (
+    // What opens a popover from it (When it runs, #681) gives it its ref and its state.
     <button
+      {...rest}
       type="button"
       aria-label={said}
       title={said}
@@ -544,14 +567,24 @@ export function RailHowItUpdates({
 
 // ----- When it runs -----
 
-/** A schedule in words: "Every hour at :00, UTC", "Every weekday at 06:30, Pacific". */
-export function scheduleWords(trigger: { cron: string; timezone?: string | undefined }): string {
-  const words = timeWords(trigger.cron) ?? `on cron ${trigger.cron}`;
-  const tz = trigger.timezone;
-  const zone = !tz || tz === "UTC" || tz === "Etc/UTC" ? "UTC" : zoneWords(tz);
-  const capital = words.charAt(0).toUpperCase() + words.slice(1);
-  return `${/^(every|on)\b/i.test(words) ? capital : `Every day ${words}`}, ${zone}`;
+/**
+ * What starts it, as the rail's first line says it (#681, board 11): "Every hour at :00 and
+ * weekdays at 06:30, Pacific"; each schedule in its own zone when they differ.
+ */
+export function schedulesWords(
+  schedules: readonly { cron: string; timezone?: string | undefined }[],
+) {
+  const zones = [...new Set(schedules.map(zoneOfSchedule))];
+  const said = schedules.map(
+    (one) =>
+      `${scheduleSaid(one.cron)}${zones.length > 1 ? `, ${zoneName(zoneOfSchedule(one))}` : ""}`,
+  );
+  const words = `${listOf(said)}${zones.length === 1 ? `, ${zoneName(zones[0] as string)}` : ""}`;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+const zoneOfSchedule = (one: { timezone?: string | undefined }) =>
+  !one.timezone || one.timezone === "Etc/UTC" ? "UTC" : one.timezone;
 
 /** A code model's Options row: only what differs from the default (F3, principle 8). */
 export function optionsWords(body: ModelBody): string {
@@ -577,33 +610,49 @@ export function optionsWords(body: ModelBody): string {
 }
 
 /**
- * WHEN IT RUNS: what starts it with its next runs, when it is stale and where that alert goes,
- * and whether a change to what it reads starts it. A code model adds one Options row.
+ * WHEN IT RUNS (#681, boards 05 and 11): what starts it with its next runs in its schedule's zone,
+ * what holds it, when it is stale and where the workspace's alerts go (decision 3), and whether a
+ * change to what it reads starts it. A model that reads another model says "After vetbase/visits"
+ * first: it is shown from the graph, never asked (board 10). A code model adds one Options row.
+ * By hand is said, never offered: it cannot be off.
  */
 export function RailWhenItRuns({
   body,
   inputs,
-  nextRuns,
+  after = [],
+  next,
+  zone,
   paused,
-  alertsTo,
-  alertsLink,
+  alerts,
   extract,
   code,
   edit,
+  onSet,
+  active = false,
+  readOnly = false,
 }: {
   body: ModelBody;
   /** The names of what it reads, for "Not started when invoices changes". */
   inputs: readonly string[];
-  /** Its next runs, merged across its schedules; nothing while they are read. */
-  nextRuns: readonly string[] | undefined;
-  /** What holds its schedule: "this model", "its pipeline". */
-  paused?: string | undefined;
+  /** The models it reads, which it runs after. */
+  after?: readonly string[];
+  /** Its next runs, merged across its schedules (#671). */
+  next: NextRunsState;
+  /** The zone its next runs are said in. */
+  zone: string;
+  /** What holds its schedule, and where it is resumed. */
+  paused?: Paused | undefined;
   /** Where the workspace's alerts go (decision 3): a connection or a script, or nothing set. */
-  alertsTo: string | null | undefined;
-  alertsLink: string;
+  alerts: AlertsTo;
   extract: boolean;
   code: boolean;
+  /** The pencil, which opens the popover. */
   edit?: ReactNode;
+  /** Opens the popover at stale after, from the rail's Set. */
+  onSet?: (() => void) | undefined;
+  /** The popover is open. */
+  active?: boolean;
+  readOnly?: boolean;
 }) {
   const triggers: ModelTrigger[] = body.triggers ?? [];
   const schedules = triggers.filter(
@@ -614,34 +663,67 @@ export function RailWhenItRuns({
   );
   const named = inputs.length === 0 ? "what it reads" : listOf([...inputs]);
   const changes = inputs.length > 1 ? "change" : "changes";
+  const afterWords = after.length > 0 ? `After ${listOf([...after])}` : undefined;
   const starts =
     schedules.length > 0
-      ? schedules.map(scheduleWords).join(" and ")
-      : onInputs
-        ? `After ${named} ${changes}`
-        : "By hand";
+      ? schedulesWords(schedules)
+      : (afterWords ??
+        (onInputs
+          ? `When ${orList(inputs.length ? inputs : ["what it reads"])} ${changes}`
+          : "Only when someone presses Run"));
+  const runs = next.state === "known" ? next.runs : undefined;
+  const pausedNote = paused ? (
+    <RailNote>
+      <span className="text-attention">Paused by {paused.by}</span>
+      {paused.resume ? (
+        <>
+          {" · "}
+          <Link to={paused.resume}>Resume</Link>
+        </>
+      ) : null}
+    </RailNote>
+  ) : null;
   return (
-    <RailSection label="When it runs">
+    <RailSection label="When it runs" active={active}>
       <RailRow icon={<Clock aria-hidden="true" size={14} />} edit={edit}>
         <span data-rail-sentence="runs">{starts}</span>
-        {paused ? (
-          <RailNote>Paused by {paused}: it runs only by hand</RailNote>
-        ) : schedules.length > 0 ? (
-          <RailNote>
-            {nextRuns === undefined
-              ? "Reading its next runs…"
-              : nextRuns.length === 0
-                ? "No next run"
-                : `Next ${nextRuns
-                    .slice(0, 3)
-                    .map((one) => shortWhen(one))
-                    .join(" · ")}`}
-          </RailNote>
-        ) : (
-          <RailNote>When someone presses Run, or from the CLI or the API</RailNote>
-        )}
+        {pausedNote}
+        {paused ? null : schedules.length > 0 ? (
+          next.state === "failed" ? null : (
+            <RailNote>
+              {!runs
+                ? "Working out its next runs…"
+                : runs.merged.length === 0
+                  ? "No time it would run"
+                  : `Next ${runs.merged
+                      .slice(0, 3)
+                      .map((one) => runChip(one, zone))
+                      .join(" · ")}`}
+            </RailNote>
+          )
+        ) : afterWords || onInputs ? (
+          <RailNote>And whenever someone presses Run.</RailNote>
+        ) : null}
       </RailRow>
-      <RailRow icon={<Bell aria-hidden="true" size={14} />}>
+      {schedules.length > 0 && afterWords ? (
+        <RailRow icon={<Clock aria-hidden="true" size={14} />}>
+          <span data-rail-sentence="after">{afterWords}</span>
+        </RailRow>
+      ) : null}
+      <RailRow
+        icon={<Bell aria-hidden="true" size={14} />}
+        open={
+          !body.freshness && onSet && !readOnly ? (
+            <button
+              type="button"
+              onClick={onSet}
+              className="rounded-control text-meta font-medium text-action hover:underline"
+            >
+              Set
+            </button>
+          ) : undefined
+        }
+      >
         {body.freshness ? (
           <>
             <span data-rail-sentence="stale">
@@ -649,29 +731,33 @@ export function RailWhenItRuns({
               <span className="text-ink-muted">without a good run</span>
             </span>
             <RailNote>
-              {alertsTo ? (
+              {alerts.failed ? (
+                <Link to={alerts.link}>Where alerts go</Link>
+              ) : alerts.to === undefined ? (
+                "Reading where alerts go…"
+              ) : alerts.to === null ? (
                 <>
-                  Alerts <Link to={alertsLink}>{alertsTo}</Link>
+                  Nobody is alerted yet · <Link to={alerts.link}>Set where alerts go</Link>
                 </>
               ) : (
                 <>
-                  No alert: <Link to={alertsLink}>set the workspace's alerts</Link>
+                  Alerts <Link to={alerts.link}>{alerts.to}</Link>
                 </>
               )}
             </RailNote>
           </>
         ) : (
-          <>
-            <span className="text-ink-muted">Stale after</span>
+          <span>
+            <span className="text-ink-muted">Stale after </span>
             <span data-rail-sentence="stale">Not set</span>
-          </>
+          </span>
         )}
       </RailRow>
       {(extract || inputs.length === 0) && !onInputs ? null : (
         <RailRow icon={<RefreshCw aria-hidden="true" size={14} />}>
           <span data-rail-sentence="on-change" className={onInputs ? "" : "text-ink-muted"}>
             {onInputs
-              ? `Runs when ${named} ${changes}, once quiet ${secondsWords(onInputs.quietSeconds ?? 60)}`
+              ? `Runs when ${named} ${changes}, after ${secondsWords(onInputs.quietSeconds ?? MODEL_INPUTS_QUIET_SECONDS)} without a change`
               : `Not started when ${named} ${changes}`}
           </span>
         </RailRow>

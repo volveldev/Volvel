@@ -11,12 +11,12 @@ import {
   SideSheet,
   TextField,
 } from "@volvel/ui";
-import { Clock, Code2 } from "lucide-react";
+import { Globe } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
-import { nextRunWords } from "../kit/format.ts";
+import { nextRunWords, zoneWords } from "../kit/format.ts";
 import { Link } from "../router.tsx";
 import { TagsField } from "./FlowStepFields.tsx";
 import {
@@ -24,6 +24,8 @@ import {
   clockOf,
   cronOf,
   type Every,
+  LAST_DAY_OF_MONTH,
+  ordinal,
   type PlainTime,
   plainOf,
   timeWords,
@@ -46,12 +48,13 @@ export interface ScheduleBody {
   [more: string]: unknown;
 }
 
-/** The plain choices of when, and Custom for any other cron line. */
+/** The plain choices of when, and Cron for any other cron line (board 12). */
 const EVERY: { value: Every | "custom"; label: string }[] = [
-  { value: "hourly", label: "Hourly" },
-  { value: "daily", label: "Daily" },
-  { value: "weekly", label: "Weekly" },
-  { value: "custom", label: "Custom" },
+  { value: "hourly", label: "Hour" },
+  { value: "daily", label: "Day" },
+  { value: "weekly", label: "Week" },
+  { value: "monthly", label: "Month" },
+  { value: "custom", label: "Cron" },
 ];
 
 /** How many of the next times are shown. */
@@ -60,14 +63,23 @@ const NEXT_RUNS = 3;
 const SECTION_HEADING =
   "m-0 text-meta font-semibold uppercase tracking-wider text-ink-subtle [font-variant-caps:all-small-caps]";
 
-/** The time zones the browser knows, UTC first. */
+/** A time zone as a picker lists it: "Pacific · America/Los_Angeles", "UTC". */
+export function zoneLabel(zone: string): string {
+  const words = zoneWords(zone);
+  return words === zone ? zone.replace(/_/g, " ") : `${words} · ${zone}`;
+}
+
+let zones: Option[] | undefined;
+/** The time zones the browser knows, UTC first, each with its name in words. Worked out once. */
 function timeZones(): Option[] {
+  if (zones) return zones;
   const known =
     typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  return ["UTC", ...known.filter((zone) => zone !== "UTC")].map((zone) => ({
+  zones = ["UTC", ...known.filter((zone) => zone !== "UTC")].map((zone) => ({
     value: zone,
-    label: zone.replace(/_/g, " "),
+    label: zoneLabel(zone),
   }));
+  return zones;
 }
 
 /**
@@ -218,45 +230,50 @@ export function useWorkspaceZone(root: string): string | undefined {
   return workspace.data ? (workspace.data.timeZone ?? "UTC") : undefined;
 }
 
-/** A row of the When box: a label, and its control or value on the right. */
+/** A row of the When box: its label on the left, its control after it (board 12). */
 function WhenRow({
   label,
-  icon,
   htmlFor,
   children,
 }: {
   label: string;
-  icon: ReactNode;
   htmlFor?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
+    <div className="grid min-h-11 min-w-0 grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
       {htmlFor ? (
-        <label htmlFor={htmlFor} className="shrink-0 text-body-sm text-ink-muted">
+        <label htmlFor={htmlFor} className="text-body-sm text-ink-muted">
           {label}
         </label>
       ) : (
-        <span className="shrink-0 text-body-sm text-ink-muted">{label}</span>
+        <span className="text-body-sm text-ink-muted">{label}</span>
       )}
-      <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-body-sm text-ink">
-        <span aria-hidden="true" className="shrink-0 text-ink-muted">
-          {icon}
-        </span>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink">
         {children}
-      </span>
+      </div>
     </div>
   );
 }
 
+const WEEKDAYS = [1, 2, 3, 4, 5];
+
+/** A day's button: 32 px drawn on a wide screen, 44 px to press everywhere (POLISH: targets). */
+const DAY_BUTTON =
+  "relative min-h-11 min-w-11 cursor-pointer rounded-control border px-2 text-body-sm sm:min-h-8 sm:min-w-9 sm:before:absolute sm:before:-inset-1.5 sm:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default";
+
 /**
  * When a schedule fires, the same wherever a schedule is made (a flow's schedule start, a schedule
- * of the Schedules screen): Hourly, Daily, Weekly or Custom; the days; the time; the time zone; the
- * cron line it makes, kept for reference and edited under Custom; and the next times, as the
- * scheduler works them out, to confirm it. A cron line that is one of the plain choices reads as
- * it, so the presets and the cron line stay in step. A schedule being made starts in the
- * workspace's zone, and that zone is written into it, so what is saved is what was shown; one that
- * exists keeps its own.
+ * of the Schedules screen, a model's When it runs): Every Hour, Day, Week, Month or Cron; On which
+ * days; At what time; in which time zone (board 12). Cron edits the line itself, with its sentence
+ * under it. A cron line that is one of the plain choices reads as it, so the presets and the cron
+ * line stay in step. A schedule being made starts in the workspace's zone, and that zone is written
+ * into it, so what is saved is what was shown; one that exists keeps its own.
+ *
+ * `layout: "section"` heads it When, boxes it, shows its cron line, and lists its next times as
+ * the scheduler works them out. `layout: "inline"` is the box's rows alone, for a schedule's row
+ * whose editor says the rest: a model's When it runs lists the next runs merged across its
+ * schedules above them, and its footer names the keys (#681).
  */
 export function WhenFields({
   root,
@@ -267,6 +284,7 @@ export function WhenFields({
   overlapDefault,
   onCronProblem,
   extras = true,
+  layout = "section",
 }: {
   root: string;
   value: {
@@ -291,8 +309,10 @@ export function WhenFields({
    * schedule's and a flow's. A model's schedule has neither, so it leaves them out.
    */
   extras?: boolean;
+  layout?: "section" | "inline";
 }) {
   const id = useId();
+  const inline = layout === "inline";
   const workspaceZone = useWorkspaceZone(root);
   const cron = (value.cron ?? "").trim();
   const zone = value.timezone || (fresh ? (workspaceZone ?? "UTC") : "UTC");
@@ -317,7 +337,7 @@ export function WhenFields({
     [cron, cronProblem, onCronProblem],
   );
   const plain = plainOf(cron);
-  // Custom is kept once chosen, even while the line typed reads as a plain choice.
+  // Cron is kept once chosen, even while the line typed reads as a plain choice.
   const [mode, setMode] = useState<Every | "custom">(() => plain?.every ?? "custom");
   // A line changed from elsewhere (undo, the JSON) that is not the plain choice shown moves the choice.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the line changes, not the choice
@@ -349,138 +369,188 @@ export function WhenFields({
       days: on ? shownTime.days.filter((one) => one !== day) : [...shownTime.days, day],
     });
   };
+  const weekdays =
+    shownTime.days.length === WEEKDAYS.length && WEEKDAYS.every((d) => shownTime.days.includes(d));
   const skips = (value.overlap ?? overlapDefault) === "skip";
   const words = cron ? timeWords(cron) : undefined;
   const timeId = `${id}-at`;
+  const dayId = `${id}-day`;
+  // Inline, the editor around it names the zone once; on its own, the field says whose it is.
+  const zoneHint = !workspaceZone
+    ? undefined
+    : zone !== workspaceZone
+      ? `This workspace's zone is ${zoneLabel(workspaceZone)}.`
+      : inline
+        ? undefined
+        : "This workspace's zone.";
 
+  const rows = (
+    <div className="flex min-w-0 flex-col gap-1">
+      <WhenRow label="Every">
+        <SegmentedControl
+          label="Every"
+          value={mode}
+          options={EVERY.map((one) => ({
+            ...one,
+            ...(readOnly ? { disabled: true } : {}),
+          }))}
+          onChange={pick}
+        />
+      </WhenRow>
+      {mode === "hourly" || mode === "daily" || mode === "weekly" ? (
+        <WhenRow label="On">
+          {/* biome-ignore lint/a11y/useSemanticElements: a group of toggles, not a form's fieldset */}
+          <div role="group" aria-label="Days" className="flex flex-wrap gap-1">
+            {WEEK.map((one) => {
+              const on = shownTime.days.includes(one.day);
+              return (
+                <button
+                  key={one.day}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={one.name}
+                  title={one.name}
+                  disabled={readOnly}
+                  onClick={() => toggleDay(one.day)}
+                  className={`${DAY_BUTTON} ${
+                    on
+                      ? "border-action-ink/60 bg-selected text-ink"
+                      : "border-line text-ink-muted hover:bg-hover hover:text-ink"
+                  }`}
+                >
+                  {one.short.charAt(0)}
+                </button>
+              );
+            })}
+          </div>
+          {mode === "weekly" ? null : (
+            <button
+              type="button"
+              aria-pressed={weekdays}
+              disabled={readOnly}
+              onClick={() =>
+                put({ ...shownTime, every: mode === "hourly" ? "hourly" : "daily", days: WEEKDAYS })
+              }
+              className={`${DAY_BUTTON} border-transparent ${weekdays ? "text-ink" : "text-ink-muted hover:bg-hover hover:text-ink"}`}
+            >
+              Weekdays
+            </button>
+          )}
+        </WhenRow>
+      ) : mode === "monthly" ? (
+        <WhenRow label="On" htmlFor={dayId}>
+          <select
+            id={dayId}
+            value={shownTime.dayOfMonth ?? 1}
+            disabled={readOnly}
+            onChange={(event) =>
+              put({ ...shownTime, every: "monthly", dayOfMonth: Number(event.target.value) })
+            }
+            className="h-8 rounded-control border border-line-control bg-field px-2 text-body-sm text-ink"
+          >
+            {Array.from({ length: LAST_DAY_OF_MONTH }, (_, at) => at + 1).map((day) => (
+              <option key={day} value={day}>
+                the {ordinal(day)}
+              </option>
+            ))}
+          </select>
+          <span className="text-ink-muted">of each month</span>
+        </WhenRow>
+      ) : null}
+      {mode !== "custom" ? (
+        <WhenRow label="At" htmlFor={timeId}>
+          {mode === "hourly" ? (
+            <span className="inline-flex items-center gap-1 font-mono text-code text-ink-muted">
+              :
+              <input
+                id={timeId}
+                type="number"
+                min={0}
+                max={59}
+                aria-label="At minute"
+                value={shownTime.minute}
+                disabled={readOnly}
+                onChange={(event) => {
+                  const minute = Number(event.target.value);
+                  if (Number.isInteger(minute) && minute >= 0 && minute <= 59)
+                    put({ ...shownTime, every: "hourly", minute });
+                }}
+                className="h-8 w-20 rounded-control border border-line-control bg-field px-2 text-right font-mono text-code text-ink"
+              />
+              <span className="font-sans text-body-sm">past the hour</span>
+            </span>
+          ) : (
+            <input
+              id={timeId}
+              type="time"
+              value={clockOf(shownTime)}
+              disabled={readOnly}
+              onChange={(event) => {
+                const [hour, minute] = event.target.value.split(":").map(Number);
+                if (hour === undefined || minute === undefined) return;
+                if (Number.isNaN(hour) || Number.isNaN(minute)) return;
+                put({ ...shownTime, every: mode, hour, minute });
+              }}
+              className="h-8 rounded-control border border-line-control bg-field px-2 font-mono text-code text-ink"
+            />
+          )}
+        </WhenRow>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <FieldAbout path="schedule.cron" name="the cron line">
+            <TextField
+              name="cron"
+              label="Cron line"
+              value={value.cron ?? ""}
+              disabled={readOnly}
+              hint="Minute, hour, day of month, month, day of week."
+              {...(cron && cronProblem ? { error: cronProblem } : {})}
+              onChange={(next) => change({ cron: next })}
+            />
+          </FieldAbout>
+          {words ? <p className="m-0 text-meta text-ink-muted">Reads as {words}.</p> : null}
+        </div>
+      )}
+      <div className="flex min-w-0 items-start gap-2 pt-1">
+        <Globe aria-hidden="true" size={14} className="mt-2.5 shrink-0 text-ink-muted" />
+        <div className="min-w-0 flex-1">
+          <FieldAbout path="schedule.timezone" name="the time zone">
+            <ComboboxField
+              label="Time zone"
+              labelHidden
+              options={timeZones()}
+              value={zone}
+              disabled={readOnly}
+              {...(zoneHint ? { hint: zoneHint } : {})}
+              onChange={(next) => change({ timezone: next ?? "UTC" })}
+            />
+          </FieldAbout>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (inline) return rows;
   return (
     <>
       <section aria-label="When" className="flex min-w-0 flex-col gap-2">
         <h3 className={SECTION_HEADING}>When</h3>
-        <div className="flex min-w-0 flex-col divide-y divide-line rounded-panel border border-line">
-          <div className="flex min-w-0 flex-col gap-2 p-2">
-            <div className="[&>fieldset]:flex [&>fieldset]:w-full [&_label]:flex-1">
-              <SegmentedControl
-                label="How often"
-                value={mode}
-                options={EVERY.map((one) => ({
-                  ...one,
-                  ...(readOnly ? { disabled: true } : {}),
-                }))}
-                onChange={pick}
-              />
-            </div>
-            {mode !== "custom" || plain ? (
-              // biome-ignore lint/a11y/useSemanticElements: a group of toggles, not a form's fieldset
-              <div role="group" aria-label="Days" className="grid grid-cols-7 gap-1">
-                {WEEK.map((one) => {
-                  const on = shownTime.days.includes(one.day);
-                  return (
-                    <button
-                      key={one.day}
-                      type="button"
-                      aria-pressed={on}
-                      aria-label={one.name}
-                      disabled={readOnly || mode === "custom"}
-                      onClick={() => toggleDay(one.day)}
-                      className={`min-h-12 min-w-0 cursor-pointer rounded-control border text-body-sm sm:min-h-8 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default ${
-                        on
-                          ? "border-action-ink/60 bg-selected text-ink"
-                          : "border-line text-ink-muted hover:bg-hover hover:text-ink"
-                      }`}
-                    >
-                      {one.short}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-          {mode !== "custom" ? (
-            <WhenRow
-              label={mode === "hourly" ? "At minute" : "At"}
-              icon={<Clock size={14} />}
-              htmlFor={timeId}
-            >
-              {mode === "hourly" ? (
-                <input
-                  id={timeId}
-                  type="number"
-                  min={0}
-                  max={59}
-                  value={shownTime.minute}
-                  disabled={readOnly}
-                  onChange={(event) => {
-                    const minute = Number(event.target.value);
-                    if (Number.isInteger(minute) && minute >= 0 && minute <= 59)
-                      put({ ...shownTime, every: "hourly", minute });
-                  }}
-                  className="h-8 w-20 rounded-control border border-line-control bg-field px-2 text-right font-mono text-code text-ink"
-                />
-              ) : (
-                <input
-                  id={timeId}
-                  type="time"
-                  value={clockOf(shownTime)}
-                  disabled={readOnly}
-                  onChange={(event) => {
-                    const [hour, minute] = event.target.value.split(":").map(Number);
-                    if (hour === undefined || minute === undefined) return;
-                    if (Number.isNaN(hour) || Number.isNaN(minute)) return;
-                    put({ ...shownTime, every: mode, hour, minute });
-                  }}
-                  className="h-8 rounded-control border border-line-control bg-field px-2 font-mono text-code text-ink"
-                />
-              )}
-            </WhenRow>
-          ) : null}
-          <div className="px-3 py-2">
-            <FieldAbout path="schedule.timezone" name="the time zone">
-              <ComboboxField
-                label="Time zone"
-                options={timeZones()}
-                value={zone}
-                disabled={readOnly}
-                hint={
-                  zone === workspaceZone
-                    ? "This workspace's zone."
-                    : workspaceZone
-                      ? `This workspace's zone is ${workspaceZone}.`
-                      : undefined
-                }
-                onChange={(next) => change({ timezone: next ?? "UTC" })}
-              />
-            </FieldAbout>
-          </div>
-          {mode === "custom" ? (
-            <div className="flex flex-col gap-1 px-3 py-2">
-              <FieldAbout path="schedule.cron" name="the cron line">
-                <TextField
-                  name="cron"
-                  label="As cron"
-                  value={value.cron ?? ""}
-                  disabled={readOnly}
-                  hint="Minute, hour, day of month, month, day of week."
-                  {...(cron && cronProblem ? { error: cronProblem } : {})}
-                  onChange={(next) => change({ cron: next })}
-                />
-              </FieldAbout>
-              {words ? <p className="m-0 text-meta text-ink-muted">Reads as {words}.</p> : null}
-            </div>
-          ) : (
-            <WhenRow label="As cron" icon={<Code2 size={14} />}>
+        <div className="flex min-w-0 flex-col gap-1 rounded-panel border border-line p-3">
+          {rows}
+          {mode !== "custom" && cron ? (
+            <WhenRow label="As cron">
               <button
                 type="button"
                 disabled={readOnly}
                 title="Edit the cron line"
-                aria-label={`As cron ${cron}. Edit it under Custom.`}
+                aria-label={`As cron ${cron}. Edit it under Cron.`}
                 onClick={() => setMode("custom")}
                 className="cursor-pointer rounded-inner bg-transparent px-1 font-mono text-code text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {cron}
               </button>
             </WhenRow>
-          )}
+          ) : null}
         </div>
       </section>
       <section aria-label="Next runs" aria-live="polite" className="flex min-w-0 flex-col gap-2">
