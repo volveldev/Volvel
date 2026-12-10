@@ -303,6 +303,29 @@ export async function checkWorkspaceModel(
   };
 }
 
+/**
+ * What the deploy's check says of a model's tests, by the test's index (#669): the same check
+ * (`checkModels`), among the workspace's deployed tables and models, since a preview reads what
+ * is deployed. Only the tests' own problems are kept: the SELECT is the preview's to refuse.
+ */
+export async function testProblems(
+  db: Db | Trx,
+  workspaceId: string,
+  model: { path: string; body: ModelBody },
+): Promise<Map<number, string[]>> {
+  const { tables, deployed } = await workspaceModels(db, workspaceId, false);
+  const models = new Set(deployed.map((one) => one.path).filter((one) => one !== model.path));
+  const { problems } = await checkModels([model], { tables, models });
+  const found = new Map<number, string[]>();
+  for (const problem of problems) {
+    const at = /^\/body\/tests\/(\d+)(\/|$)/.exec(problem.field);
+    if (problem.model !== model.path || !at) continue;
+    const index = Number(at[1]);
+    found.set(index, [...(found.get(index) ?? []), problem.message]);
+  }
+  return found;
+}
+
 /** What the check says of an extract's source table (decision 0018), for its editor. */
 export interface ExtractCheck {
   describedAt: string | null;

@@ -3,7 +3,7 @@ import type { RequestContext } from "../../http.js";
 
 /** Refuses a table the caller may not read, naming it. */
 export const reader =
-  (ctx: RequestContext, params: { t: string; w: string }) =>
+  (ctx: Pick<RequestContext, "allowed">, params: { t: string; w: string }) =>
   async (table: { name: string; resourceId: string | null }) => {
     const allowed = await ctx.allowed("data:read", {
       tenantId: params.t,

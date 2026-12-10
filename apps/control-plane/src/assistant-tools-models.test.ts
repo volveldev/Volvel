@@ -281,6 +281,22 @@ beforeAll(async () => {
     [{ type: "text", text: "Proposed." }],
   );
   say(
+    "draft a model of fees with tests",
+    draftCall("call_tested", {
+      kind: "model",
+      path: "reports/tested",
+      body: {
+        sql: BY_CLINIC,
+        tests: [
+          { type: "not_null", column: "clinic" },
+          { type: "sql", name: "no_big_totals", sql: "select clinic from this where total > 10" },
+        ],
+      },
+      create: true,
+    }),
+    [{ type: "text", text: "Drafted, with its tests tried." }],
+  );
+  say(
     "draft a model of a missing table",
     draftCall("call_missing", {
       kind: "model",
@@ -369,6 +385,26 @@ describe("draft_resource drafts a model (#409)", () => {
     expect(result.problems).toEqual([
       { message: expect.stringContaining("on line 2, column 6 of its SQL") },
     ]);
+  }, 60_000);
+
+  test("a model's tests are tried on its preview before it is proposed, and its card says which do not pass (#669)", async () => {
+    const rows = await alice.post(`${ws()}/rows/visits`, {
+      rows: [
+        { clinic: "north", fee: 8 },
+        { clinic: "north", fee: 7 },
+        { clinic: "south", fee: 4 },
+      ],
+    });
+    expect(rows.status, JSON.stringify(rows.body)).toBe(201);
+    const id = await conversation();
+    const action = actionOf((await ask(id, "draft a model of fees with tests")).events);
+    expect(action.diff.model.tests).toEqual([
+      { test: "not_null clinic", passed: true, broke: 0 },
+      { test: "no_big_totals", passed: false, broke: 1 },
+    ]);
+    expect(action.summary).toContain(
+      "On the preview, over the rows you can see, a test does not pass: `no_big_totals` breaks on 1 row.",
+    );
   }, 60_000);
 
   test("a model is among the kinds offered, said in the instructions, and can be proposed for deletion", async () => {

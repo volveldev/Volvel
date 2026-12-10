@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { MODEL_KIND, type ModelBody, modelKind, PATH_PATTERN } from "@volvel/manifest";
+import {
+  MODEL_KIND,
+  type ModelBody,
+  type ModelTest,
+  modelKind,
+  PATH_PATTERN,
+} from "@volvel/manifest";
 import { Type } from "typebox";
+import { previewTests, testLabel } from "../kernel/data/query/preview-tests.js";
 import { reader } from "../kernel/data/query/reader.js";
 import { runQuery } from "../kernel/data/query/run.js";
 import { scopeFor } from "../kernel/data/rows.js";
 import { findingMarks } from "../kernel/data/source-versions.js";
+import { badRequest } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
@@ -28,6 +36,28 @@ function asSubquery(text: string): string {
   return text.slice(0, end);
 }
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** What one test found on a model's preview (#669). */
+const PreviewTest = Type.Object({
+  index: Type.Integer({ description: "Where the test is in the `tests` given." }),
+  type: Type.String({ description: "The test's type." }),
+  name: Type.Optional(Type.String({ description: "An SQL test's name." })),
+  passed: Type.Boolean({ description: "It ran, and no row breaks it." }),
+  broke: Type.Integer({
+    description:
+      "How many rows break it; for `unique`, how many values more than one row holds. 0 when it did not run.",
+  }),
+  examples: Type.Array(AnyObject, {
+    description:
+      "Up to 20 of them, each by its columns. For `unique`, each value with `rows`, how many rows hold it.",
+  }),
+  error: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "Why it has no answer: the deploy's refusal of the test, in its words; Postgres's words when " +
+      "its SQL fails; or that the preview reached the SQL time limit before it ran. Null when it ran.",
+  }),
+  ran: Type.Boolean({ description: "Whether it ran." }),
+});
 
 const Read = Type.Object({
   name: Type.String({ description: "The table's path, as the SQL names it." }),
@@ -273,7 +303,14 @@ export const modelRoutes =
             "tables, with the caller's row rules, and recorded in the audit log with its text and " +
             "not its result. Nothing is written. At most 1000 rows come back, and a run that takes " +
             "longer than the instance's SQL time limit is stopped, saying so. With `mergeKey`, " +
-            "the whole result, not only the sample, is counted for key values that repeat.",
+            "the whole result, not only the sample, is counted for key values that repeat. " +
+            "With `tests`, the model's tests are tried on its rows before it is deployed: each over " +
+            "the whole result of the SELECT, not only the sample, with `this` bound to that result, " +
+            "counted as a run counts them, and nothing is written. The answer then says `scope` and " +
+            "`readAs`: what the tests saw, which can differ from what a run's tests see. A preview " +
+            "reads as the caller, with their row rules; a run reads every row. A run of an " +
+            "incremental or partitioned model tests only its window; the preview tests the whole " +
+            "result. The instance's SQL time limit covers the SELECT and every test together.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -290,6 +327,22 @@ export const modelRoutes =
                 minItems: 1,
                 maxItems: 5,
                 description: "The merge key's columns, to find key values that repeat.",
+              }),
+            ),
+            tests: Type.Optional(
+              Type.Array(AnyObject, {
+                maxItems: 50,
+                description:
+                  "Tests to try on the preview, each in the shape a model's `tests` holds (`not_null`, " +
+                  "`unique`, `accepted_values`, `references`, `sql`) and checked by the same schema. " +
+                  "An SQL test is checked as the deploy checks it, and refused on that test in its words.",
+              }),
+            ),
+            path: Type.Optional(
+              Type.String({
+                pattern: PATH_PATTERN,
+                maxLength: 255,
+                description: "The model's path, which the deploy's words about its tests name.",
               }),
             ),
           }),
@@ -329,12 +382,53 @@ export const modelRoutes =
                     "a key column is not among the result's columns.",
                 },
               ),
+              tests: Type.Optional(
+                Type.Array(PreviewTest, {
+                  description: "With `tests`: what each test found, in the order they were given.",
+                }),
+              ),
+              scope: Type.Optional(
+                Type.Literal("whole_result", {
+                  description:
+                    "With `tests`: what the tests saw. `whole_result`: every row the SELECT gives, " +
+                    "not only the sample. A run of an incremental or partitioned model tests only " +
+                    "the rows of its window.",
+                }),
+              ),
+              readAs: Type.Optional(
+                Type.Literal("caller", {
+                  description:
+                    "With `tests`: whose rows. `caller`: the rows the caller may see, by the tables' " +
+                    "row rules. A run reads every row, so its tests may find what the preview's do not.",
+                }),
+              ),
             }),
           },
         },
       },
       async ({ ctx, params, body }) => {
         await findWorkspace(kernel, params.t, params.w);
+        // Tests are checked by the schema a model's tests are, before anything runs.
+        let tests: ModelTest[] | undefined;
+        if (body.tests !== undefined) {
+          const shape = kernel.kinds.validateManifest({
+            kind: MODEL_KIND,
+            schemaVersion: modelKind.schemaVersion,
+            path: body.path ?? "preview",
+            ownership: "ui",
+            body: { sql: body.sql, tests: body.tests },
+          });
+          if (!shape.ok) {
+            throw badRequest(
+              "The tests are not valid.",
+              shape.issues.map((issue) => ({
+                path: issue.path.replace(/^\/body/, ""),
+                message: issue.message,
+              })),
+            );
+          }
+          tests = body.tests as unknown as ModelTest[];
+        }
         const at = { tenantId: params.t, workspaceId: params.w };
         const scope = await scopeFor(
           kernel,
@@ -354,6 +448,20 @@ export const modelRoutes =
         const started = performance.now();
         const result = await run(asSubquery(body.sql), body.limit ?? PREVIEW_ROWS.default);
         const tookMs = Math.round(performance.now() - started);
+        const tried = tests
+          ? await previewTests(kernel, {
+              tenantId: params.t,
+              workspaceId: params.w,
+              scope,
+              path: body.path,
+              text: body.sql,
+              select: result.sql,
+              columns: result.columns.map((one) => one.name),
+              tests,
+              mayRead: reader(ctx, params),
+              deadline: started + kernel.config.limits.sqlStatementTimeoutMs,
+            })
+          : undefined;
         await ctx.mutate(async (_trx, audit) => {
           await audit({
             action: "sql.run",
@@ -367,6 +475,8 @@ export const modelRoutes =
               tables: result.tables,
               rows: result.rows.length,
               truncated: result.truncated,
+              // That tests ran, by name: never their rows.
+              ...(tests ? { tests: tests.map(testLabel) } : {}),
             },
           });
         });
@@ -396,6 +506,9 @@ export const modelRoutes =
           tookMs,
           timeoutSeconds: Math.round(kernel.config.limits.sqlStatementTimeoutMs / 1000),
           keyRepeats,
+          ...(tried
+            ? { tests: tried, scope: "whole_result" as const, readAs: "caller" as const }
+            : {}),
         };
       },
     );
