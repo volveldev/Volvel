@@ -12,7 +12,7 @@ const pg: any = createRequire(new URL("../packages/db/package.json", import.meta
 /**
  * A data source's page (#599): a column an extract copies is retyped in the source, a worker
  * reads the table again, and before any run the change is said on the source's page (at the top
- * and on its table, with its history), on the pipeline graph and in the editor of the model
+ * and on its table, with its history), on its pipeline's page and in the editor of the model
  * downstream it breaks, in the same words.
  */
 
@@ -34,7 +34,7 @@ const call = (page: Page, method: string, path: string, body?: unknown): Promise
     [method, path, body] as const,
   );
 
-test("a change in a source that breaks a model is shown on the source's page, the graph and the model's editor before the next run (#599) @sources @pipelines", async ({
+test("a change in a source that breaks a model is shown on the source's page, its pipeline's page and the model's editor before the next run (#599) @sources @pipelines", async ({
   browser,
 }) => {
   test.setTimeout(300_000);
@@ -136,7 +136,7 @@ test("a change in a source that breaks a model is shown on the source's page, th
       page.getByRole("region", { name: `Extracts of ${table}` }).getByText("A change breaks it"),
     ).toBeVisible();
 
-    // The graph and the model's editor say the same.
+    // Its pipeline's page and the model's editor say the same.
     await page.goto(`${link}/pipelines/p/fees?view=list`);
     await expect(page.getByText(/it breaks fees\/copy/).first()).toBeVisible();
     await page.goto(`${link}/pipelines/edit/fees/dear`);

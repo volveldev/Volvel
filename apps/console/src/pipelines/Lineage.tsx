@@ -222,7 +222,7 @@ export function Lineage({
         title="No pipelines yet"
         text={
           <>
-            A pipeline is a folder of models that build tables from other tables. In the repository,
+            A pipeline is a set of models that build tables from other tables. In the repository,
             add <Code>{"<pipeline>/<model>.model.yaml"}</Code> and run <Code>volvel deploy</Code>.
           </>
         }

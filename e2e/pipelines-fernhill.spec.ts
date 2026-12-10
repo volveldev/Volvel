@@ -7,8 +7,10 @@ import {
   doneWith,
   inNewPipeline,
   modelSheet,
+  modelTab,
   newModelDialog,
   pickUpdates,
+  segment,
   setKey,
 } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -22,8 +24,11 @@ import { expect, type Page, test } from "./test.ts";
  * and the summary that reads it is blocked and keeps its rows too.
  *
  * The console's pipeline is made as a person makes one: New model on Build › Pipelines, the SQL
- * typed into the editor, the write mode, its key and the tests chosen in the drawer, saved, then
- * deployed and run with what reads it from the graph. The repository's is read back from the
+ * typed into the editor, what it holds under its name, how it updates and when it runs in their
+ * popovers, its columns, tests and who sees its rows on their tabs, and the pipeline's
+ * description on its page; saved, then deployed and run with what reads it from the pipeline's
+ * page. Every key the console wrote is the repository's, and so is its pipeline.yaml (#686). Then
+ * each is checked as a person on its Access tab. The repository's is read back from the
  * workspace, as it was deployed from the files.
  */
 
@@ -31,7 +36,7 @@ const TENANT = fernhillTenant();
 const SANDBOX = process.env.E2E_FERNHILL_SANDBOX ?? "sandbox";
 const OWNER = "maya.brooks@fernhill.example";
 const stamp = Date.now().toString(36);
-/** The console's pipeline: a folder of this run's own, so a run again never meets the last. */
+/** The console's pipeline: one of this run's own, so a run again never meets the last. */
 const FOLDER = `e2e_${stamp}`;
 const REPO = "revenue";
 const DAILY = "daily_by_clinic";
@@ -122,6 +127,52 @@ async function pasteSql(text: string) {
   await page.keyboard.press("ControlOrMeta+V");
 }
 
+/** Puts text in a code field in place of what is there, as pasting it would. */
+async function pasteInto(field: ReturnType<Page["locator"]>, text: string) {
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+  await page.keyboard.press("ControlOrMeta+V");
+}
+
+/** Says what the model's table holds, under its name. */
+async function describeModel(text: string) {
+  await page
+    .getByRole("button", { name: "What this table holds: Say what this table holds" })
+    .click();
+  const field = page.getByRole("textbox", { name: "What this table holds" });
+  await field.fill(text);
+  await field.press("Enter");
+  await expect(
+    page.getByRole("button", { name: /^What this table holds: .+ Change it$/ }),
+  ).toBeVisible();
+}
+
+/** Adds a schedule in When it runs, as its cron line and its time zone. */
+async function addSchedule(when: ReturnType<Page["locator"]>, cron: string, zone: string) {
+  await when.getByRole("button", { name: "Schedule", exact: true }).click();
+  const schedule = when
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("group", { name: "Every" }) });
+  await segment(schedule, "Every", "Cron");
+  await schedule.getByRole("textbox", { name: "Cron line" }).fill(cron);
+  const field = schedule.getByRole("combobox", { name: "Time zone" });
+  // Each zone is offered with its name: "Pacific · America/Los_Angeles".
+  await field.fill(zone);
+  await page.getByRole("option", { name: new RegExp(`${zone}$`) }).click();
+  await expect(field).toHaveValue(new RegExp(`${zone}$`));
+  // Closed, it reads as its sentence.
+  await schedule.getByRole("button", { expanded: true }).first().click();
+}
+
+/** Who sees its rows (#684): Rules decide, from the example "clinic is one of their groups". */
+async function ruleOfGroups() {
+  const access = await modelTab(page, "Access");
+  await access.getByText("Rules decide", { exact: true }).click();
+  await access.getByRole("button", { name: "clinic is one of their groups" }).click();
+  await expect(access).toContainText("A reader sees a row when its");
+}
+
 /** Chooses one more value in a field of several (the key, a test's columns). */
 async function pick(within: ReturnType<Page["locator"]>, label: string, value: string) {
   const field = within.getByLabel(label, { exact: true });
@@ -159,11 +210,11 @@ test.afterAll(async () => {
   if (added.clinic) await runToEnd(`${REPO}/${DAILY}`).catch(() => undefined);
   // The console's pipeline is removed: its tables are retired with their rows, as a removed
   // model's are.
-  const paths = [`${FOLDER}/${SUMMARY}`, `${FOLDER}/${DAILY}`];
+  const paths = [`${FOLDER}/${SUMMARY}`, `${FOLDER}/${DAILY}`, FOLDER];
   for (const path of paths) {
     await call(page, "DELETE", `${W}/drafts/${path}`).catch(() => undefined);
     await call(page, "PUT", `${W}/drafts/${path}`, {
-      kind: "model",
+      kind: path === FOLDER ? "pipeline" : "model",
       schemaVersion: 1,
       body: {},
       deleted: true,
@@ -196,16 +247,49 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   const reads = page.getByRole("list", { name: "Tables it reads" });
   await expect(reads.getByRole("link", { name: "clinics" })).toBeVisible();
   await expect(checksPass(page)).toBeVisible();
+  // What it holds, under its name (#679).
+  await describeModel(daily.description);
   const updates = await modelSheet(page, "how it updates");
   await pickUpdates(updates, "Update rows by key");
   // A merge is offered a column as its key: the key is picked from its chips, day and clinic.
   await setKey(updates, ["day", "clinic"]);
   await doneWith(updates);
+  // When it runs (#681): the repository's two schedules, in Pacific time, and stale after.
+  expect(daily.triggers.map((one: Row) => one.type)).toEqual(["schedule", "schedule"]);
+  const when = await modelSheet(page, "when it runs");
+  for (const trigger of daily.triggers as { cron: string; timezone: string }[]) {
+    await addSchedule(when, trigger.cron, trigger.timezone);
+  }
+  expect(daily.freshness).toEqual({ withinSeconds: 7200 });
+  await when.getByLabel("Stale after", { exact: true }).fill("2");
+  await expect(when.getByLabel("Stale after, in")).toHaveValue("3600");
+  await doneWith(when);
+  // Its columns (#682): what each holds, from the Columns tab once a preview has said them, and
+  // which shows a row.
+  await page
+    .getByRole("button", { name: /^Preview/ })
+    .first()
+    .click();
+  const columns = await modelTab(page, "Columns");
+  await expect(columns.getByRole("rowheader", { name: "paid_cents" })).toBeVisible({
+    timeout: 30_000,
+  });
+  for (const [column, about] of Object.entries(
+    daily.columns as Record<string, { description: string }>,
+  )) {
+    await columns.getByRole("button", { name: `Say what one row of it holds: ${column}` }).click();
+    await columns.getByRole("textbox").fill(about.description);
+    await columns.getByRole("textbox").press("Enter");
+  }
+  expect(daily.display).toBe("clinic");
+  await columns.getByRole("radio", { name: "Show a row as clinic" }).check();
+  await expect(page.getByText("4 of 5 described")).toBeVisible();
   // Its tests are a tab under the SQL (#679), each picked from + Test (#683).
   expect(daily.tests.map((one: Row) => one.type)).toEqual([
     "not_null",
     "unique",
     "accepted_values",
+    "sql",
   ]);
   await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("day"));
   await addTest(page, "Unique", async (form) => {
@@ -217,6 +301,17 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     await form.getByLabel("Add values").fill("northside, riverside, hilltop");
     await form.getByLabel("Add values").press("Enter");
   });
+  // The SQL test is written in place and tried on the preview before it is added (#683, #669).
+  const sqlTest = daily.tests[3] as { name: string; description: string; sql: string };
+  await addTest(page, "SQL", async (form) => {
+    await form.getByLabel("Name", { exact: true }).fill(sqlTest.name);
+    await form.getByLabel("Says", { exact: true }).fill(sqlTest.description);
+    await pasteInto(form.getByRole("textbox", { name: /^SQL of the test/ }), sqlTest.sql);
+    await form.getByRole("button", { name: "Try it" }).click();
+    await expect(form).toContainText("0 rows break it", { timeout: 30_000 });
+  });
+  // Who sees its rows (#684): the example rule, a clinic's group sees its clinic's rows.
+  await ruleOfGroups();
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByText(`${FOLDER}/${DAILY} is saved as a draft.`)).toBeVisible();
 
@@ -229,21 +324,43 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   // The check has caught up with the SQL once it lists the table it reads.
   await expect(reads.getByRole("link", { name: `${FOLDER}/${DAILY}` })).toBeVisible();
   await expect(checksPass(page)).toBeVisible();
+  await describeModel(summary.description);
   expect(summary.tests.map((one: Row) => one.type)).toEqual(["not_null", "unique"]);
   await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("clinic"));
   await addTest(page, "Unique", (form) => pick(form, "Columns, taken together", "clinic"));
+  await ruleOfGroups();
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByText(`${FOLDER}/${SUMMARY} is saved as a draft.`)).toBeVisible();
 
-  // What the console saved is what the repository's files say, but for the folder.
+  // The pipeline's description, on its page: a draft of its pipeline.yaml (#668, #676).
+  const described = (await call(page, "GET", `${W}/resources/${REPO}`)).body;
+  await page.goto(`${L}/pipelines/p/${FOLDER}`);
+  await page
+    .getByRole("button", { name: "The pipeline's description: Say what this pipeline is for" })
+    .click();
+  const field = page.getByRole("textbox", { name: "The pipeline's description" });
+  await field.fill(described.description);
+  await field.press("Enter");
+  await expect(
+    page.getByRole("button", { name: /^The pipeline's description: Adds up each clinic's/ }),
+  ).toBeVisible();
+
+  // What the console saved is what the repository's files say, but for the pipeline's name.
   const drafted = {
     daily: (await call(page, "GET", `${W}/drafts/${FOLDER}/${DAILY}`)).body,
     summary: (await call(page, "GET", `${W}/drafts/${FOLDER}/${SUMMARY}`)).body,
+    pipeline: (await call(page, "GET", `${W}/drafts/${FOLDER}`)).body,
   };
   const same = (body: Row) => ({
+    description: body.description,
     sql: String(body.sql).trim(),
     writeMode: body.writeMode ?? "replace",
     mergeKey: body.mergeKey ?? null,
+    triggers: body.triggers ?? null,
+    freshness: body.freshness ?? null,
+    columns: body.columns ?? null,
+    display: body.display ?? null,
+    rules: body.rules ?? null,
     tests: body.tests,
   });
   expect(same(drafted.daily)).toEqual(same(daily));
@@ -251,9 +368,10 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     ...same(summary),
     sql: same(summary).sql.replace(`"${REPO}/${DAILY}"`, `"${FOLDER}/${DAILY}"`),
   });
+  expect(drafted.pipeline).toEqual(described);
 
   await call(page, "POST", `${W}/changes/deploy`, {
-    paths: [`${FOLDER}/${DAILY}`, `${FOLDER}/${SUMMARY}`],
+    paths: [`${FOLDER}/${DAILY}`, `${FOLDER}/${SUMMARY}`, FOLDER],
     message: "The revenue pipeline, written in the console",
   });
 
@@ -290,6 +408,23 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     expect(mine.length).toBeGreaterThan(0);
     expect(mine).toEqual(await rowsOf(`${REPO}/${model}`));
   }
+
+  // Who sees its rows, checked as a person (#684, #670): Jess, at Northside's front desk, sees
+  // the same share of the rows in both, from the Access tab a link opens (#686).
+  const seen: string[] = [];
+  for (const folder of [FOLDER, REPO]) {
+    await page.goto(`${L}/pipelines/edit/${folder}/${DAILY}?tab=access`);
+    const access = page.getByRole("tabpanel", { name: /^Access/ });
+    await access.getByRole("combobox", { name: "Check as" }).click();
+    await page.getByRole("option", { name: /^Jess Morgan/ }).click();
+    // "sees 1 of 3 clinics, 49 of 139 rows."
+    const answer = /sees \d+ of \d+ clinics, [\d,]+ of [\d,]+ rows/;
+    await expect(access).toContainText(answer, { timeout: 30_000 });
+    const text = ((await access.textContent()) ?? "").replace(/\s+/g, " ");
+    seen.push(answer.exec(text)?.[0] ?? "");
+  }
+  expect(seen[0]).toMatch(/sees 1 of 3 clinics, [1-9][\d,]* of [\d,]+ rows/);
+  expect(seen[0]).toBe(seen[1]);
 });
 
 test("a failing test keeps the previous rows, in the repository's pipeline and the console's alike @pipelines @fernhill", async () => {
