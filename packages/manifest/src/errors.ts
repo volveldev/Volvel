@@ -106,6 +106,11 @@ export const ERROR_CODES = {
     "A model builds this table",
     "Its rows are written only by the model's runs, never by people, scripts or apps. To change them, change the model. The response names it.",
   ),
+  not_built: code(
+    409,
+    "The model has never been built",
+    "Who sees which of a model's rows is checked on the rows its runs have built. Run the model once, deploying it first if it is new, and check again.",
+  ),
   data_location_unavailable: code(
     503,
     "The tenant's database cannot be reached",

@@ -6,7 +6,7 @@
  */
 import { sql } from "@volvel/db";
 import { MODEL_KIND } from "@volvel/manifest";
-import { forbiddenBecause } from "../errors.js";
+import { badRequest, forbiddenBecause } from "../errors.js";
 import type { RequestContext } from "../http.js";
 import { findWorkspace } from "../http.js";
 import type { Kernel } from "../kernel.js";
@@ -19,6 +19,7 @@ import { workspaceCatalog } from "./query/widget.js";
 import {
   type DataScope,
   describeTable,
+  groupValues,
   namedReferences,
   type PointedTable,
   type PointedTables,
@@ -378,4 +379,55 @@ export async function tableDetail(
       held: held.get(column.id) ?? null,
     })),
   };
+}
+
+/**
+ * The scope to read with when the caller asks to look through an end user's
+ * eyes, or through a group's: someone in that group and nothing else, who owns
+ * no row, the way the builder previews an app for an audience. The rows route, the totals
+ * route and a check of a model's rules (#670) all read a person through here.
+ */
+export async function seenAs(
+  kernel: Kernel,
+  tenantId: string,
+  scope: DataScope,
+  as: string | undefined,
+  asGroup?: string | undefined,
+) {
+  if (asGroup !== undefined) {
+    if (!scope.all)
+      throw forbiddenBecause("This needs the permission to read every row of this table.");
+    const group =
+      (await kernel.db
+        .selectFrom("end_user_group")
+        .select(["id", "key", "name"])
+        .where("id", "=", asGroup)
+        .where("tenant_id", "=", tenantId)
+        .executeTakeFirst()) ??
+      (await kernel.db
+        .selectFrom("principal_group")
+        .select(["id", "key", "name"])
+        .where("id", "=", asGroup)
+        .where("tenant_id", "=", tenantId)
+        .executeTakeFirst());
+    if (!group) throw badRequest("`asGroup` is not a group of this tenant.");
+    return {
+      principalId: "00000000-0000-0000-0000-000000000000",
+      all: false,
+      groups: groupValues([group]),
+      attributes: {},
+    } satisfies DataScope;
+  }
+  if (as === undefined) return scope;
+  // Only someone who may see every row may look through another person's eyes.
+  if (!scope.all)
+    throw forbiddenBecause("This needs the permission to read every row of this table.");
+  const person = await kernel.db
+    .selectFrom("end_user")
+    .select("id")
+    .where("id", "=", as)
+    .where("tenant_id", "=", tenantId)
+    .executeTakeFirst();
+  if (!person) throw badRequest("`as` is not an end user of this tenant.");
+  return scopeFor(kernel, tenantId, { type: "end_user", id: person.id }, false);
 }

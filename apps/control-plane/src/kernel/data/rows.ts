@@ -259,6 +259,28 @@ export const groupValues = (groups: readonly { id: string; key: string; name: st
 /** How long a claim outlives the statement it was made for. */
 const CLAIM_SECONDS = 300;
 
+/**
+ * Who is asking, signed with a key the rows connection's role cannot read. A policy takes it
+ * from `vx.claim()`, which checks the signature: nothing run there can say it is someone else.
+ * Signed for `withData`, and for a check of a model's rules (#670).
+ */
+export function signedClaim(
+  store: { sign(claim: string): string },
+  who: DataScope,
+  timeoutMs: number,
+): string {
+  return store.sign(
+    JSON.stringify({
+      principal: who.principalId ?? "",
+      all: who.all,
+      groups: who.groups ?? [],
+      attrs: who.attributes ?? {},
+      // Good for as long as a statement may run, and some more for clocks that differ.
+      exp: Math.floor(Date.now() / 1000) + Math.ceil(timeoutMs / 1000) + CLAIM_SECONDS,
+    }),
+  );
+}
+
 export async function withData<T>(
   kernel: Kernel,
   tenantId: string,
@@ -268,19 +290,7 @@ export async function withData<T>(
 ): Promise<T> {
   const store = await kernel.data.forTenant(tenantId);
   const timeoutMs = options.timeoutMs ?? kernel.config.limits.dataStatementTimeoutMs;
-  // Who is asking, signed with a key this connection's role cannot read. A policy takes it
-  // from `vx.claim()`, which checks the signature: nothing run here can say it is someone else.
-  const claimFor = (who: DataScope) =>
-    store.sign(
-      JSON.stringify({
-        principal: who.principalId ?? "",
-        all: who.all,
-        groups: who.groups ?? [],
-        attrs: who.attributes ?? {},
-        // Good for as long as a statement may run, and some more for clocks that differ.
-        exp: Math.floor(Date.now() / 1000) + Math.ceil(timeoutMs / 1000) + CLAIM_SECONDS,
-      }),
-    );
+  const claimFor = (who: DataScope) => signedClaim(store, who, timeoutMs);
   const work = () =>
     store.rows.transaction().execute(async (trx) => {
       // No one statement holds a connection for long: past the limit it is stopped.

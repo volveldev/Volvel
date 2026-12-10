@@ -6,17 +6,30 @@ import {
   type ModelTest,
   modelKind,
   PATH_PATTERN,
+  SYSTEM_COLUMNS,
+  type TablePolicy,
 } from "@volvel/manifest";
+import { describedColumnProblems } from "@volvel/sql";
 import { Type } from "typebox";
+import type { Db } from "../kernel/audit.js";
+import { loadCatalog, rulePathProblems } from "../kernel/data/apply.js";
+import { countSeenRows } from "../kernel/data/check-as.js";
+import { seenAs } from "../kernel/data/enter.js";
 import { previewTests, testLabel } from "../kernel/data/query/preview-tests.js";
 import { reader } from "../kernel/data/query/reader.js";
 import { runQuery } from "../kernel/data/query/run.js";
-import { scopeFor } from "../kernel/data/rows.js";
+import { describeTable, scopeFor } from "../kernel/data/rows.js";
 import { findingMarks } from "../kernel/data/source-versions.js";
-import { badRequest } from "../kernel/errors.js";
+import { badRequest, HttpError, notFound } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { checkWorkspaceModel, workspaceModelGraph, workspacePipelines } from "../kernel/models.js";
+import {
+  checkWorkspaceModel,
+  modelIssue,
+  workspaceModelGraph,
+  workspacePipelines,
+} from "../kernel/models.js";
+import { resolveResource } from "../kernel/resolve.js";
 import { ProblemIssue } from "../problem.js";
 import { AnyObject, WorkspaceParams, WriteMode } from "./shared.js";
 
@@ -317,6 +330,267 @@ export const modelRoutes =
         return { ...checked, ...(finding ? { finding } : {}), preview };
       },
     );
+
+    app.post(
+      `${base}/check-as`,
+      {
+        config: {
+          access: access.custom(
+            "Needs `resource:read` on the model and `data_all:read` on its table, as reading a table as someone does.",
+          ),
+        },
+        schema: {
+          summary: "Check a model's row rules as a person: which of its rows they would see",
+          description:
+            "Counts the rows of the model's derived table, as its last run built them, that a " +
+            "person would see under the given rules (left out, the deployed ones), and with " +
+            "`column` how many of that column's different values. The rules are compiled as a " +
+            "deploy compiles them, and the person is read as `GET …/rows/<table>?as=` reads them: " +
+            "an end user with their groups and attributes, or with `asGroup` someone in that group " +
+            "who owns no row. Rules that are not valid for the table's columns are refused in the " +
+            "deploy's words. Nothing is saved, and, as a read of rows as someone, nothing is " +
+            "written to the audit log. A model that has never been built answers 409 " +
+            "`not_built`: a preview is read with the caller's own rules, so its rows cannot be " +
+            "counted for someone else.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          body: Type.Object({
+            path: Type.String({
+              pattern: PATH_PATTERN,
+              maxLength: 255,
+              description: "The model.",
+            }),
+            rules: Type.Optional(
+              Type.Unsafe<Record<string, unknown>>({
+                ...AnyObject,
+                description:
+                  "The rules to check, in the shape of the model's `rules`: `{type: open}` for " +
+                  "anyone who can read data, `{type: rules, rules: [...]}` for rules that decide, " +
+                  "and `{type: rules, rules: []}` for only the permission to read every row. Left " +
+                  "out, the rules its table has now.",
+              }),
+            ),
+            as: Type.Optional(
+              Type.String({
+                format: "uuid",
+                description: "Check as this end user: the rows the rules give them.",
+              }),
+            ),
+            asGroup: Type.Optional(
+              Type.String({
+                format: "uuid",
+                description:
+                  "Check as someone in this group, of members or of end users, who owns no row.",
+              }),
+            ),
+            column: Type.Optional(
+              Type.String({
+                minLength: 1,
+                maxLength: 100,
+                description:
+                  "A column of the table, often the one a rule tests, to count its values too: " +
+                  'the "1 of 3 clinics".',
+              }),
+            ),
+          }),
+          response: {
+            200: Type.Object({
+              seen: Type.Integer({ description: "The rows of the table the person would see." }),
+              total: Type.Integer({ description: "The rows the table holds." }),
+              column: Type.Optional(
+                Type.Object(
+                  {
+                    name: Type.String(),
+                    seen: Type.Integer({
+                      description:
+                        "The different values of the column in the rows the person would see. Empty values are not counted.",
+                    }),
+                    total: Type.Integer({
+                      description:
+                        "The different values of the column in all the table's rows. Empty values are not counted.",
+                    }),
+                  },
+                  { description: "With `column`: its values, counted as `seen` and `total` are." },
+                ),
+              ),
+              builtAt: Type.String({
+                format: "date-time",
+                description: "When the run that last built the table finished.",
+              }),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        // A check changes nothing: nothing is written, and nothing is audited, as a read of a
+        // table's rows as someone is not (`GET …/rows/<table>?as=`).
+        ctx.mutated = true;
+        await findWorkspace(kernel, params.t, params.w);
+        if ((body.as === undefined) === (body.asGroup === undefined)) {
+          throw badRequest("Say who to check as: `as`, an end user, or `asGroup`, a group.");
+        }
+        const at = { tenantId: params.t, workspaceId: params.w };
+        // The model at the path, or the one renamed from it while its old path lasts.
+        const model = (await resolveResource(db, params.w, body.path, { kind: MODEL_KIND }))
+          ?.resource;
+        const resourceAt = { ...at, ...(model ? { resourceId: model.id } : {}) };
+        await ctx.authorize("resource:read", resourceAt);
+        await ctx.authorize("data_all:read", resourceAt);
+        const neverBuilt = (deployed: boolean) =>
+          new HttpError(
+            409,
+            "not_built",
+            `"${body.path}" has never been built. ${deployed ? "Run it" : "Deploy it, and run it"} once to check who sees which rows.`,
+          );
+        if (!model) {
+          const draft = await db
+            .selectFrom("resource_draft")
+            .select("path")
+            .where("workspace_id", "=", params.w)
+            .where("kind", "=", MODEL_KIND)
+            .where("path", "=", body.path)
+            .where("deleted", "=", false)
+            .executeTakeFirst();
+          if (!draft) throw notFound(`The model "${body.path}"`);
+          throw neverBuilt(false);
+        }
+        const store = await kernel.data.forTenant(params.t);
+        const found = await store.owner
+          .selectFrom("data_table")
+          .select(["id", "name", "physical_name", "policy"])
+          .where("workspace_id", "=", params.w)
+          .where("resource_id", "=", model.id)
+          .where("status", "=", "active")
+          .executeTakeFirst();
+        const built = await db
+          .selectFrom("model_run")
+          .select((eb) => eb.fn.max("finished_at").as("at"))
+          .where("workspace_id", "=", params.w)
+          .where("resource_id", "=", model.id)
+          .where("status", "=", "succeeded")
+          .executeTakeFirst();
+        if (!found || !built?.at) throw neverBuilt(true);
+        const table = await describeTable(store.owner, params.w, found.name);
+        const policy = (body.rules ?? found.policy) as TablePolicy;
+        // No rule at all is the Access tab's "Only the all-rows permission": the one shape
+        // checked here that a model's file cannot hold yet (`rules` takes at least one rule).
+        const allRowsOnly =
+          body.rules?.type === "rules" &&
+          Array.isArray(body.rules.rules) &&
+          body.rules.rules.length === 0 &&
+          Object.keys(body.rules).length === 2;
+        if (body.rules !== undefined && !allRowsOnly) {
+          await refuseRules(
+            { workspaceId: params.w, owner: store.owner },
+            body.path,
+            model.body as unknown as ModelBody,
+            body.rules,
+            {
+              id: found.id,
+              columns: table.columns.filter(
+                (one) => !(SYSTEM_COLUMNS as readonly string[]).includes(one.name),
+              ),
+            },
+          );
+        }
+        const column =
+          body.column === undefined
+            ? undefined
+            : table.columns.find((one) => one.name === body.column);
+        if (body.column !== undefined && !column) {
+          throw badRequest(`"${body.column}" is not a column of ${table.name}.`);
+        }
+        const scope = await seenAs(
+          kernel,
+          params.t,
+          { principalId: ctx.principal.id, all: true },
+          body.as,
+          body.asGroup,
+        );
+        const counted = await countSeenRows(
+          kernel,
+          at,
+          { id: found.id, physicalName: found.physical_name },
+          policy,
+          scope,
+          column ? { name: column.name, physicalName: column.physicalName } : undefined,
+        );
+        return { ...counted, builtAt: new Date(built.at).toISOString() };
+      },
+    );
+
+    /**
+     * Refuses rules a deploy of the model would refuse against the table it has now, in the
+     * deploy's words: its shape, a rule that allows more than `read`, a column the table does
+     * not have, and a path through references that does not lead to one it can compare.
+     */
+    async function refuseRules(
+      at: { workspaceId: string; owner: Db },
+      path: string,
+      deployed: ModelBody,
+      rules: Record<string, unknown>,
+      table: { id: string; columns: readonly { name: string }[] },
+    ) {
+      const body = { ...deployed, rules } as unknown as ModelBody;
+      const shape = kernel.kinds.validateManifest({
+        kind: MODEL_KIND,
+        schemaVersion: modelKind.schemaVersion,
+        path,
+        ownership: "ui",
+        body: body as unknown as Record<string, unknown>,
+      });
+      const ofRules = (field: string | undefined) => field?.startsWith("/body/rules") === true;
+      let issues: ProblemIssue[] = [];
+      if (!shape.ok) {
+        issues = shape.issues
+          .filter((issue) => ofRules(issue.path))
+          .map((issue) => ({
+            path: `${path} (model)`,
+            message: `${issue.path} ${issue.message}`,
+            model: path,
+            field: issue.path,
+            sentence: issue.message,
+          }));
+      } else {
+        // The check every deploy runs, then the one it runs on the columns Postgres describes:
+        // the table's, which a SELECT with a `*` is known by only here.
+        const checked = await checkWorkspaceModel(db, at.workspaceId, { path, body });
+        const said = new Set<string>();
+        const add = (issue: ProblemIssue) => {
+          const key = `${issue.field} ${issue.sentence}`;
+          if (said.has(key) || !ofRules(issue.field)) return;
+          said.add(key);
+          issues.push(issue);
+        };
+        for (const issue of checked.problems) add(issue);
+        for (const problem of describedColumnProblems(
+          { path, body },
+          table.columns.map((one) => one.name),
+        )) {
+          add(modelIssue(problem));
+        }
+        // A path through references, as the deploy's `checkRulePaths` reads it.
+        if (issues.length === 0) {
+          const catalog = await loadCatalog(at.owner, at.workspaceId);
+          const own = catalog.find((one) => one.id === table.id);
+          for (const problem of own
+            ? rulePathProblems(catalog, own, rules as unknown as TablePolicy)
+            : []) {
+            const field = `/body/rules/rules/${problem.index}/when/column`;
+            add({
+              path: `${path} (model)`,
+              message: `${field} ${problem.message}`,
+              model: path,
+              field,
+              sentence: problem.message,
+            });
+          }
+        }
+      }
+      if (issues.length > 0) {
+        throw badRequest(`The rules of "${path}" are not valid for its table.`, issues);
+      }
+    }
 
     app.post(
       `${base}/preview`,
