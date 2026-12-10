@@ -493,3 +493,118 @@ test("a run's window line says the lookback and the key the run kept, not today'
     "Read changed_at from 2026-12-04 02:00:00+00 to 2026-12-05 02:00:00+00. Highest kept: 2026-12-05 01:58:00+00.",
   );
 });
+
+test("--upstream asks for what the model reads to run first (#673)", async () => {
+  const result = await cli(["run", "vetbase/daily_visits", "--upstream", "--no-wait"]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toEqual({ model: "vetbase/daily_visits", upstream: true });
+});
+
+test("--pipeline runs every model of a pipeline, and says it is the pipeline's run (#673)", async () => {
+  startReply = {
+    status: 201,
+    body: {
+      pipelineRun: pipelineRun({
+        model: "revenue/daily_by_clinic",
+        models: ["revenue/daily_by_clinic", "revenue/clinic_summary"],
+        pipeline: "revenue",
+      }),
+    },
+  };
+  pipelineReads = [
+    {
+      modelRuns: [
+        modelRun("m1", "revenue/daily_by_clinic", "waiting"),
+        modelRun("m2", "revenue/clinic_summary", "waiting"),
+      ],
+    },
+  ];
+  const result = await cli(["run", "--pipeline", "revenue/", "--downstream", "--no-wait"]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toEqual({ pipeline: "revenue", downstream: true });
+  expect(result.out).toBe(
+    "Pipeline run pr1: the pipeline revenue, 2 models: revenue/daily_by_clinic, revenue/clinic_summary.",
+  );
+});
+
+test("--upstream and --pipeline are refused, in words, where they cannot go (#673)", async () => {
+  const said = async (args: string[]) => {
+    const result = await cli(["run", ...args]);
+    expect(result.code).toBe(1);
+    expect(start()).toBeUndefined();
+    return result.err;
+  };
+  expect(await said(["daily", "--upstream", "--to", "summary"])).toContain(
+    "--upstream and --to cannot be used together",
+  );
+  expect(
+    await said(["daily", "--upstream", "--from", "2026-03-01", "--until", "2026-03-31"]),
+  ).toContain("--upstream and --from cannot be used together");
+  expect(await said(["daily", "--pipeline", "revenue"])).toContain(
+    "Run a model or a pipeline, not both",
+  );
+  expect(await said(["--pipeline", "revenue", "--upstream"])).toContain(
+    "--pipeline and --upstream cannot be used together",
+  );
+  expect(await said(["--pipeline", "revenue", "--to", "a"])).toContain(
+    "--pipeline and --to cannot be used together",
+  );
+  expect(
+    await said(["--pipeline", "revenue", "--from", "2026-03-01", "--until", "2026-03-31"]),
+  ).toContain("--pipeline and --from cannot be used together");
+  expect(await said(["--pipeline", "/"])).toContain("--pipeline needs the pipeline's path");
+});
+
+test("--check says what each model would rewrite, and one that is running (#673)", async () => {
+  startReply = {
+    status: 200,
+    body: {
+      plan: {
+        range: null,
+        slices: 0,
+        most: 366,
+        modelRuns: 3,
+        running: false,
+        runningRun: null,
+        models: [
+          {
+            path: "vetbase/visits",
+            slices: null,
+            paused: false,
+            window: { by: "changed_at", from: "2026-12-06 00:00:00+00", to: null },
+            whole: false,
+            running: { pipelineRunId: "pr0", since: "2026-12-09T02:00:00.000Z" },
+            last: null,
+          },
+          {
+            path: "vetbase/daily_visits",
+            slices: null,
+            paused: false,
+            window: { by: "day", from: "2026-12-01", to: "2026-12-10" },
+            whole: false,
+            running: null,
+            last: { written: 40, slice: null },
+          },
+          {
+            path: "vetbase/summary",
+            slices: null,
+            paused: false,
+            window: null,
+            whole: true,
+            running: null,
+            last: null,
+          },
+        ],
+      },
+    },
+  };
+  const result = await cli(["run", "vetbase/daily_visits", "--upstream", "--check"]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toMatchObject({ upstream: true, check: true });
+  expect(result.out.split("\n")).toEqual([
+    "Would run 3 model runs. Nothing was started.",
+    "  vetbase/visits: once, after what it reads. Rewrites changed_at from 2026-12-06 00:00:00+00 on. A run of it is running since 2026-12-09T02:00:00.000Z (pipeline run pr0): this one would wait for it.",
+    "  vetbase/daily_visits: once, after what it reads. Rewrites day from 2026-12-01 to 2026-12-10. Its last run wrote 40 rows.",
+    "  vetbase/summary: once, after what it reads. Rewrites its table whole.",
+  ]);
+});

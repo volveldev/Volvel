@@ -876,7 +876,14 @@ async function byPath(
     (name: "run" | "start", kind: "script" | "flow") => async (call: Record<string, unknown>) => {
       const path = pathOf(call);
       const resource = atPath.get(path);
-      // A model is run by `run`, with what reads it or to chosen models (#409).
+      // A model is run by `run`, with what reads it or to chosen models (#409), and so is a
+      // pipeline, every model in a folder (#673).
+      if (models && call.pipeline === true) {
+        if (name !== "run") {
+          throw new HttpError(400, "validation_failed", `A pipeline is run with run.`);
+        }
+        return models.resolve(path, call);
+      }
       if (!resource && models?.has(path)) {
         if (name !== "run") {
           throw new HttpError(400, "validation_failed", `\`${path}\` is a model: run it with run.`);
@@ -884,11 +891,16 @@ async function byPath(
         return models.resolve(path, call);
       }
       if (!resource) throw missing(path);
-      if (call.downstream !== undefined || call.to !== undefined || call.range !== undefined) {
+      if (
+        call.downstream !== undefined ||
+        call.upstream !== undefined ||
+        call.to !== undefined ||
+        call.range !== undefined
+      ) {
         throw new HttpError(
           400,
           "validation_failed",
-          `\`${path}\` is a ${resource.kind}: downstream, to and range are for a model.`,
+          `\`${path}\` is a ${resource.kind}: downstream, upstream, to and range are for a model.`,
         );
       }
       if (resource.kind !== kind) {

@@ -1,13 +1,13 @@
 ---
 title: Run models from the command line
-description: Run one deployed model, the models that read it, or the models on the way to others, follow the run to its end, and read the exit code a script can act on.
+description: Run one deployed model, the models that read it, the models it reads, the models on the way to others, or a whole pipeline, follow the run to its end, and read the exit code a script can act on.
 subjects: [models, pipelines, cli]
 since: "0.10"
 ---
 
 ## Run models from the command line
 
-By the end you have started a run of a deployed model with `volvel run`, with what reads it and to chosen models, followed it, and know what each exit code means.
+By the end you have started a run of a deployed model with `volvel run`, with what reads it, after what it reads, to chosen models, and of a whole pipeline, followed it, and know what each exit code means.
 
 ## Before you start
 
@@ -17,7 +17,7 @@ By the end you have started a run of a deployed model with `volvel run`, with wh
 
 ## Run models
 
-Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, `--downstream`, `--to` and `--no-wait` tells `volvel run` that the path is a model on the instance, not a script to run on your machine: see [Run a script on your machine](../cli/run-a-script-locally).
+Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, `--downstream`, `--upstream`, `--pipeline`, `--to` and `--no-wait` tells `volvel run` that the path is a model on the instance, not a script to run on your machine: see [Run a script on your machine](../cli/run-a-script-locally).
 
 :::steps
 1. Run one model:
@@ -54,14 +54,49 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    ```
 
    `--to` names models that read the one you run, directly or not. Repeat it, or separate the names with commas: `--to a,b`. It runs the model and every model on a path from it to the ones named, and no others. `--downstream` and `--to` cannot be used together.
-4. To start a run and not wait for it, add `--no-wait`:
+4. Run what a model reads first, then the model:
+
+   ```bash
+   volvel run revenue/clinic_summary --upstream --tenant fernhill --workspace sandbox
+   ```
+
+   ```text
+   Pipeline run 01a25e80-6974-7273-893d-ea5cb15c4df0: 2 models: revenue/daily_by_clinic, revenue/clinic_summary.
+   revenue/daily_by_clinic: succeeded. 0 inserted, 0 updated, 0 deleted.
+   revenue/clinic_summary: succeeded. 0 inserted, 0 updated, 0 deleted.
+   Succeeded.
+   ```
+
+   `--upstream` runs every model the one you name reads, directly or not, extracts included, in the order they read each other, and then it, in one pipeline run. A table people fill is not a model, so it is read as it is. With `--downstream` too, it runs the whole line: what the model reads, the model, and what reads it. `--upstream` does not go with `--to`, nor with a backfill's `--from`.
+5. Run a whole pipeline, every model in its folder:
+
+   ```bash
+   volvel run --pipeline revenue --tenant fernhill --workspace sandbox
+   ```
+
+   ```text
+   Pipeline run 01a25e80-6c90-77a1-a6d6-a53c1b3d5d27: the pipeline revenue, 2 models: revenue/daily_by_clinic, revenue/clinic_summary.
+   revenue/daily_by_clinic: succeeded. 0 inserted, 0 updated, 0 deleted.
+   revenue/clinic_summary: succeeded. 0 inserted, 0 updated, 0 deleted.
+   Succeeded.
+   ```
+
+   `--pipeline` takes the folder's path in place of a model. Each deployed model in the folder runs, in the order they read each other; a model in a folder inside it is not one of them. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped. `--pipeline` does not go with a model's path, `--upstream`, `--to` or `--from`.
+6. To see what a run would do before you start it, add `--check`:
+
+   ```bash
+   volvel run revenue/clinic_summary --upstream --check --tenant fernhill --workspace sandbox
+   ```
+
+   It starts nothing. It prints the model runs it would make, and a line for each model with what its run would rewrite: an incremental model's values of the column it reads by, from its table's highest value less the lookback to now (`Rewrites <column> from <lowest> to <now>.`), or `Rewrites its table whole.` for a model that replaces its table. A model with a run that is going says so, with that run's ID: the new run would wait for it.
+7. To start a run and not wait for it, add `--no-wait`:
 
    ```bash
    volvel run revenue/daily_by_clinic --no-wait --tenant fernhill --workspace sandbox
    ```
 
    It prints the first line and exits 0 when the run has started, whatever the run does. The run is in the console under **Operate** › **Runs**, listed as a model run.
-5. To read the run as JSON, add `--json`. It prints nothing until the run ends, then one document with `pipelineRun` and `modelRuns`, each model run with its rows, tests and error. With `--no-wait` it prints `pipelineRun` as it started.
+8. To read the run as JSON, add `--json`. It prints nothing until the run ends, then one document with `pipelineRun` and `modelRuns`, each model run with its rows, tests and error. With `--no-wait` it prints `pipelineRun` as it started.
 :::
 
 ## What a model's line says
@@ -87,7 +122,7 @@ Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows 
 
 ## See a run again
 
-`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
+`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", or "Pipeline run of the pipeline *path*: *status*" for a pipeline's run, then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
 
 ## Exit codes
 
@@ -116,9 +151,11 @@ The model you name runs even when it is paused. A paused model that the run reac
 ## If it does not work
 
 - **`This needs --tenant <slug> and --workspace <slug>.`** A model run names both.
-- **`Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>]`.** The path of a model is missing.
+- **`Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --upstream | --to <model>], or which pipeline: volvel run --pipeline <path>.`** The path of a model, or `--pipeline`, is missing.
 - **`There is no deployed model "revenue/nothing" in sandbox. Deploy it first, or check its path.`** The path is not a model of the workspace's deployed version. `volvel build` lists the paths of the models in the repository. With `--to`, the path named is the one that is not deployed, whichever it is: the model you run or one of the models after it.
-- **`--downstream and --to cannot be used together.`** Use one.
+- **`--downstream and --to cannot be used together.`** Use one. So it is for `--upstream` and `--to`, and for `--upstream` and `--from`.
+- **`Run a model or a pipeline, not both`.** Give the model's path, or `--pipeline`.
+- **`Could not run the pipeline nothing. The pipeline "nothing" has no deployed models, so there is nothing in it to run.`** No deployed model is in that folder. Check its path: it is the folder, such as `revenue`, not a model's path.
 - **A refusal that names `model_run:write`.** Ask a workspace admin for it.
 - **`Could not run revenue/clinic_summary. "revenue/daily_by_clinic" does not read "revenue/clinic_summary", directly or not, so no run from it reaches it.`** A model named by `--to` does not read the model you ran. `--to` goes from the model you run to models that read it.
 
