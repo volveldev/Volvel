@@ -1,4 +1,4 @@
-import { Button, CheckboxField, EmptyState, Notice, SegmentedControl, SideSheet } from "@volvel/ui";
+import { Button, CheckboxField, Notice, SegmentedControl, SideSheet } from "@volvel/ui";
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -417,12 +417,6 @@ function BackfillBody({
         {CANNOT_BACKFILL} <Link to={editHref}>How it updates</Link>
       </Notice>
     );
-  } else if (empty) {
-    picker = (
-      <EmptyState title="No rows yet: run it first">
-        A backfill rewrites the rows <Code>{node.id}</Code> has. It has none until its first run.
-      </EmptyState>
-    );
   } else if (stored && partitions.error && !partitions.data) {
     picker =
       partitions.error.status === 403 ? (
@@ -522,7 +516,7 @@ function BackfillBody({
                 </>
               ) : null}
             </div>
-            {canBackfill && !empty ? (
+            {canBackfill ? (
               <>
                 <div className="flex flex-wrap gap-1.5">
                   {(Object.keys(labels) as QuickPick[])
@@ -552,8 +546,15 @@ function BackfillBody({
                 {pager}
               </>
             ) : null}
+            {canBackfill && empty ? (
+              // A model never run is still backfilled: that is how a new model's history is
+              // filled. It is said, so a backfill is not taken for a rewrite of rows it has.
+              <Notice tone="info" data-backfill-empty="">
+                No rows yet: run it first, or pick what to fill.
+              </Notice>
+            ) : null}
             {picker}
-            {canBackfill && !empty ? (
+            {canBackfill ? (
               <>
                 <Legend
                   stored={Boolean(stored)}
@@ -585,7 +586,7 @@ function BackfillBody({
               </>
             ) : null}
           </section>
-          {canBackfill && !empty ? (
+          {canBackfill ? (
             <section aria-labelledby="backfill-also" className="flex flex-col gap-2">
               <h3 id="backfill-also" className="m-0 text-label text-ink-subtle uppercase">
                 Also
@@ -605,7 +606,7 @@ function BackfillBody({
             </section>
           ) : null}
         </div>
-        {canBackfill && !empty ? (
+        {canBackfill ? (
           <PlanBox
             node={node}
             grain={grain}

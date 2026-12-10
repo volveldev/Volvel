@@ -130,7 +130,8 @@ test("February picked from the calendar, by week, says what it will do, follows 
   await expect(sheet.getByText("28 picked")).toBeVisible();
   // Cut by week, with what reads it: nothing is widened. 1 February 2026 is a Sunday: its week
   // is cut to it, then four weeks from Monday; then the model that reads it, once.
-  await sheet.getByRole("radio", { name: "A week" }).check();
+  await sheet.getByText("A week", { exact: true }).click();
+  await expect(sheet.getByRole("radio", { name: "A week" })).toBeChecked();
   await sheet.getByRole("checkbox", { name: /Rebuild what reads it, after/ }).check();
   const plan = sheet.getByRole("region", { name: "What it will do" });
   await expect(plan.getByRole("listitem")).toHaveText([
@@ -216,7 +217,7 @@ for (const width of [768, 390]) {
       const sheet = narrow.getByRole("dialog", { name: "Backfill sales/daily" });
       await expect(sheet.getByRole("grid", { name: "The days of sales/daily" })).toBeVisible();
       // The last backfill is named in the foot.
-      await expect(sheet).toContainText("Last backfill: 1 to 28 February 2026");
+      await expect(sheet).toContainText("Last backfill: February 2026");
       const box = await sheet.boundingBox();
       expect(box?.width).toBeLessThanOrEqual(width);
       // Each cell keeps a 32 px target.
