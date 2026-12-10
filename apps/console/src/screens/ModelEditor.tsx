@@ -390,13 +390,11 @@ function OpenModel({
     return keep.save(true);
   };
   // Saved by keyboard, as every editor saves; asked for, it is said (a change saved on its own is not).
-  useShortcut(
-    "save",
-    async () => {
-      if (await save()) notify.success(`${path} is saved as a draft.`);
-    },
-    { enabled: !readOnly },
-  );
+  // The same from the page and from inside the SQL or the code, whose editor takes ⌘S itself.
+  const saveAsked = async () => {
+    if (await save()) notify.success(`${path} is saved as a draft.`);
+  };
+  useShortcut("save", saveAsked, { enabled: !readOnly });
   // A change is saved to the draft a moment after the last one, as the flow editor and the app
   // builder save (#679: no Save button; the Draft badge says Saving…, then Not saved with Retry).
   // A save that fails is tried again, waiting longer each time, and given up after five tries
@@ -1101,7 +1099,7 @@ function OpenModel({
                   height="100%"
                   onMarkers={setCodeMarkers}
                   onRun={readOnly ? undefined : () => startCodePreview.current()}
-                  onSave={readOnly ? undefined : () => void save()}
+                  onSave={readOnly ? undefined : () => void saveAsked()}
                   reveal={reveal}
                 />
               </Suspense>
@@ -1174,7 +1172,7 @@ function OpenModel({
               height="100%"
               problems={sqlMarkers}
               onRun={runPreview}
-              onSave={() => void save()}
+              onSave={() => void saveAsked()}
               reveal={reveal}
             />
           </Suspense>
