@@ -540,6 +540,25 @@ function BackfillBody({
                       </Button>
                     ))}
                 </div>
+                {/* Above the grid, so it stays in view above a long plan. */}
+                {stored ? null : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-body-sm text-ink-muted" id="backfill-slice">
+                      Each run reads
+                    </span>
+                    <SegmentedControl<Grain>
+                      label="Each run reads"
+                      size="small"
+                      value={slice}
+                      onChange={setSlice}
+                      options={[
+                        { value: "day", label: "A day" },
+                        { value: "week", label: "A week" },
+                        { value: "month", label: "A month" },
+                      ]}
+                    />
+                  </div>
+                )}
                 {pager}
               </>
             ) : null}
@@ -562,24 +581,6 @@ function BackfillBody({
                 <p className="m-0 text-meta text-ink-muted" data-backfill-utc="">
                   {sentence}
                 </p>
-                {stored ? null : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-body-sm text-ink-muted" id="backfill-slice">
-                      Each run reads
-                    </span>
-                    <SegmentedControl<Grain>
-                      label="Each run reads"
-                      size="small"
-                      value={slice}
-                      onChange={setSlice}
-                      options={[
-                        { value: "day", label: "A day" },
-                        { value: "week", label: "A week" },
-                        { value: "month", label: "A month" },
-                      ]}
-                    />
-                  </div>
-                )}
               </>
             ) : null}
           </section>
@@ -1056,7 +1057,7 @@ function PlanBox({
       aria-labelledby="backfill-plan"
       aria-live="polite"
       data-backfill-plan=""
-      className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto rounded-panel border border-line bg-canvas px-4 py-3"
+      className="flex max-h-[40%] shrink-0 flex-col gap-2 overflow-y-auto rounded-panel border border-line bg-canvas px-4 py-3"
     >
       <h3 id="backfill-plan" className="m-0 text-label text-ink-subtle uppercase">
         What it will do
