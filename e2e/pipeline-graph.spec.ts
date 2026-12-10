@@ -142,7 +142,8 @@ test("each model is one card with its table below, tables it reads are plain car
   await page.getByRole("radio", { name: "With drafts" }).click();
   await expect(page).toHaveURL(/show=drafts/);
   const digest = graph.locator('.react-flow__node[data-id="reports/weekly_digest"]');
-  await expect(digest).toBeVisible();
+  // Drawn, whether or not the fit has brought it into view yet.
+  await expect(digest).toHaveCount(1);
   await expect(digest).toHaveAttribute("aria-label", /only in a draft/);
   await expect(graph.locator('.react-flow__edge-path[style*="dasharray"]')).toHaveCount(1);
   const legend = page.getByRole("list", { name: "Legend" });

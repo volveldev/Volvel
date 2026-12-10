@@ -122,7 +122,7 @@ test("each pipeline is a lane with its models as chips; a lane opens in place, b
   );
   // The tables are cards beside the lanes, each with a line into each lane that reads it.
   await expect(page.locator('[data-feed="clinics"]')).toContainText("Table");
-  await expect(page.locator("[data-lineage] svg path")).toHaveCount(4);
+  await expect(page.locator("[data-lineage] svg.absolute path")).toHaveCount(4);
   await expect(page.locator("main").getByText(/folder/i)).toHaveCount(0);
   await expectNoAxeViolations(page, "lineage, every lane closed");
 
