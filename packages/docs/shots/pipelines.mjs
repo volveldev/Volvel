@@ -88,11 +88,22 @@ export default [
   }),
   // The extract of the old records (examples/fernhill/platform/vetbase/visits.model.yaml): the
   // seed binds old-records and deploys it, so its columns are those a worker read at the deploy.
+  // The columns are under the source and the table, in the pane over the tabs: the window is
+  // tall, and the pane is made as tall as it goes to show the first of them.
   shot(
     "console/pipelines-extract-editor",
     "pipelines/edit/vetbase/visits",
     [{ within: { role: "region", name: "Its columns from the source" }, text: "visit_no" }],
-    { mask: RAIL },
+    {
+      viewport: { width: 1440, height: 1150 },
+      steps: [
+        { focus: '[role="separator"][aria-label="Resize the SQL and the rows"]' },
+        { press: "End" },
+        // A click on a heading takes the focus off the separator, with no ring.
+        { click: { role: "heading", name: /^Table$/ } },
+      ],
+      mask: RAIL,
+    },
   ),
   // VetBase's visits by day, partitioned by month: the seed's first run wrote every month, and
   // its backfill May 2023 again, so the page of July 2021 to June 2023 is Succeeded throughout.

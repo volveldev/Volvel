@@ -263,6 +263,12 @@ Versions before 1.0 may change the API, the manifest format and the worker proto
 - A column holds one test of each kind: one Not empty, one Unique of its own, one One of and one Points to. On a model's Columns tab, `+ Test` no longer offers a kind the column already has, and on the Tests tab a column that has one is not offered for another ("Not offered: clinic (it has a Points to test)"); a second one is refused in words that name the column. Change the test it has instead. A Unique on several columns is a test of its own and still may be added.
 - A test's form lays its title out as one line of words at a phone's width, with the column it is on after it and Try it underneath, instead of squeezing the title into a narrow strip beside them.
 
+- **The documentation of a query's parameters follows the Queries screen.** "Write and run a
+  query" and the Queries reference say a parameter's name, type, label, default and "needed" are
+  in the query's **Details** tab, under its `$1`, `$2`, as the screen shows them; the panel "What
+  each parameter is" they named is gone. The picture of the extract editor shows the columns it
+  copies again.
+
 ## 0.12.1, released 2026-12-08
 
 ### For operators

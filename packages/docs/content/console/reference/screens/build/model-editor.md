@@ -145,7 +145,7 @@ Moving to another option keeps what still applies (the key, from **Update rows b
 
 **Backfill…** opens one side sheet, **Backfill *path***, from every place that offers it: this header, a model's panel and a pipeline's heading on [a pipeline's page](pipeline-page), and a cell of **Partitions** on [a derived table](../data/derived-table) or a [pipeline run](../operate/pipeline-run). It runs the model again over the months, weeks or days you pick, oldest first, in UTC. It is offered for a model that reads only new rows. A model that does not says so in the sheet, with a link to **How it updates**, instead of a grid.
 
-::screenshot{name=console/backfill-months alt="The Backfill sheet of a model stored by month: a row of months for the year with the picked ones marked, and under it the numbered plan of what each run rewrites."}
+::screenshot{name=console/backfill-months alt="The Backfill sheet of a model stored by month: a grid of months, a row for each year, with the picked one marked, and under it the numbered plan of what each run rewrites."}
 
 | Part | What it does |
 | --- | --- |

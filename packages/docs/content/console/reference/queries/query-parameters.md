@@ -8,7 +8,7 @@ A query takes values each time it is run. In SQL they are written `$1`, `$2` and
 
 ## The fields of a parameter
 
-A query lists its parameters in the order of its `$n`: the first parameter is `$1`. A query has at most 20. The console writes the list from **What each parameter is** on the [Queries](../screens/data/queries) screen. In a repository the same list is `parameters` in the query's file (see [Data as code](../../../develop/reference/queries/data-as-code)).
+A query lists its parameters in the order of its `$n`: the first parameter is `$1`. A query has at most 20. The console writes the list from the **Details** tab of the [Queries](../screens/data/queries) screen. In a repository the same list is `parameters` in the query's file (see [Data as code](../../../develop/reference/queries/data-as-code)).
 
 | Field | In the console | Takes | Limits |
 | --- | --- | --- | --- |
