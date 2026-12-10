@@ -69,6 +69,18 @@ export function zoneName(value: When): string {
   );
 }
 
+/** A zone as people say it: "Pacific" for America/Los_Angeles, "Central European" for Europe/Paris. */
+export function zoneWords(timeZone: string): string {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" })
+      .formatToParts(new Date())
+      .find((part) => part.type === "timeZoneName")?.value;
+    return name && !name.startsWith("GMT") ? name.replace(/ (Standard )?Time$/, "") : timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
 /**
  * Everything about a time, for a tooltip: the reader's local time with its
  * zone, the same in UTC, and how long ago.
@@ -78,6 +90,25 @@ export function fullTime(value: When, now: When = Date.now()): string {
   const zone = zoneName(date);
   const utc = date.toISOString().replace("T", " ").slice(0, 19);
   return `${stamp(date)}${zone ? ` ${zone}` : ""} · ${utc} UTC · ${ago(date, now)}`;
+}
+
+/**
+ * A time near now, as a list's cell says it, in the reader's clock: "21:00" today, "Tomorrow
+ * 02:00", "Yesterday 20:00", "Fri 02:00" within a week either way, and "Dec 18, 02:00" past it.
+ * `fullTime` is its tooltip.
+ */
+export function soonWords(value: When, now: When = Date.now()): string {
+  const date = at(value);
+  const midnight = (one: Date) => new Date(one.getFullYear(), one.getMonth(), one.getDate());
+  const days = Math.round((midnight(date).getTime() - midnight(at(now)).getTime()) / 86_400_000);
+  const time = hm(date);
+  if (days === 0) return time;
+  if (days === 1) return `Tomorrow ${time}`;
+  if (days === -1) return `Yesterday ${time}`;
+  if (Math.abs(days) < 7) {
+    return `${new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(date)} ${time}`;
+  }
+  return `${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(date)}, ${time}`;
 }
 
 /** "12,480": a count, grouped as the reader groups digits. */

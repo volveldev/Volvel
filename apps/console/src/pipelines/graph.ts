@@ -117,6 +117,10 @@ export interface ModelStatusAnswer {
   paused: boolean;
   pausedBy: "model" | "folder" | "workspace" | "instance" | null;
   nextRunAt: string | null;
+  /** Its next runs, in UTC, merged across its schedules (#671). */
+  nextRuns?: string[];
+  /** An `inputs` trigger is set: it also runs on the next change to what it reads. */
+  waitsForInputs?: boolean;
 }
 
 /** `GET /models/status`. */
@@ -124,6 +128,8 @@ export interface ModelStatusList {
   runsAtOnce: number;
   pausedFolders: string[];
   models: ModelStatusAnswer[];
+  /** Each pipeline whose `pipeline.yaml` is deployed, and every folder with models (#668). */
+  pipelines?: { path: string; file: boolean }[];
 }
 
 /** What the runner says of a model: the facts its status is worked out from, and what the drawer adds. */
@@ -169,9 +175,16 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
  * The runner's answer as Build › Pipelines reads it (#405's `pipelineRows`): the same facts as
  * the graph's, whether a run ever kept a model's rows, and when its last cascade started.
  */
-export function listFactsOf(
-  answer: ModelStatusList | undefined,
-): Record<string, RunFacts & { built: boolean; cascadeAt: string | null }> {
+export function listFactsOf(answer: ModelStatusList | undefined): Record<
+  string,
+  RunFacts & {
+    built: boolean;
+    cascadeAt: string | null;
+    currentAt: string | null;
+    nextRuns: string[];
+    waitsForInputs: boolean;
+  }
+> {
   const facts = factsOf(answer);
   return Object.fromEntries(
     (answer?.models ?? []).map((one) => [
@@ -180,6 +193,9 @@ export function listFactsOf(
         ...(facts.get(one.path) as RunFacts),
         built: one.lastSucceededAt !== null,
         cascadeAt: one.current?.startedAt ?? one.last?.startedAt ?? null,
+        currentAt: one.current?.startedAt ?? null,
+        nextRuns: one.nextRuns ?? (one.nextRunAt ? [one.nextRunAt] : []),
+        waitsForInputs: one.waitsForInputs ?? false,
       },
     ]),
   );

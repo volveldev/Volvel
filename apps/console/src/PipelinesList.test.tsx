@@ -1,8 +1,14 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { soonWords } from "./kit/format.ts";
 import { pipelineStatusOf } from "./kit/pipelines.tsx";
-import { type GraphModel, pipelineHref, pipelineRows } from "./pipelines/pipelineRows.ts";
+import {
+  type GraphModel,
+  modelStartWords,
+  pipelineHref,
+  pipelineRows,
+} from "./pipelines/pipelineRows.ts";
 import { Pipelines } from "./screens/Pipelines.tsx";
 import { show } from "./testing.tsx";
 
@@ -27,20 +33,35 @@ const deployed = (path: string, extra: Record<string, unknown> = {}) => ({
   body: {},
   ...extra,
 });
+const vetbase = {
+  path: "vetbase",
+  description: "VetBase visits copied from old-records",
+  file: true,
+  keptIn: "repository" as const,
+  draft: false,
+};
 
 let graph: GraphModel[] = [];
+let order: string[] = [];
 let resources: ReturnType<typeof deployed>[] = [];
+let pipelines: (typeof vetbase)[] = [];
+let status: unknown = { runsAtOnce: 2, pausedFolders: [], models: [] };
 const asked: string[] = [];
+const sent: { address: string; body: unknown }[] = [];
 
 beforeEach(() => {
   history.replaceState(null, "", "/");
   asked.length = 0;
+  sent.length = 0;
   graph = [
     model("sales/daily_revenue"),
     model("sales/by_region", { draft: true }),
     model("sales/new_one", { draft: true }),
     model("top_customers"),
   ];
+  order = [];
+  pipelines = [];
+  status = { runsAtOnce: 2, pausedFolders: [], models: [] };
   resources = [
     deployed("sales/daily_revenue", {
       body: { triggers: [{ type: "schedule", cron: "0 6 * * *" }, { type: "inputs" }] },
@@ -49,12 +70,19 @@ beforeEach(() => {
     deployed("sales/gone"),
     deployed("top_customers"),
   ];
-  vi.stubGlobal("fetch", async (address: string) => {
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     asked.push(address);
+    if (init?.method === "PUT") {
+      sent.push({ address, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
     const path = address.split("?")[0] as string;
     const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
-    if (path === `${api}/models/graph`) return json({ models: graph, edges: [], order: [] });
+    if (path === `${api}/models/graph`) {
+      return json({ models: graph, edges: [], order, pipelines });
+    }
     if (path === `${api}/resources`) return json({ items: resources });
+    if (path === `${api}/models/status`) return json(status);
     return json({ items: [] });
   });
 });
@@ -63,26 +91,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("models are put in their folders, with what a draft adds, changes and removes", () => {
+test("models are put in their pipelines, with what a draft adds, changes and removes", () => {
   const rows = pipelineRows({ models: graph }, resources);
   expect(rows.map((row) => row.folder)).toEqual(["", "sales"]);
   const sales = rows[1];
   expect(sales?.models.map((one) => [one.name, one.draft])).toEqual([
     ["by_region", "changed"],
     ["daily_revenue", null],
-    ["gone", "removed"],
     ["new_one", "new"],
+    // A model a draft removes comes last.
+    ["gone", "removed"],
   ]);
   expect(sales?.drafted).toBe(3);
   // A model a draft removes is still kept until the deploy; one only a draft has is the console's.
   expect(sales?.places).toEqual({ console: 3, repository: 1 });
-  expect(sales?.starts).toEqual([
-    { type: "schedule", detail: "0 6 * * *" },
-    { type: "inputs", detail: null },
-  ]);
-  // No run is recorded yet (#401): every model is Never built, and no cascade has run.
+  expect(sales?.livesIn).toBe("both");
+  // No run is recorded: every model is Never built.
   expect(sales?.health).toEqual({ status: "never_built", count: 3 });
-  expect(sales?.lastCascade).toBeNull();
+  expect(sales?.lastAt).toBeNull();
+});
+
+test("a pipeline's models are in the order they run, and it starts as its first model does", () => {
+  const rows = pipelineRows(
+    {
+      models: [
+        model("vetbase/daily_visits", {
+          inputs: [{ name: "vetbase/visits", kind: "model" }],
+        }),
+        model("vetbase/visits", { source: { path: "old-records", table: "visit" }, inputs: [] }),
+      ],
+      order: ["vetbase/visits", "vetbase/daily_visits"],
+    },
+    [
+      deployed("vetbase/visits", {
+        body: { triggers: [{ type: "schedule", cron: "0 2 * * *" }], mergeKey: ["visit_no"] },
+      }),
+      deployed("vetbase/daily_visits", { body: { triggers: [{ type: "inputs" }] } }),
+    ],
+  );
+  const row = rows[0];
+  expect(row?.models.map((one) => one.name)).toEqual(["visits", "daily_visits"]);
+  expect(row?.starts).toEqual(["Every day at 02:00"]);
+  expect(row?.models[0]?.mergeKey).toEqual(["visit_no"]);
+  expect(modelStartWords(row?.models[1] as never)).toEqual(["After vetbase/visits"]);
+  expect(
+    modelStartWords({
+      triggers: [{ type: "inputs" }],
+      after: [],
+      reads: ["invoices"],
+      copies: null,
+    }),
+  ).toEqual(["When invoices change"]);
+  expect(
+    modelStartWords({
+      triggers: [{ type: "schedule", cron: "0 * * * *", timezone: "Europe/Paris" }],
+      after: [],
+      reads: [],
+      copies: null,
+    }),
+  ).toEqual(["Every hour at :00, Central European"]);
+  expect(modelStartWords({ triggers: [], after: [], reads: [], copies: null })).toEqual([
+    "By hand",
+  ]);
 });
 
 test("a model last deployed from the repository is kept there; one made in the console is the console's (#485)", () => {
@@ -97,19 +167,29 @@ test("a model last deployed from the repository is kept there; one made in the c
   expect(rows[0]?.places).toEqual({ console: 1, repository: 1 });
 });
 
-test("a pipeline says what its pipeline.yaml says it is for; the top level and a folder with no file say nothing (#668)", () => {
+test("where a pipeline lives counts its pipeline.yaml as well as its models (#668's walk)", () => {
+  const rows = pipelineRows(
+    {
+      models: [model("vetbase/visits")],
+      pipelines: [{ ...vetbase, keptIn: "console" }],
+    },
+    [deployed("vetbase/visits", { keptIn: "repository" })],
+  );
+  expect(rows[0]?.places).toEqual({ console: 1, repository: 1 });
+  expect(rows[0]?.livesIn).toBe("both");
+  const one = pipelineRows({ models: [model("vetbase/visits")], pipelines: [vetbase] }, [
+    deployed("vetbase/visits", { keptIn: "repository" }),
+  ]);
+  expect(one[0]?.livesIn).toBe("repository");
+});
+
+test("a pipeline says what its pipeline.yaml says it is for; the models in none and a folder with no file say nothing (#668)", () => {
   const rows = pipelineRows(
     {
       models: [model("vetbase/visits"), model("lab/results"), model("loose")],
       pipelines: [
         { path: "lab", description: null, file: false, keptIn: null, draft: false },
-        {
-          path: "vetbase",
-          description: "Copies VetBase visits each night.",
-          file: true,
-          keptIn: "repository",
-          draft: false,
-        },
+        vetbase,
       ],
     },
     [],
@@ -117,52 +197,52 @@ test("a pipeline says what its pipeline.yaml says it is for; the top level and a
   expect(rows.map((row) => [row.folder, row.description])).toEqual([
     ["", ""],
     ["lab", ""],
-    ["vetbase", "Copies VetBase visits each night."],
+    ["vetbase", "VetBase visits copied from old-records"],
   ]);
 });
 
-test("the list shows a pipeline's description under its name, and finds it by it", async () => {
-  graph = [model("vetbase/visits"), model("lab/results")];
-  resources = [deployed("vetbase/visits"), deployed("lab/results")];
-  vi.stubGlobal("fetch", async (address: string) => {
-    const path = address.split("?")[0] as string;
-    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
-    if (path === `${api}/models/graph`) {
-      return json({
-        models: graph,
-        edges: [],
-        order: [],
-        pipelines: [
-          { path: "lab", description: null, file: false, keptIn: null, draft: false },
-          {
-            path: "vetbase",
-            description: "Copies VetBase visits each night.",
-            file: true,
-            keptIn: "console",
-            draft: false,
-          },
-        ],
-      });
-    }
-    if (path === `${api}/resources`) return json({ items: resources });
-    return json({ items: [] });
-  });
-  show(<Pipelines root={root} link={link} />);
-  expect(await screen.findByText("Copies VetBase visits each night.")).toBeTruthy();
-  fireEvent.change(screen.getByPlaceholderText("Find by folder or model"), {
-    target: { value: "each night" },
-  });
-  expect(await screen.findByText("Copies VetBase visits each night.")).toBeTruthy();
-  expect(screen.queryByText("lab")).toBeNull();
+test("a new pipeline's draft file is listed with no models, as a draft never deployed", () => {
+  const rows = pipelineRows(
+    {
+      models: [],
+      pipelines: [{ ...vetbase, keptIn: "console", draft: true }],
+    },
+    [],
+    {},
+    { deployedFiles: [] },
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.models).toEqual([]);
+  expect(rows[0]?.fileDraft).toBe("new");
+  expect(rows[0]?.health).toBeNull();
 });
 
-test("a pipeline's health is its worst model's, once runs say how each went", () => {
-  const rows = pipelineRows({ models: graph }, resources, {
-    "sales/daily_revenue": { last: { status: "succeeded" }, built: true, cascadeAt: "2026-12-01" },
-    "sales/by_region": { last: { status: "failed" }, cascadeAt: "2026-12-02" },
-  });
+test("a pipeline's health is its worst model's, and its next run the soonest of its models'", () => {
+  const rows = pipelineRows(
+    { models: graph },
+    resources,
+    {
+      "sales/daily_revenue": {
+        last: { status: "succeeded" },
+        built: true,
+        lastFinishedAt: "2026-12-01T10:00:00Z",
+        nextRuns: ["2026-12-03T06:00:00Z", "2026-12-04T06:00:00Z"],
+      },
+      "sales/by_region": {
+        last: { status: "failed" },
+        lastFinishedAt: "2026-12-02T10:00:00Z",
+        nextRuns: ["2026-12-02T23:00:00Z"],
+      },
+    },
+    { pausedFolders: [] },
+  );
   expect(rows[1]?.health).toEqual({ status: "failed", count: 1 });
-  expect(rows[1]?.lastCascade).toBe("2026-12-02");
+  expect(rows[1]?.lastAt).toBe("2026-12-02T10:00:00Z");
+  expect(rows[1]?.next).toEqual({ at: "2026-12-02T23:00:00Z" });
+  // Paused as a whole, it has no next run.
+  const paused = pipelineRows({ models: graph }, resources, {}, { pausedFolders: ["sales"] });
+  expect(paused[1]?.paused).toBe(true);
+  expect(paused[1]?.next).toBeNull();
   expect(pipelineStatusOf(["fresh", "stale", "never_built"])).toEqual({
     status: "stale",
     count: 1,
@@ -171,7 +251,16 @@ test("a pipeline's health is its worst model's, once runs say how each went", ()
   expect(pipelineStatusOf([])).toBeUndefined();
 });
 
-test("a pipeline's graph is the workspace's graph opened on its folder, and the top level's the whole graph", () => {
+test("a time near now is said by its day: today's by the clock, then Tomorrow, a weekday, a date", () => {
+  const now = new Date(2026, 11, 9, 12, 0);
+  expect(soonWords(new Date(2026, 11, 9, 21, 0), now)).toBe("21:00");
+  expect(soonWords(new Date(2026, 11, 10, 2, 0), now)).toBe("Tomorrow 02:00");
+  expect(soonWords(new Date(2026, 11, 8, 20, 0), now)).toBe("Yesterday 20:00");
+  expect(soonWords(new Date(2026, 11, 12, 5, 0), now)).toBe("Sat 05:00");
+  expect(soonWords(new Date(2026, 11, 25, 5, 0), now)).toBe("Dec 25, 05:00");
+});
+
+test("Open goes to the pipeline, until its page the graph opened on it", () => {
   expect(pipelineHref(link, "sales/eu")).toBe(`${link}/pipelines/graph?folder=sales%2Feu`);
   expect(pipelineHref(link, "")).toBe(`${link}/pipelines/graph`);
   expect(pipelineHref(link, "sales", "sales/daily")).toBe(
@@ -179,21 +268,123 @@ test("a pipeline's graph is the workspace's graph opened on its folder, and the 
   );
 });
 
-test("the list has one row per folder, each linking to its graph, with its health in words", async () => {
+test("one row per pipeline, its models' count and what starts it; the models in none are a group of their own", async () => {
   show(<Pipelines root={root} link={link} editable />);
   const sales = await screen.findByRole("link", { name: "sales" });
   expect(sales.getAttribute("href")).toBe(`${link}/pipelines/graph?folder=sales`);
-  expect(screen.getByRole("link", { name: "Top level" }).getAttribute("href")).toBe(
-    `${link}/pipelines/graph`,
-  );
-  expect(screen.getAllByText("Never built").length).toBeGreaterThan(0);
-  expect(screen.getAllByText("Never").length).toBe(2);
-  expect(screen.getByText(/every day at 06:00/)).toBeTruthy();
-  expect(screen.getByText("Inputs changed")).toBeTruthy();
-  expect(screen.getByText("4 models · 3 in a draft")).toBeTruthy();
+  expect(screen.getByText("Not in a pipeline")).toBeTruthy();
+  expect(screen.getAllByText("4 models").length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Every day at 06:00/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/folder/i)).toBeNull();
   // In a dev workspace the graph is asked for as the drafts will make it.
   expect(asked).toContain(`${api}/models/graph?drafts=true`);
   expect(asked).toContain(`${api}/resources?kind=model`);
+});
+
+test("the chevron opens a pipeline's models under its row, and the address keeps which are open", async () => {
+  show(<Pipelines root={root} link={link} editable />);
+  const button = await screen.findByRole("button", { name: "Show the models of sales" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  const models = screen.getByRole("list", { name: "The models of sales", hidden: true });
+  expect(models.closest("[inert]")).toBeTruthy();
+  fireEvent.click(button);
+  expect(
+    screen.getByRole("button", { name: "Hide the models of sales" }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(new URLSearchParams(location.search).get("open")).toBe("sales");
+  const open = screen.getByRole("list", { name: "The models of sales" });
+  expect(within(open).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(open).getByRole("link", { name: "sales/daily_revenue" }).getAttribute("href")).toBe(
+    `${link}/pipelines/edit/sales/daily_revenue`,
+  );
+  expect(within(open).getByRole("button", { name: "Edit sales/daily_revenue" })).toBeTruthy();
+  // A model a draft removes has no editor to open: it opens on the graph.
+  expect(within(open).getByRole("link", { name: "sales/gone" }).getAttribute("href")).toBe(
+    `${link}/pipelines/graph?folder=sales&model=sales%2Fgone`,
+  );
+  expect(within(open).getByText("Removing")).toBeTruthy();
+  expect(within(open).getByText("Draft, never deployed")).toBeTruthy();
+  cleanup();
+  // A shared link with ?open= opens it.
+  history.replaceState(null, "", "/?open=sales,~");
+  show(<Pipelines root={root} link={link} editable />);
+  expect(
+    (await screen.findByRole("button", { name: "Hide the models of sales" })).getAttribute(
+      "aria-expanded",
+    ),
+  ).toBe("true");
+  expect(screen.getByRole("button", { name: "Hide the models of Not in a pipeline" })).toBeTruthy();
+});
+
+test("a search opens the pipeline a model or table is found in, and marks it", async () => {
+  history.replaceState(null, "", "/?q=new_one");
+  show(<Pipelines root={root} link={link} editable />);
+  const open = await screen.findByRole("list", { name: "The models of sales" });
+  expect(
+    within(open).getByRole("link", { name: "sales/new_one" }).closest("[data-marked]"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "top_customers" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Hide the models of sales" }));
+  expect(screen.getByRole("button", { name: "Show the models of sales" })).toBeTruthy();
+});
+
+test("the list finds a pipeline by its description, and says where it lives", async () => {
+  graph = [model("vetbase/visits"), model("lab/results")];
+  resources = [deployed("vetbase/visits", { keptIn: "repository" }), deployed("lab/results")];
+  pipelines = [vetbase];
+  show(<Pipelines root={root} link={link} />);
+  expect(await screen.findByText("VetBase visits copied from old-records")).toBeTruthy();
+  expect(screen.getAllByText("In the repository").length).toBeGreaterThan(0);
+  fireEvent.change(screen.getByPlaceholderText("Find a pipeline, model or table"), {
+    target: { value: "old-records" },
+  });
+  expect(await screen.findByText("VetBase visits copied from old-records")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "lab" })).toBeNull();
+});
+
+test("Needs attention counts the pipelines with a model failing or behind, and opens them on it", async () => {
+  status = {
+    runsAtOnce: 2,
+    pausedFolders: [],
+    models: [
+      {
+        path: "sales/daily_revenue",
+        folder: "sales",
+        current: null,
+        last: {
+          id: "r1",
+          pipelineRunId: null,
+          status: "failed",
+          finishedAt: "2026-12-01T10:00:00Z",
+          error: null,
+        },
+        lastSucceededAt: null,
+        inputsChanged: false,
+        stale: false,
+        paused: false,
+        pausedBy: null,
+        nextRunAt: null,
+        nextRuns: [],
+        waitsForInputs: true,
+      },
+    ],
+  };
+  show(<Pipelines root={root} link={link} editable />);
+  const chip = await screen.findByRole("radio", { name: /Needs attention/ });
+  await vi.waitFor(() => expect(chip.textContent).toContain("1"));
+  fireEvent.click(chip);
+  const open = await screen.findByRole("list", { name: "The models of sales" });
+  expect(
+    within(open).getByRole("link", { name: "sales/daily_revenue" }).closest("[data-marked]"),
+  ).toBeTruthy();
+  expect(screen.queryByText("Not in a pipeline")).toBeNull();
+});
+
+test("a paused pipeline says Paused for its last run and its next", async () => {
+  status = { runsAtOnce: 2, pausedFolders: ["sales"], models: [] };
+  show(<Pipelines root={root} link={link} editable />);
+  await screen.findByRole("link", { name: "sales" });
+  expect(screen.getAllByText("Paused").length).toBe(2);
 });
 
 test("without the permission to read model runs, no status is shown, rather than Never built (#494)", async () => {
@@ -218,13 +409,50 @@ test("without the permission to read model runs, no status is shown, rather than
   show(<Pipelines root={root} link={link} editable />);
   await screen.findByRole("link", { name: "sales" });
   expect(await screen.findByText(/Each model's status and last run are not shown/)).toBeTruthy();
-  expect(screen.getByText("model_run:read")).toBeTruthy();
   expect(screen.queryByText("Never built")).toBeNull();
-  expect(screen.getAllByText("Not known").length).toBe(4);
-  expect(screen.queryByRole("button", { name: /Failing/ })).toBeNull();
+  expect(screen.getAllByText("Not known").length).toBeGreaterThan(0);
+  expect(screen.queryByRole("radio", { name: /Needs attention/ })).toBeNull();
 });
 
-test("without resource:write nothing offers a new model, and the empty state says who adds one (#494)", async () => {
+test("New pipeline saves the draft of its pipeline.yaml and opens it in place, with its first model to add", async () => {
+  show(<Pipelines root={root} link={link} editable />);
+  fireEvent.click(await screen.findByRole("button", { name: "New pipeline" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Sales" } });
+  expect(within(dialog).getByText(/Lowercase letters/)).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "sales" } });
+  expect(within(dialog).getByText("There is a pipeline sales already.")).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "lab" } });
+  fireEvent.change(within(dialog).getByLabelText(/What it is for/), {
+    target: { value: "Lab results by clinic" },
+  });
+  pipelines = [
+    {
+      path: "lab",
+      description: "Lab results by clinic",
+      file: true,
+      keptIn: "console",
+      draft: true,
+    },
+  ] as never;
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({
+    address: `${api}/drafts/lab`,
+    body: {
+      kind: "pipeline",
+      schemaVersion: 1,
+      body: { description: "Lab results by clinic" },
+      create: true,
+    },
+  });
+  expect(new URLSearchParams(location.search).get("open")).toBe("lab");
+  const open = await screen.findByRole("list", { name: "The models of lab" });
+  expect(within(open).getByText(/Add its first model/)).toBeTruthy();
+  expect(within(open).getByRole("button", { name: "New model in lab" })).toBeTruthy();
+});
+
+test("without resource:write nothing offers a new model or pipeline (#494)", async () => {
   const served = globalThis.fetch;
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     if ((address.split("?")[0] ?? "").endsWith("/allowed")) {
@@ -233,50 +461,26 @@ test("without resource:write nothing offers a new model, and the empty state say
     return served(address, init);
   });
   show(<Pipelines root={root} link={link} editable />);
-  fireEvent.click(await screen.findByText("4 models · 3 in a draft"));
-  await screen.findByRole("list", { name: "Its models" });
+  await screen.findByRole("link", { name: "sales" });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(screen.queryByRole("button", { name: "New model" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "New model here" })).toBeNull();
-  cleanup();
-  graph = [];
-  resources = [];
-  show(<Pipelines root={root} link={link} editable />);
   expect(
-    await screen.findByText(/here by someone who may change this workspace's resources/),
-  ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "New model" })).toBeNull();
+    screen.queryByRole("button", { name: "Edit sales/daily_revenue", hidden: true }),
+  ).toBeNull();
+  for (const name of ["New model", "New pipeline"]) {
+    const button = screen.queryByRole("button", { name });
+    expect(button === null || button.closest("fieldset[disabled]") !== null).toBe(true);
+  }
 });
 
-test("choosing a pipeline opens its models, with the graph and a new model in its folder", async () => {
-  show(<Pipelines root={root} link={link} editable />);
-  fireEvent.click(await screen.findByText("4 models · 3 in a draft"));
-  const models = await screen.findByRole("list", { name: "Its models" });
-  expect(within(models).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(models).getByRole("link", { name: "daily_revenue" }).getAttribute("href")).toBe(
-    `${link}/pipelines/edit/sales/daily_revenue`,
-  );
-  // A model a draft removes has no editor to open: it opens on the graph.
-  expect(within(models).getByRole("link", { name: "gone" }).getAttribute("href")).toBe(
-    `${link}/pipelines/graph?folder=sales&model=sales%2Fgone`,
-  );
-  expect(within(models).getByText("Removing")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "New model here" }));
-  expect(location.pathname + location.search).toBe(`${link}/pipelines/new?folder=sales`);
-});
-
-test("with no models, the empty state says what pipelines are for and how to add one", async () => {
+test("with no models, the empty state offers both ways in, and the repository's in one line", async () => {
   graph = [];
   resources = [];
   show(<Pipelines root={root} link={link} editable />);
   expect(await screen.findByText("No pipelines yet")).toBeTruthy();
-  expect(
-    screen.getByText(
-      /Apps, scripts and flows write the sources of truth; models write derived tables/,
-    ),
-  ).toBeTruthy();
-  expect(screen.getByText("<path>.model.yaml")).toBeTruthy();
+  expect(screen.getByText("<pipeline>/<model>.model.yaml")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "How to write a model" })).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "New model" }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: "New pipeline" }).length).toBeGreaterThan(0);
 });
 
 test("a production workspace reads its pipelines as deployed, and offers no New model", async () => {

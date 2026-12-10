@@ -1,47 +1,66 @@
 ---
 title: Pipelines
 topic: build-pipelines
-description: "Every control, column, state and permission of the Pipelines list: the folders of models a workspace holds, their health, and what starts them."
+description: "Every control, column, state and permission of the Pipelines list: a workspace's pipelines, whether each is up to date, what runs next, and each pipeline's models opened in place."
 ---
 
-A model is a SQL query whose result Volvel keeps in a derived table, and it runs after the models it reads. A pipeline is a folder of models. The **Pipelines** screen lists the pipelines of one workspace, one row for each folder.
+A model is a SQL query whose result Volvel keeps in a derived table, and it runs after the models it reads. A pipeline is the models in one folder, with its optional `pipeline.yaml` that says what it is for. The **Pipelines** screen lists the pipelines of one workspace, one row each, and opens a pipeline's models right under its row.
 
 The screen is reached from **Build**, then **Pipelines**. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
-::screenshot{name=console/pipelines-list alt="The Pipelines screen in the Sandbox workspace: a list of pipelines with each one's health, last cascade, what starts it and where its models are kept."}
+::screenshot{name=console/pipelines-list alt="The Pipelines screen in the Sandbox workspace: a list of pipelines with each one's models, what starts it, its last and next run, and where it lives."}
 
-The health and the last cascade come from the runs of the models. A model that has not run shows **Never built**, and a pipeline none of whose models has run shows "Never" under **Last cascade**. Reading the runs takes `model_run:read`. Without it the list says so in a notice ("Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant."), and **Health** and **Last cascade** say "Not known" rather than **Never built** or "Never". If the runs could not be read for another reason, the notice says "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. The list is asked for them again every 10 seconds while the live stream is not connected.
+The statuses and the last and next runs come from the runs of the models. Reading the runs takes `model_run:read`. Without it the list says so in a notice ("Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant."), and **Last run** and **Next run** say "Not known" rather than **Never built**. If the runs could not be read for another reason, the notice says "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. The list is asked for them again every 10 seconds while the live stream is not connected.
 
 ## The Pipelines list
 
-The list has a description line ("A pipeline is a folder of models. A model is a SQL query whose result Volvel keeps in a derived table, and runs after the models it reads."), a search box, the **Show** filter, and a table. In a dev workspace the list is the workspace as its drafts will make it, with what a draft adds, changes or removes marked **Draft**.
+Under the title, one sentence ("Each pipeline is a set of models that build tables from other tables. Open one to see its models in order.") and a line of facts: how many pipelines and models there are, the worst status among the models ("Fresh, all of them" when every one is), and which pipeline runs next and when. In a dev workspace the list is the workspace as its drafts will make it, with what a draft adds, changes or removes marked **Draft**.
 
 ### Controls
 
 | Control | What it does |
 | --- | --- |
-| **New model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace only, to someone who holds `resource:write`. |
-| **Find a pipeline** (the box shows "Find by folder or model") | Keeps the pipelines whose folder, or whose model's path, holds the words typed. The words are in the address (`?q=`). |
-| **Show** | Chips that filter the list: **All**, **Failing** (a model's last run failed, its tests failed, or it was blocked), **Stale or never built** and **Drafted** (a draft touches a model of the folder). Each carries a count. The choice is in the address (`?filter=`). |
-| A row | Chooses the pipeline and opens its inspector (`?item=`). The folder's name is a link that opens the folder's graph. |
+| **List** and **Lineage** | **List** is this list. **Lineage** opens the workspace's [pipeline graph](pipeline-graph). |
+| **New pipeline** | Asks for a name and what the pipeline is for, then **Create draft and open** saves a draft of its `pipeline.yaml` and opens it in the list, with **Add its first model**. Shown in a dev workspace. Grayed without `resource:write`. |
+| **Model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace. Grayed without `resource:write`. |
+| **Find a pipeline, model or table** | Keeps the pipelines whose name or description holds the words typed, and those with a model whose path, or a table it reads, holds them. A pipeline found by one of its models is opened, with the model marked. The words are in the address (`?q=`). |
+| **Show** | Chips that filter the list: **All**, **Needs attention** (a model's last run failed, its tests failed, it was blocked, or it is stale) and **Has drafts**. Each carries a count. **Needs attention** opens each pipeline it keeps, with the models that need attention marked. The choice is in the address (`?filter=`). |
+| The chevron | Opens the pipeline's models under its row, or closes them. A press elsewhere on the row does the same. Which pipelines are open is in the address (`?open=vetbase,revenue`), so a reload, Back and a shared link keep them open. |
+| **Open** | Opens the pipeline, at `pipelines/graph?folder={pipeline}`. The pipeline's name is the same link. |
 
-The models at the top of the workspace, in no folder, are one pipeline named **Top level**. A folder's link opens the workspace's pipeline graph at `pipelines/graph?folder={folder}`, with the other folders collapsed; **Top level** opens the whole graph at `pipelines/graph`.
+The models at the top of the workspace, in no folder, are one group named **Not in a pipeline**, with no **Open**.
 
 ### Columns
 
 | Column | What it shows |
 | --- | --- |
-| **Pipeline** | The folder, a **Draft** pill when a draft touches it, and how many models it holds ("N in a draft" when some are in a draft). |
-| **Health** | The status of the folder's worst model, and, when it holds more than one model, how many have it ("All 3" or "2 of 3"). |
-| **Last cascade** | When the most recent run of one of the folder's models started, as how long ago, or "Never". |
-| **Started by** | What starts the folder's models on their own: **Schedule**, with its time, **Inputs changed**, or **By hand** when nothing does. |
-| **Kept** | Where the folder's models are kept: **In the console**, **In the repository**, or both with how many models each. A model is kept where it was last deployed from: in the repository after `volvel deploy`, CI or a git sync pull that changed it, and in the console after a deploy of its draft. A model a draft removes counts until the draft is deployed. |
+| **Pipeline** | The pipeline's name, a **Draft** pill when a draft touches it or its `pipeline.yaml`, and its description. |
+| **Models** | How many models it holds, with a dot for each model in the color of its status. |
+| **Starts** | What starts its first model, in the order they run: its schedule in words ("Every day at 02:00"), "When invoices change" for a table it reads, or **By hand**. |
+| **Last run** | The status of its worst model, and when its last model run ended. **Paused** when the pipeline is paused. |
+| **Next run** | The soonest of its models' next scheduled runs, "On the next change" when its first model runs when its inputs change, "Only by hand", or "Paused". |
+| **Lives in** | **Repository** or **Console**: where its models and its `pipeline.yaml` are kept, or **Both**, whose tooltip says how many files are in each. A model is kept where it was last deployed from: in the repository after `volvel deploy`, CI or a git sync pull that changed it, and in the console after a deploy of its draft. |
 
-A narrow window drops **Started by** and **Kept** first, then **Last cascade**.
+Narrower than 1,024 px of list, **Next run** and **Lives in** move to a second line under the row. Narrower than 576 px, each pipeline is a card, with each fact on a line of its own.
+
+### A pipeline's models
+
+An opened pipeline lists its models in the order they run, each after the models it reads. Each shows:
+
+| Part | What it shows |
+| --- | --- |
+| The name | The model's path. In a dev workspace it opens [the model editor](model-editor) at `pipelines/edit/{path}`. Elsewhere, and for a model a draft removes, it opens [the pipeline graph](pipeline-graph) on that model. |
+| What it does | How it writes its table, in the model editor's words. |
+| What starts it | Its schedule in words, "After vetbase/visits" when it runs after another model, "When invoices change" for a table, or **By hand**. |
+| Last run | Its status and when its last run ended. |
+| Tests | "3 tests pass" after a good run, **Tests fail** when its last run's tests failed, or how many tests it has. |
+| **Edit** | Opens the model editor. In a dev workspace, to someone who holds `resource:write`. |
+
+A pipeline with no models yet says **Add its first model**, with **Model**.
 
 ### Health
 
-A model's status is one of the words below. A folder shows the first of these, in this order, that one of its models has.
+A model's status is one of the words below. A pipeline shows the first of these, in this order, that one of its models has.
 
 | Status | Meaning |
 | --- | --- |
@@ -55,29 +74,16 @@ A model's status is one of the words below. A folder shows the first of these, i
 | **Never built** | It has not run yet. Readers see an empty table. |
 | **Fresh** | Up to date with its inputs. |
 
-A model's own status is worked out from its runs: a run under way (**Running** or **Queued**) first, then a failed, tests failing or blocked last run, then a pause, then **Never built** when it has not run, and last **Stale** or **Fresh**. The words that say what readers see ("Readers see the rows of its last good run") are the same on the graph, in the model editor and on a derived table's page.
-
-### The inspector
-
-Choosing a row opens the inspector, titled with the folder and headed **Pipeline**. Its body shows the status with what readers of the derived tables see now, then **Models**, **Kept**, **Last cascade** and **Started by**, then **Its models**: each model's name, its status, a **Draft** pill when a draft touches it, and its description when it has one.
-
-A model's name opens [the model editor](model-editor) at `pipelines/edit/{path}` in a dev workspace. Elsewhere, and for a model a draft removes, it opens [the pipeline graph](pipeline-graph) on that model.
-
-Its footer has two buttons:
-
-| Button | What it does |
-| --- | --- |
-| **Open the graph** | Opens the folder's [graph](pipeline-graph). |
-| **New model here** | Opens the model editor on a new model in this folder, at `pipelines/new?folder=`. Shown in a dev workspace only, to someone who holds `resource:write`. |
+A model's own status is worked out from its runs: a run under way (**Running** or **Queued**) first, then a failed, tests failing or blocked last run, then a pause, then **Never built** when it has not run, and last **Stale** or **Fresh**.
 
 ### States of the list
 
 | State | What you see |
 | --- | --- |
-| Empty, dev workspace | "No pipelines yet", with "A model keeps a table derived from others current: a daily total, a join, a clean copy. Apps, scripts and flows write the sources of truth; models write derived tables." and "Write a model here, or add a `<path>.model.yaml` file to your repository's resources folder and run `volvel deploy`. A folder of models is a pipeline.", and **New model**. Without `resource:write` the second sentence is "Models are added from the tenant's repository, as `<path>.model.yaml` files and `volvel deploy`, or here by someone who may change this workspace's resources. A folder of models is a pipeline.", with no **New model**. |
-| Empty, production workspace | The same first words, and "Models reach a production workspace by promotion from its dev workspace, or with `volvel deploy` from the tenant's repository." |
-| A search or filter finds none | "No pipeline matches", with "Try another word, or show every pipeline." |
-| May read, not change | A line under the title names `resource:write` and what it is for ("this workspace's models"), and **New model** and **New model here** are not shown. |
+| Empty, dev workspace | "No pipelines yet", with **New pipeline** and **Model**, and one line on writing a model in the repository, with a link to how. |
+| Empty, production workspace | "No pipelines yet", and "Pipelines reach a production workspace by promotion from its dev workspace, or with `volvel deploy`." |
+| A search or filter finds none | "No pipeline matches", with what was looked for and **Show every pipeline**. |
+| May read, not change | A line under the title names `resource:write` and what it is for ("this workspace's models"), and **New pipeline** and **Model** are grayed. |
 | Not loaded | The error state, with a retry. |
 
 ## Permissions
@@ -85,8 +91,8 @@ Its footer has two buttons:
 | Action | Needs |
 | --- | --- |
 | See the list | `resource:read` |
-| See health and last cascade | `model_run:read` |
-| New model, New model here | `resource:write` |
+| See statuses and runs | `model_run:read` |
+| New pipeline, Model, Edit | `resource:write` |
 
 See the [permissions reference](../../../../administer/reference/permissions). A workspace admin holds both.
 
