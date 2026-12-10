@@ -102,6 +102,10 @@ async function open(browser: Browser, width: number, theme: "light" | "dark", qu
   return page;
 }
 
+/** A segment of `List | Lineage`: its label, which a press reaches, not its hidden radio. */
+const view = (page: Page, name: "List" | "Lineage") =>
+  page.getByRole("group", { name: "View" }).getByText(name, { exact: true });
+
 /** Where a lane's top is on the page. */
 const topOf = (page: Page, lane: string) =>
   page.locator(`[data-lane="${lane}"]`).evaluate((node) => node.getBoundingClientRect().top);
@@ -163,13 +167,13 @@ test("the view is kept for the tenant, and every old address of the workspace gr
   browser,
 }) => {
   const page = await open(browser, 1440, "dark");
-  await page.getByRole("radio", { name: "Lineage" }).click();
+  await view(page, "Lineage").click();
   await expect(page).toHaveURL(/view=lineage/);
   await expect(page.locator("[data-lane]")).toHaveCount(3);
   // A bare address opens the view chosen last in this tenant.
   await page.goto(`${link}/pipelines`);
   await expect(page.locator("[data-lane]")).toHaveCount(3);
-  await page.getByRole("radio", { name: "List" }).click();
+  await view(page, "List").click();
   await expect(page).toHaveURL(/view=list/);
 
   await page.goto(`${link}/pipelines/graph?view=list&model=revenue/months`);
