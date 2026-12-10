@@ -50,9 +50,10 @@ test("each model status says what readers see, a derived table says why its rows
   ).toBeVisible();
   await expect(statuses.getByText(/Readers see an empty table/).first()).toBeVisible();
   await expect(page.getByText("Change the model, not the rows.", { exact: false })).toBeVisible();
-  const modes = page.getByRole("list", { name: "Write modes" });
-  await expect(modes).toContainText("Replaces all rows. Last run: 1,204 rows.");
-  await expect(modes).toContainText("Merges on day. Last run: 32 new, 118 changed.");
+  const modes = page.getByRole("list", { name: "How it updates" });
+  await expect(modes).toContainText("Rebuilds the whole table. Last run: 1,204 rows.");
+  await expect(modes).toContainText("Updates rows by day. Last run: 32 new, 118 changed.");
+  await expect(modes).toContainText("Rewrites the last 2 days, by day, stored by month.");
   await expect(modes).toContainText("Adds rows. Last run: 40 added.");
   const impact = page.getByRole("region", { name: "What this changes" }).first();
   await expect(impact).toContainText(

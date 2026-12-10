@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { checksPass, modelSheet, saveModel } from "./model-editor.ts";
+import { checksPass, modelSheet, pickUpdates, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -184,18 +184,22 @@ test("the model's settings offer its partitions where they apply, and what it ke
   await page.goto(`${link}/pipelines/edit/sales/daily`);
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  const grain = updates.getByLabel("Partitions", { exact: true });
-  await expect(grain).toHaveValue("day");
-  await updates.getByLabel("Keep only recent partitions").check();
-  await expect(updates.getByLabel("Keep the last", { exact: true })).toHaveValue("90");
+  // How it updates (#680): Rewrite recent days, stored by day, in UTC.
+  await expect(updates.getByRole("radio", { name: /^Rewrite recent days/ })).toBeChecked();
+  const storeBy = updates.getByRole("group", { name: "Store by" });
+  await expect(storeBy.getByRole("radio", { name: "Day" })).toBeChecked();
+  await expect(storeBy.getByRole("radio", { name: "Year" })).toHaveCount(0);
+  await expect(updates.getByText("Partitions are days in UTC.")).toBeVisible();
+  await updates.getByRole("checkbox", { name: "Delete days older than" }).check();
+  await expect(updates.getByRole("spinbutton", { name: "Delete days older than" })).toHaveValue(
+    "90",
+  );
   await saveModel(page, "sales/daily");
   const saved = await call(page, "GET", `${W}/drafts/sales/daily`);
   expect(saved.body).toMatchObject({ partition: "day", keep: "90 days" });
-  // Reading every row, it cannot be partitioned, and says why.
-  await updates.getByLabel("Each run reads").selectOption("all");
-  await expect(grain).toBeDisabled();
-  await expect(
-    updates.getByText("read only new rows by a date or a timestamp to partition it"),
-  ).toBeVisible();
-  await expect(updates.getByLabel("Keep only recent partitions")).toBeDisabled();
+  // Reading every row, it cannot be stored by date, and says why (F12).
+  await pickUpdates(updates, "Update rows by key");
+  await updates.getByRole("radio", { name: "Every row" }).check();
+  await expect(storeBy.getByRole("radio", { name: "Month" })).toBeDisabled();
+  await expect(updates.getByText("Pick Rewrite recent days or a By column first.")).toBeVisible();
 });

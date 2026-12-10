@@ -23,8 +23,8 @@ A model is written in a dev workspace and promoted to a production one. A produc
 | **Folder** | Only for **A new folder…**: its name. |
 | **Name** | The model's name. Its path, and its derived table's, is the folder and this name. The hint shows it. A path takes lowercase letters, digits, `-` and `_`, with `/` between folders; any other gives "Lowercase letters, digits, - and _, with / between folders." |
 | **Reads** | The table its `SELECT` starts from, or **No table yet**. It can read more once the model is made. |
-| **Write mode** | **Replace all rows**, **Add rows** or **Merge on a key**. |
-| **Key** | Only for **Merge on a key**, when a table is chosen: the column that says which row a row is. |
+| **How it updates** | **Rebuild the whole table**, **Add new rows** or **Update rows by key**. |
+| **Key** | Only for **Update rows by key**, when a table is chosen: the column that says which row a row is. |
 | **Make the model** | Saves the draft and opens it. The console says "*path* is made as a draft." |
 | **Cancel** | Goes back. |
 
@@ -91,7 +91,7 @@ Each part is a sentence. A pencil beside it opens its settings in a sheet; **Col
 | --- | --- |
 | Status | Its status and its last run, as a link that opens it in [Runs](../operate/runs): "Built at *time* from *what it reads*", with the rows it added and changed; the error of a failed run, with **Open the run**; "Running", since when; or **Never built**: "Deploy it, then run it to build its table." for a model that is not deployed. |
 | Draft | Only with a draft: what it changes from what is deployed ("2 changes from what's deployed: its SQL and its description."), and that the deployed model keeps running until you deploy. **Compare with deployed** shows the two files side by side. Its ⋯ has **Discard draft**. |
-| **How it updates** | How it writes and how it reads: "Merges on day and clinic.", "Replaces the rows of its window. Reads only new rows by day, looking back 2 days.", and how its table is stored, "Stored by month, in UTC, keeping 24 months." A model that reads only new rows shows the days of this month, in UTC, its next run rewrites; when those start before this month it says "Its next run reads rows from *day* on, and rewrites what they cover, in UTC". Its pencil opens **How it updates**: **Each run reads** (**All rows each run** or **Only new rows**, with **By** and **Looking back**), **Partitions** and **Keep only recent partitions**, what the change reaches (**Read by**: "Each run of this model writes N tables" for a deployed model with no draft, what the draft would change with one), and **Write mode** with its **Key**, and for a history **Opens a version when these change**, **Dated by** and **When a key is no longer given**. |
+| **How it updates** | One sentence, the one every page says of a model: "Rebuilds the whole table.", "Adds rows.", "Rewrites the last 2 days, by day, stored by month.", "Updates rows by day + clinic." or "Keeps every version by code." Under it, what each run reads: "Reads every row of its inputs each run. Not stored by date.", "The first run reads every row.", or the days of this month, in UTC, its next run rewrites; when those start before this month it says "Its next run rewrites rows from *day* on, in UTC." A draft that changes it says "Changed in your draft. Deployed, it …". The sentence and its pencil open the **How each run updates its table** popover (below). |
 | **When it runs** | What starts it: its schedules in words ("Every hour at :00, Pacific") with its next three runs in the schedule's zone; "After vetbase/visits" for a model that reads another model, from the graph; or "Only when someone presses Run". Paused, it says by what ("Paused by the pipeline"), with **Resume** where it can be resumed. "Stale after 2 hours without a good run", and where that alert goes: the workspace's alert setting, or "Nobody is alerted yet · Set where alerts go", each a link to **Alerts**; not set, "Stale after Not set", with **Set**. Whether a change to what it reads starts it. A code model adds its **Options**: its worker pool, its time limit, its memory, its retries and what it uses. Its pencil opens the **When it runs** popover (below). |
 | **Lineage** | **Reads**: the tables the SQL names, as chips that link to the table or the model. A name that is not a table of the workspace is marked **not found** and shows its line in the SQL. "From the SQL." **Read by**: the models, tables and apps that read its table. A code model says what it declares it reads, with a pencil. |
 | **Columns** | "5 columns, 4 described", with **Columns ›**. |
@@ -115,6 +115,22 @@ The pencil of **When it runs** opens a popover beside the rail (on a phone, a sh
 
 By hand is not a setting: a person, the CLI or the API can always start a run, so the line on top says it once. A `{type: manual}` in a model's file is kept as written.
 
+### How each run updates its table
+
+The popover beside the rail's **How it updates** (a sheet below 1,280 px; the whole screen on a phone). Esc or **Done** closes it, and the focus goes back to the sentence.
+
+| Part | What it shows |
+| --- | --- |
+| The live line | What the next run reads, from the values on screen and what its last run kept: "The next run rewrites **Dec 6 to now**: 2 days before the newest day it has, Dec 8. Older rows stay.", with the day strip for this month, in UTC. Stored by a month, it says the whole month that holds that day. A model no run has read by its column says "The first run reads every row." |
+| **Rebuild the whole table** | "Every run replaces every row." `writeMode: replace`, no `incremental`. |
+| **Add new rows** | "Adds the rows its SELECT gives to the rows it has. Never changes a row." `writeMode: append`; it never reads only new rows. |
+| **Rewrite recent days** | "Replaces the rows of the last few days, for rows that arrive late or change." `writeMode: replace` with `incremental`: **By** (only date and time columns; the others are listed grayed, "needs a date") and **Look back** (a number and days or weeks, and hours or minutes for a time). **Store by**: **Nothing**, **Day**, **Week** or **Month** (`partition`, in UTC), and with one, **Delete *months* older than** (`keep`). |
+| **Update rows by key** | "Adds new keys and changes rows whose key it has." `writeMode: merge` with **Key** (`mergeKey`), picked from the SELECT's columns as chips. **Each run reads**: **Every row** or **Only rows newer than…**, with **By** (a date, a time or a whole number) and **Look back**. **Store by** once it reads by a date or a time; before that it says "Pick Rewrite recent days or a By column first." |
+| **Keep every version** | "When a key's row changes, closes the old one and adds the new one." `writeMode: history` with **Key**, **Each run reads**, **Opens a version when these change**, **Dated by** and **A key no longer given** (`history`). |
+| **Set in the file** | A file whose keys none of the five says, such as a merge that looks back hours on a date column, is shown as the file has it, with no option picked. Picking one replaces it. |
+| The footer | "Takes effect on the next run. Old rows aren't rewritten; Backfill does that.", the keys it writes ("Writes writeMode · mergeKey · history · incremental · partition · keep"), and **Done**. |
+
+Moving to another option keeps what still applies (the key, from **Update rows by key** to **Keep every version**), says what it took out, and picking the option again puts it back. A model the repository owns shows the same popover read only, with **Take over…**.
 ## An extract
 
 An extract copies a table of a [data source](../data/data-sources) into its derived table. It has no SQL: in its place the editor shows **Extract**, with its source, its table and its columns. The instance never reads the source itself. A worker of the pool the source names reads it, for the list of tables and for the preview as for a run.
@@ -127,7 +143,7 @@ An extract copies a table of a [data source](../data/data-sources) into its deri
 | **Its columns from the source** | A box for each column: each one ticked is copied. Each has its name in the table: `id`, `created_at` and `updated_at` start as *table*`_id`, `made_at` and `changed_at`, since Volvel adds columns of those names. A timestamp without a zone has **Time zone of** it (UTC when left empty). A column of a type a table cannot hold, such as `bytea`, is left out and says so. Under them, what the deploy review says of the types. |
 | **Preview** | A worker reads the first 20 rows, as the extract reads them, with its names and its types. Nothing is written. While it waits it says which pool it asks and for how long. A change since says so. |
 
-In the rail, **How it updates** says what it copies: "Copies changed rows, by *column*" or "Copies the whole table". **Lineage** shows the source's table as a chip that links to it. In the **How it updates** sheet, **Only new rows** takes one of the columns it copies, by its name in the table, and under it is what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **When it runs** has no **Also run when … change**: a data source does not say when its tables change.
+In the rail, **How it updates** says what it copies: "Copies changed rows, by *column*" or "Copies the whole table". **Lineage** shows the source's table as a chip that links to it. In the **How it updates** popover, **By** takes one of the columns it copies, by its name in the table, and under it is what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **When it runs** has no **Also run when … change**: a data source does not say when its tables change.
 
 On [a pipeline's page](pipeline-graph) the source's table is a dashed card of its own under **From**, before the extract, with its source's name.
 

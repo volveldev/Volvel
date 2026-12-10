@@ -484,7 +484,7 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   await expect(card).toContainText(`Save a draft of the model ${path} (new).`);
   // How it writes, and what reads its table, as the model editor says them.
   const model = card.getByTestId("draft-model");
-  await expect(model).toContainText("Merges on sku. Not run yet.");
+  await expect(model).toContainText("Updates rows by sku. Not run yet.");
   await expect(model).toContainText("Nothing reads it.");
   // The diff is the file the repository keeps, its SQL a block.
   await expect(card).toContainText("sql: |");
@@ -502,12 +502,12 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   await page.goto(`${where.console}/pipelines/edit/${path}?assistant=`);
   const open = panelOf(page);
   const status = page.getByRole("complementary", { name: "The model's settings" });
-  await expect(status).toContainText("Merges on sku.");
+  await expect(status).toContainText("Updates rows by sku.");
   await ask(open, "Make this model replace its rows");
   const change = cardOf(open);
-  await expect(change.getByTestId("draft-model")).toContainText("Replaces all rows.");
+  await expect(change.getByTestId("draft-model")).toContainText("Rebuilds the whole table.");
   await change.getByRole("button", { name: "Apply" }).click();
-  await expect(status).toContainText("Replaces all rows.");
+  await expect(status).toContainText("Rebuilds the whole table.");
   await expect(change.locator("[data-outcome='done']")).toBeVisible();
   // Applied in the editor, it is saved as any change there is: on its own, a moment later (#679).
   // Replace is the default, which the editor keeps by leaving it out, with no merge key.
@@ -725,7 +725,7 @@ test("#531: an extract of the old records is drafted on a card that says the sou
     "Copies the table visit of the data source old-records, read by a worker.",
   );
   await expect(model).toContainText(
-    "Merges on visit_no. Reads only new rows by changed_at, looking back 1 day. Not run yet.",
+    "Updates rows by visit_no. Reads rows newer than its newest changed_at, less 1 day. Not run yet.",
   );
   // The schedule it starts once deployed is said before Do it.
   await expect(card.getByTestId("draft-reaches")).toBeVisible();

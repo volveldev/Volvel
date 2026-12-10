@@ -1,6 +1,14 @@
 import { createRequire } from "node:module";
 import { signInAs } from "./as.ts";
-import { addTest, checksPass, doneWith, modelSheet, modelTab, saveModel } from "./model-editor.ts";
+import {
+  addTest,
+  checksPass,
+  doneWith,
+  modelSheet,
+  modelTab,
+  pickUpdates,
+  saveModel,
+} from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -144,10 +152,10 @@ test("the rail's settings and the SQL are saved as one draft, which a reload and
   await page.goto(`${link}/pipelines/edit/sales/daily`);
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByLabel("Write mode").selectOption("merge");
+  await pickUpdates(updates, "Update rows by key");
   await expect(updates.getByText("Writes writeMode · mergeKey", { exact: false })).toBeVisible();
   await doneWith(updates);
-  await expect(page.getByText("Merges on day", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("Updates rows by day", { exact: false }).first()).toBeVisible();
   // A test is picked from + Test, and its column from the columns that fit (#683).
   await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("day"));
   // Saved on its own; by keyboard, at once, as every editor saves.
@@ -160,7 +168,7 @@ test("the rail's settings and the SQL are saved as one draft, which a reload and
   expect(saved.body.sql).toContain('"shop/orders"');
 
   await page.reload();
-  await expect(page.getByText("Merges on day", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("Updates rows by day", { exact: false }).first()).toBeVisible();
   await page.getByText("File", { exact: true }).click();
   await expect(page).toHaveURL(/view=file/);
   await expect(page.getByText("platform/sales/daily.model.yaml")).toBeVisible();
@@ -299,7 +307,7 @@ test("an extract made in the console picks a source's table, previews a few rows
     await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
     await page.getByLabel("Folder", { exact: true }).fill("old");
     await page.getByLabel("Name").fill("visits");
-    await page.getByLabel("Write mode").selectOption("merge");
+    await page.getByRole("combobox", { name: "How it updates" }).selectOption("merge");
     await page.getByRole("button", { name: "Make the model" }).click();
 
     await expect(page).toHaveURL(/\/pipelines\/edit\/old\/visits$/);

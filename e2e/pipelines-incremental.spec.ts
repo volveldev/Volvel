@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { checksPass, doneWith, modelSheet, saveModel } from "./model-editor.ts";
+import { checksPass, doneWith, modelSheet, pickUpdates, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -100,16 +100,14 @@ test("a model set in the editor to read only new rows says so, runs twice, and i
   await page.goto(`${link}/pipelines/edit/sales/orders`);
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByLabel("Each run reads").selectOption("new");
+  await updates.getByRole("radio", { name: "Only rows newer than…" }).check();
   await updates.getByLabel("By", { exact: true }).selectOption("changed_at");
   await doneWith(updates);
-  // The rail says it in a sentence.
+  // The rail says it in a sentence, the one every screen says (#680).
   await expect(
     page
       .getByRole("complementary", { name: "The model's settings" })
-      .getByText("Merges on code. Reads only new rows by changed_at, looking back 1 day.", {
-        exact: false,
-      }),
+      .getByText("Updates rows by code.", { exact: true }),
   ).toBeVisible();
   await saveModel(page, "sales/orders");
   const saved = await call(page, "GET", `${W}/drafts/sales/orders`);
@@ -154,9 +152,13 @@ test("a merge model switched to keep each version is read in the deploy review b
   await page.goto(`${link}/pipelines/edit/sales/customers`);
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
-  await updates.getByLabel("Write mode").selectOption("history");
-  await expect(updates.getByText("Keeps each version by code.").first()).toBeVisible();
-  await updates.getByLabel("When a key is no longer given").selectOption("keep");
+  await pickUpdates(updates, "Keep every version");
+  await expect(
+    page
+      .getByRole("complementary", { name: "The model's settings" })
+      .getByText("Keeps every version by code.", { exact: true }),
+  ).toBeVisible();
+  await updates.getByLabel("A key no longer given").selectOption("keep");
   await doneWith(updates);
   await saveModel(page, "sales/customers");
   const saved = await call(page, "GET", `${W}/drafts/sales/customers`);

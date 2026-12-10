@@ -20,7 +20,7 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in the Sand
 :::steps
 1. Open **Build**, then **Pipelines**, then **New model**.
 2. In **Pipeline**, choose `revenue`, or choose **A new folder…** and give a **Folder**. Under **Name**, type `paid_by_clinic`. The page says "Its path, and its derived table's, is revenue/paid_by_clinic."
-3. In **Reads**, choose `invoices`. In **Write mode**, choose **Merge on a key**. **Key** lists the columns of `invoices`: leave the first one for now.
+3. In **Reads**, choose `invoices`. In **How it updates**, choose **Update rows by key**. **Key** lists the columns of `invoices`: leave the first one for now.
 4. Press **Make the model**. A message says "revenue/paid_by_clinic is made as a draft." and the editor opens. The header says "Draft, never deployed" and **In the console**, and the SQL is `select` over every column of `invoices`.
 :::
 
@@ -47,7 +47,7 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in the Sand
 ## Say how it writes, and what it must hold
 
 :::steps
-1. Under **How it writes**, in **Key**, remove `number` and choose `clinic`. The sentence under **Write mode** reads "Merges on clinic." Each run now changes the row of a clinic that has one, and adds one that does not.
+1. In the rail, press the **How it updates** sentence. Under **Update rows by key**, in **Key**, press `number` to take it out and `clinic` to put it in. The rail reads "Updates rows by clinic." Each run now changes the row of a clinic that has one, and adds one that does not.
 2. On the **Tests** tab, press **+ Test** and choose **Unique**. In **Columns, taken together**, choose `clinic`, and press **Add test**. The test reads "Each clinic appears once", and "the key already makes this true". A run whose rows break a test keeps the rows the table had.
 3. Under **About**, in **What it is for**, say what the table is. Under **Columns**, a note for each column is optional.
 4. Press **Save**. A message says "revenue/paid_by_clinic is saved as a draft. It is checked again when it is deployed." and the line above the SQL says "Passes the checks a deploy runs."
@@ -74,7 +74,7 @@ Every control of the editor is in [The model editor](../../reference/screens/bui
 
 - **The checks say a table is not there.** The SQL names a table the workspace does not have, or a model's table that no model builds yet. The line is marked, with the nearest names. Press **Use** *name*, or correct the name.
 - **The checks say the key names a column the `SELECT` does not give.** The key is a column that was in the first `SELECT`. Choose the key again, from the columns the preview lists.
-- **"A merge needs a key".** A merge model has no key. Choose one or more columns in **Key**, or change **Write mode**.
+- **"A merge needs a key".** A merge model has no key. Pick one or more columns in **Key**, or pick another option in **How it updates**.
 - **Preview is grayed out.** A preview runs the SQL, which takes `sql:read`. The editor says so under **Preview**. Ask whoever manages roles in the tenant.
 - **The deploy is refused, and names another model.** The Deploy screen checks the drafts you chose. A draft of someone else's that is not valid does not stop yours when you choose only yours.
 - **The editor is read only.** The notice says why: the workspace is a production workspace, you lack `resource:write`, or the model was deployed from the repository. For the last, see [Take over a repository model](take-over-a-repository-model).

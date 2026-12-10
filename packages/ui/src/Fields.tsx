@@ -279,7 +279,7 @@ export interface SelectFieldProps extends Common {
   disabled?: boolean;
   /**
    * With `group`, the options of one group are listed together under its name. A `disabled` one
-   * is listed, greyed, with its reason in its label ("status · text, needs a date").
+   * is listed, grayed, with its reason in its label ("status · text, needs a date").
    */
   options: { value: string; label: string; group?: string; disabled?: boolean }[];
   onChange?: (value: string) => void;

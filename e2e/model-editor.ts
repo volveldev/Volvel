@@ -6,16 +6,53 @@ import { expect, type Locator, type Page } from "./test.ts";
  * saved on its own; ⌘S saves at once and says so.
  */
 
-/** A part of the rail, opened in its sheet: "how it updates", "when it runs", "what it reads". */
+/**
+ * A part of the rail, opened in its sheet: "when it runs", "what it reads"; "how it updates" opens
+ * its popover, "How each run updates its table" (#680).
+ */
 export async function modelSheet(
   page: Page,
   part: "how it updates" | "when it runs" | "what it reads",
 ): Promise<Locator> {
-  const sheet = page.getByRole("dialog", { name: new RegExp(`^${part}$`, "i") });
+  const sheet = page.getByRole("dialog", {
+    name:
+      part === "how it updates" ? /^How each run updates its table$/ : new RegExp(`^${part}$`, "i"),
+  });
   if (!(await sheet.isVisible()))
     await page.getByRole("button", { name: `Change ${part}` }).click();
   await expect(sheet).toBeVisible();
   return sheet;
+}
+
+/** How it updates (#680): one of its five options, picked in its popover. */
+export async function pickUpdates(
+  updates: Locator,
+  choice:
+    | "Rebuild the whole table"
+    | "Add new rows"
+    | "Rewrite recent days"
+    | "Update rows by key"
+    | "Keep every version",
+) {
+  const radio = updates.getByRole("radio", { name: new RegExp(`^${choice}`) });
+  await radio.check();
+  await expect(radio).toBeChecked();
+}
+
+/** How it updates' key (#680): its columns are chips, pressed for the key's. */
+export async function setKey(updates: Locator, key: readonly string[]) {
+  const chips = updates.getByRole("group", { name: "Key" }).getByRole("button");
+  await expect(chips.first()).toBeVisible();
+  for (const chip of await chips.all()) {
+    const name = (await chip.textContent())?.trim() ?? "";
+    const pressed = (await chip.getAttribute("aria-pressed")) === "true";
+    if (pressed !== key.includes(name)) await chip.click();
+  }
+  for (const name of key) {
+    await expect(
+      updates.getByRole("group", { name: "Key" }).getByRole("button", { name, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
 }
 
 /** Closes a part's sheet with its Done. */

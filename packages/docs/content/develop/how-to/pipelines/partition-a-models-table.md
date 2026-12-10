@@ -65,7 +65,7 @@ By the end, Fernhill's `vetbase/daily_visits` is partitioned by month. Each run 
 
 ## In the console
 
-In a dev workspace, open the model in **Build** › **Pipelines**. In the panel, under **Reads**, with **Each run reads** on **Only new rows** by a date or a time, choose **Partitions**: **By day**, **By week, Monday to Sunday** or **By month**. The hint under it says what each run rewrites. **Keep only recent partitions**, with **Keep the last** and its unit, is `keep`. Each is offered only to a SQL model that reads only new rows and replaces or merges, and says why when it is not. Save, and deploy from **Changes**.
+In a dev workspace, open the model in **Build** › **Pipelines**, and press the rail's **How it updates** sentence. With **Rewrite recent days**, or **Update rows by key** reading only rows newer than a date or a time, choose **Store by**: **Day**, **Week** or **Month**, in UTC. The live line says what the next run rewrites. **Delete *months* older than**, with its number, is `keep`. Each is offered only to a SQL model that reads only new rows and replaces or merges, and says why when it is not. The draft is saved on its own; deploy it from **Changes**.
 
 The table's page under **Data** › **Tables** then has a **Partitions** tab (`?view=partitions`): the model's partitions across, newest first, a month of days or two years of weeks or months at a time, with **Newer** and **Older**, and **Only failed**. The page shown is in the address (`&through=2023-06`), so a reload or a link keeps it.
 

@@ -383,7 +383,7 @@ function LiveLine({
 
 // ----- The details of each option -----
 
-/** A column as a picker offers it: its name and type, or greyed with why. */
+/** A column as a picker offers it: its name and type, or grayed with why. */
 function columnOptions(
   columns: readonly KnownColumn[],
   fits: (type: string | undefined) => boolean,
