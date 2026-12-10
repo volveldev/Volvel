@@ -1,9 +1,8 @@
 import type { ModelTrigger } from "@volvel/manifest";
 import { listOf } from "../kit/format.ts";
 import { type ModelStatus, pipelineStatusOf } from "../kit/pipelines.tsx";
-import { timeWords } from "../screens/scheduleWords.ts";
 import type { Pipeline, PipelineNode } from "./graph.ts";
-import type { GraphPipeline } from "./pipelineRows.ts";
+import { type GraphPipeline, scheduleWords } from "./pipelineRows.ts";
 
 /**
  * Workspace lineage (#677, decision 0028): every pipeline as a lane in a fixed place, with the
@@ -196,11 +195,8 @@ export function startWords(
 ): string {
   if (triggers.length === 0) return "By hand";
   const said = triggers.map((trigger) => {
-    if (trigger.type === "schedule") {
-      const words = timeWords(trigger.cron) ?? trigger.cron;
-      const zone = trigger.timezone && trigger.timezone !== "UTC" ? ` (${trigger.timezone})` : "";
-      return `${words.charAt(0).toUpperCase()}${words.slice(1)}${zone}`;
-    }
+    // In the words the list says it (#675): "Every day at 02:00, Pacific" (POLISH-002).
+    if (trigger.type === "schedule") return scheduleWords(trigger);
     if (trigger.type === "inputs") {
       if (reads.length === 0) return "When its inputs change";
       const models = reads.filter((one) => one.model).map((one) => one.id);

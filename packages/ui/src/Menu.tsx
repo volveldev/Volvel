@@ -18,6 +18,13 @@ export interface MenuItem {
   keys?: string | undefined;
   /** Drawn after the label, such as a tag that says what kind the item is. */
   detail?: ReactNode;
+  /**
+   * A line under the label that says what choosing it will do, before it is chosen (F13):
+   * "Rewrites Dec 6 to now, about 40 rows". It is read with the label.
+   */
+  description?: ReactNode;
+  /** Shown but not chosen; its `description` says why. */
+  disabled?: boolean;
 }
 
 export interface MenuProps {
@@ -30,11 +37,23 @@ export interface MenuProps {
   triggerClassName?: string;
   /** Which edge of the trigger the menu lines up with. */
   align?: "start" | "end";
+  /** Told when the menu opens and shuts: a menu whose items say what they will do asks then. */
+  onOpenChange?: (open: boolean) => void;
+  /** A wider menu, for items with a line under the label. */
+  wide?: boolean;
 }
 
-export function Menu({ label, items, ariaLabel, triggerClassName, align = "start" }: MenuProps) {
+export function Menu({
+  label,
+  items,
+  ariaLabel,
+  triggerClassName,
+  align = "start",
+  onOpenChange,
+  wide = false,
+}: MenuProps) {
   return (
-    <Base.Root>
+    <Base.Root {...(onOpenChange ? { onOpenChange: (open: boolean) => onOpenChange(open) } : {})}>
       <Base.Trigger
         {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
         className={
@@ -46,18 +65,45 @@ export function Menu({ label, items, ariaLabel, triggerClassName, align = "start
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner sideOffset={6} align={align} className="layer-popover">
-          <Base.Popup className="max-h-[70vh] min-w-48 overflow-y-auto rounded-panel border border-line-strong bg-raised p-1.5 shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0">
+          <Base.Popup
+            className={`max-h-[70vh] ${
+              wide ? "w-80 max-w-[calc(100vw-2rem)]" : "min-w-48"
+            } overflow-y-auto rounded-panel border border-line-strong bg-raised p-1.5 shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0`}
+          >
             {items.map((item) => (
               <div key={item.label}>
                 {item.separated ? <Base.Separator className="my-1.5 h-px bg-line" /> : null}
                 <Base.Item
                   onClick={item.onSelect}
-                  className={`flex cursor-default items-center gap-2 rounded-inner px-3 py-1.5 text-body-sm data-[highlighted]:bg-hover ${
-                    item.danger ? "text-danger data-[highlighted]:bg-danger-soft" : ""
-                  } ${item.current ? "font-medium" : ""}`}
+                  disabled={item.disabled === true}
+                  className={`flex cursor-default gap-2 rounded-inner px-3 text-body-sm data-[disabled]:opacity-60 data-[highlighted]:bg-hover ${
+                    item.description === undefined ? "items-center py-1.5" : "items-start py-2"
+                  } ${item.danger ? "text-danger data-[highlighted]:bg-danger-soft" : ""} ${
+                    item.current ? "font-medium" : ""
+                  }`}
                 >
-                  {item.icon ? <span className="flex w-4 justify-center">{item.icon}</span> : null}
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.icon ? (
+                    <span
+                      className={`flex w-4 shrink-0 justify-center ${
+                        item.description === undefined ? "" : "mt-0.5"
+                      }`}
+                    >
+                      {item.icon}
+                    </span>
+                  ) : null}
+                  {item.description === undefined ? (
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  ) : (
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="break-words">{item.label}</span>
+                      <span
+                        data-menu-description=""
+                        className="break-words text-meta text-ink-muted"
+                      >
+                        {item.description}
+                      </span>
+                    </span>
+                  )}
                   {item.detail}
                   {item.current ? <Check aria-hidden="true" size={14} /> : null}
                   {item.keys ? <Kbd>{item.keys}</Kbd> : null}

@@ -21,6 +21,23 @@ export function day(value: When): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/**
+ * A day of a run's window as a person says it, in UTC as the window is cut: "Dec 6", with its
+ * year when it is not this one (#676). Undefined when the value does not start with a date.
+ */
+export function utcDayWords(value: string, now: When = Date.now()): string | undefined {
+  const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!found) return undefined;
+  const date = new Date(Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3])));
+  const sameYear = date.getUTCFullYear() === at(now).getUTCFullYear();
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  }).format(date);
+}
+
 /** "16:38", in the reader's own clock. */
 export function hm(value: When): string {
   const date = at(value);

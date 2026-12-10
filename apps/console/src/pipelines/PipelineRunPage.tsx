@@ -53,8 +53,8 @@ import type { DrawnGraph } from "./graph.ts";
 import { usePartitionRuns } from "./ModelBackfill.tsx";
 import { folderOf } from "./model.ts";
 import { PartitionGrid } from "./PartitionGrid.tsx";
-import { FitsWhenChanged, usePipelineLayout } from "./PipelineGraph.tsx";
 import { gridOfRun } from "./partitions.ts";
+import { FitsWhenChanged, usePipelineLayout } from "./pipelineLayout.tsx";
 import {
   askedFor,
   CANCEL_PIPELINE_RUN,

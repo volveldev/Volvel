@@ -10,7 +10,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, copyText, notify } from "../ask.tsx";
 import { StateAnnouncer } from "../kit/Announce.tsx";
@@ -201,6 +201,9 @@ const RUNS_URL = {
   run: { type: "string", push: true },
 } as const;
 
+/** A pipeline's runs: of its models only, and every one kept unless a window is chosen. */
+const PIPELINE_RUNS_URL = { ...RUNS_URL, when: { type: "string", default: "all" } } as const;
+
 /** The run's kind as a small icon before its path. */
 function KindIcon({ kind }: { kind: Kind }) {
   const Icon = kind === "flow" ? Workflow : kind === "model" ? Network : FileCode2;
@@ -218,6 +221,28 @@ function KindIcon({ kind }: { kind: Kind }) {
 const pageOf = (link: string, one: { kind: Kind; id: string }) =>
   `${link}/${one.kind === "model" ? "pipeline-runs" : "runs"}/${one.id}`;
 
+/**
+ * The list's heading: Operate › Runs names itself; a pipeline's Runs tab (#676) is under its
+ * pipeline's name and tab, so it shows only the line and the search.
+ */
+function RunsHeading({
+  pipeline,
+  state,
+  actions,
+}: {
+  pipeline: string | undefined;
+  state: ReactNode;
+  actions: ReactNode;
+}) {
+  if (!pipeline) return <PageHeader compact title="Runs" state={state} actions={actions} />;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {state}
+      {actions}
+    </div>
+  );
+}
+
 /** The folder a model is in: everything before the last slash. */
 const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
@@ -230,12 +255,19 @@ const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.last
 export function RunsWorkbench({
   root,
   link,
+  pipeline,
 }: {
   root: string;
   /** The workspace's console address. */
   link: string;
+  /**
+   * Only the runs of this pipeline's models, as its page's Runs tab shows them (#676): the same
+   * list, with no heading of its own, every run kept, and each opening the run's own page.
+   */
+  pipeline?: string | undefined;
 }) {
-  const [url, setUrl] = useUrlState(RUNS_URL);
+  const [given, setUrl] = useUrlState(pipeline ? PIPELINE_RUNS_URL : RUNS_URL);
+  const url = pipeline ? { ...given, kind: "model", folder: pipeline } : given;
   // An address from before the states, `?status=cancelled`, still works.
   const wanted = url.status === "cancelled" ? "canceled" : url.status;
   const status: "all" | Filter = [...FILTERS.map((one) => one.value), "waiting"].includes(
@@ -402,7 +434,8 @@ export function RunsWorkbench({
   );
   const missing =
     notListed && Boolean(stepRun.error) && Boolean(flowRun.error) && Boolean(pipelineRun.error);
-  useTitleObject(selected ? (picked ? `Run of ${picked.target}` : "Run") : undefined);
+  // On a pipeline's page the pipeline stays named: this tab mounts after its page has named it.
+  useTitleObject(selected ? (picked ? `Run of ${picked.target}` : "Run") : pipeline);
   // A window that ends before it starts holds no run: the counts of the one before it are not its own.
   const counts = backwards ? {} : (list.data?.stateCounts ?? {});
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -411,7 +444,7 @@ export function RunsWorkbench({
     Boolean(search) ||
     tags.length > 0 ||
     Boolean(url.target) ||
-    Boolean(url.folder) ||
+    (Boolean(url.folder) && !pipeline) ||
     Boolean(url.table);
   // What the bulk cancels reach: queued script runs, and script and flow runs by age. A model's
   // runs are canceled from their own page, so they are not counted for these (#494).
@@ -631,6 +664,8 @@ export function RunsWorkbench({
     refresh();
   };
   const open = (one: Activity) => {
+    // A pipeline's runs open on the run's own page (#676).
+    if (pipeline) return navigate(pageOf(link, one));
     setChosen(one);
     setUrl({ run: one.id });
     setOpenings((n) => n + 1);
@@ -892,13 +927,13 @@ export function RunsWorkbench({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-col gap-2 border-line border-b px-4 py-3 md:px-6">
-        <PageHeader
-          compact
-          title="Runs"
+        <RunsHeading
+          pipeline={pipeline}
           state={
             <p className="m-0 min-w-64 max-w-xl truncate lg:flex-1 lg:basis-64 text-meta text-ink-muted">
-              Scripts, flows and models that ran here; a flow's steps are part of its run, and a
-              model's run is a request to run one model or several.
+              {pipeline
+                ? "Each run of this pipeline's models: a run is one request to run one model or several."
+                : "Scripts, flows and models that ran here; a flow's steps are part of its run, and a model's run is a request to run one model or several."}
               {list.data?.keptDays
                 ? ` Kept ${list.data.keptDays} day${list.data.keptDays === 1 ? "" : "s"}.`
                 : ""}
@@ -921,20 +956,22 @@ export function RunsWorkbench({
                 onChange={(event) => setTyped(event.currentTarget.value)}
                 className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm w-full sm:w-64"
               />
-              <select
-                aria-label="Kind"
-                value={kind}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setUrl({ kind: value === "all" ? undefined : value });
-                }}
-                className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-              >
-                <option value="all">Scripts, flows and models</option>
-                <option value="script">Scripts</option>
-                <option value="flow">Flows</option>
-                <option value="model">Models</option>
-              </select>
+              {pipeline ? null : (
+                <select
+                  aria-label="Kind"
+                  value={kind}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setUrl({ kind: value === "all" ? undefined : value });
+                  }}
+                  className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
+                >
+                  <option value="all">Scripts, flows and models</option>
+                  <option value="script">Scripts</option>
+                  <option value="flow">Flows</option>
+                  <option value="model">Models</option>
+                </select>
+              )}
               <select
                 aria-label="When"
                 value={hours}
@@ -1006,7 +1043,7 @@ export function RunsWorkbench({
               Of <Mono>{url.target}</Mono> <X aria-hidden="true" size={14} />
             </button>
           ) : null}
-          {url.folder ? (
+          {url.folder && !pipeline ? (
             <button
               type="button"
               onClick={() => setUrl({ folder: undefined })}
@@ -1062,13 +1099,15 @@ export function RunsWorkbench({
               onChange={(next) => setUrl({ cols: next ?? [] })}
             />
             <DensityMenu density={density} onChange={setDensity} />
-            <ViewsMenu
-              tenantId={tenantOf(root)}
-              workspaceId={workspaceOf(root)}
-              list="runs"
-              omit={["run"]}
-              density={{ value: density, set: setDensity }}
-            />
+            {pipeline ? null : (
+              <ViewsMenu
+                tenantId={tenantOf(root)}
+                workspaceId={workspaceOf(root)}
+                list="runs"
+                omit={["run"]}
+                density={{ value: density, set: setDensity }}
+              />
+            )}
           </span>
         </div>
       </div>
@@ -1224,7 +1263,14 @@ export function RunsWorkbench({
           error={list.error?.message ?? moreError}
           onRetry={() => (list.error ? list.reload() : void loadMore())}
           refreshing={list.loading && Boolean(list.data)}
-          empty={{ title: "Nothing ran in this time" }}
+          empty={
+            pipeline && hours === "all"
+              ? {
+                  title: "This pipeline has not run yet",
+                  text: "Its runs show here once a schedule, a change or Run starts one.",
+                }
+              : { title: "Nothing ran in this time" }
+          }
           filtered={
             filtered
               ? {

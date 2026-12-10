@@ -250,17 +250,13 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     message: "The revenue pipeline, written in the console",
   });
 
-  // Both are run with what reads them from the graph, the repository's again too, so both read
-  // the invoices as they are now.
+  // Both are run with what reads them from their pipeline's page, the repository's again too, so
+  // both read the invoices as they are now.
   for (const folder of [FOLDER, REPO]) {
-    await page.goto(`${L}/pipelines/p/${folder}`);
-    await page
-      .getByTestId("pipeline-graph")
-      .locator(`.react-flow__node[data-id="${folder}/${DAILY}"]`)
-      .click();
-    const chosen = page.getByRole("complementary", { name: "The model chosen" });
-    await chosen.getByRole("button", { name: "Run with what reads it…" }).click();
-    const sheet = page.getByRole("dialog", { name: "Run with what reads it" });
+    await page.goto(`${L}/pipelines/p/${folder}?model=${encodeURIComponent(`${folder}/${DAILY}`)}`);
+    await page.getByRole("button", { name: `Run ${folder}/${DAILY}` }).click();
+    await page.getByRole("menuitem", { name: /Run it and what reads it/ }).click();
+    const sheet = page.getByRole("dialog", { name: "Run it and what reads it" });
     await sheet.getByRole("button", { name: /Run 2 models/ }).click();
     await expect(page.getByText("Started a run of 2 models.")).toBeVisible();
     const href = await page.getByRole("link", { name: "Open the run" }).getAttribute("href");
@@ -272,11 +268,11 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     });
     // The cards say so without a reload: built, and with rows. The repository's daily model
     // has a schedule, which the sandbox's paused triggers hold, so it says Paused, not Fresh.
-    const graph = page.getByTestId("pipeline-graph");
     for (const model of [DAILY, SUMMARY]) {
-      await expect(
-        graph.locator(`.react-flow__node[data-id="${folder}/${model}"]`),
-      ).toHaveAttribute("aria-label", /, (Fresh|Paused), \d[\d,]* rows?$/, { timeout: 30_000 });
+      await expect(page.locator(`[data-model-card="${folder}/${model}"]`)).toContainText(
+        /(Fresh|Paused)\s*\d[\d,]* rows?/,
+        { timeout: 30_000 },
+      );
     }
   }
 
@@ -329,18 +325,14 @@ test("a failing test keeps the previous rows, in the repository's pipeline and t
     }
   }
 
-  // The console says so, for both: on the graph, and on the daily table's Tests tab with the row
-  // that broke the test.
+  // The console says so, for both: on its pipeline's page, and on the daily table's Tests tab
+  // with the row that broke the test.
   for (const folder of [REPO, FOLDER]) {
     await page.goto(`${L}/pipelines/p/${folder}`);
-    const graph = page.getByTestId("pipeline-graph");
-    await expect(graph.locator(`.react-flow__node[data-id="${folder}/${DAILY}"]`)).toHaveAttribute(
-      "aria-label",
-      /Tests failing/,
+    await expect(page.locator(`[data-model-card="${folder}/${DAILY}"]`)).toContainText(
+      "Tests failing",
     );
-    await expect(
-      graph.locator(`.react-flow__node[data-id="${folder}/${SUMMARY}"]`),
-    ).toHaveAttribute("aria-label", /Blocked/);
+    await expect(page.locator(`[data-model-card="${folder}/${SUMMARY}"]`)).toContainText("Blocked");
     await page.goto(`${L}/tables/${folder}/${DAILY}?view=tests`);
     await expect(page.getByText("Tests failing").first()).toBeVisible();
     await expect(page.getByText(CLINIC).first()).toBeVisible();

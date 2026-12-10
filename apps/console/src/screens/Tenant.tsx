@@ -72,9 +72,9 @@ const InterfaceBuilder = lazy(() =>
   import("./builder/AppBuilder.tsx").then((m) => ({ default: m.AppBuilder })),
 );
 const Interfaces = lazy(() => import("./Interfaces.tsx").then((m) => ({ default: m.Interfaces })));
-// The pipeline graph brings the flow canvas with it.
-const PipelineGraph = lazy(() =>
-  import("../pipelines/PipelineGraph.tsx").then((m) => ({ default: m.PipelineGraph })),
+// A pipeline's page (#676): its columns, its runs and its settings.
+const PipelinePage = lazy(() =>
+  import("../pipelines/PipelinePage.tsx").then((m) => ({ default: m.PipelinePage })),
 );
 // A pipeline run's page draws its cascade on the same canvas (#406).
 const PipelineRunPage = lazy(() =>
@@ -773,9 +773,10 @@ function WorkspaceScreens({
           to={graphAddressNow(`/t/${tenantId}/workspaces/${workspaceId}`, location.search)}
         />
       ) : tab === "pipelines" && rest.startsWith("p/") && rest.length > 2 ? (
-        // A pipeline's page (decision 0028): its graph, until the pipeline page (#676).
+        // A pipeline's page (#676, decision 0028), at `pipelines/p/<pipeline>`: the `p/` cannot
+        // clash with `new`, `edit/…` or `graph`, whatever a pipeline is called.
         <Suspense fallback={<Loading />}>
-          <PipelineGraph
+          <PipelinePage
             key={rest}
             root={root}
             path={rest.slice("p/".length)}

@@ -7,7 +7,7 @@ since: "0.10"
 
 The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. It is the same workbench as [Queries](../data/queries): the table browser on the left, the SQL in the middle with the checks of a deploy run as you type, and the rows under it. Beside them, the rail says in sentences how the model updates, when it runs, what it reads and what reads it, its columns, its tests and who sees its rows.
 
-The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open editor** on [the pipeline graph](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**, and fills the window: the section's own list folds away. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open model** on [a pipeline's page](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**, and fills the window: the section's own list folds away. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
 A model is written in a dev workspace and promoted to a production one. A production workspace shows the model as it is deployed, read only, with the notice "Models are written in a dev workspace and promoted to this one, so they are not changed here."
 
@@ -44,7 +44,7 @@ The title is the model's pipeline and its name: the pipeline is a link to it. Be
 | The draft badge | **Draft, never deployed** for a model only a draft has, **Draft · N changes** for a draft over a deployed model, and **Removing** when a draft removes it. While a change is saved it says **Saving…**; a save that failed says **Not saved**, with **Retry**. With no draft it says **In the console** or **In the repository**: where the model is kept, which is where it was last deployed from. |
 | Who is editing | A person who has the same draft open shows as "*name* is editing." |
 | Undo, Redo | Take back and put back a change. The SQL has the editor's own undo. Not shown on a model that is read only, nor on a phone. |
-| **Backfill…** | Only for a deployed model that reads only new rows, and not while a draft removes it. Opens the same sheet as the Run section of [the pipeline graph](pipeline-graph): it backfills the model as it is deployed, whatever the draft says. Disabled, with why, for someone without `model_run:write`. Not shown on a phone. |
+| **Backfill…** | Only for a deployed model that reads only new rows, and not while a draft removes it. Opens the same sheet as **Backfill…** on [a pipeline's page](pipeline-graph): it backfills the model as it is deployed, whatever the draft says. Disabled, with why, for someone without `model_run:write`. Not shown on a phone. |
 | **Run** ▾ | **Run it**, **Run what it reads, then it** and **Run it and what reads it**. Each opens a window that lists, in order, each model the run runs and what it rewrites: the rows of its window ("rewrites the rows whose *day* is from …"), every row, or that it is paused and skipped, and if a run of it is going, that it waits for that run, with a link to it. **Run** starts it, and the console says "Started a run of …" with **Open the run**. A run runs what is deployed: with a draft, the window says "A run runs what is deployed. Your draft runs once it is deployed." Disabled, with why, for a model that is not deployed and for someone without `model_run:write`. |
 | **Deploy draft** | Only with a draft. Asks first, "Deploy *path*?", with the changes the draft makes, then deploys this model's draft alone: your other drafts stay drafts. The console says "Deployed *path* as version N." On a phone it is in ⋯. |
 | ⋯ | **Discard draft** throws the draft away: the model goes back to how it was last deployed, and one that was never deployed is gone. **Remove** saves a draft that removes it; "Its derived table and its rows stay, as every table's do." **Keep this model** takes back a draft that removes it. Each asks first. |
@@ -129,7 +129,7 @@ An extract copies a table of a [data source](../data/data-sources) into its deri
 
 In the rail, **How it updates** says what it copies: "Copies changed rows, by *column*" or "Copies the whole table". **Lineage** shows the source's table as a chip that links to it. In the **How it updates** sheet, **Only new rows** takes one of the columns it copies, by its name in the table, and under it is what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **When it runs** has no **Also run when … change**: a data source does not say when its tables change.
 
-On [the pipeline graph](pipeline-graph) the source's table is a card of its own before the extract, marked as a data source, with **Open the data source**.
+On [a pipeline's page](pipeline-graph) the source's table is a dashed card of its own under **From**, before the extract, with its source's name.
 
 ## States
 
@@ -169,6 +169,6 @@ See the [permissions reference](../../../../administer/reference/permissions).
 ## Related
 
 - [Pipelines](pipelines): the list of folders of models.
-- [The pipeline graph](pipeline-graph): the models and the tables they read, and how to run them.
+- [A pipeline's page](pipeline-graph): its models in the order they run, and how to run them.
 - [Derived tables](../data/derived-table): the page of the table a model builds.
 - [Tables](../data/tables)

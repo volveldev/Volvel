@@ -9,7 +9,7 @@ import { expectNoAxeViolations } from "./visual.ts";
  * with the limit named, and closes with Escape back to its button. The model editor and the
  * derived table's page open the same sheet. Started, the run's page counts the slices and its
  * Slices view draws them (#529); a slice whose test fails stops the slices after it, and a retry
- * of what did not succeed runs only those. A phone offers no backfill, and says so.
+ * of what did not succeed runs only those. The table's page on a phone offers no backfill, and says so.
  */
 
 const stamp = Date.now().toString(36);
@@ -98,8 +98,10 @@ test.afterAll(async () => {
 test("a month backfilled by week says what it will run, follows its slices, and retries the ones that did not succeed @pipelines", async () => {
   test.setTimeout(180_000);
   await page.goto(`${link}/pipelines/p/sales?view=list&model=sales/daily`);
-  const opener = page.getByRole("button", { name: "Backfill…" });
+  // Backfill… is a choice of the model's Run ▾ on its pipeline's page (#676).
+  const opener = page.getByRole("button", { name: "Run sales/daily" });
   await opener.click();
+  await page.getByRole("menuitem", { name: /Backfill…/ }).click();
   const sheet = page.getByRole("dialog", { name: "Backfill sales/daily" });
   // The focus starts on its first day; Escape closes it, back to its button (POLISH-007).
   await expect(sheet.getByLabel("From")).toBeFocused();
@@ -107,6 +109,7 @@ test("a month backfilled by week says what it will run, follows its slices, and 
   await expect(sheet).toBeHidden();
   await expect(opener).toBeFocused();
   await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: /Backfill…/ }).click();
   await expect(sheet.getByLabel("From")).toBeFocused();
 
   // Past the limit, refused there with the limit named.
@@ -169,7 +172,7 @@ test("a month backfilled by week says what it will run, follows its slices, and 
 });
 
 for (const width of [768, 390]) {
-  test(`at ${width} px, in dark, the run page's progress runs off nowhere${width === 390 ? ", and the graph offers no backfill" : ""} @pipelines`, async ({
+  test(`at ${width} px, in dark, the run page's progress runs off nowhere${width === 390 ? ", and its pipeline's page offers Run" : ""} @pipelines`, async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -188,9 +191,10 @@ for (const width of [768, 390]) {
     );
     expect(over).toBeLessThanOrEqual(0);
     if (width === 390) {
+      // A pipeline's page offers Run ▾ at every width: each choice says what it will do before
+      // it is pressed, so a phone can read it too (#676).
       await narrow.goto(`${link}/pipelines/p/sales?view=list&model=sales/daily`);
-      await expect(narrow.getByText(/A run or a backfill is started from a wider/)).toBeVisible();
-      await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
+      await expect(narrow.getByRole("button", { name: "Run sales/daily" })).toBeVisible();
     }
     // The model editor and the derived table's page: the same sheet from a tablet up. On a phone
     // the table's page says where it is started; the editor's header keeps its name, its status
