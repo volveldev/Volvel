@@ -84,6 +84,56 @@ export type TablePolicy =
   | { type: "owner"; column: string }
   | { type: "rules"; rules: RowRule[] };
 
+/** Whether a policy shows every row to everyone with `data:read`: open, or a rule for everyone. */
+export const showsEveryRow = (policy: TablePolicy): boolean =>
+  policy.type === "open" ||
+  (policy.type === "rules" && policy.rules.some((rule) => "everyone" in rule.when));
+
+// Two conditions are the same when their keys and values are, in whatever order they are written.
+const ordered = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(ordered)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value as Record<string, unknown>)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([key, one]) => [key, ordered(one)]),
+        )
+      : value;
+const sameCondition = (a: RowCondition, b: RowCondition) =>
+  JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
+
+/**
+ * Whether a derived table's row rules may show someone rows an input it reads hides (#395, #505).
+ * A model reads every row of its inputs, so its table's own rules are what protect them. Each rule
+ * lets a person read the rows it matches, so a table's rules are conditions any one of which shows
+ * a row.
+ *
+ * - `looser`: the table shows every row while the input does not, or it has rules over an input
+ *   whose rows each person sees only their own of.
+ * - `unsure`: both have rules and the table's are not among the input's. Whether they are as
+ *   strict cannot be told from their shapes: a derived table's columns are not the input's.
+ * - Nothing: the input shows every row, or each of the table's rules is one of the input's (no
+ *   rule at all, the all-rows permission only, is among any).
+ *
+ * The deploy review says it in its words, and the model editor's Access tab in its own: one test.
+ */
+export function rulesExposure(
+  table: TablePolicy,
+  input: TablePolicy,
+): "looser" | "unsure" | undefined {
+  if (showsEveryRow(input)) return undefined;
+  if (showsEveryRow(table)) return "looser";
+  if (table.type === "rules" && input.type === "owner") return "looser";
+  if (table.type === "rules" && input.type === "rules") {
+    const among = table.rules.every((rule) =>
+      input.rules.some((one) => sameCondition(one.when, rule.when)),
+    );
+    return among ? undefined : "unsure";
+  }
+  return undefined;
+}
+
 /** The column a condition looks at, or nothing for `everyone`. It may be a path: `client.code`. */
 export const conditionColumn = (when: RowCondition): string | undefined =>
   "column" in when ? when.column : undefined;

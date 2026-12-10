@@ -472,14 +472,9 @@ export const modelRoutes =
         if (!found || !built?.at) throw neverBuilt(true);
         const table = await describeTable(store.owner, params.w, found.name);
         const policy = (body.rules ?? found.policy) as TablePolicy;
-        // No rule at all is the Access tab's "Only the all-rows permission": the one shape
-        // checked here that a model's file cannot hold yet (`rules` takes at least one rule).
-        const allRowsOnly =
-          body.rules?.type === "rules" &&
-          Array.isArray(body.rules.rules) &&
-          body.rules.rules.length === 0 &&
-          Object.keys(body.rules).length === 2;
-        if (body.rules !== undefined && !allRowsOnly) {
+        // No rule at all is the Access tab's "Only the all-rows permission", which a model's
+        // file holds as `rules: []` (#684): it is checked as any other rules are.
+        if (body.rules !== undefined) {
           await refuseRules(
             { workspaceId: params.w, owner: store.owner },
             body.path,

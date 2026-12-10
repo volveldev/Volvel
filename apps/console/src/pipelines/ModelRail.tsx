@@ -1026,29 +1026,33 @@ export function RailTests({
 
 /** Who sees a model's rows, in one sentence (board 11): "A reader sees a row when its clinic is one of their groups." */
 export function readersSentence(policy: Policy | undefined): ReactNode {
-  if (!policy || policy.type === "open") return "Everyone who may read it sees every row.";
-  if (policy.type === "owner") {
-    return (
+  if (!policy || policy.type === "open") return "Everyone who can read data sees every row.";
+  // "its clinic", or "the code of its client" for a column read through a reference.
+  const its = (column: string) =>
+    column.includes(".") ? (
+      columnWords(column)
+    ) : (
       <>
-        A reader sees a row when its <Code>{columnWords(policy.column)}</Code> names them.
+        its <Code>{column}</Code>
       </>
     );
+  if (policy.type === "owner") {
+    return <>A reader sees a row when {its(policy.column)} is them.</>;
   }
   const rules = policy.rules.filter((rule) => rule.allow !== "write");
-  if (rules.length === 0) return "Only people who may read every row see its rows.";
+  if (rules.length === 0) return "Only people with the all-rows permission see its rows.";
   if (rules.some((rule) => "everyone" in rule.when))
-    return "Everyone who may read it sees every row.";
+    return "Everyone who can read data sees every row.";
   const parts = rules.map((rule, at) => {
     const when = rule.when;
     if ("everyone" in when) return null;
-    const column = <Code>{columnWords(when.column)}</Code>;
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: the rules of one policy, in order
       <span key={at}>
         {at > 0 ? " or " : ""}
-        its {column}{" "}
+        {its(when.column)}{" "}
         {"is" in when
-          ? "names them"
+          ? "is them"
           : "in" in when
             ? "is one of their groups"
             : `is their ${when.equals.attribute}`}

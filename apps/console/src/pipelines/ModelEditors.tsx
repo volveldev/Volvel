@@ -1,12 +1,12 @@
 /**
  * Where the rail's sentences open (#679), until each gets its own editor: How it updates has its
  * popover (#680, `HowItUpdates.tsx`), When it runs (#681) opens a sheet beside the rail, and
- * Columns (#682), Tests (#683) and Access (#684) are tabs under the SQL. Each holds the part of the settings it names, and ends with
- * the keys of the file it writes (decision 5), so no setting is out of reach meanwhile
- * (POLISH-015). Each is its own component, which its issue replaces.
+ * Columns (#682, `ModelColumns.tsx`), Tests (#683, `ModelTests.tsx`) and Access (#684, `ModelAccess.tsx`) are tabs under the SQL. Each ends with
+ * the keys of the file it writes (decision 5). What is left here is the sheet for what a code
+ * model reads, and the keys each part writes.
  */
 import { Button, SideSheet } from "@volvel/ui";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { ModelSettings, type SettingsPart } from "./ModelSettings.tsx";
 
 /** The settings every editor of a part is given: what the editor holds of the model. */
@@ -80,25 +80,5 @@ export function SettingsSheet({
         <ModelSettings {...settings} only={[part]} />
       </div>
     </SideSheet>
-  );
-}
-
-/** A tab under the SQL that holds a part of the settings: Access. Columns are `ModelColumns.tsx` (#682), Tests `ModelTests.tsx` (#683). */
-export function SettingsTab({
-  part,
-  settings,
-  before,
-}: {
-  part: "access";
-  settings: SettingsProps;
-  before?: ReactNode;
-}) {
-  const kind = { code: settings.code !== undefined, extract: settings.extract !== undefined };
-  return (
-    <div className="flex max-w-4xl flex-col gap-4 px-3 py-3" data-settings-part={part}>
-      {before}
-      <ModelSettings {...settings} only={[part]} />
-      <WritesKeys keys={PART_KEYS[part](kind)} />
-    </div>
   );
 }

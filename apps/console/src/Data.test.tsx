@@ -2534,7 +2534,7 @@ test("TAB-P7: a table's rules are seen as a group, of end users or of members, w
   ];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
-  const box = await screen.findByRole("combobox", { name: "See it as a group" });
+  const box = await screen.findByRole("combobox", { name: "See it as" });
   fireEvent.click(box);
   fireEvent.keyDown(box, { key: "ArrowDown" });
   expect(await screen.findByRole("option", { name: /Billing/ })).toBeTruthy();
@@ -3220,7 +3220,8 @@ test("m1fix: Who sees rows says it is saved in rules mode as in owner mode, when
   };
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
-  fireEvent.change(await screen.findByLabelText("Who sees rows"), { target: { value: "rules" } });
+  fireEvent.click(await screen.findByRole("radio", { name: /Rules decide/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Rule" }));
   fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
   await waitFor(() => expect(saved().body).toBeTruthy());
   expect(await screen.findByText("Saved. It applies from the next request.")).toBeTruthy();

@@ -87,15 +87,22 @@ export function RadioCards<Value extends string>({
   options,
   value,
   onChange,
+  across = false,
 }: {
   label: string;
   options: readonly { value: Value; title: string; line?: string; disabled?: boolean }[];
   value: Value | undefined;
   onChange: (value: Value) => void;
+  /** Side by side, each as wide as the others, from a tablet's width; stacked below it. */
+  across?: boolean;
 }) {
   const name = useId();
   return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+    <fieldset
+      className={`m-0 min-w-0 gap-1.5 border-0 p-0 ${
+        across ? "grid sm:auto-cols-fr sm:grid-flow-col sm:gap-2" : "flex flex-col"
+      }`}
+    >
       <legend className="sr-only">{label}</legend>
       {options.map((option) => {
         const on = option.value === value;

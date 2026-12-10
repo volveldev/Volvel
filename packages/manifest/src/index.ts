@@ -478,6 +478,8 @@ export {
   ruleColumnTypes,
   rulePath,
   rulePathProblem,
+  rulesExposure,
+  showsEveryRow,
   type TableBody,
   type TableColumn,
   type TablePolicy,
