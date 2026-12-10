@@ -103,8 +103,8 @@ export const TAGS = {
     "^apps/control-plane/src/kernel/assistant(\\.ts$|/)",
     "^examples/fernhill/setup/assistant-scripts/",
   ),
-  // Pipelines (0.10): the console's pipelines folder and screens (models, the graph, run pages, a
-  // derived table's page), and the routes and kernel that serve them. The shared pieces are in
+  // Pipelines (0.10): the console's pipelines folder and screens (models, the pipelines list,
+  // lineage, a pipeline's page, run pages, a derived table's page), and the routes and kernel that serve them. The shared pieces are in
   // `kit/pipelines.tsx`, which reaches every spec as the rest of the kit does. Work with no
   // screen of its own (the runner, the change log, the CLI's SQL parser) reaches only the
   // pipelines specs that exercise it, through these paths, never every spec (#452).
@@ -122,6 +122,9 @@ export const TAGS = {
     `${ROUTE}source-schemas\\.ts$`,
     "^apps/control-plane/src/kernel/data/(source-descriptions|schema-reads|source-versions)\\.ts$",
     `${CONSOLE}kit/SourceTableList\\.tsx$`,
+    // Queries' Save as a model (#678), on the SQL workbench it shares with the model editor
+    // (`kit/SqlWorkbench.tsx`, in the kit, which reaches every spec): `model-editor.spec.ts`.
+    `${SCREEN}Queries\\.tsx$`,
     // The SQL editor's completion keys (#633), checked in a model's SQL.
     `${CONSOLE}editor/completionKeys\\.ts$`,
     "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",

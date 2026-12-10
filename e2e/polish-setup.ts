@@ -289,6 +289,37 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
     create: true,
     body: { sql: "select name, visits from patients order by visits desc" },
   });
+  // A pipeline of two models, described, for Build › Pipelines, lineage, its page and the model
+  // editor (#686).
+  await call(page, "PUT", `${W}/drafts/clinic/visit_counts`, {
+    kind: "model",
+    schemaVersion: 1,
+    create: true,
+    body: {
+      description: "Each patient's visits, counted from the patients table.",
+      sql: "select name, visits from patients",
+      writeMode: "merge",
+      mergeKey: ["name"],
+      columns: { name: { description: "The patient's name." } },
+      tests: [{ type: "not_null", column: "name" }],
+      triggers: [{ type: "schedule", cron: "0 6 * * *", timezone: "America/New_York" }],
+    },
+  });
+  await call(page, "PUT", `${W}/drafts/clinic/busiest`, {
+    kind: "model",
+    schemaVersion: 1,
+    create: true,
+    body: {
+      description: "The patients with the most visits.",
+      sql: 'select name, visits from "clinic/visit_counts" where visits > 2',
+    },
+  });
+  await call(page, "PUT", `${W}/drafts/clinic`, {
+    kind: "pipeline",
+    schemaVersion: 1,
+    create: true,
+    body: { description: "Counts each patient's visits each morning, then picks the busiest." },
+  });
   await call(page, "PUT", `${W}/drafts/billing/late-fee`, {
     kind: "variable",
     schemaVersion: 1,
@@ -489,9 +520,14 @@ export const screens = (ctx: Polish) => [
   ...workbenches(ctx),
   ["overview", `${ctx.ws}/overview`],
   // Build › Pipelines (#405), a workbench in `nav.ts`, measured here and not with the workbenches:
-  // the polish tenant has no models, so it shows its empty state and has no first row to place.
-  // Its rows are measured by `pipelines-list.spec.ts` (@pipelines), on a workspace with models.
-  ["pipelines", `${ctx.ws}/pipelines`],
+  // its rows open in place rather than in a panel beside them. The polish tenant has one
+  // pipeline, `clinic`, of two models (#686); the list's rows are also measured by
+  // `pipelines-list.spec.ts` (@pipelines).
+  ["pipelines", `${ctx.ws}/pipelines?view=list`],
+  // Lineage, a pipeline's page and the model editor (#677, #676, #679).
+  ["lineage", `${ctx.ws}/pipelines?view=lineage`],
+  ["a pipeline's page", `${ctx.ws}/pipelines/p/clinic`],
+  ["the model editor", `${ctx.ws}/pipelines/edit/clinic/visit_counts`],
   ["release", `${ctx.ws}/release`],
   ["tables", `${ctx.ws}/tables`],
   ["a table's definition", `${ctx.ws}/tables/patients?view=definition`],
