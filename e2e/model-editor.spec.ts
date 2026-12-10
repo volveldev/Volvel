@@ -13,6 +13,8 @@ import {
   newModelDialog,
   pickUpdates,
   saveModel,
+  segment,
+  setKey,
 } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations, pinTheme } from "./visual.ts";
@@ -179,6 +181,68 @@ test("the rail's settings and the SQL are saved as one draft, which a reload and
   await expect(page).toHaveURL(/view=file/);
   await expect(page.getByText("platform/sales/daily.model.yaml")).toBeVisible();
   await expect(page.locator(".monaco-editor").last()).toContainText("sql: |");
+});
+
+test("How it updates writes each of its five options to the file, and the rail reads each back (#680, #686) @pipelines", async () => {
+  await page.goto(`${link}/pipelines/edit/sales/daily`);
+  await expect(checksPass(page)).toBeVisible();
+  const draft = async () => (await call(page, "GET", `${W}/drafts/sales/daily`)).body;
+  const choices = [
+    {
+      choice: "Rebuild the whole table",
+      rail: "Rebuilds the whole table.",
+      file: (body: Record<string, unknown>) => {
+        expect(body.writeMode ?? "replace").toBe("replace");
+        expect(body.incremental).toBeUndefined();
+      },
+    },
+    {
+      choice: "Add new rows",
+      rail: "Adds rows.",
+      file: (body: Record<string, unknown>) => expect(body.writeMode).toBe("append"),
+    },
+    {
+      choice: "Rewrite recent days",
+      rail: "Rewrites the last",
+      file: (body: Record<string, unknown>) => {
+        expect(body.writeMode ?? "replace").toBe("replace");
+        expect(body.incremental).toMatchObject({ by: "day" });
+      },
+    },
+    {
+      choice: "Keep every version",
+      rail: "Keeps every version by",
+      file: (body: Record<string, unknown>) => {
+        expect(body.writeMode).toBe("history");
+        expect(body.mergeKey).toEqual(["day"]);
+      },
+    },
+    {
+      choice: "Update rows by key",
+      rail: "Updates rows by",
+      file: (body: Record<string, unknown>) => {
+        expect(body.writeMode).toBe("merge");
+        expect(body.mergeKey).toEqual(["day"]);
+        expect(body.incremental).toBeUndefined();
+      },
+    },
+  ] as const;
+  for (const one of choices) {
+    const updates = await modelSheet(page, "how it updates");
+    await pickUpdates(updates, one.choice);
+    if (one.choice === "Keep every version" || one.choice === "Update rows by key")
+      await setKey(updates, ["day"]);
+    // Rewrite recent days' By is kept, and offered as "Only rows newer than…": every row, here.
+    if (one.choice === "Update rows by key") await segment(updates, "Each run reads", "Every row");
+    // The footer names the keys the popover writes (decision 5 of #687).
+    await expect(updates.getByText(/^Writes writeMode · mergeKey/)).toBeVisible();
+    await doneWith(updates);
+    await expect(
+      page.getByRole("region", { name: "How it updates" }).getByText(one.rail, { exact: false }),
+    ).toBeVisible();
+    await saveModel(page, "sales/daily");
+    one.file(await draft());
+  }
 });
 
 test("a code model made in the console previews on a worker with nothing written, deploys, runs, and a failing run keeps its rows @pipelines", async () => {
