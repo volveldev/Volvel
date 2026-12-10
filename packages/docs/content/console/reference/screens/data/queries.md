@@ -93,14 +93,14 @@ Under the SQL are tabs, and the one you chose is kept through a reload. Beside t
 | --- | --- |
 | **Rows** | The result of the last run, with how many rows and how long it took. See [Run](#run). A run moves to this tab. |
 | **Columns** | The columns the last run gave, with their types. "Run the query to see the columns it gives." before a run. |
-| **Details** | Shown for a saved query, and for one with parameters. **What it is for** takes a description of up to 500 characters, saved with the query. **What each parameter is** (see [Parameters](#parameters)). **Used by**: what uses the query, deployed or in a draft, each as a link with its kind and how; "Nothing uses it, deployed or in a draft." when nothing does, and "What uses it could not be read: …" with **Try again** when the read fails. |
+| **Details** | Shown for a saved query, and for one with parameters. **What it is for** takes a description of up to 500 characters, saved with the query. Each parameter's fields, under its `$n` (see [Parameters](#parameters)). **Used by**: what uses the query, deployed or in a draft, each as a link with its kind and how; "Nothing uses it, deployed or in a draft." when nothing does, and "What uses it could not be read: …" with **Try again** when the read fails. |
 
 ## Parameters
 
 A query has one parameter for each `$1`, `$2`, … in its text. Counting skips strings, comments and dollar-quoted text, and stops at 20.
 
 - A **field** for each parameter is shown under the editor. Its label is the parameter's label, else its name, else `$1`. A parameter you did not name is saved as `p1`, `p2`, so a saved query's field reads **p1**. A **Yes or no** parameter is a menu with **Not set**, **Yes** and **No**. A **date** is a date field. Others are text, with the type as a hint. A value that does not fit is said as you type, for example "Must be a whole number.", and **Run** sends nothing until it does. A parameter marked needed and left empty says "A value is needed." A field you leave empty starts as the parameter's default.
-- **What each parameter is** is in the **Details** tab, shown when the query has parameters. For each one it has **Name of parameter n**, **Type of parameter n**, **Label of parameter n**, **Default of parameter n** and **Parameter n is needed**. They are saved with the query. A save is refused while a name or default is wrong, and says so on the field.
+- The **Details** tab, shown when the query has parameters, has a group for each one, headed by its `$n`, with **Name of parameter n**, **Type of parameter n**, **Label of parameter n**, **Default of parameter n** and **Parameter n is needed**. They are saved with the query. A save is refused while a name or default is wrong, and says so on the field.
 
 The fields, types and limits are in [Query parameters](../../queries/query-parameters).
 

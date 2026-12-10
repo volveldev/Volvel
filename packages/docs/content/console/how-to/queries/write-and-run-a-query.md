@@ -33,7 +33,7 @@ By the end you will have a query that counts Fernhill's visits by clinic from a 
    A visit points to its clinic's row, so the query joins `clinics` to name each clinic.
 
    A field appears over the editor for `$1`, labeled `$1`. Until you name a parameter in the next step, it is saved as `p1` and a saved query's field reads **p1**.
-3. Open the **Details** tab under the SQL, then **What each parameter is**. Set **Name of parameter 1** to `since`, **Type of parameter 1** to `date`, **Label of parameter 1** to `From` and **Default of parameter 1** to a day, such as `2026-09-01`. The field above now reads **From** and holds that day.
+3. Open the **Details** tab under the SQL. Under `$1`, set **Name of parameter 1** to `since`, **Type of parameter 1** to `date`, **Label of parameter 1** to `From` and **Default of parameter 1** to a day, such as `2026-09-01`. The field above now reads **From** and holds that day.
 4. Leave **Limit** at 1,000, or choose 100 or 10,000.
 5. Press **Run**, or :kbd[Ctrl+Enter] (:kbd[⌘↵]). The **Rows** tab says "3 rows · 25 ms" with the time the run took, a line says "Read appointments, clinics.", and a table shows `clinic` and `visits`.
 6. To try another day, change **From** and press **Run** again.
@@ -49,7 +49,7 @@ By the end you will have a query that counts Fernhill's visits by clinic from a 
 5. To deploy it, press **Review and deploy** and follow the **Deploy** screen of the workspace. A query is not used by a dashboard until it is deployed.
 :::
 
-::screenshot{name=console/queries-parameters alt="The Queries screen with the What each parameter is panel open: name, type, label, default and needed for parameter 1, with the date field above it."}
+::screenshot{name=console/queries-parameters alt="The Queries screen with its Details tab open: name, type, label, default and needed for parameter 1, under $1, with the date field above the SQL."}
 
 ## The result
 

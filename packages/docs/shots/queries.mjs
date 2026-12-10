@@ -9,10 +9,10 @@ export default [
     as: "admin",
     setup: "queries-saved",
     themes: THEMES,
-    // Tall: the panel of the parameter is under the editor and the field.
+    // Tall: the Details tab, with what the parameter is, is under the editor and the field.
     viewport: { width: 1440, height: 1150 },
     ready: [{ text: "reports/visits-by-clinic" }],
-    steps: [{ focus: "summary.font-medium" }, { press: "Enter" }, { text: "Name of parameter 1" }],
+    steps: [{ click: { role: "tab", name: "Details" } }, { text: "Name of parameter 1" }],
     mask: TIMES,
   },
   {
