@@ -11,8 +11,6 @@
   below make room, and nothing else moves. The view you chose last is kept for you in each
   tenant, and it is in the address as `?view=lineage`. On a phone the list opens, with lineage
   a press away.
-- **Each pipeline has a page of its own**, at `pipelines/p/<pipeline>`: its graph, with only its
-  models and what they read or what reads them, and **Pause this pipeline** at the top. The
-  workspace graph and its folder boxes are gone. **Old pipeline graph links open the new
-  pages**: a link to `pipelines/graph?model=…` opens the model on its pipeline's page, one with
-  `folder=` opens that pipeline, and any other opens lineage.
+- **The workspace graph and its folder boxes are gone, and old links to it still open.** A link
+  to `pipelines/graph?model=…` opens the model on its pipeline's page, one with `folder=` opens
+  that pipeline, and any other opens lineage.
