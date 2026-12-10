@@ -1,6 +1,13 @@
-import { describe, expect, test } from "vitest";
-import { choiceOf, nextWindow } from "./HowItUpdates.tsx";
-import type { ModelBody } from "./model.ts";
+// @vitest-environment happy-dom
+import { act, cleanup, screen } from "@testing-library/react";
+import { useRef, useState } from "react";
+import { afterEach, describe, expect, test } from "vitest";
+import { show } from "../testing.tsx";
+import { choiceOf, HowItUpdatesEditor, nextWindow } from "./HowItUpdates.tsx";
+import type { SettingsProps } from "./ModelEditors.tsx";
+import { changedBody, type ModelBody } from "./model.ts";
+
+afterEach(cleanup);
 
 const types: Record<string, string> = { day: "date", seen_at: "timestamp", seq: "integer" };
 const typeOf = (name: string) => types[name];
@@ -80,5 +87,69 @@ describe("what the next run reads (#680)", () => {
     expect(
       nextWindow(body({ writeMode: "append", incremental: { by: "day" } }), null, true),
     ).toEqual({ kind: "all" });
+  });
+});
+
+describe("the key's chips (#713)", () => {
+  let latest: ModelBody;
+
+  /** The popover's body, its draft held and changed as the model editor holds and changes it. */
+  function Editor({ initial }: { initial: ModelBody }) {
+    const [body, setBody] = useState(initial);
+    const now = useRef(body);
+    now.current = body;
+    latest = body;
+    const change: SettingsProps["change"] = (next) => {
+      const merged = changedBody(now.current, next);
+      now.current = merged;
+      latest = merged;
+      setBody(merged);
+    };
+    const memory = useRef<Partial<ModelBody>>({});
+    const settings: SettingsProps = {
+      root: "/api/v1/t/t1/workspaces/w1",
+      link: "/t/t1/workspaces/w1",
+      path: "revenue/daily_by_clinic",
+      body,
+      deployed: initial,
+      change,
+      readOnly: false,
+      columns: [
+        { name: "day", type: "date" },
+        { name: "clinic", type: "text" },
+        { name: "invoices", type: "number" },
+      ],
+      tables: [],
+      inputs: [],
+      problems: [],
+      onReveal: () => {},
+      version: 0,
+      isNew: false,
+      drafted: false,
+    };
+    return <HowItUpdatesEditor settings={settings} window={{ kind: "all" }} memory={memory} />;
+  }
+
+  test("two chips clicked in one tick both join the key", () => {
+    show(<Editor initial={body({ writeMode: "merge", mergeKey: ["day"] })} />);
+    const chip = (name: string) => screen.getByRole("button", { name });
+    const clinic = chip("clinic");
+    const invoices = chip("invoices");
+    act(() => {
+      clinic.click();
+      invoices.click();
+    });
+    expect(latest.mergeKey).toEqual(["day", "clinic", "invoices"]);
+    expect(chip("clinic").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("invoices").getAttribute("aria-pressed")).toBe("true");
+    // Taken out in one tick too, and one chip clicked twice is back where it was.
+    const day = chip("day");
+    act(() => {
+      day.click();
+      clinic.click();
+      invoices.click();
+      invoices.click();
+    });
+    expect(latest.mergeKey).toEqual(["invoices"]);
   });
 });
