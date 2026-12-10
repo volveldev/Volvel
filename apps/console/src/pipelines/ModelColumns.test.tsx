@@ -70,7 +70,19 @@ function Tab({
     previewed: true,
     previewFailed: undefined,
     pointable: ["clinics"],
-    testTables: ["clinics"],
+    testTables: [
+      { name: "clinics", columns: [{ name: "id", type: "uuid" }] },
+      {
+        name: "clinics/current",
+        builtBy: "clinics/current",
+        key: ["clinic_id"],
+        columns: [
+          { name: "id", type: "uuid" },
+          { name: "clinic_id", type: "uuid" },
+          { name: "opened", type: "uuid" },
+        ],
+      },
+    ],
     sample: undefined,
     tryOn: undefined,
     mayTry: false,
@@ -219,6 +231,29 @@ describe("the Columns tab (#682)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
     expect(latest.tests?.at(-1)).toEqual({ type: "not_null", column: "invoices" });
     expect(within(row("invoices")).getByText("Not empty")).toBeTruthy();
+  });
+
+  test("Points to, from a column's row, names the table's key, not id (#715)", () => {
+    show(<Tab columns={[...columns, { name: "clinic_ref", type: "uuid" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a test on clinic_ref" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Points to/ }));
+    const form = screen.getByRole("region", { name: /^New test/ });
+    const by = () =>
+      within(form).getByLabelText("By its column", { exact: false }) as HTMLSelectElement;
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "clinics/current" },
+    });
+    expect(by().value).toBe("clinic_id");
+    fireEvent.change(by(), { target: { value: "opened" } });
+    expect(within(form).getByText(/opened is not a key or a unique column/)).toBeTruthy();
+    fireEvent.change(by(), { target: { value: "clinic_id" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
+    expect(latest.tests?.at(-1)).toEqual({
+      type: "references",
+      column: "clinic_ref",
+      table: "clinics/current",
+      to: "clinic_id",
+    });
   });
 
   test("read only: the same table, with no inputs", () => {

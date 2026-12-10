@@ -27,6 +27,17 @@ import { NullableString, WorkspaceParams } from "./shared.js";
 
 const base = "/tenants/:t/workspaces/:w";
 
+/**
+ * A derived table's key, as its model says it: a merge's or a history's `mergeKey`, which its
+ * table's unique index holds (decision 0013 §5, decision 0020 §2). Nothing for any other model.
+ */
+function keyOf(model: { writeMode?: string; mergeKey?: string[] } | null | undefined) {
+  const mode = model?.writeMode;
+  return (mode === "merge" || mode === "history") && model?.mergeKey?.length
+    ? { key: model.mergeKey }
+    : {};
+}
+
 export const QueryResultSchema = Type.Object({
   columns: Type.Array(
     Type.Object({
@@ -198,6 +209,12 @@ export const queryRoutes =
                       "Whether a query can name the table. A path of more than 63 bytes can be put on a page, and cannot be written in SQL.",
                   }),
                   display: NullableString,
+                  key: Type.Optional(
+                    Type.Array(Type.String(), {
+                      description:
+                        "For a derived table whose model merges or keeps a history: the columns of its key, which its table holds unique (a history's among its current rows).",
+                    }),
+                  ),
                   rows: Type.Optional(
                     Type.Integer({
                       description:
@@ -209,6 +226,11 @@ export const queryRoutes =
                       name: Type.String(),
                       type: Type.String(),
                       references: NullableString,
+                      unique: Type.Optional(
+                        Type.Boolean({
+                          description: "Whether no two rows hold the same value in the column.",
+                        }),
+                      ),
                       required: Type.Optional(
                         Type.Boolean({
                           description:
@@ -275,7 +297,11 @@ export const queryRoutes =
               .execute()
           ).map((one) => [
             one.path,
-            (one.body as { columns?: Record<string, { description?: string }> } | null)?.columns,
+            one.body as {
+              columns?: Record<string, { description?: string }>;
+              writeMode?: string;
+              mergeKey?: string[];
+            } | null,
           ]),
         );
         const at = { tenantId: params.t, workspaceId: params.w };
@@ -301,6 +327,7 @@ export const queryRoutes =
             // A path too long for Postgres to keep whole cannot be written in SQL, only put on a page.
             inSql: namedInSql(table.name),
             display: table.display ?? null,
+            ...keyOf(table.builtBy ? defined.get(table.builtBy) : undefined),
             ...(counted?.has(table.physicalName)
               ? { rows: counted.get(table.physicalName) as number }
               : {}),
@@ -314,12 +341,16 @@ export const queryRoutes =
                   name: column.name,
                   type: column.type,
                   references: column.referenceTable,
+                  ...(column.unique ? { unique: true } : {}),
                   ...(column.required ? { required: true } : {}),
                   ...(column.default !== null && column.default !== undefined
                     ? { default: column.default }
                     : {}),
-                  ...(defined.get(table.name)?.[column.name]?.description
-                    ? { description: defined.get(table.name)?.[column.name]?.description as string }
+                  ...(defined.get(table.name)?.columns?.[column.name]?.description
+                    ? {
+                        description: defined.get(table.name)?.columns?.[column.name]
+                          ?.description as string,
+                      }
                     : {}),
                   ...(column.options?.values
                     ? {

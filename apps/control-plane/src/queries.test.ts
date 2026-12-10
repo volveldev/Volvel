@@ -134,7 +134,7 @@ beforeAll(async () => {
     (
       await put(
         "devices",
-        { name: { type: "text", required: true }, kind: { type: "text" } },
+        { name: { type: "text", required: true, unique: true }, kind: { type: "text" } },
         { display: "name" },
       )
     ).status,
@@ -260,6 +260,11 @@ describe("asking a question across tables", () => {
       "devices",
     );
     expect(all.tables[0].display).toBe("name");
+    // Which columns hold one row each, so a "Points to" test can name one (#715).
+    const devices = all.tables.find((table: Any) => table.name === "devices");
+    expect(devices.columns.find((column: Any) => column.name === "name").unique).toBe(true);
+    expect(devices.columns.find((column: Any) => column.name === "kind").unique).toBeUndefined();
+    expect(devices.key).toBeUndefined();
     expect(all.functions).toContain("date_trunc");
     expect(all.functions).not.toContain("set_config");
     // And whether they may write SQL of their own, so a screen need not offer what would be refused.

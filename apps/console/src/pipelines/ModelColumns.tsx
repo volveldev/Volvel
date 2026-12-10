@@ -24,7 +24,14 @@ import {
 } from "./ModelTests.tsx";
 import type { ModelBody, ModelChange, ModelIssue, ModelTest } from "./model.ts";
 import { PLATFORM_COLUMNS, testText } from "./model.ts";
-import { TEST_KINDS, type TypedColumn, testKey, testKindLabel, testMisfit } from "./testWords.tsx";
+import {
+  TEST_KINDS,
+  type TestTarget,
+  type TypedColumn,
+  testKey,
+  testKindLabel,
+  testMisfit,
+} from "./testWords.tsx";
 
 /** What a description cell says while it is empty. */
 export const DESCRIBE_PLACEHOLDER = "Say what one row of it holds";
@@ -369,7 +376,7 @@ export interface ColumnsTabProps {
   /** The tables a uuid column may point to: not a derived table. */
   pointable: readonly string[];
   /** The tables and derived tables a "Points to" test may name. */
-  testTables: readonly string[];
+  testTables: readonly TestTarget[];
   sample: PreviewSample | undefined;
   tryOn: TryOn | undefined;
   mayTry: boolean;

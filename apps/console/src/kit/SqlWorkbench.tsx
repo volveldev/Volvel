@@ -40,10 +40,14 @@ export interface WorkbenchTable {
   builtBy?: string | null;
   /** About how many rows it holds, to whoever may see that on Data › Tables. */
   rows?: number;
+  /** For a derived table whose model merges or keeps a history, its key's columns. */
+  key?: string[];
   columns: {
     name: string;
     type: string;
     references: string | null;
+    /** Whether no two rows hold the same value in it. */
+    unique?: boolean;
     values?: { value: string; label?: string; color?: string }[];
   }[];
 }

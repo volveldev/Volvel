@@ -20,9 +20,13 @@ import { type DerivedTestResult, FailingRows } from "./DerivedTable.tsx";
 import { shortWhen } from "./ModelRail.tsx";
 import { type ModelIssue, type ModelTest, testText } from "./model.ts";
 import {
+  oneRowColumns,
+  pointedColumn,
+  pointedMisfit,
   TEST_KINDS,
   TestKindTag,
   TestSentence,
+  type TestTarget,
   type TypedColumn,
   testKey,
   testMisfit,
@@ -315,6 +319,54 @@ function PreviewSaid({
 }
 
 /**
+ * The column a "Points to" test names on its table (#715): picked from the table's columns, those
+ * that hold one row each first and said so, when they are known; typed while they are not (a
+ * model not deployed yet). Nothing given is `id`, as a run reads it.
+ */
+function PointedField({
+  target,
+  to,
+  onChange,
+}: {
+  target: TestTarget | undefined;
+  to: string | undefined;
+  onChange: (next: string) => void;
+}) {
+  const label = "By its column";
+  if (!target?.columns) {
+    return (
+      <TextField
+        name="test-to"
+        label={label}
+        placeholder="id"
+        {...(target ? { hint: `${target.name} is not built yet: name its column.` } : {})}
+        value={to ?? ""}
+        onChange={(next) => onChange(next.trim())}
+      />
+    );
+  }
+  const oneRow = oneRowColumns(target);
+  const value = to ?? "id";
+  const options = [
+    ...oneRow.map((one) => ({ value: one.name, label: `${one.name} · ${one.why}` })),
+    ...target.columns
+      .filter((one) => !oneRow.some((column) => column.name === one.name))
+      .map((one) => ({ value: one.name, label: one.name })),
+  ];
+  return (
+    <SelectField
+      name="test-to"
+      label={label}
+      value={value}
+      options={
+        options.some((one) => one.value === value) ? options : [...options, { value, label: value }]
+      }
+      onChange={onChange}
+    />
+  );
+}
+
+/**
  * One test, new or changed, in place (board 14): its kind and what it holds, picked where the
  * choices are known (F5, F12); a test in SQL with its name, what it says and its SELECT over
  * `this`; and Try it, which runs it alone on the preview. Adding does not wait for a try.
@@ -339,7 +391,7 @@ export function TestEditor({
   /** The model's columns, with their types once known; nothing while only the database can say. */
   columns: readonly TypedColumn[] | undefined;
   /** The workspace's tables and derived tables, for a test that points to a row of one. */
-  tables: readonly string[];
+  tables: readonly TestTarget[];
   /** The preview's rows, for the values a "one of" test is offered with their counts. */
   sample: PreviewSample | undefined;
   /** Where Try it runs; nothing for a model whose tests cannot be tried here (code, extract). */
@@ -361,6 +413,19 @@ export function TestEditor({
   const change = (next: ModelTest) => {
     setTest(next);
     setTouched(true);
+  };
+  // The column a "Points to" test names on its table follows the table, and the column it is on
+  // until whoever is here picks one (#715): the table's key of the column's type, not `id`. A test
+  // opened to be changed keeps its own until its table changes.
+  const [toChosen, setToChosen] = useState(!isNew);
+  const targetOf = (name: string): TestTarget =>
+    tables.find((one) => one.name === name) ?? { name };
+  const pointed = (next: ModelTest, chosen: boolean): ModelTest => {
+    if (next.type !== "references" || chosen || !next.table) return next;
+    const from = columns?.find((one) => one.name === next.column);
+    const to = pointedColumn(targetOf(next.table), from);
+    const { to: _was, ...rest } = next;
+    return to && to !== "id" ? { ...rest, to } : rest;
   };
   const known = columns ?? [];
   const fitting = known.filter((one) => !testMisfit(test.type, one));
@@ -397,7 +462,7 @@ export function TestEditor({
         hint="Preview the SQL to pick from its columns."
         value={test.column}
         error={shownProblem?.field === "column" ? shownProblem.words : undefined}
-        onChange={(next) => change({ ...test, column: next.trim() })}
+        onChange={(next) => change(pointed({ ...test, column: next.trim() }, toChosen))}
       />
     ) : (
       <SelectField
@@ -407,7 +472,7 @@ export function TestEditor({
         {...(leftOutHint ? { hint: leftOutHint } : {})}
         options={[{ value: "", label: "Choose a column" }, ...columnOptions(test.column)]}
         error={shownProblem?.field === "column" ? shownProblem.words : undefined}
-        onChange={(next) => change({ ...test, column: next })}
+        onChange={(next) => change(pointed({ ...test, column: next }, toChosen))}
       />
     );
   const values = test.type === "accepted_values" ? sampleValues(sample, test.column) : [];
@@ -600,31 +665,39 @@ export function TestEditor({
       ) : null}
 
       {test.type === "references" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <SelectField
-            name="test-table"
-            label="Points to a row of"
-            value={test.table}
-            options={[
-              { value: "", label: "Choose a table" },
-              ...tables.map((one) => ({ value: one, label: one })),
-              ...(test.table && !tables.includes(test.table)
-                ? [{ value: test.table, label: test.table }]
-                : []),
-            ]}
-            error={shownProblem?.field === "table" ? shownProblem.words : undefined}
-            onChange={(next) => change({ ...test, table: next })}
-          />
-          <TextField
-            name="test-to"
-            label="By its column"
-            placeholder="id"
-            value={test.to ?? ""}
-            onChange={(next) => {
-              const { to: _gone, ...rest } = test;
-              change(next.trim() ? { ...rest, to: next.trim() } : rest);
-            }}
-          />
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SelectField
+              name="test-table"
+              label="Points to a row of"
+              value={test.table}
+              options={[
+                { value: "", label: "Choose a table" },
+                ...tables.map((one) => ({ value: one.name, label: one.name })),
+                ...(test.table && !tables.some((one) => one.name === test.table)
+                  ? [{ value: test.table, label: test.table }]
+                  : []),
+              ]}
+              error={shownProblem?.field === "table" ? shownProblem.words : undefined}
+              onChange={(next) => {
+                // Another table: its own key, whatever the last one's was.
+                setToChosen(false);
+                change(pointed({ ...test, table: next }, false));
+              }}
+            />
+            <PointedField
+              target={test.table ? targetOf(test.table) : undefined}
+              to={test.to}
+              onChange={(next) => {
+                setToChosen(true);
+                const { to: _gone, ...rest } = test;
+                change(next && next !== "id" ? { ...rest, to: next } : rest);
+              }}
+            />
+          </div>
+          {test.table && pointedMisfit(targetOf(test.table), test.to ?? "id") ? (
+            <Notice tone="attention">{pointedMisfit(targetOf(test.table), test.to ?? "id")}</Notice>
+          ) : null}
         </div>
       ) : null}
 
@@ -774,7 +847,7 @@ export function useTestsTab({
   setTests: (next: ModelTest[], label: string) => void;
   readOnly: boolean;
   columns: readonly TypedColumn[] | undefined;
-  tables: readonly string[];
+  tables: readonly TestTarget[];
   writeMode: string;
   mergeKey: readonly string[] | undefined;
   /** A run reads a window (incremental or partitioned): its tests see only the window's rows. */
