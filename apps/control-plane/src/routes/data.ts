@@ -8,6 +8,7 @@ import {
   enterTable,
   pointedFor as sharedPointedFor,
   pointedTo as sharedPointedTo,
+  seenAs as sharedSeenAs,
   tableDetail,
   tableList,
 } from "../kernel/data/enter.js";
@@ -25,13 +26,11 @@ import {
   type DataScope,
   findRows,
   getRow,
-  groupValues,
   type Row,
   type RowTarget,
-  scopeFor,
   withData,
 } from "../kernel/data/rows.js";
-import { badRequest, forbiddenBecause } from "../kernel/errors.js";
+import { badRequest } from "../kernel/errors.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -408,54 +407,12 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       scope: DataScope,
     ) => sharedPointedFor(kernel, ctx, params, target, filter, scope);
 
-    /**
-     * The scope to read with when the caller asks to look through an end user's
-     * eyes, or through a group's: someone in that group and nothing else, who owns
-     * no row, the way the builder previews an app for an audience.
-     */
-    async function seenAs(
+    const seenAs = (
       tenantId: string,
       scope: DataScope,
       as: string | undefined,
       asGroup?: string | undefined,
-    ) {
-      if (asGroup !== undefined) {
-        if (!scope.all)
-          throw forbiddenBecause("This needs the permission to read every row of this table.");
-        const group =
-          (await db
-            .selectFrom("end_user_group")
-            .select(["id", "key", "name"])
-            .where("id", "=", asGroup)
-            .where("tenant_id", "=", tenantId)
-            .executeTakeFirst()) ??
-          (await db
-            .selectFrom("principal_group")
-            .select(["id", "key", "name"])
-            .where("id", "=", asGroup)
-            .where("tenant_id", "=", tenantId)
-            .executeTakeFirst());
-        if (!group) throw badRequest("`asGroup` is not a group of this tenant.");
-        return {
-          principalId: "00000000-0000-0000-0000-000000000000",
-          all: false,
-          groups: groupValues([group]),
-          attributes: {},
-        } satisfies DataScope;
-      }
-      if (as === undefined) return scope;
-      // Only someone who may see every row may look through another person's eyes.
-      if (!scope.all)
-        throw forbiddenBecause("This needs the permission to read every row of this table.");
-      const person = await db
-        .selectFrom("end_user")
-        .select("id")
-        .where("id", "=", as)
-        .where("tenant_id", "=", tenantId)
-        .executeTakeFirst();
-      if (!person) throw badRequest("`as` is not an end user of this tenant.");
-      return scopeFor(kernel, tenantId, { type: "end_user", id: person.id }, false);
-    }
+    ) => sharedSeenAs(kernel, tenantId, scope, as, asGroup);
 
     // ----- Definitions -----
 

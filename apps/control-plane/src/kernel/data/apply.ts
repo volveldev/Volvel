@@ -879,6 +879,59 @@ async function throughReference(
 }
 
 /**
+ * What is wrong with each rule of a policy that reads a column through references, against the
+ * workspace's active tables as they are now: at any step, a reference that is gone or is no
+ * reference, a table that is not there, a column it does not have or cannot be compared. Said by a
+ * deploy (`checkRulePaths`) and by a check of a model's rules before they are deployed (#670).
+ */
+export function rulePathProblems(
+  catalog: readonly CatalogTable[],
+  table: Pick<CatalogTable, "name" | "columns">,
+  policy: TablePolicy,
+): { index: number; message: string }[] {
+  if (policy.type !== "rules") return [];
+  const problems: { index: number; message: string }[] = [];
+  policy.rules.forEach((rule, index) => {
+    const name = conditionColumn(rule.when);
+    if (name === undefined) return;
+    const { column, through } = rulePath(name);
+    if (through === undefined) return;
+    const refuse = (message: string) => problems.push({ index, message });
+    const own = table.columns.find((one) => one.status === "active" && one.name === column);
+    if (own?.type !== "reference" || !own.referenceTable) {
+      refuse(
+        own
+          ? `"${name}" follows "${column}", which is a ${own.type} column, not a reference`
+          : `"${name}" follows "${column}", and "${table.name}" has no such column`,
+      );
+      return;
+    }
+    if (name.split(".").length > RULE_PATH_MAX_STEPS) {
+      refuse(`"${name}" takes more than ${RULE_PATH_MAX_STEPS} steps`);
+      return;
+    }
+    // Every table the path passes, as it is now: a column any step reads that is retired or
+    // renamed, or a reference on the way that no longer is one, is a problem with the path.
+    const tableNamed = (wanted: string) => {
+      const found = catalog.find((one) => one.status === "active" && one.name === wanted);
+      return (
+        found && {
+          name: found.name,
+          columns: Object.fromEntries(
+            found.columns
+              .filter((one) => one.status === "active")
+              .map((one) => [one.name, { type: one.type, references: one.referenceTable }]),
+          ),
+        }
+      );
+    };
+    const problem = rulePathProblem(rule.when, tableNamed(own.referenceTable), tableNamed);
+    if (problem) refuse(problem);
+  });
+  return problems;
+}
+
+/**
  * Refuses a workspace whose row rules read a column through references that do not lead
  * there: at any step, a reference that is gone or is no reference, a table that is not there, a column it
  * does not have or cannot be compared. Then compiles those rules again, so each reads the
@@ -894,50 +947,15 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
   for (const table of catalog) {
     const policy = table.policy as TablePolicy;
     if (policy.type !== "rules") continue;
-    let follows = false;
-    policy.rules.forEach((rule, index) => {
-      const name = conditionColumn(rule.when);
-      if (name === undefined) return;
-      const { column, through } = rulePath(name);
-      if (through === undefined) return;
-      follows = true;
-      const at = `/body/policy/rules/${index}/when/column`;
-      const refuse = (message: string) => {
-        refused.add(table.name);
-        issues.push({ path: at, message: `"${table.name}": ${message}` });
-      };
-      const own = table.columns.find((one) => one.status === "active" && one.name === column);
-      if (own?.type !== "reference" || !own.referenceTable) {
-        refuse(
-          own
-            ? `"${name}" follows "${column}", which is a ${own.type} column, not a reference`
-            : `"${name}" follows "${column}", and "${table.name}" has no such column`,
-        );
-        return;
-      }
-      if (name.split(".").length > RULE_PATH_MAX_STEPS) {
-        refuse(`"${name}" takes more than ${RULE_PATH_MAX_STEPS} steps`);
-        return;
-      }
-      // Every table the path passes, as it is now: a column any step reads that is retired or
-      // renamed, or a reference on the way that no longer is one, is a problem with the path.
-      const tableNamed = (wanted: string) => {
-        const found = catalog.find((one) => one.name === wanted);
-        return (
-          found && {
-            name: found.name,
-            columns: Object.fromEntries(
-              found.columns
-                .filter((one) => one.status === "active")
-                .map((one) => [one.name, { type: one.type, references: one.referenceTable }]),
-            ),
-          }
-        );
-      };
-      const problem = rulePathProblem(rule.when, tableNamed(own.referenceTable), tableNamed);
-      if (problem) refuse(problem);
-    });
-    if (follows) recompile.push(table);
+    if (!policy.rules.some((rule) => rulePath(conditionColumn(rule.when) ?? "").through)) continue;
+    recompile.push(table);
+    for (const problem of rulePathProblems(catalog, table, policy)) {
+      refused.add(table.name);
+      issues.push({
+        path: `/body/policy/rules/${problem.index}/when/column`,
+        message: `"${table.name}": ${problem.message}`,
+      });
+    }
   }
   if (issues.length > 0) {
     // The tables here, and each issue the table and the path: `"pets": "client.code" reads …`.
@@ -962,6 +980,69 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
 type Clause = ReturnType<typeof sql>;
 
 /**
+ * The pieces a table's row policy is compiled from: a column's physical name, the clause of a
+ * list of rules, and whether the claim may see every row. One compiler, for the policy a deploy
+ * creates and for a check of rules not yet deployed (`derivedReadClause`).
+ */
+function policyClauses(trx: Trx, role: string, schema: string, tableId: string) {
+  const physical = async (column: string) =>
+    sql.id(
+      (
+        await trx
+          .selectFrom("data_column")
+          .select("physical_name")
+          .where("table_id", "=", tableId)
+          .where("name", "=", column)
+          .where("status", "=", "active")
+          .executeTakeFirstOrThrow()
+      ).physical_name,
+    );
+  // Whoever may see every row is past every policy.
+  const everything = sql`coalesce((${CLAIM} ->> 'all')::boolean, false)`;
+  const clause = async (rule: RowRule) => {
+    const when = rule.when;
+    if ("everyone" in when) return sql`true`;
+    const path = rulePath(when.column);
+    if (path.through !== undefined) {
+      return throughReference(trx, role, schema, tableId, when.column, when);
+    }
+    const column = await physical(when.column);
+    if ("is" in when) {
+      // No one is nobody's: a request from no person matches no row.
+      return sql`(${SOMEONE} and ${column}::text = ${PRINCIPAL})`;
+    }
+    if ("in" in when) return sql`${column}::text in ${GROUPS}`;
+    // An attribute no one has is empty, and equals no row's empty text.
+    const wanted = attribute(when.equals.attribute);
+    return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
+  };
+  const any = async (rules: RowRule[]) =>
+    rules.length === 0 ? sql`false` : sql.join(await Promise.all(rules.map(clause)), sql` or `);
+  return { physical, any, everything };
+}
+
+/**
+ * The clause a derived table's `rows_read` policy keeps a row by, for a policy: compiled as
+ * `setPolicy` compiles it, and read from the claim of the transaction it runs in. A check of a
+ * model's rules before they are deployed (#670) filters the table by it, in a transaction it
+ * rolls back, since a rule that follows a reference creates its function.
+ */
+export async function derivedReadClause(
+  trx: Trx,
+  role: string,
+  schema: string,
+  tableId: string,
+  policy: TablePolicy,
+): Promise<Clause> {
+  const { physical, any, everything } = policyClauses(trx, role, schema, tableId);
+  return policy.type === "owner"
+    ? sql`${everything} or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})`
+    : policy.type === "rules"
+      ? sql`${everything} or ${await any(policy.rules)}`
+      : sql`true`;
+}
+
+/**
  * Replaces a table's row policy with the one its definition asks for. A derived table's policy
  * says who may read it; only its model's run may write it, under a claim whose `build` is the
  * table's catalog ID (decision 0012 §4), which a rename of the model keeps.
@@ -977,39 +1058,7 @@ async function setPolicy(
   for (const name of POLICY_NAMES) {
     await sql`drop policy if exists ${sql.id(name)} on ${target}`.execute(trx);
   }
-  const physical = async (column: string) =>
-    sql.id(
-      (
-        await trx
-          .selectFrom("data_column")
-          .select("physical_name")
-          .where("table_id", "=", table.id)
-          .where("name", "=", column)
-          .where("status", "=", "active")
-          .executeTakeFirstOrThrow()
-      ).physical_name,
-    );
-  // Whoever may see every row is past every policy.
-  const everything = sql`coalesce((${CLAIM} ->> 'all')::boolean, false)`;
-  const clause = async (rule: RowRule) => {
-    const when = rule.when;
-    if ("everyone" in when) return sql`true`;
-    const path = rulePath(when.column);
-    if (path.through !== undefined) {
-      return throughReference(trx, role, schema, table.id, when.column, when);
-    }
-    const column = await physical(when.column);
-    if ("is" in when) {
-      // No one is nobody's: a request from no person matches no row.
-      return sql`(${SOMEONE} and ${column}::text = ${PRINCIPAL})`;
-    }
-    if ("in" in when) return sql`${column}::text in ${GROUPS}`;
-    // An attribute no one has is empty, and equals no row's empty text.
-    const wanted = attribute(when.equals.attribute);
-    return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
-  };
-  const any = async (rules: RowRule[]) =>
-    rules.length === 0 ? sql`false` : sql.join(await Promise.all(rules.map(clause)), sql` or `);
+  const { physical, any, everything } = policyClauses(trx, role, schema, table.id);
   const to = sql.id(role);
   const readAndWrite = async (read: Clause, write: Clause) => {
     await sql`create policy rows_read on ${target} for select to ${to} using (${read})`.execute(
@@ -1034,11 +1083,7 @@ async function setPolicy(
     // A derived table is read as its rules say, and written only under the claim the runner signs
     // for this very table: not `all`, which every script without `.as()` holds, and not a person.
     await readAndWrite(
-      policy.type === "owner"
-        ? sql`${everything} or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})`
-        : policy.type === "rules"
-          ? sql`${everything} or ${await any(policy.rules)}`
-          : sql`true`,
+      await derivedReadClause(trx, role, schema, table.id, policy),
       sql`(${CLAIM} ->> 'build') = ${sql.lit(table.id)}`,
     );
   } else if (policy.type === "owner") {
