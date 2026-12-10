@@ -1,45 +1,63 @@
 import { outputColumns } from "@volvel/manifest";
 import {
   Button,
+  Dialog,
+  Menu,
   MultiSelectField,
   Notice,
   SegmentedControl,
   SelectField,
   TextField,
 } from "@volvel/ui";
-import { Save } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, CircleAlert, Ellipsis, Pencil, Play } from "lucide-react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
-import { PermissionTo } from "../kit/Can.tsx";
+import { PermissionTo, useMay } from "../kit/Can.tsx";
+import { DiffView } from "../kit/DiffView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { counted, listOf } from "../kit/format.ts";
 import { useHistory } from "../kit/history.ts";
+import { InPlaceText } from "../kit/InPlaceText.tsx";
 import { keysOf, useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
-import { SectionLabel } from "../kit/layout.tsx";
-import {
-  keptInRepositoryNotice,
-  type OwnedIn,
-  ownedIn,
-  takingOverKeptNotice,
-} from "../kit/ownership.ts";
-import { writeModeSentence } from "../kit/pipelines.tsx";
+import { useWide, WIDE } from "../kit/layout.tsx";
+import { objectHref } from "../kit/objects.tsx";
+import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
+import { PageHeader } from "../kit/PageHeader.tsx";
+import { ModelStatusPill, modelStatusOf, writeModeSentence } from "../kit/pipelines.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
-import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
+import { ReadOnlyBar, TakeOverBar } from "../kit/ReadOnlyBar.tsx";
+import { useRemoveDraft } from "../kit/RemoveDraftButton.tsx";
+import type { Reference } from "../kit/references.tsx";
+import { retryAfter } from "../kit/retry.ts";
 import { SchemaReading } from "../kit/SchemaReading.tsx";
 import {
   insertAtCursor,
+  LimitChip,
+  RowsTabs,
+  SqlAndRows,
   TableBrowser,
+  useWorkbenchMemory,
   WorkbenchFrame,
   type WorkbenchSchema,
 } from "../kit/SqlWorkbench.tsx";
-import { DraftMark, OwnershipTag } from "../kit/status.tsx";
+import { OwnershipTag } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { Page } from "../ListScreen.tsx";
@@ -53,9 +71,32 @@ import {
   useExtractPreview,
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
+import { factsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
-import { ModelPreview, previewLimit, usePreview } from "../pipelines/ModelPreview.tsx";
-import { type KnownColumn, ModelSettings } from "../pipelines/ModelSettings.tsx";
+import { type SettingsProps, SettingsSheet, SettingsTab } from "../pipelines/ModelEditors.tsx";
+import {
+  ModelPreview,
+  PreviewColumns,
+  previewLimit,
+  previewNote,
+  usePreview,
+} from "../pipelines/ModelPreview.tsx";
+import {
+  draftChanges,
+  lookbackMs,
+  RailAccess,
+  RailColumns,
+  RailDraft,
+  RailHowItUpdates,
+  RailLineage,
+  RailOpen,
+  RailPencil,
+  RailStatus,
+  RailTests,
+  RailWhenItRuns,
+} from "../pipelines/ModelRail.tsx";
+import { deployDraft, RunMenu } from "../pipelines/ModelRun.tsx";
+import type { KnownColumn } from "../pipelines/ModelSettings.tsx";
 import {
   folderOf,
   inSql,
@@ -68,6 +109,7 @@ import {
   type ModelCheckAnswer,
   type ModelExtract,
   type ModelIssue,
+  type ModelTrigger,
   replaceTableAt,
   starterCodeModel,
   starterExtract,
@@ -75,11 +117,13 @@ import {
   suggestedNames,
   tidyModel,
 } from "../pipelines/model.ts";
-import { navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
+import { Link, navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
+import { useStreamConnected } from "../stream.ts";
 import { useTaskEnd } from "../tasks.ts";
 import { type LimitsBody, LimitsFields, useCodeChoices } from "./CodeSettings.tsx";
 import { RepositorySource } from "./RepositorySource.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
+import type { Policy } from "./RowRules.tsx";
 
 const CodeEditor = lazy(() =>
   import("../editor/CodeEditor.tsx").then((module) => ({ default: module.CodeEditor })),
@@ -158,7 +202,7 @@ function OpenModel({
   const [loadError, setLoadError] = useState<unknown>();
   const [body, setBody] = useState<ModelBody>({ sql: "" });
   const [version, setVersion] = useState(0);
-  const [view, setView] = useUrlParam<"sql" | "source">("view", "sql");
+  const [view, setView] = useUrlParam<"sql" | "file">("view", "sql");
   const [reveal, setReveal] = useState<{ line: number; column?: number; at: number }>();
   const sqlEditor = useRef<CodeEditorHandle | null>(null);
   const codeEditor = useRef<CodeEditorHandle | null>(null);
@@ -173,6 +217,7 @@ function OpenModel({
   }, []);
   const [readingFailed, setReadingFailed] = useState<string>();
 
+  const [saveFailure, setSaveFailure] = useState<string>();
   const keep = useDraftSave<ModelBody, { revision: number; schemaTaskId?: string }>({
     send: (now, at) =>
       putDraft<{ revision: number; schemaTaskId?: string }>(
@@ -186,14 +231,12 @@ function OpenModel({
         setReadingFailed(undefined);
         setReading(answer.schemaTaskId);
       }
-      if (newest) {
-        notify.success(`${path} is saved as a draft. It is checked again when it is deployed.`, {
-          link: { label: "Review and deploy", href: `${link}/release` },
-        });
-      }
+      // Saved by itself: the header's Draft badge says so, not a toast on every change.
+      if (newest) setSaveFailure(undefined);
       void load(false);
     },
-    failed: (error) => notify.error(error),
+    // Said in the header, with Retry, where the person is looking (the autosave tries again).
+    failed: (error) => setSaveFailure(failureText(error)),
   });
 
   /** What is saved at the path now, put on the screen in place of what is there. */
@@ -343,10 +386,40 @@ function OpenModel({
   useNavigationGuard(keep.dirty, `Your changes to ${path} are not saved.`);
 
   const save = async () => {
-    if (readOnly || !ready) return;
-    await keep.save(true);
+    if (readOnly || !ready) return false;
+    return keep.save(true);
   };
-  useShortcut("save", () => void save(), { enabled: !readOnly });
+  // Saved by keyboard, as every editor saves; asked for, it is said (a change saved on its own is not).
+  // The same from the page and from inside the SQL or the code, whose editor takes ⌘S itself.
+  const saveAsked = async () => {
+    if (await save()) notify.success(`${path} is saved as a draft.`);
+  };
+  useShortcut("save", saveAsked, { enabled: !readOnly });
+  // A change is saved to the draft a moment after the last one, as the flow editor and the app
+  // builder save (#679: no Save button; the Draft badge says Saving…, then Not saved with Retry).
+  // A save that fails is tried again, waiting longer each time, and given up after five tries
+  // until the next change or Retry, so a lost connection is said, not hidden.
+  const failures = useRef(0);
+  const [gaveUp, setGaveUp] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `body` is the change that is waited after
+  useEffect(() => {
+    if (!keep.dirty || keep.saving || gaveUp || keep.clashed || readOnly || !ready) return;
+    const wait = failures.current === 0 ? 1200 : retryAfter(failures.current);
+    const timer = setTimeout(async () => {
+      if (await keep.save()) {
+        failures.current = 0;
+        return;
+      }
+      failures.current += 1;
+      if (failures.current >= 5) setGaveUp(true);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [keep.dirty, keep.saving, gaveUp, keep.clashed, readOnly, ready, body]);
+  const retrySave = () => {
+    failures.current = 0;
+    setGaveUp(false);
+    void keep.save();
+  };
 
   // ----- The check, as every deploy runs it, a moment after the last key. -----
   const [check, setCheck] = useState<ModelCheckAnswer & { sql: string }>();
@@ -501,23 +574,31 @@ function OpenModel({
     );
   };
 
-  // ----- The Source view: the file, written by the manifest's writer, loaded when first shown. -----
-  const [source, setSource] = useState<{ name: string; text: string; markers: Marker[] }>();
+  // ----- The File view: the files, written by the manifest's writer, loaded when first shown. -----
+  // `?view=source` was its address before it was called File (#679): it still opens it.
+  const fileView = view === "file" || (view as string) === "source";
+  const [files, setFiles] = useState<{ name: string; text: string; markers: Marker[] }[]>();
+  const [fileAt, setFileAt] = useState(0);
   useEffect(() => {
-    if (view !== "source") return;
+    if (!fileView) return;
     let current = true;
-    void import("../pipelines/modelSource.ts").then(({ modelFile, fileMarkers }) => {
+    void import("../pipelines/modelSource.ts").then(({ modelFiles, fileMarkers }) => {
       if (!current) return;
-      const file = modelFile(path, JSON.parse(asked) as ModelBody, {
+      const made = modelFiles(path, JSON.parse(asked) as ModelBody, {
         key: deployed?.key,
         title: deployed?.title,
       });
-      setSource({ ...file, markers: fileMarkers(file.name, file.text, problems) });
+      setFiles(
+        made.map((file, at) => ({
+          ...file,
+          markers: at === 0 ? fileMarkers(file.name, file.text, problems) : [],
+        })),
+      );
     });
     return () => {
       current = false;
     };
-  }, [view, asked, path, deployed?.key, deployed?.title, problems]);
+  }, [fileView, asked, path, deployed?.key, deployed?.title, problems]);
 
   const show = (at: { line: number; column?: number }) => {
     setView("sql");
@@ -540,6 +621,7 @@ function OpenModel({
     // As many rows as the preview's limit chip asks for (#494, #674).
     const limit = previewLimit(preview.limit, check?.preview?.mostRows ?? 1000);
     if (!schema.data?.maySql || sql.trim() === "") return;
+    setTab("preview");
     void preview.run(
       sql,
       { limit, mergeKey: body.writeMode === "merge" ? body.mergeKey : undefined },
@@ -547,11 +629,81 @@ function OpenModel({
     );
   };
 
-  if (loadError) return <ErrorState error={loadError as Error} onRetry={() => void load()} />;
-  if (schema.error) return <ErrorState error={schema.error} onRetry={schema.reload} />;
+  // ----- What the rail reads: the model's runs, its next runs, where alerts go, what reads it. -----
+  const streaming = useStreamConnected();
+  const statusAnswer = useLoad<ModelStatusList>(deployed ? `${root}/models/status` : null, {
+    every: streaming ? undefined : 10_000,
+  });
+  const facts = factsOf(statusAnswer.data).get(path);
+  const answered = statusAnswer.data?.models.find((one) => one.path === path);
+  const status = modelStatusOf(facts ?? { last: null });
+  const alerts = useLoad<{ default: { script?: string; notify?: string } }>(
+    `${root}/alert-settings`,
+  );
+  const readers = useLoad<{ items: Reference[] }>(
+    deployed || draft
+      ? `${root}/references?kind=table&name=${encodeURIComponent(path)}&drafts=true`
+      : null,
+  );
+  // The next runs of the triggers on screen, draft or deployed, as the scheduler works them out (#671).
+  const schedulesAsked = JSON.stringify(
+    (body.triggers ?? []).filter((one) => one.type === "schedule"),
+  );
+  const [nextRuns, setNextRuns] = useState<{ asked: string; runs: string[] }>();
+  useEffect(() => {
+    const schedules = JSON.parse(schedulesAsked) as ModelTrigger[];
+    if (schedules.length === 0) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      api
+        .post<{ nextRuns: string[] }>(`${root}/models/next-runs`, { triggers: schedules, count: 3 })
+        .then((answer) => current && setNextRuns({ asked: schedulesAsked, runs: answer.nextRuns }))
+        .catch(() => current && setNextRuns({ asked: schedulesAsked, runs: [] }));
+    }, CHECK_AFTER_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [root, schedulesAsked]);
+  const mayRun = useMay(root, "model_run:write")("model_run:write");
+
+  // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
+  const memory = useWorkbenchMemory(root, "model");
+  const setTab = memory.setTab;
+  const [editing, setEditing] = useState<"updates" | "runs" | "lineage">();
+  const [comparing, setComparing] = useState(false);
+  // Wide, the rail is a column of its own; narrower, it is the Settings tab beside Preview.
+  const railShown = useWide(WIDE.inspector);
+  const tablet = useWide(WIDE.rail);
+
+  const removal = useRemoveDraft({
+    root,
+    kind: MODEL.kind,
+    path,
+    noun: "model",
+    // biome-ignore lint/suspicious/noThenProperty: RemoveDraftButton's own name for what follows its words
+    then: "Its derived table and its rows stay, as every table's do.",
+    state: removing ? "removed" : draft ? "draft" : fromCode || kept ? "repository" : "deployed",
+    onDone: (did) => {
+      if (did === "discarded" && !deployed) {
+        navigate(`${link}/pipelines`, { replace: true });
+        return;
+      }
+      setTakingOver(false);
+      void load();
+    },
+  });
+
+  const page = (children: ReactNode) => (
+    <Page title={path} mono fill>
+      {children}
+    </Page>
+  );
+  if (loadError) return page(<ErrorState error={loadError as Error} onRetry={() => void load()} />);
+  if (schema.error) return page(<ErrorState error={schema.error} onRetry={schema.reload} />);
   if (opened === "missing") {
-    return (
-      <Page title="Model" description="">
+    return page(
+      <>
         <Notice tone="attention">
           There is no model at {path}. It was discarded or removed, or the address is wrong.
         </Notice>
@@ -561,414 +713,874 @@ function OpenModel({
             <Button onClick={() => navigate(`${link}/pipelines/new`)}>New model</Button>
           </div>
         ) : null}
-      </Page>
+      </>,
     );
   }
-  if (!opened || !schema.data) return <Loading what="the model" />;
+  if (!opened || !schema.data) return page(<Loading what="the model" />);
   const maySql = schema.data.maySql;
   const tableNames = [
     ...schema.data.tables.filter((table) => table.inSql !== false).map((table) => table.name),
     ...(graph.data?.models ?? []).map((one) => one.path),
   ].filter((one, at, all) => all.indexOf(one) === at && one !== path);
 
-  return (
-    <Page
-      title={path}
-      mono
-      description={
-        code
-          ? "A code model is TypeScript that yields rows, run on a worker. Volvel checks each row against its output and writes them into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
-          : extracting
-            ? "An extract copies a table of a data source into the table it builds, its derived table, at the same path, so SQL models can join it. The tenant's worker reads the source; Volvel writes the rows. A folder of models is a pipeline."
-            : "A model is one SELECT over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
-      }
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-center gap-2">
-          <DraftMark draft={draftState} />
-          <OwnershipTag place={place} />
-          <DraftPresence root={root} path={path} editing={!readOnly} noun="model" />
-        </span>
-        {readOnly ? null : <UndoRedo history={history} />}
-        {maySave && !kept ? (
-          <ResourceIdentity
-            root={root}
-            link={link}
-            row={{ path, kind: MODEL.kind, ownership: deployed?.ownership ?? "ui" }}
-            label="Rename"
-            unsaved={keep.dirty}
-            removing={removing}
-            onDone={(next) => {
-              if (next !== path) navigate(`${link}/pipelines/edit/${next}`);
-              else void load();
-            }}
-          />
-        ) : null}
-        {maySave ? (
-          <RemoveDraftButton
-            root={root}
-            kind={MODEL.kind}
-            path={path}
-            noun="model"
-            size="small"
-            then="Its derived table and its rows stay, as every table's do."
-            state={
-              removing ? "removed" : draft ? "draft" : fromCode || kept ? "repository" : "deployed"
-            }
-            onDone={(did) => {
-              if (did === "discarded" && !deployed) {
-                navigate(`${link}/pipelines`, { replace: true });
-                return;
-              }
-              void load();
-            }}
-          />
-        ) : null}
-        {/* Backfills what is deployed, so it is offered whatever the draft says (#530). */}
-        {deployed && !removing ? <BackfillButton root={root} link={link} path={path} /> : null}
-        {readOnly ? null : (
-          <Button
-            size="small"
-            variant="primary"
-            loading={keep.saving}
-            disabled={!keep.dirty && draft !== undefined}
-            onClick={() => void save()}
-            keys={keysOf("save")}
-          >
-            <Save aria-hidden="true" size={14} /> Save
-          </Button>
-        )}
-      </div>
+  const folder = folderOf(path);
+  const name = folder ? path.slice(folder.length + 1) : path;
+  const changes = draftChanges(deployed?.body, body);
+  const knownColumns = code ? codeColumns : extracting ? extractColumns : columns;
+  const inputNames = code
+    ? (body.reads ?? [])
+    : extracting
+      ? body.extract?.source && body.extract.table
+        ? [`${body.extract.source}.${body.extract.table}`]
+        : []
+      : (check?.inputs ?? []).filter((one) => one.kind !== "unknown").map((one) => one.name);
 
-      {kept && maySave ? (
-        <Notice
-          tone="attention"
-          action={
-            <Button size="small" onClick={() => setTakingOver(true)}>
-              Take it over
-            </Button>
-          }
-        >
-          {keptInRepositoryNotice("model")}
-        </Notice>
-      ) : place === "repository" && !fromCode && maySave && !removing ? (
-        <Notice tone="attention">{takingOverKeptNotice("model")}</Notice>
-      ) : fromCode ? (
-        <Notice tone="plain">
-          This model lives in the repository. Change it there and deploy: the console shows it as it
-          is deployed.
-        </Notice>
-      ) : !editable ? (
-        <Notice tone="plain">
-          Models are written in a dev workspace and promoted to this one, so they are not changed
-          here.
-        </Notice>
-      ) : !maySave ? (
-        <Notice tone="plain">
-          You can read this model but not change it: that takes{" "}
-          <PermissionTo permission="resource:write" />. Ask whoever manages roles in this tenant.
-        </Notice>
-      ) : null}
-      {removing ? (
-        <Notice tone="attention">
-          This model is removed in your drafts. Nothing changes until that draft is deployed. What
-          is shown is what is deployed now.
-        </Notice>
-      ) : null}
+  // What every editor of a part of the settings is given.
+  const settings: SettingsProps = {
+    root,
+    link,
+    path,
+    body,
+    deployed: deployed?.body,
+    change,
+    readOnly,
+    columns: knownColumns,
+    extract:
+      extracting && body.extract
+        ? { source: body.extract.source, table: body.extract.table }
+        : undefined,
+    tables: tableNames,
+    inputs: check?.inputs,
+    problems: problems.filter((problem) => !inSql(problem)),
+    onReveal: show,
+    version,
+    isNew: !deployed,
+    drafted: !deployed || draft !== undefined || keep.dirty,
+    code: code
+      ? {
+          reads: (
+            <MultiSelectField
+              label="Tables its code reads"
+              hint="It runs after the models it reads, and ctx.table reads only these."
+              value={body.reads ?? []}
+              options={[
+                ...tableNames.map((one) => ({ value: one, label: one })),
+                ...(body.reads ?? [])
+                  .filter((one) => !tableNames.includes(one))
+                  .map((one) => ({ value: one, label: `${one} (not found)` })),
+              ]}
+              disabled={readOnly}
+              placeholder="None"
+              onChange={(next) => change({ reads: next }, "the change to what it reads")}
+            />
+          ),
+          runsOn: (
+            <CodeRunsOn
+              root={root}
+              body={body}
+              readOnly={readOnly}
+              problems={problems}
+              change={(next) => change(next as ModelChange, "the change to how it runs", "runs")}
+            />
+          ),
+        }
+      : undefined,
+  };
+
+  // ----- Taking it over, discarding the draft, deploying it. -----
+  const takeOver = async () => {
+    setTakingOver(true);
+    // Take over makes the draft (board 07): what is deployed, kept in the console from its deploy.
+    await keep.save(true);
+  };
+  const deploy = async () => {
+    if (keep.dirty && !(await keep.save())) return;
+    const said =
+      draftState === "new"
+        ? "It is made, and its table with it."
+        : draftState === "removed"
+          ? "It is removed. Its table and its rows stay."
+          : changes.length > 0
+            ? `It changes ${listOf(changes)}.`
+            : "";
+    if (await deployDraft(root, path, said)) void load();
+  };
+
+  // ----- The header: the pipeline and the name, its status, its draft or where it is kept. -----
+  const saving =
+    gaveUp || (saveFailure && keep.dirty && !keep.saving)
+      ? "failed"
+      : keep.saving || keep.dirty
+        ? "saving"
+        : undefined;
+  const badge =
+    saving === "failed" ? (
+      <span
+        role="alert"
+        data-draft-badge="failed"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-inner border border-danger/40 bg-danger-soft px-1.5 py-0.5 text-meta text-danger"
+      >
+        <span title={saveFailure}>Not saved</span>
+        <button type="button" className="font-medium underline" onClick={retrySave}>
+          Retry
+        </button>
+      </span>
+    ) : saving === "saving" && !readOnly ? (
+      <span
+        data-draft-badge="saving"
+        aria-live="polite"
+        className="inline-flex shrink-0 items-center gap-1 rounded-inner border border-attention/40 bg-attention-soft px-1.5 py-0.5 text-meta text-attention"
+      >
+        <Pencil aria-hidden="true" size={14} /> Saving…
+      </span>
+    ) : draftState ? (
+      <span
+        data-draft-badge={draftState}
+        className="inline-flex shrink-0 items-center gap-1 rounded-inner border border-attention/40 bg-attention-soft px-1.5 py-0.5 text-meta text-attention"
+      >
+        <Pencil aria-hidden="true" size={14} />
+        {draftState === "removed"
+          ? "Removing"
+          : draftState === "new"
+            ? "Draft, never deployed"
+            : changes.length > 0
+              ? `Draft · ${counted(changes.length, "change")}`
+              : "Draft"}
+      </span>
+    ) : (
+      <span className="shrink-0">
+        <OwnershipTag place={place} />
+      </span>
+    );
+  const backfill = deployed && !removing && body.incremental?.by;
+  const more = [
+    ...(!tablet && draft && maySave
+      ? [{ label: "Deploy draft", onSelect: () => void deploy() }]
+      : []),
+    ...(maySave && removal.offered && (draft || !(fromCode || kept))
+      ? [
+          {
+            label: removal.words.button,
+            danger: draftState !== "removed",
+            separated: !tablet,
+            onSelect: () => void removal.run(null),
+          },
+        ]
+      : []),
+  ];
+  const header = (
+    <div className="flex shrink-0 flex-col border-line border-b px-4 pt-3 pb-2">
+      <PageHeader
+        compact
+        mono
+        title={
+          <>
+            {folder ? (
+              <>
+                <Link
+                  to={objectHref(link, "pipeline", folder)}
+                  className="text-ink-muted no-underline hover:underline"
+                >
+                  {folder}
+                </Link>
+                {/* Spaced by its margin, not by spaces: the heading reads as the path. */}
+                <span className="mx-2 text-ink-subtle">/</span>
+              </>
+            ) : null}
+            <span className="font-semibold" title={path}>
+              {name}
+            </span>
+          </>
+        }
+        state={
+          <>
+            {maySave && !kept && !fromCode && !removing ? (
+              <ResourceIdentity
+                root={root}
+                link={link}
+                row={{ path, kind: MODEL.kind, ownership: deployed?.ownership ?? "ui" }}
+                label="Name and path"
+                pencil
+                unsaved={keep.dirty}
+                removing={removing}
+                onDone={(next) => {
+                  if (next !== path) navigate(`${link}/pipelines/edit/${next}`);
+                  else void load();
+                }}
+              />
+            ) : null}
+            {/* Said once its runs are read: "Never built" is not said of one whose runs are loading. */}
+            {deployed && statusAnswer.data ? (
+              <span className="shrink-0 text-body-sm" data-model-status={status}>
+                <ModelStatusPill status={status} built={Boolean(facts?.last)} />
+              </span>
+            ) : null}
+            {badge}
+            <DraftPresence root={root} path={path} editing={!readOnly} noun="model" />
+          </>
+        }
+        actions={
+          <>
+            {readOnly || !tablet ? null : <UndoRedo history={history} />}
+            {/* Backfills what is deployed, so it is offered whatever the draft says (#530). */}
+            {tablet && backfill ? <BackfillButton root={root} link={link} path={path} /> : null}
+            <RunMenu
+              root={root}
+              link={link}
+              path={path}
+              deployed={deployed !== undefined && !removing}
+              drafted={draft !== undefined}
+              may={mayRun}
+            />
+            {tablet && draft && maySave ? (
+              <Button size="small" variant="primary" onClick={() => void deploy()}>
+                Deploy draft
+              </Button>
+            ) : null}
+            {more.length > 0 ? (
+              <Menu
+                label={<Ellipsis aria-hidden="true" size={16} />}
+                ariaLabel={`More for ${path}`}
+                align="end"
+                triggerClassName="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+                items={more}
+              />
+            ) : null}
+          </>
+        }
+        after={
+          <InPlaceText
+            value={body.description ?? ""}
+            label="What this table holds"
+            empty="Say what this table holds"
+            readOnly={readOnly}
+            onSave={(text) => change({ description: text || undefined }, "the description")}
+          />
+        }
+      />
+    </div>
+  );
+
+  // ----- What a person should know first, each said once, in a line. -----
+  const notices = (
+    <>
       {keep.clashed ? (
         <DraftClash what="model" mine={() => body.sql} onTake={() => load()} />
       ) : null}
       {check?.finding ? <FindingNotice finding={check.finding} link={link} /> : null}
+    </>
+  );
+  // The thin bar above the SQL (board 05): why it is read only, and the way to change it here.
+  const bar = fromCode ? (
+    <TakeOverBar edge noun="model" name={path} how="code" />
+  ) : kept ? (
+    <TakeOverBar
+      edge
+      noun="model"
+      name={path}
+      how="kept"
+      onTakeOver={maySave ? takeOver : undefined}
+    />
+  ) : removing ? (
+    <ReadOnlyBar
+      edge
+      action={
+        maySave ? (
+          <Button size="small" onClick={() => void removal.run(null)}>
+            {removal.words.button}
+          </Button>
+        ) : undefined
+      }
+    >
+      Read-only. This model is removed in your drafts; what is shown is what is deployed now.
+    </ReadOnlyBar>
+  ) : !editable ? (
+    <ReadOnlyBar edge>
+      Read-only. Models are written in a dev workspace and promoted to this one.
+    </ReadOnlyBar>
+  ) : !maySave ? (
+    <ReadOnlyBar edge>
+      Read-only. Changing a model takes <PermissionTo permission="resource:write" />.
+    </ReadOnlyBar>
+  ) : null;
 
-      {/* The workbench's table browser, the one Queries has (#674, POLISH-002). A name goes into
-          the SQL; a code model or an extract has no SQL to put it in, and reads it from here. */}
-      <WorkbenchFrame
-        sticky
-        browser={
-          <TableBrowser
-            root={root}
-            link={link}
-            schema={schema}
-            leaveOut={path}
-            {...(code || extracting || readOnly || view !== "sql"
-              ? {}
-              : {
-                  onInsert: (name: string) =>
-                    insertAtCursor(sqlEditor, name, latest.current.sql ?? "", changeSql),
-                })}
-          />
-        }
-      >
-        <div className="relative flex min-w-0 flex-col gap-5 lg:ps-4 xl:flex-row xl:items-start">
-          <ApplyingNotice applying={applying} />
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+  // ----- The SQL, or the code, or the extract; and the File view. -----
+  const firstTab = code ? "Code" : extracting ? "Extract" : "SQL";
+  const filePath = files?.[fileAt]?.name ?? files?.[0]?.name;
+  const toolbar = (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-line border-b px-3 py-1.5">
+      <SegmentedControl
+        label="Show"
+        size="small"
+        value={fileView ? "file" : "sql"}
+        options={[
+          { value: "sql", label: firstTab },
+          { value: "file", label: "File" },
+        ]}
+        onChange={(next) => setView(next as "sql" | "file")}
+      />
+      {fileView && filePath ? (
+        <code
+          className="min-w-0 truncate font-mono text-code-sm text-ink-muted"
+          title={`platform/${filePath}`}
+        >
+          platform/{filePath}
+        </code>
+      ) : null}
+      <span className="flex-1" />
+      <CheckLine check={check} failed={checkFailed} />
+      {code || extracting ? null : (
+        <Button
+          size="small"
+          loading={Boolean(preview.state.started)}
+          disabled={!maySql || sql.trim() === ""}
+          onClick={runPreview}
+          keys={keysOf("run")}
+        >
+          <Play aria-hidden="true" size={14} /> Preview
+        </Button>
+      )}
+    </div>
+  );
+  const editorPane = (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ApplyingNotice applying={applying} />
+      {toolbar}
+      {bar}
+      {fileView ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {files && files.length > 1 ? (
+            <div className="shrink-0 px-3 pt-1.5">
               <SegmentedControl
-                label="Show"
+                label="Which file"
                 size="small"
-                value={view}
-                options={[
-                  { value: "sql", label: code ? "Code" : extracting ? "Extract" : "SQL" },
-                  { value: "source", label: "Source" },
-                ]}
-                onChange={(next) => setView(next)}
+                value={String(fileAt)}
+                options={files.map((file, at) => ({
+                  value: String(at),
+                  label: file.name.slice(file.name.lastIndexOf("/") + 1),
+                }))}
+                onChange={(next) => setFileAt(Number(next))}
               />
-              <CheckLine check={check} failed={checkFailed} />
             </div>
-            {code ? (
-              <div className={view === "sql" ? "flex flex-col gap-2" : "hidden"}>
-                {body.source ? (
-                  <Suspense fallback={<Loading />}>
-                    <CodeEditor
-                      label={`Code of ${path}`}
-                      handle={codeEditor}
-                      language="typescript"
-                      path={`models/${path}.model.ts`}
-                      declarations={declarations}
-                      value={body.source.code}
-                      onChange={changeCode}
-                      readOnly={readOnly}
-                      height="24rem"
-                      onMarkers={setCodeMarkers}
-                      onRun={readOnly ? undefined : () => startCodePreview.current()}
-                      onSave={readOnly ? undefined : () => void save()}
-                      reveal={reveal}
-                    />
-                  </Suspense>
-                ) : (
-                  // Kept in the repository: its code is in the bundle, read-only here.
-                  <RepositorySource root={root} path={path} />
-                )}
-                <SchemaReading
-                  waiting={describing.waiting}
-                  slow={describing.slow}
-                  failed={readingFailed}
+          ) : null}
+          {files ? (
+            <div className="min-h-0 flex-1">
+              <Suspense fallback={<Loading />}>
+                <CodeEditor
+                  key={fileAt}
+                  label={`File of ${path}`}
+                  language={files[fileAt]?.name.endsWith(".ts") ? "typescript" : "yaml"}
+                  path={`models/${files[fileAt]?.name ?? `${path}.model.yaml`}`}
+                  value={files[fileAt]?.text ?? ""}
+                  readOnly
+                  height="100%"
+                  problems={files[fileAt]?.markers ?? []}
                 />
-                {codeMarkers.length > 0 ? (
-                  <section aria-label="Problems in the code" className="flex flex-col gap-1">
-                    <CodeProblemList
-                      markers={codeMarkers}
-                      build={[]}
-                      onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
-                    />
-                  </section>
-                ) : null}
-              </div>
-            ) : null}
-            {extracting && body.extract ? (
-              <div className={view === "sql" ? "flex min-w-0 flex-col gap-5" : "hidden"}>
-                <ExtractSourceFields
-                  link={link}
-                  reads={sourceReads}
-                  source={body.extract.source}
-                  table={body.extract.table}
+              </Suspense>
+            </div>
+          ) : (
+            <Loading what="the file" />
+          )}
+        </div>
+      ) : code ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1">
+            {body.source ? (
+              <Suspense fallback={<Loading />}>
+                <CodeEditor
+                  label={`Code of ${path}`}
+                  handle={codeEditor}
+                  language="typescript"
+                  path={`models/${path}.model.ts`}
+                  declarations={declarations}
+                  value={body.source.code}
+                  onChange={changeCode}
                   readOnly={readOnly}
-                  problems={problems}
-                  onSource={(next) =>
-                    changeExtract({ source: next, table: "" }, "the data source it copies")
-                  }
-                  onTable={pickTable}
+                  height="100%"
+                  onMarkers={setCodeMarkers}
+                  onRun={readOnly ? undefined : () => startCodePreview.current()}
+                  onSave={readOnly ? undefined : () => void saveAsked()}
+                  reveal={reveal}
                 />
-                {(() => {
-                  const found = sourceReads.read.data?.items.find(
-                    (one) => one.name === body.extract?.table,
-                  );
-                  return found && body.extract ? (
-                    <ExtractColumnFields
-                      extract={body.extract}
-                      table={found}
-                      readOnly={readOnly}
-                      problems={problems}
-                      lines={check?.extract?.lines ?? []}
-                      onChange={changeExtract}
-                    />
-                  ) : null;
-                })()}
-              </div>
-            ) : null}
-            {code || extracting ? null : (
-              <div className={view === "sql" ? "" : "hidden"}>
-                <Suspense fallback={<Loading />}>
-                  <CodeEditor
-                    label={`SQL of ${path}`}
-                    handle={sqlEditor}
-                    language="sql"
-                    path={`models/${path}.sql`}
-                    value={sql}
-                    onChange={changeSql}
-                    readOnly={readOnly}
-                    height="18rem"
-                    problems={sqlMarkers}
-                    onRun={runPreview}
-                    onSave={() => void save()}
-                    reveal={reveal}
-                  />
-                </Suspense>
-              </div>
-            )}
-            {view === "source" ? (
-              <div className="flex flex-col gap-2">
-                <p className="m-0 text-body-sm text-ink-muted">
-                  The file as it is committed to the repository
-                  {source ? (
-                    <>
-                      , at <code className="font-mono text-code">platform/{source.name}</code>
-                    </>
-                  ) : null}
-                  {code ? (
-                    <>
-                      , beside its code in{" "}
-                      <code className="font-mono text-code">{path}.model.ts</code>. Every setting of
-                      the drawer is in it. Change it in the code and the drawer.
-                    </>
-                  ) : extracting ? (
-                    ". Every setting of the extract and the drawer is in it. Change it there."
-                  ) : (
-                    ". Every setting of the drawer is in it. Change it in the SQL and the drawer."
-                  )}
-                </p>
-                {source ? (
-                  <Suspense fallback={<Loading />}>
-                    <CodeEditor
-                      label={`File of ${path}`}
-                      language="yaml"
-                      path={`models/${path}.model.yaml`}
-                      value={source.text}
-                      readOnly
-                      height="18rem"
-                      problems={source.markers}
-                    />
-                  </Suspense>
-                ) : (
-                  <Loading what="the file" />
-                )}
-              </div>
-            ) : null}
-            <ProblemList problems={problems} onShow={show} onUse={readOnly ? undefined : putName} />
-            {code ? (
-              // Shown to whoever may edit the model, as saving its draft is (decision 0017 §8).
-              readOnly ? null : (
-                <section className="flex flex-col gap-2">
-                  <SectionLabel>Preview</SectionLabel>
-                  <CodePreview
-                    preview={codePreview}
-                    trigger={startCodePreview}
-                    path={path}
-                    code={body.source?.code ?? ""}
-                    columns={codeColumns ?? []}
-                    pool={body.worker}
-                    limitSeconds={body.timeoutSeconds}
-                    dirty={keep.dirty || !draft}
-                    describing={describing.waiting}
-                    describeFailed={readingFailed !== undefined}
-                    onSaveFirst={() => keep.save(true)}
-                    onPlace={show}
-                  />
-                </section>
-              )
-            ) : extracting && body.extract ? (
-              <section className="flex flex-col gap-2">
-                <SectionLabel>Preview</SectionLabel>
-                <ExtractPreview
-                  preview={extractPreview}
-                  extract={body.extract}
-                  pool={sourceReads.read.data?.pool ?? null}
-                  link={link}
-                  ready={
-                    !body.extract.source
-                      ? "Choose a data source to preview its rows."
-                      : !body.extract.table
-                        ? "Choose a table to preview its rows."
-                        : !sourceReads.read.data?.bound
-                          ? "The data source is not set up here."
-                          : !sourceReads.read.data.items.some(
-                                (one) => one.name === body.extract?.table,
-                              )
-                            ? "Read the source's tables to preview this one."
-                            : undefined
-                  }
-                />
-              </section>
+              </Suspense>
             ) : (
-              <section className="flex flex-col gap-2">
-                <SectionLabel>Preview</SectionLabel>
-                <ModelPreview
-                  preview={preview}
-                  sql={sql}
-                  mergeKey={body.mergeKey}
-                  writeMode={body.writeMode ?? "replace"}
-                  limits={check?.preview}
-                  maySql={maySql}
-                  onPlace={show}
-                />
-              </section>
+              // Kept in the repository: its code is in the bundle, read-only here.
+              <div className="h-full overflow-y-auto p-3">
+                <RepositorySource root={root} path={path} />
+              </div>
             )}
           </div>
-          <aside
-            aria-label="The model's settings"
-            className="flex w-full shrink-0 flex-col gap-5 xl:w-80"
-          >
-            <ModelSettings
-              root={root}
-              link={link}
-              path={path}
-              body={body}
-              deployed={deployed?.body}
-              change={change}
-              readOnly={readOnly}
-              columns={code ? codeColumns : extracting ? extractColumns : columns}
-              extract={
-                extracting && body.extract
-                  ? { source: body.extract.source, table: body.extract.table }
-                  : undefined
-              }
-              tables={tableNames}
-              inputs={check?.inputs}
-              problems={problems.filter((problem) => !inSql(problem))}
-              onReveal={show}
-              version={version}
-              isNew={!deployed}
-              drafted={!deployed || draft !== undefined || keep.dirty}
-              code={
-                code
-                  ? {
-                      reads: (
-                        <MultiSelectField
-                          label="Tables its code reads"
-                          hint="Its inputs on the graph: it runs after the models it reads, and ctx.table reads only these."
-                          value={body.reads ?? []}
-                          options={[
-                            ...tableNames.map((name) => ({ value: name, label: name })),
-                            ...(body.reads ?? [])
-                              .filter((name) => !tableNames.includes(name))
-                              .map((name) => ({ value: name, label: `${name} (not found)` })),
-                          ]}
-                          disabled={readOnly}
-                          placeholder="None"
-                          onChange={(next) =>
-                            change({ reads: next }, "the change to what it reads")
-                          }
-                        />
-                      ),
-                      runsOn: (
-                        <CodeRunsOn
-                          root={root}
-                          body={body}
-                          readOnly={readOnly}
-                          problems={problems}
-                          change={(next) =>
-                            change(next as ModelChange, "the change to how it runs", "runs")
-                          }
-                        />
-                      ),
-                    }
-                  : undefined
-              }
-            />
-          </aside>
+          <SchemaReading
+            waiting={describing.waiting}
+            slow={describing.slow}
+            failed={readingFailed}
+          />
+          {codeMarkers.length > 0 ? (
+            <section
+              aria-label="Problems in the code"
+              className="flex max-h-32 shrink-0 flex-col gap-1 overflow-y-auto px-3 py-2"
+            >
+              <CodeProblemList
+                markers={codeMarkers}
+                build={[]}
+                onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
+              />
+            </section>
+          ) : null}
         </div>
-      </WorkbenchFrame>
-    </Page>
+      ) : extracting && body.extract ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-3">
+          <ExtractSourceFields
+            link={link}
+            reads={sourceReads}
+            source={body.extract.source}
+            table={body.extract.table}
+            readOnly={readOnly}
+            problems={problems}
+            onSource={(next) =>
+              changeExtract({ source: next, table: "" }, "the data source it copies")
+            }
+            onTable={pickTable}
+          />
+          {(() => {
+            const found = sourceReads.read.data?.items.find(
+              (one) => one.name === body.extract?.table,
+            );
+            return found && body.extract ? (
+              <ExtractColumnFields
+                extract={body.extract}
+                table={found}
+                readOnly={readOnly}
+                problems={problems}
+                lines={check?.extract?.lines ?? []}
+                onChange={changeExtract}
+              />
+            ) : null;
+          })()}
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={<Loading />}>
+            <CodeEditor
+              label={`SQL of ${path}`}
+              handle={sqlEditor}
+              language="sql"
+              path={`models/${path}.sql`}
+              value={sql}
+              onChange={changeSql}
+              readOnly={readOnly}
+              height="100%"
+              problems={sqlMarkers}
+              onRun={runPreview}
+              onSave={() => void saveAsked()}
+              reveal={reveal}
+            />
+          </Suspense>
+        </div>
+      )}
+      {problems.length > 0 ? (
+        <div className="max-h-36 shrink-0 overflow-y-auto border-line border-t px-3 py-2">
+          <ProblemList problems={problems} onShow={show} onUse={readOnly ? undefined : putName} />
+        </div>
+      ) : null}
+    </div>
+  );
+
+  // ----- The rail: the model's settings as sentences, in a fixed order (#679). -----
+  const pencil = (part: "updates" | "runs" | "lineage", label: string) => (
+    <RailPencil label={label} readOnly={readOnly} onClick={() => setEditing(part)} />
+  );
+  const tabLink = (id: "columns" | "tests" | "access", label: string) => (
+    <RailOpen label={label} onClick={() => setTab(id)} />
+  );
+  const lastRun = facts?.last;
+  const kept0 = answered?.kept;
+  const lookback = lookbackMs(body.incremental?.lookback);
+  const watermark = kept0?.watermark ? new Date(kept0.watermark) : undefined;
+  const rewritesFrom =
+    kept0 &&
+    body.incremental?.by === kept0.by &&
+    watermark &&
+    !Number.isNaN(watermark.getTime()) &&
+    lookback
+      ? new Date(watermark.getTime() - lookback)
+      : undefined;
+  const alertsTo = alerts.error
+    ? undefined
+    : alerts.data
+      ? (alerts.data.default.notify ?? alerts.data.default.script ?? null)
+      : undefined;
+  const rail = (
+    <div className="flex min-w-0 flex-col gap-3" data-model-rail="">
+      <RailStatus
+        link={link}
+        deployed={deployed !== undefined}
+        loading={!statusAnswer.data}
+        failed={Boolean(statusAnswer.error && !statusAnswer.data)}
+        onRetry={() => void statusAnswer.reload()}
+        status={
+          statusAnswer.data
+            ? {
+                status,
+                facts,
+                nextRuns:
+                  answered && "nextRuns" in answered
+                    ? ((answered as { nextRuns?: string[] }).nextRuns ?? [])
+                    : facts?.nextRunAt
+                      ? [facts.nextRunAt]
+                      : [],
+                inputs: inputNames,
+                since: facts?.current
+                  ? ((facts.current as { startedAt?: string | null }).startedAt ?? null)
+                  : null,
+              }
+            : undefined
+        }
+        mode={(deployed?.body ?? body).writeMode ?? "replace"}
+      />
+      {draftState ? (
+        <RailDraft
+          state={draftState}
+          changes={changes}
+          onCompare={() => setComparing(true)}
+          more={
+            maySave && removal.offered
+              ? [
+                  {
+                    label: removal.words.button,
+                    danger: draftState !== "removed",
+                    onSelect: () => void removal.run(null),
+                  },
+                ]
+              : []
+          }
+        />
+      ) : null}
+      <RailHowItUpdates
+        body={body}
+        copies={extracting}
+        rewritesFrom={rewritesFrom}
+        edit={pencil("updates", "Change how it updates")}
+      />
+      <RailWhenItRuns
+        body={body}
+        inputs={inputNames}
+        nextRuns={nextRuns?.asked === schedulesAsked ? nextRuns.runs : undefined}
+        paused={
+          facts?.paused
+            ? facts.pausedBy === "folder"
+              ? "its pipeline"
+              : facts.pausedBy === "workspace"
+                ? "its workspace"
+                : facts.pausedBy === "instance"
+                  ? "the instance"
+                  : "this model"
+            : undefined
+        }
+        alertsTo={alertsTo}
+        alertsLink={`${link}/alerts`}
+        extract={extracting}
+        code={code}
+        edit={pencil("runs", "Change when it runs")}
+      />
+      <RailLineage
+        link={link}
+        reads={
+          code
+            ? (body.reads ?? []).map((one) => ({
+                name: one,
+                kind: (graph.data?.models ?? []).some((model) => model.path === one)
+                  ? ("model" as const)
+                  : ("table" as const),
+              }))
+            : extracting
+              ? body.extract?.source && body.extract.table
+                ? [
+                    {
+                      name: `${body.extract.source}.${body.extract.table}`,
+                      kind: "source" as const,
+                      to: `${link}/sources/${body.extract.source}?item=${encodeURIComponent(body.extract.table)}`,
+                    },
+                  ]
+                : []
+              : check?.inputs.map((input) => ({
+                  name: input.name,
+                  kind: input.kind,
+                  onReveal: () => show({ line: input.line, column: input.column }),
+                }))
+        }
+        readBy={
+          !deployed && !draft
+            ? []
+            : readers.data
+              ? readers.data.items
+                  .filter(
+                    (one, at, all) =>
+                      all.findIndex(
+                        (other) => other.by.path === one.by.path && other.by.kind === one.by.kind,
+                      ) === at,
+                  )
+                  .map((one) => ({
+                    name: one.by.path,
+                    kind: one.by.kind === "model" ? ("model" as const) : ("other" as const),
+                    to: objectHref(link, one.by.kind, one.by.path),
+                  }))
+              : undefined
+        }
+        from={code ? "Runs after what it reads." : extracting ? undefined : "From the SQL."}
+        edit={code ? pencil("lineage", "Change what it reads") : undefined}
+      />
+      <RailColumns
+        columns={knownColumns?.map((one) => one.name)}
+        body={body}
+        open={tabLink("columns", "Columns")}
+      />
+      <RailTests
+        tests={(body.tests ?? []).length}
+        reading={deployed !== undefined && !statusAnswer.data && !statusAnswer.error}
+        changed={JSON.stringify(deployed?.body.tests ?? []) !== JSON.stringify(body.tests ?? [])}
+        last={
+          lastRun?.status === "succeeded"
+            ? { passed: true, at: facts?.lastFinishedAt ?? null }
+            : lastRun?.status === "tests_failed"
+              ? { passed: false, at: facts?.lastFinishedAt ?? null }
+              : undefined
+        }
+        open={tabLink("tests", "Tests")}
+      />
+      <RailAccess policy={body.rules as Policy | undefined} open={tabLink("access", "Access")} />
+    </div>
+  );
+
+  // ----- Under the SQL: the preview, and the lists of the model, each a tab. -----
+  const rulesCount =
+    body.rules && (body.rules as Policy).type === "rules"
+      ? ((body.rules as Extract<Policy, { type: "rules" }>).rules.length ?? 0)
+      : undefined;
+  const previewTab = code ? (
+    readOnly ? (
+      <p className="m-0 px-3 py-3 text-body-sm text-ink-muted">
+        A code model's preview runs its code, for whoever may change it.
+      </p>
+    ) : (
+      <div className="px-3 py-3">
+        <CodePreview
+          preview={codePreview}
+          trigger={startCodePreview}
+          path={path}
+          code={body.source?.code ?? ""}
+          columns={codeColumns ?? []}
+          pool={body.worker}
+          limitSeconds={body.timeoutSeconds}
+          dirty={keep.dirty || !draft}
+          describing={describing.waiting}
+          describeFailed={readingFailed !== undefined}
+          onSaveFirst={() => keep.save(true)}
+          onPlace={show}
+        />
+      </div>
+    )
+  ) : extracting && body.extract ? (
+    <div className="px-3 py-3">
+      <ExtractPreview
+        preview={extractPreview}
+        extract={body.extract}
+        pool={sourceReads.read.data?.pool ?? null}
+        link={link}
+        ready={
+          !body.extract.source
+            ? "Choose a data source to preview its rows."
+            : !body.extract.table
+              ? "Choose a table to preview its rows."
+              : !sourceReads.read.data?.bound
+                ? "The data source is not set up here."
+                : !sourceReads.read.data.items.some((one) => one.name === body.extract?.table)
+                  ? "Read the source's tables to preview this one."
+                  : undefined
+        }
+      />
+    </div>
+  ) : (
+    <ModelPreview
+      preview={preview}
+      sql={sql}
+      mergeKey={body.mergeKey}
+      writeMode={body.writeMode ?? "replace"}
+      limits={check?.preview}
+      maySql={maySql}
+      onPlace={show}
+    />
+  );
+  const testCount = (body.tests ?? []).length;
+  const rows = (
+    <RowsTabs
+      root={root}
+      screen="model"
+      label="The model's preview and settings"
+      value={memory.tab}
+      onChange={setTab}
+      tabs={[
+        {
+          id: "preview",
+          label: "Preview",
+          ...(previewNote(preview) ? { note: previewNote(preview) as string } : {}),
+          content: previewTab,
+        },
+        {
+          id: "columns",
+          label: "Columns",
+          ...(knownColumns ? { count: knownColumns.length } : {}),
+          content: (
+            <SettingsTab
+              part="columns"
+              settings={settings}
+              before={code || extracting ? null : <PreviewColumns answer={preview.state.answer} />}
+            />
+          ),
+        },
+        {
+          id: "tests",
+          label: "Tests",
+          ...(testCount > 0
+            ? {
+                note:
+                  lastRun?.status === "succeeded" &&
+                  !(JSON.stringify(deployed?.body.tests ?? []) !== JSON.stringify(body.tests ?? []))
+                    ? `${testCount} pass`
+                    : counted(testCount, "test"),
+              }
+            : {}),
+          content: <SettingsTab part="tests" settings={settings} />,
+        },
+        {
+          id: "access",
+          label: "Access",
+          ...(rulesCount !== undefined ? { note: counted(rulesCount, "rule") } : {}),
+          content: <SettingsTab part="access" settings={settings} />,
+        },
+        ...(railShown
+          ? []
+          : [
+              {
+                id: "settings",
+                label: "Settings",
+                content: <div className="px-3 py-3">{rail}</div>,
+              },
+            ]),
+      ]}
+      end={
+        code || extracting || !maySql ? (
+          <span />
+        ) : (
+          <LimitChip
+            value={previewLimit(preview.limit, check?.preview?.mostRows ?? 1000)}
+            most={check?.preview?.mostRows ?? 1000}
+            onChange={preview.setLimit}
+          />
+        )
+      }
+    />
+  );
+
+  const editorLabel =
+    editing === "updates"
+      ? "How it updates"
+      : editing === "runs"
+        ? "When it runs"
+        : "What it reads";
+  return (
+    <WorkbenchFrame
+      browser={
+        <TableBrowser
+          root={root}
+          link={link}
+          schema={schema}
+          leaveOut={path}
+          {...(code || extracting || readOnly || fileView
+            ? {}
+            : {
+                onInsert: (one: string) =>
+                  insertAtCursor(sqlEditor, one, latest.current.sql ?? "", changeSql),
+              })}
+        />
+      }
+    >
+      <section
+        aria-label={`The model ${path}`}
+        className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas"
+      >
+        {header}
+        <div className="flex shrink-0 flex-col gap-2 empty:hidden [&:not(:empty)]:px-4 [&:not(:empty)]:py-2">
+          {notices}
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <SqlAndRows sql={editorPane} rows={rows} />
+          </div>
+          {railShown ? (
+            <aside
+              aria-label="The model's settings"
+              className="w-80 shrink-0 overflow-y-auto border-line border-l px-3 py-3 2xl:w-[22rem]"
+            >
+              {rail}
+            </aside>
+          ) : null}
+        </div>
+      </section>
+      <SettingsSheet
+        open={editing !== undefined}
+        onClose={() => setEditing(undefined)}
+        title={editorLabel}
+        part={editing ?? "updates"}
+        settings={settings}
+      />
+      <Dialog
+        open={comparing}
+        onClose={() => setComparing(false)}
+        title={`Compare ${path} with what is deployed`}
+        size="wide"
+      >
+        {comparing && deployed ? (
+          <CompareWithDeployed path={path} deployed={deployed} now={body} />
+        ) : null}
+      </Dialog>
+    </WorkbenchFrame>
+  );
+}
+
+/** The model's file as deployed, beside the draft's, line by line (F10: the same writer). */
+function CompareWithDeployed({
+  path,
+  deployed,
+  now,
+}: {
+  path: string;
+  deployed: Deployed;
+  now: ModelBody;
+}) {
+  const [texts, setTexts] = useState<{ before: string; after: string }>();
+  useEffect(() => {
+    let current = true;
+    void import("../pipelines/modelSource.ts").then(({ modelFile }) => {
+      if (!current) return;
+      const options = { key: deployed.key, title: deployed.title };
+      setTexts({
+        before: modelFile(path, deployed.body, options).text,
+        after: modelFile(path, tidyModel(now) as ModelBody, options).text,
+      });
+    });
+    return () => {
+      current = false;
+    };
+  }, [path, deployed, now]);
+  if (!texts) return <Loading what="the files" />;
+  return (
+    <DiffView
+      before={texts.before}
+      after={texts.after}
+      beforeLabel="Deployed"
+      afterLabel="Your draft"
+    />
   );
 }
 
@@ -1021,15 +1633,20 @@ function CheckLine({
   }
   if (!check) return <span className="text-body-sm text-ink-muted">Checking…</span>;
   const n = check.problems.length;
+  // Short, as board 05 says it: the checks a deploy runs pass, or how many problems it would refuse.
   return (
     <span
       aria-live="polite"
       data-check={n === 0 ? "passes" : "fails"}
-      className={`text-body-sm ${n === 0 ? "text-success" : "text-danger"}`}
+      title={n === 0 ? "Passes the checks a deploy runs." : "A deploy would refuse it."}
+      className={`inline-flex items-center gap-1 text-body-sm ${n === 0 ? "text-success" : "text-danger"}`}
     >
-      {n === 0
-        ? "Passes the checks a deploy runs."
-        : `${n} ${n === 1 ? "problem" : "problems"} a deploy would refuse.`}
+      {n === 0 ? (
+        <Check aria-hidden="true" size={14} />
+      ) : (
+        <CircleAlert aria-hidden="true" size={14} />
+      )}
+      {n === 0 ? "Checks pass" : `${n} ${n === 1 ? "problem" : "problems"}`}
     </span>
   );
 }

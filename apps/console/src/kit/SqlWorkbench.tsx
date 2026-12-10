@@ -435,19 +435,7 @@ export function TableBrowser({
  * pane whose width is kept and that folds to the left edge. On a tablet it is a button at the left
  * edge that opens it over the SQL. On a phone the browser, the SQL and the rows stack.
  */
-export function WorkbenchFrame({
-  browser,
-  children,
-  sticky = false,
-}: {
-  browser: ReactNode;
-  children: ReactNode;
-  /**
-   * The frame is in a page that scrolls, not one that fills the window: the browser stays in
-   * view beside what scrolls, with a height of its own (the model editor, until #679).
-   */
-  sticky?: boolean;
-}) {
+export function WorkbenchFrame({ browser, children }: { browser: ReactNode; children: ReactNode }) {
   const wide = useWide(WIDE.panel);
   const tablet = useWide(WIDE.rail);
   const [over, setOver] = useState(false);
@@ -467,18 +455,8 @@ export function WorkbenchFrame({
         minSecond={480}
         collapsible="first"
         paneLabels={{ first: "the tables", second: "the SQL" }}
-        className={sticky ? "" : "min-h-0 flex-1"}
-        first={
-          <div
-            className={`flex min-h-0 flex-col border-line border-r ${
-              sticky
-                ? "sticky top-0 h-[calc(100dvh-10rem)] overflow-hidden rounded-s-control border-y border-s"
-                : "flex-1"
-            }`}
-          >
-            {browser}
-          </div>
-        }
+        className="min-h-0 flex-1"
+        first={<div className="flex min-h-0 flex-1 flex-col border-line border-r">{browser}</div>}
         second={children}
       />
     );
@@ -523,9 +501,7 @@ export function WorkbenchFrame({
                 setOver(false);
               }
             }}
-            className={`layer-popover absolute top-0 left-10 flex w-72 flex-col border-line border-r shadow-overlay ${
-              sticky ? "h-[min(100%,calc(100dvh-10rem))]" : "bottom-0"
-            }`}
+            className="layer-popover absolute top-0 bottom-0 left-10 flex w-72 flex-col border-line border-r shadow-overlay"
           >
             {browser}
           </div>
@@ -763,6 +739,8 @@ export function RowsTabs({
   label,
   tabs,
   end,
+  value,
+  onChange,
 }: {
   root: string;
   screen: "queries" | "model";
@@ -770,10 +748,14 @@ export function RowsTabs({
   tabs: TabItem[];
   /** Said or offered at the strip's end: the one line, and a chip. */
   end?: ReactNode;
+  /** The tab chosen, for a screen that opens one from elsewhere (the model editor's rail). */
+  value?: string | undefined;
+  onChange?: ((id: string) => void) | undefined;
 }) {
   const memory = useWorkbenchMemory(root, screen);
-  const chosen = tabs.some((tab) => tab.id === memory.tab && !tab.disabled)
-    ? (memory.tab as string)
+  const asked = value ?? memory.tab;
+  const chosen = tabs.some((tab) => tab.id === asked && !tab.disabled)
+    ? (asked as string)
     : (tabs[0]?.id ?? "");
   return (
     <div data-rows-tabs="" className="flex min-h-0 flex-1 flex-col border-line border-t">
@@ -781,7 +763,7 @@ export function RowsTabs({
         label={label}
         tabs={tabs}
         value={chosen}
-        onChange={memory.setTab}
+        onChange={onChange ?? memory.setTab}
         dense
         fill
         end={end ?? <span className="text-meta text-ink-muted">{LEFT_OUT}</span>}

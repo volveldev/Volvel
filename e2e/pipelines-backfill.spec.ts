@@ -192,12 +192,19 @@ for (const width of [768, 390]) {
       await expect(narrow.getByText(/A run or a backfill is started from a wider/)).toBeVisible();
       await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
     }
-    // The model editor and the derived table's page: the same sheet from a tablet up, and on a
-    // phone where it is started instead.
+    // The model editor and the derived table's page: the same sheet from a tablet up. On a phone
+    // the table's page says where it is started; the editor's header keeps its name, its status
+    // and Run (#679), so it is not offered there.
     for (const address of [`${link}/pipelines/edit/sales/daily`, `${link}/tables/sales/daily`]) {
       await narrow.goto(address);
       if (width === 390) {
-        await expect(narrow.getByText("A backfill is started from a wider screen.")).toBeVisible();
+        if (address.includes("/tables/")) {
+          await expect(
+            narrow.getByText("A backfill is started from a wider screen."),
+          ).toBeVisible();
+        } else {
+          await expect(narrow.getByRole("button", { name: "Run sales/daily" })).toBeVisible();
+        }
         await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
       } else {
         await narrow.getByRole("button", { name: "Backfill…" }).click();

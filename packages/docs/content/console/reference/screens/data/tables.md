@@ -138,16 +138,16 @@ Two fields have more to them:
 
 ## Definition
 
-The **Definition** view is where a table managed as files is changed. A table of Code shows the notice below instead, and a person without `resource:write` sees a line that says what is needed. Everything else on the view is shown, read only.
+The **Definition** view is where a table managed as files is changed. A table of Code shows the thin bar below instead, and a person without `resource:write` sees a line that says what is needed. Everything else on the view is shown, read only.
 
 ### Take over a table of Code
 
-A table that a deploy defines with `defineTable` shows this notice on its **Definition** view: "This table is defined in code, in the tenant's repository. To change it, change `defineTable` there and deploy, or take it over here: it is then managed as files, and you remove its definition from the code after a volvel pull."
+A table that a deploy defines with `defineTable` shows a thin bar on its **Definition** view: "Read-only. The repository owns this table; change it there, or take it over to change it here."
 
 | Where | What you see |
 | --- | --- |
-| A dev workspace, with `resource:write` | The button **Take over in the console**. It asks "Take over *table* in the console?" The text says from then on the console manages the table as files and you can change it there, that its definition stays in the code until you remove it there, that `volvel pull` writes its file and says where it is defined, that a deploy that has both is refused as defined twice, and that a deploy of the code alone is refused too if you changed the table here, until you pull, or deploy with `--force`, which takes it back. It adds that scripts typed against the table's `defineTable` export should use `ctx.table("<name>")`, which is typed from the generated types. See [Definitions in code](../../../../develop/explanation/cli/definitions-in-code). The buttons are **Take over** and cancel. Done, the console says "*table* is managed in the console now." and the view is editable. |
-| A production workspace | The notice ends ". A production workspace changes by a deploy only." and there is no button. |
+| A dev workspace, with `resource:write` | **Take over…** on the bar. It asks "Take over *table*?" in three lines: "You can change it here. Your changes are a draft until you deploy.", "Once deployed, the console owns it, as a file the console and the repository both edit." and "Remove its definition from the code: `volvel pull` writes its file. Until then a repository deploy is refused, or `--force` takes it back." It adds that scripts typed against the table's `defineTable` export should use `ctx.table("<name>")`, which is typed from the generated types. See [Definitions in code](../../../../develop/explanation/cli/definitions-in-code). The buttons are **Take over** and cancel. Done, the console says "A draft takes *table* over. Deploy it, and the console manages the table from then on." and the view is editable. |
+| A production workspace, or without `resource:write` | The bar says "Read-only. The repository owns this table; change it there." and there is no button. |
 | Without `resource:write` | The notice and the line that says what is needed, and no button. |
 
 The take-over saves at once: a table has no draft, so there is nothing to deploy. Its rows are not touched. **Retire table** is not offered for a table of Code: take it over first. See [Keep the console and the repository in step](../../../../develop/how-to/cli/keep-in-step) for what a later deploy does.

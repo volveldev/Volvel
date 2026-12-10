@@ -45,6 +45,6 @@ The header's state pill says **Deployed**. The flow is on the **Flows** list wit
 - **The deploy refuses a field.** A fault that only the server's schema knows arrives in words when you deploy. Open the step it names and fix the field.
 - **"Not saved: someone else saved this flow".** Another person saved first. Take their version, or press **Copy what I wrote** and merge by hand.
 - **A removed step.** Removing a step does not ask. Press **Undo** in the message, or :kbd[Mod+Z].
-- **A flow managed in the repository.** Saving a draft takes it over. Change it in the repository instead if you want it to stay there.
+- **A flow managed in the repository.** It is read only, under a thin bar. **Take over…** takes it over, and its next draft is the console's. Change it in the repository instead if you want it to stay there.
 
 Next: [Test a flow](test-a-flow). Reference: [The flow editor](../../reference/screens/build/flow-editor), [Flow steps](../../reference/flows/steps).

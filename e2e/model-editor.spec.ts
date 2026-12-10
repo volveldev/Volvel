@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { signInAs } from "./as.ts";
+import { checksPass, doneWith, modelSheet, modelTab, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -13,8 +14,8 @@ const pg: any = createRequire(new URL("../packages/db/package.json", import.meta
  * The model editor (#403): a model made from a table's page starts as a draft that passes the
  * checks; a table that is not there is marked on its line with the name to use instead; the
  * preview runs the SELECT on a sample and lists the columns the derived table will have; the
- * drawer's settings are saved with the SQL as one draft, and the Source view shows the file as
- * it is committed. At a phone's width nothing runs off the side.
+ * settings each part of the rail opens are saved with the SQL as one draft, and the File view
+ * shows the file as it is committed (#679). At a phone's width nothing runs off the side.
  */
 
 const stamp = Date.now().toString(36);
@@ -116,33 +117,41 @@ test("a model made from a table passes the checks, a table that is not there is 
 
   await expect(page).toHaveURL(/\/pipelines\/edit\/sales\/daily$/);
   await expect(page.getByText("Draft, never deployed")).toBeVisible();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
   const reads = page.getByRole("list", { name: "Tables it reads" });
   await expect(reads.getByRole("link", { name: "shop/orders" })).toBeVisible();
 
   await typeSql('select day, sum(amount) as total\nfrom "shop/order"\ngroup by day');
-  await expect(page.getByText("1 problem a deploy would refuse.")).toBeVisible();
+  await expect(page.getByText("1 problem", { exact: true })).toBeVisible();
   await expect(reads.getByRole("button", { name: /shop\/order: not a table/ })).toBeVisible();
   await page.getByRole("button", { name: "Use shop/orders" }).click();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
 
   await page.getByRole("button", { name: "Preview" }).click();
-  const preview = page.getByRole("region", { name: "Preview" });
-  await expect(preview.getByText(/^2 rows/)).toBeVisible();
-  await expect(preview.getByRole("region", { name: "Its table's columns" })).toContainText("total");
+  // How many rows, and how long, are said on the Preview tab.
+  await expect(page.getByRole("tab", { name: /^Preview\W+2 rows/ })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Preview" }).getByText("Read shop/orders."),
+  ).toBeVisible();
   await expect(page.getByText(/A preview stops after \d+ seconds/)).toBeVisible();
+  // The columns its table will have are in the Columns tab under the SQL.
+  const columns = await modelTab(page, "Columns");
+  await expect(columns.getByRole("region", { name: "Its table's columns" })).toContainText("total");
   await expectNoAxeViolations(page, "the model editor");
 });
 
-test("the drawer's settings and the SQL are saved as one draft, which a reload and the Source view show @pipelines", async () => {
+test("the rail's settings and the SQL are saved as one draft, which a reload and the File view show @pipelines", async () => {
   await page.goto(`${link}/pipelines/edit/sales/daily`);
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
-  await page.getByLabel("Write mode").selectOption("merge");
+  await expect(checksPass(page)).toBeVisible();
+  const updates = await modelSheet(page, "how it updates");
+  await updates.getByLabel("Write mode").selectOption("merge");
+  await expect(updates.getByText("Writes writeMode · mergeKey", { exact: false })).toBeVisible();
+  await doneWith(updates);
   await expect(page.getByText("Merges on day", { exact: false }).first()).toBeVisible();
-  await page.getByRole("button", { name: "Add a test" }).click();
-  // Saved by keyboard, as every editor saves.
-  await page.keyboard.press("ControlOrMeta+S");
-  await expect(page.getByText("sales/daily is saved as a draft.")).toBeVisible();
+  const tests = await modelTab(page, "Tests");
+  await tests.getByRole("button", { name: "Add a test" }).click();
+  // Saved on its own; by keyboard, at once, as every editor saves.
+  await saveModel(page, "sales/daily");
 
   const saved = await call(page, "GET", `${W}/drafts/sales/daily`);
   expect(saved.body.writeMode).toBe("merge");
@@ -151,10 +160,10 @@ test("the drawer's settings and the SQL are saved as one draft, which a reload a
   expect(saved.body.sql).toContain('"shop/orders"');
 
   await page.reload();
-  await expect(page.getByLabel("Write mode")).toHaveValue("merge");
-  await page.getByText("Source", { exact: true }).click();
-  await expect(page).toHaveURL(/view=source/);
-  await expect(page.getByText("sales/daily.model.yaml")).toBeVisible();
+  await expect(page.getByText("Merges on day", { exact: false }).first()).toBeVisible();
+  await page.getByText("File", { exact: true }).click();
+  await expect(page).toHaveURL(/view=file/);
+  await expect(page.getByText("platform/sales/daily.model.yaml")).toBeVisible();
   await expect(page.locator(".monaco-editor").last()).toContainText("sql: |");
 });
 
@@ -171,11 +180,12 @@ test("a code model made in the console previews on a worker with nothing written
   await expect(page).toHaveURL(/\/pipelines\/edit\/feeds\/hello$/);
   await expect(page.locator(".monaco-editor").first()).toContainText("export const output");
   // The output's columns come from the code, read by a worker.
-  const columns = page.getByRole("list", { name: "Its columns" });
+  const columns = (await modelTab(page, "Columns")).getByRole("list", { name: "Its columns" });
   await expect(columns).toContainText("day", { timeout: 60_000 });
   await expect(columns).toContainText("note");
 
   // The first preview asks, in the words beside the button.
+  await modelTab(page, "Preview");
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   const asked = page.getByRole("dialog");
   await expect(asked).toContainText("Its calls to outside services are really made");
@@ -295,8 +305,11 @@ test("an extract made in the console picks a source's table, previews a few rows
     await expect(page).toHaveURL(/\/pipelines\/edit\/old\/visits$/);
     const columns = page.getByRole("region", { name: "Its columns from the source" });
     await expect(columns.getByLabel("Name of id in the table")).toHaveValue(`${table}_id`);
-    await expect(page.getByText(/A row deleted at the source/)).toBeVisible();
+    const updates = await modelSheet(page, "how it updates");
+    await expect(updates.getByText(/A row deleted at the source/)).toBeVisible();
+    await doneWith(updates);
 
+    await modelTab(page, "Preview");
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     const preview = page.getByRole("region", { name: "Preview", exact: true });
     await expect(preview.getByText("Biscuit")).toBeVisible({ timeout: 90_000 });
@@ -391,7 +404,7 @@ for (const [width, height] of [
   [768, 1024],
   [390, 844],
 ] as const) {
-  test(`at ${width} px, in dark, the editor and its drawer fit the width @pipelines`, async ({
+  test(`at ${width} px, in dark, the editor and its settings fit the width @pipelines`, async ({
     browser,
   }) => {
     const narrow = await (await browser.newContext({ viewport: { width, height } })).newPage();
@@ -400,8 +413,10 @@ for (const [width, height] of [
     await narrow.goto(
       `${link}/pipelines/edit/sales/weekly_totals_for_each_shop_and_each_kind_of_order`,
     );
-    await expect(narrow.getByText("Passes the checks a deploy runs.")).toBeVisible();
-    await expect(narrow.getByRole("complementary", { name: "The model's settings" })).toBeVisible();
+    await expect(checksPass(narrow)).toBeVisible();
+    // Narrower than the rail's column, its settings are a tab under the SQL (#679).
+    const settings = await modelTab(narrow, "Settings");
+    await expect(settings.getByRole("region", { name: "How it updates" })).toBeVisible();
     const sideways = await narrow.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

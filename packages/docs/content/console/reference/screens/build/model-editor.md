@@ -1,17 +1,17 @@
 ---
 title: The model editor
-description: "Every control, state and permission of the model editor: making a model, its SQL with the checks a deploy runs, the preview, and the settings beside it for how it writes, what starts it, its tests, its columns and who sees its rows."
+description: "Every control, state and permission of the model editor: making a model, its SQL with the checks a deploy runs, the preview and the tabs under it, and the rail beside it that says how it updates, when it runs, what it reads and who sees its rows."
 subjects: [pipelines, models]
 since: "0.10"
 ---
 
-The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. The table browser is on the left (the same one as on [Queries](../data/queries)), the SQL beside it with the checks of a deploy run as you type, a preview is under it, and every other setting of the model is in the panel on the right.
+The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. It is the same workbench as [Queries](../data/queries): the table browser on the left, the SQL in the middle with the checks of a deploy run as you type, and the rows under it. Beside them, the rail says in sentences how the model updates, when it runs, what it reads and what reads it, its columns, its tests and who sees its rows.
 
-The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open editor** on [the pipeline graph](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open editor** on [the pipeline graph](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**, and fills the window: the section's own list folds away. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
 A model is written in a dev workspace and promoted to a production one. A production workspace shows the model as it is deployed, read only, with the notice "Models are written in a dev workspace and promoted to this one, so they are not changed here."
 
-::screenshot{name=console/pipelines-model-editor alt="The model editor for revenue/daily_by_clinic: the SQL with 'Passes the checks a deploy runs', the preview under it, and the panel on the right with its status, the tables it reads, what reads it and how it writes."}
+::screenshot{name=console/pipelines-model-editor alt="The model editor for revenue/daily_by_clinic: its name and status, its description under it, the thin read-only bar over the SQL, the Preview, Columns, Tests and Access tabs under the SQL, and the rail on the right that says how it updates and when it runs."}
 
 ## A new model
 
@@ -36,58 +36,69 @@ A path already in use is refused with the server's words, shown above the button
 
 ### The header
 
-The title is the model's path. A line under it says what a model is.
+The title is the model's pipeline and its name: the pipeline is a link to it. Beside them, its status, as [Pipelines](pipelines#health) words it, once its runs are read.
 
 | Control | What it does |
 | --- | --- |
-| **Draft** mark | **Draft, never deployed** for a model only a draft has, **Draft** for a draft over a deployed model, and **Removing** when a draft removes it. Nothing when the model is as deployed. |
-| **In the console** or **In the repository** | Where the model is kept. A model is kept where it was last deployed from. See [Pipelines](pipelines#the-pipelines-list). |
+| Pencil beside the name | Opens **Name and path of** *path*, with **Path** and **Title**. Saving it makes a draft that moves the model. Not shown to someone without `resource:write`, or while the repository owns the model. |
+| The draft badge | **Draft, never deployed** for a model only a draft has, **Draft · N changes** for a draft over a deployed model, and **Removing** when a draft removes it. While a change is saved it says **Saving…**; a save that failed says **Not saved**, with **Retry**. With no draft it says **In the console** or **In the repository**: where the model is kept, which is where it was last deployed from. |
 | Who is editing | A person who has the same draft open shows as "*name* is editing." |
-| Undo, Redo | Take back and put back a change to the settings. The SQL has the editor's own undo. Not shown on a model that is read only. |
-| **Rename** | Opens **Name and path of** *path*, with **Path** and **Title**. Saving it makes a draft that moves the model. Not shown to someone without `resource:write`, or while the model is kept in the repository. |
-| **Discard draft**, **Remove** or **Keep this model** | **Discard draft** throws the draft away: the model goes back to how it was last deployed, and one that was never deployed is gone. **Remove** saves a draft that removes it; "Its derived table and its rows stay, as every table's do." **Keep this model** takes back a draft that removes it. Each asks first. For a model kept in the repository the button is replaced by "Managed in the repository: the model is removed there." |
-| **Backfill…** | Only for a deployed model that reads only new rows, and not while a draft removes it. Opens the same sheet as the Run section of [the pipeline graph](pipeline-graph): it backfills the model as it is deployed, whatever the draft says. Disabled, with why, for someone without `model_run:write`. On a phone it is replaced by "A backfill is started from a wider screen." |
-| **Save** | Saves the draft. There is no autosave. When the model has a draft, it is disabled until something changed since the last save. The console says "*path* is saved as a draft. It is checked again when it is deployed." with the link **Review and deploy**. :kbd[⌘S] saves. |
+| Undo, Redo | Take back and put back a change. The SQL has the editor's own undo. Not shown on a model that is read only, nor on a phone. |
+| **Backfill…** | Only for a deployed model that reads only new rows, and not while a draft removes it. Opens the same sheet as the Run section of [the pipeline graph](pipeline-graph): it backfills the model as it is deployed, whatever the draft says. Disabled, with why, for someone without `model_run:write`. Not shown on a phone. |
+| **Run** ▾ | **Run it**, **Run what it reads, then it** and **Run it and what reads it**. Each opens a window that lists, in order, each model the run runs and what it rewrites: the rows of its window ("rewrites the rows whose *day* is from …"), every row, or that it is paused and skipped, and if a run of it is going, that it waits for that run, with a link to it. **Run** starts it, and the console says "Started a run of …" with **Open the run**. A run runs what is deployed: with a draft, the window says "A run runs what is deployed. Your draft runs once it is deployed." Disabled, with why, for a model that is not deployed and for someone without `model_run:write`. |
+| **Deploy draft** | Only with a draft. Asks first, "Deploy *path*?", with the changes the draft makes, then deploys this model's draft alone: your other drafts stay drafts. The console says "Deployed *path* as version N." On a phone it is in ⋯. |
+| ⋯ | **Discard draft** throws the draft away: the model goes back to how it was last deployed, and one that was never deployed is gone. **Remove** saves a draft that removes it; "Its derived table and its rows stay, as every table's do." **Keep this model** takes back a draft that removes it. Each asks first. |
 
-Leaving with unsaved changes asks first: "Your changes to *path* are not saved."
+A change is saved to the draft on its own, a moment after the last one: there is no **Save**. :kbd[⌘S] saves at once, and the console says "*path* is saved as a draft." A save that fails is tried again, waiting longer each time; after five tries it stops, and the badge says **Not saved** until the next change or **Retry**.
+
+Under the name, the description: what the table holds, in a sentence. Press it to change it: :kbd[Enter] keeps it, :kbd[Shift+Enter] starts a new line, and :kbd[Esc] puts it back. With none it says "Say what this table holds". Read only, it is plain text, and nothing when there is none.
+
+### The thin bar
+
+A model the repository owns is read only. Over the SQL, one line says so: "Read-only. The repository owns this model; change it there, or take it over to change it here." with **Take over…** for someone with `resource:write` in a dev workspace. **Take over…** asks first, in three lines:
+
+- "You can change it here. Your changes are a draft until you deploy."
+- "Once deployed, the console owns it."
+- "Repository deploys are then refused until `volvel pull` brings your change into the repository, or `--force` takes it back."
+
+**Take over** saves the draft that takes it over, and the bar is gone. A model defined in code in the repository says "Read-only. The repository owns this model; change it there." and has no **Take over…**. Every editor that can take a resource over uses this bar and these words: see [Definitions in code](../../../../develop/explanation/cli/definitions-in-code).
 
 ### The SQL and the checks
 
 | Control | What it does |
 | --- | --- |
-| **Show**: **SQL**, **Source** | **SQL** is the editor. **Source** shows the whole file as it will be committed, at `platform/<path>.model.yaml` in the repository: every setting of the panel is in it. It is read only. Change the model in the SQL and the panel. The view is in the address (`?view=source`). |
+| **SQL**, **File** | **SQL** is the editor; for a code model it says **Code**, and for an extract **Extract**. **File** shows the model as it will be committed, read only, with its path, `platform/<path>.model.yaml`, beside the tabs: every setting of the rail is in it. A code model has two files, its YAML and its code, each a tab of its own. The view is in the address (`?view=file`). |
 | The SQL editor | Completes from the workspace's tables, and offers the other models' names. :kbd[⌘↵] runs the preview for as many rows as **Limit** says, as the **Preview** button does. :kbd[Enter] on a column in the table browser puts its name at the cursor. |
-| The check line | "Checking…" while the check runs, "Passes the checks a deploy runs." or "N problems a deploy would refuse." ("1 problem" for one). If the checks could not run it says "The checks could not run:" and why. The check runs 400 ms after the last key. |
+| The check line | "Checking…" while the check runs, **Checks pass** when the checks a deploy runs pass, or **N problems** ("1 problem" for one) a deploy would refuse. If the checks could not run it says "The checks could not run:" and why. The check runs 400 ms after the last key. |
 | **Problems** | One line for each problem, in the words of the CLI. A problem with a place has a button **Line N, column M** that shows it in the SQL, and a table name the SQL gets wrong can have **Use** *name* buttons that put the right name in. |
 
-### Preview
+### The tabs under the SQL
 
-| Control | What it does |
+| Tab | What it holds |
 | --- | --- |
-| **Limit** | How many rows to show: **100**, **1,000** or the most the check allows. It starts at 100. Its name is "Limit N rows to return". |
-| **Preview** | Runs the `SELECT` on a sample, read only, as a query runs. While it runs it says "Running for" and how long, and "and stops at *N* seconds." |
-| The answer | **Its table's columns** with their types, "And id, created_at, updated_at, which Volvel adds. The deploy sets each column's type from the SQL.", a line of "*N* rows" (", and there are more" when it stopped at the limit), the time in ms and the tables read, and a sample of the rows. For a merge it says whether each value of the key is on one row. |
+| **Preview** | **Preview** (or :kbd[⌘↵]) runs the `SELECT` on a sample, read only, as a query runs, for as many rows as **Limit** says: **100**, **1,000** or the most the check allows. It says "Rows you aren't allowed to see are left out of the preview; a run reads every row. A preview stops after N seconds." The tab then says how many rows and how long, "2 rows · 26 ms", and the answer names the tables it read, then shows the rows. For a merge it says whether each value of the key is on one row. If the SQL changed since the preview, a line says so. |
+| **Columns** | With its count. Each column of the `SELECT`, its type, and a note, **What it holds**, up to 500 characters. "Volvel adds id, created_at, updated_at to every row." **Shown as** chooses the column that stands for a row. **Index** chooses the columns to look rows up by. After a preview, **Its table's columns** with their types. |
+| **Tests** | With its count, and "N pass" after a run whose tests passed. **Add a test** (up to 50), and for each: **Test** (**Never empty**, **Unique**, **One of a list**, **Found in another table**), **Column** or **Columns**, **Values** (separated by commas) or **Table** and **Its column**, and **Remove test N**. A test is checked after a run writes and before its rows are kept: a test that fails keeps the rows there were. |
+| **Access** | With its count of rules. The rules for who sees rows of the derived table, as a table has them: **Everyone with access sees every row**, **Each person sees their own rows** or **Rules decide**. A model reads every row of what it reads, so rows an input hides from some people can reach its table. |
 
-The preview reads as you do, so rows your access hides are left out of it. A run of the model reads every row. A preview that is refused shows the reason, with "Line N, column M:" when the SQL has the place. If the SQL changed since the preview, a line says so.
+The tab you were on is kept for the next model you open.
 
-### The panel on the right
+### The rail
 
-Each part is a heading with its settings. A problem with a setting is written under its heading.
+Each part is a sentence. A pencil beside it opens its settings in a sheet; **Columns ›**, **Tests ›** and **Access ›** open their tab. Read only, the pencil says **See** and the sheet's fields are read only. The foot of a sheet names the keys of the file it writes, as "Writes writeMode · mergeKey", and **Done** closes it.
 
-| Part | What it holds |
+| Part | What it says |
 | --- | --- |
-| **Status** | The model's status, as [Pipelines](pipelines#health) words it, with what readers see now. A model that is not deployed shows **Never built** and says "A run runs what is deployed, so it can run once this model is deployed." It says how the model writes and what its last run wrote, the error of a failed last run, **Last run** (the time of day for today, the date for another day, as a link that opens that run in [Runs](../operate/runs)) and **Next run**. **Run from its pipeline…** opens [its pipeline's graph](pipeline-graph) on this model; it is shown from a tablet's width up for a model in a pipeline, and disabled without `model_run:write`. |
-| **Reads** | The tables the SQL names, as chips that link to the table or the model. A name that is not a table of the workspace is marked **not found** and shows its line in the SQL. "Its SQL names no table yet." until one is named. **Each run reads**: **All rows each run** or **Only new rows**, with **By** (a timestamp, date or whole-number column) and **Looking back** (a number and a unit; a whole number takes a number only). **Only new rows** is held back, with the reason, for **Add rows** and until the SQL's columns are known. |
-| **Read by** | What the derived table's change reaches: how many tables change, whether it is rebuilt from scratch (a replace model) and what reads it: models, apps, dashboards, queries, scripts and flows, each linked, with "in a draft" where only a draft reads it. A changed merge key says that the rows are kept and the next run merges on the new key. For a deployed model with no draft the sentence begins "Each run of this model writes N tables", for what each run writes; with a draft it says what the draft would change once deployed. |
-| **How it writes** | **Write mode**: **Replace all rows**, **Add rows**, **Merge on a key** or **Keep each version**, with a sentence on what it does and how it reads. For a merge or a history, **Key**: up to five columns. For a history, **Opens a version when these change** (left empty, any column but the key, the column it reads by and the one it is dated by), **Dated by** (**The time of each run**, or a timestamp or date column) and **When a key is no longer given** (**Close its current version** or **Keep it current**). |
-| **What starts it** | A person, the CLI or the API can always start a model. **When a table it reads changes**, with **Quiet for** (60 seconds when left out) and **At most** (600 seconds), each a number and a unit. **Schedule 1** and the next ones, each with the schedule's own fields and **Remove schedule N**; **Add a schedule** (up to 9). |
-| **Freshness** | **Say it is stale when it is old**, and **Within**: a number of days, hours or minutes. Past it since the last run that succeeded the table is stale and an alert is sent. |
-| **Tests** | **Add a test** (up to 50), and for each: **Test** (**Never empty**, **Unique**, **One of a list**, **Found in another table**), **Column** or **Columns**, **Values** (separated by commas) or **Table** and **Its column**, and **Remove test N**. A test is checked after a run writes and before its rows are kept: a test that fails keeps the rows there were. |
-| **Columns** | Each column of the `SELECT` with its type once a preview has said it, and a note, **What it holds**, up to 500 characters. "Volvel adds id, created_at, updated_at to every row." **Shown as** chooses the column that stands for a row. **Index** chooses the columns to look rows up by. |
-| **Who sees its rows** | The rules for who sees rows of the derived table, as a table has them: **Everyone with access sees every row**, **Each person sees their own rows** or **Rules decide**. A model reads every row of what it reads, so rows an input hides from some people can reach its table. |
-| **About** | **What it is for**: the description, up to 500 characters. |
+| Status | Its status and its last run, as a link that opens it in [Runs](../operate/runs): "Built at *time* from *what it reads*", with the rows it added and changed; the error of a failed run, with **Open the run**; "Running", since when; or **Never built**: "Deploy it, then run it to build its table." for a model that is not deployed. |
+| Draft | Only with a draft: what it changes from what is deployed ("2 changes from what's deployed: its SQL and its description."), and that the deployed model keeps running until you deploy. **Compare with deployed** shows the two files side by side. Its ⋯ has **Discard draft**. |
+| **How it updates** | How it writes and how it reads: "Merges on day and clinic.", "Replaces the rows of its window. Reads only new rows by day, looking back 2 days.", and how its table is stored, "Stored by month, in UTC, keeping 24 months." A model that reads only new rows shows the days of this month, in UTC, its next run rewrites; when those start before this month it says "Its next run reads rows from *day* on, and rewrites what they cover, in UTC". Its pencil opens **How it updates**: **Each run reads** (**All rows each run** or **Only new rows**, with **By** and **Looking back**), **Partitions** and **Keep only recent partitions**, what the change reaches (**Read by**: "Each run of this model writes N tables" for a deployed model with no draft, what the draft would change with one), and **Write mode** with its **Key**, and for a history **Opens a version when these change**, **Dated by** and **When a key is no longer given**. |
+| **When it runs** | What starts it, in the workspace's words for a schedule ("Every hour at :00, Pacific") with its next three runs, or **By hand**: "When someone presses Run, or from the CLI or the API". Paused, it says by what, and that it runs only by hand. When it is stale, "Stale after 2 hours without a good run", and who that alert goes to: the workspace's alert setting, or "No alert: set the workspace's alerts", each a link to its alerts. Whether a change to what it reads starts it. A code model adds its **Options**: its worker pool, its time limit, its memory, its retries and what it uses. Its pencil opens **When it runs**: **When a table it reads changes**, with **Quiet for** and **At most**; **Schedule N** and **Add a schedule** (up to 9); **Say it is stale when it is old** and **Within**; and for a code model **Runs on a worker**. |
+| **Lineage** | **Reads**: the tables the SQL names, as chips that link to the table or the model. A name that is not a table of the workspace is marked **not found** and shows its line in the SQL. "From the SQL." **Read by**: the models, tables and apps that read its table. A code model says what it declares it reads, with a pencil. |
+| **Columns** | "5 columns, 4 described", with **Columns ›**. |
+| **Tests** | "3 tests passed at 21:00", "Tests failed at 21:00: its rows were not kept", or "N tests, not run yet", with **Tests ›**. |
+| **Who sees its rows** | One sentence: "A reader sees a row when its clinic is one of their groups.", with **Access ›**. |
 
-The panel sits beside the SQL from 1024 px wide and under it on a narrower window.
+The rail is a column of its own from 1280 px wide. Narrower, it is a **Settings** tab under the SQL. On a phone, the header keeps the name, the status and **Run**, and the rest is under ⋯.
 
 ## An extract
 
@@ -101,7 +112,7 @@ An extract copies a table of a [data source](../data/data-sources) into its deri
 | **Its columns from the source** | A box for each column: each one ticked is copied. Each has its name in the table: `id`, `created_at` and `updated_at` start as *table*`_id`, `made_at` and `changed_at`, since Volvel adds columns of those names. A timestamp without a zone has **Time zone of** it (UTC when left empty). A column of a type a table cannot hold, such as `bytea`, is left out and says so. Under them, what the deploy review says of the types. |
 | **Preview** | A worker reads the first 20 rows, as the extract reads them, with its names and its types. Nothing is written. While it waits it says which pool it asks and for how long. A change since says so. |
 
-In the panel, **Reads** shows the source's table as a chip that links to it, and **Only new rows** takes one of the columns it copies, by its name in the table. Under it, what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **What starts it** has no **When a table it reads changes**: a data source does not say when its tables change. The sentence of **How it writes** says what it copies: "Copies the whole table each run, in place of the rows it had."
+In the rail, **How it updates** says what it copies: "Copies changed rows, by *column*" or "Copies the whole table". **Lineage** shows the source's table as a chip that links to it. In the **How it updates** sheet, **Only new rows** takes one of the columns it copies, by its name in the table, and under it is what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **When it runs** has no **When a table it reads changes**: a data source does not say when its tables change.
 
 On [the pipeline graph](pipeline-graph) the source's table is a card of its own before the extract, marked as a data source, with **Open the data source**.
 
@@ -109,16 +120,22 @@ On [the pipeline graph](pipeline-graph) the source's table is a card of its own 
 
 | State | What you see |
 | --- | --- |
-| Loading | A placeholder while the model, its tables and the workspace's schema are read. |
+| Loading | A placeholder while the model, its tables and the workspace's schema are read. The status is not said until its runs are read: the rail says "Reading its runs…". |
 | No model at the path | "There is no model at *path*. It was discarded or removed, or the address is wrong." with **New model**. |
 | Not loaded | The error state, with a retry. |
-| Kept in the repository | The settings and the SQL are read only. A notice says the model was last deployed from the tenant's repository and is changed there, and that it can be taken over, with **Take it over** for someone with `resource:write`. Taking it over makes a draft, and the notice then says "You are taking this model over from the repository: once its draft is deployed it is kept in the console. A deploy of the repository is then refused until volvel pull brings the change to the repository, or --force takes it back." |
-| Defined in code | "This model lives in the repository. Change it there and deploy: the console shows it as it is deployed." Read only. |
-| Removed in a draft | "This model is removed in your drafts. Nothing changes until that draft is deployed. What is shown is what is deployed now." Read only. |
+| Never built | **Never built**, and how to build it. |
+| Running | **Running**, since when, as a link to the run. |
+| Failed | The error of its last run, with **Open the run**. |
+| Paused | **Paused**, and by what: "Paused by its workspace: it runs only by hand". |
+| Tests failed | "Tests failed at *time*: its rows were not kept" in the rail. |
+| Owned by the repository | The thin bar, with **Take over…**. The SQL and the settings are read only. See [The thin bar](#the-thin-bar). |
+| Defined in code | The thin bar with no **Take over…**. Read only. |
+| Removed in a draft | **Removing**: "Removed in your drafts. Nothing changes until that draft is deployed." Read only, with **Keep this model**. |
 | Production workspace | Read only, with the notice about dev workspaces. |
 | Read only | "You can read this model but not change it: that takes the permission to write resources (`resource:write`)." |
+| Saving, not saved | **Saving…** while a change is saved; **Not saved**, with **Retry**, when it could not be. |
 | Someone else saved first | The draft clash notice: the editor offers their version. |
-| A proposal from the assistant | While the assistant's change to this draft is put in, a notice says so; the SQL change is one step of Undo. |
+| A proposal from the assistant | While the assistant's change to this draft is put in, a notice says so; the SQL change is one step of Undo, and it is saved as any change is. |
 | No `sql:read` | The preview is disabled and a notice says that running the SQL takes `sql:read`. The checks still run. |
 
 ## Permissions
@@ -126,11 +143,11 @@ On [the pipeline graph](pipeline-graph) the source's table is a card of its own 
 | Action | Needs |
 | --- | --- |
 | Open a model, and the checks | `resource:read` |
-| Save, Rename, Discard draft, Remove, Take it over, Make the model | `resource:write`, in a dev workspace |
+| Change it, the name and path, Discard draft, Remove, Take over, Make the model, Deploy draft | `resource:write`, in a dev workspace |
 | Preview | `sql:read` |
 | An extract's tables and its preview | `data_source:read` |
-| Status, **Last run**, **Next run** | `model_run:read` |
-| **Run from its pipeline…** | `model_run:write` |
+| Its status, its last run and its next runs | `model_run:read` |
+| **Run**, **Backfill…** | `model_run:write` |
 
 See the [permissions reference](../../../../administer/reference/permissions).
 

@@ -19,11 +19,11 @@ By the end you will have changed `revenue/clinic_summary`, which Fernhill deploy
 
 :::steps
 1. Open **Build**, then **Pipelines**, and press the `revenue` row. The panel says **In the repository** under **Kept**. Under **Its models**, press `clinic_summary`.
-2. The editor opens read only, with **In the repository** at the top and the notice: "This model was last deployed from the tenant's repository, and is changed there. Take it over to change it here: once its draft is deployed it is kept in the console. A deploy of the repository is then refused until volvel pull brings the change to the repository, or --force takes it back."
-3. Press **Take it over**. The notice becomes "You are taking this model over from the repository", and the SQL and the settings can be changed. **Rename**, **Remove** and **Save** appear.
-4. Make the change. For example, in **About**, under **What it is for**, change the description, or change the `SELECT`.
-5. Press **Save**. The header says **Draft** beside **In the repository**: it stays there until the draft is deployed.
-6. Press **Review and deploy**. The model is listed under **MODELS** as **CHANGED**, with what changed. A change that does not matter to how the model runs says "No change that matters to how it runs." Tick it and press **Deploy the 1 chosen**.
+2. The editor opens read only, with **In the repository** beside its name and a thin bar over the SQL: "Read-only. The repository owns this model; change it there, or take it over to change it here."
+3. Press **Take over…**. It asks first, in three lines: "You can change it here. Your changes are a draft until you deploy.", "Once deployed, the console owns it." and "Repository deploys are then refused until `volvel pull` brings your change into the repository, or `--force` takes it back." Press **Take over**. The bar is gone, the header says **Draft**, and the SQL and the settings can be changed.
+4. Make the change. For example, press the description under the name and change it, or change the `SELECT`. Each change is saved to the draft on its own.
+5. Press **Deploy draft** to deploy this model alone, or **Review and deploy** at the top to see every draft first.
+6. On **Review and deploy**, the model is listed under **MODELS** as **CHANGED**, with what changed. A change that does not matter to how the model runs says "No change that matters to how it runs." Tick it and press **Deploy the 1 chosen**.
 :::
 
 ## The result
@@ -34,6 +34,6 @@ The next deploy of the repository is refused while it would overwrite what the c
 
 ## If it does not work
 
-- **There is no Take it over button.** The workspace is a production workspace, or you lack `resource:write`, or the model is defined in code: the editor says "This model lives in the repository. Change it there and deploy: the console shows it as it is deployed."
-- **The editor says you are taking the model over, and you changed your mind.** Press **Discard draft**. The model goes back to how it was last deployed and stays **In the repository**.
+- **There is no Take over… button.** The workspace is a production workspace, or you lack `resource:write`, or the model is defined in code: the bar says "Read-only. The repository owns this model; change it there."
+- **You took the model over, and you changed your mind.** In ⋯, press **Discard draft**. The model goes back to how it was last deployed and stays **In the repository**.
 - **A deploy of the repository is refused.** The model, or another resource, was changed in the console after the repository last had it. Run `volvel pull`, review, commit, and deploy again, or deploy with `--force` to take the repository's version.

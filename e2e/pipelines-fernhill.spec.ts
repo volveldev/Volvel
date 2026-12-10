@@ -1,5 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillRows, fernhillTenant } from "./fernhill.ts";
+import { checksPass, doneWith, modelSheet, modelTab } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -185,14 +186,17 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await pasteSql(daily.sql);
   const reads = page.getByRole("list", { name: "Tables it reads" });
   await expect(reads.getByRole("link", { name: "clinics" })).toBeVisible();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
-  const drawer = page.getByRole("complementary", { name: "The model's settings" });
-  await drawer.getByLabel("Write mode").selectOption("merge");
+  await expect(checksPass(page)).toBeVisible();
+  const updates = await modelSheet(page, "how it updates");
+  await updates.getByLabel("Write mode").selectOption("merge");
   // A merge is offered a column as its key: the key is chosen, day and clinic.
-  const chips = drawer.getByRole("button", { name: /^Remove (?!test|schedule)\w+$/ });
+  const chips = updates.getByRole("button", { name: /^Remove (?!test|schedule)\w+$/ });
   while ((await chips.count()) > 0) await chips.first().click();
-  await pick(drawer, "Key", "day");
-  await pick(drawer, "Key", "clinic");
+  await pick(updates, "Key", "day");
+  await pick(updates, "Key", "clinic");
+  await doneWith(updates);
+  // Its tests are a tab under the SQL (#679).
+  const drawer = await modelTab(page, "Tests");
   for (const _ of daily.tests) await drawer.getByRole("button", { name: "Add a test" }).click();
   const tests = drawer.getByRole("group");
   await tests.nth(0).getByLabel("Test").selectOption("not_null");
@@ -214,7 +218,8 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await pasteSql(summary.sql.replace(`"${REPO}/${DAILY}"`, `"${FOLDER}/${DAILY}"`));
   // The check has caught up with the SQL once it lists the table it reads.
   await expect(reads.getByRole("link", { name: `${FOLDER}/${DAILY}` })).toBeVisible();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
+  await modelTab(page, "Tests");
   for (const _ of summary.tests) await drawer.getByRole("button", { name: "Add a test" }).click();
   await tests.nth(0).getByLabel("Column").selectOption("clinic");
   await tests.nth(1).getByLabel("Test").selectOption("unique");

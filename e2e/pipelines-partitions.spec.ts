@@ -1,4 +1,5 @@
 import { signInAs } from "./as.ts";
+import { checksPass, modelSheet, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -181,20 +182,20 @@ test("a phone shows each model's partitions as a list, with no run @pipelines", 
 
 test("the model's settings offer its partitions where they apply, and what it keeps @pipelines", async () => {
   await page.goto(`${link}/pipelines/edit/sales/daily`);
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
-  const grain = page.getByLabel("Partitions", { exact: true });
+  await expect(checksPass(page)).toBeVisible();
+  const updates = await modelSheet(page, "how it updates");
+  const grain = updates.getByLabel("Partitions", { exact: true });
   await expect(grain).toHaveValue("day");
-  await page.getByLabel("Keep only recent partitions").check();
-  await expect(page.getByLabel("Keep the last", { exact: true })).toHaveValue("90");
-  await page.keyboard.press("ControlOrMeta+S");
-  await expect(page.getByText("sales/daily is saved as a draft.")).toBeVisible();
+  await updates.getByLabel("Keep only recent partitions").check();
+  await expect(updates.getByLabel("Keep the last", { exact: true })).toHaveValue("90");
+  await saveModel(page, "sales/daily");
   const saved = await call(page, "GET", `${W}/drafts/sales/daily`);
   expect(saved.body).toMatchObject({ partition: "day", keep: "90 days" });
   // Reading every row, it cannot be partitioned, and says why.
-  await page.getByLabel("Each run reads").selectOption("all");
+  await updates.getByLabel("Each run reads").selectOption("all");
   await expect(grain).toBeDisabled();
   await expect(
-    page.getByText("read only new rows by a date or a timestamp to partition it"),
+    updates.getByText("read only new rows by a date or a timestamp to partition it"),
   ).toBeVisible();
-  await expect(page.getByLabel("Keep only recent partitions")).toBeDisabled();
+  await expect(updates.getByLabel("Keep only recent partitions")).toBeDisabled();
 });

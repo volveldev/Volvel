@@ -56,3 +56,27 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The editor's run key previews as many rows as **Rows to preview** says, and runs nothing while that field is wrong; Read by begins "Each run of this model writes" for a deployed model with no draft | apps/console/src/screens/ModelEditor.tsx:367-377; apps/console/src/pipelines/ModelPreview.tsx:49-54; apps/console/src/pipelines/ModelSettings.tsx:312; apps/console/src/kit/pipelines.tsx:407 | second agent, from the code, 2026-12-04 | holds |
+
+## The workbench shell (#679), 2026-12-10
+
+The page was rewritten for the model editor's shell: the header, the description in place, the thin read-only bar, **SQL** and **File**, the tabs under the SQL and the rail. Lines are current on branch `feat/679-model-editor-shell`, from `25300471`. ME = `screens/ModelEditor.tsx`, MR = `pipelines/ModelRail.tsx`, MRun = `pipelines/ModelRun.tsx`, MEd = `pipelines/ModelEditors.tsx`, ROB = `kit/ReadOnlyBar.tsx`. Checked by the writer against the code and in a browser walk of a Fernhill seed at `http://localhost:8679`, as Maya Brooks, at 1440, 768 and 390 px, light and dark, on `revenue/daily_by_clinic` (taken over, then edited), `vetbase/daily_visits`, `vetbase/visits` and `supplies/vetsupply_orders`, and by `e2e/model-editor.spec.ts` run against it.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The editor fills the window and the section's list folds away; F1 opens `build-pipelines` | `nav.ts:341,371` | writer, walk | holds |
+| Header: pipeline link and name, status once its runs are read, the pencil for Name and path, the draft badge (Draft, never deployed / Draft · N changes / Removing / Saving… / Not saved with Retry / In the console or In the repository), presence, Undo and Redo, Backfill…, Run ▾, Deploy draft, ⋯ | ME:~800-960 | writer, walk | holds |
+| No Save: a change is saved a moment after the last (1200 ms); a failed save is tried again, waiting longer, and given up after five; ⌘S saves at once with "*path* is saved as a draft." | ME:393-425 | writer; unit tests; failed-save walk (PUT answered 500) | holds |
+| The description in place: Enter keeps, Shift+Enter a new line, Esc puts back; "Say what this table holds" when empty; plain when read only | `kit/InPlaceText.tsx:10-110`; ME `<InPlaceText` | writer, walk | holds |
+| The thin bar's words, with and without Take over…, and the three lines of the confirm for a model kept in the repository | ROB:52-56,58-98,100-128,134-175 | writer, walk (the confirm read in the browser) | holds |
+| "Refused", not "skipped": a repository deploy after a console change is refused (409 `console_changed`) | `apps/control-plane/src/deploy.ts` | writer | holds; the board's "skip" was not true, so the line says refused |
+| SQL / File (Code and Extract name the first tab); File shows `platform/<path>.model.yaml` read only; a code model's two files; `?view=file` (and the old `?view=source` opens File) | ME:205,581,1017-1022; `pipelines/modelSource.ts` (`modelFiles`) | writer, walk | holds |
+| Check line: "Checks pass", "N problems", with the long words as its tooltip | ME `CheckLine` | writer, unit tests | holds |
+| Tabs under the SQL: Preview (rows and ms on the tab), Columns (count), Tests (count, "N pass"), Access (count of rules); Limit; the tab is kept | ME:1418-1480; `kit/SqlWorkbench.tsx` (`RowsTabs`, `useWorkbenchMemory`) | writer, walk | holds |
+| The preview's note "Rows you aren't allowed to see are left out of the preview; a run reads every row. A preview stops after N seconds." | `pipelines/ModelPreview.tsx` (`PREVIEW_LEFT_OUT`, `previewNote`) | writer, walk | holds |
+| Rail parts and their order: status, Draft, How it updates, When it runs, Lineage, Columns, Tests, Who sees its rows; pencils say Change or See; the sheet's footer names the keys it writes | MR:85-950; MEd:16-110 | writer, walk | holds |
+| The day strip shows this month in UTC; a window that starts before this month is said in words | MR:420-510 | writer, walk (`vetbase/daily_visits`, whose newest day is in 2023) | holds |
+| When it runs: a schedule in words with its zone ("Pacific"), its next three runs from `POST models/next-runs`, paused by what, Stale after, the alert setting or "No alert: set the workspace's alerts" | MR:582-700; ME (`next-runs`, `alert-settings`) | writer, walk | holds |
+| Run ▾: Run it, Run what it reads then it, Run it and what reads it; the plan from `POST models/run` with `check: true`; "A run runs what is deployed. Your draft runs once it is deployed."; disabled with why | MRun:29-185 | writer, walk (menu opened) | holds |
+| Deploy draft asks "Deploy *path*?" and deploys this path alone | MRun:191-215 | writer | holds |
+| The rail is a column from 1280 px (`WIDE.inspector`), a Settings tab below it; on a phone Backfill and Deploy draft leave the header | ME:678-679,1468; `kit/layout.tsx:40` | writer, walk at 768 and 390 | holds |
+| Permissions: Run and Backfill need `model_run:write` | MRun:~110-125; ME `useMay` | writer | holds |

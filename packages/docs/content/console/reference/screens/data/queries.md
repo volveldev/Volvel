@@ -112,7 +112,7 @@ Without `sql:read`, **Run** runs a deployed query by name. See Permissions.
 | Loading, or failed | The page's loading state, or the error with a retry. |
 | A query not there | "There is no query at X." and a notice: "There is no saved query at X. It was discarded or removed, or the address is wrong. This is a new query." |
 | Removing | "This query is removed in your drafts. Nothing changes until that draft is deployed. The text shown is what is deployed now. Keep this query to take the removal back." The editor is read-only. |
-| Managed in the repository | "This query is managed in the tenant's repository. Saving a draft of it takes it over." |
+| Managed in the repository | The thin bar: "Read-only. The repository owns this query; change it there, or take it over to change it here." Its text can still be run; **Save** waits for **Take over…**, which asks first in three lines. |
 | Someone saved first | "Someone else saved this query after you opened it. Nothing of theirs was overwritten, and what you changed is still here, unsaved." with **Copy what I wrote** (puts your text on the clipboard) and **Load their version** (asks "Load their version?" and replaces what you changed). |
 | Cannot keep queries | "You can run queries here but not keep them: that takes the permission to write resources (`resource:write`). Ask whoever manages roles in this tenant." |
 | Production workspace | "Queries are written in a dev workspace and promoted to this one, so they are not saved here. They can be run by name once they are promoted." **Save** is off. |

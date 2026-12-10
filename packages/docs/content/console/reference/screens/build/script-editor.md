@@ -96,11 +96,12 @@ A test run is a run of the script with trigger `manual` and no deploy. Its runs 
 | Case | What you see |
 | --- | --- |
 | A production workspace | "This is a production workspace. Code is changed in {dev workspace} and reaches production by promotion.", with **Edit it in {dev workspace}**. |
-| Repository code | "This script is defined by the code in the tenant's repository, and is changed there." The source is shown read only. To replace it, make a new script at the same path: deployed, it takes the place with its history and what is bound to it. |
+| Repository code | The thin bar: "Read-only. The repository owns this script, and its code leans on the rest of the repository's; change it there, or make a new script here at the same path to replace it." The source is shown read only. Deployed, a new script at the same path takes the place with its history and what is bound to it. |
+| A repository script with its source here | The thin bar, "Read-only. The repository owns this script; change it there, or take it over to change it here.", with **Take over…**. It is read only until taken over; see [Definitions in code](../../../../develop/explanation/cli/definitions-in-code). |
 | A script that comes with Volvel (`core/…`) | "This step comes with Volvel, and is added to the workspace because a flow uses it. It can be read here and not changed." |
 | A script drafted for removal | The notice above. |
 
-Saving a draft of a deployed script the console manages is allowed. Saving a draft of a repository script that has no source here "takes it over from the repository".
+Saving a draft of a deployed script the console manages is allowed. A repository script with its source here is changed once it is taken over: its next draft takes it over from the repository.
 
 ## Opened from a run
 

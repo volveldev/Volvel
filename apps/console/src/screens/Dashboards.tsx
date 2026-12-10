@@ -30,9 +30,9 @@ import { useEvery } from "../kit/every.ts";
 import { useHistory } from "../kit/history.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
-import { takeOverNotice } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
+import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { DraftMark, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -818,7 +818,8 @@ export function DashboardView({
             </>
           ) : resource && editable ? (
             <>
-              {stand === "removed" ? null : (
+              {/* One defined in code is taken over first, from the bar under the title (#679). */}
+              {stand === "removed" || stand === "repository" ? null : (
                 <Button variant="secondary" onClick={() => setMode("1")}>
                   Edit
                 </Button>
@@ -874,8 +875,13 @@ export function DashboardView({
           </ul>
         </Notice>
       ) : null}
-      {resource && editable && stand === "repository" ? (
-        <Notice tone="attention">{takeOverNotice("dashboard", "draft")}</Notice>
+      {resource && stand === "repository" ? (
+        <TakeOverBar
+          noun="dashboard"
+          name={resource.path ?? loaded.title}
+          how="code"
+          onTakeOver={editable ? () => setMode("1") : undefined}
+        />
       ) : null}
       {clashNotice}
       {stand === "removed" ? (

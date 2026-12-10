@@ -29,10 +29,10 @@ import { ago } from "../kit/format.ts";
 import { formatCombo, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { ProductionNotice } from "../kit/objects.tsx";
-import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
+import { ReadOnlyBar, TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { SchemaReading } from "../kit/SchemaReading.tsx";
@@ -287,6 +287,8 @@ export function ScriptEditor({
   useEditedObject("This script", root, "script", kind === "script" ? opened : undefined);
   const [path, setPath] = useState(opened ?? "");
   const [body, setBody] = useState<ScriptBody>();
+  // One defined in code is read only until it is taken over (#679, the thin bar).
+  const [tookOver, setTookOver] = useState(false);
   const [state, setState] = useState<"new" | "draft" | "deployed" | "repository" | "removed">(
     "new",
   );
@@ -562,7 +564,7 @@ export function ScriptEditor({
     },
     readOnly:
       !editable ||
-      (state === "repository" && !body?.source) ||
+      (state === "repository" && (!body?.source || !tookOver)) ||
       (opened ?? "").startsWith("core/") ||
       state === "removed",
   });
@@ -574,7 +576,8 @@ export function ScriptEditor({
   /** A step that comes with the platform. It is the platform's to change. */
   const core = (opened ?? "").startsWith("core/");
   const removed = state === "removed";
-  const readOnly = !editable || fromRepository || core || removed;
+  const heldByCode = state === "repository" && !fromRepository && !tookOver;
+  const readOnly = !editable || fromRepository || core || removed || heldByCode;
   const change = (next: Partial<ScriptBody>) => {
     // On top of the newest, not of this render's: two changes before a render both stay.
     const now = draft.value();
@@ -1082,15 +1085,20 @@ export function ScriptEditor({
           edit={opened ? `${about.edit}/${opened}` : undefined}
         />
       ) : fromRepository ? (
-        <Notice tone="attention">
-          This {about.noun} is defined by the code in the tenant's repository, and is changed there.
-          It cannot be turned into one the console edits: its code leans on the rest of the
-          repository's, and one written here stands alone. Its source is shown read-only. To replace
-          it, make a new {about.noun} here at the same path: deployed, that takes its place, with
-          its history and what is bound to it.
-        </Notice>
-      ) : state === "repository" ? (
-        <Notice tone="attention">{takeOverNotice(about.noun, "draft")}</Notice>
+        // Its code leans on the rest of the repository's, so it cannot be taken over: a new one
+        // made here at the same path takes its place once deployed.
+        <ReadOnlyBar>
+          Read-only. The repository owns this {about.noun}, and its code leans on the rest of the
+          repository's; change it there, or make a new {about.noun} here at the same path to replace
+          it.
+        </ReadOnlyBar>
+      ) : heldByCode ? (
+        <TakeOverBar
+          noun={about.noun}
+          name={opened ?? about.noun}
+          how="code"
+          onTakeOver={() => setTookOver(true)}
+        />
       ) : null}
       {draft.clashed ? (
         <DraftClash

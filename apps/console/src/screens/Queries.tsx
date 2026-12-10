@@ -14,9 +14,9 @@ import { useDraftSave } from "../kit/draftSave.ts";
 import { keysOf } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { PageHeader, SectionLabel } from "../kit/layout.tsx";
-import { takeOverNotice } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
 import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
+import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { useRemoveDraft } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
 import {
@@ -258,6 +258,9 @@ export function Queries({
   );
   const ready = !listed?.draft || drafted.data?.path === listed.path || drafted.error !== undefined;
   const removing = listed?.draft === "removed";
+  // One defined in code is read only until it is taken over (#679, the thin bar): its text can
+  // still be run as it is typed, and Save waits for Take over.
+  const [tookOver, setTookOver] = useState<string>();
   const current: SavedQuery | undefined =
     listed && drafted.data?.body && !drafted.data.deleted && ready
       ? {
@@ -267,6 +270,8 @@ export function Queries({
           parameters: drafted.data.body.parameters ?? [],
         }
       : listed;
+  const heldByCode =
+    mayKeep && current?.ownership === "code" && !current.draft && tookOver !== current.path;
   // What a save sends is the text as it is when it goes out. A query saved for the first time
   // keeps its text on screen when its address changes to its name: it is not read back.
   const target = useRef<string>(undefined);
@@ -522,6 +527,7 @@ export function Queries({
   const save = async () => {
     // Not for someone who may not keep one, and not for nothing: Mod+S on an empty query asks no name.
     if (removing || !ready || !mayKeep || text.trim() === "") return;
+    if (heldByCode) return;
     if (current) {
       target.current = current.path;
       await keep.save(true);
@@ -681,7 +687,7 @@ export function Queries({
               <Button
                 size="small"
                 onClick={() => void save()}
-                disabled={text.trim() === "" || removing || !ready}
+                disabled={text.trim() === "" || removing || !ready || heldByCode}
                 keys={keysOf("save")}
               >
                 <Save aria-hidden="true" size={14} /> {current ? "Save" : "Save as…"}
@@ -756,8 +762,13 @@ export function Queries({
           )}
         </Notice>
       )}
-      {mayKeep && current?.ownership === "code" ? (
-        <Notice tone="attention">{takeOverNotice("query", "draft")}</Notice>
+      {heldByCode && current ? (
+        <TakeOverBar
+          noun="query"
+          name={current.path}
+          how="code"
+          onTakeOver={() => setTookOver(current.path)}
+        />
       ) : null}
       {keep.clashed ? <DraftClash what="query" mine={() => text} onTake={takeTheirs} /> : null}
       {maySql ? null : (

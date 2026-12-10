@@ -208,7 +208,7 @@ Both derived tables hold rows. Read them as you read any table: in the console u
 
 Run the first model again and nothing changes: `0 inserted, 0 updated, 0 deleted`. A merge touches a row, and moves its `updated_at`, only when a value in it changed. Add an invoice and run it again, and the day's row is changed or a new one is added.
 
-The models are now kept **In the repository**: the console shows them read only until someone chooses **Take it over**, and the next deploy of the repository is refused if it would overwrite what the console then changed. See [Keep the console and the repository in step](../cli/keep-in-step).
+The models are now kept **In the repository**: the console shows them read only until someone chooses **Take over…**, and the next deploy of the repository is refused if it would overwrite what the console then changed. See [Keep the console and the repository in step](../cli/keep-in-step).
 
 ## The same model in code
 

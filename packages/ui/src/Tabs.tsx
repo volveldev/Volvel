@@ -81,11 +81,14 @@ export function Tabs({
           {tab.label}
           {tab.count !== undefined ? (
             <span className={`text-meta text-ink-subtle tabular-nums ${pills ? "" : "ms-1.5"}`}>
+              {/* Said apart from the label: "Columns, 2", not "Columns2". */}
+              <span className="sr-only">, </span>
               {tab.count}
             </span>
           ) : null}
           {tab.note !== undefined ? (
             <span className="ms-1.5 font-mono text-code-sm font-normal text-ink-subtle tabular-nums">
+              <span className="sr-only">, </span>
               {tab.note}
             </span>
           ) : null}

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { InterfaceBody, PageWidget } from "@volvel/manifest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { InterfaceBuilder } from "./screens/builder/AppBuilder.tsx";
@@ -111,13 +111,16 @@ test("an app the repository manages is read only until it is taken over, and say
   summary = { mayAuthor: true, authorBlockedBy: null };
   Object.assign(listed, { ownership: "code", draft: false });
   await open();
-  expect(screen.getByText(/defined in code, in the tenant's repository/)).toBeTruthy();
+  expect(screen.getByText(/^Read-only\. The repository owns this app/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Rename the app" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Add to page/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+  fireEvent.click(screen.getByRole("button", { name: "Take over…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("kept until you publish");
+  expect(dialog.textContent).toContain("--force takes it back");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Take over" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Rename the app" })).toBeTruthy());
-  expect(screen.getByText(/takes it back/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take over…" })).toBeNull();
   expect(calls.some((call) => call.startsWith("PUT"))).toBe(false);
 });
 
@@ -125,7 +128,7 @@ test("an app the repository manages that already has a draft is being taken over
   summary = { mayAuthor: true, authorBlockedBy: null };
   Object.assign(listed, { ownership: "code", draft: true });
   await open();
-  expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take over…" })).toBeNull();
   expect(screen.getByRole("button", { name: "Rename the app" })).toBeTruthy();
-  expect(screen.getByText(/taking this app over from the repository/i)).toBeTruthy();
+  expect(screen.getByText(/Taken over from the repository/)).toBeTruthy();
 });

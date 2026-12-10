@@ -498,7 +498,7 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   // Never deployed: there is no model, and no table, at that path until someone deploys it.
   expect((await get(page, `${where.api}/resources/${path}`)).status).toBe(404);
 
-  // With the model open in its editor, the change lands there by Apply, and Save keeps it.
+  // With the model open in its editor, the change lands there by Apply, and is kept as the draft.
   await page.goto(`${where.console}/pipelines/edit/${path}?assistant=`);
   const open = panelOf(page);
   const status = page.getByRole("complementary", { name: "The model's settings" });
@@ -509,9 +509,7 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   await change.getByRole("button", { name: "Apply" }).click();
   await expect(status).toContainText("Replaces all rows.");
   await expect(change.locator("[data-outcome='done']")).toBeVisible();
-  // Applied, not saved behind the person: the draft still merges until Save.
-  expect((await get(page, `${where.api}/drafts/${path}`)).body.body.writeMode).toBe("merge");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // Applied in the editor, it is saved as any change there is: on its own, a moment later (#679).
   // Replace is the default, which the editor keeps by leaving it out, with no merge key.
   await expect
     .poll(async () => {

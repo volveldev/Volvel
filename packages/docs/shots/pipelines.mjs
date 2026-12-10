@@ -38,10 +38,10 @@ export default [
   shot(
     "console/pipelines-model-editor",
     "pipelines/edit/revenue/daily_by_clinic",
-    [{ text: "Passes the checks a deploy runs." }],
+    [{ text: "Checks pass" }],
     {
-      // The time of the last run, in the status part of the panel.
-      mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"],
+      // The time of the last run, in the status part of the rail (#679).
+      mask: [...TIMES, "[data-rail-status]"],
     },
   ),
   // The extract of the old records (examples/fernhill/platform/vetbase/visits.model.yaml): the
@@ -50,7 +50,7 @@ export default [
     "console/pipelines-extract-editor",
     "pipelines/edit/vetbase/visits",
     [{ within: { role: "region", name: "Its columns from the source" }, text: "visit_no" }],
-    { mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"] },
+    { mask: [...TIMES, "[data-rail-status]"] },
   ),
   // VetBase's visits by day, partitioned by month: the seed's first run wrote every month, and
   // its backfill May 2023 again, so the page of July 2021 to June 2023 is Succeeded throughout.
