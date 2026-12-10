@@ -192,13 +192,32 @@ export function pointedColumn(target: TestTarget, from?: TypedColumn): string | 
  * does (#715): one that is not a key nor unique, or one the table does not have. Said before the
  * test is kept; nothing is said of a target whose columns are not known yet.
  */
-export function pointedMisfit(target: TestTarget, to: string): string | undefined {
+export function pointedMisfit(target: TestTarget, to: string): "missing" | "many" | undefined {
   if (!target.columns) return undefined;
   if (oneRowColumns(target).some((one) => one.name === to)) return undefined;
-  if (!target.columns.some((one) => one.name === to)) {
-    return `${target.name} has no column ${to}, so a run would fail at this test.`;
+  return target.columns.some((one) => one.name === to) ? "many" : "missing";
+}
+
+/** What `pointedMisfit` found, in words, with the names in the code face; nothing when it fits. */
+export function PointedMisfitWords({ target, to }: { target: TestTarget; to: string }) {
+  switch (pointedMisfit(target, to)) {
+    case "missing":
+      return (
+        <>
+          <Code>{target.name}</Code> has no column <Code>{to}</Code>, so a run would fail at this
+          test.
+        </>
+      );
+    case "many":
+      return (
+        <>
+          <Code>{to}</Code> is not a key or a unique column of <Code>{target.name}</Code>: a value
+          may match more than one of its rows, and passes when any of them holds it.
+        </>
+      );
+    default:
+      return null;
   }
-  return `${to} is not a key or a unique column of ${target.name}: a value may match more than one of its rows, and passes when any of them holds it.`;
 }
 
 /** One test's identity, for matching it to its results: the same shape is the same test. */

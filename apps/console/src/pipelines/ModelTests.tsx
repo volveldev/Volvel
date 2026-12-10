@@ -21,6 +21,7 @@ import { shortWhen } from "./ModelRail.tsx";
 import { type ModelIssue, type ModelTest, testText } from "./model.ts";
 import {
   oneRowColumns,
+  PointedMisfitWords,
   pointedColumn,
   pointedMisfit,
   TEST_KINDS,
@@ -696,7 +697,9 @@ export function TestEditor({
             />
           </div>
           {test.table && pointedMisfit(targetOf(test.table), test.to ?? "id") ? (
-            <Notice tone="attention">{pointedMisfit(targetOf(test.table), test.to ?? "id")}</Notice>
+            <Notice tone="attention">
+              <PointedMisfitWords target={targetOf(test.table)} to={test.to ?? "id"} />
+            </Notice>
           ) : null}
         </div>
       ) : null}

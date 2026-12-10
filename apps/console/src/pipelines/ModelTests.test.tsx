@@ -161,9 +161,9 @@ describe("the column a Points to names (#715)", () => {
     expect(pointedMisfit(clinics, "code")).toBeUndefined();
     expect(pointedMisfit(clinics, "id")).toBeUndefined();
     expect(pointedMisfit(daily, "region")).toBeUndefined();
-    expect(pointedMisfit(clinics, "name")).toMatch(/may match more than one of its rows/);
-    expect(pointedMisfit(daily, "total")).toMatch(/not a key or a unique column of regions\/daily/);
-    expect(pointedMisfit(clinics, "nope")).toMatch(/clinics has no column nope/);
+    expect(pointedMisfit(clinics, "name")).toBe("many");
+    expect(pointedMisfit(daily, "total")).toBe("many");
+    expect(pointedMisfit(clinics, "nope")).toBe("missing");
     expect(pointedMisfit(draft, "anything")).toBeUndefined();
   });
 });
@@ -516,7 +516,7 @@ describe("the Tests tab", () => {
     expect(by().value).toBe("region");
     // A column that is not a key is said before the test is kept, and still may be kept.
     fireEvent.change(by(), { target: { value: "total" } });
-    expect(within(form).getByText(/total is not a key or a unique column/)).toBeTruthy();
+    expect(within(form).getByText(/is not a key or a unique column of/)).toBeTruthy();
     fireEvent.change(by(), { target: { value: "region" } });
     expect(within(form).queryByText(/may match more than one/)).toBeNull();
     fireEvent.click(within(form).getByRole("button", { name: "Add test" }));

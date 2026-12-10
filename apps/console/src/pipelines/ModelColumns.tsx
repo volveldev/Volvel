@@ -127,8 +127,9 @@ export function kindsFor(
   const distinct = values ? new Set(values.map(String)).size : 0;
   if (textLike(column.type) && (values === undefined || distinct <= FEW_VALUES))
     kinds.push("accepted_values");
-  if (column.type === undefined || column.type === "unknown" || column.type === "uuid")
-    kinds.push("references");
+  // The columns the Tests tab offers a "Points to" on: a text or a number points to a table's
+  // unique column or key of its type, as a uuid points to an `id` (#715).
+  if (!testMisfit("references", column)) kinds.push("references");
   return kinds;
 }
 
