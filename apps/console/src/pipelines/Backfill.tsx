@@ -62,10 +62,13 @@ import { MONTHS, type PipelineRun } from "./runs.ts";
 
 export type SliceGrain = Grain;
 
-/** What a backfill opens on: the cells a person came from, and whether what reads it runs too. */
+/**
+ * What a backfill opens on: the cells a person came from (`from` to `to`, both included), and
+ * whether what reads it runs too. Without days, nothing is picked.
+ */
 export interface BackfillStart {
-  from: string;
-  to: string;
+  from?: string | undefined;
+  to?: string | undefined;
   downstream?: boolean | undefined;
 }
 
@@ -212,7 +215,7 @@ function BackfillBody({
   const [picked, setPicked] = useState<Set<string>>(
     () =>
       new Set(
-        initial
+        initial?.from && initial.to
           ? partitionsBetween(initial.from, initial.to, grain).filter((one) => one <= today)
           : [],
       ),
