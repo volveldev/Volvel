@@ -310,6 +310,14 @@ function ExposedInputs({
   );
 }
 
+/**
+ * The models whose Access tab is on Rules decide, by `root|path`, kept until the console is
+ * reloaded: Rules decide with no rule is written `rules: []`, as Only the all-rows permission is,
+ * so the tab opening again (another tab and back, Undo, the draft read again) keeps the card the
+ * person chose (#714). A reload opens it as Only the all-rows permission, which the card says.
+ */
+const onRules = new Set<string>();
+
 /** The Access tab: the model's `rules`, as board 13 draws them. */
 export function ModelAccess({ settings }: { settings: SettingsProps }) {
   const { root, path, body, deployed, change, readOnly, columns, problems, version } = settings;
@@ -333,6 +341,7 @@ export function ModelAccess({ settings }: { settings: SettingsProps }) {
   const changed =
     deployedPolicy !== undefined && JSON.stringify(deployedPolicy) !== JSON.stringify(policy);
   const names = (columns ?? []).map((column) => column.name);
+  const chosen = `${root}|${path}`;
   return (
     <div className="flex max-w-5xl flex-col gap-3 px-3 py-3" data-settings-part="access">
       {general.map((problem) => (
@@ -362,6 +371,11 @@ export function ModelAccess({ settings }: { settings: SettingsProps }) {
             .map((problem) => problem.sentence ?? problem.message)
         }
         onChange={(next) => change({ rules: next }, "the change to who sees rows")}
+        noRulesAs={onRules.has(chosen) ? "rules" : "none"}
+        onWay={(way) => {
+          if (way === "rules") onRules.add(chosen);
+          else onRules.delete(chosen);
+        }}
       />
       {changed ? (
         <p className="m-0 text-body-sm text-ink-muted" data-access-deployed="">

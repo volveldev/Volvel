@@ -605,7 +605,7 @@ function RuleSentence({
   );
 }
 
-type Mode = Policy["type"] | "none";
+export type Mode = Policy["type"] | "none";
 
 /**
  * Chooses who sees and changes a table's rows (board 13): the ways as cards, then, under Rules
@@ -623,6 +623,8 @@ export function RowRulesEditor({
   readsOnly = false,
   readOnly = false,
   problemsAt,
+  noRulesAs = "none",
+  onWay,
 }: {
   policy: Policy;
   /** The table's active columns. */
@@ -646,11 +648,24 @@ export function RowRulesEditor({
   readOnly?: boolean;
   /** What the check found wrong with the rule at each place, in its words. */
   problemsAt?: (index: number) => readonly string[];
+  /**
+   * The card a derived table's policy of no rules opens on. Rules decide with none and Only the
+   * all-rows permission are both written `rules: []` (#684), so an editor that remembers which one
+   * the person chose says it here (#714); otherwise it opens as Only the all-rows permission.
+   */
+  noRulesAs?: "rules" | "none";
+  /** Told the card chosen, when the editor opens and each time it changes. */
+  onWay?: (way: Mode) => void;
 }) {
   const allRowsOnly = readsOnly;
   const [mode, setMode] = useState<Mode>(
-    policy.type === "rules" && policy.rules.length === 0 && allRowsOnly ? "none" : policy.type,
+    policy.type === "rules" && policy.rules.length === 0 && allRowsOnly ? noRulesAs : policy.type,
   );
+  const toldWay = useRef(onWay);
+  toldWay.current = onWay;
+  useEffect(() => {
+    toldWay.current?.(mode);
+  }, [mode]);
   const [owner, setOwner] = useState(policy.type === "owner" ? policy.column : "");
   const [rules, setRules] = useState<Rule[]>(policy.type === "rules" ? policy.rules : []);
   const [removed, setRemoved] = useState<{ rule: Rule; at: number }>();
@@ -805,7 +820,11 @@ export function RowRulesEditor({
         {
           value: "rules" as Mode,
           title: "Rules decide",
-          line: "A reader sees the rows a rule lets them.",
+          // Chosen with no rule, it means what the next card means, and is saved as it (#714).
+          line:
+            mode === "rules" && rules.length === 0
+              ? "With no rule, the same as Only the all-rows permission."
+              : "A reader sees the rows a rule lets them.",
         },
         {
           value: "none" as Mode,
@@ -879,7 +898,7 @@ export function RowRulesEditor({
           {rules.length === 0 ? (
             <p className="m-0 text-body-sm text-ink-muted" data-rules-empty="">
               {allRowsOnly
-                ? "No rule yet: nobody but the all-rows permission sees a row."
+                ? "No rule yet: nobody but the all-rows permission sees a row. Kept with no rule, it is saved as Only the all-rows permission, and opens as that next time."
                 : "No rule yet. Add one to save: until then the rows stay as they are."}
             </p>
           ) : null}
