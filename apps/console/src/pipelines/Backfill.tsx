@@ -615,7 +615,7 @@ function BackfillBody({
 /** What each cell's look means. */
 function Legend({ stored, keep }: { stored: boolean; keep: string | null }) {
   const swatch = (className: string) => (
-    <span aria-hidden="true" className={`inline-block size-3 rounded-[3px] ${className}`} />
+    <span aria-hidden="true" className={`inline-block size-3 rounded-inner ${className}`} />
   );
   return (
     <ul
@@ -898,6 +898,7 @@ function PickGrid({
                     aria-label={`${name}${ringed ? ", last backfill" : ""}`}
                     title={name}
                     tabIndex={at.r === r && at.c === c ? 0 : -1}
+                    data-autofocus={at.r === r && at.c === c ? "" : undefined}
                     data-at={`${r}:${c}`}
                     data-pick={cell.starts}
                     data-has={stored ? String(has) : undefined}
@@ -1030,7 +1031,7 @@ function PlanBox({
       aria-labelledby="backfill-plan"
       aria-live="polite"
       data-backfill-plan=""
-      className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto rounded-panel border border-line bg-canvas px-3.5 py-3"
+      className="flex max-h-[45%] shrink-0 flex-col gap-2 overflow-y-auto rounded-panel border border-line bg-canvas px-4 py-3"
     >
       <h3 id="backfill-plan" className="m-0 text-label text-ink-subtle uppercase">
         What it will do
@@ -1068,11 +1069,11 @@ function PlanBox({
                     <li
                       key={line.key}
                       data-plan-line=""
-                      className="flex min-w-0 items-center gap-2.5 text-body-sm"
+                      className="flex min-w-0 items-center gap-3 text-body-sm"
                     >
                       <span
                         aria-hidden="true"
-                        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-track font-mono text-[11px]"
+                        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-track font-mono text-code-sm"
                       >
                         {number}
                       </span>
