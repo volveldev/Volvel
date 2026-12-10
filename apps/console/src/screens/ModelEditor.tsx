@@ -68,7 +68,6 @@ import {
   HowItUpdatesPopover,
   NextReadsLine,
   nextWindow,
-  WRITE_MODE_TITLES,
 } from "../pipelines/HowItUpdates.tsx";
 import { ModelAccess } from "../pipelines/ModelAccess.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
