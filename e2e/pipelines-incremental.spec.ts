@@ -160,13 +160,14 @@ test("a merge model switched to keep each version is read in the deploy review b
   await expect(checksPass(page)).toBeVisible();
   const updates = await modelSheet(page, "how it updates");
   await pickUpdates(updates, "Keep every version");
+  await updates.getByLabel("A key no longer given").selectOption("keep");
+  await doneWith(updates);
+  // The popover holds the focus while open: the rail says the new sentence once it closes.
   await expect(
     page
       .getByRole("complementary", { name: "The model's settings" })
       .getByText("Keeps every version by code.", { exact: true }),
   ).toBeVisible();
-  await updates.getByLabel("A key no longer given").selectOption("keep");
-  await doneWith(updates);
   await saveModel(page, "sales/customers");
   const saved = await call(page, "GET", `${W}/drafts/sales/customers`);
   expect(saved.body).toMatchObject({ writeMode: "history", history: { gone: "keep" } });
