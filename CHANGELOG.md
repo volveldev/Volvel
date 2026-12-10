@@ -4,6 +4,265 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.12.2, released 2026-12-10
+
+### For tenant developers
+
+- **A pipeline can say what it is for.** Put a `pipeline.yaml` in the pipeline's folder, with a
+  `description`: `platform/vetbase/pipeline.yaml` describes the pipeline `vetbase`. The console
+  shows the description with the pipeline and edits it, and `volvel pull` writes it back to the
+  same file. The file is optional: a folder of models without one is a pipeline, as before. A
+  `pipeline.yaml` in a folder with no models, or with any key but `description`, is refused by
+  `volvel build` and by the deploy. Its fields are on the pipeline kind's reference page.
+
+- **A model's tests can be run on its preview before it is deployed, and an SQL test can be tried
+  before it is added.** `POST …/models/preview` takes `tests`, in the shape a model's `tests`
+  holds. Each test runs over the whole result of the SELECT, with `this` bound to it, and nothing
+  is written. The answer says, for each test, whether it passed, how many rows break it, up to 20
+  of them, and why a test could not be answered: the deploy's words for a test it would refuse,
+  Postgres's words for SQL that fails, or that the preview reached the SQL time limit first. The
+  preview reads the rows you can see, and a run of an incremental or partitioned model tests only
+  its window, so the answer says `readAs: "caller"` and `scope: "whole_result"`. The assistant
+  tries a model's tests the same way before it proposes the model.
+
+- **A model's row rules can be checked as a person before they are deployed.** `POST
+  …/models/check-as` takes a model, the rules you are about to deploy (or none, for the ones it
+  has), and an end user (`as`) or a group (`asGroup`). It answers how many of the rows its last run
+  built that person would see, of how many, and with `column` how many of that column's values:
+  "1 of 3 clinics, 2 of 6 rows". The rules are compiled as a deploy compiles them, and rules the
+  deploy would refuse are refused in its words, naming the rule. It needs `data_all:read`, as
+  reading a table as someone does. A model that has never run answers `not_built`: run it once,
+  then check.
+
+- **A model's status lists its next runs, merged across its schedules.** `GET …/models/status`
+  gives each model `nextRuns`, its next five runs in UTC: sorted, with a time two schedules share
+  given once, and empty while it is paused. `nextRunAt` is unchanged, and is the first of them.
+  `waitsForInputs` says the model also runs on the next change to what it reads.
+- **The next runs of triggers you are still editing.** `POST …/models/next-runs` with a model's
+  `triggers` (and `count`, at most 10) answers the times they would start it, worked out as the
+  scheduler works them out. A cron the scheduler would refuse is a problem on that trigger, in the
+  words a deploy uses, and the other schedules still give their times. Nothing is stored.
+
+- **A data source's tables say about how many rows they hold, and how best to copy them.** The
+  list of a source's tables, on its page and in the extract editor, says "About 3,207 rows", the
+  table's key and its `updated_at` column. The count is the database's own estimate, never a
+  count of the rows: a table the database has not counted yet says so. When a table has a key and
+  an `updated_at` column (or `modified_at`, `last_modified`, `changed_at`, `updatedAt`, or one
+  MySQL sets on update), copying it suits "only changed rows", and Volvel says why; otherwise
+  "the whole table", saying what is missing. `volvel sources <path>` prints both, and `--json` and
+  the API carry `rows`, `changes` and `suggestion`. For a source only workers reach, the counts are
+  as of the worker's last read, and a worker from before 0.12.2 gives none.
+
+- **A model can be run after what it reads, and a whole pipeline can be run at once.**
+  `volvel run <model> --upstream` runs every model it reads, directly or not, extracts included,
+  and then it, in one pipeline run. `volvel run --pipeline <folder>` runs every model of a
+  pipeline in the order they read each other; a model it reads outside the folder is read as it
+  is, and `--downstream` adds what reads the pipeline's models. `POST …/models/run` takes
+  `upstream`, and `pipeline` in place of `model`. The assistant's `run` takes both, and Auto runs
+  them without asking when each model is listed, or its folder is.
+- **A run's check says which days each model will rewrite.** `volvel run … --check`, and `check`
+  on `POST …/models/run`, give each incremental model's window, from its table's highest value
+  less the lookback to now, worked out as the run works it out; a model that replaces its table
+  says it rewrites it whole. A model with a run going says so, with that run.
+
+- **Queries and the model editor share one table browser.** It lists the workspace's tables with
+  their row counts, the tables pipelines build, the data sources and, on Queries, the saved
+  queries. Type to find a table or a column; drag one into the SQL, or press Enter on it to put
+  it at the cursor. The tables you open, the browser's width and the rows tab you chose are kept
+  through a reload.
+- **Queries is a workbench.** The tables are on the left, the SQL in the middle and the rows below
+  it, in tabs: Rows, Columns, and Details for what a saved query is for and its parameters. The
+  query's name has a pencil to rename it, and Remove is under the ⋯ menu.
+- **The row limit is a chip.** `Limit 1,000 ▾` offers 100, 1,000 or the most a run may give, in
+  place of the "Rows to return" and "Rows to preview" fields.
+- `GET …/queries/schema` gives each table's `rows`, about how many it holds, to whoever may read
+  the workspace's tables, and `mostRows`, the most rows one run may ask for.
+
+- **Build › Pipelines opens a pipeline's models right under its row.** The chevron shows each
+  model in the order they run, with what it does, what starts it ("Every day at 02:00", "After
+  vetbase/visits"), its last run and its tests, and Edit. Only the rows below move. The open
+  pipelines are kept in the address (`?open=vetbase,revenue`), so a reload or a shared link keeps
+  them open. Each row says what starts the pipeline, its last run, its next run and where it lives
+  (Repository, Console or Both, counting its `pipeline.yaml`). A search finds a pipeline by its
+  name or description, and a model or table inside a pipeline, which it opens with the match
+  marked. **Needs attention** keeps the pipelines with a model failing or behind.
+- **New pipeline** asks for a name and what it is for, and saves a draft of its `pipeline.yaml`.
+  The new pipeline opens in the list, with the way to add its first model.
+- The console says "In the repository" and "In the console" with an icon, and never breaks the
+  word inside the tag on a narrow screen.
+
+- **Each pipeline has its own page**, at `pipelines/p/<pipeline>`. Open a pipeline from Build ›
+  Pipelines or from Lineage to see what feeds it, its models in the order they run, and what uses
+  the last of them, with its runs and its settings in tabs of their own. Choosing a model opens a panel with how it works, what it reads
+  and what reads it, and its columns. Rename and remove a pipeline from its page, and pause it
+  there: its settings say who paused it and when, or that the workspace's pause holds it.
+- **Run says what each choice will do before you press it.** Under "Run this model" it says, for
+  example, "Rewrites Dec 6 to now, about 40 rows"; under "Run the pipeline", "2 models,
+  vetbase/visits first". A choice that would be refused says why, and a run already going is
+  said and opened instead. Run is offered on a phone too.
+- "Run from here to…" is no longer offered in the console: run a model with what reads it, or
+  run the whole pipeline. `volvel run <model> --to <model>` and the API still take it.
+
+- **Lineage shows each pipeline as a lane, with the tables it reads.** On **Pipelines**, choose
+  **Lineage** beside the title: every pipeline is a lane in a fixed place, its models listed as
+  chips with their status, and the tables and data sources it reads beside it. Opening a lane
+  shows its models in place, as cards that say what each does and what starts it; the lanes
+  below make room, and nothing else moves. The view you chose last is kept for you in each
+  tenant, and it is in the address as `?view=lineage`. On a phone the list opens, with lineage
+  a press away.
+- **The workspace graph and its folder boxes are gone, and old links to it still open.** A link
+  to `pipelines/graph?model=…` opens the model on its pipeline's page, one with `folder=` opens
+  that pipeline, and any other opens lineage.
+
+- **A new model starts from SQL, Code or Copy a table, and a name.** New model is a dialog over
+  the page you are on. Opened from a pipeline, it starts in that pipeline, and its foot still
+  offers the others, Not in a pipeline, and a new one. SQL starts in the editor on
+  `select * from`, Code on TypeScript that yields one row, and how a model writes is set in the
+  editor afterwards.
+- **Copy a table lists the source's tables with their rows and picks the copy mode for you.** A
+  table with a key and a column that says when a row changed copies only the changed rows, merged
+  on its key; any other copies the whole table, and the dialog says why.
+- **A query can be saved as a model.** On Queries, Save is a menu: Save query, or Save as a
+  model…, which makes a model of the query's SQL in the pipeline that builds what it reads. The
+  query stays as it is.
+
+- **The model editor is a workbench, and its settings read as sentences.** The SQL sits in the
+  same workbench as Queries, with Preview, Columns, Tests and Access as tabs under it. Beside it, a
+  rail says how the model updates, when it runs, what it reads and what reads it, and who sees its
+  rows, each in a sentence; its pencil opens that part's settings, whose foot names the keys of the
+  file it writes. A model's description is edited where it is read, under its name. **Run** offers
+  to run it alone, what it reads then it, or it and what reads it, and says what each run will
+  rewrite before it starts. **Deploy draft** deploys this model's draft alone.
+- **Changes are saved on their own.** The model editor has no Save button: each change is saved to
+  the draft a moment later, the header says **Saving…**, and a save that fails says **Not saved**
+  with **Retry**. ⌘S still saves at once.
+- **Source is now File.** It shows the model's file with its path; a code model shows both of its
+  files. An old `?view=source` link opens it.
+- **One thin bar for what the repository owns.** The model, flow, query, dashboard, script,
+  resource, table and app editors say it in one line, "Read-only. The repository owns this …",
+  with **Take over…**, which asks first in three lines. A flow, a query, a dashboard or a resource
+  the repository defines is now read only until it is taken over, instead of being taken over by
+  the first save.
+
+- **How a model updates its table is one choice of five.** In the model editor, the rail's
+  **How it updates** sentence opens a popover beside it: **Rebuild the whole table**, **Add new
+  rows**, **Rewrite recent days**, **Update rows by key** or **Keep every version**, with the
+  details of the one you pick. A live line and a strip of this month's days say what the next
+  run rewrites, from what the last run kept ("The next run rewrites Dec 6 to now: 2 days before
+  the newest day it has, Dec 8."). **Store by** offers Nothing, Day, Week and Month, in UTC. The
+  footer names the keys it writes; nothing is renamed in the file. A combination of keys the five
+  options cannot say is shown as the file has it, "Set in the file".
+- **Every page says a model's updates in the same words.** The rail, the pipelines list, a
+  pipeline's page, a derived table's page, a run's page and the assistant's card now say "Rebuilds
+  the whole table.", "Adds rows.", "Rewrites the last 2 days, by day, stored by month.", "Updates
+  rows by day + clinic." or "Keeps every version by code.", in place of "Replaces all rows." and
+  "Merges on day.".
+
+- **When it runs is one popover.** The model editor's When it runs opens one popover in place of
+  three settings. Its top line says what starts the model ("Runs every hour at :00 and weekdays at
+  06:30, Pacific. Anyone can also press Run.") and lists the next runs, merged across its
+  schedules, as you edit them. Each schedule reads as a sentence until you open it; ⋯ duplicates or
+  removes it. One switch says whether a change to what it reads starts it, with how long it waits
+  in minutes. "Call it stale after 2 hours without a good run" names where the workspace's alerts
+  go, with a link to change it, or says that nobody is alerted yet. The keys are unchanged:
+  `triggers` and `freshness`, as its footer says.
+- **Schedules offer Every Month, and say Cron.** Wherever a schedule is set (a flow's schedule
+  start, a schedule, a model), it is Every Hour, Day, Week, Month or Cron, with the days as
+  buttons and a Weekdays shortcut. Time zones are listed with their names ("Pacific ·
+  America/Los_Angeles"). A cron line on one day of the month, such as `0 6 1 * *`, now reads in
+  words.
+
+- **Everything about a model's column is on its row.** The model editor's Columns tab is a table
+  with a row for each column: its type (from the SQL), what it holds (edited in the cell), how a
+  row is shown (one choice across the rows, text columns only), whether rows are looked up fast
+  by it, its tests and whether a rule of Access uses it. "4 of 5 described" says how many are
+  described.
+- **Look up fast is a checkbox per column.** It writes a one-column index in `indexes`. The key's
+  columns are always indexed, and an index of several columns in the file is shown read only
+  ("set in the file").
+- **A column's tests are on its row too.** Its Not empty, Unique, One of and Points to tests show
+  as chips with their last result, and **+ Test** on the row offers only the kinds that fit the
+  column. They are the same tests as the Tests tab's.
+- **A `uuid` column's type sets the table it points to** (`references`), from a menu that offers
+  only tables a column may point to. A column the file still describes that the SQL no longer
+  gives is struck through, with **Remove**.
+
+- **A model's tests read as sentences, with their last result.** On the model editor's Tests tab,
+  each test says what it holds ("`day` is never empty", "Each `day` + `clinic` appears once",
+  "`clinic` is northside, riverside or hilltop") and how its last run went: passed, failed with
+  how many rows broke it (and the rows), or not run yet. A run's page and a derived table's Tests
+  say a test in the same words. A new test is picked from **+ Test** (Not empty, Unique, One of,
+  Points to, SQL) and made in place, offered only the columns it fits; One of offers the values
+  of the preview with their counts.
+- **A test in SQL can be tried before you add it.** **Try it** runs it on the preview and says
+  how many rows break it, or Postgres's error on its line. **Run tests on the preview** tries
+  every test at once. Both read the rows you can see, over the whole result.
+- **Tests the key already guarantees are pointed out.** A `unique` on exactly a merge's or a
+  history's key says "the key already makes this true". It is still allowed.
+
+- **A model's Access tab writes each row rule as a sentence, and you can check what a person
+  would see before you deploy.** Who sees the rows is three cards: Anyone who can read data,
+  Rules decide, or Only the all-rows permission. Each rule reads "A reader sees a row when its
+  clinic is one of their groups", with the column, the comparison and what it compares with as
+  blanks to pick; a column no rule can test is grayed with why. New rules can start from examples
+  built from the table's columns. **Check as** a person or a group says what they would see by
+  the rules on screen: "sees 1 of 3 clinics, 1,204 of 3,566 rows". A warning shows only when an
+  input has rules this table would otherwise expose, with a button to start from them. A table's
+  policy on Data uses the same cards and sentences.
+- **A model's file can say that only the all-rows permission reads its table:** `rules: { type:
+  rules, rules: [] }`. A table's policy still needs at least one rule.
+
+- **Backfill picks straight from a grid of the table's partitions.** **Backfill…** opens a sheet
+  with a row of months for each year (or a month of weeks, or a calendar of days, as the model is
+  stored), each cell showing whether it has rows and which the last backfill wrote. Click, drag,
+  Shift-click, or use the arrows and Space. Months, weeks and days are in UTC, and nothing you pick
+  is widened. Before it starts, the sheet lists what each run will rewrite, one numbered line per
+  month, week or day, oldest first, with about how many rows, then each model that reads it when
+  you tick **Rebuild what reads it, after**. A cell chosen in a table's **Partitions** tab opens the
+  same sheet with it picked, and the sheet works on a phone.
+- `GET …/pipeline-runs` takes `backfill=true` to list only backfills.
+
+- **Fernhill shows the redesigned pipelines.** Its `vetbase`, `revenue`, `practice` and `supplies`
+  pipelines each have a `pipeline.yaml` that says what they are for. `revenue/daily_by_clinic`
+  has every setting the model editor writes: a description, two schedules, stale after two hours,
+  described columns, how a row is shown, an SQL test and a row rule. The seed takes `supplies`
+  over in the console, so the list shows pipelines kept in both places.
+- **The assistant says pipeline.** It no longer calls a pipeline a folder, and the Auto list in
+  the assistant's settings says "Pipeline reports (2 models)". A link it gives to a model's
+  columns, tests or row rules opens the model editor on that tab: the editor takes `?tab=columns`,
+  `tests` or `access` in its address.
+- **The documentation follows the redesign.** The model editor, a pipeline's page, Lineage and
+  Backfill have new reference pages and pictures, and the how-to guides walk the console's
+  popovers and tabs.
+
+- **Picking two key columns quickly keeps both.** In a model's How it updates, picking a key
+  column's chip no longer widens it and pushes the chips after it along (or onto the next line),
+  so a second quick click lands on the chip it was aimed at: every chip shows the key icon, faint
+  until it is picked. And each pick adds to the key as it is at that moment, so two picks made
+  before the screen draws again both count.
+
+- **Rules decide with no rule stays chosen on a model's Access tab.** Choosing Rules decide and
+  keeping no rule writes the same `rules: []` as Only the all-rows permission, so the tab used to
+  switch to Only the all-rows permission by itself when it opened again. Now the card stays chosen
+  while you work, through other tabs, Undo and saves, and says that with no rule it is the same as
+  Only the all-rows permission. After a reload the model opens on Only the all-rows permission,
+  as the card told you.
+
+- **A "Points to" test names the table's key, not always `id`.** On a model's Tests and Columns
+  tabs, choosing the table a column points to fills in **By its column** with that table's key: a
+  derived table's merge or history key, or a table's unique column of the same type as the column
+  (a text `clinic` points to a unique `code`), and `id` for a uuid. **By its column** is picked
+  from the table's columns, each key and unique column marked. A column that is not a key or
+  unique is said before the test is added: a value may match more than one row. A model not
+  deployed yet has no columns to pick from; its column is typed, as before. The Columns tab's
+  `+ Test` now offers Points to on the same columns the Tests tab does: text and number columns
+  too, not only uuid ones.
+- `GET …/queries/schema` says which columns are unique (`unique: true`), and a derived table's
+  `key` when its model merges or keeps a history.
+
+- A column holds one test of each kind: one Not empty, one Unique of its own, one One of and one Points to. On a model's Columns tab, `+ Test` no longer offers a kind the column already has, and on the Tests tab a column that has one is not offered for another ("Not offered: clinic (it has a Points to test)"); a second one is refused in words that name the column. Change the test it has instead. A Unique on several columns is a test of its own and still may be added.
+- A test's form lays its title out as one line of words at a phone's width, with the column it is on after it and Try it underneath, instead of squeezing the title into a narrow strip beside them.
+
 ## 0.12.1, released 2026-12-08
 
 ### For operators
