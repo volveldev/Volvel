@@ -105,16 +105,13 @@ export function InputChip({
 }
 
 export function ModelSettings({
-  root,
   link,
   body,
   change,
   readOnly,
-  columns,
   inputs,
   problems,
   onReveal,
-  version,
   code,
   extract,
   only,
