@@ -48,7 +48,7 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in the Sand
 
 :::steps
 1. Under **How it writes**, in **Key**, remove `number` and choose `clinic`. The sentence under **Write mode** reads "Merges on clinic." Each run now changes the row of a clinic that has one, and adds one that does not.
-2. Under **Tests**, press **Add a test**. In **Test**, choose **Unique**, and in **Columns**, choose `clinic`. The test reads "No two rows have the same clinic." A run whose rows break it keeps the rows the table had.
+2. On the **Tests** tab, press **+ Test** and choose **Unique**. In **Columns, taken together**, choose `clinic`, and press **Add test**. The test reads "Each clinic appears once", and "the key already makes this true". A run whose rows break a test keeps the rows the table had.
 3. Under **About**, in **What it is for**, say what the table is. Under **Columns**, a note for each column is optional.
 4. Press **Save**. A message says "revenue/paid_by_clinic is saved as a draft. It is checked again when it is deployed." and the line above the SQL says "Passes the checks a deploy runs."
 :::

@@ -301,7 +301,9 @@ export function invalidatePrefix(prefix: string) {
 export const api = {
   /** `signal`: the read is let go of when it aborts (the server ends what it asked of a worker). */
   get: <T>(path: string, signal?: AbortSignal) => call<T>("GET", path, undefined, signal),
-  post: <T>(path: string, body: unknown = {}) => call<T>("POST", path, body),
+  /** `signal`: the answer is let go of when it aborts, as a Cancel asks. */
+  post: <T>(path: string, body: unknown = {}, signal?: AbortSignal) =>
+    call<T>("POST", path, body, signal),
   put: <T>(path: string, body?: unknown) => call<T>("PUT", path, body),
   patch: <T>(path: string, body: unknown) => call<T>("PATCH", path, body),
   delete: <T>(path: string) => call<T>("DELETE", path),

@@ -62,6 +62,7 @@ import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { Page } from "../ListScreen.tsx";
 import { CodePreview, useCodePreview } from "../pipelines/CodePreview.tsx";
+import type { DerivedModelFacts } from "../pipelines/DerivedTable.tsx";
 import {
   ExtractColumnFields,
   ExtractPreview,
@@ -73,7 +74,13 @@ import {
 } from "../pipelines/ExtractEditor.tsx";
 import { factsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
-import { type SettingsProps, SettingsSheet, SettingsTab } from "../pipelines/ModelEditors.tsx";
+import {
+  PART_KEYS,
+  type SettingsProps,
+  SettingsSheet,
+  SettingsTab,
+  WritesKeys,
+} from "../pipelines/ModelEditors.tsx";
 import {
   ModelPreview,
   PreviewColumns,
@@ -97,6 +104,7 @@ import {
 } from "../pipelines/ModelRail.tsx";
 import { deployDraft, RunMenu } from "../pipelines/ModelRun.tsx";
 import type { KnownColumn } from "../pipelines/ModelSettings.tsx";
+import { testsCounted, useTestsTab } from "../pipelines/ModelTests.tsx";
 import {
   folderOf,
   inSql,
@@ -667,6 +675,52 @@ function OpenModel({
   }, [root, schedulesAsked]);
   const mayRun = useMay(root, "model_run:write")("model_run:write");
 
+  // ----- Its tests (#683): each with its last result, from the derived table's runs. -----
+  const derived = useLoad<{ model?: DerivedModelFacts }>(
+    deployed ? `${root}/tables/${path}` : null,
+  );
+  const testedRun = derived.data?.model?.runs.find((run) => run.tests.length > 0);
+  const lastTests = testedRun
+    ? { results: testedRun.tests, at: testedRun.finishedAt }
+    : derived.data
+      ? { results: [], at: null }
+      : undefined;
+  const testsTab = useTestsTab({
+    tests: body.tests ?? [],
+    deployed: deployed ? (deployed.body.tests ?? []) : undefined,
+    setTests: (next, label) => change({ tests: next }, label),
+    readOnly,
+    columns: isCodeModel(body) ? codeColumns : isExtractModel(body) ? extractColumns : columns,
+    tables: [
+      ...(schema.data?.tables ?? [])
+        .filter((table) => table.inSql !== false)
+        .map((table) => table.name),
+      ...(graph.data?.models ?? []).map((one) => one.path),
+    ].filter((one, at, all) => all.indexOf(one) === at && one !== path),
+    writeMode: body.writeMode ?? "replace",
+    mergeKey: body.mergeKey,
+    windowed: Boolean(body.incremental?.by || body.partition),
+    // A code model's or an extract's rows come from a worker: their tests are not tried here.
+    tryOn:
+      isCodeModel(body) || isExtractModel(body) || sql.trim() === ""
+        ? undefined
+        : { root, path, sql },
+    mayTry: schema.data?.maySql === true,
+    problems: problems.filter((problem) => !inSql(problem)),
+    last: lastTests,
+    reading: deployed !== undefined && !derived.data && !derived.error,
+    sample:
+      preview.state.answer && preview.state.sql === body.sql ? preview.state.answer : undefined,
+  });
+  // `this` in a test's SQL completes with the model's columns.
+  const thisColumns = JSON.stringify(columns ?? []);
+  useEffect(() => {
+    if (plainEditorOnly()) return;
+    void import("../editor/monaco.ts").then(({ setSqlThis }) =>
+      setSqlThis(JSON.parse(thisColumns) as KnownColumn[]),
+    );
+  }, [thisColumns]);
+
   // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
   const memory = useWorkbenchMemory(root, "model");
   const setTab = memory.setTab;
@@ -1193,7 +1247,6 @@ function OpenModel({
   const tabLink = (id: "columns" | "tests" | "access", label: string) => (
     <RailOpen label={label} onClick={() => setTab(id)} />
   );
-  const lastRun = facts?.last;
   const kept0 = answered?.kept;
   const lookback = lookbackMs(body.incremental?.lookback);
   const watermark = kept0?.watermark ? new Date(kept0.watermark) : undefined;
@@ -1337,15 +1390,8 @@ function OpenModel({
       />
       <RailTests
         tests={(body.tests ?? []).length}
-        reading={deployed !== undefined && !statusAnswer.data && !statusAnswer.error}
-        changed={JSON.stringify(deployed?.body.tests ?? []) !== JSON.stringify(body.tests ?? [])}
-        last={
-          lastRun?.status === "succeeded"
-            ? { passed: true, at: facts?.lastFinishedAt ?? null }
-            : lastRun?.status === "tests_failed"
-              ? { passed: false, at: facts?.lastFinishedAt ?? null }
-              : undefined
-        }
+        reading={deployed !== undefined && !derived.data && !derived.error}
+        last={lastTests ? testsCounted(body.tests ?? [], lastTests) : undefined}
         open={tabLink("tests", "Tests")}
       />
       <RailAccess policy={body.rules as Policy | undefined} open={tabLink("access", "Access")} />
@@ -1411,7 +1457,6 @@ function OpenModel({
       onPlace={show}
     />
   );
-  const testCount = (body.tests ?? []).length;
   const rows = (
     <RowsTabs
       root={root}
@@ -1441,16 +1486,15 @@ function OpenModel({
         {
           id: "tests",
           label: "Tests",
-          ...(testCount > 0
-            ? {
-                note:
-                  lastRun?.status === "succeeded" &&
-                  !(JSON.stringify(deployed?.body.tests ?? []) !== JSON.stringify(body.tests ?? []))
-                    ? `${testCount} pass`
-                    : counted(testCount, "test"),
-              }
-            : {}),
-          content: <SettingsTab part="tests" settings={settings} />,
+          ...(testsTab.note ? { note: testsTab.note } : {}),
+          content: (
+            <div className="flex min-w-0 flex-col" data-settings-part="tests">
+              {testsTab.content}
+              <div className="px-3 pb-3">
+                <WritesKeys keys={PART_KEYS.tests({ code: Boolean(code), extract: extracting })} />
+              </div>
+            </div>
+          ),
         },
         {
           id: "access",
@@ -1469,7 +1513,9 @@ function OpenModel({
             ]),
       ]}
       end={
-        code || extracting || !maySql ? (
+        memory.tab === "tests" ? (
+          testsTab.actions
+        ) : code || extracting || !maySql ? (
           <span />
         ) : (
           <LimitChip

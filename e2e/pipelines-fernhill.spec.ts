@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillRows, fernhillTenant } from "./fernhill.ts";
-import { checksPass, doneWith, modelSheet, modelTab } from "./model-editor.ts";
+import { addTest, checksPass, doneWith, modelSheet } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -195,17 +195,22 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await pick(updates, "Key", "day");
   await pick(updates, "Key", "clinic");
   await doneWith(updates);
-  // Its tests are a tab under the SQL (#679).
-  const drawer = await modelTab(page, "Tests");
-  for (const _ of daily.tests) await drawer.getByRole("button", { name: "Add a test" }).click();
-  const tests = drawer.getByRole("group");
-  await tests.nth(0).getByLabel("Test").selectOption("not_null");
-  await tests.nth(0).getByLabel("Column").selectOption("day");
-  await tests.nth(1).getByLabel("Test").selectOption("unique");
-  await pick(tests.nth(1), "Columns", "clinic");
-  await tests.nth(2).getByLabel("Test").selectOption("accepted_values");
-  await tests.nth(2).getByLabel("Column").selectOption("clinic");
-  await tests.nth(2).getByLabel("Values").fill("northside, riverside, hilltop");
+  // Its tests are a tab under the SQL (#679), each picked from + Test (#683).
+  expect(daily.tests.map((one: Row) => one.type)).toEqual([
+    "not_null",
+    "unique",
+    "accepted_values",
+  ]);
+  await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("day"));
+  await addTest(page, "Unique", async (form) => {
+    await pick(form, "Columns, taken together", "day");
+    await pick(form, "Columns, taken together", "clinic");
+  });
+  await addTest(page, "One of", async (form) => {
+    await form.getByLabel("Column").selectOption("clinic");
+    await form.getByLabel("Add values").fill("northside, riverside, hilltop");
+    await form.getByLabel("Add values").press("Enter");
+  });
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByText(`${FOLDER}/${DAILY} is saved as a draft.`)).toBeVisible();
 
@@ -219,12 +224,9 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   // The check has caught up with the SQL once it lists the table it reads.
   await expect(reads.getByRole("link", { name: `${FOLDER}/${DAILY}` })).toBeVisible();
   await expect(checksPass(page)).toBeVisible();
-  await modelTab(page, "Tests");
-  for (const _ of summary.tests) await drawer.getByRole("button", { name: "Add a test" }).click();
-  await tests.nth(0).getByLabel("Column").selectOption("clinic");
-  await tests.nth(1).getByLabel("Test").selectOption("unique");
-  // A unique test starts on the column the test had: clinic, the summary's first.
-  await expect(tests.nth(1).getByRole("button", { name: "Remove clinic" })).toBeVisible();
+  expect(summary.tests.map((one: Row) => one.type)).toEqual(["not_null", "unique"]);
+  await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("clinic"));
+  await addTest(page, "Unique", (form) => pick(form, "Columns, taken together", "clinic"));
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByText(`${FOLDER}/${SUMMARY} is saved as a draft.`)).toBeVisible();
 

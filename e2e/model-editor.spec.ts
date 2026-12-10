@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { signInAs } from "./as.ts";
-import { checksPass, doneWith, modelSheet, modelTab, saveModel } from "./model-editor.ts";
+import { addTest, checksPass, doneWith, modelSheet, modelTab, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -148,8 +148,8 @@ test("the rail's settings and the SQL are saved as one draft, which a reload and
   await expect(updates.getByText("Writes writeMode · mergeKey", { exact: false })).toBeVisible();
   await doneWith(updates);
   await expect(page.getByText("Merges on day", { exact: false }).first()).toBeVisible();
-  const tests = await modelTab(page, "Tests");
-  await tests.getByRole("button", { name: "Add a test" }).click();
+  // A test is picked from + Test, and its column from the columns that fit (#683).
+  await addTest(page, "Not empty", (form) => form.getByLabel("Column").selectOption("day"));
   // Saved on its own; by keyboard, at once, as every editor saves.
   await saveModel(page, "sales/daily");
 

@@ -41,3 +41,22 @@ export async function saveModel(page: Page, path: string) {
 
 /** The line that says the checks a deploy runs pass. */
 export const checksPass = (page: Page) => page.getByText("Checks pass", { exact: true });
+
+/**
+ * Adds a test on the Tests tab (#683): `+ Test`, its kind, then the form in place, filled by
+ * `fill`, and Add test.
+ */
+export async function addTest(
+  page: Page,
+  kind: "Not empty" | "Unique" | "One of" | "Points to" | "SQL",
+  fill: (form: Locator) => Promise<unknown>,
+) {
+  await modelTab(page, "Tests");
+  await page.getByRole("button", { name: "Add a test" }).first().click();
+  await page.getByRole("menuitem", { name: new RegExp(`^${kind}`) }).click();
+  const form = page.getByRole("region", { name: /^New test/ });
+  await expect(form).toBeVisible();
+  await fill(form);
+  await form.getByRole("button", { name: "Add test" }).click();
+  await expect(form).toBeHidden();
+}

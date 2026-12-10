@@ -146,6 +146,13 @@ export interface SqlSchema {
 
 let sqlSchema: SqlSchema = { tables: [], functions: [] };
 let sqlRegistered = false;
+/** The columns of `this` in a model's test: the model's own (#683). */
+let sqlThis: SqlSchema["tables"][number]["columns"] = [];
+
+/** Tells the SQL editor the columns of `this`, which a model's tests read: the model's columns. */
+export function setSqlThis(columns: { name: string; type?: string | undefined }[]) {
+  sqlThis = columns.map((one) => ({ name: one.name, type: one.type ?? "", references: null }));
+}
 
 export { sqlName };
 
@@ -242,7 +249,11 @@ export function setSqlSchema(schema: SqlSchema) {
       }
       const whole = model.getValue();
       const named = namedTables(whole);
-      const tableOf = (name: string) => sqlSchema.tables.find((table) => table.name === name);
+      // A model's test (its editor's path has `.test-`) reads `this`, the rows the run writes (#683).
+      const tables = /\.test-[^/]*\.sql$/.test(model.uri.path)
+        ? [{ name: "this", columns: sqlThis }, ...sqlSchema.tables]
+        : sqlSchema.tables;
+      const tableOf = (name: string) => tables.find((table) => table.name === name);
       const Kind = monaco.languages.CompletionItemKind;
       const item = (
         label: string,
@@ -311,7 +322,7 @@ export function setSqlSchema(schema: SqlSchema) {
                   on: `${sqlName(alias)}.${column.name}`,
                   id: true,
                 }));
-              const inward = sqlSchema.tables.flatMap((other) =>
+              const inward = tables.flatMap((other) =>
                 other.columns
                   .filter((column) => column.references === name)
                   .map((column) => ({
@@ -346,7 +357,7 @@ export function setSqlSchema(schema: SqlSchema) {
         return {
           suggestions: [
             ...joins,
-            ...sqlSchema.tables.map((table) =>
+            ...tables.map((table) =>
               item(table.name, Kind.Struct, sqlName(table.name), "Table", "1"),
             ),
             ...rowFunctions,
@@ -363,7 +374,7 @@ export function setSqlSchema(schema: SqlSchema) {
       return {
         suggestions: [
           ...columns,
-          ...sqlSchema.tables.map((table) =>
+          ...tables.map((table) =>
             item(table.name, Kind.Struct, sqlName(table.name), "Table", "1"),
           ),
           ...sqlSchema.functions

@@ -13,12 +13,10 @@ import {
   TextAreaField,
   TextField,
 } from "@volvel/ui";
-import { Plus, X } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useState } from "react";
+import { Plus } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useLoad } from "../api.ts";
-import type { Marker } from "../editor/CodeEditor.tsx";
 import { PermissionTo, useMay } from "../kit/Can.tsx";
-import { Loading } from "../kit/LoadState.tsx";
 import { SectionLabel, useWide, WIDE } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import {
@@ -47,11 +45,9 @@ import {
   type ModelChange,
   type ModelInputRead,
   type ModelIssue,
-  type ModelTest,
   type ModelTrigger,
   PLATFORM_COLUMNS,
   settingOf,
-  testText,
 } from "./model.ts";
 import { folderOf, pipelineHref } from "./pipelineRows.ts";
 
@@ -111,30 +107,6 @@ const LOOKBACK = /^(0|[1-9][0-9]{0,5}) (minute|hour|day|week)s?$/;
 
 /** A lookback, as the YAML writes it: `2 days`, `1 hour`. */
 const lookbackOf = (amount: number, unit: string) => `${amount} ${unit}${amount === 1 ? "" : "s"}`;
-
-const TEST_KINDS: { value: ModelTest["type"]; label: string }[] = [
-  { value: "not_null", label: "Never empty" },
-  { value: "unique", label: "Unique" },
-  { value: "accepted_values", label: "One of a list" },
-  { value: "references", label: "Found in another table" },
-  { value: "sql", label: "A rule in SQL" },
-];
-
-/** The models' SQL editor, loaded when a rule in SQL is shown (#629). */
-const CodeEditor = lazy(() =>
-  import("../editor/CodeEditor.tsx").then((module) => ({ default: module.CodeEditor })),
-);
-
-/** A new rule in SQL: a SELECT that gives no row until its condition is written. */
-const NEW_RULE_SQL = "select *\nfrom this\nwhere false";
-
-/** A name for a new rule in SQL that no other test of the model has. */
-const freeRuleName = (tests: readonly ModelTest[]) => {
-  const taken = new Set(tests.flatMap((one) => (one.type === "sql" ? [one.name] : [])));
-  let n = 1;
-  while (taken.has(`rule_${n}`)) n += 1;
-  return `rule_${n}`;
-};
 
 /** Seconds as a number of the largest unit that says them whole: 3600 is 1 hour. */
 const UNITS = [
@@ -279,7 +251,6 @@ export function ModelSettings({
   change,
   readOnly,
   columns,
-  tables,
   inputs,
   problems,
   onReveal,
@@ -301,7 +272,7 @@ export function ModelSettings({
   readOnly: boolean;
   /** The columns the SELECT gives, or nothing while only the database can say (a `*`). */
   columns: KnownColumn[] | undefined;
-  /** The workspace's tables and derived tables, for a test that looks a value up in one. */
+  /** The workspace's tables and derived tables, for a column that points to a row of one (#682). */
   tables: string[];
   /** What the check found the SQL reads; nothing until it has answered. */
   inputs: ModelInputRead[] | undefined;
@@ -355,9 +326,6 @@ export function ModelSettings({
   );
   const setTriggers = (next: ModelTrigger[], label: string, key?: string) =>
     change({ triggers: next }, label, key);
-  const tests = body.tests ?? [];
-  const setTests = (next: ModelTest[], label: string, key?: string) =>
-    change({ tests: next }, label, key);
   const [addedSchedule, setAddedSchedule] = useState<number>();
 
   // What reads the derived table now, and what the drafts make read it.
@@ -775,61 +743,6 @@ export function ModelSettings({
               />
             </div>
           ) : null}
-        </Part>
-      ) : null}
-
-      {show("tests") ? (
-        <Part label="Tests" problems={of("tests")}>
-          <p className="m-0 text-body-sm text-ink-muted">
-            Checked after a run writes and before its rows are kept: a test that fails keeps the
-            rows there were.
-          </p>
-          {tests.map((test, index) => (
-            <TestFields
-              // biome-ignore lint/suspicious/noArrayIndexKey: a test has no name but its place
-              key={`${index}-${version}`}
-              index={index}
-              test={test}
-              path={path}
-              ruleName={freeRuleName(tests)}
-              problems={problems.filter((problem) =>
-                (problem.field ?? "").startsWith(`/body/tests/${index}/`),
-              )}
-              readOnly={readOnly}
-              columns={columnOptions(
-                test.type === "unique" ? test.columns : test.type === "sql" ? [] : [test.column],
-              )}
-              tables={tables}
-              onChange={(next, label, key) =>
-                setTests(
-                  tests.map((one, at) => (at === index ? next : one)),
-                  label,
-                  key,
-                )
-              }
-              onRemove={() =>
-                setTests(
-                  tests.filter((_, at) => at !== index),
-                  "removing the test",
-                )
-              }
-            />
-          ))}
-          {readOnly || tests.length >= 50 ? null : (
-            <div>
-              <Button
-                size="small"
-                onClick={() =>
-                  setTests(
-                    [...tests, { type: "not_null", column: names[0] ?? "" }],
-                    "adding a test",
-                  )
-                }
-              >
-                <Plus aria-hidden="true" size={14} /> Add a test
-              </Button>
-            </div>
-          )}
         </Part>
       ) : null}
 
@@ -1403,252 +1316,6 @@ function HistoryFields({
         }
       />
     </div>
-  );
-}
-
-function TestFields({
-  index,
-  test,
-  path,
-  ruleName,
-  problems,
-  readOnly,
-  columns,
-  tables,
-  onChange,
-  onRemove,
-}: {
-  index: number;
-  test: ModelTest;
-  /** The model's path: the test's SQL editor is named by it. */
-  path: string;
-  /** The name a rule in SQL is given when the test becomes one. */
-  ruleName: string;
-  /** The check's problems with this test: one in its SQL is marked on its line. */
-  problems: readonly ModelIssue[];
-  readOnly: boolean;
-  columns: { value: string; label: string }[];
-  tables: string[];
-  onChange: (next: ModelTest, label: string, key?: string) => void;
-  onRemove: () => void;
-}) {
-  const column =
-    test.type === "unique" ? (test.columns[0] ?? "") : test.type === "sql" ? "" : test.column;
-  const [values, setValues] = useState(
-    test.type === "accepted_values" ? test.values.map(String).join(", ") : "",
-  );
-  return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-2 rounded-control border border-line p-3">
-      <legend className="px-1 text-meta text-ink-muted">{testText(test)}</legend>
-      <SelectField
-        name={`test-${index}-type`}
-        label="Test"
-        value={test.type}
-        options={TEST_KINDS}
-        disabled={readOnly}
-        onChange={(type) =>
-          onChange(
-            type === "unique"
-              ? { type: "unique", columns: column ? [column] : [] }
-              : type === "accepted_values"
-                ? { type: "accepted_values", column, values: [] }
-                : type === "references"
-                  ? { type: "references", column, table: "" }
-                  : type === "sql"
-                    ? { type: "sql", name: ruleName, sql: NEW_RULE_SQL }
-                    : { type: "not_null", column },
-            "the change to a test",
-          )
-        }
-      />
-      {test.type === "sql" ? (
-        <SqlRuleFields
-          index={index}
-          test={test}
-          path={path}
-          problems={problems}
-          readOnly={readOnly}
-          onChange={onChange}
-        />
-      ) : test.type === "unique" ? (
-        <MultiSelectField
-          label="Columns"
-          value={test.columns}
-          options={columns}
-          disabled={readOnly}
-          onChange={(next) =>
-            onChange({ type: "unique", columns: next.slice(0, 5) }, "the change to a test")
-          }
-        />
-      ) : (
-        <SelectField
-          name={`test-${index}-column`}
-          label="Column"
-          value={column}
-          options={[{ value: "", label: "Choose" }, ...columns]}
-          disabled={readOnly}
-          onChange={(next) => onChange({ ...test, column: next }, "the change to a test")}
-        />
-      )}
-      {test.type === "accepted_values" ? (
-        <TextField
-          name={`test-${index}-values`}
-          label="Values"
-          hint="Separated by commas. An empty value passes."
-          value={values}
-          disabled={readOnly}
-          onChange={(text) => {
-            setValues(text);
-            onChange(
-              {
-                ...test,
-                values: [
-                  ...new Set(
-                    text
-                      .split(",")
-                      .map((one) => one.trim())
-                      .filter(Boolean),
-                  ),
-                ].map((one) =>
-                  /^-?\d+(\.\d+)?$/.test(one)
-                    ? Number(one)
-                    : one === "true" || one === "false"
-                      ? one === "true"
-                      : one,
-                ),
-              },
-              "the change to a test",
-              `test-${index}-values`,
-            );
-          }}
-        />
-      ) : null}
-      {test.type === "references" ? (
-        <>
-          <SelectField
-            name={`test-${index}-table`}
-            label="Table"
-            value={test.table}
-            options={[
-              { value: "", label: "Choose" },
-              ...tables.map((one) => ({ value: one, label: one })),
-              ...(test.table && !tables.includes(test.table)
-                ? [{ value: test.table, label: test.table }]
-                : []),
-            ]}
-            disabled={readOnly}
-            onChange={(next) => onChange({ ...test, table: next }, "the change to a test")}
-          />
-          <TextField
-            name={`test-${index}-to`}
-            label="Its column"
-            required={false}
-            placeholder="id"
-            value={test.to ?? ""}
-            disabled={readOnly}
-            onChange={(next) => {
-              const { to: _to, ...rest } = test;
-              onChange(
-                next ? { ...rest, to: next } : rest,
-                "the change to a test",
-                `test-${index}-to`,
-              );
-            }}
-          />
-        </>
-      ) : null}
-      {readOnly ? null : (
-        <div>
-          <Button size="small" variant="quiet" onClick={onRemove}>
-            <X aria-hidden="true" size={14} /> Remove test {index + 1}
-          </Button>
-        </div>
-      )}
-    </fieldset>
-  );
-}
-
-/**
- * A rule in SQL (#629): its name, what it means, and a SELECT of the rows that break it, in the
- * models' SQL editor, marked where the check finds a problem, as the model's own SQL is.
- */
-function SqlRuleFields({
-  index,
-  test,
-  path,
-  problems,
-  readOnly,
-  onChange,
-}: {
-  index: number;
-  test: Extract<ModelTest, { type: "sql" }>;
-  path: string;
-  problems: readonly ModelIssue[];
-  readOnly: boolean;
-  onChange: (next: ModelTest, label: string, key?: string) => void;
-}) {
-  const markers: Marker[] = problems
-    .filter((problem) => problem.field === `/body/tests/${index}/sql`)
-    .map((problem) => ({
-      line: problem.line ?? 1,
-      column: problem.column ?? 1,
-      message: problem.sentence ?? problem.message,
-      severity: "error",
-    }));
-  return (
-    <>
-      <TextField
-        name={`test-${index}-name`}
-        label="Name"
-        hint="Small letters, digits and _, as completed_not_over_visits. No other test may have it."
-        value={test.name}
-        maxLength={63}
-        disabled={readOnly}
-        onChange={(next) =>
-          onChange({ ...test, name: next }, "the change to a test", `test-${index}-name`)
-        }
-      />
-      <TextField
-        name={`test-${index}-description`}
-        label="What it means"
-        hint="Said on the run's page when a run breaks the rule."
-        required={false}
-        value={test.description ?? ""}
-        maxLength={500}
-        disabled={readOnly}
-        onChange={(next) => {
-          const { description: _description, ...rest } = test;
-          onChange(
-            next ? { ...rest, description: next } : rest,
-            "the change to a test",
-            `test-${index}-description`,
-          );
-        }}
-      />
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className="text-body-sm font-medium text-ink">SQL</span>
-        <Suspense fallback={<Loading />}>
-          <CodeEditor
-            label={`SQL of the test ${test.name || index + 1}`}
-            language="sql"
-            path={`models/${path}.test-${index + 1}.sql`}
-            value={test.sql}
-            onChange={(next) =>
-              onChange({ ...test, sql: next }, "the change to a test", `test-${index}-sql`)
-            }
-            readOnly={readOnly}
-            height="9rem"
-            wrap
-            problems={markers}
-          />
-        </Suspense>
-        <p className="m-0 text-body-sm text-ink-muted">
-          A SELECT of the rows that break the rule.{" "}
-          <code className="font-mono text-code">this</code> is the rows the run is writing; another
-          table is named by its path. The run keeps its rows only when the SELECT gives none.
-        </p>
-      </div>
-    </>
   );
 }
 

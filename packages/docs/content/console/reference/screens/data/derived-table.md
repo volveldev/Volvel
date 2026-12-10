@@ -81,7 +81,7 @@ A page with no partition built says "No partition built in these days".
 
 ### Tests
 
-The tab opens with "A run checks its rows against these before they are kept. When one fails, the run keeps nothing and readers keep the rows of the last good run." and, when a run has tested, "Results of the run that ended *how long ago*." Each test is a sentence ("No row leaves *column* empty.", "No two rows have the same *column*."), and a rule in SQL is its name, what it means when the model says, and **The rule's SQL**, which opens to show its SELECT. Each has the result of the last run that got as far as its tests:
+The tab opens with "A run checks its rows against these before they are kept. When one fails, the run keeps nothing and readers keep the rows of the last good run." and, when a run has tested, "Results of the run that ended *how long ago*." Each test is the sentence the model's Tests tab says ("*column* is never empty", "Each *column* appears once"), and a rule in SQL is what it means when the model says, with its name under it, and **The rule's SQL**, which opens to show its SELECT. Each has the result of the last run that got as far as its tests:
 
 | Result | Meaning |
 | --- | --- |

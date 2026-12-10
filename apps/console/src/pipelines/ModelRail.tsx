@@ -852,48 +852,49 @@ export function RailColumns({
 /** TESTS: "✓ 3 tests passed at 21:00", with Tests ›. */
 export function RailTests({
   tests,
-  changed,
   reading = false,
   last,
   open,
 }: {
+  /** How many tests the model has, draft or deployed. */
   tests: number;
-  /** The draft's tests differ from what last ran. */
-  changed: boolean;
   /** Its runs are still being read: nothing is said of them yet. */
   reading?: boolean;
-  /** Its last run: whether its tests passed, and when. */
-  last: { passed: boolean; at: string | null } | undefined;
+  /**
+   * The last run that ran tests (#683): of the tests on screen, how many it passed and failed,
+   * and when it ended. A test it did not run (new, or changed since) is in neither count.
+   */
+  last: { passed: number; failed: number; at: string | null } | undefined;
   open: ReactNode;
 }) {
+  const ran = last ? last.passed + last.failed : 0;
+  const at = last?.at ? ` at ${shortWhen(last.at)}` : "";
+  const notRun = tests - ran;
+  const failed = !reading && last !== undefined && last.failed > 0;
   const icon =
-    reading || !last || changed || tests === 0 ? null : last.passed ? (
-      <Check aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-success" />
-    ) : (
+    reading || ran === 0 || tests === 0 ? null : failed ? (
       <X aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-danger" />
+    ) : (
+      <Check aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-success" />
     );
   const said =
     tests === 0
       ? "No tests"
       : reading
         ? counted(tests, "test")
-        : !last || changed
+        : !last || ran === 0
           ? `${counted(tests, "test")}, not run yet`
-          : last.passed
-            ? `${counted(tests, "test")} passed${last.at ? ` at ${shortWhen(last.at)}` : ""}`
-            : `Tests failed${last.at ? ` at ${shortWhen(last.at)}` : ""}: its rows were not kept`;
+          : failed
+            ? `${count(last.failed)} of ${counted(tests, "test")} failed${at}: its rows were not kept`
+            : notRun > 0
+              ? `${count(last.passed)} of ${counted(tests, "test")} passed${at}, ${count(notRun)} not run yet`
+              : `${counted(tests, "test")} passed${at}`;
   return (
     <RailSection label="Tests">
       <RailRow open={open}>
         <span className="flex items-start gap-1.5" data-rail-sentence="tests">
           {icon}
-          <span
-            className={
-              !reading && last && !last.passed && !changed && tests > 0 ? "text-danger" : ""
-            }
-          >
-            {said}
-          </span>
+          <span className={failed && tests > 0 ? "text-danger" : ""}>{said}</span>
         </span>
       </RailRow>
     </RailSection>
