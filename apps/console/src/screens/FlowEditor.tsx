@@ -32,7 +32,7 @@ import { contextFromContracts } from "../kit/celScope.ts";
 import { ago } from "../kit/format.ts";
 import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
 import { glide } from "../kit/motion.ts";
-import { takeOverNotice } from "../kit/ownership.ts";
+import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import "@xyflow/react/dist/style.css";
 import { Ellipsis, Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -523,6 +523,11 @@ export function FlowEditor({
   const [state, setState] = useState<"new" | "draft" | "deployed" | "repository" | "removed">(
     "new",
   );
+  // One defined in code is read only until it is taken over (#679, the thin bar); one removed in
+  // the drafts is read only until the removal is taken back.
+  const [tookOver, setTookOver] = useState(false);
+  const heldByCode = state === "repository" && !tookOver;
+  const frozen = state === "removed" || heldByCode;
   const [loaded, setLoaded] = useState(false);
   const [starterId, setStarterId] = useState("blank");
   // The test run shown is in the address (`?run=`), so a reload, Back and a pasted link show it again.
@@ -607,7 +612,7 @@ export function FlowEditor({
   const mayWrite = useCan(root, "resource:write");
   const contracts = useFlowContracts(root);
   /** A step's drawer is read, not changed: a flow drafted for removal, or a person who may not write. */
-  const readOnly = state === "removed" || !mayWrite;
+  const readOnly = frozen || !mayWrite;
   const [, setTick] = useState(0);
   const scripts = useLoad<{
     items: {
@@ -1017,7 +1022,7 @@ export function FlowEditor({
       (back?.isConnected ? back : addStepButton())?.focus();
     });
   };
-  const canAdd = state !== "removed" && mayWrite;
+  const canAdd = !frozen && mayWrite;
   const openFromButton = (from: HTMLElement | null) => {
     if (!canAdd) return;
     opener.current = from ?? addStepButton();
@@ -1773,7 +1778,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (state === "removed") return;
+      if (frozen) return;
       event.preventDefault();
       event.stopPropagation();
       // The step with the focus, or every chosen step when it is one of them.
@@ -1782,7 +1787,7 @@ export function FlowEditor({
       return;
     }
     if (event.key === "c" || event.key === "C") {
-      if (state === "removed" || !mayWrite) return;
+      if (frozen || !mayWrite) return;
       event.preventDefault();
       event.stopPropagation();
       const node = nodes.find((one) => one.id === id)?.data.node;
@@ -2037,7 +2042,7 @@ export function FlowEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: openPickerAt only reads the canvas's box
   const edgeActions = useMemo(
     () => ({
-      canAdd: !testing && state !== "removed",
+      canAdd: !testing && !frozen,
       add: (edge: string, from?: HTMLElement) => {
         opener.current = from ?? null;
         setBetween(edge);
@@ -2201,9 +2206,11 @@ export function FlowEditor({
           title={
             state === "removed"
               ? "This flow is waiting to be removed."
-              : !mayWrite
-                ? "You need permission to change this workspace's flows."
-                : undefined
+              : heldByCode
+                ? "The repository owns this flow. Take it over to change it here."
+                : !mayWrite
+                  ? "You need permission to change this workspace's flows."
+                  : undefined
           }
           onClick={(event) => (adding ? closePicker(false) : openFromButton(event.currentTarget))}
         >
@@ -2339,10 +2346,10 @@ export function FlowEditor({
                             }}
                             onConnect={connect}
                             // A flow drafted for removal is read, not changed.
-                            nodesDraggable={state !== "removed"}
-                            nodesConnectable={state !== "removed"}
-                            edgesReconnectable={state !== "removed"}
-                            deleteKeyCode={state === "removed" ? null : ["Backspace", "Delete"]}
+                            nodesDraggable={!frozen}
+                            nodesConnectable={!frozen}
+                            edgesReconnectable={!frozen}
+                            deleteKeyCode={frozen ? null : ["Backspace", "Delete"]}
                             // A tap on a step opens its settings again, after the sheet was closed.
                             onNodeClick={(_, node) => {
                               if (!docked) {
@@ -2423,7 +2430,7 @@ export function FlowEditor({
       <ExpressionPreview.Provider value={previewSource}>
         <FlowScopeContext.Provider value={flowScope}>
           <fieldset
-            disabled={state === "removed" && !(chosen && node && chosenIds().length <= 1)}
+            disabled={frozen && !(chosen && node && chosenIds().length <= 1)}
             className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
           >
             {chosenIds().length > 1 ? (
@@ -3226,7 +3233,7 @@ export function FlowEditor({
           }
         />
       </div>
-      {state === "repository" || state === "removed" || draft.clashed || problem ? (
+      {heldByCode || state === "removed" || draft.clashed || problem ? (
         <div className="flex flex-col gap-2 px-4 pt-3 md:px-5">
           {state === "removed" ? (
             <Notice tone="attention">
@@ -3241,8 +3248,13 @@ export function FlowEditor({
               onTake={() => setAgain((n) => n + 1)}
             />
           ) : null}
-          {state === "repository" ? (
-            <Notice tone="attention">{takeOverNotice("flow", "draft")}</Notice>
+          {heldByCode ? (
+            <TakeOverBar
+              noun="flow"
+              name={path || "this flow"}
+              how="code"
+              onTakeOver={mayWrite ? () => setTookOver(true) : undefined}
+            />
           ) : null}
           {problem ? <Notice tone="danger">{problem}</Notice> : null}
         </div>

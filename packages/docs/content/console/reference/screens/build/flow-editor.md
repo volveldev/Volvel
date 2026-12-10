@@ -53,7 +53,7 @@ Leaving with unsaved changes asks "Your changes to *path* are not saved. Leave a
 
 ### Notices above the canvas
 
-- A flow written in code in the tenant's repository: "This flow is defined in code, in the tenant's repository. Saving a draft of it takes it over: it is then managed as files, which the console and the repository both edit." It is not saved by itself.
+- A flow written in code in the tenant's repository: the thin bar, "Read-only. The repository owns this flow; change it there, or take it over to change it here.", with **Take over…** for someone who may change flows. The flow is read only until it is taken over. **Take over…** asks first, in three lines; see [Definitions in code](../../../../develop/explanation/cli/definitions-in-code).
 - A flow the draft removes: "This flow is removed in your drafts. Nothing changes until that draft is deployed. The steps shown are what is deployed now. Keep this flow to take the removal back."
 
 ## Direction

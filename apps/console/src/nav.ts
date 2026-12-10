@@ -336,6 +336,9 @@ export interface Where {
 /** Editors of one thing, which want every pixel. Each has help of its own. */
 export const EDITORS: readonly { pattern: RegExp; help: string }[] = [
   { pattern: /^flows\/(new|edit\/)/, help: "build-flows-editor" },
+  // The model editor is a workbench of its own (#679): the section panel steps aside, as for the
+  // other editors, and comes back when it is left.
+  { pattern: /^pipelines\/edit\//, help: "build-pipelines" },
   { pattern: /^scripts\/(new|edit\/)/, help: "build-scripts-editor" },
   { pattern: /^extensions\/[a-z_]+\/(new|edit\/)/, help: "build-extensions-editor" },
   { pattern: /^screens\/.+/, help: "build-screens-editor" },
@@ -364,6 +367,8 @@ const WORKBENCHES: RegExp[] = [
   /^queries$/,
   // A pipeline's page: its graph's canvas, or its list, beside the drawer of what is chosen.
   /^pipelines\/p\/.+/,
+  // The model editor (#679): the tables, the SQL and its tabs, and the rail, each scrolling on its own.
+  /^pipelines\/edit\//,
 ];
 /** The same, for a tenant's screens. */
 const TENANT_WORKBENCHES: RegExp[] = [

@@ -19,13 +19,13 @@ By the end you will have an app that was written in the tenant's repository open
 
 :::steps
 1. Open **Build**, then **App Builder**, and press the name of the app. The workbench opens read only: the header says **Published.** and has **Open the app** where **Publish** would be, and the pages and widgets are shown as they are published.
-2. Read the notice under the header: "This app is managed in the repository, so it is shown as it is published and cannot be changed here. Taking it over lets you change it here: the next publish then moves it out of the repository, and changes made there no longer reach it."
-3. Press **Take over**. The notice becomes "You are taking this app over from the repository. The next publish moves it out of the repository, and changes made there no longer reach it." **Preview** and **Publish** appear, and the pages can be changed.
+2. Read the thin bar under the header: "Read-only. The repository owns this app; change it there, or take it over to change it here."
+3. Press **Take over…**. It asks first, in three lines: "You can change it here. Your changes are kept until you publish.", "Once published, the console owns it, as a file the console and the repository both edit." and "Remove its definition from the code: `volvel pull` writes its file. Until then a repository deploy is refused, or `--force` takes it back." Press **Take over**. **Preview** and **Publish** appear, and the pages can be changed.
 4. Make your change, as in [Lay out a page](lay-out-a-page). Each save is a draft of the app.
 5. Publish it as in [Publish an app](publish-an-app).
 :::
 
-Pressing **Take over** changes nothing by itself. The draft is made by your first change, so you can press it, look around and leave without a draft.
+Taking it over changes nothing by itself. The draft is made by your first change, so you can press it, look around and leave without a draft.
 
 ## The result
 
@@ -33,9 +33,9 @@ Your draft is the app's first draft over the repository's version. When you publ
 
 ## If it does not work
 
-- **There is no Take over button.** The workbench is read only for another reason: the workspace is in production, or you lack the permission. The line under the header says which: "Read only: this is the production workspace. Apps are changed in a dev workspace and arrive here by promotion." or "Read only: you may look at this but not change it. Changing apps needs the resource:write or interface:write permission in this workspace."
+- **There is no Take over… button.** The workbench is read only for another reason: the workspace is in production, or you lack the permission. The line under the header says which: "Read only: this is the production workspace. Apps are changed in a dev workspace and arrive here by promotion." or "Read only: you may look at this but not change it. Changing apps needs the resource:write or interface:write permission in this workspace."
 - **The app's Rename and Remove do nothing.** For a repository app **Rename** is disabled, with a tooltip that says to change its path or title in the repository's code, and **Remove** is not drawn. A removal is made in the repository. The server refuses a draft that removes a repository app: "is managed in the repository. Remove it there, or take it over first."
-- **Someone else already has a draft.** The notice reads "You are taking this app over" and you work on their draft. See [Building an app](../../reference/screens/build/app-builder-editor).
+- **Someone else already has a draft.** The notice reads "Taken over from the repository: the next publish makes it the console's." and you work on their draft. See [Building an app](../../reference/screens/build/app-builder-editor).
 
 ## Related
 

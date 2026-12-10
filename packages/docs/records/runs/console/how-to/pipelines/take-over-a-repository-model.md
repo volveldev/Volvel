@@ -22,3 +22,7 @@
 - **Deploy the 1 chosen** for the taken-over model, and **In the console** after it. Deploying it would have changed `revenue/clinic_summary` in the shared sandbox to be kept in the console, which another test reads, and a repository deploy to put it back deletes what the repository lacks in that workspace. The claims about the deploy and the refusal of the next repository deploy are from `apps/control-plane/src/model-kept.test.ts:150-163`.
 - `volvel pull` and `--force`: the CLI was not run.
 - A model defined in code, and a production workspace: their notices are from `ModelEditor.tsx` and were not seen.
+
+## Walked again for #679, 2026-12-10
+
+Steps 2 to 4 were walked on a throwaway Fernhill seed at `http://localhost:8679`, as Maya Brooks, at 1440 px, on `revenue/daily_by_clinic`: the thin bar over the SQL, **Take over…** reached by keyboard and pressed with Enter, its three lines read in the confirm, **Take over**, then the bar gone and the header's badge **Draft**; the description changed in place and the SQL typed into, each saved on its own (**Saving…**, then **Draft · 2 changes**), and both there after a reload. **Deploy draft** and **Review and deploy** were not pressed, for the reason above.

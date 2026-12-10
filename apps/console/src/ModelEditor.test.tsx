@@ -96,6 +96,13 @@ beforeEach(() => {
     readAt: new Date().toISOString(),
   };
   history.replaceState(null, "", "/");
+  // Wide, as at 1440: the rail is a column of its own, and the header has every button (#679).
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: /min-width/.test(query),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     if (address.includes("/presence/"))
       return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
@@ -148,6 +155,10 @@ beforeEach(() => {
     if (path === `${api}/models/check`) return json(check);
     if (path === `${api}/models/preview`) return json(previewAnswer);
     if (path === `${api}/references`) return json({ items: [] });
+    if (path === `${api}/models/status`)
+      return json({ runsAtOnce: 4, pausedFolders: [], models: [] });
+    if (path === `${api}/alert-settings`) return json({ default: {} });
+    if (path === `${api}/models/next-runs`) return json({ nextRuns: [] });
     if (path.startsWith(`${api}/drafts/`)) {
       if (method === "PUT") return json({ revision: 5, body: body?.body });
       return draft ? json(draft) : none();
@@ -164,6 +175,13 @@ afterEach(() => {
 });
 
 const puts = () => calls.filter((call) => call.method === "PUT");
+/** A change is saved on its own, a moment after the last (#679): no Save to press. */
+const saved = (n: number) => waitFor(() => expect(puts()).toHaveLength(n), { timeout: 4000 });
+/** Opens a part of the rail's settings in its sheet (#679): "how it updates", "when it runs". */
+const change = async (part: string) => {
+  fireEvent.click(await screen.findByRole("button", { name: `Change ${part}` }));
+  return screen.findByRole("dialog", { name: new RegExp(part, "i") });
+};
 const open = (path: string | null = "sales/daily", editable = true) =>
   show(<ModelEditor root={root} link={link} path={path ?? undefined} editable={editable} />);
 
@@ -177,7 +195,7 @@ test("a deployed model shows its path, the check's answer and a chip for each ta
   };
   open();
   expect(await screen.findByRole("heading", { name: "sales/daily" })).toBeTruthy();
-  expect(await screen.findByText("Passes the checks a deploy runs.")).toBeTruthy();
+  expect(await screen.findByText("Checks pass")).toBeTruthy();
   const reads = await screen.findByRole("list", { name: "Tables it reads" });
   const chip = within(reads).getByText("orders").closest("a");
   expect(chip?.getAttribute("href")).toBe(`${link}/tables/orders`);
@@ -236,9 +254,10 @@ test("only a SQL model is offered partitions: an incremental extract has no Part
     },
   };
   open("old/visits");
-  await screen.findByLabelText("Write mode");
-  expect(screen.queryByLabelText("Partitions")).toBeNull();
-  expect(screen.queryByLabelText("Keep only recent partitions")).toBeNull();
+  const sheet = await change("how it updates");
+  await within(sheet).findByLabelText("Write mode");
+  expect(within(sheet).queryByLabelText("Partitions")).toBeNull();
+  expect(within(sheet).queryByLabelText("Keep only recent partitions")).toBeNull();
   cleanup();
   resource = {
     ...resource,
@@ -246,7 +265,7 @@ test("only a SQL model is offered partitions: an incremental extract has no Part
     body: { sql: "select day from orders", incremental: { by: "day" } },
   };
   open();
-  expect(await screen.findByLabelText("Partitions")).toBeTruthy();
+  expect(await within(await change("how it updates")).findByLabelText("Partitions")).toBeTruthy();
 });
 
 test("an extract is edited as its source, its table and its columns, and previews through a worker (#527)", async () => {
@@ -298,15 +317,16 @@ test("an extract is edited as its source, its table and its columns, and preview
       .closest("a")
       ?.getAttribute("href"),
   ).toBe(`${link}/sources/old-records?item=visit`);
+  const sheet = await change("how it updates");
   expect(
-    screen.getByText(
+    within(sheet).getByText(
       "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.",
     ),
   ).toBeTruthy();
-  // Unchecking a column lists those it still copies.
+  fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+  // Unchecking a column lists those it still copies, and is saved on its own.
   fireEvent.click(within(columns).getByLabelText("pet"));
-  fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-  await waitFor(() => expect(puts().length).toBe(1));
+  await saved(1);
   expect(puts()[0]?.body?.body).toMatchObject({
     extract: {
       source: "old-records",
@@ -458,50 +478,63 @@ test("a problem that suggests a name offers it, and Use puts it in the SQL", asy
   open();
   const list = await screen.findByRole("region", { name: "Problems" });
   expect(within(list).getByText(/Did you mean "orders"\?/)).toBeTruthy();
-  expect(await screen.findByText("1 problem a deploy would refuse.")).toBeTruthy();
+  expect(await screen.findByText("1 problem")).toBeTruthy();
   fireEvent.click(within(list).getByRole("button", { name: "Use orders" }));
   const box = (await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement;
   await waitFor(() => expect(box.value).toBe("select day from orders"));
 });
 
-test("a model owned in code is read-only: it says so and has no Save", async () => {
+test("a model owned in code is read-only: the thin bar says so, and nothing is saved", async () => {
   resource = { ...resource, ownership: "code" };
   open();
-  expect(await screen.findByText(/This model lives in the repository/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(await screen.findByText(/^Read-only\. The repository owns this model/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Deploy draft" })).toBeNull();
+  expect(
+    ((await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement).readOnly,
+  ).toBe(true);
 });
 
 test("a model last deployed from the repository says so, and is read-only until taken over (#485)", async () => {
   resource = { ...resource, keptIn: "repository" };
   open();
-  expect(await screen.findByText(/was last deployed from the tenant's repository/)).toBeTruthy();
-  expect(screen.getByText("In the repository")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Take it over" }));
   expect(
-    await screen.findByText(/You are taking this model over from the repository/),
+    await screen.findByText(
+      "Read-only. The repository owns this model; change it there, or take it over to change it here.",
+    ),
   ).toBeTruthy();
-  expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
+  expect(screen.getByText("In the repository")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Name and path" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Take over…" }));
+  // The confirm says the three things a take-over does, and only there (#679).
+  const said = await answer("Take over");
+  expect(said).toContain("Your changes are a draft until you deploy.");
+  expect(said).toContain("Once deployed, the console owns it.");
+  expect(said).toContain("Repository deploys are then refused until volvel pull");
+  // Taking it over saves the draft that does it, and the bar is gone.
+  await saved(1);
+  await waitFor(() => expect(screen.queryByText(/^Read-only\./)).toBeNull());
 });
 
 test("a model made in the console says In the console, and is edited at once (#485)", async () => {
   resource = { ...resource, keptIn: "console" };
   open();
   expect(await screen.findByText("In the console")).toBeTruthy();
-  expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Take it over" })).toBeNull();
+  expect(
+    ((await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement).readOnly,
+  ).toBe(false);
+  expect(screen.queryByRole("button", { name: "Take over…" })).toBeNull();
 });
 
-test("changing the write mode to merge marks it unsaved and Save sends the draft with a key", async () => {
+test("changing the write mode to merge saves the draft with a key, and its footer names the keys it writes", async () => {
   open();
-  const mode = (await screen.findByLabelText("Write mode")) as HTMLSelectElement;
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
+  const sheet = await change("how it updates");
+  const mode = (await within(sheet).findByLabelText("Write mode")) as HTMLSelectElement;
+  expect(within(sheet).getByText(/Writes writeMode · mergeKey/)).toBeTruthy();
   fireEvent.change(mode, { target: { value: "merge" } });
   await waitFor(() => expect(mode.value).toBe("merge"));
   // The first column the check names is offered as the key until one is chosen.
-  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
+  await saved(1);
   const put = puts()[0] as Call;
   expect(put.url).toBe(`${api}/drafts/sales/daily`);
   expect(put.body?.kind).toBe("model");
@@ -522,28 +555,30 @@ test("a save over an existing draft names the draft's revision", async () => {
     body: { sql: "select day from orders" },
   };
   open();
-  const mode = (await screen.findByLabelText("Write mode")) as HTMLSelectElement;
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
+  const sheet = await change("how it updates");
+  const mode = (await within(sheet).findByLabelText("Write mode")) as HTMLSelectElement;
   fireEvent.change(mode, { target: { value: "append" } });
-  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
+  await saved(1);
   expect((puts()[0] as Call).body?.revision).toBe(3);
   expect((puts()[0] as Call).body?.body.writeMode).toBe("append");
 });
 
 test("Preview posts the SQL and shows the rows and the columns its table will have", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
-  fireEvent.click(screen.getByRole("button", { name: /Preview/ }));
-  await screen.findByRole("region", { name: "Its table's columns" });
+  await screen.findByText("Checks pass");
+  fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
+  expect(await screen.findByText("tue")).toBeTruthy();
   const post = calls.find((call) => call.url === `${api}/models/preview`);
   expect(post?.body).toMatchObject({ sql: "select day, total from orders", limit: 100 });
-  expect(screen.getByText(/3 rows/)).toBeTruthy();
+  // The columns its table will have are in the Columns tab.
+  fireEvent.click(screen.getByRole("tab", { name: /^Columns/ }));
+  expect(await screen.findByRole("region", { name: "Its table's columns" })).toBeTruthy();
 });
 
 test("Ctrl+Enter in the SQL previews as many rows as the limit chip says (#494, #674)", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
   // The limit is a chip, the one Queries has: 100 to begin with, then 100, 1,000 or the most.
   expect(screen.queryByRole("spinbutton", { name: /Rows to preview/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Limit 100 rows to return" }));
@@ -553,34 +588,36 @@ test("Ctrl+Enter in the SQL previews as many rows as the limit chip says (#494, 
     key: "Enter",
     ctrlKey: true,
   });
-  await screen.findByRole("region", { name: "Its table's columns" });
+  expect(await screen.findByText("tue")).toBeTruthy();
   const post = calls.find((call) => call.url === `${api}/models/preview`);
   expect(post?.body).toMatchObject({ limit: 1000 });
 });
 
 test("the model editor has the table browser Queries has, and a column goes into the SQL (#674)", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
   expect(screen.getByRole("searchbox", { name: "Find a table or column" })).toBeTruthy();
   expect(screen.getByText("Drag a table or column into the SQL.")).toBeTruthy();
 });
 
 test("a deployed model with no draft says what each run writes, not what a draft would (#494)", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
-  expect(await screen.findByText(/Each run of this model writes 1 table\./)).toBeTruthy();
-  expect(screen.queryByText(/Once deployed, this draft/)).toBeNull();
+  await screen.findByText("Checks pass");
+  const sheet = await change("how it updates");
+  expect(await within(sheet).findByText(/Each run of this model writes 1 table\./)).toBeTruthy();
+  expect(within(sheet).queryByText(/Once deployed, this draft/)).toBeNull();
 });
 
 test("columns of SQL typed over are not offered until the check catches up (#494)", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
   check = { ...baseCheck(), columns: ["region", "n"] };
   fireEvent.change(await screen.findByRole("textbox", { name: "SQL of sales/daily" }), {
     target: { value: "select region, count(*) as n from orders group by region" },
   });
   // Before the check answers, the merge key offers none of the old SQL's columns.
-  const mode = screen.getByRole("combobox", { name: /Write mode/ });
+  const sheet = await change("how it updates");
+  const mode = within(sheet).getByRole("combobox", { name: /Write mode/ });
   fireEvent.change(mode, { target: { value: "merge" } });
   expect(screen.queryByRole("option", { name: "day" })).toBeNull();
 });
@@ -595,7 +632,7 @@ test("a merge whose key repeats says so after a preview", async () => {
     keyRepeats: { count: 2, examples: [{ values: ["mon"], rows: 3 }] },
   };
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
+  await screen.findByText("Checks pass");
   fireEvent.click(screen.getByRole("button", { name: /Preview/ }));
   expect(await screen.findByText(/on more than one row/)).toBeTruthy();
   const post = calls.find((call) => call.url === `${api}/models/preview`);
@@ -647,10 +684,11 @@ test("New model here, from Build › Pipelines, starts in the folder it names, o
   expect((puts()[0] as Call).url).toBe(`${api}/drafts/totals`);
 });
 
-test("the Source view shows the file as it is committed", async () => {
+test("the File view shows the file as it is committed, with its path", async () => {
   open();
-  await screen.findByText("Passes the checks a deploy runs.");
-  fireEvent.click(screen.getByRole("radio", { name: "Source" }));
+  await screen.findByText("Checks pass");
+  fireEvent.click(screen.getByRole("radio", { name: "File" }));
+  expect(await screen.findByText("platform/sales/daily.model.yaml")).toBeTruthy();
   const file = (await screen.findByLabelText("File of sales/daily")) as HTMLTextAreaElement;
   await waitFor(() => expect(file.value).toContain("sql: |"));
 });
@@ -672,7 +710,7 @@ const proposal = (
   link: `${link}/pipelines/edit/sales/daily`,
 });
 
-test("the assistant's change to the SQL is applied in the open editor, and Save keeps the draft (#409)", async () => {
+test("the assistant's change to the SQL is applied in the open editor, and kept as the draft (#409)", async () => {
   open();
   const box = (await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement;
   await waitFor(() => expect(box.value).toBe("select day, total from orders"));
@@ -688,10 +726,8 @@ test("the assistant's change to the SQL is applied in the open editor, and Save 
   });
   expect(applied).toEqual({ applied: true });
   await waitFor(() => expect(box.value).toBe("select day, total from orders where total > 1"));
-  // Saved by Save, as typing is.
-  expect(puts()).toEqual([]);
-  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
+  // Saved on its own, as typing is.
+  await saved(1);
   expect((puts().at(-1) as Call).body?.body.sql).toBe(
     "select day, total from orders where total > 1",
   );
@@ -711,7 +747,7 @@ test("a model that changed since the assistant read it is refused, and nothing m
   expect(puts()).toEqual([]);
 });
 
-test("its status is what the runner says of it, with its last failure and the way to run it", async () => {
+test("its status is what the runner says of it, with its last failure, its run, and Run", async () => {
   const before = globalThis.fetch;
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     if (address.split("?")[0] === `${api}/models/status`)
@@ -747,8 +783,12 @@ test("its status is what the runner says of it, with its last failure and the wa
   });
   open();
   expect(await screen.findByText("The table orders has no column day.")).toBeTruthy();
-  expect(screen.getByText("Failed")).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Run from its pipeline/ })).toBeTruthy();
+  const rail = screen.getByRole("complementary", { name: "The model's settings" });
+  expect(within(rail).getByText("Failed")).toBeTruthy();
+  expect(within(rail).getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
+    `${link}/pipeline-runs/pr1`,
+  );
+  expect(screen.getByRole("button", { name: "Run sales/daily" })).toBeTruthy();
 });
 
 // ----- Code models (#526, decision 0017). -----
@@ -809,10 +849,14 @@ test("a code model opens its code, with what it reads and runs on in its setting
       "Preview runs your code on a worker. Its calls to outside services are really made, as in a run. Nothing is written to any table.",
     ),
   ).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Runs on a worker" })).toBeTruthy();
-  expect(screen.getByLabelText("Worker pool")).toBeTruthy();
+  // What it runs on is its options, under When it runs.
+  const sheet = await change("when it runs");
+  expect(within(sheet).getByRole("region", { name: "Runs on a worker" })).toBeTruthy();
+  expect(within(sheet).getByLabelText("Worker pool")).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
   // Its columns are its output's, typed by the one map.
-  const columns = screen.getByRole("list", { name: "Its columns" });
+  fireEvent.click(screen.getByRole("tab", { name: /^Columns/ }));
+  const columns = await screen.findByRole("list", { name: "Its columns" });
   expect(within(columns).getByText("day")).toBeTruthy();
   expect(within(columns).getByText("date")).toBeTruthy();
   // No SQL preview, and no field for SQL.
@@ -902,9 +946,9 @@ test("a code model from the repository is read-only, with no preview", async () 
   const { source: _source, ...kept } = codeBody();
   resource = { ...resource, ownership: "code", body: kept };
   open();
-  expect(await screen.findByText(/This model lives in the repository/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Preview/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(await screen.findByText(/^Read-only\. The repository owns this model/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Preview/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Deploy draft" })).toBeNull();
 });
 
 test("New model, written in code, makes a draft of code that declares its output and reads the table", async () => {

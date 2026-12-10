@@ -391,7 +391,7 @@ describe("what the Queries screen offers, and what it says of one that is not th
     expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   }, 30_000);
 
-  test("one that the repository keeps says that saving takes it over (DAT-24)", async () => {
+  test("one that the repository keeps is read only until it is taken over (DAT-24)", async () => {
     listed = [
       {
         path: "reports/fees",
@@ -404,7 +404,8 @@ describe("what the Queries screen offers, and what it says of one that is not th
     ];
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
-    await screen.findByText(/Saving a draft of it takes it over/);
+    await screen.findByText(/^Read-only\. The repository owns this query/);
+    expect(screen.getByRole("button", { name: "Take over…" })).toBeTruthy();
   }, 30_000);
 
   test("an address that names no query says so, with a way to a new one (DAT-26)", async () => {

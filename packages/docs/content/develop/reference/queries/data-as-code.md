@@ -48,7 +48,7 @@ export const visitsSince = defineQuery({
 });
 ```
 
-A deploy checks that the text is one valid `SELECT`, that the number of parameters equals the highest `$n`, and that their names are different. It does not check that a table exists: that is checked when the query runs. A query written as a file is managed as **Files**, which the console edits too. A query written with `defineQuery` is **Code**, and the console shows "This query is managed in the tenant's repository. Saving a draft of it takes it over." A query whose text changes in a deploy from the repository is not asked for `sql:read`.
+A deploy checks that the text is one valid `SELECT`, that the number of parameters equals the highest `$n`, and that their names are different. It does not check that a table exists: that is checked when the query runs. A query written as a file is managed as **Files**, which the console edits too. A query written with `defineQuery` is **Code**, and the console shows it read only, with "Read-only. The repository owns this query; change it there, or take it over to change it here." and **Take over…**. A query whose text changes in a deploy from the repository is not asked for `sql:read`.
 
 ## A data source
 

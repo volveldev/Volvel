@@ -41,7 +41,7 @@ A model is kept where it was last deployed from, and every screen says so with o
 - **In the repository.** The model came from the tenant's repository with `volvel deploy`, from CI, or from a git sync pull that changed it. Its editor is read only, and you change it in the repository.
 - **In the console.** The model was made in the console, or it was taken over and its draft deployed. You change it in its editor, and a change is a draft until it is deployed.
 
-**Take it over** moves a model from the first place to the second. Once its draft is deployed it is kept in the console, and a deploy of the repository is refused until `volvel pull` brings the console's change into the repository, or `--force` takes the model back. See [Take over a repository model](../../how-to/pipelines/take-over-a-repository-model).
+**Take over…** moves a model from the first place to the second. Once its draft is deployed it is kept in the console, and a deploy of the repository is refused until `volvel pull` brings the console's change into the repository, or `--force` takes the model back. See [Take over a repository model](../../how-to/pipelines/take-over-a-repository-model).
 
 A model is written in a dev workspace and promoted to a production workspace. A production workspace shows its models as they were deployed and does not change them.
 

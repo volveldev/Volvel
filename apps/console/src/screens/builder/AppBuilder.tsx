@@ -8,9 +8,9 @@ import { putDraft } from "../../kit/draftApi.ts";
 import { useDraftSave } from "../../kit/draftSave.ts";
 import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
-import { takeOverNotice, takingOverNotice } from "../../kit/ownership.ts";
 import { DraftPresence } from "../../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../../kit/proposals.tsx";
+import { TakeOverBar } from "../../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../../kit/RemoveDraftButton.tsx";
 import {
   DeviceSwitch,
@@ -598,14 +598,11 @@ export function AppBuilder({
         ) : mayNot ? (
           <ReadOnlyLine what="Apps" why={why} />
         ) : repository ? (
-          <Notice
-            tone="attention"
-            action={<Button onClick={() => setTookOver(true)}>Take over</Button>}
-          >
-            {takeOverNotice("app", "publish")} Until then it is shown as it is published.
-          </Notice>
+          <TakeOverBar noun="app" name={path} how="publish" onTakeOver={() => setTookOver(true)} />
         ) : fromRepository ? (
-          <Notice tone="attention">{takingOverNotice("app")}</Notice>
+          <Notice tone="plain">
+            Taken over from the repository: the next publish makes it the console's.
+          </Notice>
         ) : null}
         {clash ? (
           <DraftClash

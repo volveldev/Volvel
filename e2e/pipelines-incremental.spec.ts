@@ -1,4 +1,5 @@
 import { signInAs } from "./as.ts";
+import { checksPass, doneWith, modelSheet, saveModel } from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -97,20 +98,24 @@ test.afterAll(async () => {
 
 test("a model set in the editor to read only new rows says so, runs twice, and its table shows the window @pipelines", async () => {
   await page.goto(`${link}/pipelines/edit/sales/orders`);
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
-  await page.getByLabel("Each run reads").selectOption("new");
-  await page.getByLabel("By", { exact: true }).selectOption("changed_at");
+  await expect(checksPass(page)).toBeVisible();
+  const updates = await modelSheet(page, "how it updates");
+  await updates.getByLabel("Each run reads").selectOption("new");
+  await updates.getByLabel("By", { exact: true }).selectOption("changed_at");
+  await doneWith(updates);
+  // The rail says it in a sentence.
   await expect(
     page
-      .getByText("Merges on code. Reads only new rows by changed_at, looking back 1 day.")
-      .first(),
+      .getByRole("complementary", { name: "The model's settings" })
+      .getByText("Merges on code. Reads only new rows by changed_at, looking back 1 day.", {
+        exact: false,
+      }),
   ).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+S");
-  await expect(page.getByText("sales/orders is saved as a draft.")).toBeVisible();
+  await saveModel(page, "sales/orders");
   const saved = await call(page, "GET", `${W}/drafts/sales/orders`);
   expect(saved.body.incremental).toEqual({ by: "changed_at" });
-  // The Source view writes the YAML's twin of each field.
-  await page.getByText("Source", { exact: true }).click();
+  // The File view writes the YAML's twin of each field.
+  await page.getByText("File", { exact: true }).click();
   await expect(page.locator(".monaco-editor").last()).toContainText("incremental:");
 
   await call(page, "POST", `${W}/changes/deploy`, {});
@@ -144,12 +149,13 @@ test("a model set in the editor to read only new rows says so, runs twice, and i
 
 test("a merge model switched to keep each version is read in the deploy review before it is deployed @pipelines", async () => {
   await page.goto(`${link}/pipelines/edit/sales/customers`);
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
-  await page.getByLabel("Write mode").selectOption("history");
-  await expect(page.getByText("Keeps each version by code.").first()).toBeVisible();
-  await page.getByLabel("When a key is no longer given").selectOption("keep");
-  await page.keyboard.press("ControlOrMeta+S");
-  await expect(page.getByText("sales/customers is saved as a draft.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
+  const updates = await modelSheet(page, "how it updates");
+  await updates.getByLabel("Write mode").selectOption("history");
+  await expect(updates.getByText("Keeps each version by code.").first()).toBeVisible();
+  await updates.getByLabel("When a key is no longer given").selectOption("keep");
+  await doneWith(updates);
+  await saveModel(page, "sales/customers");
   const saved = await call(page, "GET", `${W}/drafts/sales/customers`);
   expect(saved.body).toMatchObject({ writeMode: "history", history: { gone: "keep" } });
 

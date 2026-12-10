@@ -14,7 +14,20 @@ export function modelFile(
   body: ModelBody,
   options: { key?: string | undefined; title?: string | null | undefined } = {},
 ): { name: string; text: string } {
-  const [file] = renderResourceFiles(
+  const [file] = modelFiles(path, body, options);
+  return { name: resourceFileName(modelKind.kind, path), text: file?.text ?? "" };
+}
+
+/**
+ * Every file of the model, as `volvel pull` writes them (#679, the File tab): its
+ * `<path>.model.yaml` first, and for a code model its `<path>.model.ts` beside it.
+ */
+export function modelFiles(
+  path: string,
+  body: ModelBody,
+  options: { key?: string | undefined; title?: string | null | undefined } = {},
+): { name: string; text: string }[] {
+  return renderResourceFiles(
     [
       {
         kind: modelKind.kind,
@@ -27,8 +40,9 @@ export function modelFile(
       } as Parameters<typeof renderResourceFiles>[0][number],
     ],
     [modelKind],
-  );
-  return { name: resourceFileName(modelKind.kind, path), text: file?.content ?? "" };
+  )
+    .map((file) => ({ name: file.path, text: file.content }))
+    .sort((a, b) => Number(b.name.endsWith(".yaml")) - Number(a.name.endsWith(".yaml")));
 }
 
 /**

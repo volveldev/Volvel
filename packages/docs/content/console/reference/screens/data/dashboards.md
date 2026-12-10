@@ -85,7 +85,7 @@ A dashboard reads its widgets again at the interval set in the editor: **Never b
 | Loading, or not found | The loading state, or "There is no dashboard here." with a retry. |
 | Empty | "Nothing on it yet": "A widget asks a question of the workspace's tables and draws the answer: a number, a chart, a table or a pivot." With **Add to page** for your own. |
 | It reads what the workspace lacks | A notice "It reads what this workspace does not have. It is kept as it is, and what reads it waits:" and one line for each table or query that is not there. |
-| A resource the repository defines | "This dashboard is defined by the code in the tenant's repository. Changing it here saves a draft that takes it over: once deployed it is a file the console and the repository both edit. Then remove its definition from the code, or the next deploy from the repository takes it back." |
+| A resource the repository defines | The thin bar: "Read-only. The repository owns this dashboard; change it there, or take it over to change it here." There is no **Edit** until **Take over…**, which asks first in three lines (see [Definitions in code](../../../../develop/explanation/cli/definitions-in-code)) and then opens the dashboard for editing: its next save is a draft that takes it over. |
 | Removing | "This dashboard is removed in your drafts. Nothing changes until that draft is deployed. What is shown is what is deployed now. Keep this dashboard to take the removal back." |
 | Someone saved first | The draft-clash notice, with a choice between your version and theirs. |
 

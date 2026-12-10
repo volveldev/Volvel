@@ -67,7 +67,7 @@ import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
-import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
+import { ownershipSentence, ownershipWord } from "../kit/ownership.ts";
 import {
   DerivedNote,
   DerivedTag,
@@ -77,6 +77,7 @@ import {
 } from "../kit/pipelines.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
+import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
 import {
@@ -3360,18 +3361,6 @@ function Definition({
 
   /** Takes a table defined in code over: saves its definition as files, which the console edits. */
   const takeOver = async () => {
-    const sure = await ask.confirm({
-      title: `Take over ${table.name} in the console?`,
-      text: (
-        <>
-          {takeOverConsequence("table")} Scripts typed against its <Code>{"defineTable"}</Code>{" "}
-          export should use <Code>{`ctx.table("${table.name}")`}</Code>, which is typed from the
-          generated types.
-        </>
-      ),
-      action: "Take over",
-    });
-    if (!sure) return;
     setTakingOver(true);
     setFailure(undefined);
     try {
@@ -3498,22 +3487,20 @@ function Definition({
           <DerivedNote builtBy={table.builtBy} link={link} />
         </Notice>
       ) : table.status === "active" && table.managedIn !== "ui" ? (
-        <Notice
-          tone="attention"
-          action={
-            production || !mayDefine.can ? undefined : (
-              <Button size="small" loading={takingOver} onClick={() => void takeOver()}>
-                Take over in the console
-              </Button>
-            )
+        // The thin bar (#679): the consequences are said in the confirm, not here.
+        <TakeOverBar
+          noun="table"
+          name={table.name}
+          how="code"
+          busy={takingOver}
+          onTakeOver={production || !mayDefine.can ? undefined : takeOver}
+          more={
+            <>
+              Scripts typed against its <Code>{"defineTable"}</Code> export should use{" "}
+              <Code>{`ctx.table("${table.name}")`}</Code>, which is typed from the generated types.
+            </>
           }
-        >
-          This table is defined in code, in the tenant's repository. To change it, change{" "}
-          <Code>{"defineTable"}</Code> there and deploy
-          {production
-            ? ". A production workspace changes by a deploy only."
-            : ", or take it over here: a draft that, deployed, has it managed as files, and you remove its definition from the code after a volvel pull."}
-        </Notice>
+        />
       ) : null}
       {production && table.managedIn === "ui" ? (
         <Notice tone="plain">

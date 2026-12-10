@@ -3,15 +3,13 @@
  * limit (the workbench's chip, #674) and the time it may take shown; the columns its derived
  * table will have; and, for a merge, whether its key picks out one row each.
  */
-import { Button, Notice } from "@volvel/ui";
-import { Play } from "lucide-react";
+import { Notice } from "@volvel/ui";
 import { useState } from "react";
 import { type ApiError, api } from "../api.ts";
 import { PermissionTo } from "../kit/Can.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { count } from "../kit/format.ts";
-import { keysOf } from "../kit/keys.ts";
-import { LEFT_OUT, LimitChip, RowsView, rowsNote, runHint } from "../kit/SqlWorkbench.tsx";
+import { RowsView, rowsNote, runHint } from "../kit/SqlWorkbench.tsx";
 import { Code } from "../kit/status.tsx";
 import { PLATFORM_COLUMNS } from "./model.ts";
 
@@ -83,6 +81,15 @@ export function usePreview(root: string) {
   return { state, run, clear: () => setState({}), limit, setLimit };
 }
 
+/** What the preview says once, above its rows: a run reads more than a preview does (#679). */
+export const PREVIEW_LEFT_OUT =
+  "Rows you aren't allowed to see are left out of the preview; a run reads every row.";
+
+/**
+ * The Preview tab under a model's SQL (#679): what the preview gave, in the workbench's rows. The
+ * Preview button and the limit chip are on the strips around it, and its columns are the Columns
+ * tab's.
+ */
 export function ModelPreview({
   preview,
   sql,
@@ -102,115 +109,97 @@ export function ModelPreview({
   maySql: boolean;
   onPlace: (at: { line: number; column: number }) => void;
 }) {
-  const most = limits?.mostRows ?? 1000;
-  const asked = previewLimit(preview.limit, most);
   const { answer, refusal, started } = preview.state;
   const changedSince = preview.state.sql !== undefined && preview.state.sql !== sql;
-  const go = () => {
-    if (sql.trim() === "" || !maySql) return;
-    void preview.run(
-      sql,
-      { limit: asked, mergeKey: writeMode === "merge" ? mergeKey : undefined },
-      onPlace,
-    );
-  };
   const rowsState = {
     started,
     answer: answer ? { ...answer, tookMs: answer.tookMs } : undefined,
     refusal,
   };
-  const note = rowsNote(rowsState);
 
   return (
-    <section aria-label="Preview" className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button
-          variant="primary"
-          loading={Boolean(started)}
-          disabled={!maySql || sql.trim() === ""}
-          onClick={go}
-          keys={keysOf("run")}
-        >
-          <Play aria-hidden="true" size={16} /> Preview
-        </Button>
-        <LimitChip value={asked} most={most} onChange={preview.setLimit} />
-        {note ? (
-          <span className="font-mono text-code-sm text-ink-subtle tabular-nums">{note}</span>
+    <section aria-label="Preview" className="flex min-w-0 flex-col">
+      <p className="m-0 px-3 pt-2 text-meta text-ink-muted" aria-live="polite">
+        {started ? (
+          <>
+            Running for <Elapsed from={started} />
+            {limits ? `, and stops at ${limits.timeoutSeconds} seconds.` : "."}
+          </>
+        ) : maySql ? (
+          <>
+            {PREVIEW_LEFT_OUT}
+            {limits ? ` A preview stops after ${limits.timeoutSeconds} seconds.` : null}
+          </>
         ) : null}
-        <p className="m-0 text-meta text-ink-muted" aria-live="polite">
-          {started ? (
-            <>
-              Running for <Elapsed from={started} />
-              {limits ? `, and stops at ${limits.timeoutSeconds} seconds.` : "."}
-            </>
-          ) : maySql ? (
-            <>
-              {limits ? `A preview stops after ${limits.timeoutSeconds} seconds. ` : null}
-              {LEFT_OUT}
-            </>
-          ) : null}
-        </p>
-      </div>
+      </p>
       {maySql ? null : (
-        <Notice tone="plain">
-          A preview runs the SQL, which takes <PermissionTo permission="sql:read" />. The checks
-          still run as you type.
-        </Notice>
+        <div className="px-3 pt-2">
+          <Notice tone="plain">
+            A preview runs the SQL, which takes <PermissionTo permission="sql:read" />. The checks
+            still run as you type.
+          </Notice>
+        </div>
       )}
       {changedSince && (answer || refusal) ? (
-        <p className="m-0 text-body-sm text-attention">
+        <p className="m-0 px-3 pt-2 text-body-sm text-attention">
           The SQL changed since this preview. Preview again to see what it gives now.
         </p>
       ) : null}
-      {answer ? (
-        <>
-          <section aria-label="Its table's columns" className="flex min-w-0 flex-col gap-1">
-            <h3 className="m-0 text-body-sm font-semibold">Its table's columns</h3>
-            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-body-sm">
-              {answer.columns.map((column) => (
-                <li key={column.name} className="min-w-0">
-                  <Code wrap>{column.name}</Code>{" "}
-                  <span className="text-ink-muted">{column.type}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="m-0 text-meta text-ink-muted">
-              And {PLATFORM_COLUMNS.join(", ")}, which Volvel adds. The deploy sets each column's
-              type from the SQL.
+      {answer && writeMode === "merge" && (mergeKey?.length ?? 0) > 0 && answer.keyRepeats ? (
+        <div className="px-3 pt-2">
+          {answer.keyRepeats.count === 0 ? (
+            <p className="m-0 text-body-sm text-success">
+              Each value of the key is on one row, as a merge needs.
             </p>
-          </section>
-          {writeMode === "merge" && (mergeKey?.length ?? 0) > 0 && answer.keyRepeats ? (
-            answer.keyRepeats.count === 0 ? (
-              <p className="m-0 text-body-sm text-success">
-                Each value of the key is on one row, as a merge needs.
-              </p>
-            ) : (
-              <Notice tone="danger">
-                {count(answer.keyRepeats.count)}{" "}
-                {answer.keyRepeats.count === 1 ? "value of the key is" : "values of the key are"} on
-                more than one row, and a merge needs one row for each. For example:{" "}
-                {answer.keyRepeats.examples
-                  .map((one) => `${one.values.map(String).join(", ")} (${count(one.rows)} rows)`)
-                  .join("; ")}
-                .
-              </Notice>
-            )
-          ) : null}
-        </>
+          ) : (
+            <Notice tone="danger">
+              {count(answer.keyRepeats.count)}{" "}
+              {answer.keyRepeats.count === 1 ? "value of the key is" : "values of the key are"} on
+              more than one row, and a merge needs one row for each. For example:{" "}
+              {answer.keyRepeats.examples
+                .map((one) => `${one.values.map(String).join(", ")} (${count(one.rows)} rows)`)
+                .join("; ")}
+              .
+            </Notice>
+          )}
+        </div>
       ) : null}
       {started ? null : (
-        <div className="-mx-3">
-          <RowsView
-            state={{ answer: rowsState.answer, refusal }}
-            label="A sample of its rows"
-            empty="The SELECT ran and gave no rows. Its table would be empty."
-            onPlace={(at) => onPlace({ line: at.line, column: at.column ?? 1 })}
-            idle={
-              maySql ? <>{runHint("Preview")} A sample of the rows it gives shows here.</> : null
-            }
-          />
-        </div>
+        <RowsView
+          state={{ answer: rowsState.answer, refusal }}
+          label="A sample of its rows"
+          empty="The SELECT ran and gave no rows. Its table would be empty."
+          onPlace={(at) => onPlace({ line: at.line, column: at.column ?? 1 })}
+          idle={maySql ? <>{runHint("Preview")} A sample of the rows it gives shows here.</> : null}
+        />
       )}
+    </section>
+  );
+}
+
+/** The note on the Preview tab: how many rows, and how long they took. */
+export function previewNote(preview: ReturnType<typeof usePreview>): string | undefined {
+  const { answer, started, refusal } = preview.state;
+  return rowsNote({ started, answer: answer ? { ...answer } : undefined, refusal });
+}
+
+/** The columns the preview gave, with their types, and the ones Volvel adds. */
+export function PreviewColumns({ answer }: { answer: PreviewAnswer | undefined }) {
+  if (!answer) return null;
+  return (
+    <section aria-label="Its table's columns" className="flex min-w-0 flex-col gap-1">
+      <h3 className="m-0 text-body-sm font-semibold">Its table's columns</h3>
+      <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-body-sm">
+        {answer.columns.map((column) => (
+          <li key={column.name} className="min-w-0">
+            <Code wrap>{column.name}</Code> <span className="text-ink-muted">{column.type}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 text-meta text-ink-muted">
+        And {PLATFORM_COLUMNS.join(", ")}, which Volvel adds. The deploy sets each column's type
+        from the SQL.
+      </p>
     </section>
   );
 }

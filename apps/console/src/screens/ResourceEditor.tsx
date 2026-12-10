@@ -28,11 +28,11 @@ import { useDraftSave } from "../kit/draftSave.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from "../kit/objects.tsx";
-import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { listenChoices } from "../kit/platformEvents.ts";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
+import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { DraftMark, StatePill, Tag } from "../kit/status.tsx";
@@ -400,14 +400,15 @@ export function ResourceEditor({
         action: { label: "Undo", onClick: () => undoRef.current() },
       });
     },
-    readOnly: !editable || state === "removed",
+    readOnly: !editable || state === "removed" || state === "repository",
   });
 
   if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
   if (!body) return <Loading />;
 
   const removed = state === "removed";
-  const readOnly = !editable || removed;
+  // One defined in code is read only until it is taken over: Take over saves it as a file (#679).
+  const readOnly = !editable || removed || state === "repository";
   /** Something changed: on top of the newest, not of this render's, so two changes both stay. */
   const edit = (part: Partial<Unsaved>) => {
     const next = { path, body, json, ...draft.value(), ...part };
@@ -540,7 +541,7 @@ export function ResourceEditor({
                   root={root}
                   link={link}
                   label="Name and path"
-                  row={{ path: opened, kind, ownership: state === "repository" ? "code" : "ui" }}
+                  row={{ path: opened, kind, ownership: "ui" }}
                   unsaved={dirty}
                   onDone={(next) => {
                     if (next !== opened) navigate(`${link}/resources/edit/${kind}/${next}`);
@@ -614,17 +615,19 @@ export function ResourceEditor({
           back.
         </Notice>
       ) : state === "repository" ? (
-        <Notice
-          tone="attention"
-          action={
-            <Button size="small" disabled={busy} onClick={save}>
-              Move to a file
-            </Button>
+        // Taking it over saves it as a draft (#679, the thin bar): its file once deployed.
+        <TakeOverBar
+          noun={about.noun}
+          name={path ?? about.noun}
+          how="code"
+          busy={busy}
+          onTakeOver={save}
+          more={
+            <>
+              Its file is <code className="font-mono">{`${path}.${kind}.yaml`}</code>.
+            </>
           }
-        >
-          {takeOverNotice(about.noun, "draft")} Moved to a file, it is{" "}
-          <code className="font-mono">{`${path}.${kind}.yaml`}</code>.
-        </Notice>
+        />
       ) : null}
       {kept && state === "new" && !dirty ? (
         <Notice

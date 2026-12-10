@@ -5,6 +5,7 @@ import {
 } from "../packages/db/src/testing-sources.ts";
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
+import { checksPass, doneWith, modelSheet } from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -193,11 +194,11 @@ async function newExtract(name: Name, source: string, table: string, zones: stri
       .getByLabel(`Time zone of ${column}`)
       .fill(source === "vetsupply" ? "America/Chicago" : "America/Los_Angeles");
   }
-  const drawer = page.getByRole("complementary", { name: "The model's settings" });
-  await drawer.getByLabel("Each run reads").selectOption("new");
-  await drawer.getByLabel("By", { exact: true }).selectOption("changed_at");
+  const updates = await modelSheet(page, "how it updates");
+  await updates.getByLabel("Each run reads").selectOption("new");
+  await updates.getByLabel("By", { exact: true }).selectOption("changed_at");
+  await doneWith(updates);
   await save(path);
-  return drawer;
 }
 
 /** New model on Build › Pipelines, in this run's folder: made, its SQL pasted and checked. */
@@ -213,7 +214,7 @@ async function newSqlModel(name: Name, sql: string, reads: string[]) {
   await paste(sql);
   const list = page.getByRole("list", { name: "Tables it reads" });
   for (const table of reads) await expect(list.getByRole("link", { name: table })).toBeVisible();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
   await save(path);
 }
 

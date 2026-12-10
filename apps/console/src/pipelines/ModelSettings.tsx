@@ -55,6 +55,17 @@ import {
 } from "./model.ts";
 import { folderOf, pipelineHref } from "./pipelineRows.ts";
 
+/** A part of the model's settings, as the rail opens them (#679). */
+export type SettingsPart =
+  | "status"
+  | "lineage"
+  | "updates"
+  | "runs"
+  | "tests"
+  | "columns"
+  | "access"
+  | "about";
+
 /** A column the derived table will have: its name, and its type once a preview has said it. */
 export interface KnownColumn {
   name: string;
@@ -277,6 +288,7 @@ export function ModelSettings({
   drafted,
   code,
   extract,
+  only,
 }: {
   root: string;
   link: string;
@@ -310,7 +322,13 @@ export function ModelSettings({
    * model's SELECT names. Its rows are copied, so its sentence says what it copies.
    */
   extract?: { source: string; table: string } | undefined;
+  /**
+   * The parts to show, for one of the rail's editors (#679): what it reads and what reads it, how
+   * it updates, when it runs, its tests, its columns, who sees its rows. Left out, every part.
+   */
+  only?: readonly SettingsPart[] | undefined;
 }) {
+  const show = (part: SettingsPart) => !only || only.includes(part);
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
   // What a list of the columns says while they are not known: a code model's come from its output.
@@ -363,97 +381,104 @@ export function ModelSettings({
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <Part label="Status">
-        <ModelStatusLine
-          root={root}
-          link={link}
-          path={path}
-          deployed={deployed !== undefined}
-          // Its last run ran what is deployed: said in the deployed settings, not the draft's.
-          mode={deployed ? (deployed.writeMode ?? "replace") : mode}
-          keys={(deployed ?? body).mergeKey ?? []}
-          reads={deployed ? (deployed.incremental?.by ? deployed.incremental : undefined) : reads}
-          copies={extract !== undefined}
-        />
-      </Part>
+      {show("status") ? (
+        <Part label="Status">
+          <ModelStatusLine
+            root={root}
+            link={link}
+            path={path}
+            deployed={deployed !== undefined}
+            // Its last run ran what is deployed: said in the deployed settings, not the draft's.
+            mode={deployed ? (deployed.writeMode ?? "replace") : mode}
+            keys={(deployed ?? body).mergeKey ?? []}
+            reads={deployed ? (deployed.incremental?.by ? deployed.incremental : undefined) : reads}
+            copies={extract !== undefined}
+          />
+        </Part>
+      ) : null}
 
-      <Part
-        label="Reads"
-        problems={of(...(code ? ["reads"] : ["incremental", "partition", "keep"]))}
-      >
-        {code ? (
-          code.reads
-        ) : extract ? (
-          extract.source && extract.table ? (
-            <ul aria-label="Tables it reads" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-              <li className="min-w-0 max-w-full">
-                <Link
-                  data-input={`${extract.source}.${extract.table}`}
-                  to={`${link}/sources/${extract.source}?item=${encodeURIComponent(extract.table)}`}
-                  className="inline-flex max-w-full items-center gap-1 rounded-inner border border-line bg-sunken px-1.5 py-0.5 font-mono text-code-sm text-ink [overflow-wrap:anywhere] hover:border-line-strong"
-                >
-                  {extract.source}.{extract.table}
-                  <span className="font-sans text-meta text-ink-muted">data source</span>
-                </Link>
-              </li>
-            </ul>
-          ) : (
+      {show("lineage") || (show("updates") && !code) ? (
+        <Part
+          label={show("lineage") ? "Reads" : "The rows a run reads"}
+          problems={of(
+            ...(show("lineage") && code ? ["reads"] : []),
+            ...(show("updates") && !code ? ["incremental", "partition", "keep"] : []),
+          )}
+        >
+          {!show("lineage") ? null : code ? (
+            code.reads
+          ) : extract ? (
+            extract.source && extract.table ? (
+              <ul aria-label="Tables it reads" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+                <li className="min-w-0 max-w-full">
+                  <Link
+                    data-input={`${extract.source}.${extract.table}`}
+                    to={`${link}/sources/${extract.source}?item=${encodeURIComponent(extract.table)}`}
+                    className="inline-flex max-w-full items-center gap-1 rounded-inner border border-line bg-sunken px-1.5 py-0.5 font-mono text-code-sm text-ink [overflow-wrap:anywhere] hover:border-line-strong"
+                  >
+                    {extract.source}.{extract.table}
+                    <span className="font-sans text-meta text-ink-muted">data source</span>
+                  </Link>
+                </li>
+              </ul>
+            ) : (
+              <p className="m-0 text-body-sm text-ink-muted">
+                Choose a data source and its table to copy.
+              </p>
+            )
+          ) : inputs === undefined ? (
+            <p className="m-0 text-body-sm text-ink-muted">Reading the SQL…</p>
+          ) : inputs.length === 0 ? (
             <p className="m-0 text-body-sm text-ink-muted">
-              Choose a data source and its table to copy.
+              Its SQL names no table yet. Name one after <code className="font-mono">from</code>,
+              and the editor offers the workspace's tables.
             </p>
-          )
-        ) : inputs === undefined ? (
-          <p className="m-0 text-body-sm text-ink-muted">Reading the SQL…</p>
-        ) : inputs.length === 0 ? (
-          <p className="m-0 text-body-sm text-ink-muted">
-            Its SQL names no table yet. Name one after <code className="font-mono">from</code>, and
-            the editor offers the workspace's tables.
-          </p>
-        ) : (
-          <ul aria-label="Tables it reads" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-            {inputs.map((input) => (
-              <li key={input.name} className="min-w-0 max-w-full">
-                <InputChip input={input} link={link} onReveal={onReveal} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {/* Only a SQL model reads only new rows: a code model reads what its code asks for. */}
-        {code ? null : (
-          <ReadsFields
-            key={`reads-${version}`}
-            mode={mode}
-            reads={body.incremental}
-            readOnly={readOnly}
-            columns={columns}
-            options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
-            typeOf={typeOf}
-            change={change}
-            extract={extract !== undefined}
-          />
-        )}
-        {extract && sourceDeletesSentence(mode, reads) ? (
-          <p className="m-0 text-body-sm text-ink-muted" data-source-deletes>
-            {sourceDeletesSentence(mode, reads)}
-          </p>
-        ) : null}
-        {/* Only a SQL model is partitioned (decision 0021): a partition is rewritten by narrowing
+          ) : (
+            <ul aria-label="Tables it reads" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+              {inputs.map((input) => (
+                <li key={input.name} className="min-w-0 max-w-full">
+                  <InputChip input={input} link={link} onReveal={onReveal} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* Only a SQL model reads only new rows: a code model reads what its code asks for. */}
+          {code || !show("updates") ? null : (
+            <ReadsFields
+              key={`reads-${version}`}
+              mode={mode}
+              reads={body.incremental}
+              readOnly={readOnly}
+              columns={columns}
+              options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
+              typeOf={typeOf}
+              change={change}
+              extract={extract !== undefined}
+            />
+          )}
+          {show("updates") && extract && sourceDeletesSentence(mode, reads) ? (
+            <p className="m-0 text-body-sm text-ink-muted" data-source-deletes>
+              {sourceDeletesSentence(mode, reads)}
+            </p>
+          ) : null}
+          {/* Only a SQL model is partitioned (decision 0021): a partition is rewritten by narrowing
             its SELECT to the partition's days, and a code model or an extract has none. */}
-        {code || extract ? null : (
-          <PartitionFields
-            key={`partition-${version}`}
-            mode={mode}
-            reads={reads}
-            partition={body.partition}
-            keep={body.keep}
-            readOnly={readOnly}
-            typeOf={typeOf}
-            change={change}
-          />
-        )}
-      </Part>
+          {code || extract || !show("updates") ? null : (
+            <PartitionFields
+              key={`partition-${version}`}
+              mode={mode}
+              reads={reads}
+              partition={body.partition}
+              keep={body.keep}
+              readOnly={readOnly}
+              typeOf={typeOf}
+              change={change}
+            />
+          )}
+        </Part>
+      ) : null}
 
-      {code ? (
+      {code && show("runs") ? (
         <Part
           label="Runs on a worker"
           problems={of("uses", "worker", "timeoutSeconds", "memoryMb", "retries")}
@@ -462,477 +487,497 @@ export function ModelSettings({
         </Part>
       ) : null}
 
-      <Part label="Read by">
-        <ImpactPreview
-          action={drafted ? "save" : "write"}
-          link={link}
-          error={readers.error ? readers.error.message : undefined}
-          onRetry={() => void readers.reload()}
-          tables={
-            isNew
-              ? [
-                  {
-                    path,
-                    builtBy: path,
-                    fromScratch: rebuiltFromScratch(mode, reads).fromScratch,
-                    readers: [],
-                  },
-                ]
-              : readers.data
+      {show("updates") ? (
+        <Part label="Read by">
+          <ImpactPreview
+            action={drafted ? "save" : "write"}
+            link={link}
+            error={readers.error ? readers.error.message : undefined}
+            onRetry={() => void readers.reload()}
+            tables={
+              isNew
                 ? [
                     {
                       path,
                       builtBy: path,
                       fromScratch: rebuiltFromScratch(mode, reads).fromScratch,
-                      // A new key keeps the rows; one they repeat is refused at deploy (owner, 2026-12-04).
-                      ...(keyChanged
-                        ? {
-                            about:
-                              mode === "history"
-                                ? "Its key changes. The versions it holds are kept as they were made, and its next run keeps versions by the new key. A key the current versions repeat is refused at deploy, which names the repeated values."
-                                : "Its merge key changes. The rows it holds are kept, and its next run merges on the new key. A key those rows repeat is refused at deploy, which names the repeated values.",
-                          }
-                        : {}),
-                      readers: readers.data.items.map(
-                        (one): ImpactReader => ({
-                          kind: one.by.kind,
-                          path: one.by.path,
-                          how: one.how,
-                          ...(one.draft ? { draft: true } : {}),
-                        }),
-                      ),
+                      readers: [],
                     },
                   ]
-                : undefined
-          }
-        />
-      </Part>
-
-      <Part label="How it writes" problems={of("writeMode", "mergeKey", "history")}>
-        <SelectField
-          name="writeMode"
-          label="Write mode"
-          value={mode}
-          options={WRITE_MODES}
-          disabled={readOnly}
-          hint={writeModeSentence(mode, {
-            key: body.mergeKey ?? [],
-            reads,
-            copies: extract !== undefined,
-          })}
-          onChange={(next) => {
-            const firstKey = known.find(fitsKey)?.name ?? names[0];
-            change(
-              {
-                writeMode: next as WriteMode,
-                // A merge or a history needs a key: the first column is offered until one is chosen.
-                ...((next === "merge" || next === "history") &&
-                !(body.mergeKey?.length ?? 0) &&
-                firstKey
-                  ? { mergeKey: [firstKey] }
-                  : {}),
-              },
-              "the change to how it writes",
-            );
-          }}
-        />
-        {keyed ? (
-          <MultiSelectField
-            label="Key"
-            hint={
-              mode === "history"
-                ? "The columns that say which row a row is: when its other values change, its current version is closed and a new one opened."
-                : "The columns that say which row a row is: a row with the same values is changed, not added."
+                : readers.data
+                  ? [
+                      {
+                        path,
+                        builtBy: path,
+                        fromScratch: rebuiltFromScratch(mode, reads).fromScratch,
+                        // A new key keeps the rows; one they repeat is refused at deploy (owner, 2026-12-04).
+                        ...(keyChanged
+                          ? {
+                              about:
+                                mode === "history"
+                                  ? "Its key changes. The versions it holds are kept as they were made, and its next run keeps versions by the new key. A key the current versions repeat is refused at deploy, which names the repeated values."
+                                  : "Its merge key changes. The rows it holds are kept, and its next run merges on the new key. A key those rows repeat is refused at deploy, which names the repeated values.",
+                            }
+                          : {}),
+                        readers: readers.data.items.map(
+                          (one): ImpactReader => ({
+                            kind: one.by.kind,
+                            path: one.by.path,
+                            how: one.how,
+                            ...(one.draft ? { draft: true } : {}),
+                          }),
+                        ),
+                      },
+                    ]
+                  : undefined
             }
-            value={body.mergeKey ?? []}
-            options={optionsOf(fitsKey, body.mergeKey)}
-            disabled={readOnly}
-            required
-            empty={columns ? "Nothing matches." : noColumns}
-            onChange={(next) => change({ mergeKey: next.slice(0, 5) }, "the change to the key")}
           />
-        ) : null}
-        {mode === "history" ? (
-          <HistoryFields
-            history={body.history ?? {}}
-            readOnly={readOnly}
-            columns={columns}
-            track={optionsOf(() => true, body.history?.track).filter(
-              (option) =>
-                !(body.mergeKey ?? []).includes(option.value) &&
-                option.value !== reads?.by &&
-                option.value !== body.history?.at,
-            )}
-            at={optionsOf(fitsAt, body.history?.at ? [body.history.at] : [])}
-            incremental={reads !== undefined}
-            noColumns={noColumns}
-            change={(history, label) => change({ history }, label)}
-          />
-        ) : null}
-      </Part>
+        </Part>
+      ) : null}
 
-      <Part label="What starts it" problems={of("triggers")}>
-        <p className="m-0 text-body-sm text-ink-muted">
-          A person, the CLI or the API can start it at any time. A run of it runs the models that
-          read its table after it.
-        </p>
-        {/* A data source does not say when its tables change (decision 0018 §5): an extract has
-            no "when its inputs change", unless the file says so, which the check refuses. */}
-        {extract && !onInputs ? (
+      {show("updates") ? (
+        <Part label="How it writes" problems={of("writeMode", "mergeKey", "history")}>
+          <SelectField
+            name="writeMode"
+            label="Write mode"
+            value={mode}
+            options={WRITE_MODES}
+            disabled={readOnly}
+            hint={writeModeSentence(mode, {
+              key: body.mergeKey ?? [],
+              reads,
+              copies: extract !== undefined,
+            })}
+            onChange={(next) => {
+              const firstKey = known.find(fitsKey)?.name ?? names[0];
+              change(
+                {
+                  writeMode: next as WriteMode,
+                  // A merge or a history needs a key: the first column is offered until one is chosen.
+                  ...((next === "merge" || next === "history") &&
+                  !(body.mergeKey?.length ?? 0) &&
+                  firstKey
+                    ? { mergeKey: [firstKey] }
+                    : {}),
+                },
+                "the change to how it writes",
+              );
+            }}
+          />
+          {keyed ? (
+            <MultiSelectField
+              label="Key"
+              hint={
+                mode === "history"
+                  ? "The columns that say which row a row is: when its other values change, its current version is closed and a new one opened."
+                  : "The columns that say which row a row is: a row with the same values is changed, not added."
+              }
+              value={body.mergeKey ?? []}
+              options={optionsOf(fitsKey, body.mergeKey)}
+              disabled={readOnly}
+              required
+              empty={columns ? "Nothing matches." : noColumns}
+              onChange={(next) => change({ mergeKey: next.slice(0, 5) }, "the change to the key")}
+            />
+          ) : null}
+          {mode === "history" ? (
+            <HistoryFields
+              history={body.history ?? {}}
+              readOnly={readOnly}
+              columns={columns}
+              track={optionsOf(() => true, body.history?.track).filter(
+                (option) =>
+                  !(body.mergeKey ?? []).includes(option.value) &&
+                  option.value !== reads?.by &&
+                  option.value !== body.history?.at,
+              )}
+              at={optionsOf(fitsAt, body.history?.at ? [body.history.at] : [])}
+              incremental={reads !== undefined}
+              noColumns={noColumns}
+              change={(history, label) => change({ history }, label)}
+            />
+          ) : null}
+        </Part>
+      ) : null}
+
+      {show("runs") ? (
+        <Part label="What starts it" problems={of("triggers")}>
           <p className="m-0 text-body-sm text-ink-muted">
-            A data source does not say when its tables change, so an extract runs on a schedule, by
-            hand, or with its pipeline.
+            A person, the CLI or the API can start it at any time. A run of it runs the models that
+            read its table after it.
           </p>
-        ) : (
-          <CheckboxField
-            name="onInputs"
-            label="When a table it reads changes"
-            checked={onInputs !== undefined}
-            disabled={readOnly}
-            hint="Once the changes have stopped for a while, or have gone on for the longest it waits."
-            onChange={(on) =>
-              setTriggers(
-                on
-                  ? [...triggers, { type: "inputs" }]
-                  : triggers.filter((one) => one.type !== "inputs"),
-                on ? "running when its inputs change" : "not running when its inputs change",
-              )
-            }
-          />
-        )}
-        {onInputs ? (
-          <div className="flex flex-col gap-2 ps-6">
-            <SecondsField
-              key={`quiet-${version}`}
-              name="quietSeconds"
-              label="Quiet for"
-              value={onInputs.quietSeconds ?? 60}
-              readOnly={readOnly}
-              units={UNITS.slice(1)}
-              onChange={(seconds) =>
-                setTriggers(
-                  triggers.map((one) =>
-                    one.type === "inputs" ? { ...one, quietSeconds: seconds } : one,
-                  ),
-                  "the change to how long it waits",
-                  "quiet",
-                )
-              }
-            />
-            <SecondsField
-              key={`longest-${version}`}
-              name="longestWaitSeconds"
-              label="At most"
-              value={onInputs.longestWaitSeconds ?? 600}
-              readOnly={readOnly}
-              units={UNITS.slice(1)}
-              onChange={(seconds) =>
-                setTriggers(
-                  triggers.map((one) =>
-                    one.type === "inputs" ? { ...one, longestWaitSeconds: seconds } : one,
-                  ),
-                  "the change to how long it waits at most",
-                  "longest",
-                )
-              }
-            />
-          </div>
-        ) : null}
-        {schedules.map((schedule, index) => (
-          <fieldset
-            // biome-ignore lint/suspicious/noArrayIndexKey: a schedule has no name but its place
-            key={`${index}-${version}`}
-            className="m-0 flex min-w-0 flex-col gap-2 rounded-control border border-line p-3"
-          >
-            <legend className="px-1 text-meta text-ink-muted">Schedule {index + 1}</legend>
-            <WhenFields
-              root={root}
-              value={schedule}
-              readOnly={readOnly}
-              fresh={addedSchedule === index}
-              overlapDefault="skip"
-              extras={false}
-              change={(next) => {
-                let seen = -1;
-                setTriggers(
-                  triggers.map((one) => {
-                    if (one.type !== "schedule") return one;
-                    seen += 1;
-                    return seen === index
-                      ? {
-                          type: "schedule",
-                          cron: next.cron ?? one.cron,
-                          ...((next.timezone ?? one.timezone)
-                            ? { timezone: next.timezone ?? one.timezone }
-                            : {}),
-                        }
-                      : one;
-                  }),
-                  "the change to the schedule",
-                  `schedule-${index}`,
-                );
-              }}
-            />
-            {readOnly ? null : (
-              <div>
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onClick={() => {
-                    let seen = -1;
-                    setTriggers(
-                      triggers.filter((one) => one.type !== "schedule" || ++seen !== index),
-                      "removing the schedule",
-                    );
-                  }}
-                >
-                  Remove schedule {index + 1}
-                </Button>
-              </div>
-            )}
-          </fieldset>
-        ))}
-        {readOnly || schedules.length >= 9 ? null : (
-          <div>
-            <Button
-              size="small"
-              onClick={() => {
-                setAddedSchedule(schedules.length);
-                setTriggers(
-                  [...triggers, { type: "schedule", cron: "0 6 * * *" }],
-                  "adding a schedule",
-                );
-              }}
-            >
-              <Plus aria-hidden="true" size={14} /> Add a schedule
-            </Button>
-          </div>
-        )}
-      </Part>
-
-      <Part label="Freshness" problems={of("freshness")}>
-        <CheckboxField
-          name="freshness"
-          label="Say it is stale when it is old"
-          checked={body.freshness !== undefined}
-          disabled={readOnly}
-          hint="Past this since its last run that succeeded, the table is stale, and an alert is sent."
-          onChange={(on) =>
-            change(
-              on ? { freshness: { withinSeconds: 86_400 } } : { freshness: undefined },
-              on ? "a freshness limit" : "removing the freshness limit",
-            )
-          }
-        />
-        {body.freshness ? (
-          <div className="ps-6">
-            <SecondsField
-              key={`fresh-${version}`}
-              name="withinSeconds"
-              label="Within"
-              value={body.freshness.withinSeconds}
-              readOnly={readOnly}
-              units={UNITS.slice(0, 3)}
-              onChange={(seconds) =>
-                change(
-                  { freshness: { withinSeconds: seconds } },
-                  "the change to how fresh it must be",
-                  "freshness",
-                )
-              }
-            />
-          </div>
-        ) : null}
-      </Part>
-
-      <Part label="Tests" problems={of("tests")}>
-        <p className="m-0 text-body-sm text-ink-muted">
-          Checked after a run writes and before its rows are kept: a test that fails keeps the rows
-          there were.
-        </p>
-        {tests.map((test, index) => (
-          <TestFields
-            // biome-ignore lint/suspicious/noArrayIndexKey: a test has no name but its place
-            key={`${index}-${version}`}
-            index={index}
-            test={test}
-            path={path}
-            ruleName={freeRuleName(tests)}
-            problems={problems.filter((problem) =>
-              (problem.field ?? "").startsWith(`/body/tests/${index}/`),
-            )}
-            readOnly={readOnly}
-            columns={columnOptions(
-              test.type === "unique" ? test.columns : test.type === "sql" ? [] : [test.column],
-            )}
-            tables={tables}
-            onChange={(next, label, key) =>
-              setTests(
-                tests.map((one, at) => (at === index ? next : one)),
-                label,
-                key,
-              )
-            }
-            onRemove={() =>
-              setTests(
-                tests.filter((_, at) => at !== index),
-                "removing the test",
-              )
-            }
-          />
-        ))}
-        {readOnly || tests.length >= 50 ? null : (
-          <div>
-            <Button
-              size="small"
-              onClick={() =>
-                setTests([...tests, { type: "not_null", column: names[0] ?? "" }], "adding a test")
-              }
-            >
-              <Plus aria-hidden="true" size={14} /> Add a test
-            </Button>
-          </div>
-        )}
-      </Part>
-
-      <Part label="Columns" problems={of("columns", "display", "indexes")}>
-        {columns === undefined ? (
-          extract ? (
+          {/* A data source does not say when its tables change (decision 0018 §5): an extract has
+            no "when its inputs change", unless the file says so, which the check refuses. */}
+          {extract && !onInputs ? (
             <p className="m-0 text-body-sm text-ink-muted">
-              Its columns are its source table's, as a worker last read them. They are listed once a
-              table is chosen.
-            </p>
-          ) : code ? (
-            <p className="m-0 text-body-sm text-ink-muted">
-              Its columns are the fields of its code's <code className="font-mono">output</code>, in
-              their order. They are listed once a worker has read the output from the saved code.
+              A data source does not say when its tables change, so an extract runs on a schedule,
+              by hand, or with its pipeline.
             </p>
           ) : (
-            <p className="m-0 text-body-sm text-ink-muted">
-              Its columns are the SELECT's. They are listed once the SQL names them, or once it is
-              previewed when it selects <code className="font-mono">*</code>.
-            </p>
-          )
-        ) : (
-          <>
-            <ul aria-label="Its columns" className="m-0 flex list-none flex-col gap-2 p-0">
-              {columns.map((column) => (
-                <li key={column.name} className="flex min-w-0 flex-col gap-1">
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <code className="font-mono text-code [overflow-wrap:anywhere]">
-                      {column.name}
-                    </code>
-                    {column.type ? (
-                      <span className="text-meta text-ink-muted">{column.type}</span>
-                    ) : null}
-                  </span>
-                  <TextField
-                    name={`column-${column.name}`}
-                    label={`What ${column.name} holds`}
-                    labelHidden
-                    required={false}
-                    maxLength={500}
-                    placeholder="What it holds"
-                    disabled={readOnly}
-                    value={body.columns?.[column.name]?.description ?? ""}
-                    onChange={(text) =>
-                      change(
-                        {
-                          columns: {
-                            ...body.columns,
-                            [column.name]: { ...body.columns?.[column.name], description: text },
-                          },
-                        },
-                        `the note on ${column.name}`,
-                        `note-${column.name}`,
-                      )
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
-            <p className="m-0 text-meta text-ink-muted">
-              Volvel adds {PLATFORM_COLUMNS.join(", ")} to every row.
-            </p>
-          </>
-        )}
-        <SelectField
-          name="display"
-          label="Shown as"
-          hint="The column that stands for a row where it is shown in place of its ID."
-          value={body.display ?? ""}
-          disabled={readOnly}
-          options={[
-            { value: "", label: "Its name, else its title, else its first text column" },
-            ...columnOptions(body.display ? [body.display] : []),
-          ]}
-          onChange={(next) =>
-            change({ display: next || undefined }, "the change to how a row is shown")
-          }
-        />
-        <MultiSelectField
-          label="Index"
-          hint="Columns to look rows up by quickly. One index on them all; a merge's key has its own."
-          value={body.indexes?.[0] ?? []}
-          options={columnOptions(body.indexes?.[0])}
-          disabled={readOnly}
-          empty={columns ? "Nothing matches." : noColumns}
-          onChange={(next) =>
-            change(
-              {
-                indexes:
-                  next.length > 0
-                    ? [next.slice(0, 5), ...(body.indexes ?? []).slice(1)]
-                    : (body.indexes ?? []).slice(1),
-              },
-              "the change to the index",
-            )
-          }
-        />
-        {(body.indexes?.length ?? 0) > 1 ? (
-          <p className="m-0 text-meta text-ink-muted">
-            And {(body.indexes?.length ?? 1) - 1} more, kept as the file has them:{" "}
-            {(body.indexes ?? [])
-              .slice(1)
-              .map((one) => one.join(", "))
-              .join("; ")}
-            .
+            <CheckboxField
+              name="onInputs"
+              label="When a table it reads changes"
+              checked={onInputs !== undefined}
+              disabled={readOnly}
+              hint="Once the changes have stopped for a while, or have gone on for the longest it waits."
+              onChange={(on) =>
+                setTriggers(
+                  on
+                    ? [...triggers, { type: "inputs" }]
+                    : triggers.filter((one) => one.type !== "inputs"),
+                  on ? "running when its inputs change" : "not running when its inputs change",
+                )
+              }
+            />
+          )}
+          {onInputs ? (
+            <div className="flex flex-col gap-2 ps-6">
+              <SecondsField
+                key={`quiet-${version}`}
+                name="quietSeconds"
+                label="Quiet for"
+                value={onInputs.quietSeconds ?? 60}
+                readOnly={readOnly}
+                units={UNITS.slice(1)}
+                onChange={(seconds) =>
+                  setTriggers(
+                    triggers.map((one) =>
+                      one.type === "inputs" ? { ...one, quietSeconds: seconds } : one,
+                    ),
+                    "the change to how long it waits",
+                    "quiet",
+                  )
+                }
+              />
+              <SecondsField
+                key={`longest-${version}`}
+                name="longestWaitSeconds"
+                label="At most"
+                value={onInputs.longestWaitSeconds ?? 600}
+                readOnly={readOnly}
+                units={UNITS.slice(1)}
+                onChange={(seconds) =>
+                  setTriggers(
+                    triggers.map((one) =>
+                      one.type === "inputs" ? { ...one, longestWaitSeconds: seconds } : one,
+                    ),
+                    "the change to how long it waits at most",
+                    "longest",
+                  )
+                }
+              />
+            </div>
+          ) : null}
+          {schedules.map((schedule, index) => (
+            <fieldset
+              // biome-ignore lint/suspicious/noArrayIndexKey: a schedule has no name but its place
+              key={`${index}-${version}`}
+              className="m-0 flex min-w-0 flex-col gap-2 rounded-control border border-line p-3"
+            >
+              <legend className="px-1 text-meta text-ink-muted">Schedule {index + 1}</legend>
+              <WhenFields
+                root={root}
+                value={schedule}
+                readOnly={readOnly}
+                fresh={addedSchedule === index}
+                overlapDefault="skip"
+                extras={false}
+                change={(next) => {
+                  let seen = -1;
+                  setTriggers(
+                    triggers.map((one) => {
+                      if (one.type !== "schedule") return one;
+                      seen += 1;
+                      return seen === index
+                        ? {
+                            type: "schedule",
+                            cron: next.cron ?? one.cron,
+                            ...((next.timezone ?? one.timezone)
+                              ? { timezone: next.timezone ?? one.timezone }
+                              : {}),
+                          }
+                        : one;
+                    }),
+                    "the change to the schedule",
+                    `schedule-${index}`,
+                  );
+                }}
+              />
+              {readOnly ? null : (
+                <div>
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    onClick={() => {
+                      let seen = -1;
+                      setTriggers(
+                        triggers.filter((one) => one.type !== "schedule" || ++seen !== index),
+                        "removing the schedule",
+                      );
+                    }}
+                  >
+                    Remove schedule {index + 1}
+                  </Button>
+                </div>
+              )}
+            </fieldset>
+          ))}
+          {readOnly || schedules.length >= 9 ? null : (
+            <div>
+              <Button
+                size="small"
+                onClick={() => {
+                  setAddedSchedule(schedules.length);
+                  setTriggers(
+                    [...triggers, { type: "schedule", cron: "0 6 * * *" }],
+                    "adding a schedule",
+                  );
+                }}
+              >
+                <Plus aria-hidden="true" size={14} /> Add a schedule
+              </Button>
+            </div>
+          )}
+        </Part>
+      ) : null}
+
+      {show("runs") ? (
+        <Part label="Freshness" problems={of("freshness")}>
+          <CheckboxField
+            name="freshness"
+            label="Say it is stale when it is old"
+            checked={body.freshness !== undefined}
+            disabled={readOnly}
+            hint="Past this since its last run that succeeded, the table is stale, and an alert is sent."
+            onChange={(on) =>
+              change(
+                on ? { freshness: { withinSeconds: 86_400 } } : { freshness: undefined },
+                on ? "a freshness limit" : "removing the freshness limit",
+              )
+            }
+          />
+          {body.freshness ? (
+            <div className="ps-6">
+              <SecondsField
+                key={`fresh-${version}`}
+                name="withinSeconds"
+                label="Within"
+                value={body.freshness.withinSeconds}
+                readOnly={readOnly}
+                units={UNITS.slice(0, 3)}
+                onChange={(seconds) =>
+                  change(
+                    { freshness: { withinSeconds: seconds } },
+                    "the change to how fresh it must be",
+                    "freshness",
+                  )
+                }
+              />
+            </div>
+          ) : null}
+        </Part>
+      ) : null}
+
+      {show("tests") ? (
+        <Part label="Tests" problems={of("tests")}>
+          <p className="m-0 text-body-sm text-ink-muted">
+            Checked after a run writes and before its rows are kept: a test that fails keeps the
+            rows there were.
           </p>
-        ) : null}
-      </Part>
+          {tests.map((test, index) => (
+            <TestFields
+              // biome-ignore lint/suspicious/noArrayIndexKey: a test has no name but its place
+              key={`${index}-${version}`}
+              index={index}
+              test={test}
+              path={path}
+              ruleName={freeRuleName(tests)}
+              problems={problems.filter((problem) =>
+                (problem.field ?? "").startsWith(`/body/tests/${index}/`),
+              )}
+              readOnly={readOnly}
+              columns={columnOptions(
+                test.type === "unique" ? test.columns : test.type === "sql" ? [] : [test.column],
+              )}
+              tables={tables}
+              onChange={(next, label, key) =>
+                setTests(
+                  tests.map((one, at) => (at === index ? next : one)),
+                  label,
+                  key,
+                )
+              }
+              onRemove={() =>
+                setTests(
+                  tests.filter((_, at) => at !== index),
+                  "removing the test",
+                )
+              }
+            />
+          ))}
+          {readOnly || tests.length >= 50 ? null : (
+            <div>
+              <Button
+                size="small"
+                onClick={() =>
+                  setTests(
+                    [...tests, { type: "not_null", column: names[0] ?? "" }],
+                    "adding a test",
+                  )
+                }
+              >
+                <Plus aria-hidden="true" size={14} /> Add a test
+              </Button>
+            </div>
+          )}
+        </Part>
+      ) : null}
 
-      <Part label="Who sees its rows" problems={of("rules")}>
-        <p className="m-0 text-body-sm text-ink-muted">
-          A model reads every row of what it reads. Its table has its own rules, and its own{" "}
-          <code className="font-mono">data:read</code>: rows of an input that some people may not
-          see can reach its table.
-        </p>
-        <RowRulesEditor
-          key={version}
-          policy={(body.rules ?? { type: "open" }) as Policy}
-          columns={(columns ?? []).map((column) => ({
-            name: column.name,
-            // Until a preview says, a column may be compared as text: the check says if it cannot.
-            type: column.type === "number" ? "integer" : (column.type ?? "text"),
-          }))}
-          root={root}
-          readsOnly
-          readOnly={readOnly}
-          onChange={(policy) => change({ rules: policy }, "the change to who sees rows")}
-        />
-      </Part>
+      {show("columns") ? (
+        <Part label="Columns" problems={of("columns", "display", "indexes")}>
+          {columns === undefined ? (
+            extract ? (
+              <p className="m-0 text-body-sm text-ink-muted">
+                Its columns are its source table's, as a worker last read them. They are listed once
+                a table is chosen.
+              </p>
+            ) : code ? (
+              <p className="m-0 text-body-sm text-ink-muted">
+                Its columns are the fields of its code's <code className="font-mono">output</code>,
+                in their order. They are listed once a worker has read the output from the saved
+                code.
+              </p>
+            ) : (
+              <p className="m-0 text-body-sm text-ink-muted">
+                Its columns are the SELECT's. They are listed once the SQL names them, or once it is
+                previewed when it selects <code className="font-mono">*</code>.
+              </p>
+            )
+          ) : (
+            <>
+              <ul aria-label="Its columns" className="m-0 flex list-none flex-col gap-2 p-0">
+                {columns.map((column) => (
+                  <li key={column.name} className="flex min-w-0 flex-col gap-1">
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      <code className="font-mono text-code [overflow-wrap:anywhere]">
+                        {column.name}
+                      </code>
+                      {column.type ? (
+                        <span className="text-meta text-ink-muted">{column.type}</span>
+                      ) : null}
+                    </span>
+                    <TextField
+                      name={`column-${column.name}`}
+                      label={`What ${column.name} holds`}
+                      labelHidden
+                      required={false}
+                      maxLength={500}
+                      placeholder="What it holds"
+                      disabled={readOnly}
+                      value={body.columns?.[column.name]?.description ?? ""}
+                      onChange={(text) =>
+                        change(
+                          {
+                            columns: {
+                              ...body.columns,
+                              [column.name]: { ...body.columns?.[column.name], description: text },
+                            },
+                          },
+                          `the note on ${column.name}`,
+                          `note-${column.name}`,
+                        )
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+              <p className="m-0 text-meta text-ink-muted">
+                Volvel adds {PLATFORM_COLUMNS.join(", ")} to every row.
+              </p>
+            </>
+          )}
+          <SelectField
+            name="display"
+            label="Shown as"
+            hint="The column that stands for a row where it is shown in place of its ID."
+            value={body.display ?? ""}
+            disabled={readOnly}
+            options={[
+              { value: "", label: "Its name, else its title, else its first text column" },
+              ...columnOptions(body.display ? [body.display] : []),
+            ]}
+            onChange={(next) =>
+              change({ display: next || undefined }, "the change to how a row is shown")
+            }
+          />
+          <MultiSelectField
+            label="Index"
+            hint="Columns to look rows up by quickly. One index on them all; a merge's key has its own."
+            value={body.indexes?.[0] ?? []}
+            options={columnOptions(body.indexes?.[0])}
+            disabled={readOnly}
+            empty={columns ? "Nothing matches." : noColumns}
+            onChange={(next) =>
+              change(
+                {
+                  indexes:
+                    next.length > 0
+                      ? [next.slice(0, 5), ...(body.indexes ?? []).slice(1)]
+                      : (body.indexes ?? []).slice(1),
+                },
+                "the change to the index",
+              )
+            }
+          />
+          {(body.indexes?.length ?? 0) > 1 ? (
+            <p className="m-0 text-meta text-ink-muted">
+              And {(body.indexes?.length ?? 1) - 1} more, kept as the file has them:{" "}
+              {(body.indexes ?? [])
+                .slice(1)
+                .map((one) => one.join(", "))
+                .join("; ")}
+              .
+            </p>
+          ) : null}
+        </Part>
+      ) : null}
 
-      <Part label="About" problems={of("description")}>
-        <TextAreaField
-          name="description"
-          label="What it is for"
-          rows={2}
-          maxLength={500}
-          disabled={readOnly}
-          value={body.description ?? ""}
-          onChange={(text) => change({ description: text }, "the description", "description")}
-        />
-      </Part>
+      {show("access") ? (
+        <Part label="Who sees its rows" problems={of("rules")}>
+          <p className="m-0 text-body-sm text-ink-muted">
+            A model reads every row of what it reads. Its table has its own rules, and its own{" "}
+            <code className="font-mono">data:read</code>: rows of an input that some people may not
+            see can reach its table.
+          </p>
+          <RowRulesEditor
+            key={version}
+            policy={(body.rules ?? { type: "open" }) as Policy}
+            columns={(columns ?? []).map((column) => ({
+              name: column.name,
+              // Until a preview says, a column may be compared as text: the check says if it cannot.
+              type: column.type === "number" ? "integer" : (column.type ?? "text"),
+            }))}
+            root={root}
+            readsOnly
+            readOnly={readOnly}
+            onChange={(policy) => change({ rules: policy }, "the change to who sees rows")}
+          />
+        </Part>
+      ) : null}
+
+      {show("about") ? (
+        <Part label="About" problems={of("description")}>
+          <TextAreaField
+            name="description"
+            label="What it is for"
+            rows={2}
+            maxLength={500}
+            disabled={readOnly}
+            value={body.description ?? ""}
+            onChange={(text) => change({ description: text }, "the description", "description")}
+          />
+        </Part>
+      ) : null}
     </div>
   );
 }

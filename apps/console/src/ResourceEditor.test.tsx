@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResourceEditor, resourceProblems } from "./screens/ResourceEditor.tsx";
-import { show } from "./testing.tsx";
+import { answer, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 const link = "/t/t1/workspaces/w1";
@@ -155,12 +155,18 @@ test("a path that is not one is refused here, and nothing is sent", async () => 
   expect(saved()).toBeUndefined();
 });
 
-test("a schedule from the repository opens with its settings, and saving takes it over", async () => {
+test("a schedule from the repository opens with its settings, read only until taken over, then saved", async () => {
   show(<ResourceEditor root={root} link={link} kind="schedule" path="orders/nightly" editable />);
   // Daily at 02:00, with the cron line kept for reference.
   expect(await screen.findByRole("button", { name: /^As cron 0 2 \* \* \*/ })).toBeTruthy();
   expect((screen.getByRole("radio", { name: "Daily" }) as HTMLInputElement).checked).toBe(true);
-  expect(screen.getByText(/defined in code, in the tenant's repository/)).toBeTruthy();
+  expect(screen.getByText(/^Read-only\. The repository owns this schedule/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Take over…" }));
+  await answer("Take over");
+  // Taking it over saves it as it is, as a file; then it is changed and saved as any draft.
+  await waitFor(() => expect(saved()).toBeTruthy());
+  expect(await screen.findByRole("button", { name: "Save draft" })).toBeTruthy();
   // The input is a form drawn from the script's schema.
   expect(((await screen.findByLabelText("Full")) as HTMLInputElement).checked).toBe(true);
   // The next three times are shown.
@@ -170,8 +176,9 @@ test("a schedule from the repository opens with its settings, and saving takes i
   expect(screen.getByText("Trigger source (optional)")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Turned on"));
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-  await waitFor(() => expect(saved()).toBeTruthy());
-  expect(saved()?.body?.body).toEqual({
+  const puts = () => calls.filter((call) => call.method === "PUT");
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(puts()[1]?.body?.body).toEqual({
     script: "orders/sync",
     cron: "0 2 * * *",
     input: { full: true },
@@ -188,12 +195,11 @@ test("a trigger source that is only a draft is offered where a polling source is
 test("a schedule the repository's code defines is moved to a file as it is, by a draft that takes it over", async () => {
   show(<ResourceEditor root={root} link={link} kind="schedule" path="orders/nightly" editable />);
   await screen.findByRole("button", { name: /^As cron 0 2/ });
-  // It says the file it becomes, and what to do in the code afterwards.
-  expect(screen.getByText("orders/nightly.schedule.yaml")).toBeTruthy();
-  expect(
-    screen.getByText(/Its definition stays in the code until you remove it there/),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Move to a file" }));
+  // Its confirm says the file it becomes, and what to do in the code afterwards.
+  fireEvent.click(screen.getByRole("button", { name: "Take over…" }));
+  const said = await answer("Take over");
+  expect(said).toContain("orders/nightly.schedule.yaml");
+  expect(said).toContain("Remove its definition from the code");
   await waitFor(() => expect(saved()).toBeTruthy());
   expect(saved()?.body?.body).toEqual({
     script: "orders/sync",

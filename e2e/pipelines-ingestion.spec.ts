@@ -1,5 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
+import { checksPass, doneWith, modelSheet, modelTab } from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -175,8 +176,10 @@ async function newModel(name: Name, options: { language?: string; reads?: string
   await page.getByRole("button", { name: "Make the model" }).click();
   await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${path}$`));
   made.push(path);
-  return page.getByRole("complementary", { name: "The model's settings" });
 }
+
+/** How the model updates: its part of the rail, opened in its sheet (#679). */
+const updates = () => modelSheet(page, "how it updates");
 
 async function save(path: string) {
   await page.keyboard.press("ControlOrMeta+S");
@@ -260,30 +263,35 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
   // The history of the clinics' hours: Keep each version, keyed on the clinic, opening a version
   // when the hours change.
   const hours = await repository("hours");
-  let drawer = await newModel("hours", { reads: "clinics" });
+  await newModel("hours", { reads: "clinics" });
   await paste(String(hours.sql));
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
+  let drawer = await updates();
   await drawer.getByLabel("Write mode").selectOption("history");
   await clearKey(drawer);
   await pick(drawer, "Key", "clinic");
   for (const column of (hours.history as { track: string[] }).track) {
     await pick(drawer, "Opens a version when these change", column);
   }
+  await doneWith(drawer);
   await save(mine("hours"));
   await complete(mine("hours"), { tests: hours.tests });
 
   // The code model: VetSupply's orders landed whole, merged on the order's ID.
   const orders = await repository("orders");
-  drawer = await newModel("orders", { language: "typescript" });
+  await newModel("orders", { language: "typescript" });
   await paste(String((orders.source as { code: string }).code));
   // The output's columns come from the saved code, read by a worker.
   await save(mine("orders"));
-  await expect(drawer.getByRole("list", { name: "Its columns" })).toContainText("payload", {
+  const columns = await modelTab(page, "Columns");
+  await expect(columns.getByRole("list", { name: "Its columns" })).toContainText("payload", {
     timeout: 90_000,
   });
+  drawer = await updates();
   await drawer.getByLabel("Write mode").selectOption("merge");
   await clearKey(drawer);
   await pick(drawer, "Key", "order_id");
+  await doneWith(drawer);
   await save(mine("orders"));
   await complete(mine("orders"), { uses: orders.uses, tests: orders.tests });
 
@@ -291,11 +299,11 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
   const lines = await repository("lines");
   await call(page, "POST", `${W}/changes/deploy`, { paths: [mine("orders")] });
   expect(await runToEnd(mine("orders"))).toEqual({ [mine("orders")]: "succeeded" });
-  drawer = await newModel("lines");
+  await newModel("lines");
   await paste(ours(String(lines.sql)));
   const reads = page.getByRole("list", { name: "Tables it reads" });
   await expect(reads.getByRole("link", { name: mine("orders") })).toBeVisible();
-  await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+  await expect(checksPass(page)).toBeVisible();
   await save(mine("lines"));
   await complete(mine("lines"), { tests: lines.tests });
 
@@ -324,9 +332,10 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     for (const column of ["seen_at", "updated_at"]) {
       await copied.getByLabel(`Time zone of ${column}`).fill("America/Los_Angeles");
     }
-    drawer = page.getByRole("complementary", { name: "The model's settings" });
+    drawer = await updates();
     await drawer.getByLabel("Each run reads").selectOption("new");
     await drawer.getByLabel("By", { exact: true }).selectOption("changed_at");
+    await doneWith(drawer);
     await save(mine("visits"));
     await complete(mine("visits"), { tests: visits.tests });
     await call(page, "POST", `${W}/changes/deploy`, { paths: [mine("visits")] });
@@ -334,15 +343,17 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
 
     // Its count by day: read only new rows, by day, looking back two days.
     const daily = await repository("daily");
-    drawer = await newModel("daily");
+    await newModel("daily");
     await paste(ours(String(daily.sql)));
     await expect(reads.getByRole("link", { name: mine("visits") })).toBeVisible();
-    await expect(page.getByText("Passes the checks a deploy runs.")).toBeVisible();
+    await expect(checksPass(page)).toBeVisible();
+    drawer = await updates();
     await drawer.getByLabel("Each run reads").selectOption("new");
     await drawer.getByLabel("By", { exact: true }).selectOption("day");
     await drawer.getByLabel("Looking back", { exact: true }).fill("2");
     // Partitioned by month: each run rewrites whole months.
     await drawer.getByLabel("Partitions", { exact: true }).selectOption("month");
+    await doneWith(drawer);
     await save(mine("daily"));
     await complete(mine("daily"), {
       rules: daily.rules,

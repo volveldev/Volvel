@@ -50,7 +50,7 @@ The builder decides what is drawn, and the server decides what is allowed.
 
 ## Who manages the app
 
-An app is managed in the console or in the repository. A repository app is shown read only, and the builder offers **Take over**. After a take-over the next publish moves the app out of the repository, and the screen says that changes made there no longer reach it. See [Take over a repository app](../../how-to/app-builder/take-over-a-repository-app).
+An app is managed in the console or in the repository. A repository app is shown read only, under a thin bar that says so, and the builder offers **Take over…**. After a take-over the next publish moves the app out of the repository, and the screen says that changes made there no longer reach it. See [Take over a repository app](../../how-to/app-builder/take-over-a-repository-app).
 
 ## What is not there
 
