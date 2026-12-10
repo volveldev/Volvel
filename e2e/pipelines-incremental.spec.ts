@@ -133,18 +133,21 @@ test("a model set in the editor to read only new rows says so, runs twice, and i
   await page.reload();
   await expect(page.getByText("Highest kept")).toBeVisible();
 
-  // The Run menu offers a full refresh, with what it does said first.
+  // Run ▾ on its pipeline's page offers a full refresh, each choice saying what it does (#676).
   await page.goto(`${link}/pipelines/p/sales?view=list&model=sales/orders`);
-  await page.getByRole("button", { name: "Run a full refresh…" }).click();
+  await page.getByRole("button", { name: "Run sales/orders" }).click();
+  // A model that reads only new rows rewrites its window, not its whole table.
+  const alone = page.getByRole("menuitem", { name: /Run this model/ });
+  await expect(alone).toContainText("Rewrites");
+  await expect(alone).not.toContainText("whole table");
+  const full = page.getByRole("menuitem", { name: /Run a full refresh/ });
+  await expect(full).toContainText("Reads every row and replaces its table whole");
+  await full.click();
   const sheet = page.getByRole("dialog", { name: "Run a full refresh" });
-  await expect(sheet).toContainText("This full refresh changes 1 table");
   await expect(sheet).toContainText("A full refresh reads every row and replaces the table whole");
   await expect(sheet.getByRole("button", { name: "Run a full refresh" })).toBeEnabled();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Run…", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Run this model" })).toContainText(
-    "Reads only new rows by changed_at: from",
-  );
+  await expect(sheet).toBeHidden();
 });
 
 test("a merge model switched to keep each version is read in the deploy review before it is deployed @pipelines", async () => {

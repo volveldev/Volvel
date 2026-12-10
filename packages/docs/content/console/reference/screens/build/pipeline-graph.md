@@ -1,108 +1,116 @@
 ---
-title: The pipeline graph
-description: "Every control, state and permission of a pipeline's graph: its models and the tables they read drawn in the order they run, with their statuses, the list that shows the same graph, the drawer of a model, the pipeline's pause, and how a model is run or paused."
+title: A pipeline's page
+description: "Every control, state and permission of a pipeline's page: what feeds it, its models in the order they run and what uses them, the panel of a model, Run and what each choice will do, its runs, and its settings: its description, where it lives and its pause."
 subjects: [pipelines, models]
 since: "0.10"
 ---
 
-A pipeline's graph draws one pipeline's models. Each model is one card with the derived table it builds, the tables a model reads are plain cards, and a line runs from a table to each model that reads it. The models of other pipelines that it reads, or that read it, are drawn too; nothing else is. A model runs after the models it reads, so the graph reads from left to right in the order they run. A **List** view shows the same graph as a table, for the keyboard and for screen readers. A phone has both.
+A pipeline's page shows one pipeline: the tables it reads from outside, its models in the order they run, and what uses the last of them. It has three tabs: **Models**, **Runs** and **Settings**. It is in the **Build** area, under **Pipelines**, at `pipelines/p/{pipeline}`, with the tab as `?tab=runs` or `?tab=settings`, the model chosen as `?model=`, the view as `?view=list`, and what is typed in the search as `?find=`, so a reload, Back or a shared link keeps them.
 
-The graph opens from **Open pipeline** on a lane of [lineage](pipelines#lineage), from a pipeline's name or **Open pipeline** on [the Pipelines screen](pipelines), from a model's chip or card in lineage, from the pipeline's name in the title of [the model editor](model-editor), and from a model's name there in a production workspace. It is in the **Build** area, under **Pipelines**, at `pipelines/p/{pipeline}`, with the model chosen as `?model=`. An address of the workspace's graph from before 0.12.2, `pipelines/graph?…`, opens the new place: one that names a model (`model=` or `focus=`) opens its pipeline with it chosen, one that names a folder (`folder=`) opens that pipeline, `view=list` opens the list of pipelines, and any other opens lineage. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+The page opens from a pipeline's name or **Open** on [the Pipelines screen](pipelines), from **Open pipeline** on a lane of [lineage](pipelines#lineage), from a model's chip or card in lineage, from the pipeline's name in the title of [the model editor](model-editor), and from a source's count of the models that read an extract. An address of the workspace's graph from before 0.12.2, `pipelines/graph?…`, opens the new place: one that names a model (`model=` or `focus=`) opens its pipeline with it chosen, one that names a folder (`folder=`) opens that pipeline, `view=list` opens the list of pipelines, and any other opens lineage. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
-::screenshot{name=console/pipeline-graph alt="The graph of the revenue pipeline: the tables clinics and invoices on the left, and the models revenue/daily_by_clinic and revenue/clinic_summary, each card with its status, rows and tests."}
+::screenshot{name=console/pipeline-graph alt="The page of the revenue pipeline: the tables invoices and clinics under From, the models revenue/daily_by_clinic and revenue/clinic_summary in run order, each card with what it does, its status, rows, tests and what starts it, and a dashed card under Used by: nothing reads the last one yet."}
 
-The title is the pipeline's name, and under it what its `pipeline.yaml` says it is for. Beside the title, **Pause this pipeline** holds the schedules and the "inputs changed" starts of every model in it ("Its schedules and inputs-changed starts wait. Run still runs."); pausing takes `trigger:write`. **Lineage** opens lineage. A graph with more than 200 nodes (models and tables) is laid out in the background. A pipeline no model is in says "No pipeline *name*", with **Every pipeline**.
+## The heading
 
-## Controls
-
-### The toolbar
+The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a draft changes it or one of its models. Under it is its description, from its `pipeline.yaml`: in a dev workspace, when the console keeps the pipeline, pressing it edits it in place, and saving writes a draft of the file ("Say what this pipeline is for" when there is none). Then its facts, as [the Pipelines screen](pipelines) says them: its status ("Fresh", "Failed", "Paused" and the others, with "*n* of *m*" when not every model shares it), what starts it ("Every day at 02:00, Pacific", "By hand"), its last run ("Last run 03:13, took 1.7 s") and where it lives (**Repository**, **Console** or both). A pipeline the repository keeps says "Read-only. The repository owns this pipeline; change it there.", with **Take over** where the console may take it.
 
 | Control | What it does |
 | --- | --- |
-| **What the graph shows**: **Deployed**, **With drafts** | In a dev workspace, whether the graph is what is deployed or what it will be once the drafts are deployed. A draft's models and lines are marked. In the address as `?show=drafts`. |
-| **View**: **Graph**, **List** | The canvas or the list, at every width. The graph is the default. In the address as `?view=list`. |
-| **Find a model or a table** | Dims the cards whose path does not hold the words typed, and keeps the rows of the list that do. In the address as `?q=`. |
-| **Which models**: **All**, **Only failing or stale** | **Only failing or stale** keeps the models whose status is **Failed**, **Tests failing**, **Blocked** or **Stale**, with the tables and models they read. Each chip carries a count. In the address as `?only=attention`. When the runs cannot be read (see **Runs not read**) the chip is not offered, and `?only=attention` shows every model. |
-| **Show all** | Shown with "Around *model*: *N* up, *N* down." after **Focus here**: ends the focus. |
+| **+ Model** | Opens [the model editor](model-editor) on a new model in this pipeline. Shown in a dev workspace, with `resource:write`, when the console may change the pipeline; on a phone it is in **⋯**. |
+| **Run ▾** | **Run the pipeline**, and **Backfill…** when its first model reads only new rows. See [Run](#run). |
+| **⋯** | **Pause this pipeline** or **Resume this pipeline** (`trigger:write`), **Rename…** and **Remove…** (a dev workspace, `resource:write`, a pipeline the console keeps). |
 
-### The canvas
+**Rename…** asks for the new name, says what reads the pipeline's tables first, and moves each model, its table and the `pipeline.yaml` to the new name in one draft; the page then opens at the new name. A pipeline that a draft removes a model from is not renamed until that draft is deployed or discarded. **Remove…** says what reads its tables, then removes each model and the `pipeline.yaml` in a draft ("Once deployed, their tables are dropped."); a pipeline that was only ever a draft is gone at once. Either way the list of pipelines opens.
 
-The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the whole graph that can be shown or hidden (**Map of the graph**); a phone has no map. Scrolling the page does not zoom it. On a touch screen, drag to move around it and pinch to zoom. The graph opens, and the fit button fits it, at a size its cards can be read at: a graph too wide for the window at that size opens on its first column, where the models that run first are. Choosing a card opens its drawer and puts it in the address (`?model=`).
+## Models
 
-| Card | What it shows |
-| --- | --- |
-| A model | What starts it ("By hand", "On schedule every hour at :00", "When its inputs change"), its path, a **Draft** mark when a draft touches it, how it writes ("Replaces all rows", "Adds rows", "Merges on *key*"), its status, its rows ("No table yet" before it is built), its tests ("No tests" or "N tests") and where it is kept. Its edge takes the color of its status. A model only a draft makes has a dashed edge. |
-| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. A data source's table an extract copies: its name and "Data source · *source*", or "Not set up here" with a warning mark when the source is not set up in this workspace. |
+**Find in this pipeline** dims the cards, or keeps the rows, whose path or description does not hold the words typed. **View**: **Graph** or **List**; a phone opens on the list.
 
-A line is a read: the model on the right reads the table on the left. In **With drafts**, a line only a draft makes is dashed. The legend under the canvas says so, and adds what a dimmed card means while a search or a run is being chosen.
+### The graph
+
+The graph is three columns. **From** holds what the pipeline reads from outside it, as dashed cards: a table ("Table · N rows"), a data source's table an extract copies (its source's name, and "Not set up here" when the source is not set up in this workspace), or a model of another pipeline. **Models, in run order** holds the pipeline's models, each a card, top to bottom in the order they run, a line from each to the model that reads it. **Used by** holds what reads the last of them from outside the pipeline, or a dashed card that says "Nothing reads it yet. Use it in a query, an app or another model." The legend says what a dashed card, a model's card and, with drafts, a dashed line mean.
+
+A model's card shows its path, a **Draft** mark, what it does ("Replaces all rows", "Merges on day and clinic", "Copies the rows whose changed_at is past the last copy…"), a change found in its source or that breaks it (in red), its status, its rows, its tests and what starts it. Its edge takes the color of its status.
+
+Pressing a card's name chooses it and opens its panel; the arrow keys move between the cards in run order, and :kbd[Enter] chooses one. The canvas has **Zoom in**, **Zoom out**, **Fit in view** and **Actual size**.
 
 ### The list
 
-The list is in the order the models run. Choosing a row opens the drawer.
+The list is in run order. Choosing a row opens the panel.
 
 | Column | What it shows |
 | --- | --- |
-| **Model** | The path and a **Draft** mark. |
-| **Pipeline** | The model's pipeline, or "Not in a pipeline". |
-| **Status** | The model's status. |
-| **Reads** | The models and tables it reads, with "(table)" for a table. |
-| **Read by** | The models that read its table. |
-| **Last run** | When its last run ended: the time with seconds for today, the date for another day, or "Never". |
+| **Model** | The path, what it does, "Extract from *source*, not set up here", a change found in its source, and a **Draft** mark. |
+| **Status** | The model's status, or **Not known** when the runs cannot be read. |
+| **Rows** | Its table's rows, or "No table yet". |
+| **Tests** | "*n* of *m* pass", or "No tests". |
+| **Runs** | What starts it. |
+| **Reads** | What it reads. |
 
-A narrow window drops **Pipeline** and **Last run**, then **Reads** and **Read by**. A search or filter that keeps no model says "No model matches", with "Try another word, or show every model."
+A narrow window drops **Rows** and **Tests** first. A search that keeps no model says "No model matches", with **Clear**.
 
-### The drawer of a model or a table
+### The panel of a model
 
-The drawer opens beside the graph from 1280 px wide and as a sheet on a narrower window. On a phone (narrower than 768 px), on the graph, it is a sheet over the bottom of the graph, which stays in use above it: it opens at half the graph's height, its grip (**Make the details taller**, **Make the details shorter**) or a drag makes it taller or shorter, and **Close the details**, :kbd[Esc] or a drag down closes it. In the list a phone's drawer takes the screen. It is headed **Model and derived table** or **Table**, with the path as its title.
-
-For a model:
+The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower window. Its title is the model's path, under what kind it is ("Model, in SQL · builds the table of the same name"). :kbd[Esc] or **Close** closes it, and the card it was opened from has the focus again.
 
 | Part | What it holds |
 | --- | --- |
-| Tags | **Derived**, **In the console** or **In the repository**, and a **Draft** mark. |
-| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. For an extract whose data source is not set up here: "*source* is not set up in this workspace, so a worker has nothing to read: the extract's runs fail, and the models that read it are not run. Connect it on Data sources, then deploy again.", whose link opens **Data sources** with its **Connect database** form open on the source. |
-| Facts | **Last run**, **Next run**, **Pipeline** (or "Not in a pipeline"), **Writes** (how it writes, and what its last run wrote), **Rows**, **Tests** and **Starts**. |
-| **Reads**, **Read by** | The models and tables it reads and the models that read it, each a button that chooses it. |
-| **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |
-| **Schedule** | **Pause** or **Resume** for this model. A pause holds the model's schedule and its "inputs changed" starts. A person's Run still runs it. When its pipeline is paused the model says "Its pipeline is paused, so it does not run on a schedule or when its inputs change.", and when the workspace or the instance holds every model it says "Every model in this workspace is paused." or "Every model on this instance is paused." and "It is resumed where it was paused." Pausing takes `trigger:write`. |
-| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**, and for a model that reads only new rows **Run a full refresh…** and **Backfill…**. Each first shows what the run would change: for a model that reads only new rows, the window it will read, or that a full refresh reads every row and replaces the table whole (a history keeps every version). A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide. On a phone the graph shows status only, and the drawer says "On a phone the graph shows status only. A run or a backfill is started from a wider screen, where what it would change can be read first." |
-| **Backfill…** | A sheet that runs the model over a range of days, a slice at a time: **From** and **To, included** (with the quick picks **Last 7 days** and **Last month**; days start at midnight UTC), **Slice** (a day, a week from Monday to Sunday, or a month; a partitioned model is cut into its partitions and offers no other), and **With what reads it**. Before it starts it says how many slices and model runs it makes, the models (an incremental model that reads it runs the same slices, any other once after the last), what each slice does to the rows of its days, and, as a guide, what the model's last slice of the same grain wrote and about how many rows the range's slices write (nothing, when no slice of that grain has run: never the table's size). A range of more slices than the instance allows (366 unless `BACKFILL_SLICES_MOST` says otherwise), a model that reads by an integer, or a range before what a partitioned model keeps is refused there, in the instance's words. **Backfill N slices** starts it and opens its run. The same as `volvel run <model> --from <day> --until <day> --check`, then without `--check`. |
-| Footer | **Open editor**, which opens [the model editor](model-editor), and **Open its table**, which opens its [derived table](../data/derived-table). |
+| Description | The model's description. |
+| Notices | For an extract whose source is not set up here, what that means and the link to set it up. A change found in a source that this model copies or that breaks it, as its editor says it. |
+| Status | Its status, when it was built and what its last run wrote ("Built at 03:13. Rewrote 106 rows."), and the error of a failed run. |
+| **How it works** | **Updates** (what it does), **Stored** (as one table, or by day, month or year, in UTC), **Runs** (what starts it) and **Tests**. |
+| **Lineage** | **Reads** and **Read by**: a model of this pipeline is a button that chooses it, anything else a link to its page. |
+| **Columns** | Its table's columns and their types. |
+| Footer | **Open model** opens [the model editor](model-editor). **Run ▾** (see [Run](#run)). **⋯** holds **Open its table**, which opens its [derived table](../data/derived-table), and **Pause this model** or **Resume this model** (`trigger:write`). |
 
-For a table, the drawer shows where it is kept when that is known, **Rows**, **Read by**, and the footer button **Open the table**. A table a model names that the workspace does not have says "A model reads it, but the workspace has no table at this path" (and ", deployed or in a draft" in **With drafts**).
+## Run
 
-### Running models
+**Run ▾** is on the heading for the whole pipeline and on the panel's footer for one model. When it opens, each choice is checked with the instance, and says under its name what it will do; nothing is started.
 
-| Step | What you see |
+| Choice | What it says it will do |
 | --- | --- |
-| **Run…** | A sheet titled **Run this model**. It says "This run changes N tables" and about how many rows they hold, which tables are **Rebuilt from scratch** (a replace model), what reads each table and whether it reads it in a draft. |
-| **Run with what reads it…** | **Run with what reads it**: the same, for "This run and the models after it". |
-| **Run from here to…** | The graph dims what the model does not reach. Choose one or more of the models it reaches. A notice says "Run from *model* to the models you choose." and how many are chosen, with **Cancel** and **What this run changes**, which opens **Run from here to the models chosen**. |
-| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens [the pipeline run page](../operate/pipeline-run). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model takes the permission to run models (model_run:write) in this workspace. Ask whoever manages roles in this tenant." |
+| **Run the pipeline** | "2 models, vetbase/visits first", and how many of them are paused and skipped. |
+| **Run this model** | What it rewrites: "Rewrites Dec 6 to now, about 40 rows", or that it replaces its table. |
+| **Run what it reads, then it** | "vetbase/visits first, then this one". |
+| **Run it and what reads it** | The models after it, or "No model reads it, so it runs alone". |
+| **Run a full refresh…** | For a model that reads only new rows: "Reads every row and replaces its table whole". |
+| **Backfill…** | "Rewrites the days you pick, in UTC": opens the backfill sheet, as [the derived table](../data/derived-table) does. On the heading it backfills the pipeline's first model with what reads it. |
 
-In **With drafts**, the sheet says "A run runs what is deployed. A model in a draft runs as it is once it is deployed." A refusal is shown in the sheet. A run starts a pipeline run, which is listed in [Runs](../operate/runs).
+A choice the instance would refuse is grayed out, with its reason. While a run is going it says "Running since 03:36 · Open the run", and opens that run. Choosing one shows the plan, each model with what its run rewrites, then **Run** or **Run N models** starts it and says "Started a run of N models." with **Open the run**. A run runs what is deployed: a draft says so. Without `model_run:write`, **Run** is disabled and says why.
+
+## Runs
+
+The pipeline's runs, newest first: the [Runs](../operate/runs) list kept to this pipeline's models, with its states, its search and its window. Choosing a run opens [the pipeline run page](../operate/pipeline-run). A pipeline that has not run says "This pipeline has not run yet".
+
+## Settings
+
+| Setting | What it is |
+| --- | --- |
+| **Description** | What the pipeline is for: `pipeline.yaml` · `description`, edited in place as on the heading. |
+| **Lives in** | **Repository**, **Console** or both, with how many files are in each, and **Take over** for a pipeline the repository keeps. |
+| **Pause** | **Pause this pipeline**: "Its schedules and inputs-changed starts wait. Run still runs." Once paused it says who paused it and when. A pipeline held by a paused workspace says "It waits now because this workspace is paused. Resuming the workspace starts it again." |
 
 ## States
 
 | State | What you see |
 | --- | --- |
-| Loading | "Loading the pipeline graph". |
-| Not loaded | The error state, "the pipeline graph" or "the graph with its drafts", with a retry. |
-| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**, and **Only failing or stale** is not offered. |
-| No such pipeline | "No pipeline *name*", with "No deployed model is in a pipeline of this name. It may have been renamed or removed, or only a draft has it." (or, in **With drafts**, "No model, deployed or in a draft, is in a pipeline of this name."), **Every pipeline**, and in a dev workspace **Show drafts too**. |
-| Filtered to nothing | "No model is failing or stale", with "Every model's last run kept its rows, and none has an input that changed since.", or "Nothing to show", with "Nothing matches what is chosen." and **Show every model**. |
-| Laying out | A large graph says "Loading the layout of N nodes" until the layout is done. |
+| Loading | "Loading the pipeline". |
+| Not loaded | The error state for "the pipeline", with a retry. |
+| Runs not read | A notice that the runs of its models could not be read, with **Try again**. Each model's status reads **Not known**. |
+| No such pipeline | "No pipeline *name*", with "No model is in a pipeline of this name, deployed or in a draft. It may have been renamed or removed." and **Every pipeline**. |
+| No models | "Add its first model", with **+ Model** where models may be added. |
 | Live | The statuses follow the workspace's live stream. While it is not connected they are read again every 10 seconds. |
 
 ## Permissions
 
 | Action | Needs |
 | --- | --- |
-| See the graph | `resource:read` |
-| See statuses, last runs and next runs | `model_run:read` |
-| **Run…**, **Run with what reads it…**, **Run from here to…**, **Run a full refresh…** | `model_run:write` |
-| **Pause**, **Resume**, **Pause this pipeline** | `trigger:write` |
-| **Open editor** | The editor opens for `resource:read`; changing the model there takes `resource:write` |
+| See the page | `resource:read` |
+| See statuses, last runs and runs | `model_run:read` |
+| **Run ▾** | `model_run:write` |
+| **Pause this pipeline**, **Pause this model** and their resumes | `trigger:write` |
+| **+ Model**, the description, **Rename…**, **Remove…** | `resource:write`, in a dev workspace |
 
 See the [permissions reference](../../../../administer/reference/permissions).
 

@@ -11,7 +11,7 @@ By the end you will have given a model a schedule, and run Fernhill's `revenue/d
 
 ## Before you start
 
-- A dev workspace such as Fernhill's `sandbox`, and a model of your own to schedule: `revenue/paid_by_clinic`, from [Write a model in the console](write-a-model-in-the-console). Fernhill's own `revenue/daily_by_clinic` and `revenue/clinic_summary` are kept in the repository and already run, so the editor shows them read only. You can run them from the graph.
+- A dev workspace such as Fernhill's `sandbox`, and a model of your own to schedule: `revenue/paid_by_clinic`, from [Write a model in the console](write-a-model-in-the-console). Fernhill's own `revenue/daily_by_clinic` and `revenue/clinic_summary` are kept in the repository and already run, so the editor shows them read only. You can run them from their pipeline's page.
 - `resource:write` and `deployment:write` to set a schedule and deploy it, `model_run:write` to run a model, and `trigger:write` to pause or resume one. A workspace admin has them all. See the [permissions reference](../../../administer/reference/permissions).
 - Triggers in a dev workspace start paused. The header says "Paused", and a model that has a schedule shows **Paused** instead of **Fresh** or **Never built**. A schedule does not fire there, and a run by hand still works. A production workspace runs a promoted model's schedule.
 
@@ -32,15 +32,15 @@ A run that a schedule or an inputs change starts also runs every model that read
 ## Run it with what reads it
 
 :::steps
-1. On **Pipelines**, press the pipeline's name, or **Open pipeline**. The graph shows each model with the derived table it builds, and the tables it reads before it.
-2. Choose the model's card, `revenue/daily_by_clinic`. The drawer lists **READS** and **READ BY**, and under **Run** it has three buttons: **Run…**, **Run with what reads it…** and **Run from here to…**. The last two are grayed out for a model that nothing reads, and the drawer says "No model reads it, so it runs alone."
-3. Press **Run with what reads it…**. A sheet opens, titled "Run with what reads it". It says "This run and the models after it change 2 tables" and how many rows, which of them are rebuilt from scratch, and which models read each table.
+1. On **Pipelines**, press the pipeline's name, or **Open**. Its page shows the tables it reads under **From**, then its models in the order they run.
+2. Choose the model's card, `revenue/daily_by_clinic`. Its panel opens beside the models, with **Reads** and **Read by** under **Lineage**.
+3. Press **Run** at the panel's foot. Under each choice it says what it will do: **Run it and what reads it** says which models run after it, or "No model reads it, so it runs alone". Choose **Run it and what reads it**. A dialog lists each model in the order it runs, with what its run rewrites.
 4. Press **Run 2 models**. A message says "Started a run of 2 models." with **Open the run**, which opens [the run's page](../../reference/screens/operate/pipeline-run).
 :::
 
-The graph is one way to start a run. The [assistant](../../reference/assistant) can start one too: ask it to run a model, with what reads it, or only to the models you name. Its card names each model in the order they run, and the run is recorded as started from the assistant, by you. It needs `model_run:write` too. It shows a card first, unless the chat is in Auto and a tenant admin listed the model, or a folder it is in: a run of several models goes without a card only when each is listed.
+A pipeline's page is one way to start a run; **Run** on its heading runs the whole pipeline. The [assistant](../../reference/assistant) can start one too: ask it to run a model, with what reads it, or only to the models you name. Its card names each model in the order they run, and the run is recorded as started from the assistant, by you. It needs `model_run:write` too. It shows a card first, unless the chat is in Auto and a tenant admin listed the model, or a folder it is in: a run of several models goes without a card only when each is listed.
 
-To stop at a model on the way, choose **Run from here to…** instead. The graph says "Run from `revenue/daily_by_clinic` to the models you choose. What it reaches is highlighted; choose one or more of them." Choose a highlighted card, press **What this run changes**, read the sheet, and press **Run**. Only the models on the way from the first to the ones you chose run. **Run…** runs the model alone.
+**Run this model** runs the model alone, and **Run what it reads, then it** runs the models it reads first.
 
 A run runs what is deployed. A model that only a draft makes can be run once it is deployed.
 
@@ -56,12 +56,12 @@ A run runs what is deployed. A model that only a draft makes can be run once it 
 
 The model has a schedule, or an inputs trigger, in its deployed version. The run you started is in **Runs**, with each model's state. The derived tables hold the rows the run wrote, and a reader sees them all at once when the run ends. On **Pipelines**, **Last cascade** says how long ago the run started.
 
-The controls of the graph are in [The pipeline graph](../../reference/screens/build/pipeline-graph).
+The controls of a pipeline's page are in [A pipeline's page](../../reference/screens/build/pipeline-graph).
 
 ## If it does not work
 
-- **The run buttons are grayed out.** Starting a run needs `model_run:write` in this workspace, and the drawer says so. Ask whoever manages roles.
-- **The model shows Paused and the schedule does not fire.** The workspace's triggers are paused, or the model or its pipeline is. The drawer says "Every model in this workspace is paused. It is resumed where it was paused.", or "Its pipeline is paused", or offers **Resume**; a paused pipeline is resumed by **Pause this pipeline** at the top of its graph. Both take `trigger:write`. A run by hand starts it whatever its pause.
+- **The run buttons are grayed out.** Starting a run needs `model_run:write` in this workspace, and **Run** says so. Ask whoever manages roles.
+- **The model shows Paused and the schedule does not fire.** The workspace's triggers are paused, or the model or its pipeline is. The pipeline's **Settings** say "It waits now because this workspace is paused.", or the pipeline's **⋯** offers **Resume this pipeline**, or the model's panel offers **Resume this model** in its **⋯**. Both take `trigger:write`. A run by hand starts it whatever its pause.
 - **A model in the run says it was skipped.** A model with a pause on it is skipped in a run that did not name it: "It is paused, so it was not run. The models after it ran on the rows it had."
 - **The run waits.** A model runs once at a time, and a workspace runs a limited number of model runs at once: 2 until a tenant admin sets another number from 1 to 10 in the workspace's [settings](../../reference/screens/configure/settings), under **Model runs at once**. The model's run says "Queued: it starts when the workspace runs fewer models than it may at once." and starts when there is room.
 - **"A run of the model is already waiting to start."** A run was already waiting for the same model. Wait for it, or open it in **Runs**.

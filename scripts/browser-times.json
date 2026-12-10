@@ -46,7 +46,7 @@
   "phase-28-canvas.spec.ts": 14,
   "phase-28-group-rows.spec.ts": 23,
   "phase-28-look-inspector.spec.ts": 66,
-  "pipeline-graph.spec.ts": 50,
+  "pipeline-page.spec.ts": 50,
   "pipeline-run.spec.ts": 39,
   "pipelines-backfill.spec.ts": 38,
   "pipelines-fernhill.spec.ts": 24,

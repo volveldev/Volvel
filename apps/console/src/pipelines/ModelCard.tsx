@@ -64,37 +64,62 @@ export function ModelCard({
   node,
   pipeline,
   href,
+  onSelect,
+  selected = false,
+  dimmed = false,
   marked,
 }: {
   node: PipelineNode;
   pipeline: Pipeline;
-  /** Where its name leads: its place on its pipeline's page. */
-  href: string;
+  /** Where its name leads: its place on its pipeline's page (lineage). */
+  href?: string | undefined;
+  /**
+   * The pipeline's page (#676): its name is a button that chooses it, and the side panel opens.
+   * Pressed with the whole card's words, so a screen reader hears what it chooses.
+   */
+  onSelect?: (() => void) | undefined;
+  /** It is the model chosen: its panel is open. */
+  selected?: boolean;
+  /** Outside what a search found: drawn faint. */
+  dimmed?: boolean;
   /** A search found it. */
   marked?: boolean | undefined;
 }) {
   const status = statusOf(node);
   const tests = testsWords(node);
   const failing = status === "failed" || status === "tests_failing" || status === "blocked";
+  const name = "min-w-0 break-words font-mono text-code-sm text-ink no-underline hover:underline";
   return (
     <article
       data-model-card={node.id}
       data-draft={node.draft ?? undefined}
+      data-selected={selected ? "" : undefined}
       aria-label={`Model ${node.id}`}
-      className={`flex w-64 shrink-0 flex-col gap-1.5 rounded-control border bg-surface p-3 text-meta ${
+      className={`relative flex w-64 shrink-0 flex-col gap-1.5 rounded-control border bg-surface p-3 text-meta ${
         node.draft ? "border-dashed" : ""
-      } ${failing ? "border-danger/60" : "border-line-strong"} ${
-        marked ? "ring-2 ring-action" : ""
-      } border-l-4 ${accentOf(status)}`}
+      } ${failing ? "border-danger/60" : selected ? "border-action" : "border-line-strong"} ${
+        marked || selected ? "ring-2 ring-action" : ""
+      } ${dimmed ? "opacity-40" : ""} border-l-4 ${accentOf(status)}`}
     >
       <span className="flex min-w-0 items-center gap-2">
         <KindIcon node={node} />
-        <Link
-          to={href}
-          className="min-w-0 break-words font-mono text-code-sm text-ink no-underline hover:underline"
-        >
-          {breakable(node.id)}
-        </Link>
+        {onSelect ? (
+          <button
+            type="button"
+            data-card-button=""
+            aria-pressed={selected}
+            onClick={onSelect}
+            className={`${name} text-start after:absolute after:inset-0 after:rounded-control focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-focus`}
+          >
+            {breakable(node.id)}
+          </button>
+        ) : href ? (
+          <Link to={href} className={name}>
+            {breakable(node.id)}
+          </Link>
+        ) : (
+          <span className={name}>{breakable(node.id)}</span>
+        )}
       </span>
       {node.draft ? <DraftMark draft={node.draft} /> : null}
       {node.writeMode ? (
@@ -102,6 +127,13 @@ export function ModelCard({
           <RefreshCw size={14} aria-hidden className="mt-[3px] shrink-0" />
           <span className="min-w-0 break-words">{doesWords(node)}</span>
         </span>
+      ) : null}
+      {/* As the list and the extract's editor say it (#574, #597): the card is where it is seen. */}
+      {node.dataSource?.setUp === false ? (
+        <span className="break-words text-warning">{node.dataSource.path} is not set up here</span>
+      ) : null}
+      {node.finding ? (
+        <span className="break-words text-danger">{node.finding.headline}</span>
       ) : null}
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {status ? <StatePill state={status} /> : null}

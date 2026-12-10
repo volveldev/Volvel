@@ -469,13 +469,10 @@ export function consistencyWords(snapshot: { isolation?: string } | null | undef
 }
 
 /**
- * The extract on its pipeline's page, focused on it and everything that reads it (#677). An
+ * The extract on its pipeline's page, chosen, with what reads it in its panel (#676). An
  * extract in no pipeline has no page: its editor opens.
  */
-const graphAt = (link: string, path: string) =>
-  folderOf(path)
-    ? `${pipelineHref(link, folderOf(path), path)}&${new URLSearchParams({ focus: path, up: "1", down: "all" })}`
-    : pipelineHref(link, "", path);
+const graphAt = (link: string, path: string) => pipelineHref(link, folderOf(path), path);
 
 /**
  * The extracts that copy the source's tables: those of the open table first, then the others.

@@ -26,7 +26,7 @@ Under the title, one sentence ("Each pipeline is a set of models that build tabl
 | **Find a pipeline, model or table** | Keeps the pipelines whose name or description holds the words typed, and those with a model whose path, or a table it reads, holds them. A pipeline found by one of its models is opened, with the model marked. The words are in the address (`?q=`). |
 | **Show** | Chips that filter the list: **All**, **Needs attention** (a model's last run failed, its tests failed, it was blocked, or it is stale) and **Has drafts**. Each carries a count. **Needs attention** opens each pipeline it keeps, with the models that need attention marked. The choice is in the address (`?filter=`). |
 | The chevron | Opens the pipeline's models under its row, or closes them. A press elsewhere on the row does the same. Which pipelines are open is in the address (`?open=vetbase,revenue`), so a reload, Back and a shared link keep them open. |
-| **Open** | Opens the pipeline's [graph](pipeline-graph), at `pipelines/p/{pipeline}`. The pipeline's name is the same link. |
+| **Open** | Opens [the pipeline's page](pipeline-graph), at `pipelines/p/{pipeline}`. The pipeline's name is the same link. |
 
 The models at the top of the workspace, in no folder, are one group named **Not in a pipeline**, with no **Open**.
 
@@ -49,7 +49,7 @@ An opened pipeline lists its models in the order they run, each after the models
 
 | Part | What it shows |
 | --- | --- |
-| The name | The model's path. In a dev workspace it opens [the model editor](model-editor) at `pipelines/edit/{path}`. Elsewhere, and for a model a draft removes, it opens [the pipeline graph](pipeline-graph) on that model. |
+| The name | The model's path. In a dev workspace it opens [the model editor](model-editor) at `pipelines/edit/{path}`. Elsewhere, and for a model a draft removes, it opens [its pipeline's page](pipeline-graph) with that model chosen. |
 | What it does | How it writes its table, in the model editor's words. |
 | What starts it | Its schedule in words, "After vetbase/visits" when it runs after another model, "When invoices change" for a table, or **By hand**. |
 | Last run | Its status and when its last run ended. |
@@ -99,7 +99,7 @@ Lineage answers which tables feed which pipelines, and whether any of it is fail
 | A closed lane | Each model as a chip, in the order they run: a dot in its status's color, and the status in a word too when it is **Failed**, **Tests failing**, **Blocked**, **Stale**, **Running** or **Paused**. A chip a draft makes or changes is dashed. The arrow keys move between chips. |
 | An open lane | Each model as a card, left to right in the order they run: what it does, its status, rows and tests, and what starts it ("When invoices changes", "After revenue/invoice_days", "Every day at 02:00"). Opening a lane grows it down from its own top; only the lanes below move. The open lanes are in the address (`?open=`). |
 
-A chip or a card opens its model on its pipeline's [graph](pipeline-graph). At a tablet's width the tables are a row of chips above the lanes, and each lane says what it reads. On a phone lineage opens as the list, with "Lineage is wider than this screen, so the pipelines are listed." and **Show lineage**.
+A chip or a card opens its model on [its pipeline's page](pipeline-graph). At a tablet's width the tables are a row of chips above the lanes, and each lane says what it reads. On a phone lineage opens as the list, with "Lineage is wider than this screen, so the pipelines are listed." and **Show lineage**.
 
 | State | What you see |
 | --- | --- |
@@ -121,7 +121,7 @@ See the [permissions reference](../../../../administer/reference/permissions). A
 ## Related
 
 - [The model editor](model-editor): write and check one model.
-- [The pipeline graph](pipeline-graph): the models and the tables they read, drawn, with runs.
+- [A pipeline's page](pipeline-graph): one pipeline's models in the order they run, with its runs and settings.
 - [Derived tables](../data/derived-table): the page of the table a model builds.
 - [Runs](../operate/runs): runs of models are listed there with those of scripts and flows.
 - [Scripts](scripts)

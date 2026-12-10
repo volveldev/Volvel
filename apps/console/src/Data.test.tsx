@@ -538,10 +538,11 @@ test("a source's page lists the extracts that copy its tables, the open table's 
   expect(within(orders).getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
     "/t/t1/workspaces/w1/pipeline-runs/pr-erp/orders/models/mr-erp/orders",
   );
-  // Both models downstream are counted, and the count opens its pipeline's page there (POLISH-006).
+  // Both models downstream are counted, and the count opens its pipeline's page with it chosen, its panel saying what reads it (POLISH-006).
   const downstream = within(orders).getByRole("link", { name: "2 models read it" });
-  expect(downstream.getAttribute("href")).toContain("model=erp%2Forders");
-  expect(downstream.getAttribute("href")).toContain("down=all");
+  expect(downstream.getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/pipelines/p/erp?model=erp%2Forders",
+  );
   // The other table's extract is below, with why its last copy failed.
   const others = screen.getByRole("region", { name: "Extracts of its other tables" });
   expect(within(others).getByText("The worker could not reach erp.")).toBeTruthy();

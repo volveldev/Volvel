@@ -18,7 +18,7 @@ import "@xyflow/react/dist/style.css";
  * The read-only canvas's set-up, apart from what it draws (decision 0015, section 1): the one
  * `ReactFlow` with the cards and connections of `FlowCanvasParts.tsx`, the console's colours in
  * light and dark, the fit rules and the zoom controls. A flow's page and graph tab
- * (`FlowCanvas.tsx`) and a pipeline's graph (`pipelines/PipelineGraph.tsx`) are both built on
+ * (`FlowCanvas.tsx`) and a pipeline run's graph (`pipelines/PipelineRunPage.tsx`) are both built on
  * it, so the two graphs cannot drift apart (POLISH-013). The editor's canvas has its own, as it
  * makes connections, but its zoom controls and its fit are these (`CanvasControls`,
  * `readableView`, #549).

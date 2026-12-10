@@ -924,7 +924,8 @@ export type ImpactAction =
   | "full_refresh"
   | "backfill"
   | "deploy"
-  | "rename";
+  | "rename"
+  | "remove";
 
 /**
  * Whether a run writes a model's table again from nothing, and why: a replace that reads every
@@ -984,6 +985,7 @@ const LEAD: Record<ImpactAction, string> = {
   backfill: "This backfill changes",
   deploy: "This deploy changes",
   rename: "This rename moves",
+  remove: "Once deployed, this removal drops",
 };
 
 /** The kinds a reader can be, plural, in the order they are counted. */

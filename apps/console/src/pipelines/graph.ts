@@ -128,6 +128,8 @@ export interface ModelStatusAnswer {
 export interface ModelStatusList {
   runsAtOnce: number;
   pausedFolders: string[];
+  /** Each folder paused as a whole, with who paused it and when (#676). */
+  pipelinePauses?: { path: string; at: string; byName: string | null; reason: string }[];
   models: ModelStatusAnswer[];
   /** Each pipeline whose `pipeline.yaml` is deployed, and every folder with models (#668). */
   pipelines?: { path: string; file: boolean }[];

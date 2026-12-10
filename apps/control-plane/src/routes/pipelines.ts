@@ -1181,6 +1181,23 @@ export const pipelineRoutes =
               pausedFolders: Type.Array(Type.String(), {
                 description: "Folders paused as a whole.",
               }),
+              pipelinePauses: Type.Array(
+                Type.Object({
+                  path: Type.String({ description: "The pipeline's folder." }),
+                  at: Time,
+                  byName: Type.Union([Type.String(), Type.Null()], {
+                    description:
+                      "Who paused it: the member's name or email. Null when it was not a member, such as an API key.",
+                  }),
+                  reason: Type.String({
+                    description: "Why, as it was given; empty when none was.",
+                  }),
+                }),
+                {
+                  description:
+                    "Each folder in `pausedFolders`, with who paused it and when, for the pipeline's page (#676).",
+                },
+              ),
               models: Type.Array(Facts),
               pipelines: Type.Array(PipelineSchema, {
                 description:
@@ -1202,12 +1219,31 @@ export const pipelineRoutes =
           .executeTakeFirstOrThrow();
         const pauses = await db
           .selectFrom("trigger_pause")
-          .select(["path", "node_id"])
+          .select(["path", "node_id", "paused_at", "paused_by", "reason"])
           .where("workspace_id", "=", params.w)
           .execute();
-        const folderPauses = pauses
-          .filter((one) => one.node_id === "" && !graph.models.some((m) => m.path === one.path))
-          .map((one) => one.path);
+        const folderRows = pauses.filter(
+          (one) => one.node_id === "" && !graph.models.some((m) => m.path === one.path),
+        );
+        const folderPauses = folderRows.map((one) => one.path);
+        const pausers = folderRows.flatMap((one) => (one.paused_by ? [one.paused_by] : []));
+        const pauserNames = new Map(
+          pausers.length === 0
+            ? []
+            : (
+                await db
+                  .selectFrom("member")
+                  .select(["id", "name", "email"])
+                  .where("id", "in", pausers)
+                  .execute()
+              ).map((one) => [one.id, one.name || one.email] as const),
+        );
+        const pipelinePauses = folderRows.map((one) => ({
+          path: one.path,
+          at: iso(one.paused_at),
+          byName: one.paused_by ? (pauserNames.get(one.paused_by) ?? null) : null,
+          reason: one.reason,
+        }));
         const pipelines = await workspacePipelines(
           db,
           params.w,
@@ -1216,6 +1252,7 @@ export const pipelineRoutes =
         const empty = {
           runsAtOnce: settings.model_runs_at_once ?? kernel.config.limits.modelRunsAtOnce,
           pausedFolders: folderPauses,
+          pipelinePauses,
           models: [],
           // With `model`, the pipeline it is in; without, every one.
           pipelines: query.model

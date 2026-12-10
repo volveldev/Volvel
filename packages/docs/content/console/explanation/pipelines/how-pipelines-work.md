@@ -22,7 +22,7 @@ Four words carry the rest of this page.
 - **A pipeline** is a folder of models. Models at the top of the workspace, in no folder, are the pipeline the screens call **Top level**.
 - **An input** is a table a model reads. It can be a table you made, or the derived table of another model. A model that reads another model's table runs after it, and that order is the pipeline. A data source, an external database, is read only by an extract, which copies one of its tables into a derived table that other models then read.
 
-Fernhill's `revenue` pipeline has two models. `revenue/daily_by_clinic` reads `invoices` and `clinics`, and builds a row for each clinic and day. `revenue/clinic_summary` reads `revenue/daily_by_clinic`, and builds one row for each clinic. The second runs after the first. The [Pipelines screen](../../reference/screens/build/pipelines) lists the pipelines of a workspace, and [the pipeline graph](../../reference/screens/build/pipeline-graph) draws them.
+Fernhill's `revenue` pipeline has two models. `revenue/daily_by_clinic` reads `invoices` and `clinics`, and builds a row for each clinic and day. `revenue/clinic_summary` reads `revenue/daily_by_clinic`, and builds one row for each clinic. The second runs after the first. The [Pipelines screen](../../reference/screens/build/pipelines) lists the pipelines of a workspace, and [a pipeline's page](../../reference/screens/build/pipeline-graph) shows one, its models in the order they run.
 
 ## Where a model's rows come from
 
@@ -82,13 +82,13 @@ A run is started by one of three things.
 
 - **A schedule.** A cron expression and a time zone, as any schedule has. `daily_by_clinic` runs at the top of every hour, in `America/Los_Angeles`. A model may have more than one.
 - **Its inputs changed.** The model runs once a table it reads has changed and then been quiet for `quietSeconds` (60 by default), or has kept changing for `longestWaitSeconds` (600 by default). A burst of writes starts one run, not one for each write. Every way of writing a table counts: the row API, a script, a page action, an app, an import and a clone.
-- **A person.** From the pipeline graph, with `volvel run`, with the API, or by asking [the assistant](../../reference/assistant). All of them need `model_run:write` in the workspace. The assistant shows what it will run on a card first, and in Auto runs without one only the models, or folders of models, that a tenant admin listed. A run that has ended can be run again from [its page](../../reference/screens/operate/pipeline-run): as it was asked, only the models that did not succeed, or from one model.
+- **A person.** From a pipeline's page or the model editor, with `volvel run`, with the API, or by asking [the assistant](../../reference/assistant). All of them need `model_run:write` in the workspace. The assistant shows what it will run on a card first, and in Auto runs without one only the models, or folders of models, that a tenant admin listed. A run that has ended can be run again from [its page](../../reference/screens/operate/pipeline-run): as it was asked, only the models that did not succeed, or from one model.
 
 A model with no schedule and no inputs trigger runs only when someone asks.
 
 ### A run starts what reads the model
 
-A run that a schedule or an inputs change starts also runs the models that read the model's table, directly or not, in order. A run by a person runs one model unless the person asks for more. On the graph, **Run…** runs the model, **Run with what reads it…** adds every model that reads it, and **Run from here to…** runs the models on the way to the ones you choose. Each shows which tables the run would change before it starts.
+A run that a schedule or an inputs change starts also runs the models that read the model's table, directly or not, in order. A run by a person runs one model unless the person asks for more. **Run** on a model runs it alone, with what it reads first, or with every model that reads it, and **Run the pipeline** runs every model of its pipeline. Each choice says what it will do before it is pressed.
 
 Each model of the run waits for the models it reads. When one of them fails, or fails its tests, the models that read it are **Blocked**: they do not run, and their tables keep the rows they had. The other models of the run go on. The run ends as failed when any model of it did not succeed.
 

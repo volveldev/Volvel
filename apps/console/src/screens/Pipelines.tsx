@@ -659,7 +659,7 @@ function NextRun({ row, unknown }: { row: PipelineRow; unknown: boolean }) {
 }
 
 /** Where a pipeline lives: its file's place and its models', or Both, saying which are where. */
-function LivesIn({ row }: { row: PipelineRow }) {
+export function LivesIn({ row }: { row: PipelineRow }) {
   if (row.models.length === 0 && !row.file) return null;
   const { console: here, repository } = row.places;
   const said =

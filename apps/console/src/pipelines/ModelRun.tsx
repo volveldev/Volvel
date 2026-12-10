@@ -1,78 +1,144 @@
 /**
- * The model editor's Run ▾ (#679, with #673's words): run the model, run what it reads then it, or
- * run it and what reads it. Each is checked first (`check: true`) and its plan shown, with what
- * each model's run would rewrite, before it starts (F13). Deploy draft deploys this model's
- * draft alone.
+ * Run ▾ (#679, #676, with #673's words): one menu for a model (the model editor, a pipeline page's
+ * model panel) and for a whole pipeline (its page's header). When it opens, each choice is
+ * checked (`check: true`, nothing started) and says under its name what it will do: "Rewrites
+ * Dec 6 to now, about 40 rows", "vetbase/visits first, then this one", "2 models, vetbase/visits
+ * first" (F13). A run going now is said instead, and the choice opens it (#687 decision 9).
+ * Choosing one shows the plan, each model with what its run rewrites, before it starts.
  */
-import { Button, Dialog, Menu, Notice } from "@volvel/ui";
+import { Button, Dialog, Menu, type MenuItem, Notice } from "@volvel/ui";
 import { ChevronDown, Play } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { counted } from "../kit/format.ts";
 import { Code } from "../kit/status.tsx";
-import { Link } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
+import {
+  downstreamWords,
+  pipelineRunWords,
+  type RunPlan,
+  rewritesWords,
+  runningRunOf,
+  runningWords,
+  upstreamWords,
+} from "./runWords.ts";
 
-/** What `POST …/models/run` with `check: true` says of each model of the run. */
-interface PlanModel {
-  path: string;
-  paused: boolean;
-  window: { by: string; from: string; to: string | null } | null;
-  whole: boolean;
-  running: { pipelineRunId: string; since: string } | null;
+type RunWay = "alone" | "upstream" | "downstream" | "full" | "pipeline";
+
+const WAYS: Record<RunWay, { label: string; title: string }> = {
+  alone: { label: "Run this model", title: "Run this model" },
+  upstream: { label: "Run what it reads, then it", title: "Run what it reads, then it" },
+  downstream: { label: "Run it and what reads it", title: "Run it and what reads it" },
+  full: { label: "Run a full refresh…", title: "Run a full refresh" },
+  pipeline: { label: "Run the pipeline", title: "Run the pipeline" },
+};
+
+/** What a way's check said: its plan, or why it would be refused. */
+type Checked = { plan: RunPlan } | { refused: string };
+
+/** What a choice will do, in the menu, from its check. */
+function wayWords(way: RunWay, plan: RunPlan, path: string): string {
+  const self = plan.models.find((one) => one.path === path);
+  switch (way) {
+    case "pipeline":
+      return pipelineRunWords(plan);
+    case "upstream":
+      return upstreamWords(plan, path);
+    case "downstream":
+      return downstreamWords(plan, path);
+    case "full":
+      return "Reads every row and replaces its table whole";
+    default:
+      return self ? rewritesWords(self) : "Runs this model";
+  }
 }
-
-type RunWay = "alone" | "upstream" | "downstream";
-
-const WAYS: { way: RunWay; label: string; title: string }[] = [
-  { way: "alone", label: "Run it", title: "Run this model" },
-  { way: "upstream", label: "Run what it reads, then it", title: "Run what it reads, then it" },
-  { way: "downstream", label: "Run it and what reads it", title: "Run it and what reads it" },
-];
 
 /**
  * Run ▾. A run runs what is deployed: a model only a draft makes is not offered one, and a draft
- * over a deployed model is said in the plan.
+ * over a deployed model is said in the plan. `pipeline` makes it the pipeline's, with `path` its
+ * folder; `extra` adds choices that open elsewhere (Backfill…).
  */
 export function RunMenu({
   root,
   link,
   path,
+  pipeline = false,
   deployed,
   drafted,
   may,
+  extra = [],
+  full = false,
+  size = "small",
 }: {
   root: string;
   link: string;
+  /** The model, or with `pipeline` the pipeline's folder. */
   path: string;
+  pipeline?: boolean;
   deployed: boolean;
   /** A draft changes it: the run runs what is deployed. */
   drafted: boolean;
   /** `model_run:write`. */
   may: boolean;
+  extra?: MenuItem[];
+  /** Offer a full refresh: a model that reads only new rows (decision 0019 §5). */
+  full?: boolean;
+  /** `regular` in a page's heading, `small` in an editor's bar or a panel's foot. */
+  size?: "small" | "regular";
 }) {
-  const [asked, setAsked] = useState<(typeof WAYS)[number]>();
-  const [plan, setPlan] = useState<PlanModel[]>();
-  const [refused, setRefused] = useState<string>();
+  const ways: RunWay[] = pipeline
+    ? ["pipeline"]
+    : ["alone", "upstream", "downstream", ...(full ? (["full"] as const) : [])];
+  const [asked, setAsked] = useState<RunWay>();
+  const [checks, setChecks] = useState<Partial<Record<RunWay, Checked>>>({});
   const [starting, setStarting] = useState(false);
-  const request = (way: RunWay) => ({
-    model: path,
-    ...(way === "upstream" ? { upstream: true } : {}),
-    ...(way === "downstream" ? { downstream: true } : {}),
-  });
-  const open = async (choice: (typeof WAYS)[number]) => {
-    setAsked(choice);
-    setPlan(undefined);
+  const [refused, setRefused] = useState<string>();
+  // Each opening asks again: what a run rewrites moves on as rows arrive.
+  const asking = useRef(0);
+  const request = (way: RunWay) =>
+    way === "pipeline"
+      ? { pipeline: path }
+      : {
+          model: path,
+          ...(way === "upstream" ? { upstream: true } : {}),
+          ...(way === "downstream" ? { downstream: true } : {}),
+          ...(way === "full" ? { full: true } : {}),
+        };
+  const check = async () => {
+    asking.current += 1;
+    const turn = asking.current;
+    setChecks({});
+    const answers = await Promise.all(
+      ways.map(async (way): Promise<[RunWay, Checked]> => {
+        try {
+          const answer = await api.post<{ plan: RunPlan }>(`${root}/models/run`, {
+            ...request(way),
+            check: true,
+          });
+          return [way, { plan: answer.plan }];
+        } catch (error) {
+          return [way, { refused: failureText(error) }];
+        }
+      }),
+    );
+    if (turn === asking.current) setChecks(Object.fromEntries(answers));
+  };
+  const open = (way: RunWay) => {
+    setAsked(way);
     setRefused(undefined);
-    try {
-      const answer = await api.post<{ plan: { models: PlanModel[] } }>(`${root}/models/run`, {
-        ...request(choice.way),
-        check: true,
-      });
-      setPlan(answer.plan.models);
-    } catch (error) {
-      setRefused(failureText(error));
-    }
+    // Checked again when chosen: the dialog's plan is the one that starts.
+    void (async () => {
+      try {
+        const answer = await api.post<{ plan: RunPlan }>(`${root}/models/run`, {
+          ...request(way),
+          check: true,
+        });
+        setChecks((was) => ({ ...was, [way]: { plan: answer.plan } }));
+      } catch (error) {
+        setRefused(failureText(error));
+      }
+    })();
   };
   const start = async () => {
     if (!asked) return;
@@ -80,11 +146,12 @@ export function RunMenu({
     try {
       const { pipelineRun } = await api.post<{ pipelineRun: { id: string } }>(
         `${root}/models/run`,
-        request(asked.way),
+        request(asked),
       );
+      const plan = planOf(checks[asked]);
       setAsked(undefined);
       notify.success(
-        `Started a run of ${plan && plan.length > 1 ? counted(plan.length, "model") : path}.`,
+        `Started a run of ${plan && plan.models.length > 1 ? counted(plan.models.length, "model") : path}.`,
         { link: { label: "Open the run", href: `${link}/pipeline-runs/${pipelineRun.id}` } },
       );
     } catch (error) {
@@ -93,6 +160,39 @@ export function RunMenu({
       setStarting(false);
     }
   };
+  const items: MenuItem[] = [
+    ...ways.map((way): MenuItem => {
+      const checked = checks[way];
+      const plan = planOf(checked);
+      const self = pipeline ? undefined : path;
+      const going = plan ? runningWords(plan, self) : undefined;
+      const runId = plan ? runningRunOf(plan, self) : undefined;
+      if (going && runId)
+        return {
+          label: WAYS[way].label,
+          description: `${going} · Open the run`,
+          onSelect: () => navigate(`${link}/pipeline-runs/${runId}`),
+          separated: way === "full",
+        };
+      return {
+        label: WAYS[way].label,
+        description: !checked
+          ? "Working out what it rewrites…"
+          : "refused" in checked
+            ? checked.refused
+            : wayWords(way, checked.plan, path),
+        disabled: checked !== undefined && "refused" in checked,
+        onSelect: () => open(way),
+        separated: way === "full",
+      };
+    }),
+    ...extra,
+  ];
+  const plan = planOf(asked ? checks[asked] : undefined);
+  const trigger =
+    size === "regular"
+      ? "inline-flex h-8 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-3 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-10"
+      : "inline-flex h-7 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-9";
   return (
     <>
       {deployed && may ? (
@@ -103,24 +203,27 @@ export function RunMenu({
               <ChevronDown aria-hidden="true" size={14} />
             </>
           }
-          ariaLabel={`Run ${path}`}
+          ariaLabel={pipeline ? `Run the pipeline ${path}` : `Run ${path}`}
           align="end"
-          triggerClassName="inline-flex h-7 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-9"
-          items={WAYS.map((choice) => ({
-            label: choice.label,
-            onSelect: () => void open(choice),
-          }))}
+          wide
+          onOpenChange={(opened) => {
+            if (opened) void check();
+          }}
+          triggerClassName={trigger}
+          items={items}
         />
       ) : (
         <Button
-          size="small"
+          size={size === "regular" ? "regular" : "small"}
           disabled
           tooltip={
             deployed
               ? "Starting a run takes model_run:write."
-              : "A run runs what is deployed: deploy this model first."
+              : pipeline
+                ? "A run runs what is deployed: deploy a model of this pipeline first."
+                : "A run runs what is deployed: deploy this model first."
           }
-          aria-label={`Run ${path}`}
+          aria-label={pipeline ? `Run the pipeline ${path}` : `Run ${path}`}
         >
           <Play aria-hidden="true" size={14} /> Run
         </Button>
@@ -128,18 +231,22 @@ export function RunMenu({
       <Dialog
         open={asked !== undefined}
         onClose={() => setAsked(undefined)}
-        title={asked?.title ?? "Run"}
+        title={asked ? WAYS[asked].title : "Run"}
         footer={
           <span className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => setAsked(undefined)}>Cancel</Button>
             <Button
               variant="primary"
               loading={starting}
-              disabled={!plan || plan.length === 0}
+              disabled={!plan || plan.models.length === 0}
               onClick={() => void start()}
             >
               <Play aria-hidden="true" size={14} />{" "}
-              {plan && plan.length > 1 ? `Run ${counted(plan.length, "model")}` : "Run"}
+              {asked === "full"
+                ? "Run a full refresh"
+                : plan && plan.models.length > 1
+                  ? `Run ${counted(plan.models.length, "model")}`
+                  : "Run"}
             </Button>
           </span>
         }
@@ -152,17 +259,21 @@ export function RunMenu({
           ) : null}
           {refused ? <Notice tone="danger">{refused}</Notice> : null}
           {!plan && !refused ? <p className="m-0 text-ink-muted">Checking the run…</p> : null}
+          {asked === "full" && plan ? (
+            <p className="m-0 text-ink-muted">
+              A full refresh reads every row and replaces the table whole, whatever its write mode.
+            </p>
+          ) : null}
           {plan ? (
             <ol aria-label="What it runs, in order" className="m-0 flex flex-col gap-2 ps-5">
-              {plan.map((one) => (
+              {plan.models.map((one) => (
                 <li key={one.path}>
                   <Code>{one.path}</Code>{" "}
                   <span className="text-ink-muted">
-                    {one.paused
-                      ? "is paused, so it is skipped."
-                      : one.whole || !one.window
-                        ? "reads every row and rewrites its table."
-                        : `rewrites the rows whose ${one.window.by} is from ${one.window.from}${one.window.to ? ` to ${one.window.to}` : ""}.`}
+                    {asked === "full"
+                      ? "Reads every row and replaces its table"
+                      : rewritesWords(one)}
+                    .
                     {one.running ? (
                       <>
                         {" "}
@@ -183,6 +294,9 @@ export function RunMenu({
     </>
   );
 }
+
+const planOf = (checked: Checked | undefined): RunPlan | undefined =>
+  checked && "plan" in checked ? checked.plan : undefined;
 
 /**
  * Deploy draft: deploys this model's draft alone, after a question that says what it does. What

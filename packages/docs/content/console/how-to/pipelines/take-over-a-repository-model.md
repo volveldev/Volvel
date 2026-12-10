@@ -28,7 +28,7 @@ By the end you will have changed `revenue/clinic_summary`, which Fernhill deploy
 
 ## The result
 
-The model says **In the console** on **Pipelines**, on [the pipeline graph](../../reference/screens/build/pipeline-graph) and in its editor, and you change it there. Its derived table keeps its rows, and the review said whether the next run builds it again from scratch.
+The model says **In the console** on **Pipelines**, on [its pipeline's page](../../reference/screens/build/pipeline-graph) and in its editor, and you change it there. Its derived table keeps its rows, and the review said whether the next run builds it again from scratch.
 
 The next deploy of the repository is refused while it would overwrite what the console changed: "The console changed or made resources that this deploy would overwrite or remove. Run `volvel pull`, review, commit, and deploy again." To bring the change back, run `volvel pull`, review the file it writes, and commit it. To give the model back to the repository instead, deploy with `--force`: the model is **In the repository** again, and the console's change is gone. See [Write a model in the repository](../../../develop/how-to/pipelines/write-a-model-in-the-repository).
 

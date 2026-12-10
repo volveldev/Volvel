@@ -450,6 +450,10 @@ describe("triggers", () => {
     const model = status.body.models.find((one: Any) => one.path === "sales/by-region");
     expect(model).toMatchObject({ paused: true, pausedBy: "folder" });
     expect(status.body.pausedFolders).toEqual(["sales"]);
+    // Who paused it and when, for the pipeline's page (#676).
+    expect(status.body.pipelinePauses).toEqual([
+      { path: "sales", at: expect.any(String), byName: expect.any(String), reason: "Checking" },
+    ]);
     await t.db
       .updateTable("trigger_state")
       .set({ next_fire_at: new Date(Date.now() - 1000) })
