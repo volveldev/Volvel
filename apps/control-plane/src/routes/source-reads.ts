@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
 import {
   type DescribedSourceTable,
+  describedCopyFacts,
   isSourceConnectorName,
   noSourceReaderWords,
   PATH_PATTERN,
@@ -30,6 +31,7 @@ import {
 } from "../kernel/execution/tasks.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { CopyFactsFields } from "./copy-facts.js";
 import { WildParams, wildPath } from "./data.js";
 import { Id, NullableTime } from "./shared.js";
 
@@ -189,6 +191,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                         nullable: Type.Boolean(),
                       }),
                     ),
+                    ...CopyFactsFields,
                   }),
                 ),
                 gone: Type.Array(Type.String(), {
@@ -280,6 +283,8 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                       zone: sourceColumnType(column, one.table?.connector).conversion === "zone",
                       nullable: column.nullable,
                     })),
+                    // As of the worker's read; no count from a worker that does not say (#672).
+                    ...describedCopyFacts(one.table),
                   },
                 ]
               : [],

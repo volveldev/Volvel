@@ -3,6 +3,7 @@ import { sql } from "@volvel/db";
 import {
   type AnyDescribedTable,
   changeWords,
+  describedCopyFacts,
   isExtractModel,
   MODEL_KIND,
   type ModelBody,
@@ -16,6 +17,7 @@ import { badRequest } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
+import { CopyFactsFields } from "./copy-facts.js";
 import { WildParams, wildPath } from "./data.js";
 import { Id, NullableTime } from "./shared.js";
 
@@ -113,6 +115,9 @@ const SchemaTable = Type.Object({
   }),
   key: Type.Union([Type.String(), Type.Null()]),
   columns: Type.Array(Column),
+  rows: CopyFactsFields.rows,
+  changes: Type.Optional(CopyFactsFields.changes),
+  suggestion: Type.Optional(CopyFactsFields.suggestion),
   copiedBy: Type.Array(Type.String(), { description: "The extracts deployed here that copy it." }),
   versions: Type.Array(Version, { description: "Newest first." }),
   moreVersions: Type.Boolean({
@@ -312,6 +317,8 @@ export function sourceSchemaRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 nullable: column.nullable,
               };
             }),
+            // How to copy it, as of the last read (#672): none for a table gone.
+            ...(described ? describedCopyFacts(described) : {}),
             copiedBy: copied.get(table.name) ?? [],
             versions: versions.slice(0, most).map((version) => ({
               id: version.id,

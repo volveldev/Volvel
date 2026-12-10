@@ -443,9 +443,70 @@ describe("its tables are what a worker last read, and nothing writes to it", () 
             { name: "id", type: "integer", required: true, hasDefault: false, writable: false },
             { name: "note", type: "text", required: false, hasDefault: false, writable: false },
           ],
+          // Read by a worker older than 0.12.2, which says no count: none, not a zero (#672).
+          changes: null,
+          suggestion: {
+            copy: "whole",
+            reason: "No column says when a row changed, so each run copies the whole table.",
+          },
         },
       ],
     });
+  });
+
+  test("each table says about how many rows it held at the worker's read, and how to copy it (#672)", async () => {
+    const at3 = new Date(Date.now() - 60_000);
+    const described = (name: string, more: Record<string, unknown>) => ({
+      tenant_id: tenant,
+      workspace_id: workspace,
+      source: "old-records",
+      table_name: name,
+      description: JSON.stringify({
+        name,
+        key: "visit_no",
+        columns: [
+          { name: "visit_no", type: "int4", typtype: "b", category: "N", nullable: false },
+          { name: "updated_at", type: "timestamp", typtype: "b", category: "D", nullable: false },
+        ],
+        ...more,
+      }),
+      described_at: at3,
+      task_id: null,
+    });
+    await t.db
+      .insertInto("data_source_description")
+      .values([described("visit", { rows: 3207 }), described("unread", { rows: null })])
+      .execute();
+    try {
+      const items = (await t.admin.get(`${ws()}/data-source-tables/old-records`)).body.items;
+      const visit = items.find((one: Any) => one.name === "visit");
+      expect(visit).toMatchObject({
+        rows: { estimate: 3207, exact: false },
+        changes: { column: "updated_at", type: "timestamp", zone: true },
+        suggestion: { copy: "changed", by: "updated_at", key: ["visit_no"], nameZone: true },
+      });
+      // A table the catalog had no figure for: null, said as not counted yet.
+      expect(items.find((one: Any) => one.name === "unread").rows).toBeNull();
+      // The editor's list and the schema history say the same.
+      const read = (await t.admin.get(`${ws()}/data-source-reads/old-records`)).body.items;
+      expect(read.find((one: Any) => one.name === "visit")).toMatchObject({
+        rows: { estimate: 3207, exact: false },
+        suggestion: { copy: "changed" },
+      });
+      expect(read.find((one: Any) => one.name === "visits")).not.toHaveProperty("rows");
+      const schema = (await t.admin.get(`${ws()}/data-source-schemas/old-records`)).body.tables;
+      expect(schema.find((one: Any) => one.name === "visit")).toMatchObject({
+        rows: { estimate: 3207, exact: false },
+        changes: { column: "updated_at" },
+        suggestion: { copy: "changed", by: "updated_at" },
+      });
+    } finally {
+      await t.db
+        .deleteFrom("data_source_description")
+        .where("workspace_id", "=", workspace)
+        .where("table_name", "in", ["visit", "unread"])
+        .execute();
+    }
   });
 
   test("every write is refused in one set of words, before any connection", async () => {

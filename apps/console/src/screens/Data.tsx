@@ -1,7 +1,9 @@
 import {
+  type ChangeColumn,
   displayGuess,
   ENUM_COLORS,
   enumColor,
+  type RowEstimate,
   type SourceConfig,
   type SourceConnectorName,
   type SourceTls,
@@ -4346,6 +4348,10 @@ interface SourceTable {
   /** Why none of it, when none. */
   readOnly?: string;
   columns: (RowColumn & { hasDefault?: boolean })[];
+  /** About how many rows it holds (#672): null when not counted; absent when not said. */
+  rows?: RowEstimate | null;
+  /** The column that says when a row changed. An older instance does not say. */
+  changes?: ChangeColumn | null;
 }
 
 /**
@@ -4697,6 +4703,9 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
                 tables={items.map((item) => ({
                   name: item.name,
                   columns: item.columns.length,
+                  rows: item.rows,
+                  key: item.key,
+                  changes: item.changes,
                   ...(findings.some((one) => one.table === item.name)
                     ? { mark: "A change breaks an extract" }
                     : {}),

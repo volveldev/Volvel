@@ -111,6 +111,19 @@ describe("a worker's reader of a Postgres data source", () => {
     }
   });
 
+  test("says about how many rows each table holds, from the catalog: none for one never analyzed (#672)", async () => {
+    await admin(name, (db) => db.query("analyze visits"));
+    const read = openSourceReader("old-records", source);
+    try {
+      const tables = await read.describe(["visits", "keyless"]);
+      expect(tables.find((one) => one.name === "visits")?.rows).toBe(120);
+      // Never analyzed: no figure, not a false zero.
+      expect(tables.find((one) => one.name === "keyless")?.rows).toBeNull();
+    } finally {
+      await read.close();
+    }
+  });
+
   test("lists the schema's tables by name, a part at a time, with the size of each one's description (#607)", async () => {
     const read = openSourceReader("old-records", source);
     try {

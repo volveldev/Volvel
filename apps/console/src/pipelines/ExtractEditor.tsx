@@ -4,6 +4,7 @@
  * and the preview's rows are read by the tenant's worker, never by the control plane: the list is
  * what a worker last read, with when, and a person can ask for it to be read again.
  */
+import type { ChangeColumn, CopySuggestion, RowEstimate } from "@volvel/manifest";
 import {
   Button,
   CheckboxField,
@@ -68,6 +69,15 @@ export interface ReadTableOfSource {
     zone: boolean;
     nullable: boolean;
   }[];
+  /**
+   * About how many rows it held at the worker's read (#672): null when not counted; absent from
+   * a worker that does not say, and then no count is shown.
+   */
+  rows?: RowEstimate | null;
+  /** The column that says when a row changed, or null. An older instance does not say. */
+  changes?: ChangeColumn | null;
+  /** How it is best copied, and why: `suggestCopy`'s answer, the same in the CLI. */
+  suggestion?: CopySuggestion;
 }
 
 /** What a worker last read of a source's tables, and how its latest read went. */
@@ -546,7 +556,13 @@ function SourceTablePicker({
             className="max-h-64"
             schema={data.schema}
             disabled={readOnly}
-            tables={data.items.map((one) => ({ name: one.name, columns: one.columns.length }))}
+            tables={data.items.map((one) => ({
+              name: one.name,
+              columns: one.columns.length,
+              rows: one.rows,
+              key: one.key,
+              changes: one.changes,
+            }))}
             chosen={table || undefined}
             onChoose={(name) =>
               onTable(

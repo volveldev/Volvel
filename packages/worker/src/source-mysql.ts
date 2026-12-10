@@ -169,7 +169,7 @@ export function openMysqlReader(
     const columns = await run<Value[][]>(
       db,
       `select c.table_name, c.column_name, c.data_type, c.column_type, c.character_set_name,
-         c.is_nullable
+         c.is_nullable, c.extra
        from information_schema.columns c
        where c.table_schema = ?${only}
        order by cast(c.table_name as binary), c.ordinal_position`,
@@ -186,15 +186,19 @@ export function openMysqlReader(
     );
     const engines = await run<Value[][]>(
       db,
-      `select t.table_name, t.engine
+      `select t.table_name, t.engine, t.table_rows
        from information_schema.tables t
        where t.table_schema = ? and t.table_type = 'BASE TABLE'${only.replaceAll("c.", "t.")}`,
       [database, ...(tables ?? [])],
     );
     const keyOf = new Map(keys.map(([table, key]) => [table, key]));
     const engineOf = new Map(engines.map(([table, engine]) => [table, engine]));
+    // About how many rows each holds, as InnoDB's statistics say (#672): a view has no figure.
+    const rowsOf = new Map(
+      engines.map(([table, , rows]) => [table, rows === null ? null : Number(rows)]),
+    );
     const found = new Map<string, SourceTable>();
-    for (const [table, column, type, columnType, charset, nullable] of columns) {
+    for (const [table, column, type, columnType, charset, nullable, extra] of columns) {
       if (!table || !column || !type) continue;
       let described = found.get(table);
       if (!described) {
@@ -205,6 +209,7 @@ export function openMysqlReader(
           key: keyOf.get(table) ?? null,
           connector: "mysql",
           ...(engine && !SNAPSHOT_ENGINES.has(engine.toLowerCase()) ? { engine } : {}),
+          rows: rowsOf.get(table) ?? null,
         };
         found.set(table, described);
       }
@@ -215,6 +220,8 @@ export function openMysqlReader(
         ...(columnType ? { columnType: columnType.toLowerCase() } : {}),
         ...(charset ? { charset } : {}),
         nullable: nullable === "YES",
+        // Set by MySQL whenever the row changes: it says when a row changed (#672).
+        ...(extra && /on update/i.test(extra) ? { onUpdate: true } : {}),
       });
     }
     return [...found.values()];

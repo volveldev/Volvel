@@ -12,7 +12,7 @@
  * (`op: "select"`, #594) and scripts' `uses.sources` (#595) come through it too.
  */
 import { sql } from "@volvel/db";
-import type { DescribedSourceTable } from "@volvel/manifest";
+import { type CopyFacts, type DescribedSourceTable, describedCopyFacts } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { HttpError } from "../errors.js";
 import { endTask, noReaderFor, onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
@@ -478,8 +478,8 @@ export async function queueSchemaRead(
   });
 }
 
-/** A source table as the tables route gives it. */
-export interface SourceTableView {
+/** A source table as the tables route gives it, with what it says of how to copy it (#672). */
+export interface SourceTableView extends CopyFacts {
   name: string;
   key: string | null;
   writes: { insert: boolean; update: boolean; delete: boolean };
@@ -508,6 +508,8 @@ export function describedTableView(table: DescribedSourceTable): SourceTableView
       hasDefault: false,
       writable: false,
     })),
+    // Its count as of the worker's read, absent when the worker does not say (#672).
+    ...describedCopyFacts(table),
   };
 }
 

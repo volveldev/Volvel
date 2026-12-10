@@ -451,3 +451,37 @@ describe("DAT-16: days are UTC", () => {
     expect(JSON.stringify(by.body.rows)).toContain("2026-03");
   });
 });
+
+describe("#672: a source's tables say about how many rows they hold, and how to copy each", () => {
+  test("a key and updated_at: only changed rows; never analyzed: no count", async () => {
+    const there = external.router.platform();
+    await sql`create table visit_672 (visit_no integer primary key, updated_at timestamptz not null default now())`.execute(
+      there,
+    );
+    await sql`insert into visit_672 (visit_no) select n from generate_series(1, 40) n`.execute(
+      there,
+    );
+    await sql`analyze visit_672`.execute(there);
+    await sql`create table fresh_672 (id integer primary key, note text)`.execute(there);
+    const listed = await alice.get(`${ws()}/data-source-tables/erp`);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    const table = (name: string) => listed.body.items.find((one: Any) => one.name === name);
+    expect(table("visit_672")).toMatchObject({
+      rows: { estimate: 40, exact: false },
+      changes: { column: "updated_at", type: "timestamp with time zone" },
+      suggestion: {
+        copy: "changed",
+        by: "updated_at",
+        key: ["visit_no"],
+        reason:
+          "Rows whose updated_at is newer than the last copy, matched on visit_no. The first run copies everything.",
+      },
+    });
+    // Never analyzed: the catalog has no figure, and none is given, not a zero.
+    expect(table("fresh_672")).toMatchObject({
+      rows: null,
+      changes: null,
+      suggestion: { copy: "whole" },
+    });
+  });
+});

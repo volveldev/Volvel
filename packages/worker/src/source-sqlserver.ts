@@ -272,13 +272,42 @@ export function openSqlServerReader(
            where k.object_id = i.object_id and k.index_id = i.index_id and k.key_ordinal > 1)`,
       values,
     );
+    // About how many rows each table holds (#672): the partition statistics where the login may
+    // read them, else the catalog's own figure. A heap or a clustered index, never a count.
+    const counts = await run(
+      db,
+      `if has_perms_by_name(db_name(), 'DATABASE', 'VIEW DATABASE STATE') = 1
+         select o.name, sum(p.row_count)
+         from sys.dm_db_partition_stats p
+         join sys.objects o on o.object_id = p.object_id
+         join sys.schemas s on s.schema_id = o.schema_id
+         where s.name = @schema and o.type = 'U' and p.index_id in (0, 1) ${only}
+         group by o.name
+       else
+         select o.name, sum(p.rows)
+         from sys.partitions p
+         join sys.objects o on o.object_id = p.object_id
+         join sys.schemas s on s.schema_id = o.schema_id
+         where s.name = @schema and o.type = 'U' and p.index_id in (0, 1) ${only}
+         group by o.name`,
+      values,
+    );
+    const rowsOf = new Map(
+      counts.map(([table, rows]) => [table as string, rows === null ? null : Number(rows)]),
+    );
     const keyOf = new Map(keys.map(([table, column]) => [table as string, column as string]));
     const found = new Map<string, SourceTable>();
     for (const [table, name, type, maxLength, precision, scale, nullable] of columns) {
       const at = table as string;
       let one = found.get(at);
       if (!one) {
-        one = { name: at, columns: [], key: keyOf.get(at) ?? null, connector: "sqlserver" };
+        one = {
+          name: at,
+          columns: [],
+          key: keyOf.get(at) ?? null,
+          connector: "sqlserver",
+          rows: rowsOf.get(at) ?? null,
+        };
         found.set(at, one);
       }
       one.columns.push({

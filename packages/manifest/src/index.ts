@@ -65,6 +65,7 @@ export {
 } from "./bundle-check.js";
 export { INCOMPLETE, PARSE_SENTENCE, type ParserError, plainParseError } from "./cel-errors.js";
 export * from "./connector-readers.js";
+export * from "./copy-suggestion.js";
 export {
   columnValueSchema,
   columnValueType,

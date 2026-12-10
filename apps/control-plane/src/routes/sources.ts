@@ -36,8 +36,11 @@ import {
   type SourceConfig,
   setUpAgainWords,
   sourceConfigIssues,
+  sourceCopyFacts,
   sourceTable,
+  sourceTableCounts,
   sourceTables,
+  type TableCounts,
 } from "../kernel/data/sources.js";
 import { sqlserverReadNote } from "../kernel/data/sources-sqlserver.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
@@ -46,6 +49,7 @@ import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.j
 import type { Kernel } from "../kernel/kernel.js";
 import { UUID } from "../kernel/pages/locate.js";
 import { likeTerm, pageOf, SearchPageQuery } from "../pagination.js";
+import { CopyFactsFields } from "./copy-facts.js";
 import { parseRowsQuery, RowsPage, RowsQuery, toRowsPage, WildParams, wildPath } from "./data.js";
 import {
   AnyObject,
@@ -577,6 +581,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                       writable: Type.Boolean(),
                     }),
                   ),
+                  ...CopyFactsFields,
                 }),
               ),
             }),
@@ -603,8 +608,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             items: read.items,
           };
         }
-        const { tables, note } = await onSource(params, path, async (source) => ({
+        const { tables, counts, note } = await onSource(params, path, async (source) => ({
           tables: await sourceTables(source.db, source.schema),
+          // How many rows each holds, from the catalog, and its time columns (#672). A catalog
+          // that will not say leaves the tables listed, uncounted.
+          counts: await sourceTableCounts(source.db, source.schema).catch(
+            () => new Map<string, TableCounts>(),
+          ),
           // A SQL Server that allows no snapshot read: its copies may mix rows (decision 0023 §5).
           note: source.connector === "sqlserver" ? await sqlserverReadNote(source.db) : undefined,
         }));
@@ -625,6 +635,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               hasDefault,
               writable,
             })),
+            ...sourceCopyFacts(table, counts.get(table.name)),
           })),
         };
       },

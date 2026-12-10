@@ -136,6 +136,8 @@ export interface SourceColumn {
   precision?: number;
   scale?: number;
   nullable: boolean;
+  /** MySQL: the engine sets it whenever the row changes (`ON UPDATE CURRENT_TIMESTAMP`). */
+  onUpdate?: boolean;
 }
 
 /** A table (or view) of the source's schema. */
@@ -148,6 +150,11 @@ export interface SourceTable {
   engine?: string;
   /** The connector it was read from, when not Postgres (decision 0026's history keeps it). */
   connector?: "mysql" | "sqlserver";
+  /**
+   * About how many rows it holds, as the engine's catalog says (#672), never counted: null when
+   * the catalog has no figure (a Postgres table never analyzed, a view).
+   */
+  rows?: number | null;
 }
 
 /**
@@ -601,6 +608,24 @@ export function openSourceReader(
        having count(*) = 1`,
       [schema, tables ?? null],
     );
+    // About how many rows each holds, from the catalog (#672): -1 is "never analyzed", as is a
+    // 0 no analysis has given (before Postgres 14). A view has no figure.
+    const counts = await db.query<{ table: string; rows: string | null }>(
+      `select c.relname as "table",
+         case when c.relkind not in ('r', 'p', 'm') or c.reltuples < 0 then null
+           when c.reltuples = 0 and coalesce(s.last_analyze, s.last_autoanalyze) is null then null
+           else c.reltuples::float8 end as rows
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+       left join pg_stat_all_tables s on s.relid = c.oid
+       where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
+         and ($2::text[] is null or c.relname = any($2::text[]))`,
+      [schema, tables ?? null],
+    );
+    // Its values come as text, as every value this reader reads does.
+    const rowsOf = new Map(
+      counts.rows.map((row) => [row.table, row.rows === null ? null : Number(row.rows)]),
+    );
     const found = new Map<string, SourceTable>();
     for (const row of columns.rows) {
       let table = found.get(row.table);
@@ -609,6 +634,7 @@ export function openSourceReader(
           name: row.table,
           columns: [],
           key: keys.rows.find((key) => key.table === row.table)?.key ?? null,
+          rows: rowsOf.get(row.table) ?? null,
         };
         found.set(row.table, table);
       }
