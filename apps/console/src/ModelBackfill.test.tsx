@@ -403,6 +403,8 @@ test("a pipeline's Backfill… opens on nothing picked, with what reads it ticke
   ).toHaveProperty("checked", true);
   // The cell the keyboard starts on is today, the newest that can be picked.
   expect(
-    within(sheet).getByRole("gridcell", { name: /^10 December 2026/ }).getAttribute("tabindex"),
+    within(sheet)
+      .getByRole("gridcell", { name: /^10 December 2026/ })
+      .getAttribute("tabindex"),
   ).toBe("0");
 });
