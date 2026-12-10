@@ -22,7 +22,7 @@ Under the title, one sentence ("Each pipeline is a set of models that build tabl
 | --- | --- |
 | **List** and **Lineage** | **List** is this list. **Lineage** shows the same pipelines as [lanes](#lineage). The choice is in the address and kept for you in each tenant. |
 | **New pipeline** | Asks for a name and what the pipeline is for, then **Create draft and open** saves a draft of its `pipeline.yaml` and opens it in the list, with **Add its first model**. Shown in a dev workspace. Grayed without `resource:write`. |
-| **Model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace. Grayed without `resource:write`. |
+| **Model** | Opens [New model](model-editor#a-new-model), a dialog over the list, outside any pipeline. Shown in a dev workspace. Grayed without `resource:write`. |
 | **Find a pipeline, model or table** | Keeps the pipelines whose name or description holds the words typed, and those with a model whose path, or a table it reads, holds them. A pipeline found by one of its models is opened, with the model marked. The words are in the address (`?q=`). |
 | **Show** | Chips that filter the list: **All**, **Needs attention** (a model's last run failed, its tests failed, it was blocked, or it is stale) and **Has drafts**. Each carries a count. **Needs attention** opens each pipeline it keeps, with the models that need attention marked. The choice is in the address (`?filter=`). |
 | The chevron | Opens the pipeline's models under its row, or closes them. A press elsewhere on the row does the same. Which pipelines are open is in the address (`?open=vetbase,revenue`), so a reload, Back and a shared link keep them open. |

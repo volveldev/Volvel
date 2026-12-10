@@ -2,9 +2,13 @@ import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
 import {
   checksPass,
+  copyTable,
+  createAndOpen,
   doneWith,
+  inNewPipeline,
   modelSheet,
   modelTab,
+  newModelDialog,
   pickUpdates,
   segment,
   setKey,
@@ -157,26 +161,19 @@ async function complete(path: string, extra: Row) {
   });
 }
 
-/** New model on Build › Pipelines, in this run's folder: made, and its editor open. */
-async function newModel(name: Name, options: { language?: string; reads?: string } = {}) {
+/** New model on Build › Pipelines, in this run's folder: made, and its editor open (#678). */
+async function newModel(name: Name, options: { language?: string } = {}) {
   const path = mine(name);
   const first = made.length === 0;
   const query = new URLSearchParams({
     ...(first ? {} : { folder: FOLDER }),
     ...(options.language ? { language: options.language } : {}),
   });
-  await page.goto(`${L}/pipelines/new${query.size ? `?${query}` : ""}`);
-  await expect(page.getByRole("heading", { name: "New model" })).toBeVisible();
-  if (first) {
-    await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
-    await page.getByLabel("Folder", { exact: true }).fill(FOLDER);
-  } else {
-    await expect(page.getByLabel("Pipeline", { exact: true })).toHaveValue(FOLDER);
-  }
-  await page.getByLabel("Name").fill(path.split("/")[1] as string);
-  if (options.reads) await page.getByLabel("Reads").selectOption(options.reads);
-  await page.getByRole("button", { name: "Make the model" }).click();
-  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${path}$`));
+  const dialog = await newModelDialog(page, `${L}/pipelines/new${query.size ? `?${query}` : ""}`);
+  if (first) await inNewPipeline(page, dialog, FOLDER);
+  else await expect(dialog.getByRole("heading", { name: `New model in ${FOLDER}` })).toBeVisible();
+  await dialog.getByLabel("Name").fill(path.split("/")[1] as string);
+  await createAndOpen(page, dialog, path);
   made.push(path);
 }
 
@@ -265,7 +262,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
   // The history of the clinics' hours: Keep each version, keyed on the clinic, opening a version
   // when the hours change.
   const hours = await repository("hours");
-  await newModel("hours", { reads: "clinics" });
+  await newModel("hours");
   await paste(String(hours.sql));
   await expect(checksPass(page)).toBeVisible();
   let drawer = await updates();
@@ -309,22 +306,20 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
 
   const pairs: Name[] = ["hours", "orders", "lines"];
   if (vetbase) {
-    // The extract: VetBase's visits, from New model › Extract from a data source, merged on
+    // The extract: VetBase's visits, from New model › Copy a table, merged on
     // VetBase's own key, its local times read as Pacific, reading only the rows changed since.
     const visits = await repository("visits");
-    await page.goto(`${L}/pipelines/new?language=extract&source=old-records&folder=${FOLDER}`);
-    await expect(page.getByRole("radio", { name: "Extract from a data source" })).toBeChecked();
+    const dialog = await newModelDialog(
+      page,
+      `${L}/pipelines/new?language=extract&source=old-records&folder=${FOLDER}`,
+    );
     // The tables come from a worker: read them if no worker has yet.
-    const tables = page.getByRole("navigation", { name: "Tables of old-records" });
-    if (!(await tables.isVisible())) {
-      await page.getByRole("button", { name: /^Read the tables/ }).click();
-    }
-    await tables.getByRole("button", { name: /\bvisit\b/ }).click({ timeout: 90_000 });
-    await expect(page.getByLabel("Pipeline", { exact: true })).toHaveValue(FOLDER);
-    await page.getByLabel("Name").fill("visits");
-    await page.getByRole("combobox", { name: "How it updates" }).selectOption("merge");
-    await page.getByRole("button", { name: "Make the model" }).click();
-    await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${mine("visits")}$`));
+    await copyTable(dialog, "old-records", "visit");
+    // A key and updated_at: only the changed rows, merged on visit_no, chosen already (#672).
+    await expect(dialog.getByLabel("Only changed rows")).toBeChecked();
+    await expect(dialog.getByRole("heading", { name: `New model in ${FOLDER}` })).toBeVisible();
+    await dialog.getByLabel("Name").fill("visits");
+    await createAndOpen(page, dialog, mine("visits"));
     made.push(mine("visits"));
     const copied = page.getByRole("region", { name: "Its columns from the source" });
     // Volvel adds an updated_at of its own: the source's starts as changed_at.

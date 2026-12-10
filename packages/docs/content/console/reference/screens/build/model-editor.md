@@ -7,7 +7,7 @@ since: "0.10"
 
 The model editor is where a model is written. A model is one `SELECT` over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. It is the same workbench as [Queries](../data/queries): the table browser on the left, the SQL in the middle with the checks of a deploy run as you type, and the rows under it. Beside them, the rail says in sentences how the model updates, when it runs, what it reads and what reads it, its columns, its tests and who sees its rows.
 
-The editor opens from **New model** and **New model here** on [the Pipelines screen](pipelines), from a model's name there, from **Open model** on [a pipeline's page](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**, and fills the window: the section's own list folds away. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+The editor opens from [New model](#a-new-model), from a model's name on [the Pipelines screen](pipelines), from **Open model** on [a pipeline's page](pipeline-graph), from **New model reading this** on a table's page, and from a link on a table or model the editor names. It is in the **Build** area, under **Pipelines**, and fills the window: the section's own list folds away. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
 A model is written in a dev workspace and promoted to a production one. A production workspace shows the model as it is deployed, read only, with the notice "Models are written in a dev workspace and promoted to this one, so they are not changed here."
 
@@ -15,22 +15,32 @@ A model is written in a dev workspace and promoted to a production one. A produc
 
 ## A new model
 
-**New model** opens a form, at `pipelines/new`, that makes the model as a draft and then opens it in the editor. `?folder=` chooses the pipeline (`~` for the top level), and `?reads=` chooses the table it reads.
+**New model** opens a dialog over the page you are on. It makes the model as a draft and opens it in the editor. It opens from **Model** and an empty pipeline's **New model** on [the Pipelines screen](pipelines), from **+ Model** on [a pipeline's page](pipeline-graph), from **Model** on the workspace lineage, from **New model reading this** on a table's page, from a data source's **Make an extract**, and from **New model** where a model is not found. Opened from inside a pipeline, it starts in that pipeline and says so in its title, "New model in *pipeline*". The old address, `pipelines/new`, still opens it: `?folder=` chooses the pipeline (`~` for the top level), `?language=typescript` starts on Code, `?language=extract&source=` starts on Copy a table with the source chosen, and `?reads=` starts the SQL on a table. A reload does not keep the dialog open.
 
-| Field | What it takes |
+Three cards say what the model is. The first is chosen and has the focus. The arrow keys move between them, and Enter takes the one with the focus and moves to **Name**.
+
+| Card | What the model starts as |
 | --- | --- |
-| **Pipeline** | The folder the model is in. **None: at the top**, one of the workspace's folders, or **A new folder…**. The first folder is chosen until you say otherwise. A folder that does not exist yet is said to be new: "*folder* is a new pipeline: this is its first model." |
-| **Folder** | Only for **A new folder…**: its name. |
-| **Name** | The model's name. Its path, and its derived table's, is the folder and this name. The hint shows it. A path takes lowercase letters, digits, `-` and `_`, with `/` between folders; any other gives "Lowercase letters, digits, - and _, with / between folders." |
-| **Reads** | The table its `SELECT` starts from, or **No table yet**. It can read more once the model is made. |
-| **How it updates** | **Rebuild the whole table**, **Add new rows** or **Update rows by key**. |
-| **Key** | Only for **Update rows by key**, when a table is chosen: the column that says which row a row is. |
-| **Make the model** | Saves the draft and opens it. The console says "*path* is made as a draft." |
-| **Cancel** | Goes back. |
+| **SQL** | "A SELECT over this workspace's tables." The editor opens on `select * from`, with the tables beside it. From a table's page, it starts as a select of that table's columns. |
+| **Code** | "TypeScript that yields rows." The editor opens on TypeScript that declares its output and yields one row. Without `code:write` the card is grayed and says "Writing code here takes code:write". |
+| **Copy a table** | "From a data source, so SQL can join it." See [Copy a table](#copy-a-table). |
 
-**Written in** chooses **SQL**, **Code** or **Extract from a data source** (`?language=extract`). An extract has no **Reads**: it asks for **Data source**, one bound in this workspace, and its table, from the list a worker last read (`?source=` and `?table=` keep them in the address, so a data source's page can link here with its own chosen). The name starts as the table's. Its **Key**, for a merge, is one of the table's columns. See [An extract](#an-extract).
+| Control | What it does |
+| --- | --- |
+| **Name** | The model's name, after its pipeline, which is shown before the field. Its path, and its derived table's, is the pipeline and this name. A path takes lowercase letters, digits, `-` and `_`; any other gives "Lowercase letters, digits, - and _.". A path already in use says "*path* is taken. Try *name*_2." on the field. |
+| The pipeline, at the foot | "In *pipeline* · change", or **Pick a pipeline** when it opened outside one. Its menu has the workspace's pipelines, **Not in a pipeline**, and **New pipeline…**, which asks for **New pipeline**, its name. A name some pipeline has already says "There is a pipeline *name* already. Choose it instead." Creating with none picked says "Pick a pipeline, or Not in a pipeline." |
+| **Create draft and open** | Saves the draft and opens it. The console says "*path* is made as a draft." A refusal other than the name is said in the dialog, and nothing is made. |
+| **Cancel**, Esc | Closes it. Nothing is made, and the focus goes back to what opened it. |
 
-A path already in use is refused with the server's words, shown above the buttons. Without `resource:write` the form is disabled and says what is needed. In a production workspace it says "Models are written in a dev workspace and promoted to this one."
+Under the cards, one sentence says what it builds: "Builds the table *path*…", and what the editor starts with.
+
+### Copy a table
+
+The list is the tables of a data source set up in this workspace, as a worker last read them, by name, each with "About *N* rows" or "Rows not counted yet", its key and its column that says when a row changed. A search field shows from 11 tables. The source starts as the one asked for, else the one the pipeline's last extract copies, else the first set up here; **change** chooses another (one declared but not set up here is grayed and says "Not set up in this workspace"). **read again** asks a worker to read its tables again. With no source set up it says "No data source is set up in this workspace. Set one up on Data sources." With no tables read yet it says "No worker has read the tables of *source* yet." and has **Read the tables**. A worker that does not answer, or cannot read the source, is said as on [the data source's page](../data/data-sources).
+
+**Each run copies** is chosen from the table: **Only changed rows** for a table with a key and a column that says when a row changed, merging on the key and reading only the rows changed since the last run; **The whole table** otherwise, with the reason under it ("No column says when a row changed, so each run copies the whole table."). The name starts as the table's. The foot says which settings the model is made with, as "Writes extract · writeMode · mergeKey · incremental". Its columns and their names in the table are set in the editor, under [An extract](#an-extract).
+
+Without `resource:write` the dialog says "Making a model takes resource:write." and makes nothing. In a production workspace it says "Models are written in a dev workspace and promoted to this one."
 
 ## Controls
 
@@ -174,7 +184,7 @@ On [a pipeline's page](pipeline-graph) the source's table is a dashed card of it
 | Action | Needs |
 | --- | --- |
 | Open a model, and the checks | `resource:read` |
-| Change it, the name and path, Discard draft, Remove, Take over, Make the model, Deploy draft | `resource:write`, in a dev workspace |
+| Change it, the name and path, Discard draft, Remove, Take over, Create draft and open, Deploy draft | `resource:write`, in a dev workspace |
 | Preview | `sql:read` |
 | An extract's tables and its preview | `data_source:read` |
 | Its status, its last run and its next runs | `model_run:read` |

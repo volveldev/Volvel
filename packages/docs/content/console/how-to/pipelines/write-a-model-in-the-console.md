@@ -18,10 +18,9 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in the Sand
 ## Make the model
 
 :::steps
-1. Open **Build**, then **Pipelines**, then **New model**.
-2. In **Pipeline**, choose `revenue`, or choose **A new folder…** and give a **Folder**. Under **Name**, type `paid_by_clinic`. The page says "Its path, and its derived table's, is revenue/paid_by_clinic."
-3. In **Reads**, choose `invoices`. In **How it updates**, choose **Update rows by key**. **Key** lists the columns of `invoices`: leave the first one for now.
-4. Press **Make the model**. A message says "revenue/paid_by_clinic is made as a draft." and the editor opens. The header says "Draft, never deployed" and **In the console**, and the SQL is `select` over every column of `invoices`.
+1. Open **Build**, then **Pipelines**, and press **Model** (or, on the `invoices` table's page, **New model reading this**). The dialog New model opens with **SQL** chosen.
+2. At the foot, choose **Pick a pipeline**, then `revenue`, or **New pipeline…** and give its name. Under **Name**, type `paid_by_clinic`. The dialog says "Builds the table revenue/paid_by_clinic."
+3. Press **Create draft and open**. A message says "revenue/paid_by_clinic is made as a draft." and the editor opens. The header says "Draft, never deployed" and **In the console**, and the SQL starts as `select * from`.
 :::
 
 ## Write the SELECT
@@ -40,14 +39,14 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in the Sand
    ```
 
    Name each column as you want the table's column to be called. **READS** in the settings on the right lists `invoices` and `clinics`.
-2. Read the line above the SQL. It says "Passes the checks a deploy runs." or "1 problem a deploy would refuse." A problem is listed under the SQL. Here the key is wrong: the settings say it names `number`, which the `SELECT` does not give, and that it gives `clinic`, `paid_invoices` and `paid_cents`. A table that is not there is marked on its line, with buttons such as **Use** *name* for the nearest names.
+2. Read the line above the SQL. It says "Passes the checks a deploy runs." or "1 problem a deploy would refuse." A problem is listed under the SQL. A table that is not there is marked on its line, with buttons such as **Use** *name* for the nearest names.
 3. Press **Preview**, or :kbd[Ctrl+Enter] in the SQL. Under it you see **Its table's columns**, with their types, and the rows: `northside`, `riverside` and `hilltop`, each with its count and its total. The preview runs on a sample of up to 1,000 rows, reads as you do, and stops after 15 seconds.
 :::
 
 ## Say how it writes, and what it must hold
 
 :::steps
-1. In the rail, press the **How it updates** sentence. Under **Update rows by key**, in **Key**, press `number` to take it out and `clinic` to put it in. The rail reads "Updates rows by clinic." Each run now changes the row of a clinic that has one, and adds one that does not.
+1. In the rail, press the **How it updates** sentence. Choose **Update rows by key**, and in **Key** choose `clinic`. The rail reads "Updates rows by clinic." Each run now changes the row of a clinic that has one, and adds one that does not.
 2. On the **Tests** tab, press **+ Test** and choose **Unique**. In **Columns, taken together**, choose `clinic`, and press **Add test**. The test reads "Each clinic appears once", and "the key already makes this true". A run whose rows break a test keeps the rows the table had.
 3. Under **About**, in **What it is for**, say what the table is. Under **Columns**, a note for each column is optional.
 4. Press **Save**. A message says "revenue/paid_by_clinic is saved as a draft. It is checked again when it is deployed." and the line above the SQL says "Passes the checks a deploy runs."

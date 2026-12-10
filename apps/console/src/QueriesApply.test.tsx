@@ -90,7 +90,9 @@ describe("Apply in the open query editor", () => {
     );
     // Saved by Save, as typing is.
     expect(puts).toEqual([]);
+    // Save ▾, then Save query (#678).
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({ description: "Fees by reader", sql: "select 2 as n" });
   });

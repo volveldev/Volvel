@@ -1,6 +1,16 @@
 import { signInAs } from "./as.ts";
 import { fernhillRows, fernhillTenant } from "./fernhill.ts";
-import { addTest, checksPass, doneWith, modelSheet, pickUpdates, setKey } from "./model-editor.ts";
+import {
+  addTest,
+  checksPass,
+  createAndOpen,
+  doneWith,
+  inNewPipeline,
+  modelSheet,
+  newModelDialog,
+  pickUpdates,
+  setKey,
+} from "./model-editor.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -175,13 +185,12 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     .or(page.getByRole("button", { name: "New model" }))
     .first()
     .click();
-  await expect(page.getByRole("heading", { name: "New model" })).toBeVisible();
-  await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
-  await page.getByLabel("Folder", { exact: true }).fill(FOLDER);
-  await page.getByLabel("Name").fill(DAILY);
-  await page.getByLabel("Reads").selectOption("invoices");
-  await page.getByRole("button", { name: "Make the model" }).click();
-  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${FOLDER}/${DAILY}$`));
+  // New model (#678): SQL, in a new pipeline, named; what it reads comes from the SQL.
+  const dialog = page.getByRole("dialog", { name: /^New model/ });
+  await expect(dialog).toBeVisible();
+  await inNewPipeline(page, dialog, FOLDER);
+  await dialog.getByLabel("Name").fill(DAILY);
+  await createAndOpen(page, dialog, `${FOLDER}/${DAILY}`);
 
   await pasteSql(daily.sql);
   const reads = page.getByRole("list", { name: "Tables it reads" });
@@ -212,11 +221,10 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await expect(page.getByText(`${FOLDER}/${DAILY} is saved as a draft.`)).toBeVisible();
 
   // The summary, in the same pipeline, reading the daily model's table by its path.
-  await page.goto(`${L}/pipelines/new?folder=${FOLDER}`);
-  await expect(page.getByLabel("Pipeline", { exact: true })).toHaveValue(FOLDER);
-  await page.getByLabel("Name").fill(SUMMARY);
-  await page.getByRole("button", { name: "Make the model" }).click();
-  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${FOLDER}/${SUMMARY}$`));
+  const next = await newModelDialog(page, `${L}/pipelines/new?folder=${FOLDER}`);
+  await expect(next.getByRole("heading", { name: `New model in ${FOLDER}` })).toBeVisible();
+  await next.getByLabel("Name").fill(SUMMARY);
+  await createAndOpen(page, next, `${FOLDER}/${SUMMARY}`);
   await pasteSql(summary.sql.replace(`"${REPO}/${DAILY}"`, `"${FOLDER}/${DAILY}"`));
   // The check has caught up with the SQL once it lists the table it reads.
   await expect(reads.getByRole("link", { name: `${FOLDER}/${DAILY}` })).toBeVisible();

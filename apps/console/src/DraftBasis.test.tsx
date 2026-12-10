@@ -76,6 +76,7 @@ describe("Queries save on the draft they opened", () => {
     const box = (await screen.findByLabelText("The query")) as HTMLTextAreaElement;
     await waitFor(() => expect(box.value).toBe("select 2 where a = $1"));
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]?.body).toMatchObject({
       kind: "query",
@@ -121,6 +122,7 @@ describe("Queries save on the draft they opened", () => {
     // The discarded text is gone from the editor: it shows the query as deployed again.
     await waitFor(() => expect(box.value).toBe("select 1"));
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]?.body).toMatchObject({ body: { sql: "select 1" } });
     expect(sent("PUT")[0]?.body).not.toHaveProperty("revision");

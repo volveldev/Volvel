@@ -87,6 +87,59 @@ export async function saveModel(page: Page, path: string) {
   await expect(page.getByText(`${path} is saved as a draft.`)).toBeVisible();
 }
 
+/**
+ * New model (#678): a dialog over the page, with three cards (SQL, Code, Copy a table), the
+ * pipeline at its foot and a name. Opened at its old address, which names where it starts:
+ * `pipelines/new?folder=…&language=typescript|extract&source=…`.
+ */
+export async function newModelDialog(page: Page, address: string): Promise<Locator> {
+  await page.goto(address);
+  const dialog = page.getByRole("dialog", { name: /^New model/ });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Puts the new model in a pipeline the workspace has. */
+export async function inPipeline(page: Page, dialog: Locator, name: string) {
+  await dialog
+    .getByRole("button", { name: "Pick a pipeline" })
+    .or(dialog.getByRole("button", { name: "Change the pipeline" }))
+    .click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: `New model in ${name}` })).toBeVisible();
+}
+
+/** Puts the new model in a new pipeline, named in the dialog. */
+export async function inNewPipeline(page: Page, dialog: Locator, name: string) {
+  await dialog
+    .getByRole("button", { name: "Pick a pipeline" })
+    .or(dialog.getByRole("button", { name: "Change the pipeline" }))
+    .click();
+  await page.getByRole("menuitem", { name: "New pipeline…" }).click();
+  await dialog.getByLabel("New pipeline", { exact: true }).fill(name);
+}
+
+/**
+ * Copy a table: chooses a source's table from what a worker read of it, asking for a read when
+ * the table is not listed yet.
+ */
+export async function copyTable(dialog: Locator, source: string, table: string) {
+  const tables = dialog.getByRole("radiogroup", { name: `Tables of ${source}` });
+  const row = tables.getByRole("radio", { name: new RegExp(`^${table}\\b`) });
+  const read = dialog
+    .getByRole("button", { name: /^Read the tables/ })
+    .or(dialog.getByRole("button", { name: "read again" }));
+  await expect(tables.or(read).first()).toBeVisible({ timeout: 30_000 });
+  if (!(await row.isVisible())) await read.first().click();
+  await row.click({ timeout: 90_000 });
+}
+
+/** Creates the model the dialog describes, and waits for its editor. */
+export async function createAndOpen(page: Page, dialog: Locator, path: string) {
+  await dialog.getByRole("button", { name: "Create draft and open" }).click();
+  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${path}$`));
+}
+
 /** The line that says the checks a deploy runs pass. */
 export const checksPass = (page: Page) => page.getByText("Checks pass", { exact: true });
 

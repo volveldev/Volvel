@@ -82,6 +82,7 @@ import {
 import { impactOf } from "./impact.tsx";
 import { doesWords, ModelCard, modelStartWords } from "./ModelCard.tsx";
 import { RunMenu } from "./ModelRun.tsx";
+import { openNewModel } from "./newModel.ts";
 import { PipelinePause } from "./PipelinePause.tsx";
 import {
   builtWords,
@@ -96,7 +97,6 @@ import {
 import {
   type ListGraph,
   type ModelResource as ListResource,
-  newModelHref,
   pipelineHref,
   pipelineRows,
   pipelinesHref,
@@ -469,7 +469,6 @@ export function PipelinePage({
               <ModelsTab
                 rows={rows}
                 pipeline={pipeline}
-                link={link}
                 path={path}
                 view={view}
                 tablet={tablet}
@@ -689,7 +688,7 @@ function HeaderActions({
           {
             label: "Add a model",
             icon: <Plus aria-hidden="true" size={14} />,
-            onSelect: () => navigate(newModelHref(link, path)),
+            onSelect: () => openNewModel({ pipeline: path }),
           },
         ]
       : []),
@@ -726,7 +725,7 @@ function HeaderActions({
   return (
     <span className="flex flex-wrap items-center gap-2">
       {writable && tablet ? (
-        <Button onClick={() => navigate(newModelHref(link, path))}>
+        <Button onClick={() => openNewModel({ pipeline: path })}>
           <Plus size={14} aria-hidden />
           Model
         </Button>
@@ -769,7 +768,6 @@ function HeaderActions({
 function ModelsTab({
   rows,
   pipeline,
-  link,
   path,
   view,
   tablet,
@@ -786,7 +784,6 @@ function ModelsTab({
 }: {
   rows: PageRow[];
   pipeline: Pipeline;
-  link: string;
   path: string;
   view: View;
   tablet: boolean;
@@ -809,7 +806,7 @@ function ModelsTab({
           text="A model is a SELECT whose rows become a table. This pipeline runs its models in the order they read each other."
           action={
             writable ? (
-              <Button variant="primary" onClick={() => navigate(newModelHref(link, path))}>
+              <Button variant="primary" onClick={() => openNewModel({ pipeline: path })}>
                 <Plus size={14} aria-hidden />
                 Model
               </Button>

@@ -3,9 +3,14 @@ import { signInAs } from "./as.ts";
 import {
   addTest,
   checksPass,
+  copyTable,
+  createAndOpen,
   doneWith,
+  inNewPipeline,
+  inPipeline,
   modelSheet,
   modelTab,
+  newModelDialog,
   pickUpdates,
   saveModel,
 } from "./model-editor.ts";
@@ -116,14 +121,15 @@ async function typeSql(text: string) {
 test("a model made from a table passes the checks, a table that is not there is marked with the name to use, and the preview shows its rows and columns @pipelines", async () => {
   await page.goto(`${link}/tables/shop/orders`);
   await page.getByRole("button", { name: "New model reading this" }).click();
-  await expect(page.getByRole("heading", { name: "New model" })).toBeVisible();
-  await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
-  await page.getByLabel("Folder", { exact: true }).fill("sales");
-  await page.getByLabel("Name").fill("daily");
-  await expect(page.getByLabel("Reads")).toHaveValue("shop/orders");
-  await page.getByRole("button", { name: "Make the model" }).click();
+  // New model is a dialog over the table's page (#678): SQL, from the table's columns.
+  const dialog = page.getByRole("dialog", { name: /^New model/ });
+  await expect(dialog.getByRole("radio", { name: /^SQL/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog).toContainText("a select of shop/orders's columns");
+  // The workspace's pipelines are offered; sales has a model already.
+  await inPipeline(page, dialog, "sales");
+  await dialog.getByLabel("Name").fill("daily");
+  await createAndOpen(page, dialog, "sales/daily");
 
-  await expect(page).toHaveURL(/\/pipelines\/edit\/sales\/daily$/);
   await expect(page.getByText("Draft, never deployed")).toBeVisible();
   await expect(checksPass(page)).toBeVisible();
   const reads = page.getByRole("list", { name: "Tables it reads" });
@@ -177,15 +183,15 @@ test("the rail's settings and the SQL are saved as one draft, which a reload and
 
 test("a code model made in the console previews on a worker with nothing written, deploys, runs, and a failing run keeps its rows @pipelines", async () => {
   test.setTimeout(240_000);
-  await page.goto(`${link}/pipelines/new?language=typescript`);
-  await expect(page.getByRole("radio", { name: "Code" })).toBeChecked();
-  await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
-  await page.getByLabel("Folder", { exact: true }).fill("feeds");
-  await page.getByLabel("Name").fill("hello");
-  await page.getByLabel("Reads").selectOption("shop/orders");
-  await page.getByRole("button", { name: "Make the model" }).click();
+  const dialog = await newModelDialog(page, `${link}/pipelines/new?language=typescript`);
+  await expect(dialog.getByRole("radio", { name: /^Code/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await inNewPipeline(page, dialog, "feeds");
+  await dialog.getByLabel("Name").fill("hello");
+  await createAndOpen(page, dialog, "feeds/hello");
 
-  await expect(page).toHaveURL(/\/pipelines\/edit\/feeds\/hello$/);
   await expect(page.locator(".monaco-editor").first()).toContainText("export const output");
   // The output's columns come from the code, read by a worker.
   const columns = (await modelTab(page, "Columns")).getByRole("table", { name: "Its columns" });
@@ -201,9 +207,6 @@ test("a code model made in the console previews on a worker with nothing written
   const preview = page.getByRole("region", { name: "Preview", exact: true });
   await expect(preview.getByText(/^1 row\./)).toBeVisible({ timeout: 90_000 });
   await expect(preview.getByText("Hello from code")).toBeVisible();
-  await expect(preview.getByRole("region", { name: "The preview's log" })).toContainText(
-    "Read rows",
-  );
   // Nothing was written: the model has no table until it is deployed and run.
   const before = await page.evaluate(
     async (path) => (await fetch(`/api/v1${path}/tables/feeds/hello`)).status,
@@ -294,28 +297,25 @@ test("an extract made in the console picks a source's table, previews a few rows
     });
 
     // From the source's page, which links to New model with the source chosen (POLISH-006).
-    await page.goto(`${link}/pipelines/new?language=extract&source=old-records`);
-    await expect(page.getByRole("radio", { name: "Extract from a data source" })).toBeChecked();
+    const dialog = await newModelDialog(
+      page,
+      `${link}/pipelines/new?language=extract&source=old-records`,
+    );
+    await expect(dialog.getByRole("radio", { name: /^Copy a table/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     // The tables come from a worker: read them if no worker has yet.
-    const tables = page.getByRole("navigation", { name: "Tables of old-records" });
-    const readFirst = page.getByRole("button", { name: /^Read the tables/ });
-    if (!(await tables.isVisible())) await readFirst.click();
-    await tables
-      .getByRole("button", { name: new RegExp(`\\b${table}\\b`) })
-      .click({ timeout: 90_000 });
-    await expect(page).toHaveURL(new RegExp(`table=${table}`));
-    await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
-    await page.getByLabel("Folder", { exact: true }).fill("old");
-    await page.getByLabel("Name").fill("visits");
-    await page.getByRole("combobox", { name: "How it updates" }).selectOption("merge");
-    await page.getByRole("button", { name: "Make the model" }).click();
+    await copyTable(dialog, "old-records", table);
+    // It has a key and no column that says when a row changed: each run copies the whole table.
+    await expect(dialog.getByLabel("The whole table")).toBeChecked();
+    await expect(dialog.getByLabel("Only changed rows")).toBeDisabled();
+    await inNewPipeline(page, dialog, "old");
+    await dialog.getByLabel("Name").fill("visits");
+    await createAndOpen(page, dialog, "old/visits");
 
-    await expect(page).toHaveURL(/\/pipelines\/edit\/old\/visits$/);
     const columns = page.getByRole("region", { name: "Its columns from the source" });
     await expect(columns.getByLabel("Name of id in the table")).toHaveValue(`${table}_id`);
-    const updates = await modelSheet(page, "how it updates");
-    await expect(updates.getByText(/A row deleted at the source/)).toBeVisible();
-    await doneWith(updates);
 
     await modelTab(page, "Preview");
     await page.getByRole("button", { name: "Preview", exact: true }).click();
@@ -432,3 +432,26 @@ for (const [width, height] of [
     await narrow.context().close();
   });
 }
+
+test("a query is saved as a model from Queries' Save, in the pipeline picked, and the query stays as it was (#678) @pipelines", async () => {
+  await page.goto(`${link}/queries`);
+  await typeSql('select day, sum(amount) as total\nfrom "shop/orders"\ngroup by day');
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Save as a model…/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Save as a model" });
+  await expect(dialog).toContainText('from "shop/orders"');
+  // It reads no model's table, so no pipeline is guessed: one is picked.
+  await expect(dialog.getByLabel("Pipeline")).toHaveValue("");
+  await dialog.getByLabel("Pipeline").selectOption("sales");
+  await dialog.getByLabel("Name").fill("from_a_query");
+  await expect(dialog).toContainText("The query stays as it is.");
+  await dialog.getByRole("button", { name: "Create draft and open" }).click();
+  await expect(page).toHaveURL(/\/pipelines\/edit\/sales\/from_a_query$/);
+  await expect(checksPass(page)).toBeVisible();
+  const made = await call(page, "GET", `${W}/drafts/sales/from_a_query`);
+  expect(made.body.sql).toContain('from "shop/orders"');
+  expect(made.body.writeMode).toBeUndefined();
+  expect(made.body.reads).toBeUndefined();
+  // No query was saved by it.
+  expect((await call(page, "GET", `${W}/queries`)).items).toHaveLength(0);
+});

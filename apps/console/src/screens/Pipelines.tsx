@@ -19,6 +19,7 @@ import {
 } from "../kit/pipelines.tsx";
 import { Code, DraftMark, lookUp, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
+import { openNewModel } from "../pipelines/newModel.ts";
 import {
   folderName,
   type ListGraph,
@@ -27,7 +28,6 @@ import {
   modelMatches,
   modelStartWords,
   needsAttention,
-  newModelHref,
   type PipelineModel,
   type PipelineRow,
   pipelineHref,
@@ -182,7 +182,7 @@ export function Pipelines({
     .sort((a, b) => a.at.localeCompare(b.at))[0];
 
   const newModel = (
-    <Button variant="primary" aria-label="New model" onClick={() => navigate(newModelHref(link))}>
+    <Button variant="primary" aria-label="New model" onClick={() => openNewModel()}>
       <Plus aria-hidden="true" size={16} />
       Model
     </Button>
@@ -620,7 +620,7 @@ function PipelineRows({
                   <Button
                     size="small"
                     aria-label={`New model in ${name}`}
-                    onClick={() => navigate(newModelHref(link, row.folder))}
+                    onClick={() => openNewModel({ pipeline: row.folder })}
                   >
                     <Plus aria-hidden="true" size={14} />
                     Model

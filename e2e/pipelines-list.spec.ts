@@ -179,8 +179,12 @@ test("New pipeline saves a draft of its pipeline.yaml, and opens it in place to 
   const models = page.getByRole("list", { name: "The models of billing" });
   await expect(models.getByText("Add its first model.")).toBeVisible();
   await expect(page.getByText("Invoices per clinic")).toBeVisible();
+  // New model opens over the list, in billing (#678).
+  const before = page.url();
   await models.getByRole("button", { name: "New model in billing" }).click();
-  await expect(page).toHaveURL(/\/pipelines\/new\?folder=billing$/);
+  await expect(page.getByRole("dialog", { name: "New model in billing" })).toBeVisible();
+  expect(page.url()).toBe(before);
+  await page.keyboard.press("Escape");
   const W = made.list.replace(/^\/t\//, "/tenants/").replace(/\/pipelines$/, "");
   await call(page, "DELETE", `${W}/drafts/billing`);
   await page.context().close();

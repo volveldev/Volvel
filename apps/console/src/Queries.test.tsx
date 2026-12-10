@@ -168,7 +168,9 @@ describe("what a query says of itself (QSD-MP3)", () => {
     });
     fireEvent.change(screen.getByLabelText("Default of parameter 1"), { target: { value: "5" } });
     fireEvent.click(screen.getByLabelText("Parameter 1 is needed"));
+    // Save ▾, then Save query (#678).
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
     await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
     const sent = calls.find((call) => call.method === "PUT")?.body as {
       body: { description: string; parameters: unknown[] };
@@ -190,6 +192,7 @@ describe("what a query says of itself (QSD-MP3)", () => {
     fireEvent.change(screen.getByLabelText("Default of parameter 1"), { target: { value: "x" } });
     await screen.findByText("Must be a whole number.");
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
     await Promise.resolve();
     expect(calls.some((call) => call.method === "PUT")).toBe(false);
   });

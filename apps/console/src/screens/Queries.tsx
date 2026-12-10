@@ -1,6 +1,6 @@
 import { parameterMisfit, QUERY_PARAMETER_TYPES } from "@volvel/manifest";
 import { Button, CheckboxField, Kbd, Menu, Notice, SelectField, TextField } from "@volvel/ui";
-import { Ellipsis, Play, Save } from "lucide-react";
+import { ChevronDown, Ellipsis, Play, Save, Workflow } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
@@ -11,6 +11,7 @@ import { PermissionTo } from "../kit/Can.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { counted } from "../kit/format.ts";
 import { keysOf } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { PageHeader, SectionLabel } from "../kit/layout.tsx";
@@ -36,6 +37,7 @@ import {
 import { parametersIn } from "../kit/sqlParameters.ts";
 import { DraftMark } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
+import { SaveAsModelDialog } from "../pipelines/NewModel.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 
@@ -233,6 +235,8 @@ export function Queries({
   const [declared, setDeclared] = useState<Parameter[]>([]);
   /** How many rows a run asks for: the chip's choice. */
   const [limit, setLimit] = useState(1000);
+  // Save as a model (#678), open over the query.
+  const [asModel, setAsModel] = useState(false);
   const [result, setResult] = useState<Result>();
   const [refusal, setRefusal] = useState<{
     message: string;
@@ -633,6 +637,23 @@ export function Queries({
     : gone
       ? `There is no query at ${open}.`
       : "A new query";
+  // Why Save ▾'s choices cannot be taken now, said under each (F12).
+  const saveRefusal =
+    text.trim() === ""
+      ? "Write the query first."
+      : removing
+        ? "It is removed in your drafts."
+        : heldByCode
+          ? "The repository owns it: take it over first."
+          : !ready
+            ? "Its draft is being read."
+            : undefined;
+  const modelRefusal =
+    text.trim() === ""
+      ? "Write the query first."
+      : parameters.length > 0
+        ? `A model's SQL takes no parameters, and this query has ${counted(parameters.length, "parameter")}.`
+        : undefined;
   const header = (
     <div className="shrink-0 border-line border-b">
       <PageHeader
@@ -684,14 +705,37 @@ export function Queries({
               <LimitChip value={Math.min(limit, most)} most={most} onChange={setLimit} />
             ) : null}
             {mayKeep ? (
-              <Button
-                size="small"
-                onClick={() => void save()}
-                disabled={text.trim() === "" || removing || !ready || heldByCode}
-                keys={keysOf("save")}
-              >
-                <Save aria-hidden="true" size={14} /> {current ? "Save" : "Save as…"}
-              </Button>
+              // Save ▾ (#678, board 09): keep the query, or make a model of its SQL.
+              <Menu
+                label={
+                  <>
+                    <Save aria-hidden="true" size={14} /> Save{" "}
+                    <ChevronDown aria-hidden="true" size={14} />
+                  </>
+                }
+                ariaLabel="Save"
+                align="end"
+                wide
+                triggerClassName="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-line-strong px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-8"
+                items={[
+                  {
+                    label: current ? "Save query" : "Save query…",
+                    icon: <Save aria-hidden="true" size={14} />,
+                    keys: keysOf("save"),
+                    description: saveRefusal ?? "Keep it under Saved queries to run again.",
+                    disabled: saveRefusal !== undefined,
+                    onSelect: () => void save(),
+                  },
+                  {
+                    label: "Save as a model…",
+                    icon: <Workflow aria-hidden="true" size={14} />,
+                    description:
+                      modelRefusal ?? "Builds a table from it and keeps it current in a pipeline.",
+                    disabled: modelRefusal !== undefined,
+                    onSelect: () => setAsModel(true),
+                  },
+                ]}
+              />
             ) : null}
             {mayRun ? (
               <Button
@@ -987,6 +1031,14 @@ export function Queries({
         </div>
         {values}
         <SqlAndRows sql={sql} rows={rows} />
+        <SaveAsModelDialog
+          open={asModel}
+          root={root}
+          link={link}
+          sql={keep.value()?.sql ?? text}
+          query={current?.path}
+          onClose={() => setAsModel(false)}
+        />
       </section>
     </WorkbenchFrame>
   );

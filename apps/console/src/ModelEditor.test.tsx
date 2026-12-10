@@ -187,8 +187,8 @@ const change = async (part: string) => {
     name: part === "how it updates" ? /how each run updates its table/i : new RegExp(part, "i"),
   });
 };
-const open = (path: string | null = "sales/daily", editable = true) =>
-  show(<ModelEditor root={root} link={link} path={path ?? undefined} editable={editable} />);
+const open = (path = "sales/daily", editable = true) =>
+  show(<ModelEditor root={root} link={link} path={path} editable={editable} />);
 
 test("a deployed model shows its path, the check's answer and a chip for each table it reads", async () => {
   check = {
@@ -449,32 +449,6 @@ test("an extract's preview with no worker says so, and links to the workers (#52
   expect(within(preview).getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
-test("New model › Extract picks a bound source and a table, kept in the address, and makes an extract (#527)", async () => {
-  history.replaceState(null, "", "/?language=extract");
-  open(null);
-  expect(await screen.findByRole("radio", { name: "Extract from a data source" })).toBeTruthy();
-  const source = (await screen.findByLabelText("Data source")) as HTMLSelectElement;
-  // A source declared and not set up says so.
-  fireEvent.change(source, { target: { value: "erp" } });
-  expect(
-    await screen.findByText(/erp is not set up in this workspace, so a worker has nothing to read/),
-  ).toBeTruthy();
-  fireEvent.change(source, { target: { value: "old-records" } });
-  expect(new URLSearchParams(location.search).get("source")).toBe("old-records");
-  const tables = await screen.findByRole("navigation", { name: "Tables of old-records" });
-  fireEvent.click(within(tables).getByRole("button", { name: /visit/ }));
-  expect(new URLSearchParams(location.search).get("table")).toBe("visit");
-  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("visit");
-  fireEvent.change(screen.getByLabelText("How it updates"), { target: { value: "merge" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
-  await waitFor(() => expect(puts().length).toBe(1));
-  expect(puts()[0]?.body?.body).toEqual({
-    extract: { source: "old-records", table: "visit", rename: { id: "visit_id" } },
-    writeMode: "merge",
-    mergeKey: ["visit_id"],
-  });
-});
-
 test("a problem that suggests a name offers it, and Use puts it in the SQL", async () => {
   resource = { ...resource, body: { sql: "select day from ordrs" } };
   check = {
@@ -710,35 +684,6 @@ test("a path with no resource and no draft says there is no model", async () => 
   resource = undefined;
   open("sales/gone");
   expect(await screen.findByText(/There is no model at sales\/gone/)).toBeTruthy();
-});
-
-test("the New model page makes a draft that selects the table's own columns", async () => {
-  open(null);
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "totals" } });
-  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
-  const put = puts()[0] as Call;
-  // The graph names one folder, `sales`, and the page starts in it.
-  expect(put.url).toBe(`${api}/drafts/sales/totals`);
-  expect(put.body?.create).toBe(true);
-  const sql = put.body?.body.sql as string;
-  expect(sql).toContain("day");
-  expect(sql).toContain("total");
-  expect(sql).toContain("orders");
-  for (const platform of ["id", "created_at", "updated_at"]) {
-    expect(sql).not.toMatch(new RegExp(`^\\s+${platform}\\b`, "m"));
-  }
-});
-
-test("New model here, from Build › Pipelines, starts in the folder it names, or at the top for ~", async () => {
-  history.replaceState(null, "", "/?folder=~");
-  open(null);
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "totals" } });
-  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
-  expect((puts()[0] as Call).url).toBe(`${api}/drafts/totals`);
 });
 
 test("the File view shows the file as it is committed, with its path", async () => {
@@ -1006,21 +951,4 @@ test("a code model from the repository is read-only, with no preview", async () 
   expect(await screen.findByText(/^Read-only\. The repository owns this model/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Preview/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Deploy draft" })).toBeNull();
-});
-
-test("New model, written in code, makes a draft of code that declares its output and reads the table", async () => {
-  open(null);
-  fireEvent.click(await screen.findByRole("radio", { name: "Code" }));
-  // The choice is kept in the address.
-  await waitFor(() => expect(location.search).toContain("language=typescript"));
-  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "feed" } });
-  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
-  await waitFor(() => expect(puts()).toHaveLength(1));
-  const body = (puts()[0] as Call).body?.body;
-  expect(body.sql).toBeUndefined();
-  expect(body).toMatchObject({ language: "typescript", reads: ["orders"] });
-  expect(body.source.code).toContain("export const output = z.object(");
-  expect(body.source.code).toContain("export default async function* (ctx: ScriptContext)");
-  expect(body.source.code).toContain('ctx.table("orders")');
 });
