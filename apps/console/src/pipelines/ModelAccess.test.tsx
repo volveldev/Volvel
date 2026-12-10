@@ -180,7 +180,7 @@ test("the warning shows only when an input's rules would be exposed, and starts 
   // The same rules as the input's, or only the all-rows permission: nothing to say.
   serve({ invoices: rules });
   show(<ModelAccess settings={settings({ rules: { type: "rules", rules: [] } })} />);
-  await screen.findByRole("radio", { name: /Only the all-rows permission/ });
+  await screen.findByRole("radio", { name: /^Only the all-rows permission/ });
   await new Promise((done) => setTimeout(done, 50));
   expect(document.querySelector("[data-access-warning]")).toBeNull();
   cleanup();
@@ -192,5 +192,58 @@ test("the warning shows only when an input's rules would be exposed, and starts 
     expect(document.querySelector("[data-access-warning]")?.textContent).toContain(
       "Here everyone who can read data sees every one of them.",
     ),
+  );
+}, 30_000);
+
+test("Rules decide with no rule says it is Only the all-rows permission, keeps its card until a reload, and opens as that after (#714)", async () => {
+  serve({ invoices: rules });
+  const none = { rules: { type: "rules" as const, rules: [] } };
+  const one = settings(none);
+  show(<ModelAccess settings={one} />);
+  const card = () => screen.getByRole("radio", { name: /^Rules decide/ }) as HTMLInputElement;
+  const allRows = () =>
+    screen.getByRole("radio", { name: /^Only the all-rows permission/ }) as HTMLInputElement;
+  await waitFor(() => expect(allRows().checked).toBe(true));
+  fireEvent.click(card());
+  await waitFor(() => expect(card().checked).toBe(true));
+  // The card says what no rule means, and what a reload will show.
+  expect(screen.getByText("With no rule, the same as Only the all-rows permission.")).toBeTruthy();
+  expect(document.querySelector("[data-rules-empty]")?.textContent).toContain(
+    "it is saved as Only the all-rows permission, and opens as that next time",
+  );
+  // The same `rules: []` as before: nothing for the draft to save.
+  expect(one.change).not.toHaveBeenCalled();
+  cleanup();
+
+  // Another tab and back, or the draft read again (a new version): the card stays chosen.
+  serve({ invoices: rules });
+  show(<ModelAccess settings={settings(none, { version: 1 })} />);
+  await waitFor(() => expect(card().checked).toBe(true));
+  cleanup();
+
+  // A reload: the console starts again, and `rules: []` opens as Only the all-rows permission.
+  vi.resetModules();
+  const { ModelAccess: Reloaded } = await import("./ModelAccess.tsx");
+  serve({ invoices: rules });
+  show(<Reloaded settings={settings(none, { version: 0 })} />);
+  await waitFor(() => expect(allRows().checked).toBe(true));
+  expect(card().checked).toBe(false);
+}, 30_000);
+
+test("choosing another card forgets Rules decide, so the tab opens on that card again", async () => {
+  serve({ invoices: rules });
+  const none = { rules: { type: "rules" as const, rules: [] } };
+  const path = "revenue/weekly";
+  show(<ModelAccess settings={settings(none, { path })} />);
+  fireEvent.click(await screen.findByRole("radio", { name: /^Rules decide/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Only the all-rows permission/ }));
+  cleanup();
+  serve({ invoices: rules });
+  show(<ModelAccess settings={settings(none, { path, version: 1 })} />);
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("radio", { name: /^Only the all-rows permission/ }) as HTMLInputElement)
+        .checked,
+    ).toBe(true),
   );
 }, 30_000);
