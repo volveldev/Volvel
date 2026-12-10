@@ -354,7 +354,28 @@ function partsOf(
   return changedKeys(was, after);
 }
 
-/** The draft's address in the console, in its editor. */
+/**
+ * The tab of the model editor a change to these keys of a model is made on (#686): Columns for
+ * its columns, what shows a row and its indexes, Tests for its tests, Access for its row rules.
+ * A change across tabs, or to the SQL or the rail's settings, opens the editor as it was left.
+ */
+export function modelTabOf(parts: readonly string[]): string | undefined {
+  const TAB: Record<string, string> = {
+    columns: "columns",
+    display: "columns",
+    indexes: "columns",
+    tests: "tests",
+    rules: "access",
+  };
+  const tabs = new Set(parts.map((part) => TAB[part.split("/")[0] ?? ""]));
+  const [only] = tabs;
+  return tabs.size === 1 ? only : undefined;
+}
+
+/**
+ * The draft's address in the console, in its editor: for a flow, at a step; for a model, on a
+ * tab of the editor (`columns`, `tests` or `access`).
+ */
 export function editorLink(
   workspace: WorkspaceRef,
   kind: DraftKind,
@@ -369,7 +390,7 @@ export function editorLink(
     case "script":
       return `${root}/scripts/edit/${at}`;
     case "model":
-      return `${root}/pipelines/edit/${at}`;
+      return `${root}/pipelines/edit/${at}${step ? `?tab=${encodeURIComponent(step)}` : ""}`;
     case "table":
       // The table's screen shows its draft's definition (#272); the Deploy screen lists it too.
       return `${root}/tables/${at}?view=definition`;
@@ -849,7 +870,12 @@ export function makeDraftTools(
       base: { revision: draft?.revision ?? null, create: isNew },
       parts: partsOf(kind, now, body),
       body: { before: now, after: body },
-      link: editorLink(workspace, kind, path),
+      link: editorLink(
+        workspace,
+        kind,
+        path,
+        kind === "model" ? modelTabOf(partsOf(kind, now, body)) : undefined,
+      ),
       ...(reaches.length > 0 ? { reaches } : {}),
       ...(model ? { model } : {}),
     };
@@ -970,7 +996,12 @@ export function makeDraftTools(
                 },
           }
         : {}),
-      link: editorLink(workspace, prepared.kind, saved.draft.path, step),
+      link: editorLink(
+        workspace,
+        prepared.kind,
+        saved.draft.path,
+        prepared.kind === "model" ? modelTabOf(prepared.proposal.parts) : step,
+      ),
       deployScreen: deployScreen(workspace),
       ...(saved.schemaTaskId
         ? {

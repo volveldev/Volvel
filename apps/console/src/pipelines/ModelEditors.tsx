@@ -1,9 +1,9 @@
 /**
- * Where the rail's sentences open (#679), until each gets its own editor: How it updates has its
- * popover (#680, `HowItUpdates.tsx`), When it runs (#681) opens a sheet beside the rail, and
- * Columns (#682, `ModelColumns.tsx`), Tests (#683, `ModelTests.tsx`) and Access (#684, `ModelAccess.tsx`) are tabs under the SQL. Each ends with
- * the keys of the file it writes (decision 5). What is left here is the sheet for what a code
- * model reads, and the keys each part writes.
+ * Where the rail's sentences open (#679): How it updates (#680, `HowItUpdates.tsx`) and When it
+ * runs (#681, `WhenItRuns.tsx`) are popovers, and Columns (#682, `ModelColumns.tsx`), Tests
+ * (#683, `ModelTests.tsx`) and Access (#684, `ModelAccess.tsx`) are tabs under the SQL. Each ends
+ * with the keys of the file it writes (decision 5). What is left here is the sheet for what a
+ * code model reads, and the keys each part writes.
  */
 import { Button, SideSheet } from "@volvel/ui";
 import type { ComponentProps } from "react";
@@ -23,7 +23,7 @@ export function WritesKeys({ keys }: { keys: readonly string[] }) {
 
 /** The keys each part writes, as the file has them. */
 export const PART_KEYS: Record<
-  Exclude<SettingsPart, "about">,
+  SettingsPart,
   (kind: { code: boolean; extract: boolean }) => string[]
 > = {
   lineage: () => ["reads"],

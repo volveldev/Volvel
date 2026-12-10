@@ -799,7 +799,7 @@ describe("a tenant admin lists models and model folders to run without asking in
     }
     const empty = await settings([{ workspaceId: dev, folder: "nothing/here" }]);
     expect(empty.status).toBe(400);
-    expect(empty.body.detail).toContain("No model is deployed in the folder `nothing/here`");
+    expect(empty.body.detail).toContain("No model is deployed in the pipeline `nothing/here`");
     const gone = await settings(["00000000-0000-4000-8000-000000000000"]);
     expect(gone.status).toBe(400);
     expect(gone.body.detail).toContain("flow, script or model");

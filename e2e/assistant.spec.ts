@@ -617,7 +617,7 @@ test("#409: a model and the model that reads it are run from a card, which links
   await page.context().close();
 });
 
-test("#497: a tenant admin lists a model folder on the AI assistant screen, and Auto then runs a model and what reads it with no card @fernhill @builder @assistant @pipelines", async ({
+test("#497: a tenant admin lists a pipeline on the AI assistant screen, and Auto then runs a model and what reads it with no card @fernhill @builder @assistant @pipelines", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -665,13 +665,13 @@ test("#497: a tenant admin lists a model folder on the AI assistant screen, and 
     await page.getByLabel("Workspace").selectOption({ label: "Sandbox" });
     const pick = page.getByLabel("Flow, script or model");
     await expect(pick).toBeEnabled();
-    await pick.selectOption({ label: `Model folder assistant/ (${inFolder} models)` });
+    await pick.selectOption({ label: `Pipeline assistant (${inFolder} models)` });
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    const row = page.getByRole("listitem").filter({ hasText: "assistant/" }).filter({
-      hasText: "Model folder",
+    const row = page.getByRole("listitem").filter({ hasText: "assistant" }).filter({
+      hasText: "Pipeline",
     });
     await expect(row).toContainText(`${inFolder} models in it now`);
-    await expectNoAxeViolations(page, "the AI assistant screen with a model folder listed");
+    await expectNoAxeViolations(page, "the AI assistant screen with a pipeline listed");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
     await page.reload();

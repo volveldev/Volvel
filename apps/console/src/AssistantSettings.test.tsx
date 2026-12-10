@@ -556,7 +556,7 @@ test("adding a flow or script chooses a workspace, then what is deployed and not
   await waitFor(() => expect(puts()[0]?.body).toEqual({ runWithoutAsking: ["f1", "s1"] }));
 });
 
-test("a model and a model folder are offered from what is deployed, and saved by id and by folder (#497)", async () => {
+test("a model and a pipeline are offered from what is deployed, and saved by id and by folder (#497)", async () => {
   settings = setUp({ runWithoutAsking: [] });
   routes[`GET ${base}/workspaces`] = () => ({
     items: [{ id: "w1", slug: "prod", name: "Production" }],
@@ -584,17 +584,17 @@ test("a model and a model folder are offered from what is deployed, and saved by
     "Choose a flow, script or model",
     "Model reports/by_clinic",
     "Model reports/daily/top",
-    "Model folder reports/ (2 models)",
-    "Model folder reports/daily/ (1 model)",
+    "Pipeline reports (2 models)",
+    "Pipeline reports/daily (1 model)",
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
-  expect(await screen.findByRole("button", { name: "Remove reports/" })).toBeTruthy();
-  expect(screen.getByText("Model folder")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Remove reports" })).toBeTruthy();
+  expect(screen.getByText("Pipeline")).toBeTruthy();
   expect(screen.getByText("2 models in it now")).toBeTruthy();
 
   const again = await addOne("m2");
   // The folder listed is not offered again.
-  expect(within(again).queryByText("Model folder reports/ (2 models)")).toBeNull();
+  expect(within(again).queryByText("Pipeline reports (2 models)")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByRole("button", { name: "Remove reports/daily/top" })).toBeTruthy();
   save();
@@ -605,7 +605,7 @@ test("a model and a model folder are offered from what is deployed, and saved by
   );
 });
 
-test("a listed model folder with no model in it now says so", async () => {
+test("a listed pipeline with no model in it now says so", async () => {
   settings = setUp({
     runWithoutAsking: [
       {
@@ -618,5 +618,5 @@ test("a listed model folder with no model in it now says so", async () => {
   });
   show(<AssistantSettings base={base} tenantId="t1" />);
   expect(await screen.findByText("No model is deployed in it now")).toBeTruthy();
-  expect(screen.getByText("reports/")).toBeTruthy();
+  expect(screen.getByText("reports")).toBeTruthy();
 });

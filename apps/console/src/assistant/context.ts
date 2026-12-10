@@ -43,12 +43,14 @@ export interface ScreenAt {
 }
 
 /**
- * The model open in its editor (#409), which the palette's recent list does not keep: "this
- * model" is the one on the screen.
+ * The model open in its editor (#409), or the pipeline on its page (#686), which the palette's
+ * recent list does not keep: "this model" is the one on the screen.
  */
-function modelAt(path: string): { kind: "model"; ref: string } | undefined {
+function modelAt(path: string): { kind: "model" | "pipeline"; ref: string } | undefined {
   const at = /^\/t\/[^/]+\/workspaces\/[^/]+\/pipelines\/edit\/(.+)$/.exec(path)?.[1];
-  return at ? { kind: "model", ref: decodeURIComponent(at) } : undefined;
+  if (at) return { kind: "model", ref: decodeURIComponent(at) };
+  const pipeline = /^\/t\/[^/]+\/workspaces\/[^/]+\/pipelines\/p\/(.+)$/.exec(path)?.[1];
+  return pipeline ? { kind: "pipeline", ref: decodeURIComponent(pipeline) } : undefined;
 }
 
 /** The context for a screen, from what is given. */
