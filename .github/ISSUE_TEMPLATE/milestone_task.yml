@@ -16,7 +16,9 @@ body:
       description: |
         One line per thing a person does, as a journey, naming the screen it happens on
         ("a folder is made, renamed, moved and deleted without opening a page", not "folders are supported").
-        Add a line for each POLISH rule (docs/engineering/polish-prevention-rules.md) it touches.
+        Add a line for each POLISH rule (docs/engineering/polish-prevention-rules.md) it touches,
+        each failure pattern F1–F14 of the UI design framework (docs/engineering/ui-design-framework.md),
+        and each item of the framework's §5 review checklist that applies.
       value: |
         - [ ] 
     validations:
@@ -31,10 +33,11 @@ body:
     attributes:
       label: Polish gate (anything a person sees)
       description: |
-        See docs/engineering/milestone-polish-quality-gate.md. Answer each in the PR, with a file:line,
-        a screenshot or "not applicable because …".
+        See docs/engineering/milestone-polish-quality-gate.md and docs/engineering/ui-design-framework.md.
+        Answer each in the PR, with a file:line, a screenshot or "not applicable because …".
       options:
-        - label: "Rules: the POLISH rules touched are in the acceptance criteria"
+        - label: "Rules: the POLISH rules and F-codes touched are in the acceptance criteria"
+        - label: "Design: the UI design framework's §5 checklist items that apply are named and answered"
         - label: "Siblings: screens doing the same job listed; the fix is in the shared piece"
         - label: "Lifecycle: create, open, edit, rename, move, duplicate, remove, undo, clear, bulk accounted for"
         - label: "States: loading, empty, filtered-empty, stale, failed, forbidden, waiting, live"

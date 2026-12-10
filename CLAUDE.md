@@ -16,7 +16,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/master-spec.md](docs/master-sp
 After each phase, the owner used to find a round of corrections within hours: states missing or untrue, equivalent screens drifting apart, lifecycles that stop at create, layouts sized for sample data, phone width, keyboard, copy. An audit of 124 of them gave the rules in [docs/engineering/](docs/engineering/polish-prevention-rules.md).
 
 - A change to anything a person sees is **not built** until the **Polish gate** of its pull request is answered (the checklist is in the *Milestone task* issue form and the pull request template). The steps are in [the gate](docs/engineering/milestone-polish-quality-gate.md).
-- Before building, read the rules in [polish-prevention-rules.md](docs/engineering/polish-prevention-rules.md) that the issue touches, and add each one to its acceptance criteria.
+- Before building, read the rules in [polish-prevention-rules.md](docs/engineering/polish-prevention-rules.md) and the patterns in [ui-design-framework.md](docs/engineering/ui-design-framework.md) (F1–F14, and its §5 review checklist) that the issue touches, and add each one to its acceptance criteria.
 - Walk every changed screen in a browser before calling it built:
   - on a throwaway instance seeded by `examples/fernhill/setup/setup.mjs`, never the owner's own instance or the live test instance;
   - at 1440, 768 and 390 px;

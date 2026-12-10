@@ -2,6 +2,8 @@
 
 Each rule comes from corrections that were made after a change to the interface had been called built. A rule says the failure it guards against, how to find it, what complete looks like, and how to check it. The [polish gate](milestone-polish-quality-gate.md) is how they are applied to a change.
 
+The rules say what a finished screen must hold. The [UI design framework](ui-design-framework.md) says how a screen is designed so that it holds it: its failure patterns F1 to F14, its redesign process and its §5 review checklist. **Framework** under each rule names the patterns that share a cause with it, and the checklist below has a column of them.
+
 **Enforced** says how much of the rule a machine already checks.
 - **Yes:** a test fails when the rule is broken.
 - **Partly:** a test covers some surfaces or some forms.
@@ -35,6 +37,8 @@ Then find where each is drawn. Search for:
 
 **Enforced:** partly. `enforce.test.ts` refuses a bare "Loading…" paragraph and a Badge that says a state. Nothing checks for a missing empty, stale or error state.
 
+**Framework:** shares a cause with F6 (errors as reports, not fixes), F10 (state and context are lost), F11 (missing capabilities and dead ends).
+
 ## POLISH-002: Equivalent things are one thing
 
 **Failure mode:** a new screen re-implements something that exists elsewhere, from scratch or by copying, and the copies drift apart. Each copy is reviewed alone, so nothing compares them.
@@ -54,7 +58,9 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Verify:** a side-by-side walk of the siblings in the same browser session. A static test refuses the second copy where that is possible, as `enforce.test.ts` does for lists, h1s and panels.
 
-**Enforced:** partly. The kit-level rules in `enforce.test.ts` cover lists, headers, panels, motion, format and tables. Nothing compares behaviour across surfaces such as the console, MCP, served apps and the docs site.
+**Enforced:** partly. The kit-level rules in `enforce.test.ts` cover lists, headers, panels, motion, format and tables. Nothing compares behavior across surfaces such as the console, MCP, served apps and the docs site.
+
+**Framework:** shares a cause with F7 (one concept, many places and names).
 
 ## POLISH-003: Whatever is listed can be created, opened, changed, renamed, undone and removed from where it is listed
 
@@ -67,6 +73,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 **Verify:** use the matrix above as a checklist in the pull request, and walk each cell once in a browser.
 
 **Enforced:** no.
+
+**Framework:** shares a cause with F9 (destructive and rare actions in prime spots), F11 (missing capabilities and dead ends).
 
 ## POLISH-004: Layout holds at the sizes the owner uses, with real content
 
@@ -89,6 +97,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** partly. The measures cover the workbenches that are listed. A new screen is not measured until someone adds it.
 
+**Framework:** shares a cause with F8 (unstable layout and broken scrolling).
+
 ## POLISH-005: Phone and tablet widths are designed, not inherited
 
 **Failure mode:** the mock-up and the developer's window are desktop. Narrow widths get whatever the flexbox does, and information put in a column that phones hide disappears.
@@ -96,13 +106,15 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 **Detect:** look at every new or changed screen at 390, 768 and 1280 px. Grep for `hidden sm:`/`md:table-cell` columns that carry information found nowhere else, and for interaction handlers that close a drawer on any click.
 
 **Expected:**
-- Nothing is cut off or drawn over its neighbour.
+- Nothing is cut off or drawn over its neighbor.
 - Nothing the user needs is only in a hidden column.
 - Each region has a phone form: drawer navigation, the inspector as a sheet, tables that drop columns by priority.
 
 **Verify:** `polish-measures.spec.ts` and `polish-layout.spec.ts` check for overdraw at 390, 768, 1280 and 1440 px over the workbenches it lists. Add the new screens to it. Look at the screens by eye in light and dark.
 
 **Enforced:** partly, for the console's listed workbenches. Served apps and the docs site are checked only by their own specs and pictures.
+
+**Framework:** shares a cause with F8 (unstable layout and broken scrolling).
 
 ## POLISH-006: A way in never loses the way back, or what was chosen
 
@@ -124,6 +136,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** no.
 
+**Framework:** shares a cause with F10 (state and context are lost).
+
 ## POLISH-007: Keyboard, focus and the accessibility tree work on the real page
 
 **Failure mode:**
@@ -144,6 +158,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** partly. axe runs on pictured screens. Shortcuts are tested on some screens.
 
+**Framework:** shares a cause with F14 (a weak visual vocabulary).
+
 ## POLISH-008: What opens, closes or moves is seen to move, on every surface
 
 **Failure mode:** conditional rendering (`{open && <Sheet open />}`) and hand-built panels, which give the browser nothing to animate. The motion guard covers `apps/console` only, so a new surface (the served site, a tenant app) starts without it.
@@ -158,6 +174,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** yes for the console (static rule plus browser fixture). No for the served docs site, tenant apps and `packages/app`.
 
+**Framework:** no F-code. The framework has no pattern for motion; its principle 15 (accessible as drawn) is the nearest.
+
 ## POLISH-009: Words say what is true, in the reader's terms, and name what is missing
 
 **Failure mode:**
@@ -171,11 +189,13 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 - Look for refusals (`403`, `forbidden`, "no access") that do not name the missing permission.
 - When a change alters a capability, grep for the old capability's words.
 
-**Expected:** every refusal names what is missing and who can grant it. Every list row can be told apart from its neighbours. No sentence is made false by a later change.
+**Expected:** every refusal names what is missing and who can grant it. Every list row can be told apart from its neighbors. No sentence is made false by a later change.
 
 **Verify:** a reading pass over every string touched by the change, plus a grep for the capability's old words.
 
 **Enforced:** no.
+
+**Framework:** shares a cause with F2 (prose in place of design), F6 (errors as reports, not fixes), F7 (one concept, many places and names).
 
 ## POLISH-010: The model is explained where it acts
 
@@ -195,6 +215,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** no.
 
+**Framework:** shares a cause with F9 (destructive and rare actions in prime spots), F12 (every option offered, valid or not), F13 (effects hidden until after the action).
+
 ## POLISH-011: Forms drawn from a schema choose the right control, in the shared rule
 
 **Failure mode:** each schema quirk is fixed where it was seen, not in `SchemaForm`'s mapping, so the next form drawn from a schema meets it again.
@@ -213,6 +235,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** partly. SchemaForm has tests, but no test renders every connector's schema.
 
+**Framework:** shares a cause with F1 (schema-shaped forms), F4 (controls that don't look like what they do), F5 (typing where picking is possible).
+
 ## POLISH-012: Latency, persistence and real input are part of the design
 
 **Failure mode:** the local machine answers in a millisecond and happy-dom draws nothing, so races between what is typed, what is saved and what is drawn appear only on a real instance over a real network.
@@ -230,6 +254,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** partly, for dashboards.
 
+**Framework:** shares a cause with F10 (state and context are lost).
+
 ## POLISH-013: A fix goes in the shared piece, and a change to a shared piece is checked everywhere it is used
 
 **Failure mode:**
@@ -246,6 +272,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** partly. The full suite exists. Whether the browser walk ran is said in the pull request, and only a reviewer checks it.
 
+**Framework:** shares a cause with F7 (one concept, many places and names).
+
 ## POLISH-014: Seen in a browser, on an instance, with realistic data, before it is called built
 
 **Failure mode:** "built" is declared on unit tests and a build. The walk-through happens afterwards, or is done by the owner.
@@ -257,6 +285,8 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 **Verify:** the gate in [milestone-polish-quality-gate.md](milestone-polish-quality-gate.md).
 
 **Enforced:** no.
+
+**Framework:** no F-code. The walk is how a screen with any of F1 to F14 is found.
 
 ## POLISH-015: What the owner asked for is built as asked, or the difference is said at once
 
@@ -272,26 +302,28 @@ Grep for a second map of the same words (status, trigger type, kind), a second m
 
 **Enforced:** no.
 
+**Framework:** no F-code. It is about scope, not design.
+
 ---
 
 ## The checklist
 
 For a milestone review, answer each with a file:line, a screenshot, or "not applicable because …".
 
-| Rule | Question |
-|---|---|
-| POLISH-001 | Which states can each new screen be in, and where is each drawn? Is each true to the server? |
-| POLISH-002 | What are this feature's siblings? Do they share the primitive, the words and the keys? |
-| POLISH-003 | Is the object's lifecycle matrix filled in? Can the console do everything the API can? Is undo complete? |
-| POLISH-004 | Is there one scroller per region? Does it hold at 1440×900 and 1440×640 with the longest real values? |
-| POLISH-005 | Is it designed at 390 and 768 px? Is nothing found only in a hidden column? |
-| POLISH-006 | Does it survive reload, Back and a shared link? Does every count lead to what it counts? |
-| POLISH-007 | Do F1, ⌘K, `/`, Esc and Tab work? Does focus land and return? Is axe clean? |
-| POLISH-008 | Does everything that opens, closes or moves have motion on every surface, including the served apps? |
-| POLISH-009 | Does any sentence stop being true because of this change? Does every refusal name what is missing? |
-| POLISH-010 | Does every action with side effects say them first? Is every control usable by whoever can see it? |
-| POLISH-011 | Is each schema quirk handled in `SchemaForm`, with a test? |
-| POLISH-012 | Does it behave with a slow save, a reload mid-save and a failed save? |
-| POLISH-013 | Was the fix made in the shared piece? Have the call sites of a changed kit piece been looked at? Did the full e2e suite run? |
-| POLISH-014 | Was the screen seen in a browser on Fernhill before the commit? |
-| POLISH-015 | Is everything trimmed from the owner's asks raised before the walk-through? |
+| Rule | Question | Framework |
+|---|---|---|
+| POLISH-001 | Which states can each new screen be in, and where is each drawn? Is each true to the server? | F6, F10, F11 |
+| POLISH-002 | What are this feature's siblings? Do they share the primitive, the words and the keys? | F7 |
+| POLISH-003 | Is the object's lifecycle matrix filled in? Can the console do everything the API can? Is undo complete? | F9, F11 |
+| POLISH-004 | Is there one scroller per region? Does it hold at 1440×900 and 1440×640 with the longest real values? | F8 |
+| POLISH-005 | Is it designed at 390 and 768 px? Is nothing found only in a hidden column? | F8 |
+| POLISH-006 | Does it survive reload, Back and a shared link? Does every count lead to what it counts? | F10 |
+| POLISH-007 | Do F1, ⌘K, `/`, Esc and Tab work? Does focus land and return? Is axe clean? | F14 |
+| POLISH-008 | Does everything that opens, closes or moves have motion on every surface, including the served apps? | none |
+| POLISH-009 | Does any sentence stop being true because of this change? Does every refusal name what is missing? | F2, F6, F7 |
+| POLISH-010 | Does every action with side effects say them first? Is every control usable by whoever can see it? | F9, F12, F13 |
+| POLISH-011 | Is each schema quirk handled in `SchemaForm`, with a test? | F1, F4, F5 |
+| POLISH-012 | Does it behave with a slow save, a reload mid-save and a failed save? | F10 |
+| POLISH-013 | Was the fix made in the shared piece? Have the call sites of a changed kit piece been looked at? Did the full e2e suite run? | F7 |
+| POLISH-014 | Was the screen seen in a browser on Fernhill before the commit? | none |
+| POLISH-015 | Is everything trimmed from the owner's asks raised before the walk-through? | none |
