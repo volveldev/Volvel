@@ -25,6 +25,7 @@ import {
 import type { ModelBody, ModelChange, ModelIssue, ModelTest } from "./model.ts";
 import { PLATFORM_COLUMNS, testText } from "./model.ts";
 import {
+  heldAlready,
   TEST_KINDS,
   type TestTarget,
   type TypedColumn,
@@ -119,17 +120,21 @@ export function kindsFor(
   tests: readonly ModelTest[],
   values: readonly unknown[] | undefined,
 ): ModelTest["type"][] {
-  const has = (type: ModelTest["type"]) =>
-    tests.some((one) => one.type === type && testColumn(one) === column.name);
+  // A kind the column holds already is left out: it holds one of each (#719).
+  const has = (type: ModelTest["type"]) => heldAlready(type, column.name, tests);
   const kinds: ModelTest["type"][] = [];
   if (!has("not_null")) kinds.push("not_null");
   if (!has("unique") && !testMisfit("unique", column)) kinds.push("unique");
   const distinct = values ? new Set(values.map(String)).size : 0;
-  if (textLike(column.type) && (values === undefined || distinct <= FEW_VALUES))
+  if (
+    !has("accepted_values") &&
+    textLike(column.type) &&
+    (values === undefined || distinct <= FEW_VALUES)
+  )
     kinds.push("accepted_values");
   // The columns the Tests tab offers a "Points to" on: a text or a number points to a table's
   // unique column or key of its type, as a uuid points to an `id` (#715).
-  if (!testMisfit("references", column)) kinds.push("references");
+  if (!has("references") && !testMisfit("references", column)) kinds.push("references");
   return kinds;
 }
 

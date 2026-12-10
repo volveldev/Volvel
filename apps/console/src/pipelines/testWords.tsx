@@ -220,5 +220,42 @@ export function PointedMisfitWords({ target, to }: { target: TestTarget; to: str
   }
 }
 
+/**
+ * Whether a column holds a test of this kind already (#719). A column holds one of each of Not
+ * empty, Unique (on it alone), One of and Points to: a second Not empty or Unique says nothing new,
+ * and a second One of or Points to would say the column is two things. A Unique on several columns
+ * is a test of its own, not the column's Unique.
+ */
+export function heldAlready(
+  type: ModelTest["type"],
+  column: string,
+  tests: readonly ModelTest[],
+): boolean {
+  if (!column) return false;
+  return tests.some((one) => {
+    if (one.type !== type) return false;
+    switch (one.type) {
+      case "sql":
+        return false;
+      case "unique":
+        return one.columns.length === 1 && one.columns[0] === column;
+      default:
+        return one.column === column;
+    }
+  });
+}
+
+/** Why a column is not offered for a kind of test, or nothing when it is (F12, #719). */
+export function notOfferedWhy(
+  type: ModelTest["type"],
+  column: TypedColumn,
+  tests: readonly ModelTest[],
+): string | undefined {
+  return (
+    testMisfit(type, column) ??
+    (heldAlready(type, column.name, tests) ? `it has a ${testKindLabel(type)} test` : undefined)
+  );
+}
+
 /** One test's identity, for matching it to its results: the same shape is the same test. */
 export const testKey = (test: ModelTest): string => JSON.stringify(test);

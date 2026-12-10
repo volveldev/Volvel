@@ -20,6 +20,8 @@ import { type DerivedTestResult, FailingRows } from "./DerivedTable.tsx";
 import { shortWhen } from "./ModelRail.tsx";
 import { type ModelIssue, type ModelTest, testText } from "./model.ts";
 import {
+  heldAlready,
+  notOfferedWhy,
   oneRowColumns,
   PointedMisfitWords,
   pointedColumn,
@@ -30,6 +32,7 @@ import {
   type TestTarget,
   type TypedColumn,
   testKey,
+  testKindLabel,
   testMisfit,
 } from "./testWords.tsx";
 
@@ -164,6 +167,18 @@ export function testProblem(
   }
   if (others.some((one) => testKey(one) === testKey(test))) {
     return { field: "column", words: "The model has this test already." };
+  }
+  // A column holds one of each kind (#719): the Columns tab's + Test leaves it out, this says it.
+  const column = test.type === "unique" ? test.columns[0] : test.column;
+  if (
+    column &&
+    (test.type !== "unique" || test.columns.length === 1) &&
+    heldAlready(test.type, column, others)
+  ) {
+    return {
+      field: test.type === "unique" ? "columns" : "column",
+      words: `${column} has a ${testKindLabel(test.type)} test already. Change that one.`,
+    };
   }
   return undefined;
 }
@@ -429,11 +444,15 @@ export function TestEditor({
     return to && to !== "id" ? { ...rest, to } : rest;
   };
   const known = columns ?? [];
-  const fitting = known.filter((one) => !testMisfit(test.type, one));
-  const leftOut = known.filter((one) => testMisfit(test.type, one));
+  // A column the kind does not fit, or that holds one of the kind already, is not offered (#719);
+  // a Unique's columns may make a key of several, so only a misfit leaves one out there.
+  const why = (one: TypedColumn) =>
+    test.type === "unique" ? testMisfit(test.type, one) : notOfferedWhy(test.type, one, others);
+  const fitting = known.filter((one) => !why(one));
+  const leftOut = known.filter((one) => why(one));
   const leftOutHint =
     leftOut.length > 0
-      ? `Not offered: ${leftOut.map((one) => `${one.name} (${testMisfit(test.type, one)})`).join(", ")}.`
+      ? `Not offered: ${leftOut.map((one) => `${one.name} (${why(one)})`).join(", ")}.`
       : undefined;
   const columnOptions = (current: string) => [
     ...fitting.map((one) => ({ value: one.name, label: one.name })),
@@ -485,11 +504,22 @@ export function TestEditor({
       className="m-3 flex min-w-0 flex-col gap-3 rounded-panel border border-action/60 bg-surface p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2">
-          <TestKindTag type={test.type} />
-          <span className="min-w-0 font-medium">{title}</span>
-          {fixedColumn ? <Code>{fixedColumn}</Code> : null}
-        </span>
+        {/* The title reads as one line of words that wraps whole at a phone's width, its tag and
+            column in its flow, and Try it goes under it once the two do not fit side by side. */}
+        <p
+          data-test-editor-title=""
+          className="m-0 min-w-0 flex-[1_1_16rem] [overflow-wrap:anywhere]"
+        >
+          <span className="mr-2 inline-flex">
+            <TestKindTag type={test.type} />
+          </span>
+          <span className="font-medium">{title}</span>
+          {fixedColumn ? (
+            <span className="ml-2 inline-flex">
+              <Code>{fixedColumn}</Code>
+            </span>
+          ) : null}
+        </p>
         {tryOn && mayTry ? (
           tryState?.running ? (
             <span className="flex items-center gap-2">

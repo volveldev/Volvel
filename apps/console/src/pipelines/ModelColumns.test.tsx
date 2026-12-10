@@ -10,7 +10,7 @@ import {
   ruleColumns,
   useColumnsTab,
 } from "./ModelColumns.tsx";
-import { type ModelBody, tidyModel } from "./model.ts";
+import { type ModelBody, type ModelTest, tidyModel } from "./model.ts";
 
 afterEach(cleanup);
 
@@ -137,12 +137,13 @@ describe("the words and choices of a column", () => {
   test("+ Test offers only what fits the column (F12)", () => {
     const tests = board.tests ?? [];
     expect(kindsFor({ name: "day", type: "date" }, tests, undefined)).toEqual(["unique"]);
+    // `clinic` holds a One of already (#719).
     expect(kindsFor({ name: "clinic", type: "text" }, tests, ["a", "b"])).toEqual([
       "not_null",
       "unique",
-      "accepted_values",
       "references",
     ]);
+    expect(kindsFor({ name: "clinic", type: "text" }, [], ["a", "b"])).toContain("accepted_values");
     const many = Array.from({ length: 40 }, (_, at) => `v${at}`);
     expect(kindsFor({ name: "clinic", type: "text" }, [], many)).not.toContain("accepted_values");
     expect(kindsFor({ name: "clinic_id", type: "uuid" }, [], undefined)).toContain("references");
@@ -150,6 +151,30 @@ describe("the words and choices of a column", () => {
     expect(kindsFor({ name: "invoices", type: "integer" }, [], undefined)).toContain("references");
     expect(kindsFor({ name: "day", type: "date" }, [], undefined)).not.toContain("references");
     expect(kindsFor({ name: "tags", type: "json" }, [], undefined)).toEqual(["not_null"]);
+  });
+
+  test("+ Test leaves out a kind the column holds already: one of each (#719)", () => {
+    const held: ModelTest[] = [
+      { type: "references", column: "clinic_id", table: "clinics" },
+      { type: "accepted_values", column: "clinic_id", values: ["a"] },
+      { type: "not_null", column: "clinic_id" },
+      { type: "unique", columns: ["clinic_id"] },
+    ];
+    expect(kindsFor({ name: "clinic_id", type: "unknown" }, held, undefined)).toEqual([]);
+    expect(kindsFor({ name: "clinic_id", type: "unknown" }, held.slice(0, 1), undefined)).toEqual([
+      "not_null",
+      "unique",
+      "accepted_values",
+    ]);
+    // Another column's Points to, or a Unique on several columns, is not this column's.
+    expect(kindsFor({ name: "other", type: "unknown" }, held, undefined)).toContain("references");
+    expect(
+      kindsFor(
+        { name: "day", type: "unknown" },
+        [{ type: "unique", columns: ["day", "clinic"] }],
+        undefined,
+      ),
+    ).toContain("unique");
   });
 });
 
