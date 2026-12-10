@@ -102,6 +102,8 @@ const aborted = (error: unknown) => (error as { name?: string })?.name === "Abor
 /** "3 rows break it", "2 values appear more than once": what broke a test, counted. */
 export function brokeWords(type: ModelTest["type"], broke: number, tense: "now" | "past" = "now") {
   if (type === "unique") {
+    if (broke === 0)
+      return tense === "past" ? "no value was there twice" : "no value appears twice";
     return `${counted(broke, "value")} ${tense === "past" ? (broke === 1 ? "was" : "were") : broke === 1 ? "appears" : "appear"} more than once`;
   }
   return `${counted(broke, "row")} ${tense === "past" ? "broke" : "break"} it`;
@@ -922,7 +924,7 @@ export function useTestsTab({
     ) : !result || draft ? (
       <span className="text-ink-subtle">Not run yet</span>
     ) : result.passed ? (
-      <span className="text-success">Passed{at}</span>
+      <span className="text-ink-muted">Passed{at}</span>
     ) : (
       <span className="text-danger">
         Failed{at} · {brokeWords(test.type, result.failing, "past")}
@@ -970,7 +972,7 @@ export function useTestsTab({
       <li
         key={`${key}-${index}`}
         data-test-row={test.type}
-        className="flex min-w-0 items-start gap-3 border-line border-b px-3 py-3"
+        className="flex min-w-0 items-center gap-3 border-line border-b px-3 py-2"
       >
         <ResultIcon state={state} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
