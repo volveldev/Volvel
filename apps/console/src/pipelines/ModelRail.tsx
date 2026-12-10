@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { count, counted, hm, listOf } from "../kit/format.ts";
+import { count, counted, hm, listOf, zonedRunWords } from "../kit/format.ts";
 import { objectHref } from "../kit/objects.tsx";
 import {
   type ModelStatus,
@@ -43,7 +43,6 @@ import {
   type NextRunsState,
   orList,
   type Paused,
-  runChip,
   zoneName,
 } from "./WhenItRuns.tsx";
 
@@ -700,7 +699,7 @@ export function RailWhenItRuns({
                   ? "No time it would run"
                   : `Next ${runs.merged
                       .slice(0, 3)
-                      .map((one) => runChip(one, zone))
+                      .map((one) => zonedRunWords(one, zone))
                       .join(" · ")}`}
             </RailNote>
           )

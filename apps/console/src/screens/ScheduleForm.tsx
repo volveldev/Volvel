@@ -519,7 +519,7 @@ export function WhenFields({
         </div>
       )}
       <div className="flex min-w-0 items-start gap-2 pt-1">
-        <Globe aria-hidden="true" size={14} className="mt-2.5 shrink-0 text-ink-muted" />
+        <Globe aria-hidden="true" size={14} className="mt-3 shrink-0 text-ink-muted" />
         <div className="min-w-0 flex-1">
           <FieldAbout path="schedule.timezone" name="the time zone">
             <ComboboxField

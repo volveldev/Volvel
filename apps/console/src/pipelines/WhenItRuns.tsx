@@ -21,7 +21,7 @@ import {
   useState,
 } from "react";
 import { api } from "../api.ts";
-import { listOf, zoneWords } from "../kit/format.ts";
+import { listOf, zonedRunWords, zoneWords } from "../kit/format.ts";
 import { useWide } from "../kit/layout.tsx";
 import { Link } from "../router.tsx";
 import { WhenFields } from "../screens/ScheduleForm.tsx";
@@ -125,41 +125,6 @@ export function useNextRuns(root: string, triggers: readonly ModelTrigger[] | un
           ? { state: "known", runs: known }
           : { state: "reading", last: known };
   return said;
-}
-
-const dayKey = (at: Date, zone: string) =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(at);
-
-/**
- * A next run as its chip says it, in the schedule's zone: "22:00" today, "Thu 06:30" within a
- * week, "Dec 18 06:30" past it (#681: "Thu" only when it is not today).
- */
-export function runChip(iso: string, zone: string, now = new Date()): string {
-  const at = new Date(iso);
-  try {
-    const time = new Intl.DateTimeFormat("en-GB", {
-      timeZone: zone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).format(at);
-    if (dayKey(at, zone) === dayKey(now, zone)) return time;
-    const soon = at.getTime() - now.getTime() < 6 * 86_400_000;
-    const day = new Intl.DateTimeFormat("en-US", {
-      timeZone: zone,
-      ...(soon
-        ? { weekday: "short" as const }
-        : { month: "short" as const, day: "numeric" as const }),
-    }).format(at);
-    return `${day} ${time}`;
-  } catch {
-    return at.toISOString().slice(11, 16);
-  }
 }
 
 /**
@@ -399,7 +364,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
     JSON.stringify(deployedTriggers.map(shape)) !== JSON.stringify(triggers.map(shape));
   const line = (
     <div
-      className="flex min-w-0 flex-col gap-2 rounded-control bg-sunken px-3 py-2.5"
+      className="flex min-w-0 flex-col gap-2 rounded-control bg-sunken px-3 py-3"
       data-when-live=""
     >
       <p className="m-0 text-body-sm text-ink" data-when-sentence="">
@@ -437,7 +402,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
                   className="rounded-inner border border-line bg-surface px-1.5 py-0.5 font-mono text-code-sm text-ink"
                   {...(one.gap ? { "aria-label": "and later" } : {})}
                 >
-                  {one.gap ? "…" : runChip(one.at, zone)}
+                  {one.gap ? "…" : zonedRunWords(one.at, zone)}
                 </li>
               ))}
             </ol>
@@ -538,7 +503,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
             aria-expanded={open}
             aria-controls={`${id}-s${index}`}
             onClick={() => setOpenAt(open ? undefined : index)}
-            className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-control px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-control px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
           >
             <Clock aria-hidden="true" size={14} className="mt-1 shrink-0 text-ink-muted" />
             <span className="flex min-w-0 flex-col">
@@ -678,7 +643,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
       {offersOnChange ? (
         <section
           aria-label="On change"
-          className="flex min-w-0 flex-col gap-1 rounded-control border border-line bg-surface px-3 py-2.5"
+          className="flex min-w-0 flex-col gap-1 rounded-control border border-line bg-surface px-3 py-3"
           data-when-on-change=""
         >
           <Switch
@@ -880,7 +845,7 @@ export function WhenItRunsPopover({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{open ? body : null}</div>
-        <div className="shrink-0 border-line border-t px-4 py-2.5">{footer}</div>
+        <div className="shrink-0 border-line border-t px-4 py-3">{footer}</div>
       </div>
     </Popover>
   );

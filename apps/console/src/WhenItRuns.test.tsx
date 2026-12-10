@@ -2,12 +2,12 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { zonedRunWords } from "./kit/format.ts";
 import type { ModelBody, ModelChange } from "./pipelines/model.ts";
 import {
   type AlertsTo,
   type NextRunsState,
   nextChips,
-  runChip,
   startsSentence,
   WhenItRunsBody,
 } from "./pipelines/WhenItRuns.tsx";
@@ -88,9 +88,11 @@ describe("what starts it, in words (#681)", () => {
 
   test("the next runs say the day only when it is not today, in the schedule's zone", () => {
     const now = new Date("2026-12-10T05:30:00.000Z"); // Dec 9, 21:30 in Los Angeles
-    expect(runChip("2026-12-10T06:00:00.000Z", "America/Los_Angeles", now)).toBe("22:00");
-    expect(runChip("2026-12-10T08:00:00.000Z", "America/Los_Angeles", now)).toBe("Thu 00:00");
-    expect(runChip("2026-12-30T08:00:00.000Z", "America/Los_Angeles", now)).toBe("Dec 30 00:00");
+    expect(zonedRunWords("2026-12-10T06:00:00.000Z", "America/Los_Angeles", now)).toBe("22:00");
+    expect(zonedRunWords("2026-12-10T08:00:00.000Z", "America/Los_Angeles", now)).toBe("Thu 00:00");
+    expect(zonedRunWords("2026-12-30T08:00:00.000Z", "America/Los_Angeles", now)).toBe(
+      "Dec 30 00:00",
+    );
   });
 
   test("the chips: the soonest three, then each schedule's next not among them", () => {

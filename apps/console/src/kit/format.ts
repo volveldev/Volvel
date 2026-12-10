@@ -220,6 +220,42 @@ export function nextRunWords(instant: string, timeZone: string): { day: string; 
   }
 }
 
+const dayKey = (at: Date, zone: string) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+
+/**
+ * A next run as its chip says it, in the schedule's zone: "22:00" today, "Thu 06:30" within a
+ * week, "Dec 18 06:30" past it (#681: "Thu" only when it is not today). When it runs
+ * says its next runs with it.
+ */
+export function zonedRunWords(iso: string, zone: string, now = new Date()): string {
+  const at = new Date(iso);
+  try {
+    const time = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(at);
+    if (dayKey(at, zone) === dayKey(now, zone)) return time;
+    const soon = at.getTime() - now.getTime() < 6 * 86_400_000;
+    const day = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      ...(soon
+        ? { weekday: "short" as const }
+        : { month: "short" as const, day: "numeric" as const }),
+    }).format(at);
+    return `${day} ${time}`;
+  } catch {
+    return at.toISOString().slice(11, 16);
+  }
+}
+
 /** A refusal's words ended with a full stop, for a sentence that goes on after them. */
 export function endSentence(text: string): string {
   const trimmed = text.trimEnd();
