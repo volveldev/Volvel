@@ -16,7 +16,9 @@ Closes #
 
 ## Polish gate
 
-<!-- For anything a person sees. Answer each step of docs/engineering/milestone-polish-quality-gate.md, or say "not applicable: no screen changed". -->
+<!-- For anything a person sees. Answer each step of docs/engineering/milestone-polish-quality-gate.md, and the §5 review checklist of docs/engineering/ui-design-framework.md, or say "not applicable: no screen changed". -->
 
+- Rules and patterns: the POLISH rules and the F-codes touched (docs/engineering/ui-design-framework.md), each with its answer:
+- UI design framework §5 checklist: the items that apply, each with its answer:
 - Walk (Fernhill, 1440 / 768 / 390, light and dark, keyboard, reload):
 - What the walk found:

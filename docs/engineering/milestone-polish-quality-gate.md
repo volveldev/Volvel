@@ -2,18 +2,20 @@
 
 A change to anything a person sees in the console, an app or the documentation site is not done until it has passed this gate. It moves the look that used to find corrections after a change was called built, missing states, screens that do the same job drifting apart, lifecycles that stop at create, layouts sized for sample data, to before it.
 
-An audit of 124 such corrections gave the rules in [polish-prevention-rules.md](polish-prevention-rules.md), POLISH-001 to 015. The gate is how they are applied.
+An audit of 124 such corrections gave the rules in [polish-prevention-rules.md](polish-prevention-rules.md), POLISH-001 to 015. The [UI design framework](ui-design-framework.md) says how a screen is designed so that it holds them: the failure patterns F1 to F14 and the §5 review checklist. The gate is how both are applied.
 
 ## Where the answers go
 
-- **The issue** holds step 1: its acceptance criteria name the rules the work touches. The *Milestone task* issue form has the checklist.
-- **The pull request** holds steps 2 to 7, under **Polish gate** in its description. Each answer is a `file:line`, a screenshot, or "not applicable because …".
+- **The issue** holds step 1: its acceptance criteria name the rules, the F-codes and the §5 checklist items the work touches. The *Milestone task* issue form has the checklist.
+- **The pull request** holds steps 2 to 7, under **Polish gate** in its description, and the answers to the §5 checklist items named in step 1. Each answer is a `file:line`, a screenshot, or "not applicable because …".
 
 ## The gate
 
-1. **Before building, read the rules that apply.**
+1. **Before building, read the rules and the patterns that apply.**
    - Name which of [POLISH-001 to 015](polish-prevention-rules.md) the work touches.
-   - For each, add one line to the acceptance criteria. For example: "every new list has loading, empty, error and filtered-empty states (POLISH-001)"; "a table, its columns and its rows can be renamed where they are shown (POLISH-003)".
+   - Name which of the framework's failure patterns, [F1 to F14](ui-design-framework.md#2-failure-patterns), the work touches. Each rule's **Framework** line names the ones that share its cause.
+   - Name the items of the framework's [§5 review checklist](ui-design-framework.md#5-review-checklist) that apply to each new or changed screen.
+   - For each, add one line to the acceptance criteria. For example: "every new list has loading, empty, error and filtered-empty states (POLISH-001)"; "a table, its columns and its rows can be renamed where they are shown (POLISH-003)"; "the write mode is picked from the five options, never typed (F5)".
 2. **Name the siblings (POLISH-002, 013).**
    - List the existing screens that do the same job: the other builder, the other list, the other preview, the other surface (console, served site, code app, MCP).
    - Build on their shared piece, or write down why not.
