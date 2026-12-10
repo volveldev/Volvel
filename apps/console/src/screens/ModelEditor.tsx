@@ -80,6 +80,7 @@ import {
   WRITE_MODE_TITLES,
 } from "../pipelines/HowItUpdates.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
+import { useColumnsTab } from "../pipelines/ModelColumns.tsx";
 import {
   PART_KEYS,
   type SettingsProps,
@@ -87,13 +88,7 @@ import {
   SettingsTab,
   WritesKeys,
 } from "../pipelines/ModelEditors.tsx";
-import {
-  ModelPreview,
-  PreviewColumns,
-  previewLimit,
-  previewNote,
-  usePreview,
-} from "../pipelines/ModelPreview.tsx";
+import { ModelPreview, previewLimit, previewNote, usePreview } from "../pipelines/ModelPreview.tsx";
 import {
   draftChanges,
   RailAccess,
@@ -721,6 +716,47 @@ function OpenModel({
   const setTab = memory.setTab;
   // What a code model reads, in a sheet beside the rail: the one part still edited in one (#679).
   const [editingReads, setEditingReads] = useState(false);
+  // ----- Its columns (#682): each on its row, with its tests and whether a rule uses it. -----
+  const columnsTab = useColumnsTab({
+    body,
+    deployed: deployed?.body,
+    change,
+    readOnly,
+    kind: isCodeModel(body) ? "code" : isExtractModel(body) ? "extract" : "sql",
+    columns: isCodeModel(body) ? codeColumns : isExtractModel(body) ? extractColumns : columns,
+    built: builtColumns,
+    previewed: preview.state.answer !== undefined && preview.state.sql === body.sql,
+    previewFailed:
+      preview.state.refusal && preview.state.sql === body.sql
+        ? preview.state.refusal.message
+        : undefined,
+    pointable: (schema.data?.tables ?? [])
+      .filter((table) => table.inSql !== false && !table.builtBy && table.name !== path)
+      .map((table) => table.name),
+    testTables: [
+      ...(schema.data?.tables ?? [])
+        .filter((table) => table.inSql !== false)
+        .map((table) => table.name),
+      ...(graph.data?.models ?? []).map((one) => one.path),
+    ].filter((one, at, all) => all.indexOf(one) === at && one !== path),
+    sample:
+      preview.state.answer && preview.state.sql === body.sql ? preview.state.answer : undefined,
+    tryOn:
+      isCodeModel(body) || isExtractModel(body) || sql.trim() === ""
+        ? undefined
+        : { root, path, sql },
+    mayTry: schema.data?.maySql === true,
+    last: lastTests,
+    reading: deployed !== undefined && !derived.data && !derived.error,
+    problems: problems.filter(
+      (problem) =>
+        !inSql(problem) &&
+        ["columns", "display", "indexes"].includes(
+          (problem.field ?? "").replace(/^\/body/, "").split("/")[1] ?? "",
+        ),
+    ),
+    onAccess: () => setTab("access"),
+  });
   const [comparing, setComparing] = useState(false);
   // Wide, the rail is a column of its own; narrower, it is the Settings tab beside Preview.
   const railShown = useWide(WIDE.inspector);
@@ -1532,13 +1568,7 @@ function OpenModel({
           id: "columns",
           label: "Columns",
           ...(knownColumns ? { count: knownColumns.length } : {}),
-          content: (
-            <SettingsTab
-              part="columns"
-              settings={settings}
-              before={code || extracting ? null : <PreviewColumns answer={preview.state.answer} />}
-            />
-          ),
+          content: columnsTab.content,
         },
         {
           id: "tests",
@@ -1572,6 +1602,8 @@ function OpenModel({
       end={
         memory.tab === "tests" ? (
           testsTab.actions
+        ) : memory.tab === "columns" ? (
+          columnsTab.end
         ) : code || extracting || !maySql ? (
           <span />
         ) : (

@@ -600,7 +600,8 @@ test("Preview posts the SQL and shows the rows and the columns its table will ha
   expect(post?.body).toMatchObject({ sql: "select day, total from orders", limit: 100 });
   // The columns its table will have are in the Columns tab.
   fireEvent.click(screen.getByRole("tab", { name: /^Columns/ }));
-  expect(await screen.findByRole("region", { name: "Its table's columns" })).toBeTruthy();
+  const table = await screen.findByRole("table", { name: "Its columns" });
+  expect(within(table).getByRole("rowheader", { name: "total" })).toBeTruthy();
 });
 
 test("Ctrl+Enter in the SQL previews as many rows as the limit chip says (#494, #674)", async () => {
@@ -912,7 +913,7 @@ test("a code model opens its code, with what it reads and runs on in its setting
   fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
   // Its columns are its output's, typed by the one map.
   fireEvent.click(screen.getByRole("tab", { name: /^Columns/ }));
-  const columns = await screen.findByRole("list", { name: "Its columns" });
+  const columns = await screen.findByRole("table", { name: "Its columns" });
   expect(within(columns).getByText("day")).toBeTruthy();
   expect(within(columns).getByText("date")).toBeTruthy();
   // No SQL preview, and no field for SQL.

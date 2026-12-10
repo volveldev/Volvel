@@ -941,7 +941,7 @@ export function RailLineage({
 
 // ----- Columns, tests, access -----
 
-/** COLUMNS: "5 columns, 4 described · Shown as clinic", with Columns ›. */
+/** COLUMNS: "5 columns, 4 described", then "Shown as clinic", with Columns › (board 11). */
 export function RailColumns({
   columns,
   body,
@@ -964,7 +964,7 @@ export function RailColumns({
         </span>
         {body.display ? (
           <RailNote>
-            A row is shown by its <Code>{body.display}</Code>
+            Shown as <Code>{body.display}</Code>
           </RailNote>
         ) : null}
       </RailRow>

@@ -10,8 +10,6 @@ import { PermissionTo } from "../kit/Can.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { count } from "../kit/format.ts";
 import { RowsView, rowsNote, runHint } from "../kit/SqlWorkbench.tsx";
-import { Code } from "../kit/status.tsx";
-import { PLATFORM_COLUMNS } from "./model.ts";
 
 /** What the preview route answers. */
 export interface PreviewAnswer {
@@ -181,25 +179,4 @@ export function ModelPreview({
 export function previewNote(preview: ReturnType<typeof usePreview>): string | undefined {
   const { answer, started, refusal } = preview.state;
   return rowsNote({ started, answer: answer ? { ...answer } : undefined, refusal });
-}
-
-/** The columns the preview gave, with their types, and the ones Volvel adds. */
-export function PreviewColumns({ answer }: { answer: PreviewAnswer | undefined }) {
-  if (!answer) return null;
-  return (
-    <section aria-label="Its table's columns" className="flex min-w-0 flex-col gap-1">
-      <h3 className="m-0 text-body-sm font-semibold">Its table's columns</h3>
-      <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-body-sm">
-        {answer.columns.map((column) => (
-          <li key={column.name} className="min-w-0">
-            <Code wrap>{column.name}</Code> <span className="text-ink-muted">{column.type}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="m-0 text-meta text-ink-muted">
-        And {PLATFORM_COLUMNS.join(", ")}, which Volvel adds. The deploy sets each column's type
-        from the SQL.
-      </p>
-    </section>
-  );
 }

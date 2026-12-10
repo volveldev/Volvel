@@ -32,11 +32,8 @@ const CodeEditor = lazy(() =>
   import("../editor/CodeEditor.tsx").then((module) => ({ default: module.CodeEditor })),
 );
 
-/**
- * Whether the Columns tab shows each column's tests (#682). Until it does, no row says "also on
- * the Columns tab": the words would not be true. #682 turns it on.
- */
-export const COLUMN_TESTS_ON_COLUMNS_TAB = false;
+/** The Columns tab shows each column's tests (#682): a column-shaped test says it is there too. */
+export const COLUMN_TESTS_ON_COLUMNS_TAB = true;
 
 /** The most tests a model may have, as the `model` kind has it. */
 const MOST_TESTS = 50;

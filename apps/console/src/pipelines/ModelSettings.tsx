@@ -3,7 +3,7 @@
  * the file says (parity): what it reads, its columns and who sees its rows. How it updates is
  * `HowItUpdates.tsx` (#680), when it runs `WhenItRuns.tsx` (#681), its tests `ModelTests.tsx` (#683).
  */
-import { MultiSelectField, SelectField, TextAreaField, TextField } from "@volvel/ui";
+import { TextAreaField } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { SectionLabel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
@@ -14,7 +14,6 @@ import {
   type ModelChange,
   type ModelInputRead,
   type ModelIssue,
-  PLATFORM_COLUMNS,
   settingOf,
 } from "./model.ts";
 
@@ -161,20 +160,6 @@ export function ModelSettings({
   const show = (part: SettingsPart) => !only || only.includes(part);
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
-  // What a list of the columns says while they are not known: a code model's come from its output.
-  const noColumns = code
-    ? "Save the code to read its output's columns."
-    : extract
-      ? "Choose a table a worker has read to list its columns."
-      : "Preview the SQL to list its columns.";
-  const names = (columns ?? []).map((column) => column.name);
-  const columnOptions = (current: readonly string[] = []) => [
-    ...names.map((name) => ({ value: name, label: name })),
-    // A column the body names that the SELECT does not give is kept, so the field shows what is saved.
-    ...current
-      .filter((name) => name && !names.includes(name))
-      .map((name) => ({ value: name, label: name })),
-  ];
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -217,115 +202,6 @@ export function ModelSettings({
               ))}
             </ul>
           )}
-        </Part>
-      ) : null}
-
-      {show("columns") ? (
-        <Part label="Columns" problems={of("columns", "display", "indexes")}>
-          {columns === undefined ? (
-            extract ? (
-              <p className="m-0 text-body-sm text-ink-muted">
-                Its columns are its source table's, as a worker last read them. They are listed once
-                a table is chosen.
-              </p>
-            ) : code ? (
-              <p className="m-0 text-body-sm text-ink-muted">
-                Its columns are the fields of its code's <code className="font-mono">output</code>,
-                in their order. They are listed once a worker has read the output from the saved
-                code.
-              </p>
-            ) : (
-              <p className="m-0 text-body-sm text-ink-muted">
-                Its columns are the SELECT's. They are listed once the SQL names them, or once it is
-                previewed when it selects <code className="font-mono">*</code>.
-              </p>
-            )
-          ) : (
-            <>
-              <ul aria-label="Its columns" className="m-0 flex list-none flex-col gap-2 p-0">
-                {columns.map((column) => (
-                  <li key={column.name} className="flex min-w-0 flex-col gap-1">
-                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                      <code className="font-mono text-code [overflow-wrap:anywhere]">
-                        {column.name}
-                      </code>
-                      {column.type ? (
-                        <span className="text-meta text-ink-muted">{column.type}</span>
-                      ) : null}
-                    </span>
-                    <TextField
-                      name={`column-${column.name}`}
-                      label={`What ${column.name} holds`}
-                      labelHidden
-                      required={false}
-                      maxLength={500}
-                      placeholder="What it holds"
-                      disabled={readOnly}
-                      value={body.columns?.[column.name]?.description ?? ""}
-                      onChange={(text) =>
-                        change(
-                          {
-                            columns: {
-                              ...body.columns,
-                              [column.name]: { ...body.columns?.[column.name], description: text },
-                            },
-                          },
-                          `the note on ${column.name}`,
-                          `note-${column.name}`,
-                        )
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-              <p className="m-0 text-meta text-ink-muted">
-                Volvel adds {PLATFORM_COLUMNS.join(", ")} to every row.
-              </p>
-            </>
-          )}
-          <SelectField
-            name="display"
-            label="Shown as"
-            hint="The column that stands for a row where it is shown in place of its ID."
-            value={body.display ?? ""}
-            disabled={readOnly}
-            options={[
-              { value: "", label: "Its name, else its title, else its first text column" },
-              ...columnOptions(body.display ? [body.display] : []),
-            ]}
-            onChange={(next) =>
-              change({ display: next || undefined }, "the change to how a row is shown")
-            }
-          />
-          <MultiSelectField
-            label="Index"
-            hint="Columns to look rows up by quickly. One index on them all; a merge's key has its own."
-            value={body.indexes?.[0] ?? []}
-            options={columnOptions(body.indexes?.[0])}
-            disabled={readOnly}
-            empty={columns ? "Nothing matches." : noColumns}
-            onChange={(next) =>
-              change(
-                {
-                  indexes:
-                    next.length > 0
-                      ? [next.slice(0, 5), ...(body.indexes ?? []).slice(1)]
-                      : (body.indexes ?? []).slice(1),
-                },
-                "the change to the index",
-              )
-            }
-          />
-          {(body.indexes?.length ?? 0) > 1 ? (
-            <p className="m-0 text-meta text-ink-muted">
-              And {(body.indexes?.length ?? 1) - 1} more, kept as the file has them:{" "}
-              {(body.indexes ?? [])
-                .slice(1)
-                .map((one) => one.join(", "))
-                .join("; ")}
-              .
-            </p>
-          ) : null}
         </Part>
       ) : null}
 

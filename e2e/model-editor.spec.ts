@@ -144,7 +144,7 @@ test("a model made from a table passes the checks, a table that is not there is 
   await expect(page.getByText(/A preview stops after \d+ seconds/)).toBeVisible();
   // The columns its table will have are in the Columns tab under the SQL.
   const columns = await modelTab(page, "Columns");
-  await expect(columns.getByRole("region", { name: "Its table's columns" })).toContainText("total");
+  await expect(columns.getByRole("table", { name: "Its columns" })).toContainText("total");
   await expectNoAxeViolations(page, "the model editor");
 });
 
@@ -188,7 +188,7 @@ test("a code model made in the console previews on a worker with nothing written
   await expect(page).toHaveURL(/\/pipelines\/edit\/feeds\/hello$/);
   await expect(page.locator(".monaco-editor").first()).toContainText("export const output");
   // The output's columns come from the code, read by a worker.
-  const columns = (await modelTab(page, "Columns")).getByRole("list", { name: "Its columns" });
+  const columns = (await modelTab(page, "Columns")).getByRole("table", { name: "Its columns" });
   await expect(columns).toContainText("day", { timeout: 60_000 });
   await expect(columns).toContainText("note");
 
