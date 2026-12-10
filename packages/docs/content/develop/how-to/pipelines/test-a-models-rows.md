@@ -76,7 +76,7 @@ By the end, Fernhill's `vetbase/daily_visits` holds every run to a rule its numb
 
 ## In the console
 
-In a dev workspace, open the model in **Build** › **Pipelines**. In the panel, under **Tests**, press **Add a test**, and in **Test**, choose **A rule in SQL**. Give it a **Name**, and, if you like, **What it means**. Write the SELECT in **SQL**, the editor the model's own SQL is written in: a problem the check finds is marked on its line while you type. In the editor, Tab indents; press :kbd[Ctrl+M] and then Tab to move on. Save, and deploy from **Changes**. A model kept in the repository is changed there: its panel is read-only.
+In a dev workspace, open the model in **Build** › **Pipelines**. On the **Tests** tab under the SQL, press **+ Test** and choose **SQL**. Give it a **Name**, and, if you like, what it **Says**. Write the SELECT of the rows that break it, from `this`. **Try it** runs it on the preview and says how many rows break it, or Postgres's error on its line; you can add it without trying. Press **Add test**: the draft is saved on its own. Deploy from **Changes**. A model kept in the repository is changed there: its tests are read-only.
 
 ## The result
 

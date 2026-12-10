@@ -31,7 +31,8 @@ import { type Reference, UsedBy } from "../kit/references.tsx";
 import { Code, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link } from "../router.tsx";
-import { type ModelTest, testText } from "./model.ts";
+import type { ModelTest } from "./model.ts";
+import { TestSentence } from "./testWords.tsx";
 
 /** One of a run's tests, as the runner records it. */
 export interface DerivedTestResult {
@@ -532,17 +533,17 @@ export function TestResultItem({
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-panel border border-line px-4 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        {test.type === "sql" ? (
-          // A rule in SQL by its name, and what it means when it says so (#629).
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <Code wrap>{test.name}</Code>
-            {test.description ? (
-              <span className="[overflow-wrap:anywhere]">{test.description}</span>
-            ) : null}
+        {/* The test as the model's Tests tab says it (#683); a test in SQL with a description has its name under it. */}
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <TestSentence test={test} />
           </span>
-        ) : (
-          <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
-        )}
+          {test.type === "sql" && test.description ? (
+            <span className="text-meta text-ink-muted">
+              <Code wrap>{test.name}</Code>
+            </span>
+          ) : null}
+        </span>
         {result ? (
           <StatePill
             state={result.passed ? "succeeded" : "tests_failing"}
@@ -589,7 +590,7 @@ const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"]);
  * A few of the rows that failed a test, as a small table of their columns: for a basic test, the
  * model's own first, then the ones every table has, six at most; for a SQL test, its SELECT's.
  */
-function FailingRows({
+export function FailingRows({
   sample,
   columns: given,
 }: {

@@ -83,13 +83,13 @@ export function SettingsSheet({
   );
 }
 
-/** A tab under the SQL that holds a part of the settings: Columns, Tests, Access. */
+/** A tab under the SQL that holds a part of the settings: Columns, Access. Tests are `ModelTests.tsx` (#683). */
 export function SettingsTab({
   part,
   settings,
   before,
 }: {
-  part: "columns" | "tests" | "access";
+  part: "columns" | "access";
   settings: SettingsProps;
   before?: ReactNode;
 }) {

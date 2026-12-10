@@ -134,7 +134,7 @@ test("Data › Tables lists a derived table with its tag, and its page says what
   await page.getByRole("button", { name: "Tests" }).click();
   const tests = page.getByRole("list", { name: "Tests" });
   await expect(tests.getByRole("listitem")).toHaveCount(2);
-  await expect(tests).toContainText("No row leaves warehouse empty.");
+  await expect(tests).toContainText("warehouse is never empty");
   await expect(tests.getByText("Not run yet")).toHaveCount(2);
   await expectNoAxeViolations(page, "a derived table's page");
   await page.context().close();

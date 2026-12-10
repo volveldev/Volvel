@@ -144,7 +144,8 @@ describe("tests", () => {
         model={facts({ tests: [{ type: "unique", columns: ["day"] }] })}
       />,
     );
-    expect(screen.getByText("No two rows have the same day.")).toBeTruthy();
+    // The sentence the model's Tests tab says (#683).
+    expect(screen.getByRole("listitem").textContent).toContain("Each day appears once");
     expect(screen.getByText("Not run yet")).toBeTruthy();
   });
 
@@ -203,8 +204,9 @@ describe("tests", () => {
         })}
       />,
     );
-    expect(screen.getByText("completed_not_over_visits")).toBeTruthy();
+    // What it says first, then its name (#683).
     expect(screen.getByText("Completed visits are never more than visits.")).toBeTruthy();
+    expect(screen.getByText("completed_not_over_visits")).toBeTruthy();
     expect(screen.getByText("The rule's SQL")).toBeTruthy();
     expect(screen.getByText("31 rows")).toBeTruthy();
     expect(screen.getByText("The first 1 of the 31 rows its SELECT gave.")).toBeTruthy();

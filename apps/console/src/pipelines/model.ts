@@ -421,26 +421,39 @@ export const inSql = (problem: ModelIssue): boolean =>
 export const settingOf = (problem: ModelIssue): string =>
   (problem.field ?? "").replace(/^\/body/, "").split("/")[1] ?? "";
 
-/** What a test holds a run to, in a sentence. */
+/** The most values of a "one of" test said one by one: past it, they are counted (#683). */
+export const VALUES_SAID = 5;
+
+/** "northside, riverside or hilltop": a few values, as a sentence lists them. */
+export function orList(values: readonly (string | number | boolean)[]): string {
+  const said = values.map(String);
+  return said.length <= 1
+    ? (said[0] ?? "")
+    : `${said.slice(0, -1).join(", ")} or ${said[said.length - 1]}`;
+}
+
+/**
+ * What a test holds a run to, in a sentence (#683): the one wording of a test, on the model's
+ * Tests tab, a run's page and a derived table's Tests. `TestSentence` (`ModelTests.tsx`) draws
+ * the same words with the column names in the code face.
+ */
 export function testText(test: ModelTest): string {
   switch (test.type) {
     case "not_null":
-      return `No row leaves ${test.column || "the column"} empty.`;
+      return `${test.column || "The column"} is never empty`;
     case "unique":
-      return test.columns.length > 1
-        ? `No two rows have the same ${test.columns.join(", ")}.`
-        : `No two rows have the same ${test.columns[0] || "value"}.`;
+      return `Each ${test.columns.filter(Boolean).join(" + ") || "value"} appears once`;
     case "accepted_values":
-      // A short list is said; a long one is counted.
-      return test.values.length === 1
-        ? `${test.column || "The column"} is always ${test.values[0]}.`
-        : test.values.length <= 4
-          ? `${test.column || "The column"} is one of ${test.values.join(", ")}.`
-          : `${test.column || "The column"} is one of ${test.values.length} values.`;
+      // A short list is said; a long one is counted, with the values in a tooltip.
+      return test.values.length > VALUES_SAID
+        ? `${test.column || "The column"} is one of ${test.values.length} values`
+        : `${test.column || "The column"} is ${orList(test.values) || "one of a list"}`;
     case "references":
-      return `Every ${test.column || "value"} is in ${test.table || "another table"}${test.to && test.to !== "id" ? `.${test.to}` : ""}.`;
+      return test.to && test.to !== "id"
+        ? `${test.column || "The column"} is the ${test.to} of a row of ${test.table || "another table"}`
+        : `${test.column || "The column"} is a row of ${test.table || "another table"}`;
     case "sql":
-      // A rule in SQL says what it means when it says so, else its name.
-      return test.description || test.name || "A rule in SQL.";
+      // A test in SQL says what it means when it says so, else its name.
+      return test.description || test.name || "A test in SQL";
   }
 }
