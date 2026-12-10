@@ -12,7 +12,14 @@
 import { MODEL_INPUTS_LONGEST_WAIT_SECONDS, MODEL_INPUTS_QUIET_SECONDS } from "@volvel/manifest";
 import { Button, Menu, Popover, SideSheet, Switch } from "@volvel/ui";
 import { Clock, Ellipsis, Plus, X } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useId, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useState,
+} from "react";
 import { api } from "../api.ts";
 import { listOf, zoneWords } from "../kit/format.ts";
 import { useWide } from "../kit/layout.tsx";
@@ -24,6 +31,9 @@ import type { ModelBody, ModelChange, ModelIssue, ModelTrigger } from "./model.t
 
 /** The kind's most triggers (`triggers.maxItems`). */
 export const MOST_TRIGGERS = 10;
+
+/** A link inside a sentence of When it runs, in the rail or the popover. */
+export const LINK = "font-medium text-action hover:underline";
 
 type Schedule = Extract<ModelTrigger, { type: "schedule" }>;
 type OnInputs = Extract<ModelTrigger, { type: "inputs" }>;
@@ -198,6 +208,12 @@ export function startsSentence({
   const onInputs = triggers.some(isInputs);
   const zones = [...new Set(schedules.map(zoneOf))];
   const shared = zones.length === 1 ? zones[0] : undefined;
+  /** "a, b and c" of nodes. */
+  const join = (nodes: ReactNode[]) =>
+    nodes.flatMap((node, at) => [
+      ...(at === 0 ? [] : [at === nodes.length - 1 ? " and " : ", "]),
+      node,
+    ]);
   const parts: ReactNode[] = [];
   if (after.length > 0)
     parts.push(
@@ -205,11 +221,21 @@ export function startsSentence({
         after <strong className="font-semibold">{listOf([...after])}</strong>
       </span>,
     );
-  for (const [at, one] of schedules.entries())
+  // The schedules, then their zone once when they share it: "every hour at :00 and weekdays at
+  // 06:30, Pacific"; each with its own when they do not.
+  if (schedules.length > 0)
     parts.push(
-      <span key={`s${at}`}>
-        <strong className="font-semibold">{scheduleSaid(one.cron)}</strong>
-        {shared ? "" : `, ${zoneName(zoneOf(one))}`}
+      <span key="schedules">
+        {join(
+          schedules.map((one, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a schedule has no name but its place
+            <span key={at}>
+              <strong className="font-semibold">{scheduleSaid(one.cron)}</strong>
+              {shared ? "" : ` (${zoneName(zoneOf(one))})`}
+            </span>
+          )),
+        )}
+        {shared ? `, ${zoneName(shared)}` : ""}
       </span>,
     );
   if (onInputs)
@@ -220,16 +246,12 @@ export function startsSentence({
       </span>,
     );
   if (parts.length === 0) return <>Runs only when someone presses Run.</>;
+  // Between the kinds of start, a comma and "and", so a zone after the schedules stays theirs.
   const joined = parts.flatMap((part, at) => [
-    ...(at === 0 ? [] : [at === parts.length - 1 ? " and " : ", "]),
+    ...(at === 0 ? [] : [at === parts.length - 1 ? ", and " : ", "]),
     part,
   ]);
-  return (
-    <>
-      Runs {joined}
-      {shared ? `, ${zoneName(shared)}` : ""}. Anyone can also press Run.
-    </>
-  );
+  return <>Runs {joined}. Anyone can also press Run.</>;
 }
 
 /** "invoices or clinics": what it reads, as a choice of any. */
@@ -241,13 +263,22 @@ export function orList(items: readonly string[]): string {
 function startsText(triggers: readonly ModelTrigger[], inputs: readonly string[]): string {
   const schedules = triggers.filter(isSchedule);
   const zones = [...new Set(schedules.map(zoneOf))];
-  const said = schedules.map(
-    (one) => `${scheduleSaid(one.cron)}${zones.length > 1 ? `, ${zoneName(zoneOf(one))}` : ""}`,
-  );
+  const said: string[] = [];
+  if (schedules.length > 0)
+    said.push(
+      `${listOf(
+        schedules.map(
+          (one) =>
+            `${scheduleSaid(one.cron)}${zones.length > 1 ? ` (${zoneName(zoneOf(one))})` : ""}`,
+        ),
+      )}${zones.length === 1 ? `, ${zoneName(zones[0] as string)}` : ""}`,
+    );
   if (triggers.some(isInputs))
-    said.push(`when ${inputs.length ? orList(inputs) : "what it reads"} changes`);
+    said.push(
+      `when ${inputs.length ? orList(inputs) : "what it reads"} ${inputs.length === 1 ? "changes" : "change"}`,
+    );
   if (said.length === 0) return "only when someone presses Run";
-  return `${listOf(said)}${zones.length === 1 ? `, ${zoneName(zones[0] as string)}` : ""}`;
+  return said.join(", and ");
 }
 
 // ----- The popover -----
@@ -380,7 +411,9 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
           {props.paused.resume ? (
             <>
               {" · "}
-              <Link to={props.paused.resume}>Resume</Link>
+              <Link className={LINK} to={props.paused.resume}>
+                Resume
+              </Link>
             </>
           ) : null}
         </p>
@@ -621,10 +654,17 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
             data-add-schedule=""
             onClick={() => {
               const at = triggers.length;
+              // A new schedule is in the zone the others share, so the times stay said in one
+              // zone; with none, the workspace's, which the schedule editor writes into it.
+              const zones = [...new Set(schedules.map(zoneOf))];
+              const shared = zones.length === 1 ? zones[0] : undefined;
               setAdded(at);
               setOpenAt(at);
               setTriggers(
-                [...triggers, { type: "schedule", cron: "0 6 * * *" }],
+                [
+                  ...triggers,
+                  { type: "schedule", cron: "0 6 * * *", ...(shared ? { timezone: shared } : {}) },
+                ],
                 "adding a schedule",
               );
             }}
@@ -719,20 +759,26 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
             {alerts.failed ? (
               <>
                 and an alert is sent where the workspace's alerts go ·{" "}
-                <Link to={alerts.link}>See where</Link>
+                <Link className={LINK} to={alerts.link}>
+                  See where
+                </Link>
               </>
             ) : alerts.to === undefined ? (
               <span className="text-ink-muted">Reading where alerts go…</span>
             ) : alerts.to === null ? (
               <>
                 <span className="text-attention">Nobody is alerted yet</span> ·{" "}
-                <Link to={alerts.link}>Set where alerts go</Link>
+                <Link className={LINK} to={alerts.link}>
+                  Set where alerts go
+                </Link>
               </>
             ) : (
               <>
                 and alerts go to <strong className="font-semibold">{alerts.to}</strong>{" "}
                 <span className="text-ink-muted">(the workspace's alert setting)</span> ·{" "}
-                <Link to={alerts.link}>Change</Link>
+                <Link className={LINK} to={alerts.link}>
+                  Change
+                </Link>
               </>
             )}
           </p>
@@ -754,6 +800,18 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
  * that fills a phone's screen (#681). Its body is its one scroll region; the footer names the keys
  * it writes and stays in view.
  */
+/**
+ * What the popover is placed against: the rail's When it runs card, not its pencil, so it opens
+ * beside the rail and leaves the card in view (board 12). Read when it opens, wherever the rail is.
+ */
+const RAIL_CARD: RefObject<Element | null> = {
+  get current() {
+    return typeof document === "undefined"
+      ? null
+      : document.querySelector('[data-rail-section="When it runs"]');
+  },
+};
+
 export function WhenItRunsPopover({
   trigger,
   open,
@@ -800,6 +858,7 @@ export function WhenItRunsPopover({
       framed
       side={side}
       align="start"
+      anchor={RAIL_CARD}
       open={open}
       onOpenChange={onOpenChange}
     >

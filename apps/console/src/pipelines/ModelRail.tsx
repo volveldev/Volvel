@@ -39,6 +39,7 @@ import type { RunFacts } from "./graph.ts";
 import type { ModelBody, ModelInputRead, ModelTrigger } from "./model.ts";
 import {
   type AlertsTo,
+  LINK,
   type NextRunsState,
   orList,
   type Paused,
@@ -60,7 +61,7 @@ export function RailSection({
   active?: boolean;
 }) {
   return (
-    <section aria-label={label} className="flex min-w-0 flex-col gap-1">
+    <section aria-label={label} data-rail-section={label} className="flex min-w-0 flex-col gap-1">
       <h2 className="m-0 text-label text-ink-subtle uppercase">{label}</h2>
       <div
         className={`flex min-w-0 flex-col rounded-control border bg-surface ${active ? "border-action/70 ring-1 ring-action/40" : "border-line"}`}
@@ -577,7 +578,7 @@ export function schedulesWords(
   const zones = [...new Set(schedules.map(zoneOfSchedule))];
   const said = schedules.map(
     (one) =>
-      `${scheduleSaid(one.cron)}${zones.length > 1 ? `, ${zoneName(zoneOfSchedule(one))}` : ""}`,
+      `${scheduleSaid(one.cron)}${zones.length > 1 ? ` (${zoneName(zoneOfSchedule(one))})` : ""}`,
   );
   const words = `${listOf(said)}${zones.length === 1 ? `, ${zoneName(zones[0] as string)}` : ""}`;
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -661,7 +662,7 @@ export function RailWhenItRuns({
   const onInputs = triggers.find(
     (one): one is Extract<ModelTrigger, { type: "inputs" }> => one.type === "inputs",
   );
-  const named = inputs.length === 0 ? "what it reads" : listOf([...inputs]);
+  const named = inputs.length === 0 ? "what it reads" : orList(inputs);
   const changes = inputs.length > 1 ? "change" : "changes";
   const afterWords = after.length > 0 ? `After ${listOf([...after])}` : undefined;
   const starts =
@@ -678,7 +679,9 @@ export function RailWhenItRuns({
       {paused.resume ? (
         <>
           {" · "}
-          <Link to={paused.resume}>Resume</Link>
+          <Link className={LINK} to={paused.resume}>
+            Resume
+          </Link>
         </>
       ) : null}
     </RailNote>
@@ -732,16 +735,24 @@ export function RailWhenItRuns({
             </span>
             <RailNote>
               {alerts.failed ? (
-                <Link to={alerts.link}>Where alerts go</Link>
+                <Link className={LINK} to={alerts.link}>
+                  Where alerts go
+                </Link>
               ) : alerts.to === undefined ? (
                 "Reading where alerts go…"
               ) : alerts.to === null ? (
                 <>
-                  Nobody is alerted yet · <Link to={alerts.link}>Set where alerts go</Link>
+                  Nobody is alerted yet ·{" "}
+                  <Link className={LINK} to={alerts.link}>
+                    Set where alerts go
+                  </Link>
                 </>
               ) : (
                 <>
-                  Alerts <Link to={alerts.link}>{alerts.to}</Link>
+                  Alerts{" "}
+                  <Link className={LINK} to={alerts.link}>
+                    {alerts.to}
+                  </Link>
                 </>
               )}
             </RailNote>

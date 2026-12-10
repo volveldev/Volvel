@@ -241,13 +241,16 @@ function WhenRow({
   children: ReactNode;
 }) {
   return (
-    <div className="grid min-h-11 min-w-0 grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+    <div className="grid min-h-11 min-w-0 grid-cols-1 gap-x-2 gap-y-1 @[24rem]:grid-cols-[3.25rem_minmax(0,1fr)] @[24rem]:items-center">
       {htmlFor ? (
         <label htmlFor={htmlFor} className="text-body-sm text-ink-muted">
           {label}
         </label>
       ) : (
-        <span className="text-body-sm text-ink-muted">{label}</span>
+        // Its control names itself (a group's legend, a button's label): the label is for the eye.
+        <span aria-hidden="true" className="text-body-sm text-ink-muted">
+          {label}
+        </span>
       )}
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-body-sm text-ink">
         {children}
@@ -260,7 +263,7 @@ const WEEKDAYS = [1, 2, 3, 4, 5];
 
 /** A day's button: 32 px drawn on a wide screen, 44 px to press everywhere (POLISH: targets). */
 const DAY_BUTTON =
-  "relative min-h-11 min-w-11 cursor-pointer rounded-control border px-2 text-body-sm sm:min-h-8 sm:min-w-9 sm:before:absolute sm:before:-inset-1.5 sm:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default";
+  "relative min-h-11 min-w-0 cursor-pointer rounded-control border px-2 text-body-sm sm:min-h-8 sm:min-w-8 sm:px-1.5 sm:before:absolute sm:before:-inset-1.5 sm:before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default";
 
 /**
  * When a schedule fires, the same wherever a schedule is made (a flow's schedule start, a schedule
@@ -385,7 +388,7 @@ export function WhenFields({
         : "This workspace's zone.";
 
   const rows = (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="@container flex min-w-0 flex-col gap-1">
       <WhenRow label="Every">
         <SegmentedControl
           label="Every"
@@ -400,7 +403,11 @@ export function WhenFields({
       {mode === "hourly" || mode === "daily" || mode === "weekly" ? (
         <WhenRow label="On">
           {/* biome-ignore lint/a11y/useSemanticElements: a group of toggles, not a form's fieldset */}
-          <div role="group" aria-label="Days" className="flex flex-wrap gap-1">
+          <div
+            role="group"
+            aria-label="Days"
+            className="grid w-full grid-cols-7 gap-0.5 @[24rem]:flex @[24rem]:w-auto @[24rem]:gap-1"
+          >
             {WEEK.map((one) => {
               const on = shownTime.days.includes(one.day);
               return (
@@ -535,7 +542,7 @@ export function WhenFields({
     <>
       <section aria-label="When" className="flex min-w-0 flex-col gap-2">
         <h3 className={SECTION_HEADING}>When</h3>
-        <div className="flex min-w-0 flex-col gap-1 rounded-panel border border-line p-3">
+        <div className="@container flex min-w-0 flex-col gap-1 rounded-panel border border-line p-3">
           {rows}
           {mode !== "custom" && cron ? (
             <WhenRow label="As cron">

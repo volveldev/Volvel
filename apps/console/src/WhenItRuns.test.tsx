@@ -76,7 +76,7 @@ describe("what starts it, in words (#681)", () => {
         }),
       ),
     ).toBe(
-      "Runs every hour at :00, UTC, weekdays at 06:30, Pacific and when invoices or clinics change. Anyone can also press Run.",
+      "Runs every hour at :00 (UTC) and weekdays at 06:30 (Pacific), and when invoices or clinics change. Anyone can also press Run.",
     );
     expect(text(startsSentence({ triggers: [{ type: "manual" }], inputs: [], after: [] }))).toBe(
       "Runs only when someone presses Run.",
