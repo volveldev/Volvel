@@ -17,7 +17,7 @@ The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a 
 
 | Control | What it does |
 | --- | --- |
-| **+ Model** | Opens [the model editor](model-editor) on a new model in this pipeline. Shown in a dev workspace, with `resource:write`, when the console may change the pipeline; on a phone it is in **⋯**. |
+| **+ Model** | Opens [New model](model-editor#a-new-model) over the page, in this pipeline. Shown in a dev workspace, with `resource:write`, when the console may change the pipeline; on a phone it is in **⋯**. |
 | **Run ▾** | **Run the pipeline**, and **Backfill…** when its first model reads only new rows. See [Run](#run). |
 | **⋯** | **Pause this pipeline** or **Resume this pipeline** (`trigger:write`), **Rename…** and **Remove…** (a dev workspace, `resource:write`, a pipeline the console keeps). |
 

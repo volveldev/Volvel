@@ -270,7 +270,9 @@ test("a question is asked of two tables in SQL, with the editor offering what th
   expect(cells.map((text) => text.trim())).toEqual(["Laptop", "50", "Camera", "30"]);
 
   // Kept by name: a draft of a resource, listed here.
-  await page.getByRole("button", { name: "Save as…" }).click();
+  // Save ▾ keeps the query, or makes a model of it (#678).
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Save query…/ }).click();
   const asked = page.getByRole("dialog");
   await asked.getByRole("textbox").fill("reports/fees");
   await asked.getByRole("button", { name: "Save" }).click();

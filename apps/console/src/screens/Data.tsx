@@ -121,6 +121,8 @@ import {
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
+import { folderOf } from "../pipelines/model.ts";
+import { openNewModel } from "../pipelines/newModel.ts";
 import {
   LastCopy,
   SourceExtracts,
@@ -2273,7 +2275,11 @@ export function TableView({ root, name, link }: { root: string; name: string; li
               <Button
                 size="small"
                 onClick={() =>
-                  navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)
+                  // In the pipeline that builds it, when a model does (#678).
+                  openNewModel({
+                    reads: data.name,
+                    ...(data.builtBy ? { pipeline: folderOf(data.builtBy) } : {}),
+                  })
                 }
               >
                 New model reading this

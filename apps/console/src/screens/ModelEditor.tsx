@@ -1,14 +1,5 @@
 import { outputColumns } from "@volvel/manifest";
-import {
-  Button,
-  Dialog,
-  Menu,
-  MultiSelectField,
-  Notice,
-  SegmentedControl,
-  SelectField,
-  TextField,
-} from "@volvel/ui";
+import { Button, Dialog, Menu, MultiSelectField, Notice, SegmentedControl } from "@volvel/ui";
 import { Check, CircleAlert, Ellipsis, Pencil, Play } from "lucide-react";
 import {
   lazy,
@@ -21,7 +12,7 @@ import {
   useState,
 } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
-import { failureText, notify, takenText } from "../ask.tsx";
+import { failureText, notify } from "../ask.tsx";
 import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
@@ -39,7 +30,7 @@ import { useWide, WIDE } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
-import { ModelStatusPill, modelStatusOf, writeModeSentence } from "../kit/pipelines.tsx";
+import { ModelStatusPill, modelStatusOf } from "../kit/pipelines.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { ReadOnlyBar, TakeOverBar } from "../kit/ReadOnlyBar.tsx";
@@ -111,19 +102,17 @@ import {
   isCodeModel,
   isExtractModel,
   MODEL,
-  MODEL_PATH,
   type ModelBody,
   type ModelChange,
   type ModelCheckAnswer,
   type ModelExtract,
   type ModelIssue,
   replaceTableAt,
-  starterCodeModel,
   starterExtract,
-  starterModel,
   suggestedNames,
   tidyModel,
 } from "../pipelines/model.ts";
+import { openNewModel } from "../pipelines/newModel.ts";
 import { pipelineHref } from "../pipelines/pipelineRows.ts";
 import { chipZone, type Paused, useNextRuns, WhenItRunsPopover } from "../pipelines/WhenItRuns.tsx";
 import { Link, navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
@@ -185,12 +174,11 @@ export function ModelEditor({
 }: {
   root: string;
   link: string;
-  /** The model's path, or nothing for a new one. */
-  path: string | undefined;
+  /** The model's path. A new one is made by New model (#678), a dialog. */
+  path: string;
   /** Only a dev workspace keeps models. Others are given what is promoted to them. */
   editable: boolean;
 }) {
-  if (path === undefined) return <NewModel root={root} link={link} editable={editable} />;
   return <OpenModel key={path} root={root} link={link} path={path} editable={editable} />;
 }
 
@@ -796,7 +784,7 @@ function OpenModel({
         {/* Offered as the editor's Save is: with resource:write (#494). */}
         {editable && schema.data?.maySave === true ? (
           <div>
-            <Button onClick={() => navigate(`${link}/pipelines/new`)}>New model</Button>
+            <Button onClick={() => openNewModel({ pipeline: folderOf(path) })}>New model</Button>
           </div>
         ) : null}
       </>,
@@ -1833,330 +1821,5 @@ function ProblemList({
         })}
       </ul>
     </section>
-  );
-}
-
-/**
- * A new model: what it is written in, its pipeline (a folder), its name, how it writes, and the
- * table it reads first. It is made as a draft that passes the checks, and opens in the editor. A
- * code model (#526) starts from code that declares its output and yields a row.
- */
-function NewModel({ root, link, editable }: { root: string; link: string; editable: boolean }) {
-  useTitleObject("New model");
-  const schema = useLoad<Schema>(`${root}/queries/schema`);
-  const graph = useLoad<{ models: { path: string; folder: string }[] }>(
-    `${root}/models/graph?drafts=true`,
-  );
-  const [reads] = useQueryValue("reads");
-  // What it is written in, kept in the address so a reload or a shared link keeps it (POLISH-006).
-  const [written, setWritten] = useQueryValue("language");
-  const language: "sql" | "typescript" | "extract" =
-    written === "typescript" ? "typescript" : written === "extract" ? "extract" : "sql";
-  // An extract's source and table, in the address too (POLISH-006).
-  const [sourceAsked, setSourceAsked] = useQueryValue("source");
-  const [tableAsked, setTableAsked] = useQueryValue("table");
-  const sourceReads = useSourceReads(
-    root,
-    language === "extract" ? sourceAsked || undefined : undefined,
-  );
-  const sourceTable = sourceReads.read.data?.items.find((one) => one.name === tableAsked);
-  // Build › Pipelines' "New model here" names the folder (#405); `~` is the top level.
-  const [inFolder] = useQueryValue("folder");
-  const [folderChoice, setFolderChoice] = useState<string | undefined>(
-    inFolder === null ? undefined : inFolder === "~" ? "" : inFolder,
-  );
-  const [newFolder, setNewFolder] = useState("");
-  const [name, setName] = useState("");
-  const [writeMode, setWriteMode] = useState<"replace" | "append" | "merge">("replace");
-  const [table, setTable] = useState(reads ?? "");
-  const [key, setKey] = useState("");
-  const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-
-  if (schema.error) return <ErrorState error={schema.error} onRetry={schema.reload} />;
-  if (!schema.data) return <Loading what="the workspace's tables" />;
-  const folders = [...new Set((graph.data?.models ?? []).map((one) => one.folder))]
-    .filter(Boolean)
-    .sort();
-  const tables = schema.data.tables.filter((one) => one.inSql !== false);
-  const chosen = tables.find((one) => one.name === table);
-  const keyColumns = (chosen?.columns ?? []).filter(
-    (column) => !["id", "created_at", "updated_at"].includes(column.name),
-  );
-  const folder =
-    folderChoice === undefined
-      ? (folders[0] ?? "")
-      : folderChoice === "+new"
-        ? newFolder.trim()
-        : folderChoice;
-  const path = folder ? `${folder}/${name.trim()}` : name.trim();
-  const pathProblem =
-    name.trim() === ""
-      ? undefined
-      : !MODEL_PATH.test(path)
-        ? "Lowercase letters, digits, - and _, with / between folders."
-        : undefined;
-  const mayKeep = editable && schema.data.maySave !== false;
-  // An extract is made once its source table is chosen: its columns come from what a worker read.
-  const extractMissing =
-    language === "extract"
-      ? !sourceAsked
-        ? "Choose a data source."
-        : !tableAsked
-          ? "Choose a table."
-          : undefined
-      : undefined;
-  // A merge's key, for an extract: the table's own, or a column it copies that a key can be.
-  const sourceKeys = (sourceTable?.columns ?? []).filter(
-    (one) => one.type !== null && one.type !== "json",
-  );
-
-  const create = async () => {
-    if (!mayKeep || busy || name.trim() === "" || pathProblem || extractMissing) return;
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const body =
-        language === "extract"
-          ? starterExtract({
-              source: sourceAsked ?? "",
-              table: tableAsked ?? "",
-              writeMode,
-              key: writeMode === "merge" ? key || sourceTable?.key || sourceKeys[0]?.name : null,
-              columns: sourceTable?.columns.map((one) => one.name),
-            })
-          : language === "typescript"
-            ? starterCodeModel({ writeMode, reads: table || undefined })
-            : starterModel({
-                writeMode,
-                reads: chosen,
-                key: writeMode === "merge" ? key || undefined : undefined,
-              });
-      const made = await putDraft<{ schemaTaskId?: string }>(
-        root,
-        path,
-        { ...MODEL, body: body as unknown as Record<string, unknown> },
-        { create: true },
-      );
-      notify.success(`${path} is made as a draft.`);
-      // A code model's output is being read from its code: the editor waits for it as it opens.
-      navigate(
-        `${link}/pipelines/edit/${path}${made.schemaTaskId ? `?reading=${encodeURIComponent(made.schemaTaskId)}` : ""}`,
-      );
-    } catch (error) {
-      setProblem(takenText(error) ?? failureText(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Page
-      title="New model"
-      width="form"
-      description="A model is one SELECT over the workspace's tables, code that yields rows, or a copy of a data source's table. Volvel writes its rows into the table it builds, at the model's path, and keeps that table current. It starts as a draft."
-    >
-      {mayKeep ? null : (
-        <Notice tone="plain">
-          {editable ? (
-            <>
-              Making a model takes <PermissionTo permission="resource:write" />. Ask whoever manages
-              roles in this tenant.
-            </>
-          ) : (
-            <>Models are written in a dev workspace and promoted to this one.</>
-          )}
-        </Notice>
-      )}
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void create();
-        }}
-      >
-        <fieldset disabled={!mayKeep} className="m-0 flex flex-col gap-4 border-0 p-0">
-          <div className="flex flex-col gap-1">
-            <SegmentedControl
-              label="Written in"
-              value={language}
-              options={[
-                { value: "sql", label: "SQL" },
-                { value: "typescript", label: "Code" },
-                { value: "extract", label: "Extract from a data source" },
-              ]}
-              onChange={(next) => setWritten(next === "sql" ? null : next)}
-            />
-            <p className="m-0 text-body-sm text-ink-muted">
-              {language === "extract" ? (
-                "A copy of one table of a data source, read by the tenant's worker, so SQL models can join it."
-              ) : language === "typescript" ? (
-                <>
-                  TypeScript that yields rows, run on a worker: for rows that come from an outside
-                  service, or that SQL cannot make. Writing code in the console takes{" "}
-                  <PermissionTo permission="code:write" />.
-                </>
-              ) : (
-                "One SELECT over the workspace's tables."
-              )}
-            </p>
-          </div>
-          <SelectField
-            name="folder"
-            label="Pipeline"
-            hint="The folder it is in. The models of a folder are a pipeline."
-            value={folderChoice ?? folders[0] ?? ""}
-            options={[
-              { value: "", label: "None: at the top" },
-              ...folders.map((one) => ({ value: one, label: one })),
-              { value: "+new", label: "A new folder…" },
-            ]}
-            onChange={setFolderChoice}
-          />
-          {folderChoice === "+new" ? (
-            <TextField
-              name="newFolder"
-              label="Folder"
-              placeholder="sales"
-              value={newFolder}
-              onChange={setNewFolder}
-            />
-          ) : null}
-          <TextField
-            name="name"
-            label="Name"
-            placeholder="daily_totals"
-            value={name}
-            hint={
-              name.trim()
-                ? `Its path, and its derived table's, is ${path}.`
-                : "Its path is the folder and this name."
-            }
-            {...(pathProblem ? { error: pathProblem } : {})}
-            onChange={setName}
-          />
-          {language === "extract" ? (
-            <ExtractSourceFields
-              link={link}
-              reads={sourceReads}
-              source={sourceAsked ?? ""}
-              table={tableAsked ?? ""}
-              readOnly={!mayKeep}
-              onSource={(next) => {
-                setSourceAsked(next || null);
-                setTableAsked(null);
-                setKey("");
-              }}
-              onTable={(_found, next) => {
-                setTableAsked(next);
-                setKey("");
-                // Named after its table until a name is typed.
-                if (name.trim() === "")
-                  setName(
-                    next
-                      .toLowerCase()
-                      .replace(/[^a-z0-9_-]+/g, "_")
-                      .replace(/^[^a-z0-9]+/, ""),
-                  );
-              }}
-            />
-          ) : null}
-          {language === "extract" ? null : (
-            <SelectField
-              name="reads"
-              label="Reads"
-              hint={
-                language === "typescript"
-                  ? "A table its code reads, with ctx.table. It can read more once it is made."
-                  : "The table its SELECT starts from. It can read more once it is made."
-              }
-              value={table}
-              options={[
-                { value: "", label: "No table yet" },
-                ...tables.map((one) => ({ value: one.name, label: one.name })),
-                ...(table && !chosen ? [{ value: table, label: `${table} (not found)` }] : []),
-              ]}
-              onChange={(next) => {
-                setTable(next);
-                setKey("");
-              }}
-            />
-          )}
-          <SelectField
-            name="writeMode"
-            label="How it updates"
-            value={writeMode}
-            options={[
-              { value: "replace", label: WRITE_MODE_TITLES.replace },
-              { value: "append", label: WRITE_MODE_TITLES.append },
-              { value: "merge", label: WRITE_MODE_TITLES.merge },
-            ]}
-            {...(language === "extract"
-              ? {
-                  hint: writeModeSentence(writeMode, {
-                    copies: true,
-                    key:
-                      writeMode === "merge"
-                        ? [key || sourceTable?.key || sourceKeys[0]?.name || ""].filter(Boolean)
-                        : [],
-                  }),
-                }
-              : {})}
-            onChange={(next) => setWriteMode(next as typeof writeMode)}
-          />
-          {writeMode === "merge" && language === "extract" && sourceKeys.length > 0 ? (
-            <SelectField
-              name="key"
-              label="Key"
-              hint="The column that says which row a row is. It can read only new rows, by a column that says when a row changed, once it is made."
-              value={key || sourceTable?.key || sourceKeys[0]?.name || ""}
-              options={sourceKeys.map((column) => ({
-                value: column.name,
-                label: column.name === sourceTable?.key ? `${column.name} (its key)` : column.name,
-              }))}
-              onChange={setKey}
-            />
-          ) : null}
-          {writeMode === "merge" && language === "typescript" ? (
-            <p className="m-0 text-body-sm text-ink-muted">
-              It merges on <code className="font-mono">day</code>, a field of the code it starts
-              from. Choose its key in the editor once its output says its columns.
-            </p>
-          ) : null}
-          {writeMode === "merge" && language === "sql" && chosen && keyColumns.length > 0 ? (
-            <SelectField
-              name="key"
-              label="Key"
-              hint="The column that says which row a row is. More can be added in the editor."
-              value={key || keyColumns[0]?.name || ""}
-              options={keyColumns.map((column) => ({ value: column.name, label: column.name }))}
-              onChange={setKey}
-            />
-          ) : null}
-          {problem ? <Notice tone="danger">{problem}</Notice> : null}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="submit"
-              variant="primary"
-              loading={busy}
-              disabled={
-                name.trim() === "" || pathProblem !== undefined || extractMissing !== undefined
-              }
-              {...(extractMissing ? { tooltip: extractMissing } : {})}
-            >
-              Make the model
-            </Button>
-            <Button type="button" onClick={() => history.back()}>
-              Cancel
-            </Button>
-          </div>
-        </fieldset>
-      </form>
-      {folderOf(path) && !folders.includes(folderOf(path)) && name.trim() ? (
-        <p className="m-0 text-body-sm text-ink-muted">
-          {folderOf(path)} is a new pipeline: this is its first model.
-        </p>
-      ) : null}
-    </Page>
   );
 }

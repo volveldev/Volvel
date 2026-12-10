@@ -19,6 +19,7 @@ import {
   RemoveButton,
   when,
 } from "../ListScreen.tsx";
+import { NewModelRoute, useNewModelRequest } from "../pipelines/newModel.ts";
 import { PipelinesScreen } from "../pipelines/PipelinesScreen.tsx";
 import { graphAddressNow } from "../pipelines/pipelineRows.ts";
 import { Link, match, navigate } from "../router.tsx";
@@ -75,6 +76,10 @@ const Interfaces = lazy(() => import("./Interfaces.tsx").then((m) => ({ default:
 // A pipeline's page (#676): its columns, its runs and its settings.
 const PipelinePage = lazy(() =>
   import("../pipelines/PipelinePage.tsx").then((m) => ({ default: m.PipelinePage })),
+);
+// New model (#678) is read once it is first opened.
+const NewModelHost = lazy(() =>
+  import("../pipelines/NewModel.tsx").then((m) => ({ default: m.NewModelHost })),
 );
 // A pipeline run's page draws its cascade on the same canvas (#406).
 const PipelineRunPage = lazy(() =>
@@ -757,13 +762,16 @@ function WorkspaceScreens({
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
-      ) : tab === "pipelines" && (rest === "new" || rest.startsWith("edit/")) ? (
+      ) : tab === "pipelines" && rest === "new" ? (
+        // New model is a dialog over the page (#678): its old address opens it there.
+        <NewModelRoute link={`/t/${tenantId}/workspaces/${workspaceId}`} />
+      ) : tab === "pipelines" && rest.startsWith("edit/") ? (
         <Suspense fallback={<p className="text-ink-muted">Loading the editor…</p>}>
           <ModelEditor
             key={rest}
             root={root}
             link={`/t/${tenantId}/workspaces/${workspaceId}`}
-            path={rest === "new" ? undefined : rest.slice("edit/".length)}
+            path={rest.slice("edit/".length)}
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
@@ -1160,7 +1168,31 @@ function WorkspaceScreens({
           )}
         />
       ) : null}
+      {/* New model, opened over any page of the workspace (#678). */}
+      <NewModelSlot
+        root={root}
+        link={`/t/${tenantId}/workspaces/${workspaceId}`}
+        editable={workspace.data.type === "dev"}
+      />
     </div>
+  );
+}
+
+/**
+ * Where New model is drawn over the workspace's pages (#678): nothing until it is first opened,
+ * then kept, so it is seen to close.
+ */
+function NewModelSlot(props: { root: string; link: string; editable: boolean }) {
+  const request = useNewModelRequest();
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (request) setOpened(true);
+  }, [request]);
+  if (!opened && !request) return null;
+  return (
+    <Suspense fallback={null}>
+      <NewModelHost {...props} />
+    </Suspense>
   );
 }
 

@@ -42,10 +42,11 @@ By the end you will have a query that counts Fernhill's visits by clinic from a 
 ## Keep it as a draft
 
 :::steps
-1. Press **Save as…**. The dialog "Save this query" asks for **Name, such as reports/fees**. Type a path and press **Save**. Use lowercase letters, digits, dashes and underscores, with a slash between parts.
+1. Press **Save**, then **Save query…**. The dialog "Save this query" asks for **Name, such as reports/fees**. Type a path and press **Save**. Use lowercase letters, digits, dashes and underscores, with a slash between parts.
 2. A notice says "<path> is saved as a draft. It can be run by name once it is deployed." with **Review and deploy**, which opens the **Deploy** screen. The header now shows the path and **Draft, never deployed**.
-3. In the **Details** tab, type a line in **What it is for**, up to 500 characters, and press **Save**. It is shown beside the query in **Saved queries**.
-4. To deploy it, press **Review and deploy** and follow the **Deploy** screen of the workspace. A query is not used by a dashboard until it is deployed.
+3. In the **Details** tab, type a line in **What it is for**, up to 500 characters, and press **Save**, then **Save query**. It is shown beside the query in **Saved queries**.
+4. To build a table from it that stays current, press **Save**, then **Save as a model…**: see [Save as a model](../../reference/screens/data/queries#save-as-a-model).
+5. To deploy it, press **Review and deploy** and follow the **Deploy** screen of the workspace. A query is not used by a dashboard until it is deployed.
 :::
 
 ::screenshot{name=console/queries-parameters alt="The Queries screen with the What each parameter is panel open: name, type, label, default and needed for parameter 1, with the date field above it."}
@@ -63,7 +64,7 @@ The query is in **Saved queries** in the table browser. In its **Details** tab, 
 - **"A value is needed."** The parameter is marked **Parameter 1 is needed** and its field is empty.
 - **"The query takes 2 parameters, …"** is said by the API when the number of values differs from the highest `$n`. In the console, the fields follow the text, so it does not arise.
 - **The editor is read-only and a notice says writing and running SQL takes `sql:read`.** You lack `sql:read`. A deployed query with no unsaved change can still be run by name.
-- **Save as… is off, or not there.** It is off while the editor is empty. It is not there when you lack `resource:write`, or the workspace is a production workspace: queries are written in a dev workspace and promoted.
+- **Save query is off, or Save is not there.** It is off while the editor is empty, and says why under it. It is not there when you lack `resource:write`, or the workspace is a production workspace: queries are written in a dev workspace and promoted.
 - **"Something already exists at this path. Choose another, or open that one."** The name is taken. The dialog keeps what you typed.
 - **"Leave without saving?"** You chose **New query** under ⋯ or chose another query with text you have not saved: "Your changes to <path> are not saved." **Stay** keeps it, **Leave** drops it.
 - **"Someone else saved this query after you opened it."** Someone saved the draft first. Nothing of theirs was overwritten. **Copy what I wrote** keeps your text, then **Load their version**.

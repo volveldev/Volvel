@@ -5,7 +5,16 @@ import {
 } from "../packages/db/src/testing-sources.ts";
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { checksPass, doneWith, modelSheet, segment } from "./model-editor.ts";
+import {
+  checksPass,
+  copyTable,
+  createAndOpen,
+  doneWith,
+  inNewPipeline,
+  modelSheet,
+  newModelDialog,
+  segment,
+} from "./model-editor.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
 /**
@@ -151,40 +160,29 @@ async function save(path: string) {
   await expect(page.getByText(`${path} is saved as a draft.`)).toBeVisible();
 }
 
-/** The folder is made by the first model of this run; the others find it chosen. */
-async function chooseFolder() {
-  const pipeline = page.getByLabel("Pipeline", { exact: true });
-  if (made.length === 0) {
-    await pipeline.selectOption("+new");
-    await page.getByLabel("Folder", { exact: true }).fill(FOLDER);
-  } else {
-    await expect(pipeline).toHaveValue(FOLDER);
-  }
+/** The pipeline is made by the first model of this run; the others start in it (#678). */
+async function choosePipeline(dialog: Locator) {
+  if (made.length === 0) await inNewPipeline(page, dialog, FOLDER);
+  else await expect(dialog.getByRole("heading", { name: `New model in ${FOLDER}` })).toBeVisible();
 }
 
 /**
- * New model › Extract from a data source, as a person makes one: the source's table chosen from
- * what a worker read, merged on the table's key, every time without a zone named, and each run
- * reading only the rows changed since the last.
+ * New model › Copy a table, as a person makes one: the source's table chosen from what a worker
+ * read, each run copying only the rows changed since the last, merged on the table's key, which
+ * the dialog chooses for a table with a key and an updated_at (#672), and every time without a
+ * zone named.
  */
 async function newExtract(name: Name, source: string, table: string, zones: string[]) {
   const path = mine(name);
-  await page.goto(
+  const dialog = await newModelDialog(
+    page,
     `${L}/pipelines/new?language=extract&source=${source}${made.length ? `&folder=${FOLDER}` : ""}`,
   );
-  await expect(page.getByRole("radio", { name: "Extract from a data source" })).toBeChecked();
-  const tables = page.getByRole("navigation", { name: `Tables of ${source}` });
-  if (!(await tables.isVisible())) {
-    await page.getByRole("button", { name: /^Read the tables/ }).click();
-  }
-  await tables
-    .getByRole("button", { name: new RegExp(`\\b${table}\\b`) })
-    .click({ timeout: 90_000 });
-  await chooseFolder();
-  await page.getByLabel("Name").fill(path.split("/")[1] as string);
-  await page.getByRole("combobox", { name: "How it updates" }).selectOption("merge");
-  await page.getByRole("button", { name: "Make the model" }).click();
-  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${path}$`));
+  await copyTable(dialog, source, table);
+  await choosePipeline(dialog);
+  await expect(dialog.getByLabel("Only changed rows")).toBeChecked();
+  await dialog.getByLabel("Name").fill(path.split("/")[1] as string);
+  await createAndOpen(page, dialog, path);
   made.push(path);
   const copied = page.getByRole("region", { name: "Its columns from the source" });
   // Volvel adds an updated_at of its own: the source's starts as changed_at.
@@ -204,12 +202,10 @@ async function newExtract(name: Name, source: string, table: string, zones: stri
 /** New model on Build › Pipelines, in this run's folder: made, its SQL pasted and checked. */
 async function newSqlModel(name: Name, sql: string, reads: string[]) {
   const path = mine(name);
-  await page.goto(`${L}/pipelines/new?folder=${FOLDER}`);
-  await expect(page.getByRole("heading", { name: "New model" })).toBeVisible();
-  await chooseFolder();
-  await page.getByLabel("Name").fill(path.split("/")[1] as string);
-  await page.getByRole("button", { name: "Make the model" }).click();
-  await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${path}$`));
+  const dialog = await newModelDialog(page, `${L}/pipelines/new?folder=${FOLDER}`);
+  await choosePipeline(dialog);
+  await dialog.getByLabel("Name").fill(path.split("/")[1] as string);
+  await createAndOpen(page, dialog, path);
   made.push(path);
   await paste(sql);
   const list = page.getByRole("list", { name: "Tables it reads" });

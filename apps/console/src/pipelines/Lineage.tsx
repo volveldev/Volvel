@@ -50,8 +50,9 @@ import {
   searchMarks,
 } from "./lineage.ts";
 import { ModelCard, ModelChip } from "./ModelCard.tsx";
+import { openNewModel } from "./newModel.ts";
 import { type PipelinesViewName, PipelinesViewSwitch } from "./PipelinesView.tsx";
-import { newModelHref, newPipelineHref, pipelineHref } from "./pipelineRows.ts";
+import { newPipelineHref, pipelineHref } from "./pipelineRows.ts";
 
 /**
  * Workspace lineage (#677, decision 0028): which tables feed which pipelines, and whether any of
@@ -176,7 +177,7 @@ export function Lineage({
             <Plus size={14} aria-hidden />
             New pipeline
           </Button>
-          <Button variant="primary" onClick={() => navigate(newModelHref(link))}>
+          <Button variant="primary" onClick={() => openNewModel()}>
             <Plus size={14} aria-hidden />
             Model
           </Button>

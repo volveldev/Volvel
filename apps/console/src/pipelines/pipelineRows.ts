@@ -206,13 +206,6 @@ export function graphAddressNow(link: string, search: string): string {
   return lineageHref(link);
 }
 
-/**
- * The model editor's new model (#403), in a pipeline when one is given: `~` for the top level,
- * which the editor reads as "None: at the top". One model opens with `objectHref(link, "model", path)`.
- */
-export const newModelHref = (link: string, folder?: string): string =>
-  `${link}/pipelines/new${folder === undefined ? "" : `?folder=${encodeURIComponent(folder || "~")}`}`;
-
 /** "every day at 02:00" as the start of a line: "Every day at 02:00". */
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
