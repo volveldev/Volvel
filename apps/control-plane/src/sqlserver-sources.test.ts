@@ -203,6 +203,18 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
       key: "visit_no",
       readOnly: "Volvel reads SQL Server sources and does not write to them.",
     });
+    // About how many rows, from the catalog, and the copy its key and change column suit (#672).
+    expect(visit).toMatchObject({
+      rows: { estimate: 300, exact: false },
+      changes: { column: "changed_at", type: "datetimeoffset" },
+      suggestion: {
+        copy: "changed",
+        by: "changed_at",
+        key: ["visit_no"],
+        reason:
+          "Rows whose changed_at is newer than the last copy, matched on visit_no. The first run copies everything.",
+      },
+    });
     expect(tables.body.note ?? null).toBeNull();
     const rc = await alice.get(`${ws()}/data-source-tables/archive`);
     expect(rc.body.note).toBe(
@@ -405,6 +417,12 @@ describe.skipIf(missing)("a SQL Server source only workers reach (decision 0024)
           ["fee_amt", "number"],
         ]),
       );
+      // Its count is as the worker last read it, with when (#672).
+      expect(tables.describedAt).not.toBeNull();
+      expect(visit).toMatchObject({
+        rows: { estimate: 300, exact: false },
+        suggestion: { copy: "changed", by: "changed_at", key: ["visit_no"] },
+      });
       // Its rows are read through the worker too, the same as the instance read them (#594).
       const rows = await alice.get(`${ws()}/source-rows/visit/ledger?limit=2&sort=-visit_no`);
       expect(rows.status, JSON.stringify(rows.body)).toBe(200);

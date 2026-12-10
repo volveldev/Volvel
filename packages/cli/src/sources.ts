@@ -32,6 +32,10 @@ interface SchemaTable {
   here: boolean;
   key: string | null;
   columns: { name: string; sourceType: string; type: string | null; nullable: boolean }[];
+  /** About how many rows, at the last read: null when not counted, absent when the worker did not say (#672). */
+  rows?: { estimate: number; exact: false } | null;
+  changes?: { column: string; type: string; zone?: true } | null;
+  suggestion?: { copy: "changed" | "whole"; reason: string };
   copiedBy: string[];
   versions: Version[];
   moreVersions: boolean;
@@ -58,6 +62,13 @@ const ASKED: Record<string, string> = {
   person: "a person",
 };
 
+/** About how many rows a table held at its last read, as a sentence, or nothing when not said (#672). */
+export function rowsWords(rows: SchemaTable["rows"]): string {
+  if (rows === undefined) return "";
+  if (rows === null) return " Rows not counted yet.";
+  return ` About ${rows.estimate.toLocaleString("en-US")} ${rows.estimate === 1 ? "row" : "rows"}.`;
+}
+
 /** One source's schema, as `volvel sources <path>` prints it. */
 export function schemaLines(schema: Schema, table?: string): string[] {
   const lines: string[] = [];
@@ -71,8 +82,13 @@ export function schemaLines(schema: Schema, table?: string): string[] {
     lines.push(
       one.gone
         ? `${one.name}: gone at the read of ${when(one.readAt)}.${copied}`
-        : `${one.name}: read ${when(one.readAt)}${one.here ? "" : " for another workspace"}.${copied}`,
+        : `${one.name}: read ${when(one.readAt)}${one.here ? "" : " for another workspace"}.${rowsWords(one.rows)}${copied}`,
     );
+    if (!one.gone && one.suggestion) {
+      lines.push(
+        `  Suggested copy: ${one.suggestion.copy === "changed" ? "only changed rows" : "the whole table"}. ${one.suggestion.reason}`,
+      );
+    }
     if (table !== undefined || schema.tables.length === 1) {
       for (const column of one.columns) {
         lines.push(

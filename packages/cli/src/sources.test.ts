@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { run } from "./cli.js";
+import { schemaLines } from "./sources.js";
 
 /** `volvel sources` (decision 0026 §7): the instance's record of a source's schema, as the API gives it. */
 
@@ -20,7 +21,22 @@ const SCHEMA = {
       columns: [
         { name: "visit_no", sourceType: "integer", type: "integer", nullable: false },
         { name: "fee_amt", sourceType: "character varying(12)", type: "text", nullable: true },
+        {
+          name: "updated_at",
+          sourceType: "timestamp with time zone",
+          type: "timestamp",
+          nullable: false,
+        },
       ],
+      rows: { estimate: 3207, exact: false },
+      changes: { column: "updated_at", type: "timestamp with time zone" },
+      suggestion: {
+        copy: "changed",
+        by: "updated_at",
+        key: ["visit_no"],
+        reason:
+          "Rows whose updated_at is newer than the last copy, matched on visit_no. The first run copies everything.",
+      },
       copiedBy: ["vetbase/visits"],
       versions: [
         {
@@ -132,15 +148,45 @@ test("shows one source's schema as last seen, its history and its findings", asy
     "",
     "! old-records changed on 7 December at 14:20 UTC, and it breaks vetbase/visits. Change the models, then deploy again.",
     "",
-    "visit: read 2026-12-07 14:20 UTC. Copied by vetbase/visits.",
+    "visit: read 2026-12-07 14:20 UTC. About 3,207 rows. Copied by vetbase/visits.",
+    "  Suggested copy: only changed rows. Rows whose updated_at is newer than the last copy, matched on visit_no. The first run copies everything.",
     "  visit_no                 integer                      integer, not empty, key",
     "  fee_amt                  character varying(12)        text",
+    "  updated_at               timestamp with time zone     timestamp, not empty",
     "  2026-12-07 14:20 UTC, by the schedule: `fee_amt` is now `character varying(12)` (text); it was `numeric(9,2)` (number).",
     "  2026-12-01 09:00 UTC, by a deploy: First read of `visit`.",
   ]);
 });
 
-test("--json prints what the instance answered", async () => {
+test("--json prints what the instance answered, with each table's rows, change column and suggestion", async () => {
   const { out } = await cli(["sources", "old-records", "--json"]);
   expect(JSON.parse(out)).toEqual(SCHEMA);
+  expect(JSON.parse(out).tables[0]).toMatchObject({
+    rows: { estimate: 3207, exact: false },
+    changes: { column: "updated_at" },
+    suggestion: { copy: "changed", by: "updated_at", key: ["visit_no"] },
+  });
+});
+
+test("rows not counted are said so; a read that does not say gives no count, not a zero (#672)", async () => {
+  const lines = schemaLines({
+    ...SCHEMA,
+    findings: [],
+    tables: [
+      { ...SCHEMA.tables[0], name: "fresh", rows: null, versions: [], copiedBy: [] },
+      {
+        ...SCHEMA.tables[0],
+        name: "old",
+        rows: undefined,
+        suggestion: { copy: "whole", reason: "No key, so changed rows cannot be matched." },
+        versions: [],
+        copiedBy: [],
+      },
+    ],
+  } as Parameters<typeof schemaLines>[0]);
+  expect(lines).toContain("fresh: read 2026-12-07 14:20 UTC. Rows not counted yet.");
+  expect(lines).toContain("old: read 2026-12-07 14:20 UTC.");
+  expect(lines).toContain(
+    "  Suggested copy: the whole table. No key, so changed rows cannot be matched.",
+  );
 });

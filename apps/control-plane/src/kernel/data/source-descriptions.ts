@@ -70,7 +70,7 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
     typeof value === "string" && value.length > 0 && value.length <= most;
   const whole = (value: unknown): value is number =>
     typeof value === "number" && Number.isInteger(value) && value >= -1 && value <= 2 ** 31;
-  const { name, columns, key, connector, engine } = (table ?? {}) as Record<string, unknown>;
+  const { name, columns, key, connector, engine, rows } = (table ?? {}) as Record<string, unknown>;
   // SQL Server's names run to 128 characters, MySQL's to 64, Postgres's to 63.
   if (!text(name) || !Array.isArray(columns) || columns.length > 1600) return undefined;
   const kept = columns.flatMap((column) => {
@@ -101,6 +101,7 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
         ...(whole(one.precision) ? { precision: one.precision } : {}),
         ...(whole(one.scale) ? { scale: one.scale } : {}),
         nullable: one.nullable !== false,
+        ...(one.onUpdate === true ? { onUpdate: true } : {}),
       },
     ];
   });
@@ -113,6 +114,13 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
     key: text(key) ? key : null,
     // A MySQL table that keeps no snapshot (MyISAM): its extract's review says so (#590).
     ...(text(engine) ? { engine } : {}),
+    // About how many rows it holds (#672): kept as said, null for none. A worker older than
+    // 0.12.2 says nothing, and nothing is kept: no count is shown, never a false zero.
+    ...(rows === null
+      ? { rows: null }
+      : typeof rows === "number" && Number.isFinite(rows) && rows >= 0
+        ? { rows: Math.round(rows) }
+        : {}),
   };
 }
 

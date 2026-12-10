@@ -88,6 +88,8 @@ export interface DescribedSourceColumn
     Partial<Omit<SqlServerType, "type">> {
   name: string;
   nullable: boolean;
+  /** MySQL: the engine sets it whenever the row changes (`ON UPDATE CURRENT_TIMESTAMP`, #672). */
+  onUpdate?: boolean | undefined;
 }
 
 /** A table of a source, as a worker last described it (decision 0018 §5). */
@@ -103,6 +105,11 @@ export interface DescribedSourceTable {
   engine?: string | undefined;
   /** The kind of database it is in (decision 0023 §1). Absent: Postgres, as before 0.12. */
   connector?: SourceConnectorName | undefined;
+  /**
+   * About how many rows it held at the read, as the engine's catalog said (#672): null when it
+   * had no figure. Absent from a worker older than 0.12.2, which does not say.
+   */
+  rows?: number | null | undefined;
 }
 
 /** What the one map answers for a type. */

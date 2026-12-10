@@ -215,7 +215,7 @@ export const COMMANDS = [
     "sources",
     REPOSITORY,
     "sources [<path>] --tenant <slug> --workspace <slug> [--table <name>] [--json]",
-    "List the workspace's data sources, with how many of their tables workers have read and the changes found that break an extract. With a path: that source's tables as last read, each table's history of changes, newest first, and what a change breaks, with the SQL models downstream in Postgres's words. Nothing of this is in the repository: it is the instance's record of the databases bound there.",
+    "List the workspace's data sources, with how many of their tables workers have read and the changes found that break an extract. With a path: that source's tables as last read, with about how many rows each held and the copy that suits it (only changed rows when it has a key and an updated_at column, else the whole table), each table's history of changes, newest first, and what a change breaks, with the SQL models downstream in Postgres's words. Nothing of this is in the repository: it is the instance's record of the databases bound there.",
   ),
   entry(
     "sources",

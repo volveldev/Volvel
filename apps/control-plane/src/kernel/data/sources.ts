@@ -1,10 +1,13 @@
 import { type Kysely, newId, openExternalMysql, openExternalPostgres, sql } from "@volvel/db";
 import {
+  type CopyFacts,
+  copyFacts,
   filledSourceConfig,
   isSourceConnectorName,
   type MysqlSourceConfig,
   type PostgresSourceConfig,
   type PostgresType,
+  type SourceColumnType,
   type SourceConfig,
   type SourceConnectorName,
   type SourceConversion,
@@ -861,4 +864,149 @@ export function checkSourceConfig(issues: { path: string; message: string }[]) {
  */
 export function sourceConfigIssues(connector: SourceConnectorName, config: unknown, prefix = "") {
   return validateJson(sourceConnector(connector).configSchema, config, prefix, true);
+}
+
+/** What a source's catalog says of a table beyond its columns (#672). */
+export interface TableCounts {
+  /** About how many rows it holds, as the catalog says, or null when it has no figure. */
+  rows: number | null;
+  /** Its time columns, by name: their type as the source names it, and whether the engine sets them on every change. */
+  times: Map<string, { sourceType: string; onUpdate: boolean }>;
+}
+
+/**
+ * About how many rows each table of a source's schema holds, and its time columns, from the
+ * engine's catalog and never a `count(*)` (#672): Postgres's `reltuples` (-1, never analyzed, is
+ * no figure), MySQL's `TABLE_ROWS` with its `ON UPDATE` columns, SQL Server's partition statistics
+ * where the login may read them, else `sys.partitions`. Asked only by the list of a source's
+ * tables, never by a read of its rows.
+ */
+export async function sourceTableCounts(
+  db: AnyDb,
+  schema: string,
+): Promise<Map<string, TableCounts>> {
+  const found = new Map<string, TableCounts>();
+  // Read through a worker: its catalog is never asked here (decision 0024); its counts are the
+  // worker's own, kept with its description.
+  if (describedBy.has(db)) return found;
+  const at = (table: string) => {
+    let one = found.get(table);
+    if (!one) {
+      one = { rows: null, times: new Map() };
+      found.set(table, one);
+    }
+    return one;
+  };
+  const engine = engines.get(db) ?? "postgres";
+  if (engine === "mysql") {
+    const counts = await sql<{ table_name: string; table_rows: number | string | null }>`
+      select t.table_name as table_name, t.table_rows as table_rows
+      from information_schema.tables t
+      where t.table_schema = ${schema} and t.table_type = 'BASE TABLE'
+    `.execute(db);
+    for (const row of counts.rows) {
+      at(row.table_name).rows = row.table_rows === null ? null : Number(row.table_rows);
+    }
+    const times = await sql<{
+      table_name: string;
+      column_name: string;
+      column_type: string;
+      on_update: string | number;
+    }>`
+      select c.table_name as table_name, c.column_name as column_name,
+        lower(c.column_type) as column_type, c.extra like '%on update%' as on_update
+      from information_schema.columns c
+      where c.table_schema = ${schema} and lower(c.data_type) in ('datetime', 'timestamp')
+    `.execute(db);
+    for (const row of times.rows) {
+      at(row.table_name).times.set(row.column_name, {
+        sourceType: row.column_type,
+        onUpdate: String(row.on_update) === "1",
+      });
+    }
+    return found;
+  }
+  if (engine === "sqlserver") {
+    const counts = await sql<{ table_name: string; rows: number | string | null }>`
+      if has_perms_by_name(db_name(), 'DATABASE', 'VIEW DATABASE STATE') = 1
+        select o.name as table_name, sum(p.row_count) as rows
+        from sys.dm_db_partition_stats p
+        join sys.objects o on o.object_id = p.object_id
+        join sys.schemas s on s.schema_id = o.schema_id
+        where s.name = ${schema} and o.type = 'U' and p.index_id in (0, 1)
+        group by o.name
+      else
+        select o.name as table_name, sum(p.rows) as rows
+        from sys.partitions p
+        join sys.objects o on o.object_id = p.object_id
+        join sys.schemas s on s.schema_id = o.schema_id
+        where s.name = ${schema} and o.type = 'U' and p.index_id in (0, 1)
+        group by o.name
+    `.execute(db);
+    for (const row of counts.rows) {
+      at(row.table_name).rows = row.rows === null ? null : Number(row.rows);
+    }
+    const times = await sql<{ table_name: string; column_name: string; type: string }>`
+      select o.name as table_name, c.name as column_name, type_name(c.system_type_id) as type
+      from sys.objects o
+      join sys.schemas s on s.schema_id = o.schema_id
+      join sys.columns c on c.object_id = o.object_id
+      where s.name = ${schema} and o.type in ('U', 'V') and o.is_ms_shipped = 0
+        and type_name(c.system_type_id) in ('datetime', 'datetime2', 'smalldatetime', 'datetimeoffset')
+    `.execute(db);
+    for (const row of times.rows) {
+      at(row.table_name).times.set(row.column_name, { sourceType: row.type, onUpdate: false });
+    }
+    return found;
+  }
+  // -1 is "never analyzed", as is a 0 no analysis has given (before Postgres 14).
+  const counts = await sql<{ table_name: string; rows: number | null }>`
+    select c.relname as table_name,
+      case when c.reltuples < 0 then null
+        when c.reltuples = 0 and coalesce(s.last_analyze, s.last_autoanalyze) is null then null
+        else c.reltuples::float8 end as rows
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    left join pg_catalog.pg_stat_all_tables s on s.relid = c.oid
+    where n.nspname = ${schema} and c.relkind in ('r', 'p')
+  `.execute(db);
+  for (const row of counts.rows) at(row.table_name).rows = row.rows;
+  const times = await sql<{ table_name: string; column_name: string; shown: string }>`
+    select c.relname as table_name, a.attname as column_name,
+      format_type(a.atttypid, a.atttypmod) as shown
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    join pg_catalog.pg_type t on t.oid = a.atttypid
+    left join pg_catalog.pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+    where n.nspname = ${schema} and c.relkind in ('r', 'p')
+      and coalesce(bt.typname, t.typname) in ('timestamp', 'timestamptz')
+  `.execute(db);
+  for (const row of times.rows) {
+    at(row.table_name).times.set(row.column_name, { sourceType: row.shown, onUpdate: false });
+  }
+  return found;
+}
+
+/** A source table's copy facts, from the table as the row layer reads it and its catalog's counts (#672). */
+export function sourceCopyFacts(table: RowTarget, counts: TableCounts | undefined): CopyFacts {
+  return copyFacts({
+    key: table.key,
+    rows: counts?.rows ?? null,
+    columns: table.columns.flatMap((column) => {
+      const time = counts?.times.get(column.physicalName);
+      return time
+        ? [
+            {
+              name: column.physicalName,
+              sourceType: time.sourceType,
+              type: column.type as SourceColumnType,
+              zone: column.conversion === "zone",
+              nullable: !column.required,
+              onUpdate: time.onUpdate,
+            },
+          ]
+        : [];
+    }),
+  });
 }

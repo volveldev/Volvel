@@ -289,6 +289,30 @@ describe.skipIf(missing)("a MySQL source the instance reaches", () => {
     ]);
   });
 
+  test("its tables say about how many rows they hold, and the copy that suits each (#672)", async () => {
+    await db.query("analyze table orders, products");
+    const tables = await alice.get(`${ws()}/data-source-tables/vetsupply`);
+    expect(tables.status, JSON.stringify(tables.body)).toBe(200);
+    const orders = tables.body.items.find((one: Any) => one.name === "orders");
+    expect(orders.rows).toMatchObject({ exact: false });
+    expect(orders.rows.estimate).toBeGreaterThan(100);
+    // A timestamp is a moment in MySQL: no zone to name.
+    expect(orders.changes).toEqual({ column: "updated_at", type: "timestamp(6)" });
+    expect(orders.suggestion).toEqual({
+      copy: "changed",
+      by: "updated_at",
+      key: ["id"],
+      reason:
+        "Rows whose updated_at is newer than the last copy, matched on id. The first run copies everything.",
+    });
+    const products = tables.body.items.find((one: Any) => one.name === "products");
+    expect(products.changes).toBeNull();
+    expect(products.suggestion).toEqual({
+      copy: "whole",
+      reason: "No column says when a row changed, so each run copies the whole table.",
+    });
+  });
+
   test("its rows page, filter, sort and search, and one row opens", async () => {
     const page = await alice.get(`${ws()}/source-rows/products/vetsupply?sort=-price&limit=2`);
     expect(page.status, JSON.stringify(page.body)).toBe(200);

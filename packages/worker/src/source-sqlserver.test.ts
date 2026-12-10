@@ -128,6 +128,18 @@ describe.skipIf(missing)("reading a SQL Server source on a worker", () => {
     }
   });
 
+  test("says about how many rows each table holds, from the catalog a reading login may see (#672)", async () => {
+    // The login may only read (`db_datareader`): no partition statistics, the catalog's figure.
+    const reader = openSourceReader("lab/results", served(snapshot));
+    try {
+      const tables = await reader.describe();
+      expect(tables.find((one) => one.name === "results")?.rows).toBe(3);
+      expect(tables.find((one) => one.name === "odd]name")?.rows).toBe(0);
+    } finally {
+      await reader.close();
+    }
+  });
+
   test("reads every value as the text Postgres takes, exactly", async () => {
     const reader = openSourceReader("lab/results", served(snapshot));
     try {

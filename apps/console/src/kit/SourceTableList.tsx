@@ -1,3 +1,4 @@
+import type { ChangeColumn, RowEstimate } from "@volvel/manifest";
 import { TextField } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { count } from "./format.ts";
@@ -7,8 +8,36 @@ export interface ListedSourceTable {
   name: string;
   /** How many columns it has, when known. */
   columns?: number | undefined;
+  /**
+   * About how many rows it holds, from the catalog (#672): null when not counted yet; absent
+   * when the reader did not say, and then nothing is shown, never a zero (POLISH-009).
+   */
+  rows?: RowEstimate | null | undefined;
+  /** The column that identifies a row, when the list says it. */
+  key?: string | null | undefined;
+  /** The column that says when a row changed, when the list says it. */
+  changes?: ChangeColumn | null | undefined;
   /** Something wrong with it, said under its name: a change in it breaks an extract (#599). */
   mark?: string | undefined;
+}
+
+/**
+ * What a listed table says under its name (#672, board 04): "About 3,207 rows · 10 columns ·
+ * key visit_no · has updated_at". A count is always the catalog's estimate, said as one.
+ */
+export function sourceTableFacts(table: ListedSourceTable): string[] {
+  return [
+    ...(table.rows === undefined
+      ? []
+      : table.rows === null
+        ? ["Rows not counted yet"]
+        : [`About ${count(table.rows.estimate)} ${table.rows.estimate === 1 ? "row" : "rows"}`]),
+    ...(table.columns === undefined
+      ? []
+      : [table.columns === 1 ? "1 column" : `${count(table.columns)} columns`]),
+    ...(table.key ? [`key ${table.key}`] : []),
+    ...(table.changes ? [`has ${table.changes.column}`] : []),
+  ];
 }
 
 /** From this many tables, the list has a field to find one by name. */
@@ -83,6 +112,7 @@ export function SourceTableList({
         ) : null}
         {shown.map((table) => {
           const current = table.name === chosen;
+          const facts = sourceTableFacts(table);
           return (
             <button
               type="button"
@@ -102,11 +132,14 @@ export function SourceTableList({
                 {schema ? <span className="text-ink-muted">{schema}.</span> : null}
                 {table.name}
               </span>
-              {table.columns !== undefined ? (
-                <span className="text-meta text-ink-muted">
-                  {/* Said apart from the name: "public.visit, 10 columns", not "visit10". */}
+              {facts.length > 0 ? (
+                <span
+                  className="max-w-full text-meta text-ink-muted [overflow-wrap:anywhere]"
+                  data-table-facts=""
+                >
+                  {/* Said apart from the name: "public.visit, About 3,207 rows", not "visit3,207". */}
                   <span className="sr-only">, </span>
-                  {table.columns === 1 ? "1 column" : `${count(table.columns)} columns`}
+                  {facts.join(" · ")}
                 </span>
               ) : null}
               {table.mark ? (

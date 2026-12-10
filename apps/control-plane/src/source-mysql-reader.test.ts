@@ -4,9 +4,11 @@ import {
   sourceEngineMissing,
   type TestSourceDatabase,
 } from "@volvel/db/testing-sources";
+import { describedCopyFacts } from "@volvel/manifest";
 import { openSourceReader, type SourceReader, type SourceRow } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { findRows, getRow } from "./kernel/data/rows.js";
+import { describedTable } from "./kernel/data/source-descriptions.js";
 import { describedRowTarget, rowsOfAnswer } from "./kernel/data/source-script-reads.js";
 import { mysqlSourceTables } from "./kernel/data/sources-mysql.js";
 
@@ -459,6 +461,55 @@ describe.skipIf(missing)("a MySQL source, read on a worker", () => {
     } finally {
       await reader.close();
       await direct.destroy();
+    }
+  });
+
+  test("its tables say about how many rows they hold, and the copy that suits them (#672)", async () => {
+    await db?.query(`
+      create table stamped (
+        visit_no int primary key,
+        note varchar(20),
+        stamp timestamp(3) not null default current_timestamp(3) on update current_timestamp(3)
+      ) engine = InnoDB;
+      insert into stamped (visit_no, note) values (1, 'a'), (2, 'b');
+      analyze table orders, stamped;
+    `);
+    try {
+      const tables = await withReader((reader) => reader.describe(["orders", "stamped"]));
+      // As the control plane keeps a worker's answer, then says it.
+      const kept = (table: unknown) => {
+        const found = describedTable(table);
+        if (!found) throw new Error("not kept");
+        return found;
+      };
+      const named = (name: string) => tables.find((one) => one.name === name);
+      const orders = describedCopyFacts(kept(named("orders")));
+      expect(orders.rows).toMatchObject({ exact: false });
+      expect(orders.rows?.estimate).toBeGreaterThan(1000);
+      // A datetime has no time zone: its zone is for a person to name.
+      expect(orders.changes).toEqual({ column: "updated_at", type: "datetime(6)", zone: true });
+      expect(orders.suggestion).toMatchObject({
+        copy: "changed",
+        by: "updated_at",
+        key: ["id"],
+        nameZone: true,
+      });
+      // A column MySQL sets on every change says when a row changed, whatever its name.
+      const stamped = describedCopyFacts(kept(named("stamped")));
+      expect(stamped.rows).toEqual({ estimate: 2, exact: false });
+      expect(stamped.changes).toEqual({ column: "stamp", type: "timestamp(3)" });
+      expect(stamped.suggestion).toEqual({
+        copy: "changed",
+        by: "stamp",
+        key: ["visit_no"],
+        reason:
+          "Rows whose stamp is newer than the last copy, matched on visit_no. The first run copies everything.",
+      });
+      // A worker older than 0.12.2 says no count: none is shown, not a zero.
+      const { rows: _unsaid, ...old } = named("stamped") ?? { rows: null };
+      expect(describedCopyFacts(kept(old))).not.toHaveProperty("rows");
+    } finally {
+      await db?.query("drop table stamped");
     }
   });
 });
