@@ -23,7 +23,7 @@ import { instanceTriggersPaused } from "./control.js";
 import { maskFor, redactText, secretStrings } from "./redact.js";
 import { type Relay, startRun, TAG_PATTERN } from "./runs.js";
 
-interface ScheduleConfig {
+export interface ScheduleConfig {
   cron: string;
   timezone?: string;
   input?: Record<string, unknown>;
@@ -287,18 +287,53 @@ export function parseWebhookBody(request: WebhookRequest): unknown {
   return text;
 }
 
-function firstFire(schedule: ScheduleConfig, field: string): Date | null {
+/** Why the scheduler refuses a schedule, in the words a deploy uses. Undefined for a usable one. */
+export function scheduleProblem(schedule: ScheduleConfig, after = new Date()): string | undefined {
   try {
     if (schedule.cron.trim().split(/\s+/).length !== 5) throw new Error("it must have five fields");
-    return scheduleSource.nextFire?.(schedule, new Date()) ?? null;
+    scheduleSource.nextFire?.(schedule, after);
+    return undefined;
   } catch (error) {
-    throw badRequest("The schedule is not valid.", [
-      {
-        path: field,
-        message: `"${schedule.cron}" is not a usable cron expression: ${(error as Error).message}`,
-      },
-    ]);
+    return `"${schedule.cron}" is not a usable cron expression: ${(error as Error).message}`;
   }
+}
+
+function firstFire(schedule: ScheduleConfig, field: string): Date | null {
+  const problem = scheduleProblem(schedule);
+  if (problem) throw badRequest("The schedule is not valid.", [{ path: field, message: problem }]);
+  return scheduleSource.nextFire?.(schedule, new Date()) ?? null;
+}
+
+/** The most next runs asked for at once. */
+export const NEXT_RUNS_MOST = 10;
+
+/**
+ * The next times one of several schedules fires, merged: sorted, a time two of them share given
+ * once, the first `count`. Each starts at its `from` when it is given (a registered schedule's
+ * next time, which may be one held while paused), and goes on as the scheduler works it out.
+ * A schedule with no `timezone` fires in UTC, as the scheduler fires it.
+ */
+export function mergedNextRuns(
+  schedules: (ScheduleConfig & { from?: Date | undefined })[],
+  count: number,
+  after = new Date(),
+): Date[] {
+  const times = new Map<number, Date>();
+  for (const schedule of schedules) {
+    const config = {
+      cron: schedule.cron,
+      ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
+    };
+    let next = schedule.from ?? scheduleSource.nextFire?.(config, after) ?? undefined;
+    for (let i = 0; i < count && next; i += 1) {
+      times.set(next.getTime(), next);
+      next = scheduleSource.nextFire?.(config, next) ?? undefined;
+    }
+  }
+  return [...times.keys()]
+    .sort((a, b) => a - b)
+    .slice(0, count)
+    .map((at) => times.get(at) as Date);
 }
 
 /** What names a registered start: its key if it was given one, else its step's name. */

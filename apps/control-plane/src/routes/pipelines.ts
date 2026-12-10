@@ -6,6 +6,12 @@ import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
+import {
+  mergedNextRuns,
+  NEXT_RUNS_MOST,
+  type ScheduleConfig,
+  scheduleProblem,
+} from "../kernel/execution/triggers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph } from "../kernel/models.js";
@@ -328,6 +334,38 @@ export const ModelRunSchema = Type.Object({
   startedAt: NullableTime,
   finishedAt: NullableTime,
 });
+
+/** How many next runs a model's status lists. */
+const NEXT_RUNS_COUNT = 5;
+
+/**
+ * A model's next runs from its registered schedules: each from the time it holds, then as the
+ * scheduler goes on from there, so the first is the soonest a schedule holds.
+ */
+function registeredNextRuns(rows: { next_fire_at: Date | null; config: unknown }[]): Date[] {
+  const schedules = rows.flatMap((row) => {
+    const config = (
+      typeof row.config === "string" ? JSON.parse(row.config) : row.config
+    ) as Partial<ScheduleConfig> | null;
+    if (!row.next_fire_at || typeof config?.cron !== "string") return [];
+    return [
+      {
+        cron: config.cron,
+        ...(config.timezone ? { timezone: config.timezone } : {}),
+        from: row.next_fire_at,
+      },
+    ];
+  });
+  try {
+    return mergedNextRuns(schedules, NEXT_RUNS_COUNT);
+  } catch {
+    // A registered schedule was usable when it was deployed; if one no longer is, the times held.
+    return rows
+      .flatMap((row) => (row.next_fire_at ? [row.next_fire_at] : []))
+      .sort((a, b) => a.getTime() - b.getTime())
+      .slice(0, 1);
+  }
+}
 
 /** Where a request came from: the CLI says so, the console comes with its session. */
 function fromOf(ctx: RequestContext, headers: Record<string, unknown>): StartedFrom {
@@ -1008,7 +1046,19 @@ export const pipelineRoutes =
         ],
         { description: "What holds it, widest first." },
       ),
-      nextRunAt: NullableTime,
+      nextRunAt: {
+        ...NullableTime,
+        description:
+          "When a schedule of its starts it next, in UTC: the first of `nextRuns`. Null when paused or with no schedule.",
+      },
+      nextRuns: Type.Array(Time, {
+        maxItems: NEXT_RUNS_COUNT,
+        description: `Its next ${NEXT_RUNS_COUNT} runs, in UTC, merged across its schedules: sorted, a time two schedules share given once. Each schedule fires in its own \`timezone\`, or UTC. Empty when paused or with no schedule. Runs its inputs changing would start are not in it: see \`waitsForInputs\`.`,
+      }),
+      waitsForInputs: Type.Boolean({
+        description:
+          "An `inputs` trigger is set: it also runs on the next change to what it reads.",
+      }),
       triggers: Type.Array(
         Type.Union([Type.Literal("schedule"), Type.Literal("inputs"), Type.Literal("manual")]),
       ),
@@ -1138,7 +1188,7 @@ export const pipelineRoutes =
         const schedules = await db
           .selectFrom("trigger_state")
           .innerJoin("resource", "resource.id", "trigger_state.resource_id")
-          .select(["resource.path", "trigger_state.next_fire_at"])
+          .select(["resource.path", "trigger_state.next_fire_at", "trigger_state.config"])
           .where("trigger_state.workspace_id", "=", params.w)
           .where("trigger_state.target_kind", "=", "model")
           .where("trigger_state.type", "=", "schedule")
@@ -1172,10 +1222,11 @@ export const pipelineRoutes =
                   : own
                     ? ("model" as const)
                     : null;
-            const next = schedules
-              .filter((one) => one.path === node.path && one.next_fire_at)
-              .map((one) => (one.next_fire_at as Date).getTime())
-              .sort((a, b) => a - b)[0];
+            const nextRuns = pausedBy
+              ? []
+              : registeredNextRuns(
+                  schedules.filter((one) => one.path === node.path && one.next_fire_at),
+                );
             const triggers = [...new Set((body?.triggers ?? []).map((one) => one.type))] as (
               | "schedule"
               | "inputs"
@@ -1251,10 +1302,84 @@ export const pipelineRoutes =
               // trigger has nothing held, though `pausedBy` says what would hold it.
               paused: pausedBy !== null && triggers.some((one) => one !== "manual"),
               pausedBy,
-              nextRunAt: next === undefined || pausedBy ? null : iso(new Date(next)),
+              nextRunAt: nextRuns[0] ? iso(nextRuns[0]) : null,
+              nextRuns: nextRuns.map(iso),
+              waitsForInputs: triggers.includes("inputs"),
               triggers,
             };
           }),
+        };
+      },
+    );
+
+    app.post(
+      `${base}/models/next-runs`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "When a model's triggers, as they are being edited, would start it next",
+          description:
+            "The next runs of a model's `triggers` before they are deployed, merged across its " +
+            "schedules: sorted, a time two schedules share given once. Worked out as the " +
+            "scheduler works them out, with each schedule's `timezone`, or UTC when it has none, " +
+            "as a deploy registers it. The times are in UTC. A schedule the scheduler refuses " +
+            "has a problem, in the words a deploy would use, and the others still give their " +
+            "times. `inputs` and `manual` triggers give no times. Nothing is stored, and pauses " +
+            "are not applied: see the model's status for what holds it.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          body: Type.Object({
+            triggers: Type.Array(
+              Type.Object(
+                {
+                  type: Type.String({ maxLength: 20 }),
+                  cron: Type.Optional(Type.String({ maxLength: 120 })),
+                  timezone: Type.Optional(Type.String({ maxLength: 64 })),
+                },
+                { description: "A trigger as a model's `triggers` holds it." },
+              ),
+              { maxItems: 10 },
+            ),
+            count: Type.Optional(
+              Type.Integer({
+                minimum: 1,
+                maximum: NEXT_RUNS_MOST,
+                description: `How many times. Default ${NEXT_RUNS_COUNT}, at most ${NEXT_RUNS_MOST}.`,
+              }),
+            ),
+          }),
+          response: {
+            200: Type.Object({
+              nextRuns: Type.Array(Time, { description: "The next runs, in UTC, soonest first." }),
+              problems: Type.Array(
+                Type.Object({
+                  index: Type.Integer({ description: "The trigger's place in `triggers`." }),
+                  message: Type.String(),
+                }),
+              ),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        // Working times out changes nothing: nothing is written, and nothing is audited.
+        ctx.mutated = true;
+        await findWorkspace(kernel, params.t, params.w);
+        const problems: { index: number; message: string }[] = [];
+        const schedules: ScheduleConfig[] = [];
+        body.triggers.forEach((trigger, index) => {
+          if (trigger.type !== "schedule") return;
+          const schedule = {
+            cron: trigger.cron ?? "",
+            ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
+          };
+          const problem = scheduleProblem(schedule);
+          if (problem) problems.push({ index, message: problem });
+          else schedules.push(schedule);
+        });
+        return {
+          nextRuns: mergedNextRuns(schedules, body.count ?? NEXT_RUNS_COUNT).map(iso),
+          problems,
         };
       },
     );

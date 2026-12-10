@@ -513,6 +513,113 @@ describe("triggers", () => {
     expect(await startChangedModels(t.kernel, new Date(now + 601_000))).toBe(1);
     await drain();
   });
+
+  test("the status lists the next runs, merged across the schedules; a pause empties them (#671)", async () => {
+    await deploy([
+      manifest("model", "next/both", {
+        sql: "select count(*) as n from orders",
+        triggers: [
+          { type: "schedule", cron: "0 * * * *", timezone: "America/Los_Angeles" },
+          { type: "schedule", cron: "30 6 * * 1-5", timezone: "America/Los_Angeles" },
+          // The same minute as the first: given once.
+          { type: "schedule", cron: "0 6 * * *", timezone: "America/Los_Angeles" },
+          { type: "inputs" },
+        ],
+      }),
+      manifest("model", "next/by-hand", { sql: "select 1 as one" }),
+    ]);
+    const status = async (model: string) =>
+      (await alice.get(`${ws()}/models/status?model=${model}`)).body.models[0] as Any;
+    const both = await status("next/both");
+    expect(both.nextRuns).toHaveLength(5);
+    expect(new Set(both.nextRuns).size).toBe(5);
+    expect([...both.nextRuns].sort()).toEqual(both.nextRuns);
+    expect(both.nextRunAt).toBe(both.nextRuns[0]);
+    expect(both.waitsForInputs).toBe(true);
+    // The draft's preview of the same triggers gives the same times.
+    const draft = await alice.post(`${ws()}/models/next-runs`, {
+      triggers: models.get("next/both")?.body.triggers,
+    });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    expect(draft.body).toEqual({ nextRuns: both.nextRuns, problems: [] });
+
+    expect(await status("next/by-hand")).toMatchObject({
+      nextRunAt: null,
+      nextRuns: [],
+      waitsForInputs: false,
+    });
+
+    expect(
+      (await alice.put(`${ws()}/models/pauses/next/both`, { reason: "Checking" })).status,
+    ).toBe(204);
+    expect(await status("next/both")).toMatchObject({
+      paused: true,
+      pausedBy: "model",
+      nextRunAt: null,
+      nextRuns: [],
+    });
+    expect((await alice.delete(`${ws()}/models/pauses/next/both`)).status).toBe(204);
+    expect((await status("next/both")).nextRuns).toHaveLength(5);
+  });
+
+  test("a draft's next runs: a bad cron is a problem on its trigger, and the others still give times (#671)", async () => {
+    const answer = await alice.post(`${ws()}/models/next-runs`, {
+      triggers: [
+        { type: "manual" },
+        { type: "schedule", cron: "61 * * * *" },
+        { type: "schedule", cron: "0 6 * * *", timezone: "Europe/Berlin" },
+        { type: "inputs" },
+      ],
+      count: 2,
+    });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.problems).toEqual([
+      {
+        index: 1,
+        message:
+          '"61 * * * *" is not a usable cron expression: Constraint error, got value 61 expected range 0-59',
+      },
+    ]);
+    expect(answer.body.nextRuns).toHaveLength(2);
+    // 06:00 in Berlin is 04:00 or 05:00 in UTC, by the season.
+    for (const one of answer.body.nextRuns) expect(one).toMatch(/T0[45]:00:00\.000Z$/);
+    // The same cron, deployed, is refused in the same words.
+    const unsigned = {
+      formatVersion: 1 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        ORDERS,
+        ...models.values(),
+        manifest("model", "next/bad", {
+          sql: "select 1 as one",
+          triggers: [{ type: "schedule", cron: "61 * * * *" }],
+        }),
+      ],
+      code: "",
+    };
+    const stored = await alice.post(`${ws()}/bundles`, {
+      ...unsigned,
+      digest: bundleDigest(unsigned),
+    });
+    const deployed = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+    expect(deployed.status).toBe(400);
+    expect(deployed.body.errors).toContainEqual({
+      path: "/body/triggers",
+      message: answer.body.problems[0].message,
+    });
+    // More than ten is refused; none is five.
+    expect((await alice.post(`${ws()}/models/next-runs`, { triggers: [], count: 11 })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await alice.post(`${ws()}/models/next-runs`, {
+          triggers: [{ type: "schedule", cron: "* * * * *" }],
+        })
+      ).body.nextRuns,
+    ).toHaveLength(5);
+  });
 });
 
 describe("the run log and live updates", () => {
