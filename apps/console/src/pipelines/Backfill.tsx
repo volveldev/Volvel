@@ -684,9 +684,12 @@ function PickGrid({
       const c = row.cells.findIndex((one) => one !== null && picked.has(one.starts));
       if (c >= 0) return { r, c };
     }
-    const r = rows.length - 1;
-    const c = rows[r]?.cells.findLastIndex((one) => one !== null && !one.off) ?? 0;
-    return { r: Math.max(0, r), c: Math.max(0, c) };
+    // The newest cell that can be picked: in a month of days, the weeks after today cannot.
+    for (let r = rows.length - 1; r >= 0; r--) {
+      const c = rows[r]?.cells.findLastIndex((one) => one !== null && !one.off) ?? -1;
+      if (c >= 0) return { r, c };
+    }
+    return { r: Math.max(0, rows.length - 1), c: 0 };
   })();
   const [active, setActive] = useState(first);
   const at = {

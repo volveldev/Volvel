@@ -378,3 +378,31 @@ test("one cell of the grid opens the same sheet, with it picked (POLISH-013)", a
     expect(checks.at(-1)).toMatchObject({ range: { from: "2026-02-01", to: "2026-02-01" } }),
   );
 });
+
+function ForPipeline() {
+  const backfill = useModelBackfill(root, link, "sales/daily");
+  return (
+    <>
+      <button type="button" onClick={() => backfill.open({ downstream: true })}>
+        Backfill the pipeline
+      </button>
+      {backfill.sheet}
+    </>
+  );
+}
+
+test("a pipeline's Backfill… opens on nothing picked, with what reads it ticked (#676)", async () => {
+  show(<ForPipeline />);
+  await new Promise((done) => setTimeout(done, 50));
+  fireEvent.click(screen.getByRole("button", { name: "Backfill the pipeline" }));
+  const sheet = await screen.findByRole("dialog", { name: "Backfill sales/daily" });
+  await within(sheet).findByRole("grid", { name: "The days of sales/daily" });
+  expect(within(sheet).queryAllByRole("gridcell", { selected: true })).toHaveLength(0);
+  expect(
+    await within(sheet).findByRole("checkbox", { name: /Rebuild what reads it/ }),
+  ).toHaveProperty("checked", true);
+  // The cell the keyboard starts on is today, the newest that can be picked.
+  expect(
+    within(sheet).getByRole("gridcell", { name: /^10 December 2026/ }).getAttribute("tabindex"),
+  ).toBe("0");
+});
