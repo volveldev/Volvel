@@ -160,20 +160,6 @@ export function ModelSettings({
   const show = (part: SettingsPart) => !only || only.includes(part);
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
-  // What a list of the columns says while they are not known: a code model's come from its output.
-  const _noColumns = code
-    ? "Save the code to read its output's columns."
-    : extract
-      ? "Choose a table a worker has read to list its columns."
-      : "Preview the SQL to list its columns.";
-  const names = (columns ?? []).map((column) => column.name);
-  const _columnOptions = (current: readonly string[] = []) => [
-    ...names.map((name) => ({ value: name, label: name })),
-    // A column the body names that the SELECT does not give is kept, so the field shows what is saved.
-    ...current
-      .filter((name) => name && !names.includes(name))
-      .map((name) => ({ value: name, label: name })),
-  ];
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
