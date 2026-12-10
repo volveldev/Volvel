@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { asEvery, cronOf, daysField, plainOf, timeWords } from "./scheduleWords.ts";
+import {
+  asEvery,
+  cronOf,
+  daysField,
+  type PlainTime,
+  plainOf,
+  scheduleLine,
+  scheduleSaid,
+  timeWords,
+} from "./scheduleWords.ts";
 
 describe("a schedule in plain terms and as a cron line", () => {
   test("each plain choice makes a cron line that reads back as the same choice", () => {
@@ -27,7 +36,10 @@ describe("a schedule in plain terms and as a cron line", () => {
     expect(plainOf("0 9 * * 7")).toMatchObject({ every: "weekly", days: [0] });
     expect(plainOf("0 9 * * 5-7")).toMatchObject({ every: "daily", days: [0, 5, 6] });
     expect(plainOf("*/5 * * * *")).toBeUndefined();
-    expect(plainOf("0 0 1 * *")).toBeUndefined();
+    expect(plainOf("0 0 1 * *")).toMatchObject({ every: "monthly", dayOfMonth: 1, hour: 0 });
+    // A day of the month that some months lack, or a day of the month and of the week, is Cron.
+    expect(plainOf("0 0 31 * *")).toBeUndefined();
+    expect(plainOf("0 0 1 * 1")).toBeUndefined();
     expect(plainOf("0 8-17 * * *")).toBeUndefined();
     expect(plainOf("0 8 * *")).toBeUndefined();
   });
@@ -52,6 +64,26 @@ describe("a schedule in plain terms and as a cron line", () => {
     expect(timeWords("0 9 * * *")).toBe("every day at 09:00");
     expect(timeWords("0 9 * * 1")).toBe("on Mondays at 09:00");
     expect(timeWords("15 * * * *")).toBe("every hour at :15");
-    expect(timeWords("0 0 1 * *")).toBeUndefined();
+    expect(timeWords("0 0 1 * *")).toBe("every month on the 1st at 00:00");
+    expect(timeWords("0 0 31 * *")).toBeUndefined();
+  });
+
+  test("a schedule's row and its place in a sentence (#681)", () => {
+    expect(scheduleLine("0 * * * *")).toEqual({
+      sentence: "Every hour at :00",
+      days: "Every day of the week",
+    });
+    expect(scheduleLine("30 6 * * 1-5")).toEqual({ sentence: "Weekdays at 06:30" });
+    expect(scheduleLine("0 9 * * *")).toEqual({ sentence: "Every day at 09:00" });
+    expect(scheduleLine("0 9 * * 1")).toEqual({ sentence: "Mondays at 09:00" });
+    expect(scheduleLine("0 6 2 * *")).toEqual({ sentence: "The 2nd of each month at 06:00" });
+    expect(scheduleLine("*/5 * * * *")).toEqual({ sentence: "*/5 * * * *", cron: true });
+    expect(scheduleSaid("0 * * * *")).toBe("every hour at :00");
+    expect(scheduleSaid("30 6 * * 1-5")).toBe("weekdays at 06:30");
+    expect(scheduleSaid("0 9 * * 1")).toBe("Mondays at 09:00");
+    expect(scheduleSaid("15 * * * 0,6")).toBe("every hour at :15 on weekends");
+    expect(scheduleSaid("*/5 * * * *")).toBe("on cron */5 * * * *");
+    expect(cronOf(asEvery(plainOf("30 6 * * 1-5") as PlainTime, "monthly"))).toBe("30 6 1 * *");
+    expect(cronOf(asEvery(plainOf("30 6 1 * *") as PlainTime, "daily"))).toBe("30 6 * * *");
   });
 });

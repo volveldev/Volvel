@@ -109,7 +109,6 @@ import {
   type ModelCheckAnswer,
   type ModelExtract,
   type ModelIssue,
-  type ModelTrigger,
   replaceTableAt,
   starterCodeModel,
   starterExtract,
@@ -117,6 +116,8 @@ import {
   suggestedNames,
   tidyModel,
 } from "../pipelines/model.ts";
+import { pipelineHref } from "../pipelines/pipelineRows.ts";
+import { chipZone, type Paused, useNextRuns, WhenItRunsPopover } from "../pipelines/WhenItRuns.tsx";
 import { Link, navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { useTaskEnd } from "../tasks.ts";
@@ -124,6 +125,7 @@ import { type LimitsBody, LimitsFields, useCodeChoices } from "./CodeSettings.ts
 import { RepositorySource } from "./RepositorySource.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import type { Policy } from "./RowRules.tsx";
+import { useWorkspaceZone } from "./ScheduleForm.tsx";
 
 const CodeEditor = lazy(() =>
   import("../editor/CodeEditor.tsx").then((module) => ({ default: module.CodeEditor })),
@@ -645,26 +647,14 @@ function OpenModel({
       ? `${root}/references?kind=table&name=${encodeURIComponent(path)}&drafts=true`
       : null,
   );
-  // The next runs of the triggers on screen, draft or deployed, as the scheduler works them out (#671).
-  const schedulesAsked = JSON.stringify(
-    (body.triggers ?? []).filter((one) => one.type === "schedule"),
-  );
-  const [nextRuns, setNextRuns] = useState<{ asked: string; runs: string[] }>();
-  useEffect(() => {
-    const schedules = JSON.parse(schedulesAsked) as ModelTrigger[];
-    if (schedules.length === 0) return;
-    let current = true;
-    const timer = setTimeout(() => {
-      api
-        .post<{ nextRuns: string[] }>(`${root}/models/next-runs`, { triggers: schedules, count: 3 })
-        .then((answer) => current && setNextRuns({ asked: schedulesAsked, runs: answer.nextRuns }))
-        .catch(() => current && setNextRuns({ asked: schedulesAsked, runs: [] }));
-    }, CHECK_AFTER_MS);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [root, schedulesAsked]);
+  // The next runs of the triggers on screen, draft or deployed, as the scheduler works them out
+  // (#671), for the rail and When it runs (#681); the zone they are said in.
+  const nextRuns = useNextRuns(root, body.triggers);
+  const workspaceZone = useWorkspaceZone(root);
+  // When it runs is kept in the address, so a reload, or Back from the alert setting it links
+  // to, opens it again (POLISH-006).
+  const [whenParam, setWhenParam] = useUrlParam("when");
+  const whenOpen = whenParam === "open";
   const mayRun = useMay(root, "model_run:write")("model_run:write");
 
   // ----- The tabs under the SQL, and the editors the rail's pencils open. -----
@@ -1205,11 +1195,63 @@ function OpenModel({
     lookback
       ? new Date(watermark.getTime() - lookback)
       : undefined;
-  const alertsTo = alerts.error
-    ? undefined
-    : alerts.data
-      ? (alerts.data.default.notify ?? alerts.data.default.script ?? null)
-      : undefined;
+  // When it runs (#681): where the workspace's alerts go (decision 3), what it runs after, and
+  // what holds its schedule.
+  const alertsSet = alerts.data
+    ? [
+        ...(alerts.data.default.notify ? [alerts.data.default.notify] : []),
+        ...(alerts.data.default.script ? [`the script ${alerts.data.default.script}`] : []),
+      ]
+    : undefined;
+  const alertsTo = {
+    to: alertsSet ? (alertsSet.length > 0 ? listOf(alertsSet) : null) : undefined,
+    failed: Boolean(alerts.error && !alerts.data),
+    link: `${link}/alerts`,
+  };
+  const after = code
+    ? (body.reads ?? []).filter((one) => (graph.data?.models ?? []).some((m) => m.path === one))
+    : extracting
+      ? []
+      : [
+          ...new Set(
+            (check?.inputs ?? []).filter((one) => one.kind === "model").map((one) => one.name),
+          ),
+        ];
+  const paused: Paused | undefined = facts?.paused
+    ? facts.pausedBy === "folder"
+      ? { by: "the pipeline", resume: pipelineHref(link, folderOf(path)) }
+      : facts.pausedBy === "workspace"
+        ? { by: "the workspace", resume: `${link}/triggers` }
+        : facts.pausedBy === "instance"
+          ? { by: "the instance" }
+          : { by: "itself", resume: pipelineHref(link, folderOf(path), path) }
+    : undefined;
+  const whenProps = {
+    root,
+    body,
+    deployed: deployed?.body,
+    change,
+    readOnly,
+    inputs: inputNames,
+    after,
+    extract: extracting,
+    runsOn: settings.code?.runsOn,
+    problems: problems.filter((one) => /^\/body\/(triggers|freshness)/.test(one.field ?? "")),
+    next: nextRuns,
+    workspaceZone,
+    paused,
+    alerts: alertsTo,
+  };
+  const whenPencil = (
+    <WhenItRunsPopover
+      {...whenProps}
+      code={code}
+      side={railShown ? "left" : "bottom"}
+      open={whenOpen}
+      onOpenChange={(open) => setWhenParam(open ? "open" : undefined)}
+      trigger={<RailPencil label="Change when it runs" readOnly={readOnly} />}
+    />
+  );
   const rail = (
     <div className="flex min-w-0 flex-col gap-3" data-model-rail="">
       <RailStatus
@@ -1265,23 +1307,17 @@ function OpenModel({
       <RailWhenItRuns
         body={body}
         inputs={inputNames}
-        nextRuns={nextRuns?.asked === schedulesAsked ? nextRuns.runs : undefined}
-        paused={
-          facts?.paused
-            ? facts.pausedBy === "folder"
-              ? "its pipeline"
-              : facts.pausedBy === "workspace"
-                ? "its workspace"
-                : facts.pausedBy === "instance"
-                  ? "the instance"
-                  : "this model"
-            : undefined
-        }
-        alertsTo={alertsTo}
-        alertsLink={`${link}/alerts`}
+        after={after}
+        next={nextRuns}
+        zone={chipZone(body.triggers ?? [], workspaceZone)}
+        paused={paused}
+        alerts={alertsTo}
         extract={extracting}
         code={code}
-        edit={pencil("runs", "Change when it runs")}
+        readOnly={readOnly}
+        active={whenOpen}
+        edit={whenPencil}
+        onSet={() => setWhenParam("open")}
       />
       <RailLineage
         link={link}
