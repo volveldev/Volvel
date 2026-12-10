@@ -64,11 +64,7 @@ import {
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
 import { factsOf, type ModelStatusList } from "../pipelines/graph.ts";
-import {
-  HowItUpdatesPopover,
-  NextReadsLine,
-  nextWindow,
-} from "../pipelines/HowItUpdates.tsx";
+import { HowItUpdatesPopover, NextReadsLine, nextWindow } from "../pipelines/HowItUpdates.tsx";
 import { ModelAccess } from "../pipelines/ModelAccess.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { useColumnsTab } from "../pipelines/ModelColumns.tsx";
