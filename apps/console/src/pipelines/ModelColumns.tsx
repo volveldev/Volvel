@@ -24,7 +24,14 @@ import {
 } from "./ModelTests.tsx";
 import type { ModelBody, ModelChange, ModelIssue, ModelTest } from "./model.ts";
 import { PLATFORM_COLUMNS, testText } from "./model.ts";
-import { TEST_KINDS, type TypedColumn, testKey, testKindLabel, testMisfit } from "./testWords.tsx";
+import {
+  TEST_KINDS,
+  type TestTarget,
+  type TypedColumn,
+  testKey,
+  testKindLabel,
+  testMisfit,
+} from "./testWords.tsx";
 
 /** What a description cell says while it is empty. */
 export const DESCRIBE_PLACEHOLDER = "Say what one row of it holds";
@@ -120,8 +127,9 @@ export function kindsFor(
   const distinct = values ? new Set(values.map(String)).size : 0;
   if (textLike(column.type) && (values === undefined || distinct <= FEW_VALUES))
     kinds.push("accepted_values");
-  if (column.type === undefined || column.type === "unknown" || column.type === "uuid")
-    kinds.push("references");
+  // The columns the Tests tab offers a "Points to" on: a text or a number points to a table's
+  // unique column or key of its type, as a uuid points to an `id` (#715).
+  if (!testMisfit("references", column)) kinds.push("references");
   return kinds;
 }
 
@@ -369,7 +377,7 @@ export interface ColumnsTabProps {
   /** The tables a uuid column may point to: not a derived table. */
   pointable: readonly string[];
   /** The tables and derived tables a "Points to" test may name. */
-  testTables: readonly string[];
+  testTables: readonly TestTarget[];
   sample: PreviewSample | undefined;
   tryOn: TryOn | undefined;
   mayTry: boolean;

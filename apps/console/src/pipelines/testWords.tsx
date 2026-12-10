@@ -127,5 +127,98 @@ export function testMisfit(type: ModelTest["type"], column: TypedColumn): string
   }
 }
 
+/**
+ * A table a "Points to" test may name, with what is known of it (#715): its columns, which of
+ * them hold one row each, and a derived table's key. A model not yet deployed has only its name.
+ */
+export interface TestTarget {
+  name: string;
+  /** Its columns, as `…/queries/schema` gives them; nothing while it has no table. */
+  columns?: readonly { name: string; type?: string; unique?: boolean }[] | undefined;
+  /** For a derived table whose model merges or keeps a history, its key's columns. */
+  key?: readonly string[] | undefined;
+  /** For a derived table, the model that builds it: its `id`s are new at each run. */
+  builtBy?: string | null | undefined;
+}
+
+/** A column of a target that holds one row each: its key, or a unique column. */
+export interface OneRowColumn {
+  name: string;
+  type?: string | undefined;
+  why: "key" | "unique";
+}
+
+/**
+ * The columns of a table that hold one row each, the likeliest to be pointed to first: a derived
+ * table's key of one column; a table's `id`, its key; then each unique column. A derived table's
+ * `id` comes last, as its rows are written again at each run.
+ */
+export function oneRowColumns(target: TestTarget): OneRowColumn[] {
+  const typeOf = (name: string) =>
+    name === "id" ? "uuid" : target.columns?.find((one) => one.name === name)?.type;
+  const out: OneRowColumn[] = [];
+  const add = (name: string, why: OneRowColumn["why"]) => {
+    if (!out.some((one) => one.name === name)) out.push({ name, type: typeOf(name), why });
+  };
+  const key = target.key ?? [];
+  if (key.length === 1 && key[0]) add(key[0], "key");
+  if (!target.builtBy) add("id", "key");
+  for (const column of target.columns ?? []) if (column.unique) add(column.name, "unique");
+  add("id", "key");
+  return out;
+}
+
+/** The family a column's type is compared in: a number is a number, whole or not. */
+const family = (type: string | undefined) =>
+  type === "integer" || type === "number" ? "number" : type;
+
+/**
+ * The column a new "Points to" test names on its target (#715): the one-row column of the
+ * pointing column's type, the target's key first. A target whose columns are not known has none.
+ */
+export function pointedColumn(target: TestTarget, from?: TypedColumn): string | undefined {
+  if (!target.columns && !target.key) return undefined;
+  const candidates = oneRowColumns(target);
+  const kind = family(from?.type);
+  const typed =
+    kind === undefined || kind === "unknown"
+      ? candidates
+      : candidates.filter((one) => one.type === undefined || family(one.type) === kind);
+  return (typed[0] ?? candidates[0])?.name;
+}
+
+/**
+ * Why the column a "Points to" test names on its target may not find one row, or nothing when it
+ * does (#715): one that is not a key nor unique, or one the table does not have. Said before the
+ * test is kept; nothing is said of a target whose columns are not known yet.
+ */
+export function pointedMisfit(target: TestTarget, to: string): "missing" | "many" | undefined {
+  if (!target.columns) return undefined;
+  if (oneRowColumns(target).some((one) => one.name === to)) return undefined;
+  return target.columns.some((one) => one.name === to) ? "many" : "missing";
+}
+
+/** What `pointedMisfit` found, in words, with the names in the code face; nothing when it fits. */
+export function PointedMisfitWords({ target, to }: { target: TestTarget; to: string }) {
+  switch (pointedMisfit(target, to)) {
+    case "missing":
+      return (
+        <>
+          <Code>{target.name}</Code> has no column <Code>{to}</Code>, so a run would fail at this
+          test.
+        </>
+      );
+    case "many":
+      return (
+        <>
+          <Code>{to}</Code> is not a key or a unique column of <Code>{target.name}</Code>: a value
+          may match more than one of its rows, and passes when any of them holds it.
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
 /** One test's identity, for matching it to its results: the same shape is the same test. */
 export const testKey = (test: ModelTest): string => JSON.stringify(test);

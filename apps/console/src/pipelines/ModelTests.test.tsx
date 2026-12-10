@@ -13,7 +13,13 @@ import {
   useTestsTab,
 } from "./ModelTests.tsx";
 import { type ModelTest, testText } from "./model.ts";
-import { testMisfit } from "./testWords.tsx";
+import {
+  oneRowColumns,
+  pointedColumn,
+  pointedMisfit,
+  type TestTarget,
+  testMisfit,
+} from "./testWords.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 
@@ -52,6 +58,29 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+/** A table whose key for a "Points to" is `code`, a derived table keyed by `region`, a draft. */
+const TARGETS: TestTarget[] = [
+  {
+    name: "clinics",
+    columns: [
+      { name: "id", type: "uuid" },
+      { name: "code", type: "text", unique: true },
+      { name: "name", type: "text" },
+    ],
+  },
+  {
+    name: "regions/daily",
+    builtBy: "regions/daily",
+    key: ["region"],
+    columns: [
+      { name: "id", type: "uuid" },
+      { name: "region", type: "text" },
+      { name: "total", type: "number" },
+    ],
+  },
+  { name: "regions/draft" },
+];
 
 const notNull: ModelTest = { type: "not_null", column: "day" };
 const uniqueKey: ModelTest = { type: "unique", columns: ["day", "clinic"] };
@@ -93,6 +122,49 @@ describe("a test in words (#683)", () => {
     expect(testMisfit("not_null", { name: "tags", type: "json" })).toBeUndefined();
     // A column whose type is not known yet is offered: the check says if it does not fit.
     expect(testMisfit("references", { name: "clinic" })).toBeUndefined();
+  });
+});
+
+describe("the column a Points to names (#715)", () => {
+  const [clinics, daily, draft] = TARGETS as [TestTarget, TestTarget, TestTarget];
+
+  test("a table's columns that hold one row each: its key, then its unique ones", () => {
+    expect(oneRowColumns(clinics).map((one) => [one.name, one.why])).toEqual([
+      ["id", "key"],
+      ["code", "unique"],
+    ]);
+    // A derived table's key comes first; its id is written again at each run, so it is last.
+    expect(oneRowColumns(daily).map((one) => [one.name, one.why])).toEqual([
+      ["region", "key"],
+      ["id", "key"],
+    ]);
+  });
+
+  test("defaults to the key or the unique column of the pointing column's type, not id", () => {
+    expect(pointedColumn(clinics, { name: "clinic", type: "text" })).toBe("code");
+    expect(pointedColumn(clinics, { name: "clinic_id", type: "uuid" })).toBe("id");
+    expect(pointedColumn(clinics, { name: "clinic" })).toBe("id");
+    expect(pointedColumn(daily, { name: "region", type: "text" })).toBe("region");
+    expect(pointedColumn(daily, { name: "region" })).toBe("region");
+    // A number points to a number, whole or not.
+    expect(
+      pointedColumn(
+        { name: "codes", columns: [{ name: "n", type: "integer", unique: true }] },
+        { name: "n", type: "number" },
+      ),
+    ).toBe("n");
+    // A table not built yet: nothing is known, nothing is guessed.
+    expect(pointedColumn(draft, { name: "clinic", type: "text" })).toBeUndefined();
+  });
+
+  test("a column that is not a key or unique says it may match more than one row", () => {
+    expect(pointedMisfit(clinics, "code")).toBeUndefined();
+    expect(pointedMisfit(clinics, "id")).toBeUndefined();
+    expect(pointedMisfit(daily, "region")).toBeUndefined();
+    expect(pointedMisfit(clinics, "name")).toBe("many");
+    expect(pointedMisfit(daily, "total")).toBe("many");
+    expect(pointedMisfit(clinics, "nope")).toBe("missing");
+    expect(pointedMisfit(draft, "anything")).toBeUndefined();
   });
 });
 
@@ -179,7 +251,7 @@ function Tab({
       { name: "clinic", type: "text" },
       { name: "tags", type: "json" },
     ],
-    tables: ["clinics"],
+    tables: TARGETS,
     writeMode: "merge",
     mergeKey: ["day", "clinic"],
     windowed: false,
@@ -417,6 +489,55 @@ describe("the Tests tab", () => {
     expect(onSet).toHaveBeenLastCalledWith([oneOf]);
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(onSet).toHaveBeenLastCalledWith([notNull, oneOf]));
+  });
+
+  test("Points to fills in the table's key, and says when a column may match many rows (#715)", async () => {
+    const onSet = vi.fn();
+    show(<Tab initial={[notNull]} onSet={onSet} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add a test" })[0] as HTMLElement);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Points to/ }));
+    const form = await screen.findByRole("region", {
+      name: "New test: values that are rows of another table",
+    });
+    const by = () =>
+      within(form).getByLabelText("By its column", { exact: false }) as HTMLSelectElement;
+    fireEvent.change(within(form).getByLabelText(/^Column/), {
+      target: { value: "clinic" },
+    });
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "clinics" },
+    });
+    expect(by().value).toBe("code");
+    expect(within(form).queryByText(/may match more than one/)).toBeNull();
+    // Another table: its own key.
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "regions/daily" },
+    });
+    expect(by().value).toBe("region");
+    // A column that is not a key is said before the test is kept, and still may be kept.
+    fireEvent.change(by(), { target: { value: "total" } });
+    expect(within(form).getByText(/is not a key or a unique column of/)).toBeTruthy();
+    fireEvent.change(by(), { target: { value: "region" } });
+    expect(within(form).queryByText(/may match more than one/)).toBeNull();
+    fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
+    expect(onSet).toHaveBeenLastCalledWith([
+      notNull,
+      { type: "references", column: "clinic", table: "regions/daily", to: "region" },
+    ]);
+  });
+
+  test("Points to a model not built yet asks for its column", async () => {
+    show(<Tab initial={[notNull]} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add a test" })[0] as HTMLElement);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Points to/ }));
+    const form = await screen.findByRole("region", {
+      name: "New test: values that are rows of another table",
+    });
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "regions/draft" },
+    });
+    expect(within(form).getByRole("textbox", { name: /By its column/ })).toBeTruthy();
+    expect(within(form).getByText(/regions\/draft is not built yet/)).toBeTruthy();
   });
 
   test("⋯ Edit changes a test in place", async () => {

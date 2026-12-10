@@ -70,7 +70,26 @@ function Tab({
     previewed: true,
     previewFailed: undefined,
     pointable: ["clinics"],
-    testTables: ["clinics"],
+    testTables: [
+      {
+        name: "clinics",
+        columns: [
+          { name: "id", type: "uuid" },
+          { name: "code", type: "text", unique: true },
+          { name: "name", type: "text" },
+        ],
+      },
+      {
+        name: "clinics/current",
+        builtBy: "clinics/current",
+        key: ["clinic_id"],
+        columns: [
+          { name: "id", type: "uuid" },
+          { name: "clinic_id", type: "uuid" },
+          { name: "opened", type: "uuid" },
+        ],
+      },
+    ],
     sample: undefined,
     tryOn: undefined,
     mayTry: false,
@@ -122,10 +141,14 @@ describe("the words and choices of a column", () => {
       "not_null",
       "unique",
       "accepted_values",
+      "references",
     ]);
     const many = Array.from({ length: 40 }, (_, at) => `v${at}`);
     expect(kindsFor({ name: "clinic", type: "text" }, [], many)).not.toContain("accepted_values");
     expect(kindsFor({ name: "clinic_id", type: "uuid" }, [], undefined)).toContain("references");
+    // A text or a number points to a unique column or a key, as on the Tests tab (#715).
+    expect(kindsFor({ name: "invoices", type: "integer" }, [], undefined)).toContain("references");
+    expect(kindsFor({ name: "day", type: "date" }, [], undefined)).not.toContain("references");
     expect(kindsFor({ name: "tags", type: "json" }, [], undefined)).toEqual(["not_null"]);
   });
 });
@@ -219,6 +242,58 @@ describe("the Columns tab (#682)", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
     expect(latest.tests?.at(-1)).toEqual({ type: "not_null", column: "invoices" });
     expect(within(row("invoices")).getByText("Not empty")).toBeTruthy();
+  });
+
+  test("Points to, from a column's row, names the table's key, not id (#715)", () => {
+    show(<Tab columns={[...columns, { name: "clinic_ref", type: "uuid" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a test on clinic_ref" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Points to/ }));
+    const form = screen.getByRole("region", { name: /^New test/ });
+    const by = () =>
+      within(form).getByLabelText("By its column", { exact: false }) as HTMLSelectElement;
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "clinics/current" },
+    });
+    expect(by().value).toBe("clinic_id");
+    fireEvent.change(by(), { target: { value: "opened" } });
+    expect(within(form).getByText(/is not a key or a unique column of/)).toBeTruthy();
+    fireEvent.change(by(), { target: { value: "clinic_id" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
+    expect(latest.tests?.at(-1)).toEqual({
+      type: "references",
+      column: "clinic_ref",
+      table: "clinics/current",
+      to: "clinic_id",
+    });
+  });
+
+  test("Points to, on a text column, names the table's unique column of its type (#715)", () => {
+    show(<Tab />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a test on clinic" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Points to/ }));
+    const form = screen.getByRole("region", { name: /^New test/ });
+    const by = () =>
+      within(form).getByLabelText("By its column", { exact: false }) as HTMLSelectElement;
+    fireEvent.change(within(form).getByLabelText("Points to a row of", { exact: false }), {
+      target: { value: "clinics" },
+    });
+    expect(by().value).toBe("code");
+    fireEvent.change(by(), { target: { value: "name" } });
+    // The names are in the code face, as every test's sentence has them.
+    const notice = within(form).getByText(/is not a key or a unique column of/);
+    expect([...notice.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
+      "name",
+      "clinics",
+    ]);
+    fireEvent.change(by(), { target: { value: "code" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add test" }));
+    expect(latest.tests?.at(-1)).toEqual({
+      type: "references",
+      column: "clinic",
+      table: "clinics",
+      to: "code",
+    });
+    expect(within(row("clinic")).getByText("Points to clinics")).toBeTruthy();
   });
 
   test("read only: the same table, with no inputs", () => {

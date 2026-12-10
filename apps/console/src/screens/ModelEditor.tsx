@@ -111,6 +111,7 @@ import {
 } from "../pipelines/model.ts";
 import { openNewModel } from "../pipelines/newModel.ts";
 import { pipelineHref } from "../pipelines/pipelineRows.ts";
+import type { TestTarget } from "../pipelines/testWords.tsx";
 import { chipZone, type Paused, useNextRuns, WhenItRunsPopover } from "../pipelines/WhenItRuns.tsx";
 import { Link, navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
@@ -667,18 +668,29 @@ function OpenModel({
     : derived.data
       ? { results: [], at: null }
       : undefined;
+  // The tables and derived tables a "Points to" test may name, with their columns and keys, for
+  // the Tests tab and the Columns tab alike (#715); a model with no table yet has only its path.
+  const readable = (schema.data?.tables ?? []).filter((table) => table.inSql !== false);
+  const testTargets: TestTarget[] = [
+    ...readable.map((table) => ({
+      name: table.name,
+      columns: table.columns,
+      key: table.key,
+      builtBy: table.builtBy,
+    })),
+    ...(graph.data?.models ?? [])
+      .filter((one) => !readable.some((table) => table.name === one.path))
+      .map((one) => ({ name: one.path })),
+  ].filter(
+    (one, at, all) => all.findIndex((other) => other.name === one.name) === at && one.name !== path,
+  );
   const testsTab = useTestsTab({
     tests: body.tests ?? [],
     deployed: deployed ? (deployed.body.tests ?? []) : undefined,
     setTests: (next, label) => change({ tests: next }, label),
     readOnly,
     columns: isCodeModel(body) ? codeColumns : isExtractModel(body) ? extractColumns : columns,
-    tables: [
-      ...(schema.data?.tables ?? [])
-        .filter((table) => table.inSql !== false)
-        .map((table) => table.name),
-      ...(graph.data?.models ?? []).map((one) => one.path),
-    ].filter((one, at, all) => all.indexOf(one) === at && one !== path),
+    tables: testTargets,
     writeMode: body.writeMode ?? "replace",
     mergeKey: body.mergeKey,
     windowed: Boolean(body.incremental?.by || body.partition),
@@ -733,12 +745,7 @@ function OpenModel({
     pointable: (schema.data?.tables ?? [])
       .filter((table) => table.inSql !== false && !table.builtBy && table.name !== path)
       .map((table) => table.name),
-    testTables: [
-      ...(schema.data?.tables ?? [])
-        .filter((table) => table.inSql !== false)
-        .map((table) => table.name),
-      ...(graph.data?.models ?? []).map((one) => one.path),
-    ].filter((one, at, all) => all.indexOf(one) === at && one !== path),
+    testTables: testTargets,
     sample:
       preview.state.answer && preview.state.sql === body.sql ? preview.state.answer : undefined,
     tryOn:

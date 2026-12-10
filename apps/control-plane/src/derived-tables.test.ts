@@ -213,6 +213,9 @@ from orders group by region`,
     const schema = (await alice.get(`${ws()}/queries/schema`)).body.tables;
     expect(schema.find((one: Any) => one.name === "sales/daily").builtBy).toBe("sales/daily");
     expect(schema.find((one: Any) => one.name === "orders").builtBy).toBeNull();
+    // A merge's key is the derived table's, for a "Points to" test to name (#715).
+    expect(schema.find((one: Any) => one.name === "sales/daily").key).toEqual(["region"]);
+    expect(schema.find((one: Any) => one.name === "sales/top").key).toBeUndefined();
     const rows = await alice.get(`${ws()}/rows/sales/daily`);
     expect(rows.status, JSON.stringify(rows.body)).toBe(200);
     expect(rows.body.items).toEqual([]);
