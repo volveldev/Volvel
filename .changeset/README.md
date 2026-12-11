@@ -25,6 +25,10 @@ one. A change nobody outside notices (tests, CI, a refactor) needs none.
   written: the difference they will see, and what they need to do. Group it under
   `### For operators` or `### For tenant developers` when it is for one of them. Anything else
   goes under "Changes".
+- **How to write it.** Use the `simple-english` skill (`.claude/skills/simple-english/`), with the
+  house rules in its `volvel.md`: short sentences, active voice, no "should" or "may", no
+  contractions, no em-dashes. Each entry keeps its bold first sentence. Its linter counts what is
+  left: `python3 -I .claude/skills/simple-english/scripts/ste_lint.py --type descriptive <file>`.
 
 When changesets reach `main`, a "chore: release" pull request gathers them into `CHANGELOG.md`
 and gives every package the next version. Merging it tags `vX.Y.Z`, and the tag publishes the
