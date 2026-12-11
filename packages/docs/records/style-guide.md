@@ -6,6 +6,8 @@ The mechanics are in `packages/docs-engine/src/diataxis.ts` (types, lints, templ
 
 ## 1. Voice
 
+Pages are written and rewritten with the `simple-english` skill (`.claude/skills/simple-english/`). Its `volvel.md` says where this guide wins: the product's words, bold labels, and no promises.
+
 - **Plain, direct, second person, present tense.** "Press **Deploy**. The run starts." Not "The user should then press...".
 - **Short sentences.** One idea each. Put the condition first: "If the workspace is in production, ...".
 - **American spelling:** color, canceled, gray, behavior. A stored value keeps its own spelling: the status `cancelled` is written in code style, and the word for it is "canceled".
