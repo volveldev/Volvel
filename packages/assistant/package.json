@@ -18,11 +18,11 @@
     "dist"
   ],
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.113",
-    "@ai-sdk/google": "4.0.130",
-    "@ai-sdk/openai": "4.0.127",
+    "@ai-sdk/anthropic": "4.0.115",
+    "@ai-sdk/google": "4.0.133",
+    "@ai-sdk/openai": "4.0.130",
     "@ai-sdk/provider": "4.0.40",
-    "@ai-sdk/provider-utils": "5.0.87"
+    "@ai-sdk/provider-utils": "5.0.88"
   },
   "devDependencies": {
     "ajv": "^8.20.0"
