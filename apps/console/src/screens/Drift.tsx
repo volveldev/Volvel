@@ -86,7 +86,7 @@ export function DriftView({ root, hereName }: { root: string; hereName: string }
             <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
               {items.map((item) => (
                 <li key={item.path}>
-                  <button
+                  <button /* button-look: a row of a list */
                     type="button"
                     className="flex w-full min-w-0 flex-col gap-0.5 px-1 py-2 text-left hover:bg-selected md:flex-row md:items-center md:gap-3"
                     onClick={() => setOpen(item)}

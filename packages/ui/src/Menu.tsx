@@ -1,6 +1,7 @@
 import { Menu as Base } from "@base-ui/react/menu";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
+import { classesOf } from "./Button.tsx";
 import { Kbd } from "./Tooltip.tsx";
 
 export interface MenuItem {
@@ -56,12 +57,14 @@ export function Menu({
     <Base.Root {...(onOpenChange ? { onOpenChange: (open: boolean) => onOpenChange(open) } : {})}>
       <Base.Trigger
         {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
-        className={
-          triggerClassName ??
-          "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left hover:bg-hover"
-        }
+        // Its own look is the ghost button's, with a chevron, so it reads as a button that opens a
+        // menu (#736).
+        className={triggerClassName ?? classesOf("quiet", "regular")}
       >
         {label}
+        {triggerClassName === undefined ? (
+          <ChevronDown aria-hidden="true" size={14} className="-me-1 shrink-0 text-ink-muted" />
+        ) : null}
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner sideOffset={6} align={align} className="layer-popover">

@@ -393,7 +393,7 @@ function DockedInspector({
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
         >
           <X aria-hidden="true" size={16} />
         </button>
@@ -578,7 +578,7 @@ export function Stepper({
             ) : null}
             <Junction kind={kind} />
             {onChoose ? (
-              <button
+              <button /* button-look: a step of a stepper */
                 type="button"
                 aria-current={here ? "step" : undefined}
                 onClick={() => onChoose(step.key)}
@@ -691,7 +691,7 @@ export function FilterChips<T extends string>({
             className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-meta ${
               on
                 ? "border-action/60 bg-action-soft text-action"
-                : "border-line text-ink-muted hover:border-line-strong hover:text-ink"
+                : "border-line-control text-ink-muted hover:border-line-button hover:text-ink"
             }`}
           >
             {option.label}

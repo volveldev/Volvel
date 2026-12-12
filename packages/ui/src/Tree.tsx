@@ -387,6 +387,7 @@ export function Tree({
               </span>
             ) : null}
             {branch ? (
+              // button-look: part of a tree's row, which carries the focus and the look (#736).
               <button
                 type="button"
                 tabIndex={-1}

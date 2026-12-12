@@ -1047,7 +1047,9 @@ export function ScriptEditor({
                             })
                           }
                           className={`flex max-w-64 flex-col items-start gap-0.5 rounded-control border px-3 py-2 text-left disabled:opacity-50 ${
-                            chosen ? "border-action bg-selected" : "border-line hover:bg-sunken"
+                            chosen
+                              ? "border-action bg-selected"
+                              : "border-line-control hover:bg-sunken"
                           }`}
                         >
                           <span className="font-medium">{starter.label}</span>

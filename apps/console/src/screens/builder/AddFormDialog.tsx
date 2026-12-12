@@ -150,7 +150,7 @@ export function AddFormDialog({
                   className={`flex cursor-pointer items-start gap-3 rounded-control border p-3 text-left ${
                     mode === value
                       ? "border-action bg-action-soft"
-                      : "border-line bg-surface hover:border-line-strong"
+                      : "border-line-control bg-surface hover:border-line-button"
                   }`}
                 >
                   <Icon

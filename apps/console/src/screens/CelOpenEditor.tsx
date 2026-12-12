@@ -96,7 +96,7 @@ function Row({
             aria-label={`${expanded ? "Hide" : "Show"} what is in ${entry.path}`}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
+            className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
           >
             <ChevronRight
               size={14}
@@ -111,7 +111,7 @@ function Row({
         ) : (
           <span className="size-8 shrink-0" aria-hidden />
         )}
-        <button
+        <button /* button-look: a row of a list of choices */
           type="button"
           onClick={() => onPick(entry.path)}
           title={entry.description}

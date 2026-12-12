@@ -211,7 +211,7 @@ function MediaPreview({ media }: { media: Media }) {
         {media.image && !show ? (
           <button
             type="button"
-            className="rounded-inner border border-line bg-surface px-1.5 py-0.5 text-meta text-ink-muted hover:text-ink"
+            className="rounded-inner border border-line-control bg-surface px-1.5 py-0.5 text-meta text-ink-muted hover:text-ink"
             onClick={() => setShow(true)}
           >
             Show image

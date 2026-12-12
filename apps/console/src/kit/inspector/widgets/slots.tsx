@@ -160,7 +160,7 @@ export function SlotsGroup({
             aria-label={`${SLOT_WORDS[slot]}: ${none ? "none" : shown(slot)}. Choose its column`}
             className={`flex min-w-0 cursor-pointer flex-col items-start rounded-control border border-dashed px-2 py-1 text-left outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus ${
               none
-                ? "border-line-strong hover:border-action"
+                ? "border-line-button hover:border-action"
                 : "border-action bg-action-soft/40 hover:bg-action-soft"
             } ${wide ? "flex-1" : "shrink-0"}`}
           >
@@ -228,7 +228,7 @@ export function SlotsGroup({
                         <button
                           type="button"
                           data-slot={one.name}
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-dashed border-line-strong px-2 text-meta text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-dashed border-line-control px-2 text-meta text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
                         >
                           <span aria-hidden="true">+</span>
                           {SLOT_WORDS[one.name]}

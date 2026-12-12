@@ -54,7 +54,7 @@ export const PREVIEW_CSS = `/* The tokens are those of @volvel/ui's tokens.css, 
     --vx-raised: #192029;
     --vx-selected: #13212a;
     --vx-line-strong: #2a3542;
-    --vx-line-control: #5e6d81;
+    --vx-line-control: #64748a;
     --vx-ink-subtle: #8290a1;
     --vx-code-bg: #0b0f14;
     --vx-focus: #5cc2e6;
@@ -81,7 +81,7 @@ export const PREVIEW_CSS = `/* The tokens are those of @volvel/ui's tokens.css, 
   --vx-raised: #192029;
   --vx-selected: #13212a;
   --vx-line-strong: #2a3542;
-  --vx-line-control: #5e6d81;
+  --vx-line-control: #64748a;
   --vx-ink-subtle: #8290a1;
   --vx-code-bg: #0b0f14;
   --vx-focus: #5cc2e6;

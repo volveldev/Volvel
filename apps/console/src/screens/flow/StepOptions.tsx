@@ -148,7 +148,7 @@ function OpenRow({
   const id = useId();
   return (
     <div className="flex min-w-0 flex-col border-line border-b last:border-b-0">
-      <button
+      <button /* button-look: a row that opens and closes what is under it */
         type="button"
         aria-expanded={open}
         aria-controls={id}
@@ -394,7 +394,7 @@ export function StepOptionsRow(props: StepOptionsProps) {
       aria-expanded={open}
       title={summary}
       // panel-allowed: a row of the drawer that opens its Options, drawn as the boards draw a row.
-      className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-panel border border-line bg-surface px-3 py-2 text-left text-body-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-panel border border-line-control bg-surface px-3 py-2 text-left text-body-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
       {...(phone ? { onClick: () => setOpen(true) } : {})}
     >
       <span className="shrink-0 text-ink-muted">Options</span>
@@ -435,7 +435,7 @@ export function StepOptionsRow(props: StepOptionsProps) {
                 type="button"
                 aria-label="Close the options"
                 onClick={() => setOpen(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <X aria-hidden="true" size={16} />
               </button>

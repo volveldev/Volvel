@@ -272,7 +272,7 @@ export function SourceTableRadios({
                 tabIndex={table.name === focusable ? 0 : -1}
                 onClick={() => onChoose(table.name)}
                 onKeyDown={(event) => move(event, table.name)}
-                className={`flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-line border-b px-3 py-2 text-left last:border-b-0 disabled:cursor-not-allowed ${
+                className={`flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-line-control border-b px-3 py-2 text-left last:border-b-0 disabled:cursor-not-allowed ${
                   on ? "bg-action-soft shadow-[inset_2px_0_0_var(--vx-action)]" : "hover:bg-hover"
                 }`}
               >

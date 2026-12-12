@@ -4,23 +4,27 @@ import { Tooltip } from "./Tooltip.tsx";
 
 /**
  * The boards' four looks: `primary` (main) is solid cyan with dark text,
- * `secondary` (normal) an outline, `quiet` words alone, `danger` an outline
- * with red words. `dashed` is the dashed box that stands for an add place:
+ * `secondary` (normal) an outline in `line-button`, `quiet` a ghost: an outline
+ * in the lighter `line-control`, so primary, secondary and quiet still read in
+ * that order, and every button looks like a button at rest, not only when
+ * pointed at (#736). Every edge is 3:1 or more against canvas, surface and
+ * raised (WCAG 1.4.11). `danger` is an outline with red words. A disabled
+ * button keeps its outline, dimmed. `dashed` is the dashed box that stands for an add place:
  * "+ Add a step".
  */
 const styles = {
   primary:
     "bg-action text-action-ink font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
-  secondary: "border border-line-strong bg-transparent text-ink hover:bg-hover",
-  quiet: "text-ink hover:bg-hover",
-  danger: "border border-danger/50 text-danger hover:bg-danger-soft",
+  secondary: "border border-line-button bg-transparent text-ink hover:bg-hover",
+  quiet: "border border-line-control bg-transparent text-ink hover:bg-hover",
+  danger: "border border-danger text-danger hover:bg-danger-soft",
   "danger-solid":
     "bg-danger text-action-ink font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
   /** Reserved for the one action that changes production. */
   promote:
     "bg-attention text-canvas font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
   dashed:
-    "border border-dashed border-line-strong bg-transparent text-ink-muted hover:bg-hover hover:text-ink",
+    "border border-dashed border-line-control bg-transparent text-ink-muted hover:bg-hover hover:text-ink",
 };
 
 /** The boards' names for the same looks, so a call reads as the board does. */
@@ -66,7 +70,8 @@ const SIZES = {
   large: "h-10 gap-2 px-4",
 };
 
-const classesOf = (
+/** The classes of a button of this look: for a trigger the kit draws itself, such as a menu's. */
+export const classesOf = (
   named: keyof typeof styles | keyof typeof ALIASES,
   size: "regular" | "small" | "large",
   extra = "",

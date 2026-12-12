@@ -120,7 +120,7 @@ export const KIT: Theme = {
     raised: "#192029",
     selected: "#13212a",
     "line-strong": "#2a3542",
-    "line-control": "#5e6d81",
+    "line-control": "#64748a",
     "ink-subtle": "#8290a1",
     "code-bg": "#0b0f14",
     focus: "#5cc2e6",

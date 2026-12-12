@@ -719,7 +719,7 @@ function KeyChips({
               className={`inline-flex items-center gap-1 rounded-inner border px-1.5 py-0.5 font-mono text-code-sm disabled:cursor-default disabled:opacity-50 ${
                 on
                   ? "border-action bg-action-soft text-action"
-                  : "border-line bg-sunken text-ink hover:border-line-strong"
+                  : "border-line-control bg-sunken text-ink hover:border-line-button"
               }`}
             >
               {/* Every chip has the icon, faint until picked: picking one doesn't widen it and move

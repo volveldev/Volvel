@@ -942,3 +942,95 @@ test("the flow picker's folder uses design tokens only, never a literal colour",
   }
   expect(found).toEqual([]);
 });
+
+/**
+ * Every button in the console looks like a button (#736, owner 2026-12-11): at least a ghost, an
+ * outline at rest, not words that light up only on hover. The kit's `Button` and `Menu` draw that;
+ * a `<button>` written by hand outside `packages/ui` passes when its look says what it is:
+ *
+ * - an outline (`border`, or a side of it) in an edge of 3:1 (`line-control`, `line-button` or a
+ *   tone; never `line` or `line-strong`), or a fill (`bg-action`, `bg-danger`, `bg-attention`);
+ * - a link's look (`text-action` or `underline`): an action in a sentence, drawn as a link;
+ * - what it is said by its role: a tab, an option, a menu item, a switch or a radio, a toggle
+ *   (`aria-pressed`), one of a segmented set (`aria-selected`), or a drag handle (`cursor-grab`);
+ * - or `button-look:` in a comment in its tag, or on a line just
+ *   before it, saying why it is none of those: a row of a list, a part of a chip or a field that
+ *   carries the outline, a column's heading.
+ *
+ * A class held in a constant, of the file or exported by another, is read through its name.
+ */
+test("every hand-made button looks like a button, or says what else it is (#736)", () => {
+  const found: string[] = [];
+  const outline = /(?<![\w:[\]-])border(?:-[xytrblse])?(?:-[1-8])?(?![\w-])/;
+  const fill = /(?<![\w:[\]-])bg-(?:action|danger|attention|promote)(?![\w-])/;
+  const link = /(?<![\w:[\]-])(?:text-action|underline)(?![\w-])/;
+  // A button's edge stands out 3:1 against canvas, surface and raised (WCAG 1.4.11): `line-control`
+  // for a ghost, `line-button` for a secondary, or a tone. `line` and `line-strong` do not.
+  const weak = /(?<![\w:[\]-])border-line(?:-strong)?(?![\w-])/;
+  const said =
+    /\brole=["{](?:"|\x60)?(?:tab|option|menuitem\w*|switch|radio|checkbox|treeitem|gridcell)\b|aria-pressed|aria-selected|aria-checked|cursor-grab/;
+  // `const name = "…"` or `` const name = `…` ``, so a class held in a name is read through it:
+  // the file's own first, then one exported by another (`TEXT_LINK`, `dashedFace`).
+  // A name whose value is words, or a choice between words (`size === "regular" ? "…" : "…"`):
+  // what runs from `=` to the end of the statement, when it calls nothing.
+  const namesIn = (text: string, exported: boolean) => {
+    const held = new Map<string, string>();
+    for (const one of text.matchAll(exported ? /export const (\w+)\s*=/g : /const (\w+)\s*=/g)) {
+      const from = (one.index as number) + one[0].length;
+      const end = text.indexOf(";\n", from);
+      const value = text.slice(from, end === -1 ? from : end);
+      if (/^\s*["\x60]|^\s*\w+\s*===/.test(value) && !/=>|\(/.test(value)) {
+        held.set(one[1] as string, value);
+      }
+    }
+    return held;
+  };
+  const everywhere = new Map(
+    files(here).flatMap((path) => [...namesIn(readFileSync(path, "utf8"), true)]),
+  );
+  for (const path of files(here)) {
+    const text = readFileSync(path, "utf8");
+    const named = new Map([...everywhere, ...namesIn(text, false)]);
+    for (const at of text.matchAll(/<button\b/g)) {
+      // The tag runs to the first `>` outside braces.
+      let depth = 0;
+      let end = at.index as number;
+      for (; end < text.length; end += 1) {
+        const c = text[end];
+        if (c === "{") depth += 1;
+        else if (c === "}") depth -= 1;
+        else if (c === ">" && depth === 0 && text[end - 1] !== "=") break;
+      }
+      let tag = text.slice(at.index, end + 1);
+      if (tag.includes("button-look:")) continue;
+      for (const [name, value] of named) {
+        if (tag.includes(name)) tag = tag.replace(new RegExp(`\\b${name}\\b`, "g"), value);
+      }
+      const line = text.slice(0, at.index).split("\n").length;
+      const before = text
+        .split("\n")
+        .slice(Math.max(0, line - 4), line - 1)
+        .join("\n");
+      if (before.includes("button-look:")) continue;
+      if (weak.test(tag)) found.push(`${path.slice(here.length)}:${line} (an edge under 3:1)`);
+      if (outline.test(tag) || fill.test(tag) || link.test(tag) || said.test(tag)) continue;
+      found.push(`${path.slice(here.length)}:${line}`);
+    }
+    // A menu's trigger is a button too: its own look (`triggerClassName`) is held to the same.
+    for (const at of text.matchAll(/triggerClassName=(?:"([^"]*)"|\{([^}]*)\})/g)) {
+      let look = at[1] ?? at[2] ?? "";
+      for (const [name, value] of named) {
+        if (look.includes(name)) look = look.replace(new RegExp(`\\b${name}\\b`, "g"), value);
+      }
+      if (weak.test(look))
+        found.push(
+          `${path.slice(here.length)}:${text.slice(0, at.index).split("\n").length} (a menu, an edge under 3:1)`,
+        );
+      if (outline.test(look) || fill.test(look) || link.test(look)) continue;
+      found.push(
+        `${path.slice(here.length)}:${text.slice(0, at.index).split("\n").length} (a menu)`,
+      );
+    }
+  }
+  expect(found).toEqual([]);
+});

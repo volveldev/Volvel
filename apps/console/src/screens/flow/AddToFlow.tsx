@@ -91,7 +91,7 @@ export function AddToFlow({
               <li key={one.path}>
                 <button
                   type="button"
-                  className="flex min-h-11 w-full flex-col justify-center rounded-control border border-line bg-raised px-3 py-1.5 text-left text-ink hover:bg-selected"
+                  className="flex min-h-11 w-full flex-col justify-center rounded-control border border-line-control bg-raised px-3 py-1.5 text-left text-ink hover:bg-selected"
                   onClick={() => {
                     setOpen(false);
                     navigate(`${link}/flows/edit/${one.path}?add=${encodeURIComponent(script)}`);

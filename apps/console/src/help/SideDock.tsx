@@ -244,7 +244,7 @@ export function SideDock({
 
   const closeLabel = tab === "help" ? "Close help" : "Close the assistant";
   const button =
-    "flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
+    "border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
   // Pop out (#387): where there is room for a window, in the docked or sheet panel's header.
   const popOut = floatable ? (
     <Tooltip label="Pop out">

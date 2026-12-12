@@ -303,7 +303,7 @@ export function FilterDisplaySection({ env }: { env: Env }) {
           >
             <ul aria-label="What to filter by" className="m-0 flex list-none flex-col p-0">
               <li>
-                <button
+                <button /* button-look: a row of a list of choices */
                   type="button"
                   className="flex h-9 w-full cursor-pointer items-center rounded-control px-2 text-left text-body-sm text-ink hover:bg-selected"
                   onClick={() => {
@@ -316,7 +316,7 @@ export function FilterDisplaySection({ env }: { env: Env }) {
               </li>
               {columns.map((column) => (
                 <li key={column.name}>
-                  <button
+                  <button /* button-look: a row of a list of choices */
                     type="button"
                     className="flex h-9 w-full cursor-pointer items-center justify-between rounded-control px-2 text-left text-body-sm text-ink hover:bg-selected"
                     onClick={() => {

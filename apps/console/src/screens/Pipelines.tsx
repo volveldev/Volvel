@@ -508,7 +508,7 @@ function PipelineRows({
             aria-controls={id}
             aria-label={`${open ? "Hide" : "Show"} the models of ${name}`}
             onClick={onToggle}
-            className="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <ChevronRight
               aria-hidden="true"

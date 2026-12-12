@@ -413,7 +413,7 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
                       <ChevronDown aria-hidden="true" size={14} />
                     </span>
                   }
-                  triggerClassName="flex h-8 items-center rounded-control border border-line px-3 text-meta hover:bg-surface"
+                  triggerClassName="flex h-8 items-center rounded-control border border-line-control px-3 text-meta hover:bg-surface"
                   align="end"
                   items={[
                     { label: "With the same input", onSelect: () => void confirmed("original") },
@@ -853,7 +853,7 @@ function FlowRunHeader({
                       <ChevronDown aria-hidden="true" size={14} />
                     </span>
                   }
-                  triggerClassName="flex h-8 items-center rounded-control border border-line px-3 text-meta hover:bg-surface"
+                  triggerClassName="flex h-8 items-center rounded-control border border-line-control px-3 text-meta hover:bg-surface"
                   align="end"
                   items={[
                     ...(finishedBadly

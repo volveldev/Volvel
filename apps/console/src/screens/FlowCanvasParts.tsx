@@ -402,7 +402,7 @@ export function FlowEdge({
         {actions.canAdd ? (
           <button
             type="button"
-            className="vx-edge-add nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
+            className="vx-edge-add nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-button bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
             style={{
               pointerEvents: "all",
               transform: `translate(-50%, -50%) translate(${midX}px, ${midY}px)`,

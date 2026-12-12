@@ -112,7 +112,7 @@ export function OperatorMark() {
     <Menu
       ariaLabel={`Operator access as ${grant.roleName}, ends ${ago(grant.expiresAt)}`}
       align="end"
-      triggerClassName="flex h-7 items-center gap-1.5 rounded-control border border-attention/45 bg-attention-soft px-2 text-meta text-ink hover:brightness-95"
+      triggerClassName="flex h-7 items-center gap-1.5 rounded-control border border-attention bg-attention-soft px-2 text-meta text-ink hover:brightness-95"
       label={
         <>
           <ShieldAlert aria-hidden="true" size={14} className="text-attention" />

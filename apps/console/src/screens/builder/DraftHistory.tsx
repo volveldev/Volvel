@@ -116,7 +116,7 @@ export function DraftHistory({
                   className={`flex w-full cursor-pointer flex-col items-start rounded-control border px-3 py-2 text-left ${
                     one.id === picked?.id
                       ? "border-action bg-action-soft"
-                      : "border-line bg-surface hover:bg-sunken"
+                      : "border-line-control bg-surface hover:bg-sunken"
                   }`}
                 >
                   <span className="text-body-sm font-medium text-ink">

@@ -498,7 +498,7 @@ function FeedLink({
   );
   const className = `flex min-w-0 items-center gap-3 rounded-control border bg-surface ${
     compact ? "px-2 py-1" : "p-3"
-  } ${warn ? "border-attention" : "border-line"} ${marked ? "ring-2 ring-action" : ""}`;
+  } ${warn ? "border-attention" : "border-line-control"} ${marked ? "ring-2 ring-action" : ""}`;
   // The console's Link draws only an anchor, so the marks the edges are drawn from sit on a box
   // around it.
   return (

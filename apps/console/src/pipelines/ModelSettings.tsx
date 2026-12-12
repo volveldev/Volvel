@@ -69,7 +69,7 @@ export function InputChip({
       <button
         type="button"
         data-input={input.name}
-        className={`${base} border-danger/40 bg-danger-soft text-danger`}
+        className={`${base} border-danger bg-danger-soft text-danger`}
         onClick={() => onReveal({ line: input.line, column: input.column })}
         aria-label={`${input.name}: not a table of this workspace. Show it in the SQL, line ${input.line}.`}
       >

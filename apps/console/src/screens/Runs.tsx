@@ -836,7 +836,7 @@ export function RunsWorkbench({
             </span>
           ) : null}
           {one.tags.map((tag) => (
-            <button
+            <button /* button-look: a tag in a row, drawn as its pill */
               key={tag}
               type="button"
               tabIndex={-1}
@@ -1038,7 +1038,7 @@ export function RunsWorkbench({
               type="button"
               onClick={() => setUrl({ target: undefined })}
               aria-label={`Stop showing only runs of ${url.target}`}
-              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
             >
               Of <Mono>{url.target}</Mono> <X aria-hidden="true" size={14} />
             </button>
@@ -1048,7 +1048,7 @@ export function RunsWorkbench({
               type="button"
               onClick={() => setUrl({ folder: undefined })}
               aria-label={`Stop showing only runs in the pipeline ${url.folder}`}
-              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
             >
               In the pipeline <Mono>{url.folder}</Mono> <X aria-hidden="true" size={14} />
             </button>
@@ -1058,7 +1058,7 @@ export function RunsWorkbench({
               type="button"
               onClick={() => setUrl({ table: undefined })}
               aria-label={`Stop showing only runs that write ${url.table}`}
-              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
             >
               Writing <Mono>{url.table}</Mono> <X aria-hidden="true" size={14} />
             </button>
@@ -1069,7 +1069,7 @@ export function RunsWorkbench({
               type="button"
               onClick={() => setUrl({ tag: tags.filter((other) => other !== one) })}
               aria-label={`Stop showing only runs tagged ${one}`}
-              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
             >
               Tagged <Mono>{one}</Mono> <X aria-hidden="true" size={14} />
             </button>

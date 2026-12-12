@@ -41,7 +41,7 @@ export function CheckChip({
       className={`inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-control border px-3 py-0.5 text-left text-body-sm disabled:cursor-not-allowed disabled:opacity-60 ${focus} ${
         checked
           ? "border-action bg-action-soft text-action"
-          : "border-dashed border-line-strong text-ink-muted hover:text-ink"
+          : "border-dashed border-line-control text-ink-muted hover:text-ink"
       }`}
     >
       {checked ? <Check aria-hidden="true" size={14} /> : null}
@@ -116,7 +116,7 @@ export function AddChip({
     <button
       type="button"
       {...rest}
-      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-dashed border-line-strong px-3 text-body-sm text-ink-muted hover:border-action hover:text-ink ${focus}`}
+      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-dashed border-line-control px-3 text-body-sm text-ink-muted hover:border-action hover:text-ink ${focus}`}
     >
       <Plus aria-hidden="true" size={14} />
       {children}

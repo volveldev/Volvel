@@ -35,7 +35,7 @@ A value is 1 to 200 characters from letters, digits and `# ( ) , . % " ' -` and 
 | `raised` | The color of what lies above the page, such as a menu or a dialog. | `#ffffff` | `#192029` |
 | `selected` | The background of a row or an item that is chosen. | `#e0f0f6` | `#13212a` |
 | `line-strong` | A stronger line, where an edge must be seen, such as under a heading. | `#c6cfd9` | `#2a3542` |
-| `line-control` | The edge of a control such as an input, which must be seen against what is around it. | `#748090` | `#5e6d81` |
+| `line-control` | The edge of a control such as an input, which must be seen against what is around it. | `#748090` | `#64748a` |
 | `ink-subtle` | The color of the faintest text that is still read, such as a hint. | `#586474` | `#8290a1` |
 | `code-bg` | The background of code. | `#f5f7f9` | `#0b0f14` |
 | `focus` | The ring drawn around what the keyboard is on. | `#0b6b88` | `#5cc2e6` |

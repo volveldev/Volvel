@@ -20,7 +20,7 @@ export function CodeProblemList({
     <ul aria-label="Problems in the code" className="m-0 flex list-none flex-col gap-1 p-0">
       {items.map((item) => (
         <li key={`${item.from}:${item.line}:${item.column}:${item.message}`}>
-          <button
+          <button /* button-look: a row of a list of problems */
             type="button"
             onClick={() => onShow(item.line, item.column)}
             className="flex w-full items-start gap-2 rounded-control px-2 py-1 text-left hover:bg-sunken"

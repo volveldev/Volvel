@@ -770,7 +770,7 @@ function IconControl({
           className={`grid size-9 cursor-pointer place-items-center rounded-control border text-meta outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus ${
             value === undefined
               ? "border-action bg-action-soft text-action"
-              : "border-line text-ink-muted hover:border-line-strong"
+              : "border-line-control text-ink-muted hover:border-line-button"
           }`}
         >
           None
@@ -787,7 +787,7 @@ function IconControl({
             className={`grid size-9 cursor-pointer place-items-center rounded-control border outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus ${
               value === name
                 ? "border-action bg-action-soft text-action"
-                : "border-line text-ink hover:border-line-strong"
+                : "border-line-control text-ink hover:border-line-button"
             }`}
           >
             <Icon size={16} aria-hidden="true" />

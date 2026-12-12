@@ -94,7 +94,7 @@ function ToolHeader({
     "flex w-full min-w-0 items-center gap-1.5 rounded-inner text-left text-meta text-ink-subtle";
   if (!onToggle) return <p className={`m-0 ${className}`}>{children}</p>;
   return (
-    <button
+    <button /* button-look: a row that opens and closes what is under it */
       type="button"
       aria-expanded={open}
       aria-controls={controls}

@@ -81,7 +81,7 @@ export function BadgeColors({
                 <Menu
                   ariaLabel={`Color of ${value}`}
                   align="end"
-                  triggerClassName="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-1 text-ink-muted outline-offset-2 hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+                  triggerClassName="border border-line-control inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-1 text-ink-muted outline-offset-2 hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
                   label={
                     <span className="inline-flex items-center gap-1.5">
                       <ToneChip tone={tone ?? "neutral"}>{words(value)}</ToneChip>
@@ -346,7 +346,7 @@ export function AnchoredColumnEditor({
         if (!next) onClose();
       }}
       trigger={
-        <button
+        <button /* button-look: a hidden anchor for a popover, never seen */
           type="button"
           tabIndex={-1}
           aria-hidden="true"

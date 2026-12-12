@@ -210,7 +210,7 @@ export function AddToPage({
         className={`flex h-full w-full items-start gap-3 rounded-panel border p-3 text-left select-none hover:border-action/60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${
           shown?.type === definition.type
             ? "border-action bg-action-soft"
-            : "border-line bg-surface"
+            : "border-line-control bg-surface"
         } ${onCarry ? "cursor-grab active:cursor-grabbing" : ""}`}
       >
         <span

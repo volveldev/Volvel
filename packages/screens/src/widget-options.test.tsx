@@ -167,10 +167,9 @@ describe("button options", () => {
       />,
     );
     const button = await screen.findByRole("button", { name: "Send" });
-    // Quiet is text with a wash on hover, no edge (board 17).
+    // Quiet is the kit's ghost: a light outline at rest, a wash on hover (#736).
     expect(button.className).toContain("hover:bg-hover");
-    // (A border only in forced colors, where every edge is gone: `forced-colors:border`.)
-    expect(button.className.split(" ")).not.toContain("border");
+    expect(button.className.split(" ")).toContain("border-line-control");
     expect(button.className).toContain("w-full");
     expect(button.querySelector("svg")).toBeTruthy();
     const holder = button.parentElement as HTMLElement;

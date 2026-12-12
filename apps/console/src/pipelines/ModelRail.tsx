@@ -125,7 +125,7 @@ export function RailPencil({
       title={said}
       data-rail-pencil=""
       onClick={onClick}
-      className="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+      className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
     >
       <Pencil aria-hidden="true" size={14} />
     </button>
@@ -394,7 +394,7 @@ export function RailDraft({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel="More for the draft"
             align="end"
-            triggerClassName="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+            triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
             items={more}
           />
         ) : null}
@@ -566,7 +566,7 @@ export function RailHowItUpdates({
             />
           }
         >
-          <button
+          <button /* button-look: the rail's sentence, which opens what its pencil opens */
             ref={sentence}
             type="button"
             data-rail-sentence="updates"
@@ -833,7 +833,7 @@ export function LineageChip({
       <button
         type="button"
         data-input={name}
-        className={`${base} border-danger/40 bg-danger-soft text-danger`}
+        className={`${base} border-danger bg-danger-soft text-danger`}
         onClick={onReveal}
         aria-label={`${name}: not a table of this workspace. Show it in the SQL.`}
       >

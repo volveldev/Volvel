@@ -251,7 +251,7 @@ export function HelpPanel({
                 moved.current = true;
                 showPageHelp();
               }}
-              className="-ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control -ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <ArrowLeft aria-hidden="true" size={16} />
             </button>
@@ -270,7 +270,7 @@ export function HelpPanel({
               type="button"
               aria-label="Help home"
               onClick={() => go("index")}
-              className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <House aria-hidden="true" size={16} />
             </button>
@@ -281,7 +281,7 @@ export function HelpPanel({
             type="button"
             aria-label="Copy a link to this help"
             onClick={copyLink}
-            className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <Link2 aria-hidden="true" size={16} />
           </button>
@@ -293,7 +293,7 @@ export function HelpPanel({
               type="button"
               aria-label="Close help"
               onClick={closeHelp}
-              className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <X aria-hidden="true" size={16} />
             </button>
@@ -629,7 +629,7 @@ function Results({
     <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Pages found">
       {hits.value.map((hit) => (
         <li key={hit.path}>
-          <button
+          <button /* button-look: a row of a list of search results */
             type="button"
             onClick={() => onOpen(hit.path)}
             className="flex w-full flex-col gap-0.5 rounded-control border-0 bg-transparent px-2 py-1.5 text-left hover:bg-sunken"
@@ -665,7 +665,7 @@ function Results({
                 const anchor = place.url.split("#")[1];
                 return (
                   <li key={place.url + place.type}>
-                    <button
+                    <button /* button-look: a row of a list of search results */
                       type="button"
                       onClick={() => onOpen(anchor ? `${hit.path}#${anchor}` : hit.path)}
                       className="w-full rounded-control border-0 bg-transparent px-2 py-1 text-left text-meta text-ink-muted hover:bg-sunken"

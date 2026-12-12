@@ -133,7 +133,7 @@ export function PageHeader({
       type="button"
       aria-label={`Help for ${named}`}
       onClick={() => openHelp()}
-      className="inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
+      className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
     >
       <Info aria-hidden="true" size={16} />
     </button>
@@ -236,7 +236,7 @@ export function Help({
         <button
           type="button"
           aria-label={`About ${title}`}
-          className="inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
+          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
         >
           <Info aria-hidden="true" size={16} />
         </button>

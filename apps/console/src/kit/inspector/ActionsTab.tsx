@@ -52,7 +52,7 @@ export function RulesSummary({
         <button
           type="button"
           onClick={onOpenRules}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-inner text-ink outline-offset-2 hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
+          className="underline underline-offset-2 inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-inner text-ink outline-offset-2 hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
         >
           Rules <ChevronRight aria-hidden="true" size={14} />
         </button>

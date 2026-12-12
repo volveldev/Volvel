@@ -191,8 +191,8 @@ export function RunMenu({
   const plan = planOf(asked ? checks[asked] : undefined);
   const trigger =
     size === "regular"
-      ? "inline-flex h-8 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-3 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-10"
-      : "inline-flex h-7 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-9";
+      ? "inline-flex h-8 shrink-0 items-center gap-2 rounded-control border border-line-control bg-surface px-3 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-10"
+      : "inline-flex h-7 shrink-0 items-center gap-2 rounded-control border border-line-control bg-surface px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-9";
   return (
     <>
       {deployed && may ? (

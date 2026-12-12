@@ -84,7 +84,7 @@ export function Outline({
             <GripVertical aria-hidden="true" size={14} />
           </button>
         )}
-        <button
+        <button /* button-look: a row of a tree */
           type="button"
           aria-current={here ? "true" : undefined}
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
@@ -228,7 +228,7 @@ function Buttons({ group, onSelect }: { group: PageWidget; onSelect: () => void 
     >
       {buttons.map((one) => (
         <li key={one.id}>
-          <button
+          <button /* button-look: a row of a tree */
             type="button"
             onClick={onSelect}
             className="flex w-full min-w-0 items-center gap-2 rounded-inner py-1 pr-2 pl-8 text-left text-body-sm text-ink hover:bg-sunken"

@@ -74,7 +74,7 @@ export function InPlaceText({
     );
   }
   return (
-    <button
+    <button /* button-look: text that is changed in place, outlined when pointed at */
       ref={opener}
       type="button"
       data-in-place=""

@@ -422,7 +422,7 @@ export function WhenFields({
                   className={`${DAY_BUTTON} ${
                     on
                       ? "border-action-ink/60 bg-selected text-ink"
-                      : "border-line text-ink-muted hover:bg-hover hover:text-ink"
+                      : "border-line-control text-ink-muted hover:bg-hover hover:text-ink"
                   }`}
                 >
                   {one.short.charAt(0)}
@@ -552,7 +552,7 @@ export function WhenFields({
                 title="Edit the cron line"
                 aria-label={`As cron ${cron}. Edit it under Cron.`}
                 onClick={() => setMode("custom")}
-                className="cursor-pointer rounded-inner bg-transparent px-1 font-mono text-code text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                className="border border-line-control cursor-pointer rounded-inner bg-transparent px-1 font-mono text-code text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {cron}
               </button>

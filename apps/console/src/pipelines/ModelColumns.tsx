@@ -327,7 +327,7 @@ function TypeCell({
     <Popover
       title={`What ${name} points to`}
       trigger={
-        <button
+        <button /* button-look: its words are underlined, as a link's, in the span inside it */
           type="button"
           aria-label={`${name} is a ${said}${references ? ` of a row of ${references}` : ""}: change what it points to`}
           className="inline-flex flex-col items-start rounded-control border-0 bg-transparent p-0 text-start text-meta text-ink-muted hover:text-ink"
@@ -689,7 +689,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
           const said = `${testText(test)}. ${state === "passed" ? "Passed its last run" : state === "failed" ? "Failed its last run" : "Not run yet"}`;
           const chip = <ChipWords key="chip" state={state} words={chipWords(test)} />;
           const look =
-            "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-inner border border-line px-1.5 text-meta text-ink";
+            "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-inner border border-line-control px-1.5 text-meta text-ink";
           return readOnly ? (
             <span key={`${testKey(test)}-${at}`} title={said} className={look}>
               {chip}
@@ -715,7 +715,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
               </>
             }
             ariaLabel={`Add a test on ${row.name}`}
-            triggerClassName="inline-flex h-6 items-center gap-1 rounded-inner border border-line border-dashed bg-transparent px-1.5 text-meta text-ink-muted hover:bg-hover hover:text-ink"
+            triggerClassName="inline-flex h-6 items-center gap-1 rounded-inner border border-line-control border-dashed bg-transparent px-1.5 text-meta text-ink-muted hover:bg-hover hover:text-ink"
             items={kinds.map((type) => ({
               label: TEST_KINDS.find((one) => one.type === type)?.label ?? type,
               onSelect: () => open(row.name, "new", newTest(type, tests, row.name)),
@@ -817,7 +817,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
           aria-label="Show a row the default way"
           title={DISPLAY_DEFAULT}
           onClick={() => show(undefined)}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent p-0 text-ink-muted hover:bg-hover hover:text-ink"
+          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control border border-line-control bg-transparent p-0 text-ink-muted hover:bg-hover hover:text-ink"
         >
           <X aria-hidden="true" size={14} />
         </button>

@@ -655,7 +655,7 @@ export function TestEditor({
                 .map((value, at) => (
                   <span key={String(value)}>
                     {at > 0 ? ", " : ""}
-                    <button
+                    <button /* button-look: a value in a chip, pressed to remove it; the chip carries the outline */
                       type="button"
                       aria-label={`Remove ${String(value)}`}
                       className="cursor-pointer border-0 bg-transparent p-0 font-mono text-code text-ink hover:line-through"
@@ -1052,7 +1052,7 @@ export function useTestsTab({
         label={<MoreHorizontal aria-hidden="true" size={16} />}
         ariaLabel={`More for the test ${testText(test)}`}
         align="end"
-        triggerClassName="inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
+        triggerClassName="border border-line-control inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
         items={[
           { label: "Edit", onSelect: () => open(index, test) },
           ...(mayAdd

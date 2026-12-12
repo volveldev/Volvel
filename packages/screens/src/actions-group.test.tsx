@@ -92,7 +92,7 @@ describe("Action group", () => {
     expect(buttons.map((one) => one.textContent)).toEqual(["Send", "Print", "Void"]);
     expect(buttons[0]?.className).toContain("bg-action");
     // Normal is outlined, and Danger an outline in red, as board 17 draws them.
-    expect(buttons[1]?.className).toContain("border-line-strong");
+    expect(buttons[1]?.className).toContain("border-line-button");
     expect(buttons[2]?.className).toContain("text-danger");
     fireEvent.click(screen.getByRole("button", { name: "Print" }));
     await waitFor(() => expect(client.act).toHaveBeenCalledTimes(1));

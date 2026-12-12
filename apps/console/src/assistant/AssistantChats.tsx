@@ -354,7 +354,7 @@ export function AssistantChats({
             className="h-9 w-full min-w-0 rounded-control border border-line bg-surface pl-8 pr-8"
           />
           {query ? (
-            <button
+            <button /* button-look: inside a search field, which carries the outline */
               type="button"
               aria-label="Clear the search box"
               onClick={() => setQuery("")}

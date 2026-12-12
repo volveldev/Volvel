@@ -367,7 +367,7 @@ export function ConnectionsBody({
                 type="button"
                 title="The step goes on to both, at the same time."
                 onClick={() => setAdding(true)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-control border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Plus size={14} aria-hidden /> Also go to
               </button>
@@ -478,7 +478,7 @@ function ProblemsList({
               type="button"
               title={PROBLEM_PLACE}
               onClick={() => onGo(one)}
-              className="min-w-0 cursor-pointer break-words bg-transparent p-0 text-left text-body-sm text-ink underline-offset-2 hover:underline"
+              className="underline underline-offset-2 min-w-0 cursor-pointer break-words bg-transparent p-0 text-left text-body-sm text-ink underline-offset-2 hover:underline"
             >
               {namesItsStep(one) ? null : (
                 <>
