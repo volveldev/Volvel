@@ -61,7 +61,8 @@ class Unparsed {
   constructor(readonly text: string) {}
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** A name, an at sign, and a domain of two or more dotted parts. Each part excludes the dot, so it reads in one pass. */
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 /** Up to this many choices are shown side by side. */
 const FEW = 4;
 /**
