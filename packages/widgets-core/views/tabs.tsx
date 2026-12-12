@@ -26,7 +26,7 @@ export function TabsView({ config, place, tab, title }: WidgetViewProps<TabsConf
       data-look={pills ? "pills" : "underline"}
       className={`[&_[role=tabpanel]]:pt-2.5 ${
         pills
-          ? "[&_[role=tablist]]:gap-1 [&_[role=tablist]]:border-b-0 [&_[role=tab]]:mb-0 [&_[role=tab]]:rounded-control [&_[role=tab]]:border-b-0 [&_[role=tab]]:py-1.5 [&_[role=tab][data-active]]:bg-action-soft"
+          ? "[&_[role=tablist]]:gap-1 [&_[role=tablist]]:border-b-0 [&_[role=tablist]]:shadow-none [&_[role=tab]]:rounded-control [&_[role=tab]]:border-b-0 [&_[role=tab]]:py-1.5 [&_[role=tab][data-active]]:bg-action-soft"
           : ""
       }`}
     >
