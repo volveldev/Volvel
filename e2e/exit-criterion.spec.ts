@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { writeExpression } from "./expression.ts";
 import { GitServer } from "./git-server.ts";
 import { signInWithPassword } from "./sign-in.ts";
-import { type Browser, expect, type Page, test } from "./test.ts";
+import { type Browser, CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -210,7 +210,7 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByLabel("What it does").fill("Greets someone by name.");
   await ada
     .getByRole("region", { name: /Source of/ })
-    .or(ada.locator(".monaco-editor").first())
+    .or(ada.locator(CODE_EDITOR).first())
     .first()
     .waitFor({ timeout: 30_000 });
   await ada.getByRole("button", { name: "Save draft" }).click();

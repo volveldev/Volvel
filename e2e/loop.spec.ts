@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -196,7 +196,7 @@ test("the runs list, a failed flow run, and a production failure fixed in ten pr
   await press(() => page.getByRole("button", { name: "Edit in Dev" }).click());
   await expect(page).toHaveURL(new RegExp(`${devLink}/scripts/edit/stock/check\\?fromRun=`));
   await expect(page.getByText(/is in the test pane/)).toContainText("Production runs version");
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.locator(".view-lines").click();
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText(FIXED);

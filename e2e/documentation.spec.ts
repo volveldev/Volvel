@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { signInAs } from "./as.ts";
-import { type Browser, expect, type Page, test } from "./test.ts";
+import { type Browser, CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -296,7 +296,7 @@ test("a page is read, written with a live preview, checked as it is typed, and d
 
   // The editor: Monaco, the page as it is served, and its problems.
   await page.getByRole("button", { name: "Edit" }).click();
-  await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(CODE_EDITOR).first()).toBeVisible({ timeout: 30_000 });
   const preview = page.getByRole("region", { name: "The page as it will be served" });
   await expect(preview.getByRole("heading", { name: "Refund an order" })).toBeVisible();
   await expect(preview.locator(".vd-alert-warning")).toContainText("A refund over 500");
@@ -361,7 +361,7 @@ test("a page is read, written with a live preview, checked as it is typed, and d
 
   // And beside what is deployed, in the editor.
   await page.getByRole("button", { name: "Edit" }).click();
-  await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(CODE_EDITOR).first()).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Compare with deployed" }).click();
   await expect(page.getByRole("region", { name: "What changes" })).toContainText(
     "Exchanges are the same, the other way round.",
@@ -570,7 +570,7 @@ test("a page is dragged to another folder, its details are a form, and a trigger
   await shot(page, "16-dragged");
 
   await page.getByRole("button", { name: "Edit" }).click();
-  await expect(page.locator(".monaco-editor").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(CODE_EDITOR).first()).toBeVisible({ timeout: 30_000 });
   await page.getByRole("tab", { name: "Page details" }).click();
   const details = page.getByRole("region", { name: "Page details" });
   await details.getByLabel(/^Description/).fill("What customers ask most.");

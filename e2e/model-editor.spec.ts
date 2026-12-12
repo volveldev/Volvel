@@ -16,7 +16,7 @@ import {
   segment,
   setKey,
 } from "./model-editor.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 // The `pg` of the database package: an extract's source is a table in somebody else's database.
@@ -256,7 +256,7 @@ test("a code model made in the console previews on a worker with nothing written
   await dialog.getByLabel("Name").fill("hello");
   await createAndOpen(page, dialog, "feeds/hello");
 
-  await expect(page.locator(".monaco-editor").first()).toContainText("export const output");
+  await expect(page.locator(CODE_EDITOR).first()).toContainText("export const output");
   // The output's columns come from the code, read by a worker.
   const columns = (await modelTab(page, "Columns")).getByRole("table", { name: "Its columns" });
   await expect(columns).toContainText("day", { timeout: 60_000 });
@@ -422,7 +422,7 @@ test("in the SQL editor, Enter after a finished word is a new line; Tab, or a ch
     create: true,
   });
   await page.goto(`${link}/pipelines/edit/sales/arrivals`);
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await expect(editor).toContainText("select 1 as one");
   const lines = () =>
     editor.locator(".view-line").evaluateAll((all) =>

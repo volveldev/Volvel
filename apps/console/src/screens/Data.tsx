@@ -14,6 +14,7 @@ import {
 import {
   Button,
   Closing,
+  CodeField,
   ComboboxField,
   DateField,
   Dialog,
@@ -1460,10 +1461,10 @@ function RowEditor({
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);
-  // JSON, and text that is already long or runs over lines, gets room to be read.
+  // Text that is already long or runs over lines gets room to be read. JSON is a code field.
   const roomy = (column: RowColumn) => {
     const value = shown(column);
-    return column.type === "json" || value.length > LONG_TEXT || value.includes("\n");
+    return value.length > LONG_TEXT || value.includes("\n");
   };
   return (
     <form
@@ -1551,6 +1552,17 @@ function RowEditor({
             {...(column.type === "timestamp" && typeof row[column.name] === "string"
               ? { hint: `Your time zone. Stored as ${utcOf(String(row[column.name]))}` }
               : {})}
+            error={errors[column.name]}
+            onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
+          />
+        ) : editable && column.writable && column.type === "json" ? (
+          <CodeField
+            key={column.name}
+            name={column.name}
+            label={column.name}
+            language="json"
+            value={text[column.name] ?? shown(column)}
+            required={column.required}
             error={errors[column.name]}
             onChange={(value) => setText((current) => ({ ...current, [column.name]: value }))}
           />
@@ -1832,10 +1844,11 @@ function AddRow({
               onChange={(value) => setValues((current) => ({ ...current, [column.name]: value }))}
             />
           ) : column.type === "json" ? (
-            <TextAreaField
+            <CodeField
               key={column.name}
               name={column.name}
               label={column.name}
+              language="json"
               value={values[column.name] ?? ""}
               required={column.required}
               hint={`${typeLabel(column.type)}${column.required ? "" : ", optional"}`}

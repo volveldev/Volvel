@@ -112,7 +112,7 @@ const declared = {
     keys: ["Shift+Alt+F"],
     label: "Beautify: lay out an expression's maps and lists, or JSON, one entry per line",
     scope: "Editors",
-    handledBy: "CelEditor and BeautifyJson",
+    handledBy: "CelEditor and CodeEditor",
   },
 
   "flow.add": {
