@@ -104,8 +104,8 @@ test("removing a column that holds data is said before the deploy, and discardin
     waiting.getByText(/The column note of inventory holds a value in 1 row\./),
   ).toBeVisible();
 
-  await waiting.getByRole("button", { name: "Discard draft" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
+  await waiting.getByRole("button", { name: "Delete draft" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete draft" }).click();
   await expect(waiting).toBeHidden();
   expect(await liveColumns("inventory")).toEqual(["item", "note", "shelf"]);
   expect((await call(page, "GET", `${W}/drafts`)).items).toEqual([]);

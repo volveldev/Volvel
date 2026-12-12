@@ -104,9 +104,9 @@ export function RecoveryCodes() {
   const make = async () => {
     if (madeAt) {
       const sure = await ask.confirm({
-        title: "Make new recovery codes?",
+        title: "Create new recovery codes?",
         text: "The codes you have now stop working. Keep the new ones somewhere safe that does not depend on your organization's sign-in.",
-        action: "Make new codes",
+        action: "Create new codes",
         danger: true,
       });
       if (!sure) return;
@@ -163,7 +163,7 @@ export function RecoveryCodes() {
       ) : (
         <div>
           <Button variant={madeAt ? "secondary" : "primary"} disabled={busy} onClick={make}>
-            {madeAt ? "Make new codes" : "Make recovery codes"}
+            {madeAt ? "Create new codes" : "Create recovery codes"}
           </Button>
         </div>
       )}

@@ -20,7 +20,42 @@ Read this file before you write. Where it disagrees with `SKILL.md`, this file w
 
 ## Console copy
 
-The console's paragraphs follow "UI copy and empty states" in `references/use-cases.md`. Buttons and labels keep their names. A paragraph says what the screen shows and what the person can do. Delete a paragraph that repeats the title or the labels. Before you remove a paragraph, make sure that the fact it holds is in a label, a tooltip or the documentation. Change copy only in the screens that a task touches. Do not rewrite the whole console at once.
+The console's paragraphs follow "UI copy and empty states" in `references/use-cases.md`. Labels keep their names. Buttons follow "Buttons and actions" below. A paragraph says what the screen shows and what the person can do. Delete a paragraph that repeats the title or the labels. Before you remove a paragraph, make sure that the fact it holds is in a label, a tooltip or the documentation. Change copy only in the screens that a task touches. Do not rewrite the whole console at once.
+
+## Buttons and actions
+
+These rules are for a button, a menu item, a row action, a command in the command palette, a toast's action and the action button of a confirmation. They apply in the console, in `packages/ui` and in `packages/widgets-core`. `references/use-cases.md` calls labels "technical names" and leaves them as they are. In Volvel, this section wins for the words of an act.
+
+1. A button says a verb and its object: **Delete draft**, **Deploy 6 changes**, **Open the model**. In a row, in a ⋯ menu or in an editor, the thing is already named. There the verb alone is enough: **Rename**, **Delete**.
+2. The verb says what happens. Do not use a phrasal verb, such as "set aside", "bring back", "take over", "take out", "throw away", "go back" or "look again". Some are product words and stay: **Sign in**, **Sign out**, **Set up**, **Roll back**, and **Turn on** or **Turn off** for a setting.
+3. Use one verb for one act, from this list. Do not use the words in the last column for that act.
+
+   | Verb | The act | Not |
+   | --- | --- | --- |
+   | **Create** | Makes a new thing. | Make |
+   | **Add** | Puts a thing into another: a step into a flow, a member into a group, a filter. | Insert |
+   | **Save** | Keeps the changes, as a draft or as settings. | |
+   | **Delete** | A saved thing is gone. A copy can stay in a history. | Discard (for a draft), Set aside, Throw away, Remove (for a whole resource) |
+   | **Remove** | Takes a thing out of a list or out of what holds it. The thing still exists, or it was only a part: a member from a group, a field from a form, a widget from a page. | Take out |
+   | **Discard changes** | Changes that are not saved are gone. Nothing is kept. | Discard alone |
+   | **Restore** | An earlier version becomes the current one again. | Bring back, Go back |
+   | **Roll back** | A workspace, or its access, runs an earlier version again. | Go back |
+   | **Cancel** | Closes a dialog or a form, and nothing changes. | |
+   | **Close** | Closes a panel or a sheet. Nothing is lost. | |
+   | **Choose** | Picks one thing, or many, in a list or with a check box. | Select, Check, Pick |
+   | **Choose none** | Clears what is chosen. | Clear (for a choice) |
+   | **Open** | Shows a thing on its own screen. | View, See |
+   | **Edit** | Opens a thing to change it. | |
+   | **Try again** | Asks again for what could not be loaded, found or sent. | Look again |
+   | **Retry** | Runs a run, or a step of a run, that failed, again. | |
+   | **Stop** | Ends what runs, or what goes on: a step, sharing, following a branch. | |
+   | **Copy** | Puts a thing on the clipboard: a link, an ID, steps. | |
+   | **Duplicate** | Makes a second thing from one, beside it. | |
+
+4. A confirmation's action button repeats the button that opened it, without "…". **Delete draft** opens "Delete the draft of boards/clinic-visits?", and its action is **Delete draft**.
+5. A destructive button names what is lost: **Delete 3 drafts**, **Delete tenant**. Its confirmation says what is lost, and what stays, such as "A copy of the draft stays in its history."
+
+`apps/console/src/enforce.test.ts` refuses the replaced words in the strings of `apps/console/src` and `packages/*/src`.
 
 ## Measure it
 

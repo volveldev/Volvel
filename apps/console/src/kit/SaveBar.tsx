@@ -106,7 +106,7 @@ export function SaveBar({
           </span>
         ) : null}
         <Button disabled={saving} onClick={use(onDiscard)}>
-          Discard
+          Discard changes
         </Button>
         <Button
           variant="primary"

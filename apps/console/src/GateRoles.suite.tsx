@@ -86,8 +86,8 @@ const FAMILIES: Family[] = [
     draw: () => <Tables root={root} link={link} />,
   },
   {
-    family: "App Builder: Make an app",
-    control: "Make an app",
+    family: "App Builder: Create app",
+    control: "Create app",
     route: "PUT /drafts/* (resource:write, or interface:write alone)",
     scopes: WORKSPACE,
     serves: (has) => has("resource:write") || has("interface:write"),
@@ -263,8 +263,8 @@ const FAMILIES: Family[] = [
     },
   },
   {
-    family: "Retired table: Bring back",
-    control: "Bring back",
+    family: "Retired table: Restore",
+    control: "Restore",
     route: "PUT /resources/* (resource:write)",
     scopes: WORKSPACE,
     serves: (has) => has("resource:write"),

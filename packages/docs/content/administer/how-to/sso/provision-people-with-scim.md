@@ -19,7 +19,7 @@ A provider can push the people and groups it holds, and say when one has left. B
 :::steps
 1. Open **Tenant**, then **Single sign-on**, open the provider and choose **Provisioning**.
 2. Copy the **SCIM base address** with **Copy the address**. Give it to the provider as its SCIM 2.0 base address.
-3. Press **Make a token**. Give it a **Name** after what will use it, and choose when it expires: **Never**, **In 30 days**, **In 90 days** or **In a year**. Press **Make the token**.
+3. Press **Create token**. Give it a **Name** after what will use it, and choose when it expires: **Never**, **In 30 days**, **In 90 days** or **In a year**. Press **Create token**.
 4. Copy the token now. "Copy the token now: it is not shown again." Give it to the provider as its bearer token. A token begins `vxp_`.
 5. Under **How pushes are taken**, choose **The name the provider signs a person in by is pushed as**. With **externalId** or **userName**, a pushed person is tied to the provider at once, so their first sign-in finds them. The value must be the very value a sign-in gives as the subject, or the name ID. With **Not pushed**, each person is tied at their first sign-in, by email.
 6. For a provider of a tenant, choose **A person's groups come from**. **What each sign-in says** is the default. With **The groups the provider pushes**, you may also check **Make a group here for each pushed group that nothing maps yet**. The **Groups** tab still says which of the provider's groups is which group here.

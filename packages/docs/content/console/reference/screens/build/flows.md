@@ -42,7 +42,7 @@ Choosing a row opens its inspector. A flow that has only a draft opens in the ed
 | --- | --- |
 | **Open** | Opens the flow's page. |
 | **Edit** | Opens the editor. Dev workspaces only, and not for a flow the draft removes. |
-| **Remove**, **Discard draft**, **Keep this flow** | What the flow's draft allows: remove a deployed flow in the draft, throw away a draft, or take back a removal. A flow managed in the repository says "Managed in the repository: the flow is removed there." |
+| **Delete**, **Delete draft**, **Keep this flow** | What the flow's draft allows: remove a deployed flow in the draft, throw away a draft, or take back a removal. A flow managed in the repository says "Managed in the repository: the flow is removed there." |
 | **Deployed** | The deployed version, or "Not yet". |
 | **Draft** | "Changes saved, not deployed", "Removed in the draft" or "None". |
 | **Steps** | How many. |

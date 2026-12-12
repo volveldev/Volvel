@@ -40,7 +40,7 @@ export function ModelsAgain({ load, after }: { load: () => Promise<string[]>; af
           className="cursor-pointer rounded-inner px-1 text-action underline underline-offset-2 hover:bg-action-soft"
           onClick={find}
         >
-          Look again
+          Try again
         </button>
         <span>{after}</span>
       </span>

@@ -31,11 +31,11 @@ By the end you will have a dashboard the workspace keeps: versioned, deployed an
 :::steps
 1. Open the kept dashboard. Beside its title are **Edit**, **Name and path** and **Remove**.
 2. Press **Edit**. The page opens in the editor with **Done**. Change a widget or **Refreshes**. Every change is saved as a draft on the revision you opened, so the toolbar says "Saved." and the page keeps the draft after a reload.
-3. Press **Done**. The page shows the **Draft** pill and **Discard draft** in place of **Remove**. It is read with the draft over what is deployed.
+3. Press **Done**. The page shows the **Draft** pill and **Delete draft** in place of **Delete**. It is read with the draft over what is deployed.
 4. To describe it, press **⋯**, then **Description…**. A kept dashboard has no **Name and description…** here: its name is its path.
 5. To rename it, press **Name and path**. The dialog "Name and path of <path>" keeps the **Key**, and **Save as a draft** changes the path and title as a draft. The old path answers for 90 days.
-6. To throw away your changes, press **Discard draft** and confirm "Discard this draft?": "The dashboard goes back to how it was last deployed. One that was never deployed is gone."
-7. To remove it, press **Remove** and confirm "Remove this dashboard?": "This saves a draft that removes it. Nothing changes until that draft is deployed." The page then says "This dashboard is removed in your drafts." and shows **Removing**. Press **Keep this dashboard** to take the removal back.
+6. To throw away your changes, press **Delete draft** and confirm "Delete this draft?": "The dashboard goes back to its deployed version. One that was never deployed is not created. A copy of the draft stays in its history."
+7. To remove it, press **Delete** and confirm "Delete this dashboard?": "This saves a draft that deletes it. Nothing changes until that draft is deployed." The page then says "This dashboard is removed in your drafts." and shows **Removing**. Press **Keep this dashboard** to take the removal back.
 8. Deploy the draft from the **Deploy** screen when you are done. Nothing changes for anyone before.
 :::
 
@@ -47,7 +47,7 @@ The dashboard is a resource: it has a path and a key, and is promoted to the lin
 
 - **"Something already exists at this path."** The path is taken. The dialog keeps what you typed.
 - **The deploy refuses it.** A deployed dashboard must be finished: a widget that needs a source and has none ("Stat needs a source to show") stops the deploy, with "The bundle's manifests are not valid." The **Deploy** screen lists each. A table or a query that is not there does not stop it: the widget says "The query <path> was not found." and the line under the title counts it among the widgets that could not be read. A dashboard of your own is saved while unfinished and says what it reads that the workspace lacks.
-- **"Read-only. The repository owns this dashboard…"** The repository defines it. **Take over…** takes it over: once deployed it is a file that the console and the repository both edit. Remove its definition from the code, or the next deploy from the repository takes it back. **Remove** is not offered: the repository removes it.
+- **"Read-only. The repository owns this dashboard…"** The repository defines it. **Take over…** takes it over: once deployed it is a file that the console and the repository both edit. Remove its definition from the code, or the next deploy from the repository takes it back. **Delete** is not offered: the repository removes it.
 - **Edit is not there.** The workspace is a production workspace, or the dashboard is being removed.
 - **Someone else saved the draft first.** The draft-clash notice offers your version or theirs.
 - **Keep it as a resource is not in the menu.** It is in the menu of a dashboard of your own, not of one the workspace keeps.

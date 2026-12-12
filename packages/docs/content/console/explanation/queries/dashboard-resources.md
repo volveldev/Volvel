@@ -18,7 +18,7 @@ A member's dashboard becomes one the workspace keeps by being copied. **Keep it 
 
 In a dev workspace a resource is changed as a draft. Every change in the editor is saved to the draft, on the revision the editor opened, and the dashboard is read with its draft over what is deployed. Nothing a person looking at the deployed workspace sees changes until the draft is deployed from the **Deploy** screen. If two people change the same draft, the second to save is told, and is asked to choose between the two versions, so no one's work is lost without a choice.
 
-Removing is a draft too. **Remove** saves a draft that says the dashboard is gone. It shows as **Removing** and can be taken back with **Keep this dashboard** until the draft is deployed. A dashboard that was never deployed has nothing to remove: its draft is discarded, and it is gone.
+Removing is a draft too. **Delete** saves a draft that says the dashboard is gone. It shows as **Removing** and can be taken back with **Keep this dashboard** until the draft is deployed. A dashboard that was never deployed has nothing to remove: its draft is discarded, and it is gone.
 
 In a production workspace a kept dashboard is looked at and not changed. It arrives by promotion, as the rest of the workspace does.
 
@@ -35,7 +35,7 @@ A dashboard written in the repository is not changed by a rename in the console.
 
 ## Taking a dashboard over from the repository
 
-A dashboard written with `defineDashboard` is managed in the repository: the next deploy from the repository is what it says. The console can still open it, and **Edit** saves a draft. Once that draft is deployed, the dashboard is a file that the console and the repository both edit. Until its definition is removed from the code, the next deploy from the repository takes it back. A draft that removes one of the repository's dashboards is refused, so the console offers no **Remove**: the repository removes it.
+A dashboard written with `defineDashboard` is managed in the repository: the next deploy from the repository is what it says. The console can still open it, and **Edit** saves a draft. Once that draft is deployed, the dashboard is a file that the console and the repository both edit. Until its definition is removed from the code, the next deploy from the repository takes it back. A draft that removes one of the repository's dashboards is refused, so the console offers no **Delete**: the repository removes it.
 
 ## What a reader sees
 

@@ -61,7 +61,7 @@ When it works: "Your password is changed. Your other sessions were signed out." 
 
 Shown only to a tenant's owner: a member who holds `tenant_admin` at the tenant by a binding of their own (not through a group). "You own a tenant. If your organization's sign-in breaks while it is required, a recovery code with your password lets you in once, to put it right. Each code works one time."
 
-It shows **Codes left** ("None made yet" before the first) and **Made**. **Make recovery codes** (or **Make new codes**, which asks "Make new recovery codes?": "The codes you have now stop working. Keep the new ones somewhere safe that does not depend on your organization's sign-in.") makes 10 codes and shows them once, with **Copy all** and **I have kept them**, and the notice "Copy these codes now. They are not shown again." With two codes left or fewer, a notice says "Only N left." or "You have no codes left." and asks you to make new ones while you can still sign in.
+It shows **Codes left** ("None made yet" before the first) and **Made**. **Create recovery codes** (or **Create new codes**, which asks "Create new recovery codes?": "The codes you have now stop working. Keep the new ones somewhere safe that does not depend on your organization's sign-in.") makes 10 codes and shows them once, with **Copy all** and **I have kept them**, and the notice "Copy these codes now. They are not shown again." With two codes left or fewer, a notice says "Only N left." or "You have no codes left." and asks you to make new ones while you can still sign in.
 
 ## What I may do here
 

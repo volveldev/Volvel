@@ -439,9 +439,9 @@ export function CelField({
             ref={pickButton}
             type="button"
             disabled={disabled}
-            aria-label={`Pick ${kindWords(sortsByKind(check.expect) ? check.expect : undefined).one} for ${label}`}
+            aria-label={`Choose ${kindWords(sortsByKind(check.expect) ? check.expect : undefined).one} for ${label}`}
             aria-expanded={picking}
-            title="Pick"
+            title="Choose"
             // Pressing it from the open editor keeps the editor's cursor, where the choice is written.
             onMouseDown={(event) => {
               if (editing) event.preventDefault();
@@ -450,7 +450,7 @@ export function CelField({
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-control px-2 text-meta text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 max-sm:h-10"
           >
             <ListFilter size={14} aria-hidden />
-            Pick
+            Choose
           </button>
           <button /* button-look: part of a field, which carries the outline */
             type="button"

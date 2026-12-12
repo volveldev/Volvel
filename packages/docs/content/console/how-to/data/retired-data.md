@@ -19,8 +19,8 @@ Nothing a definition stops listing is dropped. A table or a column that leaves i
 ## Retire a table
 
 :::steps
-1. Open the table and its **Definition** tab. Go to **Retire this table** and press **Remove**.
-2. Read "This saves a draft that removes it. Nothing changes until that draft is deployed." and press **Remove**.
+1. Open the table and its **Definition** tab. Go to **Retire this table** and press **Retire table**.
+2. Read "Retire this table?": "This saves a draft that retires it. Nothing changes until that draft is deployed." Press **Retire table**.
 3. The table's page says **Removing**, and how many rows the table keeps. Press **Deploy**, then **This change only**.
 4. The table is still in the list of tables, with a **Retired** pill by its name.
 :::
@@ -31,11 +31,11 @@ A table that another table points to cannot be retired. The draft's notice says 
 
 :::steps
 1. In the list of tables, open the retired table. Its page says "This table is retired. It left its definition, so nothing can read or write it, and its 3 rows are kept."
-2. Press **Bring back**. The console says "A draft brings thow-old back, with its rows. Deploy it to use the table again."
+2. Press **Restore**. The console says "A draft restores thow-old, with its rows. Deploy it to use the table again."
 3. Press **Deploy**, then **This change only**. The table is active again, with its rows.
 :::
 
-**Bring back** is there only for a table that was made in the console. A table of the repository says "Deploying a definition with this name brings it back."
+**Restore** is there only for a table that was made in the console. A table of the repository says "Deploying a definition with this name brings it back."
 
 Bring back drafts the definition the table had: its columns, rules, defaults, references, values, who sees rows, what stands for a row and its indexes. Its description does not come back, and nor do columns that were retired before. A row that points to a row that is gone is left as it is. Every row written from then on is held to the reference.
 
@@ -53,7 +53,7 @@ The last column of a table cannot be retired, and a column that a rule of **Who 
 ## Bring a column back
 
 :::steps
-1. In **Retired columns** press **Bring back** on the column's line.
+1. In **Retired columns** press **Restore** on the column's line.
 2. The column is in the **Columns** table of the draft again. Once the draft is deployed, the rows show what it held.
 :::
 
@@ -80,8 +80,8 @@ A retired table or column is out of use and still holds its data. A table or col
 
 ## If it does not work
 
-- **The **Bring back** button is missing on a retired table.** The table was defined in the repository. Deploy a definition with its name instead.
-- **The **Bring back** button is grayed out.** You do not hold `resource:write`.
+- **The **Restore** button is missing on a retired table.** The table was defined in the repository. Deploy a definition with its name instead.
+- **The **Restore** button is grayed out.** You do not hold `resource:write`.
 - **The **Delete for good** button is grayed out.** You do not hold `table:write`.
 - **Two retired tables, or two retired columns, have one name.** They were retired at different times. The list opens the one it shows by its ID, in the address (`?id=`), and a column in **Retired columns** is deleted from its own line.
 - The console has no screen that lists a table's deleted rows, and none that puts a deleted row back.

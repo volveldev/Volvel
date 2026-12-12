@@ -33,7 +33,7 @@ An initial password you typed is known to you. To have the person choose theirs:
 
 :::steps
 1. Select the member in the list.
-2. Press **Make a password reset link** and confirm with **Make the link**.
+2. Press **Create a password reset link** and confirm with **Create a password reset link**.
 3. Where the instance sends mail, the link is emailed to them and you are not shown it. Where it does not, the dialog **Password reset link** shows the link once: copy it and pass it on.
 :::
 
@@ -51,7 +51,7 @@ A person who has set their own password through a link, or signed in through sin
 - A password shorter than 12 characters is refused at the field.
 - "<email> also belongs to another tenant or runs the instance, so only an operator can make a password link for them.": ask an operator.
 - "<email> signs in with <provider>, and passwords are turned off for them. There is no password to reset.": they sign in through your identity provider.
-- A disabled **Add member** or **Make a password reset link** says what it needs: `member:write`.
+- A disabled **Add member** or **Create a password reset link** says what it needs: `member:write`.
 
 ## Related
 

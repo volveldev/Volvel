@@ -17,7 +17,7 @@ The description line says: "Pause what starts by itself, make a copy, or delete 
 
 ## What is saved from the bar
 
-When you change one of these, a bar appears at the foot of the page: "Unsaved changes to the settings of *workspace*." with **Discard** and **Save**. Leaving the page asks first.
+When you change one of these, a bar appears at the foot of the page: "Unsaved changes to the settings of *workspace*." with **Discard changes** and **Save**. Leaving the page asks first.
 
 | Field | What it takes |
 | --- | --- |

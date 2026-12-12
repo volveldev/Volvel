@@ -38,7 +38,7 @@ The person who asked can withdraw at any time. An approver can decline, with a r
 
 ### Going back
 
-**Go back to this** on an applied change makes a new change that restores groups, service accounts, roles and what they are given as they were after it. It does not change who is in each group. It lists what it would remove first, and with approval on it waits like any other.
+**Roll back to this** on an applied change makes a new change that restores groups, service accounts, roles and what they are given as they were after it. It does not change who is in each group. It lists what it would remove first, and with approval on it waits like any other.
 
 ### What this is not
 

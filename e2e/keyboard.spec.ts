@@ -283,7 +283,7 @@ test("rows are checked with j and x and run again together, and the palette offe
   await tabTo(page, () => grid.evaluate((element) => element.contains(document.activeElement)));
   for (const key of ["x", "j", "x", "j", "x"]) await page.keyboard.press(key);
   const bar = page.getByRole("toolbar", { name: "Batch actions" });
-  await expect(bar.getByText("3 selected")).toBeVisible();
+  await expect(bar.getByText("3 chosen")).toBeVisible();
   await tabTo(page, () =>
     bar
       .getByRole("button", { name: "Run again" })

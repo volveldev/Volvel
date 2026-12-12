@@ -14,7 +14,7 @@ You will have a published app that lists Fernhill's invoices, opens one in a sid
 - A browser at least as wide as a laptop screen. If you have not made an app before, do [your first app](../../start/tutorials/your-first-app) first.
 
 :::steps
-1. **Make the app.** Sign in as Maya in the Sandbox. Press **Build**, then **App Builder**, then **Make an app**. In **Name** type `tut Invoices`. The **Address** fills in as `tut-invoices`. Press **Make the app**.
+1. **Make the app.** Sign in as Maya in the Sandbox. Press **Build**, then **App Builder**, then **Create app**. In **Name** type `tut Invoices`. The **Address** fills in as `tut-invoices`. Press **Create app**.
 
 2. **Add the table.** Press **Add to page**, and under **WORK WITH RECORDS** press **Table**. In the settings press **Source**. In **Where it reads from** choose **Invoices**. The canvas fills with invoices: Number, Status, Appointment, Client, Clinic, Total, Issued on and Payment ref. A client and a clinic are rows of other tables, shown by their names, such as George Lewis and Northside. The money is drawn as dollars.
 

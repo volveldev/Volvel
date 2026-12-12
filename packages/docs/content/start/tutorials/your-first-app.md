@@ -15,7 +15,7 @@ You will have a published app with one page, a table of Fernhill's appointments 
 :::steps
 1. **Open the App Builder.** Sign in as Maya and check that the bar at the top shows **Sandbox**. Press **Build**, then choose **App Builder** in the menu beside it. The list is headed "Apps over this workspace's tables, built without code".
 
-2. **Make the app.** Press **Make an app**. In **Name** type `tut Visits`. The **Address** fills in as `tut-visits`. Press **Make the app**. The builder opens. The top says **tut Visits**, "1 draft change" and "Saved. Not published yet.". The page list has one page, **tut Visits**, and the canvas says "Nothing on this page yet".
+2. **Make the app.** Press **Create app**. In **Name** type `tut Visits`. The **Address** fills in as `tut-visits`. Press **Create app**. The builder opens. The top says **tut Visits**, "1 draft change" and "Saved. Not published yet.". The page list has one page, **tut Visits**, and the canvas says "Nothing on this page yet".
 
 3. **Add a table.** Press **Add to page**. In the dialog, under **WORK WITH RECORDS**, press **Table**. The table is added at the end of the page. Its settings open, and say "Table needs a source to show."
 

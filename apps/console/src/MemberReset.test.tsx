@@ -108,9 +108,9 @@ afterEach(() => {
 
 test("a tenant's member page makes the link, says what happens first, and shows it once", async () => {
   show(<MemberList base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a password reset link" }));
-  const said = await answer("Make the link");
-  expect(said).toContain("Make a password reset link for pat@acme.test?");
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
+  const said = await answer("Create a password reset link");
+  expect(said).toContain("Create a password reset link for pat@acme.test?");
   expect(said).toContain("ends all their other sign-ins");
   expect(said).toContain("Nobody sees the password");
   await screen.findByText(/This instance sends no mail/);
@@ -124,10 +124,10 @@ test("a tenant's member page makes the link, says what happens first, and shows 
 
 test("item 26: the result takes the focus on Copy, and closing it gives the focus back to the trigger", async () => {
   show(<MemberList base={base} />);
-  const trigger = await screen.findByRole("button", { name: "Make a password reset link" });
+  const trigger = await screen.findByRole("button", { name: "Create a password reset link" });
   trigger.focus();
   fireEvent.click(trigger);
-  await answer("Make the link");
+  await answer("Create a password reset link");
   const copy = await screen.findByRole("button", { name: "Copy the link" });
   await waitFor(() => expect(document.activeElement).toBe(copy));
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -136,8 +136,8 @@ test("item 26: the result takes the focus on Copy, and closing it gives the focu
 
 test("item 29: the link's expiry says the zone it is shown in", async () => {
   show(<MemberList base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a password reset link" }));
-  await answer("Make the link");
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
+  await answer("Create a password reset link");
   const dialog = await screen.findByRole("dialog");
   const time = dialog.querySelector("time") as HTMLElement;
   expect(time.textContent).toMatch(/\d{2}:\d{2}:\d{2} \S+$/);
@@ -151,19 +151,19 @@ test("item 25: an operator's own row offers no reset link and says where to chan
   const own = screen
     .getAllByRole("row")
     .find((row) => row.textContent?.includes("Rae")) as HTMLElement;
-  expect(within(own).queryByRole("button", { name: "Make a password reset link" })).toBeNull();
+  expect(within(own).queryByRole("button", { name: "Create a password reset link" })).toBeNull();
   const others = screen
     .getAllByRole("row")
     .find((row) => row.textContent?.includes("Pat")) as HTMLElement;
-  within(others).getByRole("button", { name: "Make a password reset link" });
+  within(others).getByRole("button", { name: "Create a password reset link" });
   expect(document.body.textContent).toContain("Change your own password on the Account screen");
 });
 
 test("where mail is set up it says the link was emailed and shows none", async () => {
   made = { url: null, expiresAt: made.expiresAt, emailed: true };
   show(<MemberList base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a password reset link" }));
-  await answer("Make the link");
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
+  await answer("Create a password reset link");
   await screen.findByText(/It was emailed to pat@acme.test/);
   expect(document.body.textContent).not.toContain("reset-password/");
 });
@@ -171,8 +171,8 @@ test("where mail is set up it says the link was emailed and shows none", async (
 test("a refusal is said in words, and nothing is shown", async () => {
   refused = "pat@acme.test signs in with Okta, and passwords are turned off for them.";
   show(<MemberList base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a password reset link" }));
-  await answer("Make the link");
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
+  await answer("Create a password reset link");
   await screen.findByText(/signs in with Okta/);
   expect(document.body.textContent).not.toContain("Password reset link");
 });
@@ -180,9 +180,9 @@ test("a refusal is said in words, and nothing is shown", async () => {
 test("without member:write the button is off and says what it needs", async () => {
   held = ["member:read"];
   show(<MemberList base={base} />);
-  await screen.findAllByText("Make a password reset link");
+  await screen.findAllByText("Create a password reset link");
   const button = () =>
-    screen.getAllByText("Make a password reset link")[0]?.closest("button") as HTMLButtonElement;
+    screen.getAllByText("Create a password reset link")[0]?.closest("button") as HTMLButtonElement;
   await waitFor(() => expect(button().disabled).toBe(true));
 });
 
@@ -190,8 +190,8 @@ test("the instance's All members row makes it through the instance route", async
   history.replaceState(null, "", "/");
   held = ["member:write", "member:read"];
   show(<InstanceMembers />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a password reset link" }));
-  await answer("Make the link");
+  fireEvent.click(await screen.findByRole("button", { name: "Create a password reset link" }));
+  await answer("Create a password reset link");
   await screen.findByText(/This instance sends no mail/);
   expect(calls.find((call) => call.method === "POST")?.url).toBe("/members/m2/password-link");
 });

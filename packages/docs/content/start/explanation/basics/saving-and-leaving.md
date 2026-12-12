@@ -16,7 +16,7 @@ Where two people edit the same flow, the editor says "Not saved: someone else sa
 
 ## Changes that wait for you to say so
 
-A settings screen, such as Branding, Single sign-on, Provisioning, Retention, Workspace settings or the console branding of the instance, keeps your edits in the form until you press **Save**. Once something is different the bar **Unsaved changes** rests on the bottom edge of the screen with **Discard** and **Save**; :kbd[⌘S] saves too. After either button the focus returns to where it was. While the instance takes no changes, **Save** is off, and the bar says "It cannot be saved now: the instance takes no changes."
+A settings screen, such as Branding, Single sign-on, Provisioning, Retention, Workspace settings or the console branding of the instance, keeps your edits in the form until you press **Save**. Once something is different the bar **Unsaved changes** rests on the bottom edge of the screen with **Discard changes** and **Save**; :kbd[⌘S] saves too. After either button the focus returns to where it was. While the instance takes no changes, **Save** is off, and the bar says "It cannot be saved now: the instance takes no changes."
 
 A dialog or a side sheet for making something new keeps nothing: **Cancel** forgets what you typed. A longer form opens as a side sheet.
 

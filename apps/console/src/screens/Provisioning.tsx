@@ -68,7 +68,7 @@ export function Provisioning({
   const who = audience === "members" ? "member" : "end user";
 
   const makeToken: CreateConfig = {
-    action: "Make the token",
+    action: "Create token",
     description:
       "Name it after what will use it, such as the directory's name. The token is shown once.",
     fields: [{ name: "name", label: "Name", placeholder: "Okta" }, expiryField("token")],
@@ -116,7 +116,7 @@ export function Provisioning({
         <div className="flex items-center justify-between gap-2">
           <h3 className="m-0 text-emphasis font-semibold">Tokens</h3>
           <Button variant="primary" onClick={() => setMaking(true)}>
-            Make a token
+            Create token
           </Button>
         </div>
         {made ? (

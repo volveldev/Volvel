@@ -531,9 +531,11 @@ describe("what the Queries screen offers, and what it says of one that is not th
     show(<Queries root={root} link={link} />);
     // A rare and costly action is under ⋯ (POLISH-003, F9).
     fireEvent.click(await screen.findByRole("button", { name: "More for reports/costs" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete draft" }));
     fireEvent.click(
-      await within(await screen.findByRole("dialog")).findByRole("button", { name: "Discard" }),
+      await within(await screen.findByRole("dialog")).findByRole("button", {
+        name: "Delete draft",
+      }),
     );
     await waitFor(() => expect(discarded).toBe(true));
     await waitFor(() =>

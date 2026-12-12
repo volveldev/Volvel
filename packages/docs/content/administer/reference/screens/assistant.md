@@ -58,7 +58,7 @@ The page is saved with the save bar. A change that reaches other people asks fir
 
 Both Auto settings and **Thinking** are saved with the screen's save bar, and each change is recorded in the audit log as `assistant.settings_changed`, with `autoAllowed`, `runWithoutAsking` and `thinking`.
 
-After saving: "The assistant's settings are saved." **Discard** puts everything back.
+After saving: "The assistant's settings are saved." **Discard changes** puts everything back.
 
 ## States
 

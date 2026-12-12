@@ -23,8 +23,8 @@ The title is **New connector** or **New trigger source**, and after the first sa
 | --- | --- |
 | **Path** | Only before the first save. The extension's name in the workspace: "Its name in this workspace. It can be renamed later, and stays the same resource." The placeholder is `connectors/shop` for a connector and `sources/payments` for a trigger source. A path is lowercase letters, digits, hyphens and underscores, in folders. |
 | **Name and path** | After the first save. Opens a dialog titled "Name and path of" the path, with the **Key** (which never changes), a **Path** field and a **Title** field, and **Save as a draft**. The old path keeps answering for 90 days. Disabled with "Save the draft first." while there are unsaved changes, and for an extension from the repository. |
-| **Discard draft** | For an extension that has a draft. Asks "Discard this draft?" and, on **Discard**, takes it back to what was last deployed. One never deployed is gone. |
-| **Remove** | For a deployed extension with no draft. Asks "Remove this connector?" (or "trigger source") and, on **Remove**, saves a draft that removes it. Nothing changes until that draft is deployed. |
+| **Delete draft** | For an extension that has a draft. Asks "Delete this draft?" and, on **Delete draft**, takes it back to what was last deployed. One never deployed is gone. |
+| **Delete** | For a deployed extension with no draft. Asks "Delete this connector?" (or "trigger source") and, on **Delete**, saves a draft that removes it. Nothing changes until that draft is deployed. |
 | **Save draft** | The primary button. Disabled when nothing changed, except on a new extension. |
 | **Deploy** | A menu with **This change only** and **Review all drafts**. It appears when the extension has a draft with no unsaved changes. |
 
@@ -33,7 +33,7 @@ The title is **New connector** or **New trigger source**, and after the first sa
 ### Keys and saving
 
 - :kbd[Ctrl+S] or :kbd[⌘S] saves the draft from anywhere on the page.
-- A draft saves itself 3 seconds after the last change, once it has been saved or deployed. A new extension waits for its first **Save draft**, so a path half typed never becomes a draft. Until then a copy is kept in this browser; the editor offers "A new connector (path) that was not saved is kept in this browser." with **Restore it** and **Discard**.
+- A draft saves itself 3 seconds after the last change, once it has been saved or deployed. A new extension waits for its first **Save draft**, so a path half typed never becomes a draft. Until then a copy is kept in this browser; the editor offers "A new connector (path) that was not saved is kept in this browser." with **Restore it** and **Discard changes**.
 - Leaving with unsaved changes asks "Your changes to <path> are not saved. Leave anyway?"
 - :kbd[⌘↵] runs a script, not an extension.
 

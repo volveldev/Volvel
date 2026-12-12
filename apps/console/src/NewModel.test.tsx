@@ -187,9 +187,9 @@ test("from the top, the pipeline must be picked: a pipeline, the top level, or a
   expect(within(dialog).getByRole("heading", { name: "New model" })).toBeTruthy();
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "totals" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
-  expect(await within(dialog).findByText("Pick a pipeline, or Not in a pipeline.")).toBeTruthy();
+  expect(await within(dialog).findByText("Choose a pipeline, or Not in a pipeline.")).toBeTruthy();
   expect(puts()).toHaveLength(0);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Pick a pipeline" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Choose a pipeline" }));
   const menu = await screen.findByRole("menu");
   expect(
     within(menu)
@@ -371,6 +371,6 @@ test("Save as a model of a query that reads no model's table must be given a pip
   const dialog = await screen.findByRole("dialog", { name: "Save as a model" });
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "clinic_list" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
-  expect(await within(dialog).findByText("Pick a pipeline, or Not in a pipeline.")).toBeTruthy();
+  expect(await within(dialog).findByText("Choose a pipeline, or Not in a pipeline.")).toBeTruthy();
   expect(puts()).toHaveLength(0);
 });

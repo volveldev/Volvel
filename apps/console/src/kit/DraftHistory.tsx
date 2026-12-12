@@ -35,7 +35,7 @@ export function DraftHistory({
       open={path !== undefined}
       onClose={onClose}
       title={`Earlier versions of ${path ?? ""}`}
-      description="Each save keeps what it replaced. Bringing one back makes it the draft again."
+      description="Each save keeps what it replaced. Restoring one makes it the draft again."
     >
       {history.error ? (
         <ErrorState error={history.error} onRetry={history.reload} />
@@ -62,7 +62,7 @@ export function DraftHistory({
                 onClick={async () => {
                   try {
                     await api.post(`${root}/draft-history/${one.id}/restore`, {});
-                    notify.success(`The draft saved ${ago(one.savedAt)} is back.`);
+                    notify.success(`The draft saved ${ago(one.savedAt)} is restored.`);
                     onRestored();
                     onClose();
                   } catch (caught) {
@@ -70,7 +70,7 @@ export function DraftHistory({
                   }
                 }}
               >
-                Bring back
+                Restore
               </Button>
             </li>
           ))}

@@ -12,7 +12,7 @@ By the end you will have renamed a query as a draft, seen which dashboards the r
 
 - A dev workspace is open, and you hold `resource:write`.
 - The query is saved. **Name and path** is off ("Save the draft first.") while the editor has changes you have not saved. Press **Save** first.
-- A query that the tenant's repository defines cannot be renamed or removed here. **Name and path** says "It is defined in the repository's code. Change its path or title there, and give it key: …", and in place of **Remove** the screen says "Managed in the repository: the query is removed there."
+- A query that the tenant's repository defines cannot be renamed or removed here. **Name and path** says "It is defined in the repository's code. Change its path or title there, and give it key: …", and in place of **Delete** the screen says "Managed in the repository: the query is removed there."
 
 ## Rename a query
 
@@ -26,19 +26,19 @@ By the end you will have renamed a query as a draft, seen which dashboards the r
 7. Deploy the query, and the dashboards it drafted, from the **Deploy** screen. Nothing changes for anyone until then.
 :::
 
-To take the rename back before it is deployed, open the query and press **Discard draft**, then **Discard** in "Discard this draft?". The screen moves to the query at its old path, which is back to how it was last deployed, and the dashboard drafts the rename made are deleted with it. A dashboard draft you changed since is kept, because it is your work.
+To take the rename back before it is deployed, open the query and press **Delete draft**, then **Delete draft** in "Delete this draft?". The screen moves to the query at its old path, which is back to how it was last deployed, and the dashboard drafts the rename made are deleted with it. A dashboard draft you changed since is kept, because it is your work.
 
 ## Remove a query
 
 :::steps
 1. Open the query. A deployed query shows **Remove**.
-2. Press **Remove** and read "Remove this query?": "This saves a draft that removes it. Nothing changes until that draft is deployed." Press **Remove**.
+2. Press **Delete** and read "Delete this query?": "This saves a draft that deletes it. Nothing changes until that draft is deployed." Press **Delete**.
 3. The header shows **Removing** and a notice says "This query is removed in your drafts. Nothing changes until that draft is deployed." The editor is read-only and shows what is deployed now.
-4. To take it back, press **Keep this query** and then **Keep**. The draft that removes it is thrown away.
+4. To take it back, press **Keep this query** and then **Keep this query** in the confirmation. The draft that removes it is thrown away.
 5. To go on, deploy the removal from the **Deploy** screen.
 :::
 
-A query that was never deployed has no **Remove**: its button is **Discard draft**, and discarding it deletes it.
+A query that was never deployed has no **Delete**: its button is **Delete draft**, and discarding it deletes it.
 
 ## The result
 
@@ -49,4 +49,4 @@ A renamed query keeps its key, history and what is bound to it. The old path ans
 - **Name and path is off.** The tooltip says why: the query is defined in the repository, is being removed ("Keep it to give it another name."), or has unsaved changes ("Save the draft first.").
 - **"<path> is the path of a query. Choose another, or rename that one first."** The path is taken. The dialog keeps what you typed and shows the reason under the fields.
 - **"The manifest is not valid. /path: is written in lowercase letters, digits, hyphens and underscores, in folders"** The path has capitals, spaces or other marks. Use lowercase letters, digits, hyphens and underscores, with a slash between folders.
-- **Remove is not there.** The query has a draft, so the button is **Discard draft**, or it is the repository's.
+- **Remove is not there.** The query has a draft, so the button is **Delete draft**, or it is the repository's.

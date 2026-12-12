@@ -533,7 +533,9 @@ describe("the Documentation screen", () => {
     );
     expect(dialog.textContent).toContain("Nothing about who answered is kept");
     expect(dialog.textContent).toContain("Both are drafts until you deploy");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Make the table and turn it on" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create the table and turn it on" }),
+    );
     await waitFor(() => expect(batches()).toHaveLength(1));
     const changes = batches()[0]?.body?.changes as {
       path: string;
@@ -618,7 +620,9 @@ describe("the Documentation screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: "More for Handbook" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Turn on page feedback/ }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Make the table and turn it on" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create the table and turn it on" }),
+    );
     // Two pages, the site and its table.
     fireEvent.click(await screen.findByRole("button", { name: "Deploy 4 changes" }));
     expect(await answer("Deploy")).toContain("the table docs-feedback");
@@ -650,7 +654,7 @@ describe("the Documentation screen", () => {
     expect(
       (
         within(dialog).getByRole("button", {
-          name: "Make the table and turn it on",
+          name: "Create the table and turn it on",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -1070,7 +1074,7 @@ describe("what is taken out can be brought back", () => {
     withRemoved();
     docs();
     fireEvent.click(await screen.findByRole("button", { name: "Keep Questions" }));
-    expect(await answer("Keep")).toContain("throws away the draft that removes it");
+    expect(await answer("Keep this page")).toContain("throws away the draft that removes it");
     await waitFor(() =>
       expect(sent("DELETE").map((call) => call.url)).toContain(
         `/api/v1${root}/drafts/handbook/faq`,
@@ -1084,7 +1088,7 @@ describe("what is taken out can be brought back", () => {
     docs("handbook/faq");
     expect(await screen.findByText(/A draft removes this page/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Keep this page" }));
-    await answer("Keep");
+    await answer("Keep this page");
     await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
   });
 
@@ -1117,7 +1121,7 @@ describe("what is taken out can be brought back", () => {
         .readOnly,
     ).toBe(true);
     fireEvent.click(await screen.findByRole("button", { name: "Keep this page" }));
-    await answer("Keep");
+    await answer("Keep this page");
     await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
   });
 

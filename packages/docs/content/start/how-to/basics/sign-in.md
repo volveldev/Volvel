@@ -41,7 +41,7 @@ To correct the address, press **Change**.
 
 A member cannot reset their own password from the sign-in card. Someone else makes a one-time link:
 
-- A tenant admin, who needs `member:write` on the tenant, makes it under **Members & access**: choose the member, and press **Make a password reset link** in the inspector. It works for a member who belongs to that tenant and to no other.
+- A tenant admin, who needs `member:write` on the tenant, makes it under **Members & access**: choose the member, and press **Create a password reset link** in the inspector. It works for a member who belongs to that tenant and to no other.
 - An operator makes it for any member in a row of **All members** under **Instance**.
 
 The link is emailed to you where the instance sends mail. Where it does not, the person who made it is shown it once and passes it on. Open it, choose a new password of at least 12 characters twice and press **Set password**. The link works once and runs out two hours after it was made. Choosing a password ends your other sign-ins. It is refused for a member whose password is turned off because their organization's sign-in is required: their password lives there.

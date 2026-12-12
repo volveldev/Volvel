@@ -38,7 +38,7 @@ The chip is kept in the address as `?show=` (`waiting`, `others` or `decided`).
 
 - **Approve** asks "Approve “*title*”?" with **Note (optional)**, then says "Approved “*title*”. The flow goes on." with **Open the run**.
 - **Reject** asks "Reject “*title*”?" with **Why is it rejected?**, which is required: **Reject** stays disabled until a reason is typed. It then says "Rejected “*title*”. Rejecting takes the flow down its refused path, or fails the flow if it has none." The server refuses a rejection without a reason on every route.
-- Check rows for a batch: the bar says "N selected" with **Approve**, **Reject** and **Clear**. One note or reason is kept with every decision: "Note (optional), kept with each decision" or "Why are they rejected? Kept with each decision." The console sends decisions in slices of 100 and, when some fail, says how many were done and not done with a retry. A note or reason is up to 2,000 characters.
+- Choose rows for a batch: the bar says "N chosen" with **Approve**, **Reject** and **Choose none**. One note or reason is kept with every decision: "Note (optional), kept with each decision" or "Why are they rejected? Kept with each decision." The console sends decisions in slices of 100 and, when some fail, says how many were done and not done with a retry. A note or reason is up to 2,000 characters.
 - Choosing a row opens its inspector (`?item=`): **Waiting since**, **Times out** (when the step has a time limit), **Who decides**, **Step**, **What it asks about** (the step's detail as JSON), **Open the run's graph**, and **Approve** and **Reject**. The command palette has **Approve…** and **Reject…** under **This approval**.
 
 A title and detail are masked by the values the flow run was given.

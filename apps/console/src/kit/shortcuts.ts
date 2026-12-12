@@ -66,19 +66,19 @@ const declared = {
   },
   "list.check": {
     keys: ["x", " "],
-    label: "Check the row",
+    label: "Choose the row",
     scope: "Lists",
     handledBy: "DataTable",
   },
   "list.extend": {
     keys: ["Shift+j", "Shift+k"],
-    label: "Check the rows from here down or up",
+    label: "Choose the rows from here down or up",
     scope: "Lists",
     handledBy: "DataTable",
   },
   "list.all": {
     keys: ["Mod+A"],
-    label: "Check every row shown",
+    label: "Choose every row shown",
     scope: "Lists",
     handledBy: "DataTable",
   },

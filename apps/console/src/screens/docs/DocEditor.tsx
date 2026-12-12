@@ -711,7 +711,7 @@ export function DocEditor({
             disabled={!dirty || saving}
             onClick={() => change(saved ?? starter(startTitle))}
           >
-            Discard
+            Discard changes
           </Button>
           <Button
             size="small"

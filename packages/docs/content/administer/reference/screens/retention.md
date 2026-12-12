@@ -35,7 +35,7 @@ The page is saved with the save bar. Making a period longer saves at once. Makin
 | Runs, events, refused requests, figures, assistant conversations | They are removed within minutes of saving, and cannot be brought back. |
 | Audit log | Entries older than the new period stop showing at once, and are left out of the tenant's export. They are removed with their month, some time after, and then cannot be brought back. Until then, lengthening the period again shows them again. Files that rows replaced, or were deleted with, longer ago than the new period are deleted too. |
 
-The confirming button is **Save and remove older history**. After saving: "Retention saved." **Discard** puts the numbers back. See [How retention and the audit log work](../../explanation/sso/how-retention-and-the-audit-log-work) for why the audit log leaves late.
+The confirming button is **Save and remove older history**. After saving: "Retention saved." **Discard changes** puts the numbers back. See [How retention and the audit log work](../../explanation/sso/how-retention-and-the-audit-log-work) for why the audit log leaves late.
 
 ## States
 

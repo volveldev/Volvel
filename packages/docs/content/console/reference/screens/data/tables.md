@@ -66,7 +66,7 @@ The page fills the window. The rows are the one thing that scrolls, with the col
 
 A table that a model builds is a derived table. Its page has a **Derived** tag, a region of facts under the title, **Schema** in place of **Definition**, two more tabs, **History** and **Tests**, and rows that only the model changes. It is described in [Derived tables](derived-table).
 
-A retired table has no tabs. It shows a notice, "This table is retired. It left its definition, so nothing can read or write it, and its N rows are kept." (it goes on to say how the table comes back), with **Bring back** (only for a table managed as files) and **Delete for good**, and its definition below, read only. See Retired tables below.
+A retired table has no tabs. It shows a notice, "This table is retired. It left its definition, so nothing can read or write it, and its N rows are kept." (it goes on to say how the table comes back), with **Restore** (only for a table managed as files) and **Delete for good**, and its definition below, read only. See Retired tables below.
 
 ## Rows
 
@@ -110,11 +110,11 @@ The **Keys** popover lists the main keys. Beyond them: Home and End go to the fi
 
 ### The checked rows bar
 
-When rows are checked, a bar says "N rows checked" and offers **Delete** and **Uncheck all**. **Delete** asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
+When rows are checked, a bar says "N rows chosen" and offers **Delete** and **Choose none**. **Delete** asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
 
 ### The Row inspector
 
-Choosing a row opens the **Row** inspector beside the grid, with the row's ID above its title. It has a field for each column as its type has it, then the three columns the table fills in. Its buttons are **Save row**, **Discard** and **Delete row**. **Delete row** asks "Delete this row? It is removed for everyone. This cannot be undone." Closing the inspector or choosing another row with unsaved changes asks "Leave without saving?" with **Leave** and **Stay**.
+Choosing a row opens the **Row** inspector beside the grid, with the row's ID above its title. It has a field for each column as its type has it, then the three columns the table fills in. Its buttons are **Save row**, **Discard changes** and **Delete row**. **Delete row** asks "Delete this row? It is removed for everyone. This cannot be undone." Closing the inspector or choosing another row with unsaved changes asks "Leave without saving?" with **Leave** and **Stay**.
 
 Two fields have more to them:
 
@@ -184,7 +184,7 @@ Each column has these actions, as buttons, or in one menu (**Actions for X**) on
 
 ### Retired columns
 
-A table with retired columns shows **Retired columns** with **Column**, **Held**, **Still holds** ("N values"), **Bring back** and **Delete for good**. **Bring back** writes the column again with its type, its table and every value its rows may hold; its required, unique and default rules, and its on-delete rule, are not restored. **Delete for good** needs `table:write` and deletes what the column held.
+A table with retired columns shows **Retired columns** with **Column**, **Held**, **Still holds** ("N values"), **Restore** and **Delete for good**. **Restore** writes the column again with its type, its table and every value its rows may hold; its required, unique and default rules, and its on-delete rule, are not restored. **Delete for good** needs `table:write` and deletes what the column held.
 
 ### What stands for a row
 
@@ -224,7 +224,7 @@ A table or column that leaves its definition is retired, by **Retire**, or by a 
 
 | Action | What it does | Needs |
 | --- | --- | --- |
-| **Bring back** | Saves the table's definition again from what the catalog holds: columns, rules, defaults, references, values, who sees rows, what stands for a row and indexes. The descriptions of the table and of its columns are not held and come back empty; retired columns stay retired. A reference whose rows hold IDs no longer in the table is refused, with the column, the table and the number of rows. Only a table managed in the console; a repository table says "Deploying a definition with this name brings it back." | `resource:write` |
+| **Restore** | Saves the table's definition again from what the catalog holds: columns, rules, defaults, references, values, who sees rows, what stands for a row and indexes. The descriptions of the table and of its columns are not held and come back empty; retired columns stay retired. A reference whose rows hold IDs no longer in the table is refused, with the column, the table and the number of rows. Only a table managed in the console; a repository table says "Deploying a definition with this name brings it back." | `resource:write` |
 | **Delete for good** | Asks you to type the table's name. It deletes the table and all its rows, and is audited as `table.purged`. It is refused while another table points to it. | `table:write` |
 
 A retired enum value stays on the rows that hold it, can still be filtered for, and is not offered.
@@ -241,7 +241,7 @@ The screen has no column masks, no computed columns, no validation rules for a r
 | See rows, export **CSV**, and use **See it as** | `data:read` (on the workspace or on the table), held to the table's rules for who sees rows; **See it as** also needs `data_all:read` |
 | **Add row**, edit a cell, **Save row**, **Delete row**, delete checked rows | `data:write` (on the workspace or on the table), held to the rules |
 | See or change every row, past the rules | `data_all:read`, `data_all:write` |
-| **Create table**, change a definition, **Rename table**, **Retire table**, **Bring back** | `resource:write` |
+| **Create table**, change a definition, **Rename table**, **Retire table**, **Restore** | `resource:write` |
 | **Delete for good** (a table or a column) | `table:write` |
 | Upload a file, delete a file | `file:write` (and `data_all:write` to delete) |
 

@@ -8,7 +8,7 @@ An app made in the console is made of pages of widgets that read this workspace'
 
 ## The idea
 
-An app is two resources that go together. The **interface** holds the pages, their widgets and the rules on them. The **app** is what the instance serves at an address, and it names the interface it serves. The **Make an app** dialog makes both, and the **App Builder** list shows them as one row. The interface lives at `screens/<address>` and the app at `<address>`.
+An app is two resources that go together. The **interface** holds the pages, their widgets and the rules on them. The **app** is what the instance serves at an address, and it names the interface it serves. The **Create app** dialog makes both, and the **App Builder** list shows them as one row. The interface lives at `screens/<address>` and the app at `<address>`.
 
 The split is the same as for an app written as code, and once deployed the two kinds are the same thing: both are listed on the **Apps** screen. **Preview** draws the draft with the same component that serves the published app, so what you see there is what a reader sees, with their own rows.
 
@@ -16,7 +16,7 @@ A page is one of four kinds, **Page**, **Record page**, **Side sheet** or **Moda
 
 ## A draft belongs to the workspace
 
-Everything you change in the workbench is saved as a **draft**: a copy of the interface that is not deployed. A draft is not yours. It belongs to the workspace, and anyone who may write there sees it and can change it. The **Make an app** dialog says so: "Other builders of this workspace see the draft; people who use the app see nothing until you publish it."
+Everything you change in the workbench is saved as a **draft**: a copy of the interface that is not deployed. A draft is not yours. It belongs to the workspace, and anyone who may write there sees it and can change it. The **Create app** dialog says so: "Other builders of this workspace see the draft; people who use the app see nothing until you publish it."
 
 Two builders in one draft could silently replace each other's work, so every save says which version of the draft it was made on, its revision. If another builder saved after you opened the app, the save is refused and nothing of theirs is overwritten. The workbench shows a notice and leaves what you changed on the screen, unsaved, until you load their version. Nothing is merged.
 
@@ -36,7 +36,7 @@ flowchart LR
 
 **Publish** deploys two things: the interface and the app that serves it. It does not deploy a table you drafted, a script, or another app. It is deployed with the message "Deploy" and the app's title, and the live app keeps working until the deploy finishes. Before it does, the publish check says what would fail and what is worth knowing, using the workspace as it is now: whether the tables, flows, scripts and groups that the app names exist, whether each action is complete, and what the control plane would refuse.
 
-A dev workspace is where apps are built. A production workspace is read only for apps, and an app arrives there when a version is promoted. That is why **App Builder** in production has no **Make an app**, **Rename** or **Remove**.
+A dev workspace is where apps are built. A production workspace is read only for apps, and an app arrives there when a version is promoted. That is why **App Builder** in production has no **Create app**, **Rename** or **Remove**.
 
 The canvas never runs a button. **Preview** does, and it really changes this workspace's rows, so look at what a button does before you press it.
 
@@ -56,7 +56,7 @@ An app is managed in the console or in the repository. A repository app is shown
 
 - **Who may open an app.** The builder has no setting for it. It is set on the **Apps** screen, under **Share**.
 - **A theme for one app.** The builder has no color or theme setting.
-- **Unpublish.** The list has **Remove**, which drafts the removal of the interface and its app, and **Discard draft**, which drops edits. It does not switch a published app off.
+- **Unpublish.** The list has **Delete**, which drafts the removal of the interface and its app, and **Delete draft**, which drops edits. It does not switch a published app off.
 - **Filters or rules on a page.** A page has neither: filters are widgets, and who sees what is set on a widget.
 
 ## How it fits

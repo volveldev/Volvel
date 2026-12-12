@@ -152,7 +152,10 @@ function InstanceAccountList() {
           api.post(BASE, { name, ...(description ? { description } : {}), role }),
         done: (made, values) => ({
           message: `${values.name} is made. Give it a key next.`,
-          link: { label: "Make a key", href: `${BASE}/${(made as { id: string }).id}?tab=keys` },
+          link: {
+            label: "Create API key",
+            href: `${BASE}/${(made as { id: string }).id}?tab=keys`,
+          },
         }),
       }}
     />
@@ -236,7 +239,7 @@ function InstanceAccountPage({ id }: { id: string }) {
               columns={keyColumns}
               empty={{ title: "No keys yet", text: "It cannot be used until it has a key." }}
               create={{
-                action: "Make a key",
+                action: "Create API key",
                 fields: [
                   { name: "name", label: "Name", placeholder: "Monitor on the metrics host" },
                   keyExpiryField,

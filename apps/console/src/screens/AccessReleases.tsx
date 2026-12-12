@@ -232,7 +232,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
     }
     return row.status === "applied" && mayChange ? (
       <Button size="small" onClick={() => back(row)}>
-        Go back to this
+        Roll back to this
       </Button>
     ) : null;
   };
@@ -277,7 +277,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
     }
     const removing = removes.length > 0;
     const sure = await ask.confirm({
-      title: `Go back to access change ${release.number}?`,
+      title: `Roll back to access change ${release.number}?`,
       text: (
         <span className="flex flex-col gap-2">
           <Changes
@@ -310,7 +310,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
           ) : null}
         </span>
       ),
-      action: "Go back",
+      action: "Roll back to this",
       danger: removing,
     });
     if (!sure) return;

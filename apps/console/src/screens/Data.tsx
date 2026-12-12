@@ -749,17 +749,17 @@ function RowsBrowser(
       {checked.size > 0 && canBatch ? (
         <div
           role="toolbar"
-          aria-label="What to do with the checked rows"
+          aria-label="What to do with the chosen rows"
           className="flex flex-wrap items-center gap-3 rounded-control bg-action-soft px-3 py-2"
         >
           <span className="text-body-sm font-medium">
-            {checked.size} {checked.size === 1 ? "row" : "rows"} checked
+            {checked.size} {checked.size === 1 ? "row" : "rows"} chosen
           </span>
           <Button size="small" variant="danger" onClick={() => void deleteChecked()}>
-            Delete
+            {checked.size === 1 ? "Delete the row" : `Delete ${checked.size} rows`}
           </Button>
           <Button size="small" variant="quiet" onClick={() => setChecked(new Set())}>
-            Uncheck all
+            Choose none
           </Button>
         </div>
       ) : null}
@@ -1604,7 +1604,7 @@ function RowEditor({
                 setErrors({});
               }}
             >
-              Discard
+              Discard changes
             </Button>
           ) : null}
         </div>
@@ -2351,7 +2351,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
           This table is retired. It left its definition, so nothing can read or write it, and its{" "}
           {counted(data.rowCount, "row")} {data.rowCount === 1 ? "is" : "are"} kept.{" "}
           {draft && !draft.deleted
-            ? "A draft brings it back: deploy it to use the table again."
+            ? "A draft restores it: deploy it to use the table again."
             : data.managedIn === "ui"
               ? "Bring it back to use it again, with its columns, its rows and who sees them as they were. Bringing it back is a draft, deployed as any other change."
               : "Deploying a definition with this name brings it back."}
@@ -2511,7 +2511,7 @@ function BringBackButton({
             body: bodyOfRetired(table),
           });
           notify.success(
-            `A draft brings ${table.name} back, with its rows. Deploy it to use the table again.`,
+            `A draft restores ${table.name}, with its rows. Deploy it to use the table again.`,
           );
           onDone();
         } catch (error) {
@@ -2521,7 +2521,7 @@ function BringBackButton({
         }
       }}
     >
-      Bring back
+      Restore
     </Button>
   );
 }
@@ -3622,12 +3622,12 @@ function Definition({
                                     : {}),
                                 };
                               },
-                              { label: `bringing back ${row.name}` },
+                              { label: `restoring ${row.name}` },
                             ),
                           )
                         }
                       >
-                        Bring back
+                        Restore
                       </Button>
                     ) : null}
                     <PurgeButton
@@ -3830,8 +3830,9 @@ function Definition({
             kind="table"
             path={path}
             noun="table"
+            verb="Retire"
             state="deployed"
-            then="Deployed, the table is retired: its rows are kept, and nothing can read or write them until it is brought back."
+            then="Deployed, the table is retired: its rows are kept, and nothing can read or write them until it is restored."
             onDone={reload}
           />
         </section>

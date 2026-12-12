@@ -33,7 +33,7 @@ Choosing a row opens the **Member** inspector. It shows the member's **Email**, 
 | Button | What it does |
 | --- | --- |
 | **View access** | Opens the member's page: everything they may do, and what gives it. See below. |
-| **Make a password reset link** | Asks "Make a password reset link for …?", then makes a one-time link. See [Password reset links](#password-reset-links). |
+| **Create a password reset link** | Asks "Create a password reset link for …?", then makes a one-time link. See [Password reset links](#password-reset-links). |
 | **Suspend** / **Resume** | **Suspend** asks "Suspend …?" ("They hold nothing in this tenant until they are resumed. What they were given is kept, and so is whatever they hold in other tenants.") and then suspends. **Resume** acts at once. |
 | **Remove** | Asks "Remove … from this tenant? Their access here is removed too." and removes them. |
 
@@ -61,7 +61,7 @@ When [approval by a second person](access-changes) is on, a notice in the dialog
 
 ### Password reset links
 
-**Make a password reset link** is how a member's password is reset. Nobody sees or sets the password: whoever opens the link chooses it.
+**Create a password reset link** is how a member's password is reset. Nobody sees or sets the password: whoever opens the link chooses it.
 
 - The link works once and runs out after 2 hours. A link made earlier and not yet used stops working when a new one is made.
 - Where the instance sends mail, the link is emailed to the member and the dialog says "It was emailed to <email>. It works once, until <time>. You are not shown it." Where it does not, the dialog **Password reset link** shows the link once, with a copy control, and says "This instance sends no mail, so pass the link on yourself."
@@ -103,7 +103,7 @@ A service account has the same page, from its own screen: see [Service accounts]
 | Empty | "No members yet", "Add the people who work in this tenant." |
 | No match | "No member matches that search". |
 | Not loaded | The list's error state, with a retry. |
-| Read only | A line says what you can see and that **member:write** is needed. **Add member** is disabled. In the inspector the buttons **Make a password reset link**, **Suspend**, **Resume** and **Remove** are disabled, with the reason as their tooltip. **View access** stays on. |
+| Read only | A line says what you can see and that **member:write** is needed. **Add member** is disabled. In the inspector the buttons **Create a password reset link**, **Suspend**, **Resume** and **Remove** are disabled, with the reason as their tooltip. **View access** stays on. |
 | Refused: the last admin | "That would leave the tenant with nobody who can change its access. Give someone else the tenant admin role first." Suspending or removing the last member who holds `binding:write` at the tenant, directly or through a group, is refused. |
 
 ## Permissions
@@ -111,7 +111,7 @@ A service account has the same page, from its own screen: see [Service accounts]
 | Action | Needs |
 | --- | --- |
 | See the list and a member's inspector | `member:read` |
-| **Add member**, **Suspend**, **Resume**, **Remove**, **Make a password reset link** | `member:write` |
+| **Add member**, **Suspend**, **Resume**, **Remove**, **Create a password reset link** | `member:write` |
 | Give a role in **Add member** | `binding:write` at the place chosen, as well |
 | **View access** for someone else | `binding:read` |
 | **What I may do here**, your own page | Nothing: it is open to the member it is about |

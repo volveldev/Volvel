@@ -138,7 +138,7 @@ The provider can push people and groups over SCIM. See [Provision people with SC
 | Part | What it shows |
 | --- | --- |
 | **SCIM base address** | The address to give the provider, with **Copy the address**. |
-| **Tokens**, **Make a token** | A table of **Name**, **Begins**, **Made**, **Expires** (or "Never"), **Last used** (or "Never"), **Status** (**active** or **expired**) and **Revoke**. **Make a token** asks for a **Name** and when it expires, and shows the token once. |
+| **Tokens**, **Create token** | A table of **Name**, **Begins**, **Made**, **Expires** (or "Never"), **Last used** (or "Never"), **Status** (**active** or **expired**) and **Revoke**. **Create token** asks for a **Name** and when it expires, and shows the token once. |
 | **How pushes are taken** | **The name the provider signs a person in by is pushed as**: **Not pushed: tie each person at their first sign-in**, **externalId** or **userName**. For a tenant's provider: **A person's groups come from**, **What each sign-in says** or **The groups the provider pushes**, and, with the second, **Make a group here for each pushed group that nothing maps yet**. Saved with the save bar. |
 | **What has been pushed** | **People**, **Of them, turned off**, **Groups** (not on the instance's provider) and **Last change**. |
 | **People pushed** | Chips **All**, **Active** and **Turned off** with counts; **Person**, **Email**, **State**, **Last change**. A page holds 200; **Load more**. Empty: "Nobody pushed yet". |

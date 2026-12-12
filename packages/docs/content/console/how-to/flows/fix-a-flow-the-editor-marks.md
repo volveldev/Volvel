@@ -12,7 +12,7 @@ By the end the flow will have nothing to fix, and a deploy and a test run will t
 ## Before you start
 
 - A flow open in the editor, in a dev workspace, and `resource:write`. See [Draw and deploy a flow](draw-and-deploy-a-flow).
-- The examples use Fernhill's flow `inventory/reorder`, in the Sandbox: its step `quote` returns `unit_price`, `total`, `amount`, `needs_approval` and `lead_days`, and `place` hands `quote.total` to the script that places the order. To follow them, change `total: quote.total` of `place` to `quote.price` first, and press **Discard draft** at the end.
+- The examples use Fernhill's flow `inventory/reorder`, in the Sandbox: its step `quote` returns `unit_price`, `total`, `amount`, `needs_approval` and `lead_days`, and `place` hands `quote.total` to the script that places the order. To follow them, change `total: quote.total` of `place` to `quote.price` first, and press **Delete draft** at the end.
 
 ## Find what is marked
 

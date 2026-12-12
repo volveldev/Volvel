@@ -41,7 +41,7 @@ With none ticked, **Deploy** takes every draft. If some were saved more than a d
 2. Press **Delete draft**, or **Delete N drafts**, in the confirmation. The resource goes back to its deployed version. A new resource is not created.
 :::
 
-A copy of the draft stays in its history. **Earlier** on its row lists the saves, and **Bring back** makes one the draft again.
+A copy of the draft stays in its history. **Earlier** on its row lists the saves, and **Restore** makes one the draft again.
 
 ## Deploy one change from its editor
 

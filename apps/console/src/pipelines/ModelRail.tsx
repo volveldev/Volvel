@@ -355,7 +355,7 @@ export function draftChanges(deployed: ModelBody | undefined, now: ModelBody): s
 
 /**
  * The Draft card (board 06): what differs from what is deployed, in the words of the rail's
- * sections, with Compare with deployed (F10). Discard draft is under its ⋯ (F9).
+ * sections, with Compare with deployed (F10). Delete draft is under its ⋯ (F9).
  */
 export function RailDraft({
   state,
@@ -366,7 +366,7 @@ export function RailDraft({
   state: "new" | "changed" | "removed";
   changes: readonly string[];
   onCompare?: (() => void) | undefined;
-  /** The ⋯ menu's items: Discard draft. */
+  /** The ⋯ menu's items: Delete draft. */
   more: { label: string; onSelect: () => void; danger?: boolean }[];
 }) {
   const said =

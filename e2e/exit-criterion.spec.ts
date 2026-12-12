@@ -432,9 +432,9 @@ test("she publishes an app over a table, and two groups of end users see it diff
 
   // The app is made in the builder, with no code.
   await ada.goto(`${link}/screens`);
-  await ada.getByRole("button", { name: "Make an app" }).first().click();
+  await ada.getByRole("button", { name: "Create app" }).first().click();
   await ada.getByRole("dialog").getByLabel("Name").fill("Bills desk");
-  await ada.getByRole("dialog").getByRole("button", { name: "Make the app" }).click();
+  await ada.getByRole("dialog").getByRole("button", { name: "Create app" }).click();
   await expect(ada).toHaveURL(/\/screens\/screens\/bills-desk$/);
   // The page is written through the API: the inspector that places a table and a stat is
   // walked in phase-25.spec.ts, which is where its steps belong.

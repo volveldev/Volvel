@@ -1444,7 +1444,7 @@ export function FlowEditor({
         },
       },
       {
-        label: "Select every step",
+        label: "Choose every step",
         onSelect: () => setNodes((before) => before.map((node) => ({ ...node, selected: true }))),
       },
       { label: "Fit the flow in view", onSelect: () => fitFlow(glide(200)) },

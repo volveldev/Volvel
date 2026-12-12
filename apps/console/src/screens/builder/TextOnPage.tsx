@@ -115,7 +115,7 @@ export function TextOnPage({
               Keep writing
             </Button>
             <Button size="small" onClick={onCancel}>
-              Discard
+              Discard changes
             </Button>
           </>
         ) : (

@@ -565,7 +565,7 @@ function EditableCell<Row extends Record<string, unknown>>({
  * | Page Up, Page Down | Ten rows |
  * | Enter, F2 | Edit the cell; on a heading, sort by it; on a cell that cannot be edited, choose the row |
  * | Escape | Leave an edit and put back what was there |
- * | Space | Check or uncheck the row |
+ * | Space | Choose the row, or stop choosing it |
  */
 function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row>) {
   const { columns, rows, filters, onFilter, onEdit, checked, onCheck } = props;
@@ -686,7 +686,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
               <th scope="col" className={`${head} sticky left-0 w-8 py-1`} {...cellProps(0, 0)}>
                 <ChooseAll
                   tabIndex={-1}
-                  label="Check every row on this page"
+                  label="Choose every row on this page"
                   // Centred on the line, not set on its baseline: the heading row is as tall as its words, not as a box standing on their baseline.
                   className="align-middle"
                   checked={chosenState(all.filter((key) => checked.has(key)).length, all.length)}
@@ -781,7 +781,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                       <input
                         type="checkbox"
                         tabIndex={-1}
-                        aria-label={`Check row ${key}`}
+                        aria-label={`Choose row ${key}`}
                         className="size-4 accent-(--vx-action)"
                         checked={ticked}
                         onChange={() => toggle(key)}

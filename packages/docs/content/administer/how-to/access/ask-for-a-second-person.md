@@ -42,7 +42,7 @@ The person who asked sees "You asked for this. Someone else approves it." and ca
 
 ### Go back to an earlier change
 
-On an applied change, press **Go back to this**. The dialog lists what it removes under "These are removed:" and what it leaves out because it no longer exists. Confirm with **Go back**. The tenant's groups, service accounts, roles and what they are given become what they were then; who is in each group is not changed. A group or service account that was deleted since comes back empty, and a service account without keys. When approval is on, going back is itself a change that waits.
+On an applied change, press **Roll back to this**. The dialog lists what it removes under "These are removed:" and what it leaves out because it no longer exists. Confirm with **Roll back to this**. The tenant's groups, service accounts, roles and what they are given become what they were then; who is in each group is not changed. A group or service account that was deleted since comes back empty, and a service account without keys. When approval is on, going back is itself a change that waits.
 
 ### Turn it off
 
@@ -50,7 +50,7 @@ Press **Stop asking for a second person** and confirm. Changes apply at once fro
 
 ### If it does not work
 
-If **Approve**, **Decline** or **Go back to this** are missing, you lack `access:write`: the row says "You may read this, not answer it."
+If **Approve**, **Decline** or **Roll back to this** are missing, you lack `access:write`: the row says "You may read this, not answer it."
 
 ## Related
 

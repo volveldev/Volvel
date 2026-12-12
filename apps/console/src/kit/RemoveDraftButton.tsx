@@ -15,22 +15,28 @@ export type RemoveResult = "discarded" | "removed" | "kept";
 export type RemoveState = "draft" | "deployed" | "repository" | "removed";
 
 /** The words a person reads: what it does, said before it is done. */
-export function removeWords(state: RemoveState, noun: string, then?: string) {
+export function removeWords(
+  state: RemoveState,
+  noun: string,
+  then?: string,
+  /** What removing it does, when it is not "Delete": a table is retired, its rows kept. */
+  verb: "Delete" | "Retire" = "Delete",
+) {
   const draft = state === "draft";
   if (state === "removed")
     return {
       title: `Keep this ${noun}?`,
       text: `This throws away the draft that removes it. The ${noun} stays as it was last deployed.`,
-      action: "Keep",
+      action: `Keep this ${noun}`,
       button: `Keep this ${noun}`,
     };
   return {
-    title: draft ? "Discard this draft?" : `Remove this ${noun}?`,
+    title: draft ? "Delete this draft?" : `${verb} this ${noun}?`,
     text: draft
-      ? `The ${noun} goes back to how it was last deployed. One that was never deployed is gone.`
-      : `This saves a draft that removes it. Nothing changes until that draft is deployed.${then ? ` ${then}` : ""}`,
-    action: draft ? "Discard" : "Remove",
-    button: draft ? "Discard draft" : "Remove",
+      ? `The ${noun} goes back to its deployed version. One that was never deployed is not created. A copy of the draft stays in its history.`
+      : `This saves a draft that ${verb === "Retire" ? "retires" : "deletes"} it. Nothing changes until that draft is deployed.${then ? ` ${then}` : ""}`,
+    action: draft ? "Delete draft" : verb === "Delete" ? "Delete" : `${verb} ${noun}`,
+    button: draft ? "Delete draft" : verb === "Delete" ? "Delete" : `${verb} ${noun}`,
   };
 }
 
@@ -45,6 +51,8 @@ interface RemoveOptions {
   also?: { kind: string; path: string }[];
   /** More that a person should know first, said after the standard text. */
   then?: string;
+  /** "Retire" for a table, whose rows are kept. */
+  verb?: "Delete" | "Retire";
   onDone: (result: RemoveResult) => void;
 }
 
@@ -61,10 +69,11 @@ export function useRemoveDraft({
   state,
   also = [],
   then,
+  verb,
   onDone,
 }: RemoveOptions) {
   const [busy, setBusy] = useState(false);
-  const words = removeWords(state, noun, then);
+  const words = removeWords(state, noun, then, verb);
   const draft = state === "draft" || state === "removed";
   const run = async (opener?: HTMLElement | null) => {
     const settle = keepPlace(opener ?? null);

@@ -1617,14 +1617,14 @@ export function Workers({ base }: { base: string }) {
                 pool.id
                   ? [
                       {
-                        label: "Remove the pool",
+                        label: "Delete the pool",
                         danger: true,
                         onSelect: async () => {
                           const label = pool.name ?? "Default pool";
                           const sure = await ask.confirm({
-                            title: `Remove the pool "${label}"?`,
-                            text: "Scripts that name it wait until it is made again.",
-                            action: "Remove",
+                            title: `Delete the pool "${label}"?`,
+                            text: "Scripts that name it wait until it is created again.",
+                            action: "Delete the pool",
                             danger: true,
                           });
                           if (!sure) return;

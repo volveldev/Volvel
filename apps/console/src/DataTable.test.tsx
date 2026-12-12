@@ -105,24 +105,24 @@ test("rows are checked by box, by Space, and as a range with Shift, and the batc
     );
   }
   render(<Checked />);
-  fireEvent.click(screen.getByLabelText("Select a"));
-  expect(screen.getByText("1 selected")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Choose a"));
+  expect(screen.getByText("1 chosen")).toBeTruthy();
   // Some chosen: the heading's box is mixed, and a click on it chooses all shown (#752).
-  const all = screen.getByLabelText("Select all shown") as HTMLInputElement;
+  const all = screen.getByLabelText("Choose all shown") as HTMLInputElement;
   expect(all.indeterminate).toBe(true);
   expect(all.getAttribute("aria-checked")).toBe("mixed");
   fireEvent.click(all);
   expect(all.checked).toBe(true);
   fireEvent.click(all);
   expect(all.checked).toBe(false);
-  fireEvent.click(screen.getByLabelText("Select a"));
+  fireEvent.click(screen.getByLabelText("Choose a"));
   const first = screen.getByRole("grid").querySelector('[tabindex="0"]') as HTMLElement;
   first.focus();
   fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true });
   await act(frame);
   fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown", shiftKey: true });
   await act(frame);
-  expect(screen.getByText("3 selected")).toBeTruthy();
+  expect(screen.getByText("3 chosen")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel 3" })).toBeTruthy();
   fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
   expect(screen.queryByText(/selected$/)).toBeNull();
@@ -146,9 +146,9 @@ test("Shift and a click checks every row from the last one checked", () => {
     );
   }
   render(<Checked />);
-  fireEvent.click(screen.getByLabelText("Select a"));
-  fireEvent.click(screen.getByLabelText("Select c"), { shiftKey: true });
-  expect(screen.getByText("3 selected")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Choose a"));
+  fireEvent.click(screen.getByLabelText("Choose c"), { shiftKey: true });
+  expect(screen.getByText("3 chosen")).toBeTruthy();
   expect(screen.getByText("a b c")).toBeTruthy();
 });
 
@@ -247,7 +247,7 @@ test("Shift+J and Shift+K check the rows they pass, as the shortcut sheet says (
   await act(frame);
   fireEvent.keyDown(document.activeElement as Element, { key: "J", shiftKey: true });
   await act(frame);
-  expect(screen.getByText("3 selected")).toBeTruthy();
+  expect(screen.getByText("3 chosen")).toBeTruthy();
 });
 
 test("NARROW-1: a table keeps a width its columns can be read in and wraps long text, so cells never run under the next", () => {

@@ -91,7 +91,7 @@ test("For each's Items: Pick offers the lists, greys the rest with why, and sets
   // By keyboard: from the field, Tab reaches Pick next, and Enter opens the picker on its search.
   await items.focus();
   await page.keyboard.press("Tab");
-  const pick = aside.getByRole("button", { name: "Pick a list for Items" });
+  const pick = aside.getByRole("button", { name: "Choose a list for Items" });
   await expect(pick).toBeFocused();
   await page.keyboard.press("Enter");
   const picker = page.getByRole("region", { name: "Items: pick a list" });
@@ -168,7 +168,7 @@ test("on a phone the picker is a sheet from the bottom with rows a thumb can tak
 }) => {
   test.setTimeout(120_000);
   const { page, aside } = await open(browser, 390, "phone", "each");
-  await aside.getByRole("button", { name: "Pick a list for Items" }).click();
+  await aside.getByRole("button", { name: "Choose a list for Items" }).click();
   const picker = page.getByRole("region", { name: "Items: pick a list" });
   const first = picker.getByRole("group", { name: "Lists you can use here" }).getByRole("option");
   await first.first().waitFor({ timeout: 15_000 });

@@ -75,7 +75,7 @@ When it works, the screen moves to **Deploy to dev**, and a message says "Deploy
 
 ### Earlier saves of a draft
 
-**Earlier** opens the sheet "Earlier versions of *path*": "Each save keeps what it replaced. Bringing one back makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Bring back**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
+**Earlier** opens the sheet "Earlier versions of *path*": "Each save keeps what it replaced. Restoring one makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Restore**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
 
 ### States of the step
 
@@ -199,7 +199,7 @@ An editor's **Deploy** menu has two entries.
 | **This change only** | Checks the draft alone, as a full deploy would, and deploys only it. If it cannot be deployed alone, a dialog says "*path* cannot be deployed alone" with the reason and **Review all drafts**. When it works: "Deployed *path* as version N." with **Promote to *name*** when the workspace has a link. |
 | **Review all drafts** | Opens this screen. |
 
-An editor's **Discard draft** goes back to how the resource was last deployed ("Discard this draft?"). **Remove** on a deployed resource saves a draft that removes it ("Remove this *kind*?": nothing changes until that draft is deployed), and **Keep this *kind*** takes that draft back. A resource that the repository's code defines has no remove button: it is removed there.
+An editor's **Delete draft** goes back to how the resource was last deployed ("Delete this draft?"). **Delete** on a deployed resource saves a draft that removes it ("Remove this *kind*?": nothing changes until that draft is deployed), and **Keep this *kind*** takes that draft back. A resource that the repository's code defines has no remove button: it is removed there.
 
 The command palette has a group **This release** with the command **Deploy N changes** (or **Deploy N chosen drafts**) while the step can deploy. There is no keyboard shortcut for it.
 

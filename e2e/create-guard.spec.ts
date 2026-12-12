@@ -2,7 +2,7 @@ import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
- * A create never overwrites (phase 22, M3): "Make an app" with the name of an app that
+ * A create never overwrites (phase 22, M3): "Create app" with the name of an app that
  * is already there is refused on the address, and the existing app is as it was.
  */
 
@@ -75,11 +75,11 @@ test("making an app at an address that is taken is refused, and the existing app
   const before = await call(page, "GET", `${W}/drafts/screens/sales`);
 
   await page.goto(`/t/${tenant.id}/workspaces/${dev.id}/screens`);
-  await page.getByRole("button", { name: "Make an app" }).first().click();
+  await page.getByRole("button", { name: "Create app" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Sales");
   await expect(dialog.getByLabel("Address")).toHaveValue("sales");
-  await dialog.getByRole("button", { name: "Make the app" }).click();
+  await dialog.getByRole("button", { name: "Create app" }).click();
 
   await expect(dialog.getByText("Something already exists at this path.")).toBeVisible();
   // What was typed is kept, and no app was opened.

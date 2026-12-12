@@ -58,7 +58,7 @@ An image of another type is refused with "Choose a PNG, JPEG or WebP image." and
 
 ## Saving
 
-The portal switch and the theme are saved together, with the save bar. :kbd[Ctrl+S] or :kbd[⌘S] saves, **Discard** puts the fields back, and leaving with unsaved changes asks first. After saving: "Branding saved. The portal and apps show it from their next page."
+The portal switch and the theme are saved together, with the save bar. :kbd[Ctrl+S] or :kbd[⌘S] saves, **Discard changes** puts the fields back, and leaving with unsaved changes asks first. After saving: "Branding saved. The portal and apps show it from their next page."
 
 ## States
 

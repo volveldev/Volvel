@@ -1034,3 +1034,66 @@ test("every hand-made button looks like a button, or says what else it is (#736)
   }
   expect(found).toEqual([]);
 });
+
+/**
+ * A button says what happens, with one verb for one act (#753, "Buttons and actions" in
+ * `.claude/skills/simple-english/volvel.md`). The words that list replaced are refused in every
+ * string of the console and of the packages' sources: a label, a title, an action, a toast. A
+ * comment, a stored value and a test are not read. The API reason `set_aside` is a stored value.
+ */
+test("no button says a word the verb list replaced (#753)", () => {
+  const root = resolve(here, "../../..");
+  const replaced: [RegExp, string][] = [
+    [/\bset(s|ting)? (it |them |this draft |that draft |the draft |drafts )?aside\b/i, "Delete"],
+    [/\bBring(ing)? (it |one |them )?back\b/, "Restore"],
+    [/\bTake out\b/, "Remove"],
+    [/\bThrow away\b/i, "Delete"],
+    [/\bLook again\b/, "Try again"],
+    [/\bGo back to (this|access change)\b/, "Roll back"],
+    [/^Discard( draft)?$|\bDiscard (this )?draft\b/, "Delete draft, or Discard changes"],
+    [/\bSelect (all|every)\b|^Select \$\{|\d selected$|\} selected\b/, "Choose"],
+    [/\bCheck (every row|the row|row \$\{)|\bUncheck all\b|\brows? checked\b/, "Choose"],
+    [/^Pick$|\bPick (a|an|one of) /, "Choose"],
+    [/^Make (a|an|the|new|recovery|link)\b/, "Create"],
+  ];
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      if (["node_modules", "dist", "build"].includes(entry.name)) return [];
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return walk(path);
+      return /\.tsx?$/.test(entry.name) && !/\.(test|suite)\.tsx?$/.test(entry.name) ? [path] : [];
+    });
+  const dirs = [
+    join(root, "apps/console/src"),
+    ...readdirSync(join(root, "packages"))
+      .map((name) => join(root, "packages", name, "src"))
+      .filter((dir) => existsSync(dir)),
+  ];
+  const found: string[] = [];
+  for (const dir of dirs) {
+    for (const path of walk(dir)) {
+      if (path.endsWith("enforce.test.ts")) continue;
+      readFileSync(path, "utf8")
+        .split("\n")
+        .forEach((line, index) => {
+          if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+          const strings: string[] = [];
+          for (const one of line.matchAll(/"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g))
+            strings.push((one[1] ?? one[2] ?? "").trim());
+          for (const one of line.matchAll(/>([^<>{}]+)</g)) strings.push((one[1] ?? "").trim());
+          // JSX text alone on its line, between a tag above and one below.
+          if (/^\s*[A-Z][^<>{}=;()]*$/.test(line) && !/^\s*[A-Z]\w*(\.|,)/.test(line))
+            strings.push(line.trim());
+          for (const text of strings) {
+            // A label: a few words, not a sentence. Paragraphs are left as they are (#753).
+            if (text.split(/\s+/).length > 7 || /[.:;]$/.test(text)) continue;
+            for (const [word, instead] of replaced) {
+              if (word.test(text))
+                found.push(`${where(path)}:${index + 1} says "${text}": use ${instead}`);
+            }
+          }
+        });
+    }
+  }
+  expect(found).toEqual([]);
+});

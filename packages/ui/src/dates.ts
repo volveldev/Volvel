@@ -103,7 +103,7 @@ export function dateOrder(locale: string): ("d" | "m" | "y")[] {
 
 /**
  * What an empty date box says, as a hint and never as a value: the shape the locale writes
- * ("mm/dd/yyyy", "dd.mm.yyyy"), with " hh:mm" for a date and time. "Pick a date" where the
+ * ("mm/dd/yyyy", "dd.mm.yyyy"), with " hh:mm" for a date and time. "Choose a date" where the
  * locale cannot say it.
  */
 export function datePattern(locale: string, withTime: boolean): string {
@@ -127,10 +127,10 @@ export function datePattern(locale: string, withTime: boolean): string {
                 : "",
       )
       .join("");
-    if (!/dd/.test(words) || !/mm/.test(words) || !/yyyy/.test(words)) return "Pick a date";
+    if (!/dd/.test(words) || !/mm/.test(words) || !/yyyy/.test(words)) return "Choose a date";
     return withTime ? `${words} hh:mm` : words;
   } catch {
-    return "Pick a date";
+    return "Choose a date";
   }
 }
 

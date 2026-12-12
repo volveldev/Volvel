@@ -621,7 +621,7 @@ export function StepPicker({
                 disabled={busy}
                 className="min-h-11 rounded-control bg-action px-3 font-medium text-action-ink disabled:opacity-60 sm:min-h-8"
               >
-                {busy ? "Making it…" : "Make it and add the step"}
+                {busy ? "Creating it…" : "Create it and add the step"}
               </button>
             </div>
           </form>

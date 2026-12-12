@@ -21,7 +21,7 @@ The title is **Import a tenant**. The description reads "Brings a tenant exporte
 
 | Control | What it does |
 | --- | --- |
-| **Uploads that wait** | Shown above the form when files were uploaded and not yet imported. "Checked and not imported yet. Each is kept for an hour after it came, then removed." Each shows the tenant's name, the file's name and size, and "kept until TIME". The list survives a reload. **Open** goes to the Check step for that file. **Throw away** asks "Throw away FILE? The file is removed from the instance. The export it came from is not touched." A file kept by another replica of the control plane shows "Another replica keeps the file: upload it again" and offers only **Throw away**. |
+| **Uploads that wait** | Shown above the form when files were uploaded and not yet imported. "Checked and not imported yet. Each is kept for an hour after it came, then removed." Each shows the tenant's name, the file's name and size, and "kept until TIME". The list survives a reload. **Open** goes to the Check step for that file. **Delete** asks "Delete?": "FILE is deleted from the instance. The export it came from is not touched." A file kept by another replica of the control plane shows "Another replica keeps the file: upload it again" and offers only **Delete**. |
 | **Export file** | A file chooser for a `.tar` export. Required. |
 | **Its passphrase** | Optional here. "With it, the check also says whether it opens the file." Sent in the header `x-export-passphrase`, not in the address. |
 | **Upload and check** | Uploads the file (the button says "Uploading…") and opens the Check step. |
@@ -108,7 +108,7 @@ A staged file is kept for 1 hour from the upload. A replica that did not receive
 
 | Action | Needs |
 | --- | --- |
-| Upload, **Open**, **Check again**, **Import tenant**, **Throw away** | `tenant:write` at the instance. |
+| Upload, **Open**, **Check again**, **Import tenant**, **Delete** | `tenant:write` at the instance. |
 
 The screen is not grayed for a person without it: the server refuses with a 403 and the reason.
 

@@ -26,7 +26,7 @@ What each step and start takes is in [Flow steps](../../../reference/flows/steps
 | **Undo**, **Redo** | Step back and forward. The tooltip names the change, such as "Undo: Add approve". Undo holds 100 steps, and typing in one field within a second is one step. The selection is not undone. |
 | **Test** | Opens and closes the test panel: under the canvas on a laptop, in the sheet on a phone or a tablet. See [Test runs](#test-runs). |
 | **Name and path** | Changes the flow's path or title, as a draft. Not on a new flow. |
-| **Discard draft** or **Remove** | Throws away the draft, or removes the deployed flow in the draft. A flow the draft removes has **Keep this flow** instead. Not on a new flow. |
+| **Delete draft** or **Delete** | Throws away the draft, or removes the deployed flow in the draft. A flow the draft removes has **Keep this flow** instead. Not on a new flow. |
 | **Save draft** | Saves the flow as a draft. It is enabled while there is something unsaved. |
 | **Deploy** | A menu with **This change only** and **Review all drafts**. It appears once the draft is saved and has no unsaved change. |
 
@@ -88,7 +88,7 @@ The viewport is kept for each flow for the browser session.
 
 ### The step menu and canvas menu
 
-Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename…** and **Remove**. With several chosen the labels say how many. Right-click the canvas: **Paste**, **Select every step** and **Fit the flow in view**.
+Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename…** and **Remove**. With several chosen the labels say how many. Right-click the canvas: **Paste**, **Choose every step** and **Fit the flow in view**.
 
 Copy and paste work between flows. A pasted step whose name is taken gets `_2`. References between the pasted steps follow the new names. Connections to steps that were not copied are dropped, and steps whose name or type is not valid are skipped, and the message says what was skipped.
 
@@ -143,7 +143,7 @@ Type to narrow the list, move with the arrow keys, and press :kbd[Enter] to add 
 
 **Where the new step goes.** From a `+`, it goes between the two steps. With a step chosen, it goes after that step and takes over its next connection; the new step goes on by its own first way out (**next**, the first case of a **Branch**, or **approved** of an **Approval**), and a new **Fail** drops what came after. After a **Branch**, an **Approval** or a **Fail**, with nothing chosen, or for a start, the step goes past the last one, unconnected. It is named after its kind, or a script after the last part of its path, with `_2` when the name is taken. The new step is chosen, and the cursor goes to its first field.
 
-**New script…** asks for **Path of the script** (such as `inventory/check-stock`) and has **Back** and **Make it and add the step**. It says "Made *script*. Its input is what *a* gives it." with **Open script**. Each input of the step is already filled from the step before.
+**New script…** asks for **Path of the script** (such as `inventory/check-stock`) and has **Back** and **Create it and add the step**. It says "Made *script*. Its input is what *a* gives it." with **Open script**. Each input of the step is already filled from the step before.
 
 ## The inspector
 
@@ -245,7 +245,7 @@ The editor has no comments, no frames, no pinned data, no way to switch a step o
 
 | Action | Needs |
 | --- | --- |
-| Add and change steps, save a draft, **Remove**, **Discard draft** | `resource:write` |
+| Add and change steps, save a draft, **Delete**, **Delete draft** | `resource:write` |
 | **Test** | `run:write` and `flow_run:write`, and `code:write` while code is among the drafts the test builds with |
 | **Approve as me**, **Refuse as me** | `flow_run:write`, and being the person who started the test |
 | **Stop** | `flow_run:write` |

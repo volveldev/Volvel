@@ -49,7 +49,7 @@ The test is made by a worker of the pool. With none online it exits 5 at once, a
 
 ## Take a pool away
 
-A pool with a credential that is not revoked cannot be removed: "Revoke the credentials that serve this pool first." Revoke each credential: **Revoke** asks `Revoke "<name>"? A worker using it stops.` and the credential shows **Revoked**. Then open the pool's row menu and choose **Remove the pool**. It asks `Remove the pool "<name>"?` and says "Scripts that name it wait until it is made again."
+A pool with a credential that is not revoked cannot be removed: "Revoke the credentials that serve this pool first." Revoke each credential: **Revoke** asks `Revoke "<name>"? A worker using it stops.` and the credential shows **Revoked**. Then open the pool's row menu and choose **Delete the pool**. It asks `Delete the pool "<name>"?` and says "Scripts that name it wait until it is made again."
 
 ## If it does not work
 

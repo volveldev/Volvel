@@ -89,8 +89,8 @@ test("the address, the tokens and what was pushed are shown, and a new token onc
   expect(screen.getByText("Of them, turned off").parentElement?.textContent).toContain("3");
   expect(screen.getByText(/is suspended in this tenant/)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Make a token" }));
-  await answer("Make the token", "Okta");
+  fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+  await answer("Create token", "Okta");
   expect(await screen.findByText("vxp_the-whole-token")).toBeTruthy();
   expect(calls.find((call) => call.method === "POST")).toEqual({
     method: "POST",
@@ -125,7 +125,7 @@ test("how pushes are taken is chosen and saved together, from the save bar (GOV-
   const bar = await screen.findByRole("region", { name: "Unsaved changes" });
   expect(bar.textContent).toContain("how pushes are taken");
   // Discard puts back what was saved.
-  fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "Discard changes" }));
   expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull();
   expect((screen.getByLabelText("A person's groups come from") as HTMLSelectElement).value).toBe(
     "sign_in",
@@ -236,11 +236,11 @@ test("people pushed past the first page say so and load on (GOV-34)", async () =
 
 test("a token is made with a length of life, and the list says when it ends (GOV-P1)", async () => {
   show(<Provisioning root={root} instance={false} audience="members" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a token" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create token" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.input(within(dialog).getByRole("textbox"), { target: { value: "Okta" } });
   fireEvent.change(within(dialog).getByLabelText("Expires"), { target: { value: "90" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make the token" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create token" }));
   expect(await screen.findByText("vxp_the-whole-token")).toBeTruthy();
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({
     name: "Okta",

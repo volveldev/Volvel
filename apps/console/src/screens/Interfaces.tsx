@@ -49,7 +49,7 @@ export function Interfaces({
       {...(may.reason ? { tooltip: may.reason } : {})}
       onClick={() => setCreating(true)}
     >
-      Make an app
+      Create app
     </Button>
   ) : undefined;
 
@@ -205,7 +205,7 @@ export function Interfaces({
                                 : "draft"
                         }
                         also={row.app ? [{ kind: "app", path: row.app }] : []}
-                        then={`The app's address stops serving it once that is deployed.${row.draft && row.deployed ? " The edits not published are replaced by the removal; to drop only them, use Discard draft." : ""}`}
+                        then={`The app's address stops serving it once that is deployed.${row.draft && row.deployed ? " The edits not published are replaced by the removal; to delete only them, use Delete draft." : ""}`}
                         onDone={() => list.reload()}
                       />
                     </span>
@@ -225,7 +225,7 @@ export function Interfaces({
       <Dialog
         open={creating}
         onClose={() => setCreating(false)}
-        title="Make an app"
+        title="Create app"
         description="It starts with one empty page. Other builders of this workspace see the draft; people who use the app see nothing until you publish it."
       >
         <form
@@ -301,7 +301,7 @@ export function Interfaces({
           <div className="mt-1 flex justify-end gap-2">
             <Button onClick={() => setCreating(false)}>Cancel</Button>
             <Button type="submit" variant="primary" loading={busy} disabled={slug(where) === ""}>
-              Make the app
+              Create app
             </Button>
           </div>
         </form>

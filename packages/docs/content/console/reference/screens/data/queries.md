@@ -39,7 +39,7 @@ The header's first line is the query's title, else its path, or "A new query" fo
 | State pill | **Draft, never deployed** for a query that exists only as a draft, **Draft** for a deployed query with a draft that changes it, **Removing** for one a draft removes. "Not saved" when the text has changes you have not saved. |
 | **Name and path** (the pencil) | Opens "Name and path of …". See below. Shown when a query is open. |
 | **Limit** | How many rows a run asks for: **100**, **1,000** or the most a run may give (10,000). It starts at 1,000. Its name is "Limit N rows to return". Shown to someone who may run SQL. |
-| **More** (⋯) | **New query**, which opens an empty editor and asks "Leave without saving?" first when what you typed is not saved; and **Discard draft** or **Remove**. **Discard draft** is offered for a query that has a draft, and asks "Discard this draft?": "The query goes back to how it was last deployed. One that was never deployed is gone." **Remove** is offered for a deployed query with no draft, and asks "Remove this query?": "This saves a draft that removes it. Nothing changes until that draft is deployed." A query managed in the repository says "Managed in the repository: the query is removed there." in place of either. |
+| **More** (⋯) | **New query**, which opens an empty editor and asks "Leave without saving?" first when what you typed is not saved; and **Delete draft** or **Delete**. **Delete draft** is offered for a query that has a draft, and asks "Delete this draft?": "The query goes back to its deployed version. One that was never deployed is not created. A copy of the draft stays in its history." **Delete** is offered for a deployed query with no draft, and asks "Delete this query?": "This saves a draft that deletes it. Nothing changes until that draft is deployed." A query managed in the repository says "Managed in the repository: the query is removed there." in place of either. |
 | **Keep this query** | On the notice of a query a draft removes. It asks "Keep this query?": "This throws away the draft that removes it. The query stays as it was last deployed." |
 | **Save** ▾ | A menu of two. **Save query…** (for a query that has no name) opens "Save this query", with the field **Name, such as reports/fees**; **Save query** (for an open query) saves its text, description and parameters as a draft on the revision you opened. **Save as a model…** opens [Save as a model](#save-as-a-model). Each says under it what it does, or why it cannot now: "Write the query first.", "It is removed in your drafts.", "The repository owns it: take it over first.", or for a model "A model's SQL takes no parameters, and this query has *N* parameters." Not shown when you may not keep queries. |
 | **Run** | Runs the query once and shows the result under it. See [Run](#run). Not shown to someone who may not write SQL and has no deployed query to run by name. |
@@ -52,7 +52,7 @@ Saving says "<path> is saved as a draft. It can be run by name once it is deploy
 
 | Field | What it takes |
 | --- | --- |
-| **Pipeline** | Where the model goes. It starts on the pipeline that builds the first model the query reads, said as "*pipeline* · where the table it reads is built". A query that reads no model starts on **Pick a pipeline**. **Not in a pipeline** and **New pipeline…** are offered too. |
+| **Pipeline** | Where the model goes. It starts on the pipeline that builds the first model the query reads, said as "*pipeline* · where the table it reads is built". A query that reads no model starts on **Choose a pipeline**. **Not in a pipeline** and **New pipeline…** are offered too. |
 | **Name** | The model's name, after its pipeline. It starts as the query's name. |
 
 A sentence says what it builds and what it runs after: "The query stays as it is. The model is a copy of its SQL that builds *path* and runs after *model*." **Create draft and open** makes it; a path in use is said on **Name**.
@@ -137,7 +137,7 @@ Without `sql:read`, **Run** runs a deployed query by name. See Permissions.
 | See the list of saved queries | `resource:read` |
 | Write and run SQL | `sql:read`. A wildcard does not give it. The built-in roles `tenant_admin`, `workspace_admin` and `developer` hold it. |
 | Run a deployed query by name, with no draft and no unsaved change | `data:read` on each table it reads, at the workspace or the table. A query that reads no table needs `data:read` at the workspace. |
-| **Save query**, **Save as a model…**, **Name and path**, **Remove**, **Discard draft** | `resource:write`, in a dev workspace. Saving SQL, or changing it, also needs `sql:read`. |
+| **Save query**, **Save as a model…**, **Name and path**, **Delete**, **Delete draft** | `resource:write`, in a dev workspace. Saving SQL, or changing it, also needs `sql:read`. |
 | See a table's columns in the browser | `data:read` on the table. A person with no standing in the tenant is told nothing. |
 | See the tables' row counts | `table:read` on the workspace. Without it the counts are not shown. |
 

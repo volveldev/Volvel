@@ -288,14 +288,14 @@ test("New script… asks for a path, refuses a taken or malformed one with the r
   fireEvent.click(screen.getByRole("option", { name: /^New script/ }));
   const path = await screen.findByRole("textbox", { name: "Path of the script" });
   fireEvent.change(path, { target: { value: "inventory/check-stock" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make it and add the step" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create it and add the step" }));
   expect((await screen.findByRole("alert")).textContent).toContain("already a script here");
   fireEvent.change(path, { target: { value: "Bad Path" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make it and add the step" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create it and add the step" }));
   expect((await screen.findByRole("alert")).textContent).toContain("lowercase letters");
   expect(onNewScript).not.toHaveBeenCalled();
   fireEvent.change(path, { target: { value: "inventory/reorder" } });
-  fireEvent.click(screen.getByRole("button", { name: "Make it and add the step" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create it and add the step" }));
   await waitFor(() => expect(onNewScript).toHaveBeenCalledWith("inventory/reorder"));
 });
 

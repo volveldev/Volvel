@@ -654,10 +654,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             aria-label="Batch actions"
             className="sticky top-0 layer-sticky flex flex-wrap items-center gap-2 border-line border-b bg-action-soft px-4 py-1.5 md:px-6"
           >
-            <span className="text-meta font-medium">{kept?.size} selected</span>
+            <span className="text-meta font-medium">{kept?.size} chosen</span>
             {batch(new Set(kept))}
             <Button size="small" variant="quiet" onClick={() => onCheck?.(new Set())}>
-              Clear
+              Choose none
             </Button>
           </div>
         ) : null}
@@ -694,7 +694,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                   return (
                     <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
                       <ChooseAll
-                        label="Select all shown"
+                        label="Choose all shown"
                         checked={chosenState(shownChecked, shown.length)}
                         tabIndex={-1}
                         onChange={(all) => toggle(shown.map(rowKey), all)}
@@ -834,7 +834,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                         <td key="check" {...common} className={`${PAD[density]} ${edges} ${ring}`}>
                           <input
                             type="checkbox"
-                            aria-label={`Select ${key}`}
+                            aria-label={`Choose ${key}`}
                             checked={ticked}
                             tabIndex={-1}
                             onClick={(event) => {

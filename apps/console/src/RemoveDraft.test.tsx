@@ -58,9 +58,9 @@ describe("RemoveDraftButton", () => {
         onDone={done}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    const said = await answer("Remove");
-    expect(said).toContain("Remove this script?");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const said = await answer("Delete");
+    expect(said).toContain("Delete this script?");
     expect(said).toContain("Nothing changes until that draft is deployed");
     await waitFor(() => expect(done).toHaveBeenCalledWith("removed"));
     expect(sent("PUT")).toEqual([
@@ -100,8 +100,8 @@ describe("RemoveDraftButton", () => {
         onDone={done}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-    expect(await answer("Discard")).toContain("goes back to how it was last deployed");
+    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    expect(await answer("Delete draft")).toContain("goes back to its deployed version");
     await waitFor(() => expect(done).toHaveBeenCalledWith("discarded"));
     expect(sent("DELETE").map((call) => call.url)).toEqual([
       `${api}/drafts/screens/shop`,
@@ -123,8 +123,8 @@ describe("RemoveDraftButton", () => {
         onDone={done}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-    await answer("Discard");
+    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+    await answer("Delete draft");
     await waitFor(() => expect(done).toHaveBeenCalledWith("discarded"));
   });
 
@@ -141,7 +141,7 @@ describe("RemoveDraftButton", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Keep this flow" }));
-    expect(await answer("Keep")).toContain("stays as it was last deployed");
+    expect(await answer("Keep this flow")).toContain("stays as it was last deployed");
     await waitFor(() => expect(done).toHaveBeenCalledWith("kept"));
     expect(sent("DELETE").map((call) => call.url)).toEqual([`${api}/drafts/orders/sync`]);
     expect(sent("PUT")).toEqual([]);
@@ -159,15 +159,16 @@ describe("RemoveDraftButton", () => {
         onDone={done}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await answer("Cancel");
     expect(done).not.toHaveBeenCalled();
     expect(sent("PUT")).toEqual([]);
   });
 
   test("its words tell a draft, a removal and a deployed one apart", () => {
-    expect(removeWords("draft", "flow").action).toBe("Discard");
-    expect(removeWords("removed", "flow").action).toBe("Keep");
+    expect(removeWords("draft", "flow").action).toBe("Delete draft");
+    expect(removeWords("removed", "flow").action).toBe("Keep this flow");
+    expect(removeWords("deployed", "table", undefined, "Retire").action).toBe("Retire table");
     expect(removeWords("deployed", "flow", "More.").text).toContain("More.");
   });
 });
@@ -191,8 +192,8 @@ describe("where it is used", () => {
     ];
     history.replaceState(null, "", "/?item=orders/sync");
     show(<Flows root={root} link={link} editable />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    await answer("Remove");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await answer("Delete");
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]).toMatchObject({
       url: `${api}/drafts/orders/sync`,
@@ -202,7 +203,7 @@ describe("where it is used", () => {
     history.replaceState(null, "", "/?item=orders/old");
     show(<Flows root={root} link={link} editable />);
     fireEvent.click(await screen.findByRole("button", { name: "Keep this flow" }));
-    await answer("Keep");
+    await answer("Keep this flow");
     await waitFor(() =>
       expect(sent("DELETE").map((call) => call.url)).toContain(`${api}/drafts/orders/old`),
     );
@@ -233,7 +234,7 @@ describe("where it is used", () => {
     expect(
       await screen.findByText(/Managed in the repository: the flow is removed there/),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
   test("the App Builder removes an app with the interface and the app that serves it", async () => {
@@ -257,9 +258,9 @@ describe("where it is used", () => {
     show(<Interfaces root={root} link={link} editable />);
     const table = await screen.findByRole("table", { name: "Apps" }).catch(() => undefined);
     fireEvent.click(
-      await (table ? within(table) : screen).findByRole("button", { name: "Remove" }),
+      await (table ? within(table) : screen).findByRole("button", { name: "Delete" }),
     );
-    expect(await answer("Remove")).toContain("stops serving it");
+    expect(await answer("Delete")).toContain("stops serving it");
     await waitFor(() => expect(sent("PUT")).toHaveLength(2));
     expect(sent("PUT").map((call) => [call.url, (call.body as { kind: string }).kind])).toEqual([
       [`${api}/drafts/screens/shop`, "interface"],
@@ -295,10 +296,10 @@ describe("where it is used", () => {
     history.replaceState(null, "", "/?query=reports/fees");
     show(<Queries root={root} link={link} />);
     // A rare and costly action is under ⋯, not beside Save (POLISH-003, F9; #674).
-    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "More for reports/fees" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
-    await answer("Remove");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await answer("Delete");
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]).toMatchObject({
       url: `${api}/drafts/reports/fees`,
@@ -308,7 +309,7 @@ describe("where it is used", () => {
     history.replaceState(null, "", "/?query=reports/old");
     show(<Queries root={root} link={link} />);
     fireEvent.click(await screen.findByRole("button", { name: "Keep this query" }));
-    await answer("Keep");
+    await answer("Keep this query");
     await waitFor(() =>
       expect(sent("DELETE").map((call) => call.url)).toContain(`${api}/drafts/reports/old`),
     );
@@ -348,8 +349,8 @@ describe("where it is used", () => {
     const more = await screen.findByRole("button", { name: "More for reports/fresh" });
     more.focus();
     fireEvent.click(more);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
-    await answer("Discard");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete draft" }));
+    await answer("Delete draft");
     await waitFor(() => expect(location.search).toBe(""));
     // The button went with the query: the keyboard is not left on the page body.
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
@@ -413,8 +414,8 @@ describe("where it is used", () => {
       },
     ];
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    await answer("Remove");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await answer("Delete");
     await waitFor(() => expect(sent("PUT")).toHaveLength(1));
     expect(sent("PUT")[0]).toMatchObject({
       url: `${api}/drafts/orders/sync`,
@@ -511,10 +512,10 @@ describe("WLK-09a: the keyboard keeps its place", () => {
         onDone={() => {}}
       />,
     );
-    const button = screen.getByRole("button", { name: "Discard draft" });
+    const button = screen.getByRole("button", { name: "Delete draft" });
     button.focus();
     fireEvent.click(button);
-    await answer("Discard");
+    await answer("Delete draft");
     await waitFor(() => expect(document.activeElement).toBe(button));
   });
 

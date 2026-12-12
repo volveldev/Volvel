@@ -134,12 +134,12 @@ function MembersDialog({
                 <Button
                   size="small"
                   variant="danger"
-                  aria-label={`Take ${person.email} out`}
+                  aria-label={`Remove ${person.email} from ${group.name}`}
                   onClick={async () => {
                     const sure = await ask.confirm({
-                      title: `Take ${person.email} out of ${group.name}?`,
+                      title: `Remove ${person.email} from ${group.name}?`,
                       text: `They lose whatever ${group.name} gives, from their next request. Anything given to them directly, or through other groups, stays.`,
-                      action: "Take out",
+                      action: "Remove from group",
                       danger: true,
                     });
                     if (!sure) return;
@@ -149,7 +149,7 @@ function MembersDialog({
                     }, notify.error);
                   }}
                 >
-                  Take out
+                  Remove from group
                 </Button>
               </li>
             ))}

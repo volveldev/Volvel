@@ -34,7 +34,7 @@ Your draft is the app's first draft over the repository's version. When you publ
 ## If it does not work
 
 - **There is no Take over… button.** The workbench is read only for another reason: the workspace is in production, or you lack the permission. The line under the header says which: "Read only: this is the production workspace. Apps are changed in a dev workspace and arrive here by promotion." or "Read only: you may look at this but not change it. Changing apps needs the resource:write or interface:write permission in this workspace."
-- **The app's Rename and Remove do nothing.** For a repository app **Rename** is disabled, with a tooltip that says to change its path or title in the repository's code, and **Remove** is not drawn. A removal is made in the repository. The server refuses a draft that removes a repository app: "is managed in the repository. Remove it there, or take it over first."
+- **The app's Rename and Remove do nothing.** For a repository app **Rename** is disabled, with a tooltip that says to change its path or title in the repository's code, and **Delete** is not drawn. A removal is made in the repository. The server refuses a draft that removes a repository app: "is managed in the repository. Remove it there, or take it over first."
 - **Someone else already has a draft.** The notice reads "Taken over from the repository: the next publish makes it the console's." and you work on their draft. See [Building an app](../../reference/screens/build/app-builder-editor).
 
 ## Related

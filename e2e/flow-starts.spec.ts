@@ -122,9 +122,9 @@ test("a by-hand start's form is a list: a row per field, an editor beside it, ro
   await expect(form.getByRole("button", { name: /^Stock line/ })).toBeFocused();
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});
@@ -213,9 +213,9 @@ test("a start says what each start sends, and the JSON keeps what the list does 
   await expect(table.getByRole("button", { name: /add|fix/i })).toHaveCount(0);
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});

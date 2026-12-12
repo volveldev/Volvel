@@ -38,7 +38,7 @@ The screen is under **Tenant**, in the group **Delivery**. F1 opens the help top
 | **Reads data sources** | The data sources bound to be read by the pool, by their connection's pool, else their declaration's `worker:`, else the default pool: each links to its page, with "in <workspace>" and "only through it" for a source reached by workers only, whose browsing, **Test** and health wait for a worker of the pool. Past three, "and N more" opens the rest. "None" when it reads none. |
 | **Credentials** | How many credentials serve the pool. |
 
-A made pool has the row action **Remove the pool**. It asks 'Remove the pool "<name>"?' and says "Scripts that name it wait until it is made again." It is refused while a credential that is not revoked serves the pool: "Revoke the credentials that serve this pool first." The empty state is "No pool yet": "Scripts that name no pool use the default." A link to a pool from a data source (`?pool=<name>`, `default` for the default pool) opens the screen with that pool's row picked out.
+A made pool has the row action **Delete the pool**. It asks 'Delete the pool "<name>"?' and says "Scripts that name it wait until it is made again." It is refused while a credential that is not revoked serves the pool: "Revoke the credentials that serve this pool first." The empty state is "No pool yet": "Scripts that name no pool use the default." A link to a pool from a data source (`?pool=<name>`, `default` for the default pool) opens the screen with that pool's row picked out.
 
 ### Workers the instance starts
 

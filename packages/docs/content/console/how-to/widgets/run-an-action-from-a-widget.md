@@ -25,7 +25,7 @@ By the end each row of a Table has a **Mark done** button. It asks first and the
 7. Press **Publish**, then **Publish N changes**, and open the app from **Apps**.
 :::
 
-Other steps you can add: **Make a record**, **Remove the record**, **Run a flow**, **Run a script**, **Open a page** and **Show a message**. An action has up to eight steps and the data steps run together: if one fails, none is saved.
+Other steps you can add: **Create a record**, **Remove the record**, **Run a flow**, **Run a script**, **Open a page** and **Show a message**. An action has up to eight steps and the data steps run together: if one fails, none is saved.
 
 ## The result
 
@@ -35,5 +35,5 @@ On the published page each row has a **Mark done** button. Pressing it opens "Ma
 
 - **The buttons are grayed in the builder.** In the builder row actions are drawn but cannot be pressed; use the published app.
 - **"An action has no steps yet."** The tab lists it under **Needs fixing**: add a step.
-- **A step is refused when the action runs.** An error notice shows and nothing is saved, not even the steps that came before it. For a refused **Make a record** with no fields the notice reads "Some of what was typed needs another look."
+- **A step is refused when the action runs.** An error notice shows and nothing is saved, not even the steps that came before it. For a refused **Create a record** with no fields the notice reads "Some of what was typed needs another look."
 - To make a click on the row itself run an action, use **When a row is clicked** on the same tab: **Do** offers **Do nothing**, **Open record detail**, **Go to a page** and **Run an action**.

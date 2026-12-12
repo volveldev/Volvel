@@ -668,7 +668,7 @@ function stepParts({
       );
     case "create":
       return card(
-        "Make a record",
+        "Create a record",
         <>
           <SelectField
             name={`${id}-table`}

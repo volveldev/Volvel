@@ -35,11 +35,11 @@ The sections are on one page, in this order. Each has a small heading in capital
 | **Notices, loading and failing** | Plain, success, attention and danger notices, a failed-load state with its request ID and a retry, and a loading skeleton. |
 | **A list, at each density** | A list at compact and at standard density, with state pills, paths and times. |
 | **A grid of rows, from the keyboard** | A small grid with two editable columns and one row checked. |
-| **Saving a page** | The save bar, with its **Save** and **Discard**. |
+| **Saving a page** | The save bar, with its **Save** and **Discard changes**. |
 | **Tooltips, keys and menus** | A button with a tooltip and its key, a disabled button with a reason, key caps, a right-click menu, and a columns menu. |
 | **Help beside a word, a folded section and a tree** | A defined term (the second mention is plain), a toggletip, a folded section, and a tree of pages. |
 | **A page of documentation** | A rendered page with a keyboard hint, a warning, tabs for CLI and console, steps and a table. |
-| **Rows checked, for a batch** | A list with two rows checked and a bar of batch actions. |
+| **Rows checked, for a batch** | A list with two rows chosen and a bar of batch actions. |
 | **Panes, and a difference** | A pane splitter you can drag or move with the keyboard, and a side-by-side difference of two versions of a script. |
 | **Values, cut and whole** | Durations, times, an identifier with a copy button, text cut in the middle and at the end, a page heading with a note, environment tags, and settings rows. |
 | **Drawer** | A sample of the page builder's inspector: a header, tabs and the groups of rows it is made of (**Rows it uses**, **What it shows**, **Chart type**, **When a row is clicked**, **Style**, **Place in its cell**, **Columns**, **Steps**). |

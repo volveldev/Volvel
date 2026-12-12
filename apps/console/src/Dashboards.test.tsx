@@ -149,7 +149,7 @@ test("dashboards are listed with whose they are, and one the workspace keeps say
   expect(within(rows[2] as HTMLElement).getByText("Only you")).toBeTruthy();
   expect(within(rows[3] as HTMLElement).getByText("Alice")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
-  await answer("Make the dashboard", "Returns");
+  await answer("Create dashboard", "Returns");
   // A new one opens ready to be added to.
   await waitFor(() => expect(window.location.pathname).toBe("/t/t1/workspaces/w1/dashboards/d9"));
   expect(window.location.search).toBe("?edit=1");
@@ -551,10 +551,10 @@ test("QSD-MP2: it can be named, described and removed; a removal can be taken ba
   show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="at/boards/lending" editable />);
   await screen.findByText(/Kept by the workspace, at boards\/lending/);
   screen.getByRole("button", { name: "Name and path" });
-  screen.getByRole("button", { name: "Discard draft" });
+  screen.getByRole("button", { name: "Delete draft" });
   await screen.findByText("Draft");
-  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-  await answer("Discard", undefined);
+  fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
+  await answer("Delete draft", undefined);
   await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
 });
 

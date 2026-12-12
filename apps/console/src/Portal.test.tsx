@@ -165,8 +165,8 @@ test("APP-MP3: apps are searched, filtered by how they are built, sorted, and a 
   show(<Apps root={`${base}/workspaces/w1`} />);
   fireEvent.click(await screen.findByText("Orders"));
   const sheet = await screen.findByRole("dialog");
-  fireEvent.click(within(sheet).getByRole("button", { name: "Remove" }));
-  await answer("Remove");
+  fireEvent.click(within(sheet).getByRole("button", { name: "Delete" }));
+  await answer("Delete");
   await waitFor(() =>
     expect(
       sent("PUT").find((call) => call.url.endsWith("/drafts/portal/orders"))?.body,

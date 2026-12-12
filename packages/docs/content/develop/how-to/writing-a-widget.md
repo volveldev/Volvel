@@ -113,7 +113,7 @@ A deployed version never changes. It is kept by its type and version, and the sa
 You make a dashboard of your own, which only you see until you share it. A widget placed in an app's page is the same, in **App Builder**.
 
 :::steps
-1. In the Sandbox workspace, open **Data**, then **Dashboards**, and press **New dashboard**. Type `Waiting now` in **Name** and press **Make the dashboard**.
+1. In the Sandbox workspace, open **Data**, then **Dashboards**, and press **New dashboard**. Type `Waiting now` in **Name** and press **Create dashboard**.
 2. Press **Add to page**, type `waiting`, and press :kbd[↵]. **Waiting room** is listed under **Understand data**, with "Your widget" beside its title and "How many visits are waiting to be seen." under it. It is placed, drawn by your code, and the inspector opens with **Data**, **Display**, **Actions** and **Rules**.
 3. In **Data**, press the row **Source** (it says "Not set") and choose **Appointments**.
 4. Under **Only include**, press **Condition**. Choose the field **Status**, leave **is**, tick **Checked in** and press **Add**.

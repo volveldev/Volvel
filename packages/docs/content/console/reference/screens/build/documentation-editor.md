@@ -76,7 +76,7 @@ Problems are the rules a deploy holds the page to: a link to a page, topic or he
 | Control | What it does |
 | --- | --- |
 | **Save draft** (:kbd[⌘S] or :kbd[Ctrl+S]) | Saves what is typed as the page's draft. It says "Saved as a draft. Deploy it from Documentation when it is ready." or, with errors, "Saved as a draft. It has problems to mend before it can be deployed." Disabled while nothing is changed or a save is under way. What is typed while a save is under way is saved after it. |
-| **Discard** | Puts back the text as it was last saved. |
+| **Discard changes** | Puts back the text as it was last saved. |
 | "Unsaved changes" | Shown beside them while the text differs from the saved one. |
 
 A draft is shared by everyone who may write the workspace. A save from a page someone else saved since you opened it is refused, and a banner says "Someone else saved this page after you opened it. Nothing of theirs was overwritten, and what you changed is still here, unsaved." with **Copy what I wrote** and **Load their version**. **Load their version** asks "Load their version?" ("What you changed since you opened the page is replaced by what they saved. Copy it first if you want to keep it.") and takes **Load theirs** or **Cancel**. See [Resolve a draft conflict](../../../how-to/docs/resolve-a-draft-conflict).

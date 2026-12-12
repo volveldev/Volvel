@@ -9,7 +9,7 @@ import { type Browser, expect, type Page, type Request, test } from "./test.ts";
  *
  * - the text sent is the text typed, whether by ⌘S pressed at once or by an autosave that a
  *   keystroke overtook (POLISH-012);
- * - "New script" and "Make an app" at a path that is taken are refused on the path field, and
+ * - "New script" and "Create app" at a path that is taken are refused on the path field, and
  *   a create of a flow or a schedule there is refused by the server, and nothing is
  *   overwritten (POLISH-002, POLISH-010);
  * - a script, a flow, a query and a docs site can each be removed where it is listed, and the
@@ -205,15 +205,15 @@ test("POLISH-002: a new script at a path that is taken is refused on the path fi
   await expect.poll(() => draftOf(owner, W, taken)).toBe("none");
 });
 
-test("POLISH-002: Make an app with the name of the Fernhill handbook is refused on the address @fernhill @operate", async () => {
+test("POLISH-002: Create app with the name of the Fernhill handbook is refused on the address @fernhill @operate", async () => {
   const handbook = await call(owner, "GET", `${W}/resources/handbook`);
   test.skip(handbook.status !== 200, "The sandbox has no handbook app.");
   await owner.goto(`${L}/screens`);
-  await owner.getByRole("button", { name: "Make an app" }).first().click();
+  await owner.getByRole("button", { name: "Create app" }).first().click();
   const dialog = owner.getByRole("dialog");
   await dialog.getByLabel("Name").fill("handbook");
   await expect(dialog.getByLabel("Address")).toHaveValue("handbook");
-  await dialog.getByRole("button", { name: "Make the app" }).click();
+  await dialog.getByRole("button", { name: "Create app" }).click();
   await expect(dialog.getByText("Something already exists at this path.")).toBeVisible();
   await expect(dialog.getByLabel("Name")).toHaveValue("handbook");
   expect((await ok(owner, "GET", `${W}/resources/handbook`)).revision).toBe(handbook.body.revision);
@@ -270,47 +270,47 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
 
   // A script: removed from its editor, the draft dropped, removed again.
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
+  await owner.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(owner.getByRole("dialog")).toContainText(
     "Nothing changes until that draft is deployed",
   );
-  await say(owner, "Remove");
+  await say(owner, "Delete");
   await expect(owner).toHaveURL(/\/changes$/);
   await expect.poll(() => draftOf(owner, W, `${ROOT}/script`)).toBe("removed");
   await ok(owner, "DELETE", `${W}/drafts/${ROOT}/script`);
   await expect.poll(() => draftOf(owner, W, `${ROOT}/script`)).toBe("none");
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
-  await say(owner, "Remove");
+  await owner.getByRole("button", { name: "Delete", exact: true }).click();
+  await say(owner, "Delete");
   await expect(owner).toHaveURL(/\/changes$/);
 
   // A flow: removed, kept, removed again.
   await owner.goto(`${L}/flows?item=${ROOT}/flow`);
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
-  await say(owner, "Remove");
+  await owner.getByRole("button", { name: "Delete", exact: true }).click();
+  await say(owner, "Delete");
   await expect(owner.getByRole("button", { name: "Keep this flow" })).toBeVisible();
   await owner.getByRole("button", { name: "Keep this flow" }).click();
-  await say(owner, "Keep");
+  await say(owner, "Keep this flow");
   await expect.poll(() => draftOf(owner, W, `${ROOT}/flow`)).toBe("none");
-  await owner.getByRole("button", { name: "Remove", exact: true }).click();
-  await say(owner, "Remove");
+  await owner.getByRole("button", { name: "Delete", exact: true }).click();
+  await say(owner, "Delete");
   await expect(owner.getByRole("button", { name: "Keep this flow" })).toBeVisible();
 
   // A query: the same.
   await owner.goto(`${L}/queries?query=${ROOT}/query`);
-  // On Queries, Remove is under the ⋯ menu (#674, F9).
+  // On Queries, Delete is under the ⋯ menu (#674, F9).
   const removeQuery = async () => {
     await owner.getByRole("button", { name: `More for ${ROOT}/query`, exact: true }).click();
-    await owner.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    await owner.getByRole("menuitem", { name: "Delete", exact: true }).click();
   };
   await removeQuery();
-  await say(owner, "Remove");
+  await say(owner, "Delete");
   await expect(owner.getByRole("button", { name: "Keep this query" })).toBeVisible();
   await owner.getByRole("button", { name: "Keep this query" }).click();
-  await say(owner, "Keep");
+  await say(owner, "Keep this query");
   await expect.poll(() => draftOf(owner, W, `${ROOT}/query`)).toBe("none");
   await removeQuery();
-  await say(owner, "Remove");
+  await say(owner, "Delete");
   await expect(owner.getByRole("button", { name: "Keep this query" })).toBeVisible();
 
   // A docs site: switched off and on, keeping its pages and its app; removing its app says so first.

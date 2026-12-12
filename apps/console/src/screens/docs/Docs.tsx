@@ -1470,7 +1470,7 @@ function FeedbackDialog({
               setBusy(false);
             }}
           >
-            {exists ? "Turn it on" : "Make the table and turn it on"}
+            {exists ? "Turn it on" : "Create the table and turn it on"}
           </Button>
         </div>
       </div>

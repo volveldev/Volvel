@@ -549,7 +549,7 @@ test("POLISH-010: going back to an access release lists what it removes, and is 
 
     await admin.goto(`/t/${tenant.id}/releases`);
     // The oldest release is the last of the list.
-    await admin.getByRole("button", { name: "Go back to this" }).last().click();
+    await admin.getByRole("button", { name: "Roll back to this" }).last().click();
     const dialog = admin.getByRole("dialog");
     await expect(dialog).toContainText("These are removed");
     await expect(dialog).toContainText(/Tech Desk|tech-desk/);
@@ -557,8 +557,11 @@ test("POLISH-010: going back to an access release lists what it removes, and is 
     await admin.keyboard.press("Escape");
     expect(await listed()).toHaveLength(2);
 
-    await admin.getByRole("button", { name: "Go back to this" }).last().click();
-    await admin.getByRole("dialog").getByRole("button", { name: "Go back", exact: true }).click();
+    await admin.getByRole("button", { name: "Roll back to this" }).last().click();
+    await admin
+      .getByRole("dialog")
+      .getByRole("button", { name: "Roll back to this", exact: true })
+      .click();
     await expect.poll(async () => (await listed()).length).toBe(3);
   } finally {
     await admin.context().close();
