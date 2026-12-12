@@ -170,7 +170,7 @@ describe("default widths by content", () => {
     ).toEqual({ path: 300, key: 64 });
   });
 
-  test("when they need more than there is, each gets its share, never less than its heading", () => {
+  test("when they need more than there is, each gets its share, never less than its heading, and no more than the room", () => {
     expect(
       contentWidths(
         [
@@ -179,7 +179,17 @@ describe("default widths by content", () => {
         ],
         500,
       ),
-    ).toEqual({ path: 400, key: 120 });
+    ).toEqual({ path: 380, key: 120 });
+    // Headings that need more than the room: nothing is set, and the table lays itself out.
+    expect(
+      contentWidths(
+        [
+          { key: "path", natural: 800, min: 300 },
+          { key: "key", natural: 200, min: 300 },
+        ],
+        500,
+      ),
+    ).toEqual({});
   });
 
   test("a width class is read as the room it asks for", () => {

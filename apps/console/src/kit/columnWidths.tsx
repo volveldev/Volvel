@@ -108,6 +108,21 @@ export function naturalWidth(cells: readonly Element[], cap = MAX_NATURAL): numb
   return Math.min(cap, Math.ceil(widest + pad + 16));
 }
 
+/**
+ * The width the widest cell that runs out needs: what it holds that does not wrap, with its
+ * padding. A cell that cuts what it shows (`truncate`) is meant to, and is not counted.
+ */
+export function overrun(cells: readonly Element[]): number {
+  let widest = 0;
+  for (const cell of cells.slice(0, 100)) {
+    if (!(cell instanceof HTMLElement) || cell.scrollWidth <= cell.clientWidth + 1) continue;
+    const style = getComputedStyle(cell);
+    if (style.overflowX !== "visible" || style.textOverflow === "ellipsis") continue;
+    widest = Math.max(widest, cell.scrollWidth + (Number.parseFloat(style.paddingRight) || 0));
+  }
+  return Math.ceil(widest);
+}
+
 /** The narrowest a column is made: its heading whole, and never under `MIN_COLUMN`. */
 export function headingMinimum(heading: Element): number {
   const style = getComputedStyle(heading);
@@ -121,8 +136,8 @@ export function headingMinimum(heading: Element): number {
 }
 
 /**
- * The handle on a heading's right edge (#735): a thin line shown on hover and focus. Dragged, it
- * sets the column's width; by keyboard, Left and Right move it 16 px (Shift: 64); a double click,
+ * The handle on a heading's right edge, inside the heading so it draws past nothing (#735): a thin
+ * line shown on hover and focus. Dragged, it sets the column's width; by keyboard, Left and Right move it 16 px (Shift: 64); a double click,
  * or Enter, fits the column to its widest cell. It sits in a heading that is `relative`.
  */
 export function ResizeHandle({
@@ -223,7 +238,7 @@ export function ResizeHandle({
       }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={onKeyDown}
-      className="group/handle absolute inset-y-0 -right-1.5 z-[1] flex w-3 cursor-col-resize touch-none justify-center outline-none max-sm:hidden"
+      className="group/handle absolute inset-y-0 right-0 z-[1] flex w-2 cursor-col-resize touch-none justify-end outline-none max-sm:hidden"
     >
       <span
         aria-hidden="true"

@@ -20,6 +20,7 @@ import {
   MAX_COLUMN,
   MIN_COLUMN,
   naturalWidth,
+  overrun,
   ResizeHandle,
   useKeptWidths,
 } from "./columnWidths.tsx";
@@ -141,17 +142,33 @@ export function classWidth<Row>(column: DataColumn<Row>, rem = 16): number | und
 /**
  * Widths for the columns nobody set, from what they hold (#735): each gets what its widest value
  * needs on one line, so an empty column does not take the room a path needs. When they need more
- * than there is, each gets its share of the room, and never less than its heading.
+ * than there is, the room is shared by what each needs, and a column whose share is under its
+ * heading keeps its heading: the others share what is left, so the sum is never more than the
+ * room. When the headings alone need more, nothing is set, and the table lays itself out.
  */
 export function contentWidths(
   wants: readonly { key: string; natural: number; min: number }[],
   room: number,
 ): Record<string, number> {
   const total = wants.reduce((sum, one) => sum + one.natural, 0);
-  const scale = total > room && total > 0 ? Math.max(0, room) / total : 1;
-  return Object.fromEntries(
-    wants.map((one) => [one.key, Math.round(Math.max(one.min, one.natural * scale))]),
-  );
+  if (total <= room) return Object.fromEntries(wants.map((one) => [one.key, one.natural]));
+  if (wants.reduce((sum, one) => sum + one.min, 0) > room) return {};
+  const pinned = new Set<string>();
+  for (;;) {
+    const left = room - wants.reduce((sum, one) => sum + (pinned.has(one.key) ? one.min : 0), 0);
+    const free = wants.filter((one) => !pinned.has(one.key));
+    const need = free.reduce((sum, one) => sum + one.natural, 0);
+    const under = free.filter((one) => (one.natural * left) / need < one.min);
+    if (under.length === 0) {
+      return Object.fromEntries(
+        wants.map((one) => [
+          one.key,
+          pinned.has(one.key) ? one.min : Math.floor((one.natural * left) / need),
+        ]),
+      );
+    }
+    for (const one of under) pinned.add(one.key);
+  }
 }
 
 const DENSITIES: Density[] = ["compact", "standard", "comfortable"];
@@ -478,6 +495,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   const [live, setLive] = useState<{ key: string; width: number } | undefined>();
   const tableRef = useRef<HTMLTableElement | null>(null);
   const [byContent, setByContent] = useState<Record<string, number>>({});
+  const held = useRef<Record<string, number>>({});
   const visible = useMemo(
     () => columns.filter((column) => (column.priority ?? 1) <= (fit ?? 3)),
     [columns, fit],
@@ -491,6 +509,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       cells: [...table.querySelectorAll(`tbody td[data-cell$=":${position}"]`)],
     };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: byContent is read from the drawn table, not the hook
   useLayoutEffect(() => {
     if (!resizable || room === undefined || !rows || rows.length === 0) {
       setByContent((was) => (Object.keys(was).length === 0 ? was : {}));
@@ -507,9 +526,13 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         continue;
       }
       const { heading, cells } = cellsOf(offset + columns.indexOf(column));
+      // What a cell holds that does not wrap (a badge, a count with its icon) is learned from the
+      // cells it ran out of, and kept: the column is never made narrower than that again.
+      held.current[key] = Math.max(held.current[key] ?? 0, overrun(cells));
       const min = Math.max(
         heading ? headingMinimum(heading) : MIN_COLUMN,
         column.wide ? 14 * rem : 0,
+        held.current[key] ?? 0,
       );
       wants.push({ key, natural: Math.max(min, naturalWidth(cells)), min });
     }
@@ -527,6 +550,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     offset,
     rem,
     cellsOf,
+    // Measured again once the widths are drawn, for a cell they made run out (it settles: what is
+    // learned only grows).
+    byContent,
   ]);
   const widthOf = (key: string): number | undefined =>
     !resizable ? undefined : live?.key === key ? live.width : (sized.widths[key] ?? byContent[key]);
