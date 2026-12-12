@@ -41,7 +41,7 @@ export const EVERYTHING = [
       `${CONSOLE}kit/`,
       // The shell asks these on every screen: whether the assistant's button is drawn, whether
       // the address opens its panel, and the replies that put a dot on it (#725).
-      `${CONSOLE}assistant/(access|address|attention|chat|ReplyDot|ReplyWatch)\\.tsx?$`,
+      `${CONSOLE}assistant/(access|address|attention|ReplyDot|ReplyWatch)\\.tsx?$`,
     ),
     "the console's shell",
   ],
