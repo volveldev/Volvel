@@ -15,7 +15,7 @@ import {
   newModelDialog,
   segment,
 } from "./model-editor.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Locator, type Page, test } from "./test.ts";
 
 /**
  * The 0.12 release's "done when" (#414, #602): Fernhill's pipeline over the two kinds of database
@@ -134,7 +134,7 @@ async function runToEnd(model: string, ask: Row = {}) {
 
 /** Puts text in the first editor in place of what is there, as pasting it would. */
 async function paste(text: string) {
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.evaluate((text) => navigator.clipboard.writeText(text), text);

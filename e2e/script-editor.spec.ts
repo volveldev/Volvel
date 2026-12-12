@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -67,7 +67,7 @@ test("a new script has no errors, keeps its undo history, and runs with ⌘↵ f
   });
 
   await page.goto(`/t/${tenant.id}/workspaces/${dev.id}/scripts/new`);
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.getByText("z.object").first().waitFor();
 
   // The starter checks clean against the SDK's own types, zod included.

@@ -3,6 +3,12 @@ import { type Browser, type BrowserContext, test as base } from "@playwright/tes
 export * from "@playwright/test";
 
 /**
+ * The page's code editor, not a code field of a form (#754): a script's page has its input schema
+ * in a code editor too, above the code.
+ */
+export const CODE_EDITOR = ".monaco-editor:not([data-field-root] *)";
+
+/**
  * Every journey is also a test of motion (phase 19, M1). Whatever a spec
  * opens, a sheet, a dialog, a popover or a panel marked `data-drawer`, has to
  * arrive with its starting style and leave with its ending one: those are

@@ -226,35 +226,45 @@ test("on a narrower screen the same details slide over the list as a sheet, both
   await page.setViewportSize({ width: 1500, height: 700 });
 });
 
-test("a row's JSON is edited in a text area that grows with it and can still be dragged @polish", async () => {
+test("a row's JSON is edited in the code editor, which grows with it @polish", async () => {
   const short = { a: 1 };
   const long = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`key${i}`, i]));
   await call(page, "POST", `${W}/rows/notes`, { title: "short", detail: short });
   await call(page, "POST", `${W}/rows/notes`, { title: "long", detail: long });
   await page.goto(`${link}/tables/notes`);
 
+  // The lines the field has room for: its height less the room above the code (10 px) and below
+  // it, where the Tab hint goes (28 px), over the editor's line height (#754).
+  const field = () =>
+    page.getByRole("complementary").locator("[data-field-root]", { hasText: /^detail/ });
   const lines = async () => {
-    const area = page.getByRole("complementary").getByLabel("detail");
-    await expect(area).toBeVisible();
-    return area.evaluate((node: HTMLTextAreaElement) => {
-      const style = getComputedStyle(node);
-      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
-      return Math.round((node.clientHeight - padding) / Number.parseFloat(style.lineHeight));
+    const well = field().locator("[data-well]");
+    await expect(well.locator(".monaco-editor")).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(300);
+    return well.evaluate((node) => {
+      const line = node.querySelector(".view-line");
+      const height = line ? Number.parseFloat(getComputedStyle(line).height) : 20;
+      return Math.round((node.clientHeight - 10 - 28) / height);
     });
   };
 
   await page.getByRole("gridcell", { name: "short", exact: true }).click();
-  // Three lines of JSON, in the four rows a text area starts with.
+  // Three lines of JSON, in the four rows a field starts with.
   expect(await lines()).toBe(4);
   await page.getByRole("gridcell", { name: "long", exact: true }).click();
-  // Thirty-two lines of JSON: it stops at twelve and scrolls.
-  expect(await lines()).toBe(12);
+  // Thirty-two lines of JSON: it stops at twenty and scrolls.
+  expect(await lines()).toBe(20);
 
-  // Typing more into the short one makes it taller as it goes.
+  // Pasting more into the short one makes it taller.
   await page.getByRole("gridcell", { name: "short", exact: true }).click();
-  const area = page.getByRole("complementary").getByLabel("detail");
-  await area.fill(JSON.stringify({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }, null, 2));
-  expect(await lines()).toBe(8);
-  // Its corner still drags.
-  expect(await area.evaluate((node) => getComputedStyle(node).resize)).toBe("vertical");
+  await expect(field().locator(".monaco-editor")).toBeVisible({ timeout: 20_000 });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(
+    (text) => navigator.clipboard.writeText(text),
+    JSON.stringify({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }, null, 2),
+  );
+  await field().locator(".view-lines").click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect.poll(lines).toBe(8);
 });

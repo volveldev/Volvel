@@ -1,6 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { type Browser, expect, type Page, type Request, test } from "./test.ts";
+import { type Browser, CODE_EDITOR, expect, type Page, type Request, test } from "./test.ts";
 
 /**
  * The exit criterion of phase 22, walked in a browser on the Fernhill example
@@ -132,7 +132,7 @@ test("POLISH-012: ⌘S right after typing in the script editor sends what was ty
   const path = `${ROOT}/saving`;
   const puts = saves(owner, path);
   await owner.goto(`${L}/scripts/new`);
-  const editor = owner.locator(".monaco-editor").first();
+  const editor = owner.locator(CODE_EDITOR).first();
   await editor.getByText("z.object").first().waitFor();
   await owner.getByLabel("Path").fill(path);
   await editor.locator(".view-lines").click();
@@ -159,7 +159,7 @@ test("POLISH-012: what is typed while a save is on its way is saved after it, on
   const path = `${ROOT}/saving`;
   const puts = saves(owner, path);
   await owner.goto(`${L}/scripts/edit/${path}`);
-  const editor = owner.locator(".monaco-editor").first();
+  const editor = owner.locator(CODE_EDITOR).first();
   await expect(editor).toBeVisible({ timeout: 30_000 });
   let held = false;
   await owner.route(`**/drafts/${path}`, async (route) => {
@@ -190,7 +190,7 @@ test("POLISH-002: a new script at a path that is taken is refused on the path fi
   test.skip(!taken, "The sandbox has no deployed script.");
   const before = await ok(owner, "GET", `${W}/resources/${taken}`);
   await owner.goto(`${L}/scripts/new`);
-  const editor = owner.locator(".monaco-editor").first();
+  const editor = owner.locator(CODE_EDITOR).first();
   await editor.getByText("z.object").first().waitFor();
   await owner.getByLabel("Path").fill(taken);
   await editor.locator(".view-lines").click();
