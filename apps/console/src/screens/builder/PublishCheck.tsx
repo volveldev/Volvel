@@ -3,6 +3,7 @@ import { Button } from "@volvel/ui";
 import { Check, TriangleAlert, X } from "lucide-react";
 import { useMemo } from "react";
 import { useLoad } from "../../api.ts";
+import { CheckResult, useCheck } from "../../kit/Check.tsx";
 import { endSentence } from "../../kit/format.ts";
 import { useActionLists, useCatalog } from "../../kit/inspector/catalog.ts";
 import type { DocsList } from "../docs/model.ts";
@@ -75,7 +76,8 @@ export function PublishCheck({
     .filter((one) => drafted.includes(one))
     .join(",");
   const nothing = paths === "";
-  const preview = useLoad<Preview>(
+  // The check follows the drafts: an answer for what was drafted before is not this one's (#726).
+  const preview = useCheck<Preview>(
     nothing ? null : `${root}/changes/preview?paths=${encodeURIComponent(paths)}`,
   );
   const workspace = useLoad<{ name: string }>(root);
@@ -121,9 +123,10 @@ export function PublishCheck({
       docs.data,
     ],
   );
+  // What is drawn: the answer, or while it is asked again, the last one, dimmed as that.
   const asked: Preview | undefined = nothing
     ? { possible: true, refusal: null, summary: null }
-    : preview.data;
+    : (preview.answer ?? preview.last);
   const checks: CheckItem[] = useMemo(() => {
     // What could not be read cannot be checked, and is said: neither passed nor failed.
     const unread = [
@@ -169,10 +172,10 @@ export function PublishCheck({
   const tryName = keyed.groups.find((group) => group.key === tryGroup)?.name;
 
   // The check itself was refused or failed: said, with a way to ask again, and not waited for.
-  const unasked = !nothing && preview.data === undefined ? preview.error : undefined;
+  const unasked = nothing ? undefined : preview.error;
   const heading = unasked
     ? "The check could not be made"
-    : !ready
+    : !ready || preview.checking
       ? "Checking before you publish"
       : blocked
         ? blockers.length > 0
@@ -200,14 +203,14 @@ export function PublishCheck({
           <p className="m-0 text-danger">
             {endSentence(unasked.message)} Publishing is off until the check can be made.
           </p>
-          <Button onClick={() => void preview.reload()}>Check again</Button>
+          <Button onClick={() => void preview.retry()}>Check again</Button>
         </div>
       ) : !ready ? (
         <p role="status" className="m-0 text-body-sm text-ink-muted">
           Checking what publishing does…
         </p>
       ) : (
-        <>
+        <CheckResult checking={preview.checking} words="Checking what publishing does…">
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {checks.map((one) => {
               const mark = MARK[one.state];
@@ -262,7 +265,7 @@ export function PublishCheck({
               .
             </p>
           ) : null}
-        </>
+        </CheckResult>
       )}
       <footer className="sticky -bottom-4 -mx-4 -mb-4 flex items-center justify-between gap-3 bg-raised px-4 py-3">
         {tryGroup && tryName ? (
@@ -278,13 +281,16 @@ export function PublishCheck({
         )}
         <Button
           variant="primary"
-          loading={publishing}
+          loading={publishing || preview.checking}
           disabled={!ready || blocked || nothing || unasked !== undefined}
-          onClick={onPublish}
+          // A press acts on the answer to what is drafted now, never on the last one.
+          onClick={() => (preview.asking ? undefined : onPublish())}
         >
-          {lines && lines.length > 0
-            ? `Publish ${lines.length} ${lines.length === 1 ? "change" : "changes"}`
-            : "Publish"}
+          {preview.checking
+            ? "Checking…"
+            : lines && lines.length > 0
+              ? `Publish ${lines.length} ${lines.length === 1 ? "change" : "changes"}`
+              : "Publish"}
         </Button>
       </footer>
     </div>

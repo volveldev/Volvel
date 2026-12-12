@@ -3,6 +3,7 @@ import { GitPullRequestArrow } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
 import { Panel, SectionLabel } from "../kit/layout.tsx";
@@ -252,10 +253,13 @@ function ReviewRequest({
   const at = `/tenants/${tenantId}/promotion-requests/${request.id}`;
   /** Paths whoever decides said may be deleted, after the preview refused to delete them. */
   const [allowed, setAllowed] = useState<string[]>([]);
-  const preview = useLoad<PromotionPreview & { tried?: PromotionPreview["tried"] }>(
+  // Asked again when "allow delete" changes: the answer for the paths allowed before is not this one's (#726).
+  const preview = useCheck<PromotionPreview & { tried?: PromotionPreview["tried"] }>(
     `${at}/preview${allowed.length > 0 ? `?allowDelete=${encodeURIComponent(allowed.join(","))}` : ""}`,
   );
-  const breaking = breakingOf(preview.data);
+  // What is drawn: the answer, or while it is asked again, the last one, dimmed as that.
+  const shown = preview.answer ?? preview.last;
+  const breaking = breakingOf(shown);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const link = `/t/${tenantId}/workspaces/${request.source.id}`;
@@ -274,7 +278,7 @@ function ReviewRequest({
     } else {
       const sure = await ask.confirm({
         title: `Promote v${request.version} to ${request.target.name}?`,
-        text: `${request.target.name} starts running it at once. Runs in progress there finish on the version they started with.${breakingText(preview.data)}`,
+        text: `${request.target.name} starts running it at once. Runs in progress there finish on the version they started with.${breakingText(shown)}`,
         action: "Promote",
         danger: true,
       });
@@ -316,11 +320,12 @@ function ReviewRequest({
           </Button>
           <Button
             variant="promote"
-            loading={busy}
-            disabled={!preview.data?.possible}
-            onClick={() => decide("promote")}
+            loading={busy || preview.checking}
+            // While a check runs it waits, and says so after a moment; a press acts on the new answer alone.
+            disabled={!preview.checking && !(preview.answer ?? preview.last)?.possible}
+            onClick={() => (preview.answer?.possible ? decide("promote") : undefined)}
           >
-            Promote
+            {preview.checking ? "Checking…" : "Promote"}
           </Button>
         </div>
       }
@@ -336,23 +341,31 @@ function ReviewRequest({
           </Notice>
         ) : null}
         {problem ? <Notice tone="danger">{problem}</Notice> : null}
-        {preview.error ? <ErrorState error={preview.error} onRetry={preview.reload} /> : null}
-        {preview.data ? (
+        {preview.error ? (
+          <ErrorState
+            error={preview.error}
+            what="the promotion check"
+            onRetry={() => void preview.retry()}
+          />
+        ) : null}
+        {shown ? (
           <PromotionConfirm
-            data={preview.data}
+            data={shown}
             targetName={request.target.name}
             allowed={allowed}
             onAllow={setAllowed}
           />
         ) : null}
-        {preview.data ? (
-          preview.data.tried ? (
-            <PreviewPanels data={preview.data} targetName={request.target.name} link={link} />
-          ) : (
-            <ChangesOnly data={preview.data} link={link} />
-          )
-        ) : (
-          <p className="m-0 text-ink-muted">Working out what it would change…</p>
+        {preview.error ? null : (
+          <CheckResult checking={preview.checking} words="Working out what it would change…">
+            {shown ? (
+              shown.tried ? (
+                <PreviewPanels data={shown} targetName={request.target.name} link={link} />
+              ) : (
+                <ChangesOnly data={shown} link={link} />
+              )
+            ) : null}
+          </CheckResult>
         )}
       </div>
     </SideSheet>
