@@ -4,6 +4,43 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.12.3, released 2026-12-12
+
+### For operators
+
+- **A reply of the assistant runs apart from the request that asked for it.** On a restart, each reply that is being written ends and keeps what it wrote. If an instance fails, its replies end about 30 seconds later, as soon as a page or a new message reads the chat. Decision 0029 describes this.
+
+- **A switch's knob sits in the middle of its track.** Before, the knob sat near the top of the track. Each switch now lines up with the first line of its label. A hint under the label does not move it. You see this in **When it runs**, in a pipeline's **Pause**, in the assistant's **Auto** and in a form's **Required**.
+
+- **Buttons look like buttons.** Before, some buttons looked like plain words until you pointed at them, for example **New** on **Resources**. Now the lightest button has an outline. A menu button also shows an arrow. Icon buttons have the outline too, for example **Help** and the assistant in the top bar. Each outline is easy to see, on light and dark pages. A normal button has a darker outline than the lightest button. A button that you cannot use keeps its outline, but it is pale. Links in a sentence stay links.
+
+### For tenant developers
+
+- **A closed chat no longer stops the assistant's reply.** The instance writes the reply, not the page. You can close the panel, reload the page, close the tab or go to the documentation. Back in the chat, you see the reply where it is, or in full. **New chat** no longer stops a reply.
+- **A dot on the assistant button says that a reply is ready or waits for you.** If a reply ends in a chat that you do not see, the dot shows. The button's name says "a reply is ready" or "waiting for you". Press the button to open that chat. If the chat shows, the dot goes. A reload keeps the dot. The **Assistant** tab shows the same dot while the help shows. **Chats** marks each chat with a reply that is being written, ready or waiting.
+- **Only Stop and the time limit end a reply early.** If the instance stops while it writes a reply, the reply says "Cut off: the instance stopped while it wrote this reply." You can still have two replies at once. A reply that no page shows also counts.
+
+- **The deploy check shows that it is checking.** Before, the deploy review kept the last answer on screen while a new check ran. A slow check then looked like a refusal of the new choice. Now the panel shows "Checking 3 changes…" with a spinner, and the last answer under it, dimmed and named **Last check**. **Deploy** shows "Checking…" and waits for the new answer. A check that fails to run shows an error and **Try again**, not "cannot be deployed". The promotion preview, a promotion request and the app builder's **Publish** check work the same way.
+
+- **A row of tabs that fits shows no scrollbar.** Before, such a row showed a small scroll arrow and a scrollbar. The model editor, a pipeline's page and an app's **Tabs** widget showed it. A narrow row of tabs still scrolls sideways, and it shows the open tab. The tabs in the documentation get the same fix.
+
+- **A chart on a saved query can be a heatmap, a line or a pie.** Before, the chart's Display tab did not read the query's columns. So it grayed every chart type that needs a group, a date or a split. Now the columns of the query's result decide, as the columns of a table do. A result with two text columns before its numbers can be a heatmap, and a result that starts with a date can be a line. **Along the bottom** and **Up the side** offer the result's columns.
+
+- **A table's readers filter it by a column.** A filter button is on each heading of a Table widget. Text is found with "contains". A number or a day takes a from and a to. A status takes one or more of its values. The filters narrow the rows that the page's filters leave, and the table's row rules still apply. The filters that are set are listed above the table. They are in the page's address, so a link shares them. When the rows come a page at a time, the instance filters every row, and "Showing 25 of" counts the rows that match.
+- **A table's readers put its columns in another order.** A reader drags a heading, or uses **Move left** and **Move right** in its menu. Alt with an arrow key also moves a column. The instance keeps the order for each person who is signed in, an app's end users too. **Reset columns** goes back to your order. A column that you add later goes in its place in your order.
+- **You can turn each off for one table.** The table's **Look** settings have **Viewers can filter by column** and **Viewers can rearrange columns**. Both are on, also for the tables you have now. In YAML and in `defineInterface`, write `filterByColumn: false` or `rearrangeColumns: false` in the table's `config`.
+- **A widget view gets the filters too.** `RowsData` has `filterBy()`, `filtered`, `filteredOnServer` and `filtering`. A view in a frame gets them through a `filter` message. The widgets SDK reference describes them.
+
+- **Status chips line up with their row.** Before, a chip such as Booked sat up to 3 pixels low in a table row. The chip also made its row a little taller. Now the words in the chip sit on the same line as the words beside them. The row keeps its height. Tables, lists, record details and the phone layout of a table get the fix.
+
+- **A search in the console forgives a small typo.** The list searches, the pickers and the palette match each word as typed or spelled nearly so. For example, `invoce` finds `flows/invoice`. A result that matches as typed comes before a near spelling.
+- **The searches of the API find near spellings too.** A list route that takes `search` returns the best matches first, and `nextCursor` pages through them in that order. The palette's search ranks its results the same way.
+
+- **Scripts, Triggers and All resources have a search box.** Scripts are found by path and description. Triggers are found by name, by what they start and by kind. Resources are found by path, kind and key, and chips show one kind at a time.
+- **Every list's search box works the same way.** The search is kept in the address, so a link or a reload keeps it. The `/` key puts the cursor in the box, and `Esc` empties it. While you type, the list says how many rows show, such as "12 of 48". If nothing matches, the list says so and offers **Clear**.
+
+- **A `quiet` button has an outline.** `Button` with `variant="quiet"` now shows an outline in the `line-control` color. A normal button now has a darker outline, and a `danger` button has a full red outline. The menu button of an app widget, and the download button on a widget, also have an outline.
+
 ## 0.12.2, released 2026-12-10
 
 ### For tenant developers
