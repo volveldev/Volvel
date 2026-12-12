@@ -350,7 +350,7 @@ export function makeDeleteTools(
     effect: "remove",
     permission: "resource:write",
     description:
-      "Deletes the draft at a path, as the Deploy screen's Delete draft does: what is deployed stays, and the draft stays in its history. Always asks.",
+      "Deletes the draft at a path, as the Deploy screen does: what is deployed stays. Always asks.",
     inputSchema: {
       type: "object",
       properties: { path: { type: "string", minLength: 1, maxLength: 255 } },
