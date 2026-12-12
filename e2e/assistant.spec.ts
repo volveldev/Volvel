@@ -422,7 +422,7 @@ test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared 
   await page.context().close();
 });
 
-test("#381: a delete waits on its card in Auto too, names what uses it, and saves a draft a person deploys; setting it aside puts it back @fernhill @builder @assistant", async ({
+test("#381: a delete waits on its card in Auto too, names what uses it, and saves a draft a person deploys; deleting the draft puts it back @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");

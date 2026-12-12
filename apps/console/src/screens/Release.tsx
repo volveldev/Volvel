@@ -286,7 +286,7 @@ function ReviewStep({
   const deleteChosen = async () => {
     const sure = await ask.confirm({
       title: `Delete ${draftsWord(picked.length)}?`,
-      text: `${picked.slice(0, 3).join(", ")}${picked.length > 3 ? ` and ${picked.length - 3} more` : ""}. Each goes back to its deployed version, and one that was never deployed is not created. A copy of each draft stays in its history.`,
+      text: `${picked.slice(0, 3).join(", ")}${picked.length > 3 ? ` and ${picked.length - 3} more` : ""}. Each goes back to its deployed version${(drafts ?? []).some((row) => chosen.has(row.path) && row.change === "create") ? ", and a new one is not created" : ""}. A copy of each draft stays in its history.`,
       action: `Delete ${draftsWord(picked.length)}`,
       danger: true,
     });
