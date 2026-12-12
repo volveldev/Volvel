@@ -19,8 +19,10 @@ import { ActionCard, type ActionResult, announcement, cardState } from "./Action
 import { AssistantChats } from "./AssistantChats.tsx";
 import { AutoLine, AutoSwitch, QuestionCard } from "./Auto.tsx";
 import type { AssistantAccess } from "./access.ts";
+import { assistantShowing, markSeen, useReplies } from "./attention.ts";
 import {
   type Action,
+  attach,
   behindOf,
   type ChatMode,
   type Conversation,
@@ -95,7 +97,7 @@ export function stopWords(reason: StopReason, message: string | null): string {
     case "stopped":
       return "Stopped. What was written so far is kept, and nothing more was asked of the provider.";
     case "cut_off":
-      return "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.";
+      return "Cut off: the instance stopped while it wrote this reply. What was written so far is kept. Ask it to go on.";
     case "length":
       return "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.";
     case "refusal":
@@ -387,7 +389,40 @@ export function AssistantPanel({
   };
 
   const messages = read.data?.messages ?? [];
-  const kept = turn ? messages.slice(0, turn.before) : messages;
+  // A reply read again (#725) begins after the message it names; one begun here, after `before`.
+  const kept = turn
+    ? turn.fromSeq !== undefined
+      ? messages.filter((one) => one.seq <= (turn.fromSeq as number))
+      : messages.slice(0, turn.before)
+    : messages;
+  // The person's message that a reply read again answers, when it began with one.
+  const turnText =
+    turn?.text ??
+    (turn?.fromSeq !== undefined
+      ? (messages
+          .find((one) => one.seq === (turn.fromSeq as number) + 1 && one.role === "user")
+          ?.parts.filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("\n") ?? null)
+      : null);
+
+  // A reply the instance is writing that this page is not reading (#725): another tab started it,
+  // or the page was reloaded. It is read again, and streams on here.
+  const replying = read.data?.replying === true;
+  const turnFromSeq = read.data?.turnFromSeq;
+  useEffect(() => {
+    if (conversation && replying && !busy) {
+      attach(tenantId, { id: conversation, turnFromSeq: turnFromSeq ?? null });
+    }
+  }, [tenantId, conversation, replying, busy, turnFromSeq]);
+
+  // Shown: a reply that ended or waits here is seen, and its dot goes (#725).
+  const { items: replyItems } = useReplies();
+  const unseenHere = replyItems.some((one) => one.id === conversation && one.state !== "writing");
+  const seenNow = onScreen && view === "chat" && assistantShowing(conversation);
+  useEffect(() => {
+    if (conversation && unseenHere && seenNow) markSeen(tenantId, conversation);
+  }, [tenantId, conversation, unseenHere, seenNow]);
 
   // The conversation is the one region that scrolls (#385). It follows a reply while the person is
   // at its end, lets go as soon as they scroll up, and keeps its place for each chat, for the page
@@ -716,7 +751,7 @@ export function AssistantPanel({
         {drawn}
         {turn ? (
           <div className="flex min-w-0 flex-col gap-2" data-streaming={turn.phase}>
-            {turn.text !== null ? <Said text={turn.text} /> : null}
+            {turnText !== null ? <Said text={turnText} /> : null}
             <ToolLines
               calls={turn.tools
                 .filter((tool) => !actionCalls.has(tool.id))
@@ -821,7 +856,7 @@ export function AssistantPanel({
             size="small"
             variant="quiet"
             onClick={() => {
-              if (busy) stop(tenantId, conversation);
+              // A reply being written goes on in its own chat, listed as being written (#725).
               openAssistant(null);
               setView("chat");
             }}

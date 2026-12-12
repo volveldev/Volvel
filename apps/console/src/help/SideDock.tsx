@@ -13,7 +13,9 @@ import {
 } from "react";
 import { AssistantPanel } from "../assistant/AssistantPanel.tsx";
 import type { AssistantAccess } from "../assistant/access.ts";
+import { assistantShowing, pendingReplies, useReplies } from "../assistant/attention.ts";
 import { useChat } from "../assistant/chat.ts";
+import { ReplyDot } from "../assistant/ReplyDot.tsx";
 import { ErrorBoundary } from "../kit/ErrorBoundary.tsx";
 import { Docking, useInspectorDocked, useWide, WIDE } from "../kit/layout.tsx";
 import { useUrlParam } from "../router.tsx";
@@ -51,12 +53,12 @@ function PillWords({
   tenantId,
   tab,
   strip,
-  unread,
+  pending,
 }: {
   tenantId: string | undefined;
   tab: SlotTab;
   strip: boolean;
-  unread: boolean;
+  pending: "ready" | "waiting" | undefined;
 }) {
   const { conversation } = useHelp();
   const { turn } = useChat(tenantId ?? "", strip ? conversation : undefined);
@@ -65,8 +67,10 @@ function PillWords({
     const step = turn.tools.filter((one) => one.phase !== "running").length + 1;
     return <>Assistant · working, step {step}</>;
   }
-  if (turn?.stop?.reason === "waiting") return <>Assistant · waiting for you</>;
-  if (unread) return <>Assistant · new activity</>;
+  if (turn?.stop?.reason === "waiting" || pending === "waiting") {
+    return <>Assistant · waiting for you</>;
+  }
+  if (pending === "ready") return <>Assistant · reply ready</>;
   return <>{tab === "help" ? "Help" : "Assistant"}</>;
 }
 
@@ -114,6 +118,12 @@ export function SideDock({
   useLayoutEffect(() => enterSlotSession(tenantId), [tenantId]);
   const slot = useHelp();
   const { open } = slot;
+  // A reply that ended or waits on the person, and that they do not see now (#725): the tab, and
+  // the minimized window's pill, say so.
+  const pending = pendingReplies(
+    useReplies(),
+    assistantShowing(slot.conversation) ? slot.conversation : undefined,
+  )[0]?.state as "ready" | "waiting" | undefined;
   const { dockWidth } = useSlotLayout();
   const windowWidth = useWindowWidth();
   const width = clampDock(dockWidth, windowWidth);
@@ -259,7 +269,7 @@ export function SideDock({
         data-slot-header=""
         className="flex h-12 shrink-0 items-center gap-2 border-line border-b bg-surface pr-2 pl-3"
       >
-        <SlotTabs tab={tab} shown={shown} unread={slot.unread} ids={!leaving} />
+        <SlotTabs tab={tab} shown={shown} pending={pending} ids={!leaving} />
         <span className="flex-1" />
         {popOut}
         <Tooltip label="Close" keys="Esc">
@@ -339,7 +349,7 @@ export function SideDock({
       label={strip ? "Help and Assistant" : "Help"}
       title={
         strip ? (
-          <SlotTabs tab={tab} shown={shown} unread={slot.unread} ids={floating} />
+          <SlotTabs tab={tab} shown={shown} pending={pending} ids={floating} />
         ) : (
           <span className="flex min-w-0 items-center gap-1.5 truncate text-meta font-medium text-ink">
             <BookOpen aria-hidden="true" size={14} />
@@ -351,7 +361,7 @@ export function SideDock({
       onClose={closeHelp}
       onKeyDown={onKeyDown}
       windowRef={floater}
-      pill={<PillWords tenantId={tenantId} tab={tab} strip={strip} unread={slot.unread} />}
+      pill={<PillWords tenantId={tenantId} tab={tab} strip={strip} pending={pending} />}
     >
       {panels(!floating, "floating")}
     </FloatingSlot>
@@ -565,17 +575,17 @@ function DockEdge({
 /**
  * The slot's two tabs, after the tablist pattern: the arrow keys, Home and End move between them
  * and show the one reached, and only the one shown is in the Tab order. The assistant's carries a
- * dot while it did something the person has not seen (#385).
+ * dot while a reply the person has not seen is ready, or waits on them (#385, #725).
  */
 function SlotTabs({
   tab,
   shown,
-  unread,
+  pending,
   ids,
 }: {
   tab: SlotTab;
   shown: ReadonlySet<SlotTab>;
-  unread: boolean;
+  pending: "ready" | "waiting" | undefined;
   /** Whether this copy carries the tabs' ids: not one on its way out as another arrives (#387). */
   ids: boolean;
 }) {
@@ -606,7 +616,7 @@ function SlotTabs({
     >
       {TABS.map((one) => {
         const Icon = one.id === "help" ? BookOpen : Sparkles;
-        const dot = one.id === "assistant" && unread && tab !== "assistant";
+        const dot = one.id === "assistant" && tab !== "assistant" ? pending : undefined;
         return (
           <button
             key={one.id}
@@ -622,11 +632,7 @@ function SlotTabs({
           >
             <Icon aria-hidden="true" size={14} />
             {one.label}
-            {dot ? (
-              <span data-slot-unread="" className="size-1.5 rounded-full bg-action">
-                <span className="sr-only"> (new activity)</span>
-              </span>
-            ) : null}
+            {dot ? <ReplyDot state={dot} /> : null}
           </button>
         );
       })}

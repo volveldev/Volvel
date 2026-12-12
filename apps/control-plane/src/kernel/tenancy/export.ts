@@ -70,6 +70,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
     "The history of data sources' tables as workers read them: it describes the databases bound where the tenant was, and starts again at the first read here.",
   data_source_finding:
     "Changes found in data sources' tables, and what they break: found again here, against the databases bound where the tenant arrives.",
+  assistant_turn_event:
+    "The steps of an assistant's reply as it was written: the reply itself is kept in its chat's messages, which travel with history.",
   member_recent_scope: MEMBER_PREFERENCES,
   member_recent_item: MEMBER_PREFERENCES,
   member_saved_view: MEMBER_PREFERENCES,

@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { countMessages } from "../assistant/AssistantPanel.tsx";
 import { type AssistantAccess, useAssistantAccess } from "../assistant/access.ts";
+import { knowReplies, resetReplies } from "../assistant/attention.ts";
 import { type Conversation, type Message, resetChats, type Turn } from "../assistant/chat.ts";
 import { show } from "../testing.tsx";
 import { forgetHelp } from "./content.ts";
@@ -15,7 +16,6 @@ import {
   followHelp,
   getSlot,
   keepPlace,
-  noteAssistantActivity,
   openAssistant,
   openHelp,
   openHelpFromChat,
@@ -161,21 +161,10 @@ describe("the slot's keeping of places (#385): the store", () => {
     expect(getSlot().fromChat).toBe(false);
   });
 
-  test("showing the assistant tab clears the way back and what was unread", () => {
+  test("showing the assistant tab clears the way back", () => {
     openHelpFromChat("start/explanation/concepts");
-    noteAssistantActivity();
-    expect(getSlot().unread).toBe(true);
     showTab("assistant");
-    expect(getSlot()).toMatchObject({ tab: "assistant", fromChat: false, unread: false });
-  });
-
-  test("the assistant's activity is unread only while its tab is not what shows", () => {
-    openAssistant(null);
-    noteAssistantActivity();
-    expect(getSlot().unread).toBe(false);
-    showTab("help");
-    noteAssistantActivity();
-    expect(getSlot().unread).toBe(true);
+    expect(getSlot()).toMatchObject({ tab: "assistant", fromChat: false });
   });
 
   test("resetting forgets every kept place", () => {
@@ -341,16 +330,22 @@ describe("a help link in a reply (#385)", () => {
   });
 });
 
-describe("the dot on the Assistant tab (#385)", () => {
-  test("shows for activity while Help shows, and goes when the tab is chosen", () => {
+describe("the dot on the Assistant tab (#385, #725)", () => {
+  test("shows while a reply is ready or waits unseen and Help shows, not while one is written", () => {
     show(<Screen ready />);
     act(() => openHelp());
-    expect(document.querySelector("[data-slot-unread]")).toBeNull();
-    act(() => noteAssistantActivity());
-    expect(tab("Assistant").querySelector("[data-slot-unread]")).toBeTruthy();
+    act(() => knowReplies("t1", [{ id: "c9", title: "Older", state: "writing" }]));
+    expect(document.querySelector("[data-reply-dot]")).toBeNull();
+    act(() => knowReplies("t1", [{ id: "c9", title: "Older", state: "ready" }]));
+    const dot = tab("Assistant").querySelector("[data-reply-dot]");
+    expect(dot?.getAttribute("data-reply-dot")).toBe("ready");
+    expect(tab("Assistant").textContent).toContain("(a reply is ready)");
+    act(() => knowReplies("t1", [{ id: "c9", title: "Older", state: "waiting" }]));
+    expect(tab("Assistant").textContent).toContain("(waiting for you)");
+    // The tab shown carries none: the chat it shows says the rest.
     fireEvent.click(tab("Assistant"));
-    expect(document.querySelector("[data-slot-unread]")).toBeNull();
-    expect(getSlot().unread).toBe(false);
+    expect(document.querySelector("[data-reply-dot]")).toBeNull();
+    act(() => resetReplies());
   });
 });
 

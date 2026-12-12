@@ -136,19 +136,17 @@ test("a question about the open flow is answered as it streams, and Stop ends on
   await expect(logOf(panel).getByText(/stopped before it ends\.$/)).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
 
-  // Stopped is kept as stopped. A reload while a reply is written cuts it off instead: it says
-  // so, not Stopped, and offers Continue (#359).
+  // Stopped is kept as stopped. A reload while a reply is written leaves it running: the chat
+  // reads it again, and it streams on to its end (#725).
   await ask(panel, "Tell me everything about Fernhill");
   await expect(logOf(panel).getByText(/Fernhill runs three clinics/)).toHaveCount(2);
-  await expect(async () => {
-    await page.reload();
-    await expect(panel.locator("[data-stop='cut_off']")).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  await page.reload();
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(logOf(panel).getByText(/so that it can be stopped before it ends\.$/)).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(panel.locator("[data-stop='stopped']")).toHaveCount(1);
-  await expect(panel.locator("[data-stop='cut_off']")).toContainText(
-    "Cut off when the page closed",
-  );
-  await expect(panel.getByRole("button", { name: "Continue" })).toBeVisible();
+  await expect(panel.locator("[data-stop='cut_off']")).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
 
   // A read runs at once: no change to confirm.
@@ -163,6 +161,46 @@ test("a question about the open flow is answered as it streams, and Stop ends on
   await expect(logOf(panel).getByText("read_rows", { exact: true })).toBeVisible();
   await expect(logOf(panel).getByText("table: inventory")).toBeVisible();
   await expectNoAxeViolations(page, "the assistant with a read opened");
+  await page.context().close();
+});
+
+test("a reply goes on with the chat closed, and the assistant button says when it is ready @fernhill @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const panel = await newChat(page, `${where.console}/runs`);
+  const ready = page.getByRole("button", { name: "Ask the assistant, a reply is ready" });
+  const plain = page.getByRole("button", { name: "Ask the assistant", exact: true });
+  await ask(panel, "Tell me everything about Fernhill");
+  await expect(logOf(panel).getByText(/Fernhill runs three clinics/)).toBeVisible();
+  // Closed with Esc while it is written (#725): it goes on, and the button says when it is done.
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(plain).toBeVisible();
+  await expect(ready).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-assistant-button] [data-reply-dot='ready']")).toBeVisible();
+  // Kept with the chat: a reload still shows it.
+  await page.reload();
+  await expect(ready).toBeVisible();
+  // The button opens the chat the dot is for, whole, and the dot goes, for good.
+  await ready.click();
+  await expect(logOf(panel).getByText(/so that it can be stopped before it ends\.$/)).toBeVisible();
+  await expect(plain).toBeVisible();
+  await page.reload();
+  await expect(panel.getByRole("textbox", { name: "Message the assistant" })).toBeVisible();
+  await expect(plain).toBeVisible();
+
+  // New chat while a reply is written leaves it running, listed as being written, then ready.
+  await ask(panel, "Tell me everything about Fernhill");
+  await expect(logOf(panel).getByText(/Fernhill runs three clinics/)).toHaveCount(2);
+  await panel.getByRole("button", { name: "New chat" }).click();
+  await panel.getByRole("button", { name: "Chats" }).click();
+  await expect(panel.locator("[data-chat-state='writing']")).toContainText("Writing a reply…");
+  await expect(panel.locator("[data-chat-state='ready']")).toContainText("Reply ready", {
+    timeout: 30_000,
+  });
+  await expect(ready).toBeVisible();
+  await expectNoAxeViolations(page, "the chats, with a reply ready");
   await page.context().close();
 });
 

@@ -503,6 +503,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "history",
   },
+  // The events of a conversation's latest turn (#725): what a page that comes back reads. The kept
+  // messages hold the reply, so they never travel.
+  {
+    table: "assistant_turn_event",
+    ofTenant: own,
+    key: ["conversation_id", "turn_id", "seq"],
+    export: "never",
+  },
   // The tokens each person used each month. Deleting a conversation never lowers them, and they
   // outlive a person's membership: they are what the tenant spent.
   {

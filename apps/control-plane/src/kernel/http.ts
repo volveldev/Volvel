@@ -336,6 +336,8 @@ export const PREFERENCE_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId/undo",
   // Stop notes when the person asked, so their reply is told from one cut off (#359).
   "POST /api/v1/tenants/:t/assistant/conversations/:id/stop",
+  // That the person saw a conversation's latest reply, which takes the dot off (#725).
+  "POST /api/v1/tenants/:t/assistant/conversations/:id/seen",
 ]);
 
 /** Installs the hooks that resolve the caller and enforce each route's declared access. */

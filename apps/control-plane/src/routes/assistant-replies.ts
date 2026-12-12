@@ -15,7 +15,6 @@ import {
   ACTION_TTL_MS,
   answerCall,
   callTool,
-  type Ended,
   type ReplyEvent,
   resultMessageOf,
   runReply,
@@ -33,11 +32,16 @@ import {
   unaskedRuns,
 } from "../kernel/assistant/tools.js";
 import {
+  LOST_AFTER_MS,
+  newTurnId,
+  type TurnEvent,
+  type TurnIo,
+} from "../kernel/assistant/turns.js";
+import {
   CLOSED_WORDS,
   capWords,
   DECLINED_RESULT,
   EXPIRED_RESULT,
-  stopWords,
   UNDONE_RESULT,
   WROTE_AGAIN,
   WROTE_AGAIN_RESULT,
@@ -61,6 +65,10 @@ import { Id } from "./shared.js";
 import { startEventStream } from "./sse.js";
 
 const WRITE = "assistant:write";
+const READ = "assistant:read";
+
+/** How often a reply written on another replica is looked at again, while it is read. */
+const FOLLOW_POLL_MS = 300;
 
 /** Replies one person may have running at once, across their conversations. */
 export const MAX_REPLIES_PER_PERSON = 2;
@@ -75,7 +83,7 @@ const REPLY_LIMIT = {
 };
 
 const STREAM_DESCRIPTION =
-  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take), `stopped` or `cut_off`; `message` says what happened and what to do, empty when nothing needs saying. Closing the connection ends the reply and keeps what was written: `stopped` when the caller asked first with `/stop`, `cut_off` otherwise, as when the page closes or the network goes. Proxies in front must not buffer the response.";
+  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take), `stopped` or `cut_off`; `message` says what happened and what to do, empty when nothing needs saying. Each event's `id` is its number in the reply, from 1. The reply runs on the instance apart from the connection (#725): closing it, when the page closes or reloads or the network goes, leaves the reply running, and `GET …/reply?after=<id>` reads what was missed, then the rest. Only `/stop` (`stopped`) and the time limit (`limit`) end a reply early; `cut_off` says the instance stopped while it wrote. Proxies in front must not buffer the response.";
 
 const Stream = Type.String({ description: STREAM_DESCRIPTION });
 
@@ -94,10 +102,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     const { db } = kernel;
     const base = "/tenants/:t/assistant/conversations/:id";
 
-    const personOf = (ctx: RequestContext): string => {
+    const personOf = (ctx: RequestContext, permission = WRITE): string => {
       const principal = ctx.principal;
       if (principal.type !== "member" || principal.appTenantId !== undefined || !principal.id) {
-        throw forbidden(WRITE);
+        throw forbidden(permission);
       }
       return principal.id;
     };
@@ -164,15 +172,16 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     const capReached = async (tenantId: string, cap: number | null) =>
       cap !== null && (await tenantMonthTokens(db, tenantId)) >= cap;
 
-    /** A reply is taken as over when it has run this long, as if its replica went away. */
-    const staleAfterMs = () => (kernel.config.limits.assistantTurnSeconds + 600) * 1000;
-
     /**
      * Marks the conversation as answering, at most one reply at a time in it and at most
-     * `MAX_REPLIES_PER_PERSON` at once for the person, on every replica.
+     * `MAX_REPLIES_PER_PERSON` at once for the person, on every replica. A reply in the background,
+     * with no page reading it, counts (#725). Returns the new turn's id.
      */
-    const claim = (ctx: RequestContext, member: string, conversationId: string) =>
-      ctx.keepPreference((keep) =>
+    const claim = async (ctx: RequestContext, member: string, conversationId: string) => {
+      // A turn lost with its replica is ended first, so it holds nothing up.
+      await kernel.assistantTurns.closeLost({ memberId: member });
+      const turnId = newTurnId();
+      await ctx.keepPreference((keep) =>
         keep.transaction().execute(async (trx) => {
           await trx
             .selectFrom("member")
@@ -180,12 +189,12 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             .where("id", "=", member)
             .forUpdate()
             .executeTakeFirst();
-          const since = new Date(Date.now() - staleAfterMs());
           const busy = await trx
             .selectFrom("assistant_conversation")
             .select(["id"])
             .where("member_id", "=", member)
-            .where("replying_since", ">", since)
+            .where("replying_since", "is not", null)
+            .where("replying_beat", ">", new Date(Date.now() - LOST_AFTER_MS))
             .execute();
           if (busy.some((one) => one.id === conversationId)) {
             throw new HttpError(
@@ -198,37 +207,48 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             throw new HttpError(
               429,
               "too_many_streams",
-              `The assistant writes at most ${MAX_REPLIES_PER_PERSON} replies at once for one person. Wait for one to end, or stop it.`,
+              `The assistant is still writing ${MAX_REPLIES_PER_PERSON === 2 ? "two replies" : `${MAX_REPLIES_PER_PERSON} replies`} for you in other chats, the most it writes at once. Wait for one to end, or open it and stop it.`,
               undefined,
               { "retry-after": "5" },
             );
           }
+          const last = await trx
+            .selectFrom("assistant_message")
+            .select((eb) => eb.fn.max("seq").as("seq"))
+            .where("conversation_id", "=", conversationId)
+            .executeTakeFirst();
+          const now = new Date();
           await trx
             .updateTable("assistant_conversation")
-            .set({ replying_since: new Date(), stop_asked_at: null })
+            .set({
+              replying_since: now,
+              replying_beat: now,
+              stop_asked_at: null,
+              turn_id: turnId,
+              turn_from_seq: Number(last?.seq ?? 0),
+              unseen: null,
+            })
             .where("id", "=", conversationId)
+            .execute();
+          // Only the latest turn's events are kept.
+          await trx
+            .deleteFrom("assistant_turn_event")
+            .where("conversation_id", "=", conversationId)
             .execute();
         }),
       );
+      return turnId;
+    };
 
+    /** A claim that is not used: refused after it was taken. */
     const release = (ctx: RequestContext, conversationId: string) =>
       ctx.keepPreference((keep) =>
         keep
           .updateTable("assistant_conversation")
-          .set({ replying_since: null, stop_asked_at: null })
+          .set({ replying_since: null, replying_beat: null, stop_asked_at: null })
           .where("id", "=", conversationId)
           .execute(),
       );
-
-    /** Whether the person pressed Stop during the reply being written now (#359). */
-    const stopAsked = async (conversationId: string) => {
-      const row = await db
-        .selectFrom("assistant_conversation")
-        .select("stop_asked_at")
-        .where("id", "=", conversationId)
-        .executeTakeFirst();
-      return Boolean(row?.stop_asked_at);
-    };
 
     /** The workspace the tools work in: the screen's, when it names one of the tenant's, or the conversation's. */
     const workspaceOf = async (
@@ -275,79 +295,52 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     };
 
     /**
-     * Opens the stream and runs the reply on it, until it ends: the person's Stop or a lost
-     * connection ends it at once, as the time limit does.
+     * Runs the turn on this replica, apart from the connection (#725), and follows it on this
+     * request's stream until it ends or the connection closes. A closed connection leaves the turn
+     * running: only Stop, the time limit, and the instance stopping end it early.
      */
-    const stream = async (
+    const stream = (
       request: FastifyRequest,
       reply: FastifyReply,
-      ctx: RequestContext,
-      run: (io: {
-        emit: (event: ReplyEvent) => void;
-        signal: AbortSignal;
-        ended: () => { why: Ended; seconds: number };
-        /** Starts the reply's clock: after a confirmed change's own wait. */
-        startClock: () => void;
-      }) => Promise<void>,
+      tenantId: string,
       conversationId: string,
+      turnId: string,
+      run: (io: TurnIo) => Promise<void>,
     ) => {
-      const sse = startEventStream(request, reply);
-      const controller = new AbortController();
-      const seconds = kernel.config.limits.assistantTurnSeconds;
-      let why: Ended = "cut_off";
-      let clock: NodeJS.Timeout | undefined;
-      let over = false;
-      // A closed connection is the reply's end. The dock's Stop asks first (`/stop`), so a reply
-      // closed after that was stopped; a page closed or reloaded, or a lost network, cut it off (#359).
-      reply.raw.once("close", () => {
-        if (over || controller.signal.aborted) return;
-        void stopAsked(conversationId)
-          .catch(() => false)
-          .then((asked) => {
-            if (controller.signal.aborted) return;
-            if (asked) why = "stopped";
-            controller.abort();
-          });
-      });
-      let stopped = false;
-      let waiting = false;
-      try {
-        await run({
-          emit: (event) => {
-            const { type, ...data } = event;
-            if (event.type === "stop") {
-              stopped = true;
-              waiting = event.reason === "waiting";
-            }
-            sse.send(type, data);
-          },
-          signal: controller.signal,
-          ended: () => ({ why, seconds }),
-          startClock: () => {
-            clock = setTimeout(() => {
-              why = "limit";
-              controller.abort();
-            }, seconds * 1000);
-          },
-        });
-      } catch (error) {
-        request.log.error({ err: error }, "The assistant's reply failed");
-        // A failure on the instance ends the reply, saying so.
-        if (!stopped) sse.send("stop", { reason: "error", message: stopWords("error") });
-      } finally {
-        over = true;
-        clearTimeout(clock);
+      const turn = kernel.assistantTurns.start({
+        tenantId,
+        conversationId,
+        turnId,
+        log: request.log,
+        seconds: kernel.config.limits.assistantTurnSeconds,
+        run,
         // The reply is over: the assistant reads no draft any more. A change it prepared that
         // waits for the person is still shown being prepared, until it is decided (#276).
-        await kernel.stream.presence
-          .assistantDone(conversationId, { keepPreparing: waiting })
-          .catch(() => undefined);
-        await release(ctx, conversationId).catch((error) =>
-          request.log.error({ err: error }, "The assistant's reply could not be marked as over"),
-        );
-        sse.end();
-      }
+        onEnd: (stop) =>
+          kernel.stream.presence.assistantDone(conversationId, {
+            keepPreparing: stop === "waiting",
+          }),
+      });
+      return follow(request, reply, (send, end) => turn.follow(0, send, end));
     };
+
+    /** Sends a turn's events on a new stream, each with its number as its id. */
+    const follow = (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      attach: (send: (event: TurnEvent) => void, end: () => void) => () => void,
+    ) =>
+      new Promise<void>((resolve) => {
+        const sse = startEventStream(request, reply);
+        let letGo = () => {};
+        const end = () => {
+          letGo();
+          sse.end();
+          resolve();
+        };
+        reply.raw.once("close", end);
+        letGo = attach((event) => sse.send(event.type, event.data, String(event.seq)), end);
+      });
 
     /** The conversation's mode: Auto only while the tenant allows it (#288). */
     const modeOf = async (
@@ -483,7 +476,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             "The screen sent with the message names a workspace that is not in this tenant.",
           );
         }
-        await claim(ctx, member, params.id);
+        const turnId = await claim(ctx, member, params.id);
         let setup: Awaited<ReturnType<typeof replySetup>>;
         try {
           // What waited for the person is not done once they move on.
@@ -508,7 +501,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         await stream(
           request,
           reply,
-          ctx,
+          params.t,
+          params.id,
+          turnId,
           async ({ emit, signal, ended, startClock }) => {
             startClock();
             await runReply({
@@ -540,8 +535,109 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               emit,
             });
           },
-          params.id,
         );
+      },
+    );
+
+    app.get(
+      `${base}/reply`,
+      {
+        config: { access: access.tenant(READ) },
+        schema: {
+          summary: "Read the reply being written again, from where the caller left it",
+          description:
+            "The latest reply of one of the caller's own conversations, as a stream: its events after `after`, then each one as it is written, until its `stop`. The reply runs on the instance apart from any page (#725), so a page that was closed, reloaded or left reads what it missed here. A reply that already ended sends what is left of it and its `stop`. A reply lost when the instance stopped is ended `cut_off` first, keeping what it wrote. 404 `no_reply` when nothing was written in the conversation since this version. Needs `assistant:read`.",
+          tags: ["assistant"],
+          produces: ["text/event-stream"],
+          params: Type.Object({ t: Id, id: Id }),
+          querystring: Type.Object({
+            after: Type.Optional(
+              Type.Integer({
+                minimum: 0,
+                description:
+                  "The `id` of the last event the caller read. 0, the start, when absent.",
+              }),
+            ),
+          }),
+          response: { 200: Stream },
+        },
+      },
+      async (request, reply) => {
+        const { ctx, params, query } = request;
+        const member = personOf(ctx, READ);
+        await conversationOf(params.t, member, params.id);
+        await kernel.assistantTurns.closeLost({ conversationId: params.id });
+        const row = await db
+          .selectFrom("assistant_conversation")
+          .select(["turn_id"])
+          .where("id", "=", params.id)
+          .executeTakeFirstOrThrow();
+        const turnId = row.turn_id;
+        if (!turnId) {
+          throw new HttpError(
+            404,
+            "no_reply",
+            "No reply is kept to read again in this conversation. Its messages are all there is.",
+          );
+        }
+        const after = query.after ?? 0;
+        const here = kernel.assistantTurns.here(params.id);
+        if (here?.turnId === turnId) {
+          await follow(request, reply, (send, end) => here.follow(after, send, end));
+          return;
+        }
+        // Written on another replica, or over: read from what is kept, and look again for more.
+        await follow(request, reply, (send, end) => {
+          let last = after;
+          let gone = false;
+          let looks = 0;
+          let graced = false;
+          void (async () => {
+            while (!gone) {
+              // Whether it is over, read first: its end is sent only once it is marked as over.
+              const now = await db
+                .selectFrom("assistant_conversation")
+                .select(["turn_id", "replying_since"])
+                .where("id", "=", params.id)
+                .executeTakeFirst();
+              const over = now?.turn_id !== turnId || now?.replying_since === null;
+              const events = await db
+                .selectFrom("assistant_turn_event")
+                .select(["seq", "type", "data"])
+                .where("conversation_id", "=", params.id)
+                .where("turn_id", "=", turnId)
+                .where("seq", ">", last)
+                .orderBy("seq")
+                .execute();
+              for (const one of events) {
+                if (one.type === "stop" && !over) break;
+                last = one.seq;
+                send({
+                  seq: one.seq,
+                  type: one.type as TurnEvent["type"],
+                  data: one.data as Record<string, unknown>,
+                });
+                if (one.type === "stop") return end();
+              }
+              // Over, deleted, or another turn began, and every event read: nothing more is coming.
+              // Once more first: a lost turn is marked as over before its end is kept.
+              if (over && (graced || now?.turn_id !== turnId)) return end();
+              if (over) graced = true;
+              await new Promise((resolve) => setTimeout(resolve, FOLLOW_POLL_MS));
+              looks += 1;
+              // Now and then: whether the replica that writes it is still there.
+              if (looks % 10 === 0) {
+                await kernel.assistantTurns.closeLost({ conversationId: params.id });
+              }
+            }
+          })().catch((error) => {
+            request.log.warn({ err: error }, "The assistant's reply could not be read again");
+            end();
+          });
+          return () => {
+            gone = true;
+          };
+        });
       },
     );
 
@@ -552,7 +648,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         schema: {
           summary: "Stop the reply being written",
           description:
-            "Notes that the caller stopped the reply being written in one of their own conversations, whichever replica writes it. Then close the reply's stream: it ends `stopped`, keeping what was written. A stream closed without this first, when the page is closed or reloaded or the connection is lost, ends `cut_off`. `asked` is false when no reply was being written. Needs `assistant:write`.",
+            "Stops the reply being written in one of their own conversations, whichever replica writes it. It ends `stopped`, keeping what was written, and every stream that reads it says so. Closing a stream does not stop a reply: it goes on, and `GET …/reply` reads it again. `asked` is false when no reply was being written. Needs `assistant:write`.",
           tags: ["assistant"],
           params: Type.Object({ t: Id, id: Id }),
           response: { 200: Type.Object({ asked: Type.Boolean() }) },
@@ -569,6 +665,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             .where("replying_since", "is not", null)
             .executeTakeFirst(),
         );
+        // Ended at once when this replica runs it; another reads the note within a second.
+        kernel.assistantTurns.stopHere(params.id);
         return { asked: Number(marked.numUpdatedRows) > 0 };
       },
     );
@@ -723,7 +821,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             if (open) throw new HttpError(409, "draft_open", open);
           }
         }
-        await claim(ctx, member, params.id);
+        const turnId = await claim(ctx, member, params.id);
         // Moved once: a double press or a second tab finds it no longer pending.
         let moved: { id: string } | undefined;
         try {
@@ -756,7 +854,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         await stream(
           request,
           reply,
-          ctx,
+          params.t,
+          params.id,
+          turnId,
           async ({ emit, signal, ended, startClock }) => {
             const keep = <T>(change: (one: Db) => Promise<T>) => ctx.keepPreference(change);
             if (body.decision === "decline") {
@@ -828,7 +928,6 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               emit,
             });
           },
-          params.id,
         );
       },
     );

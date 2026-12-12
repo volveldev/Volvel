@@ -1636,6 +1636,31 @@ export interface AssistantConversationTable {
   mode: Generated<AssistantMode>;
   /** When the person last pressed Stop here: a reply closed after it was stopped, not cut off (#359). */
   stop_asked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** The conversation's latest turn (#725): its events are in `assistant_turn_event`. */
+  turn_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The last message kept before the latest turn began. */
+  turn_from_seq: ColumnType<number | null, number | null | undefined, number | null>;
+  /** Written every few seconds while a replica runs the turn: an old one means it was lost. */
+  replying_beat: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** A reply that ended and that the person has not seen yet (#725). */
+  unseen: ColumnType<
+    AssistantUnseen | null,
+    AssistantUnseen | null | undefined,
+    AssistantUnseen | null
+  >;
+}
+
+/** Why a conversation wants the person's eye: its reply is ready, or waits on them (#725). */
+export type AssistantUnseen = "ready" | "waiting";
+
+/** One event of a conversation's latest turn, as the stream sends it (#725). */
+export interface AssistantTurnEventTable {
+  tenant_id: string;
+  conversation_id: string;
+  turn_id: string;
+  seq: number;
+  type: string;
+  data: ColumnType<unknown, string, string>;
 }
 
 /** One message of a conversation, in the neutral format of `@volvel/assistant` (#256, #261). */
@@ -2047,6 +2072,7 @@ export interface PlatformSchema {
   assistant_conversation: AssistantConversationTable;
   assistant_message: AssistantMessageTable;
   assistant_action: AssistantActionTable;
+  assistant_turn_event: AssistantTurnEventTable;
   assistant_usage: AssistantUsageTable;
   task: TaskTable;
   dashboard_share: DashboardShareTable;
