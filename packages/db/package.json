@@ -29,10 +29,10 @@
     "kysely": "^0.29.9",
     "mysql2": "^3.26.1",
     "pg": "^8.23.1",
-    "pg-boss": "^12.40.0",
+    "pg-boss": "^12.41.0",
     "pg-copy-streams": "^7.0.0",
     "tarn": "^3.0.2",
-    "tedious": "^20.4.3",
+    "tedious": "^20.4.4",
     "uuid": "^14.0.3"
   },
   "devDependencies": {

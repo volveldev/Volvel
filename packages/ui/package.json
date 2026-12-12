@@ -41,10 +41,10 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@tanstack/react-virtual": "3.14.31",
+    "@tanstack/react-virtual": "3.14.32",
     "@volvel/markup": "workspace:*",
     "@volvel/widgets": "workspace:*",
-    "lucide-react": "^1.85.0",
+    "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vega": "^6.4.0",
