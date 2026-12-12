@@ -67,6 +67,7 @@
   "screenshots.spec.ts": 44,
   "script-editor.spec.ts": 30,
   "step-picker.spec.ts": 53,
+  "table-columns.spec.ts": 12,
   "table-drafts.spec.ts": 20,
   "tenant-apps.spec.ts": 27,
   "views.spec.ts": 17,

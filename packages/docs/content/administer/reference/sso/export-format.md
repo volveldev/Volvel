@@ -63,7 +63,7 @@ Only with history: runs and their logs, flow runs and their steps, events, and t
 | End users' sign-ins, and unused invitation and reset links | People sign in again with the password they had. |
 | Hostnames registered for apps | A name points at one instance. Register it again. |
 | Provisioning tokens, and refused pushes | A directory is given a new token at the new address. |
-| Refused webhook requests, sign-ins in progress, approval links sent by mail, saved views | They answer to the instance that made them. |
+| Refused webhook requests, sign-ins in progress, approval links sent by mail, saved views, end users' own settings (such as the order of a table's columns) | They answer to the instance that made them. |
 | Passwords of members who also belong to another tenant or hold access at the instance | Their account is for the whole instance. |
 | Recovery codes | They are a member's own. |
 | The audit log older than the tenant's retention period | It is cut at the period. |

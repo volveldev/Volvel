@@ -86,6 +86,14 @@ export function createFrame<Config = Record<string, unknown>>(
         more: (input) => post({ protocol: FRAME_PROTOCOL, from: "frame", type: "more", input }),
         sort: (input, sort) =>
           post({ protocol: FRAME_PROTOCOL, from: "frame", type: "sort", input, sort }),
+        filter: (input, filters) =>
+          post({
+            protocol: FRAME_PROTOCOL,
+            from: "frame",
+            type: "filter",
+            input,
+            filters: JSON.parse(JSON.stringify(filters)),
+          }),
       }),
     };
     applyTheme(current.theme);

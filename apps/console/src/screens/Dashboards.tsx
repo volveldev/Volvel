@@ -17,6 +17,7 @@ import {
   TextAreaField,
   TextField,
 } from "@volvel/ui";
+import { type ColumnFilter, columnsKey, readColumnFilters } from "@volvel/widgets";
 import { Ellipsis, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
@@ -39,13 +40,14 @@ import { Time } from "../kit/Time.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { useBleedWhile } from "../kit/workbench.ts";
 import { Page } from "../ListScreen.tsx";
+import { columnsPreferences } from "../prefs.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { useViewer } from "../viewer.ts";
 import { pageClient } from "./builder/client.ts";
 import { NAME_MAX } from "./builder/names.ts";
 import { PageEditor } from "./builder/PageEditor.tsx";
 import { definitionOf, useViews, useWorkspaceWidgets } from "./builder/registry.ts";
-import { type FilterValues, PageView } from "./builder/renderer.ts";
+import { type FilterValues, PageView, useColumnOrder } from "./builder/renderer.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 
 const NAME_TOO_LONG = `Use at most ${NAME_MAX} characters.`;
@@ -295,6 +297,27 @@ export function DashboardView({
   const [mode, setMode] = useUrlParam("edit");
   const viewer = useViewer(root);
   const [set, setSet] = useUrlParam("f");
+  // A table's filters by column, by widget id, in the address too, so a link shares them (#731).
+  const [columnSet, setColumnSet] = useUrlParam("cf");
+  const columnFilters = useMemo(() => {
+    const found: Record<string, readonly ColumnFilter[]> = {};
+    try {
+      const parsed: unknown = columnSet ? JSON.parse(columnSet) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [widget, filters] of Object.entries(parsed)) {
+          const valid = readColumnFilters(JSON.stringify(filters));
+          if (valid.length > 0) found[widget] = valid;
+        }
+      }
+    } catch {
+      // Not something this console wrote: it narrows nothing.
+    }
+    return found;
+  }, [columnSet]);
+  // The order of a table's columns that this member keeps.
+  const columnOrder = useColumnOrder(columnsPreferences, (widget) =>
+    columnsKey("dashboard", id, widget),
+  );
   const [selected, setSelected] = useState<string>();
   const [sharing, setSharing] = useState(false);
   const [describing, setDescribing] = useState(false);
@@ -949,6 +972,15 @@ export function DashboardView({
             );
             setSet(Object.keys(kept).length > 0 ? JSON.stringify(kept) : undefined);
           }}
+          columnFilters={{
+            value: columnFilters,
+            set: (widget, filters) => {
+              const { [widget]: _left, ...rest } = columnFilters;
+              const next = filters.length > 0 ? { ...rest, [widget]: filters } : rest;
+              setColumnSet(Object.keys(next).length > 0 ? JSON.stringify(next) : undefined);
+            },
+          }}
+          {...(columnOrder ? { columnOrder } : {})}
           refreshKey={refreshKey}
           foldKey={`dashboard.${id}`}
           {...(viewer ? { user: viewer, groupNames: viewer.groupNames ?? {} } : {})}

@@ -409,6 +409,13 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["group_id", "end_user_id"],
     export: "always",
   },
+  // An end user's own settings (#731): preferences, kept by the instance as a member's are.
+  {
+    table: "end_user_preference",
+    ofTenant: (id) => sql`t.end_user_id in (select id from end_user where tenant_id = ${id})`,
+    key: ["end_user_id", "key"],
+    export: "never",
+  },
   // Links and sign-ins are made again where the tenant arrives.
   { table: "end_user_token", ofTenant: own, key: ["id"], export: "never" },
   { table: "app_session", ofTenant: own, key: ["id"], export: "never" },

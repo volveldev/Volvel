@@ -1,3 +1,4 @@
+import { type ColumnFilter, readColumnFilters } from "@volvel/widgets";
 import type { FilterValues } from "./types.ts";
 
 /**
@@ -40,6 +41,34 @@ export function searchWithFilters(search: string, values: FilterValues): string 
   for (const [name, value] of Object.entries(values)) {
     if (value !== undefined) query.set(`${FILTER_PARAM}${name}`, JSON.stringify(value));
   }
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
+/** A table's filters by column (#731) in the address: `cf.<widget>=<the filters as JSON>`. */
+export const COLUMN_FILTER_PARAM = "cf.";
+
+/** The filters by column an address sets, by widget id. Only valid ones are read. */
+export function columnFiltersFromSearch(search: string): Record<string, readonly ColumnFilter[]> {
+  const found: Record<string, readonly ColumnFilter[]> = {};
+  for (const [key, text] of new URLSearchParams(search)) {
+    if (!key.startsWith(COLUMN_FILTER_PARAM)) continue;
+    const widget = key.slice(COLUMN_FILTER_PARAM.length);
+    const filters = readColumnFilters(text);
+    if (widget !== "" && filters.length > 0) found[widget] = filters;
+  }
+  return found;
+}
+
+/** The query string (with its `?`, or nothing) of `search` with one table's filters by column replaced. */
+export function searchWithColumnFilters(
+  search: string,
+  widget: string,
+  filters: readonly ColumnFilter[],
+): string {
+  const query = new URLSearchParams(search);
+  if (filters.length > 0) query.set(`${COLUMN_FILTER_PARAM}${widget}`, JSON.stringify(filters));
+  else query.delete(`${COLUMN_FILTER_PARAM}${widget}`);
   const text = query.toString();
   return text ? `?${text}` : "";
 }

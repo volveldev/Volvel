@@ -185,6 +185,28 @@ export const table = defineWidget({
           order: 5,
         }),
       },
+      filterByColumn: {
+        type: "boolean",
+        "x-volvel": hint({
+          tab: "display",
+          group: "Look",
+          control: "switch",
+          label: "Viewers can filter by column",
+          help: "A filter under each heading narrows the rows the page's filters leave.",
+          order: 6,
+        }),
+      },
+      rearrangeColumns: {
+        type: "boolean",
+        "x-volvel": hint({
+          tab: "display",
+          group: "Look",
+          control: "switch",
+          label: "Viewers can rearrange columns",
+          help: "Each person's order is kept for them. Reset columns goes back to this order.",
+          order: 7,
+        }),
+      },
       rowActions: {
         ...LABELLED_ACTIONS,
         "x-volvel": hint({
@@ -239,6 +261,10 @@ export const table = defineWidget({
     rowHeight: "How tall each row is. `compact` fits more rows.",
     pageSize: "How many rows are drawn at a time, from 5 to 200.",
     stripes: "Shade every other row.",
+    filterByColumn:
+      "Whether the people who read the table can filter it by a column, under its heading. On unless `false`. Their filters narrow what the page's filters leave, and are kept in the page's address.",
+    rearrangeColumns:
+      "Whether the people who read the table can put its columns in another order. On unless `false`. Each person's order is kept for them, and Reset columns goes back to the order here.",
     "columns.*.column": "The column of the rows it shows.",
     "columns.*.label": "What the heading says. Left out, the column's own name.",
     "columns.*.as":

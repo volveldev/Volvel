@@ -318,6 +318,21 @@ const board = {
       },
     },
     {
+      ...list,
+      id: "dated",
+      data: {
+        rows: {
+          source: {
+            visual: {
+              table: "invoices",
+              columns: ["number", "created_at"],
+              sort: [{ by: "number" }],
+            },
+          },
+        },
+      },
+    },
+    {
       ...byMonth,
       id: "monthly",
       at: { x: 0, y: 40, w: 12, h: 5 },
@@ -415,7 +430,12 @@ function bundle(): Bundle {
 /** A browser at the instance's address: it keeps the cookies it is given. */
 function browser() {
   const jar = new Map<string, string>();
-  const call = async (method: "GET" | "POST", url: string, form?: Record<string, string>) => {
+  const call = async (
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    url: string,
+    form?: Record<string, string>,
+    json?: unknown,
+  ) => {
     const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
     const response = await t.app.inject({
       method,
@@ -426,8 +446,11 @@ function browser() {
         ...(form
           ? { origin: `http://${MAIN}`, "content-type": "application/x-www-form-urlencoded" }
           : {}),
+        ...(json !== undefined ? { "content-type": "application/json" } : {}),
+        ...(json !== undefined || method === "DELETE" ? { origin: `http://${MAIN}` } : {}),
       },
       ...(form ? { payload: new URLSearchParams(form).toString() } : {}),
+      ...(json !== undefined ? { payload: JSON.stringify(json) } : {}),
     });
     for (const line of ([] as string[]).concat(response.headers["set-cookie"] ?? [])) {
       const [pair = ""] = line.split(";");
@@ -442,6 +465,8 @@ function browser() {
   return {
     get: (url: string) => call("GET", url),
     form: (url: string, form: Record<string, string>) => call("POST", url, form),
+    put: (url: string, json: unknown) => call("PUT", url, undefined, json),
+    delete: (url: string) => call("DELETE", url),
   };
 }
 
@@ -1179,6 +1204,204 @@ describe("a rows input is read a page at a time", () => {
     // A cursor that was not given is refused, and so is a cursor with no input.
     expect((await asked(alice, onPage("list", { input: "rows", cursor: "!!" }))).status).toBe(400);
     expect((await asked(alice, onPage("list", { cursor: first.next }))).status).toBe(400);
+  });
+});
+
+describe("a reader's filters by column (#731)", () => {
+  const rowsOf = async (
+    who: { get: (url: string) => Promise<{ status: number; body: Any }> },
+    widget: object,
+    prefix = "",
+  ) => {
+    const read = await asked(who, widget as Record<string, string | object>, prefix);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    return read.body.inputs.rows;
+  };
+
+  test("narrow every row the page's filters leave, on the server, and the count is of what they leave", async () => {
+    // 100 of the 123 invoices are B-000 to B-099: the first page has 25 of them, and says 100.
+    const first = await rowsOf(
+      alice,
+      onPage("list", { filter: [{ column: "number", op: "contains", value: "b-0" }] }),
+    );
+    expect(first.rows).toHaveLength(25);
+    expect(first.total).toBe(100);
+    expect(first.rows.every((row: Any) => row.number.startsWith("B-0"))).toBe(true);
+    // The next page is read under the same filters.
+    const second = await rowsOf(
+      alice,
+      onPage("list", {
+        input: "rows",
+        cursor: first.next,
+        filter: [{ column: "number", op: "contains", value: "b-0" }],
+      }),
+    );
+    expect(second.rows.every((row: Any) => row.number.startsWith("B-0"))).toBe(true);
+    // A few values, with the order asked of the server too.
+    const teams = await rowsOf(
+      alice,
+      onPage("list", {
+        sort: "-number",
+        filter: [{ column: "team", op: "in", value: ["finance"] }],
+      }),
+    );
+    expect(teams.rows.map((row: Any) => row.number)).toEqual(["INV-2", "INV-1"]);
+    // Two filters are both kept.
+    const both = await rowsOf(
+      alice,
+      onPage("list", {
+        filter: [
+          { column: "team", op: "in", value: ["finance", "sales"] },
+          { column: "number", op: "contains", value: "3" },
+        ],
+      }),
+    );
+    expect(both.rows.map((row: Any) => row.number)).toEqual(["INV-3"]);
+  });
+
+  test("a reader filters only the rows they may see, and no count tells of the others", async () => {
+    // Ivy's group sees the finance invoices only: a filter for sales finds none, and says no total.
+    const sales = await rowsOf(
+      ivy.browser,
+      onPage("list", { filter: [{ column: "team", op: "in", value: ["sales"] }] }),
+      "/api/v1",
+    );
+    expect(sales.rows).toEqual([]);
+    expect(sales.total).toBeUndefined();
+    const bulk = await rowsOf(
+      ivy.browser,
+      onPage("list", { filter: [{ column: "number", op: "contains", value: "B-" }] }),
+      "/api/v1",
+    );
+    expect(bulk.rows).toEqual([]);
+    expect(bulk.total).toBeUndefined();
+  });
+
+  test("a saved query and SQL are filtered as their result", async () => {
+    const saved = await rowsOf(
+      alice,
+      onPage("notes_saved", { filter: [{ column: "title", op: "contains", value: "LATE" }] }),
+    );
+    expect(saved.rows.map((row: Any) => row.title).sort()).toEqual(
+      saved.rows
+        .map((row: Any) => row.title)
+        .filter((title: string) => /late/i.test(title))
+        .sort(),
+    );
+    expect(saved.rows.length).toBeGreaterThan(0);
+    // A dashboard's SQL: numbers from and to, both included.
+    const sql = (filter: object[]) =>
+      rowsOf(alice, { of: "dashboard", path: "boards/by-team", widget: "sql", filter });
+    const all = (await sql([])).rows as { team: string; total: number }[];
+    const least = Math.min(...all.map((row) => Number(row.total)));
+    const from = await sql([{ column: "total", op: "gte", value: least + 1 }]);
+    expect(from.rows.every((row: Any) => Number(row.total) >= least + 1)).toBe(true);
+    expect(from.rows.length).toBe(all.length - 1);
+    const between = await sql([{ column: "total", op: "between", value: [least, least] }]);
+    expect(between.rows.map((row: Any) => Number(row.total))).toEqual([least]);
+    expect((await sql([{ column: "team", op: "in", value: ["sales"] }])).rows).toEqual([
+      expect.objectContaining({ team: "sales" }),
+    ]);
+  });
+
+  test("days are whole, from and to", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const dated = (filter: object[]) =>
+      rowsOf(alice, { of: "dashboard", path: "boards/by-team", widget: "dated", filter });
+    // Every invoice was made today (UTC): up to today keeps them all, today to today too, and
+    // days before or after keep none.
+    const all = await dated([]);
+    const every = all.total ?? all.rows.length;
+    const upTo = await dated([{ column: "created_at", op: "lte", value: today }]);
+    expect(upTo.total ?? upTo.rows.length).toBe(every);
+    const on = await dated([{ column: "created_at", op: "between", value: [today, today] }]);
+    expect(on.total ?? on.rows.length).toBe(every);
+    expect((await dated([{ column: "created_at", op: "lte", value: "2000-01-01" }])).rows).toEqual(
+      [],
+    );
+    expect((await dated([{ column: "created_at", op: "gte", value: "2999-01-01" }])).rows).toEqual(
+      [],
+    );
+  });
+
+  test("what is not a filter, or a column the widget does not read, is refused", async () => {
+    const status = async (filter: string) =>
+      (await alice.get(`${ws()}/widget-data?${new URLSearchParams({ ...onPage("list"), filter })}`))
+        .status;
+    expect(await status("{nope")).toBe(400);
+    expect(await status(JSON.stringify({ column: "number" }))).toBe(400);
+    expect(await status(JSON.stringify([{ column: "number", op: "like", value: "x" }]))).toBe(400);
+    expect(await status(JSON.stringify([{ column: "number", op: "contains", value: " " }]))).toBe(
+      400,
+    );
+    // The table has a total, which this widget does not read: its rows are not filtered by it.
+    expect(await status(JSON.stringify([{ column: "total", op: "gte", value: 1 }]))).toBe(400);
+  });
+});
+
+describe("an end user's own settings (#731)", () => {
+  const prefs = () => `/api/v1/tenants/${tenant}/session/preferences`;
+
+  test("are their own, kept between visits, and only an app's keys are taken", async () => {
+    const key = "columns:app/screens/invoices/main/list";
+    const none = await ivy.browser.get(prefs());
+    expect(none.body.items, JSON.stringify(none.body)).toEqual([]);
+    const kept = await ivy.browser.put(`${prefs()}/${encodeURIComponent(key)}`, {
+      value: { order: ["team", "number"] },
+    });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(204);
+    const read = (await ivy.browser.get(prefs())).body.items;
+    expect(read.map((one: Any) => [one.key, one.value])).toEqual([
+      [key, { order: ["team", "number"] }],
+    ]);
+    // Jon keeps none of Ivy's.
+    expect((await jon.browser.get(prefs())).body.items).toEqual([]);
+    // A console setting is not an app's.
+    expect((await ivy.browser.put(`${prefs()}/theme`, { value: "dark" })).status).toBe(400);
+    // Too big is refused.
+    expect(
+      (
+        await ivy.browser.put(`${prefs()}/${encodeURIComponent(key)}`, {
+          value: { order: ["x".repeat(5000)] },
+        })
+      ).status,
+    ).toBe(400);
+    // Forgotten, the author's order is back.
+    expect((await ivy.browser.delete(`${prefs()}/${encodeURIComponent(key)}`)).status).toBe(204);
+    expect((await ivy.browser.get(prefs())).body.items).toEqual([]);
+    // Someone not signed in keeps none, and may not write one.
+    const guest = browser();
+    expect((await guest.get(prefs())).body.items).toEqual([]);
+    expect(
+      (await guest.put(`${prefs()}/${encodeURIComponent(key)}`, { value: { order: [] } })).status,
+    ).toBeGreaterThanOrEqual(400);
+  });
+
+  test("a member keeps theirs where the console keeps them, and no audit entry is written", async () => {
+    const key = "columns:dashboard/by-team/recent";
+    const before = await t.db
+      .selectFrom("audit_entry")
+      .select((eb) => eb.fn.countAll<string>().as("n"))
+      .executeTakeFirstOrThrow();
+    expect(
+      (
+        await alice.put(`/tenants/${tenant}/session/preferences/${encodeURIComponent(key)}`, {
+          value: { order: ["number"] },
+        })
+      ).status,
+    ).toBe(204);
+    const mine = (await alice.get("/me/preferences")).body.items;
+    expect(mine.find((one: Any) => one.key === key)?.value).toEqual({ order: ["number"] });
+    // The console's own route takes the same key.
+    expect(
+      (await alice.put(`/me/preferences/${encodeURIComponent(key)}`, { value: { order: [] } }))
+        .status,
+    ).toBe(204);
+    const after = await t.db
+      .selectFrom("audit_entry")
+      .select((eb) => eb.fn.countAll<string>().as("n"))
+      .executeTakeFirstOrThrow();
+    expect(after.n).toBe(before.n);
   });
 });
 

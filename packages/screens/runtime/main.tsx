@@ -20,6 +20,7 @@ import {
   AppSkeleton,
   AppView,
   choicesOf,
+  columnsStore,
   type FilterOptions,
   helpingPage,
   type PageDataClient,
@@ -77,6 +78,7 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       if (options.input) query.set("input", options.input);
       if (options.cursor) query.set("cursor", options.cursor);
       if (options.sort) query.set("sort", options.sort);
+      if (options.filter) query.set("filter", options.filter);
       if (options.zone) query.set("zone", options.zone);
       if (options.size) query.set("size", String(options.size));
       if (options.chosen && Object.keys(options.chosen).length > 0) {
@@ -244,6 +246,36 @@ function App() {
     (page: string, record?: string) => clientFor(path ?? "", page, record),
     [path],
   );
+  // The order of a table's columns each person keeps: on the server under their sign-in, and
+  // in this browser for someone not signed in (#731).
+  const signedIn = who.type !== "anonymous";
+  const columns = useMemo(
+    () => ({
+      at: path ?? "",
+      store: columnsStore(
+        signedIn
+          ? {
+              load: async () =>
+                (
+                  await api.get<{ items: { key: string; value: unknown }[] }>(
+                    `/tenants/${context.tenant.id}/session/preferences`,
+                  )
+                ).items,
+              put: (key, value) =>
+                api.put(
+                  `/tenants/${context.tenant.id}/session/preferences/${encodeURIComponent(key)}`,
+                  { value },
+                ),
+              remove: (key) =>
+                api.delete(
+                  `/tenants/${context.tenant.id}/session/preferences/${encodeURIComponent(key)}`,
+                ),
+            }
+          : undefined,
+      ),
+    }),
+    [path, signedIn, context.tenant.id],
+  );
   return (
     <div className="mx-auto flex min-h-screen max-w-[calc(1400px*var(--vx-type-growth,1))] flex-col gap-4 overflow-x-clip p-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -308,6 +340,7 @@ function App() {
               registry={registry}
               clientFor={clientForPage}
               appKey={path ?? ""}
+              columns={columns}
             />
           </MarkdownKnows>
         </GlossaryProvider>

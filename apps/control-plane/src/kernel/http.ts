@@ -321,6 +321,9 @@ export const PREFERENCE_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/me/views",
   "PATCH /api/v1/me/views/:id",
   "DELETE /api/v1/me/views/:id",
+  // The same store as an app sees its people: an end user's own settings, or a member's (#731).
+  "PUT /api/v1/tenants/:t/session/preferences/:key",
+  "DELETE /api/v1/tenants/:t/session/preferences/:key",
   // A person's own conversations with the assistant, as their saved views are. What the
   // assistant does in them is audited, as the person.
   "POST /api/v1/tenants/:t/assistant/conversations",

@@ -32,7 +32,7 @@ import type { ViewEntry, ViewRegistry } from "./types.ts";
  *
  * - posts in the props the view is given, `{config, data, state, size, theme}`, once the
  *   frame says it is ready and again whenever any of them changes. What is posted is plain data:
- *   a rows input's `more()` and `sortBy()`, which a message cannot carry, are flags, and the
+ *   a rows input's `more()`, `sortBy()` and `filterBy()`, which a message cannot carry, are flags, and the
  *   frame's `more` and `sort` requests, checked like events, make the host call the real ones;
  * - believes only messages whose `source` is this frame's own window (its origin is "null"),
  *   and of those only what `createChannel` lets through: a declared event with a payload that
@@ -179,6 +179,18 @@ export function TenantWidgetHost({
             (verdict.sort === null || rows.columns.some((one) => one.name === verdict.sort?.column))
           )
             rows.sortBy(verdict.sort ?? undefined);
+          break;
+        }
+        case "filter": {
+          const rows = rowsOf(verdict.input);
+          // Only the columns the rows have may be filtered by.
+          if (
+            rows?.filterBy &&
+            verdict.filters.every((one) =>
+              rows.columns.some((column) => column.name === one.column),
+            )
+          )
+            rows.filterBy(verdict.filters);
           break;
         }
         case "event":

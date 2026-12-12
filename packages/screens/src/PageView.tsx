@@ -7,6 +7,7 @@ import type {
   ActOutcome,
   Choice,
   Choices,
+  ColumnFilter,
   ColumnInfo,
   DecideOutcome,
   EventPayload,
@@ -128,6 +129,23 @@ export interface PageViewProps {
   tabs?: { open: Readonly<Record<string, string>>; choose(widget: string, tab: string): void };
   /** The question an action asks, as the host keeps it in the address (`widget|at|record`). */
   ask?: { open: string | undefined; set(ref: string | undefined): void };
+  /**
+   * A table's filters by column (#731), by its widget id, as the host keeps them: the served app
+   * and a dashboard keep them in the address, so a reload and a link keep them. Left out, the
+   * page keeps them itself until it is left.
+   */
+  columnFilters?: {
+    value: Readonly<Record<string, readonly ColumnFilter[]>>;
+    set(widget: string, filters: readonly ColumnFilter[]): void;
+  };
+  /**
+   * The order of a table's columns that the person looking keeps (#731), by its widget id, and
+   * how to keep another (`undefined` is the author's order). Left out, nothing is kept.
+   */
+  columnOrder?: {
+    of(widget: string): readonly string[] | undefined;
+    set(widget: string, order: readonly string[] | undefined): void;
+  };
   /**
    * Names where a folded Section is kept in this browser (`volvel.fold.<foldKey>.<widget>`): the
    * app's path and the page. Left out, a fold lasts until the page is left. A remembered tab is kept
@@ -294,6 +312,13 @@ interface GridContext {
   };
   /** Whether a Section is folded as its reader left it, and how to fold it. */
   fold: { folded(container: PageWidget): boolean; set(container: string, folded: boolean): void };
+  /** A table's filters by column, by widget id, and how to set them. */
+  columnFilters: {
+    of(widget: string): readonly ColumnFilter[] | undefined;
+    set(widget: string, filters: readonly ColumnFilter[]): void;
+  };
+  /** The order of a table's columns that the person keeps, when the host keeps one. */
+  columnOrder: PageViewProps["columnOrder"];
   remove(id: string): void;
   duplicate(id: string): void;
   nameOf(id: string): string;
@@ -462,6 +487,15 @@ function Cell({
           : "There is nothing here yet.",
     chosen: Object.keys(chosenAsked).length > 0 ? chosenAsked : undefined,
     kept: ctx.kept,
+    // A reader's filters by column: for a page that is read, not one being built, and unless the
+    // table's author turned them off.
+    ...(editing === undefined && widget.config?.filterByColumn !== false
+      ? {
+          columnFilters: ctx.columnFilters.of(widget.id),
+          onColumnFilters: (filters: readonly ColumnFilter[]) =>
+            ctx.columnFilters.set(widget.id, filters),
+        }
+      : {}),
   });
   const building = editing !== undefined;
   // On the canvas a widget is one stop for the keyboard: Enter goes in, Esc comes out.
@@ -585,8 +619,17 @@ function Cell({
       : chosenHere && lookup(chosenHere)
         ? chosenHere
         : undefined;
+  const keptOrder = ctx.columnOrder;
   const extras = {
     ...(onClose ? { close: onClose } : {}),
+    ...(keptOrder && !building
+      ? {
+          columns: {
+            order: keptOrder.of(widget.id),
+            set: (order: readonly string[] | undefined) => keptOrder.set(widget.id, order),
+          },
+        }
+      : {}),
     ...(selectedRecord ? { selectedRecord } : {}),
     ...(definition?.role === "filters"
       ? {
@@ -1221,9 +1264,16 @@ export function PageView({
   pages,
   tabs: tabHost,
   ask: askHost,
+  columnFilters: filtersHost,
+  columnOrder,
   foldKey,
   editing,
 }: PageViewProps) {
+  // A table's filters by column: the host's (in its address), or the page's own.
+  const [ownColumnFilters, setOwnColumnFilters] = useState<
+    Readonly<Record<string, readonly ColumnFilter[]>>
+  >({});
+  const columnFiltersNow = filtersHost?.value ?? ownColumnFilters;
   // The tablet draws each widget where its own layout puts it; what is changed there is written back as that layout.
   // Served, the page is a tablet's while it has a tablet's room; a sheet or a modal is not a screen.
   const gridRef = useRef<HTMLDivElement>(null);
@@ -1802,6 +1852,18 @@ export function PageView({
     landing,
     tab: { open: openTab, choose: chooseTab },
     fold: { folded: foldedNow, set: setFolded },
+    columnFilters: {
+      of: (widget) => columnFiltersNow[widget],
+      set: (widget, filters) => {
+        if (filtersHost) filtersHost.set(widget, filters);
+        else
+          setOwnColumnFilters((now) => {
+            const { [widget]: _left, ...rest } = now;
+            return filters.length > 0 ? { ...rest, [widget]: filters } : rest;
+          });
+      },
+    },
+    columnOrder,
     remove,
     duplicate,
     nameOf: name,

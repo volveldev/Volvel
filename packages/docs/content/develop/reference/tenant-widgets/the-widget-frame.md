@@ -21,7 +21,7 @@ Install `@volvel/widget-frame`, and `react` and `react-dom` for a view in React.
 | `useWidgetProps(frame)` | `@volvel/widget-frame/react` | The props as React state: `undefined` until the first message, then every change. |
 | `THEME_VARIABLE_PREFIX` | `@volvel/widget-frame` | `--volvel-`. |
 
-A message cannot carry a function, so the page posts a rows input as plain data (its rows, `total`, `sorted`, and the flags `hasMore` and `canSort`), and the package makes `more()` and `sortBy()` from the flags: each posts a `more` or a `sort` request to the page, which checks it the way it checks an event (the input must be a `rows` input of the definition, the column one the rows have, at most four requests a second) and answers with the props again.
+A message cannot carry a function, so the page posts a rows input as plain data (its rows, `total`, `sorted`, `filtered`, and the flags `hasMore`, `canSort` and `canFilter`), and the package makes `more()`, `sortBy()` and `filterBy()` from the flags: each posts a `more`, a `sort` or a `filter` request to the page, which checks it the way it checks an event (the input must be a `rows` input of the definition, each column one the rows have, at most four requests a second) and answers with the props again.
 
 `FrameProps<Config>` is what the page gives:
 
@@ -45,6 +45,9 @@ Both sides use the protocol `volvel-widget/1`, which `@volvel/widgets/frame` exp
 | View | `ready` | | |
 | View | `event` | `event` (a name), `payload` | The name is one the definition declares, and the payload fits the event's schema. |
 | View | `size` | `height` (0 to 4000) | A height over 4000 is read as 4000. |
+| View | `more` | `input` | The input is a `rows` input of the definition. |
+| View | `sort` | `input`, `sort` (`{ column, descending }` or `null`) | The input is a `rows` input, and the column is one the rows have. |
+| View | `filter` | `input`, `filters` (a list of `{ column, op, value }`) | The input is a `rows` input, each filter is valid, and each column is one the rows have. |
 
 The view posts with the target `*`, because a sandboxed frame has no origin that could be named. The page believes only a message whose source is its own frame's window. The view believes only a message from its parent.
 

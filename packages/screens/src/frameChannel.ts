@@ -5,7 +5,7 @@
  * wiring. The one check that needs a window, that a message came from the frame's own
  * `contentWindow`, is made before anything is passed in.
  */
-import type { EventDeclaration, EventPayload } from "@volvel/widgets";
+import type { ColumnFilter, EventDeclaration, EventPayload } from "@volvel/widgets";
 import {
   isFrameMessage,
   MAX_FRAME_HEIGHT,
@@ -19,7 +19,7 @@ export const FRAME_LIMITS = {
   maxBytes: 64 * 1024,
   /** The most messages a second. */
   perSecond: 20,
-  /** The most requests for rows (`more`, `sort`) a second: each one is a read from the server. */
+  /** The most requests for rows (`more`, `sort`, `filter`) a second: each one is a read from the server. */
   requestsPerSecond: 4,
   /** A frame that keeps going over the rate for this long is stopped. */
   floodMs: 2000,
@@ -31,6 +31,7 @@ export type Verdict =
   | { kind: "size"; height: number }
   | { kind: "more"; input: string }
   | { kind: "sort"; input: string; sort: WireSort }
+  | { kind: "filter"; input: string; filters: ColumnFilter[] }
   | { kind: "dropped"; reason: string }
   | { kind: "flood" };
 
@@ -115,12 +116,19 @@ export function createChannel(options: ChannelOptions): Channel {
       if (message.type === "ready") return { kind: "ready" };
       if (message.type === "size") return { kind: "size", height: Math.round(message.height) };
 
-      if (message.type === "more" || message.type === "sort") {
+      if (message.type === "more" || message.type === "sort" || message.type === "filter") {
         if (!declaredRows.has(message.input))
           return drop(`the widget does not declare a rows input "${message.input}"`);
         while (requests.length > 0 && at - (requests[0] as number) >= 1000) requests.shift();
         if (requests.length >= limits.requestsPerSecond) return drop("too many requests for rows");
         requests.push(at);
+        if (message.type === "filter")
+          return {
+            kind: "filter",
+            input: message.input,
+            // A copy of plain data, as an event's payload is.
+            filters: JSON.parse(JSON.stringify(message.filters)) as ColumnFilter[],
+          };
         return message.type === "more"
           ? { kind: "more", input: message.input }
           : {

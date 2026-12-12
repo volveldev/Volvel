@@ -1,3 +1,4 @@
+import type { KeptColumns } from "@volvel/widgets";
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
@@ -6,7 +7,7 @@ import { useCallback, useSyncExternalStore } from "react";
  * (phase 15). Keys are the server's (`PREFERENCE_KEY` in the control plane's
  * routes/preferences.ts): `theme`, `panel`, `shortcuts.single-key`,
  * `editor.<name>`, `density:<list>`, `split:<id>`, `palette.pins:<tenant>`,
- * `workbench:<workspace>`, `pipelines.view:<tenant>`.
+ * `workbench:<workspace>`, `pipelines.view:<tenant>`, `columns:<where>`.
  *
  * Nothing waits on the server: a setting is read from this browser, changed
  * here first and sent after a moment. A setting that cannot be sent is kept
@@ -67,7 +68,9 @@ function snapshot(key: string): unknown {
   return value;
 }
 
+let version = 0;
 const notify = () => {
+  version += 1;
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => {
@@ -275,3 +278,14 @@ export function forgetPreferences() {
   resetPreferences();
   notify();
 }
+
+/**
+ * The member's kept columns of tables (#731, #735), as a store the page renderer takes
+ * (`ColumnsStore`): the `columns:<where>` settings, kept as any other.
+ */
+export const columnsPreferences = {
+  get: (key: string) => readPreference<KeptColumns | undefined>(key, undefined),
+  set: (key: string, value: KeptColumns | undefined) => setPreference(key, value),
+  subscribe: (listener: () => void) => subscribe(listener),
+  version: () => version,
+};

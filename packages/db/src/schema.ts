@@ -1516,6 +1516,14 @@ export interface MemberPreferenceTable {
   updated_at: Generated<Date>;
 }
 
+/** One setting of an app end user's own: the end-user side of `member_preference`. */
+export interface EndUserPreferenceTable {
+  end_user_id: string;
+  key: string;
+  value: Json<unknown>;
+  updated_at: Generated<Date>;
+}
+
 /** A list as a member saved it, by name. */
 export interface MemberSavedViewTable {
   id: string;
@@ -2063,6 +2071,7 @@ export interface PlatformSchema {
   member_recent_scope: MemberRecentScopeTable;
   member_recent_item: MemberRecentItemTable;
   member_preference: MemberPreferenceTable;
+  end_user_preference: EndUserPreferenceTable;
   member_saved_view: MemberSavedViewTable;
   rate_limit: RateLimitTable;
   tenant_retention: TenantRetentionTable;

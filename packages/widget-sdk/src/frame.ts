@@ -7,16 +7,18 @@
  *
  * - The host posts `props` whenever anything in them changes, and once the frame says `ready`.
  * - The frame posts `ready` once it is listening, `event` for an event its definition
- *   declares, `size` to ask for a height, and, for a rows input, `more` (the next page) and
- *   `sort` (rows in the order of a column). The host answers with props again.
- * - What crosses is plain data. A rows input arrives with `hasMore` and `canSort` where a view
- *   in the page has `more()` and `sortBy()`; the frame's runtime makes those two functions
- *   again, and each sends its request.
+ *   declares, `size` to ask for a height, and, for a rows input, `more` (the next page),
+ *   `sort` (rows in the order of a column) and `filter` (rows narrowed by the reader's filters
+ *   by column). The host answers with props again.
+ * - What crosses is plain data. A rows input arrives with `hasMore`, `canSort` and `canFilter`
+ *   where a view in the page has `more()`, `sortBy()` and `filterBy()`; the frame's runtime
+ *   makes those functions again, and each sends its request.
  * - Nothing else is part of the protocol. Whoever receives a message checks it with
  *   `isHostMessage` / `isFrameMessage` and drops what fails. The host checks an event again
  *   against the definition and its payload schema; the frame's own check is a courtesy.
  */
 
+import { type ColumnFilter, columnFiltersProblem } from "./columns.js";
 import type { RowsData, ViewSize, WidgetData, WidgetState } from "./index.js";
 
 /** The protocol's name and version, on every message. */
@@ -46,11 +48,13 @@ export interface FrameProps<Config = Record<string, unknown>> {
 }
 
 /** A rows input as it crosses: `RowsData` with no functions, and two flags where they were. */
-export type WireRows = Omit<RowsData, "more" | "sortBy"> & {
+export type WireRows = Omit<RowsData, "more" | "sortBy" | "filterBy"> & {
   /** There is a next page: the view's `more()` asks for it. */
   hasMore?: boolean;
   /** The rows can be read in the order of a column over all of them: the view's `sortBy()` asks. */
   canSort?: boolean;
+  /** The host keeps the reader's filters by column: the view's `filterBy()` sets them. */
+  canFilter?: boolean;
 };
 
 /** One data input as it crosses a frame: plain data only, since `postMessage` cannot clone a function. */
@@ -81,22 +85,24 @@ export function toWireData(data: Readonly<Record<string, WidgetData>>): Record<s
       wire[name] = one;
       continue;
     }
-    const { more, sortBy, ...plain } = one;
+    const { more, sortBy, filterBy, ...plain } = one;
     wire[name] = {
       ...plain,
       ...(more ? { hasMore: true } : {}),
       ...(sortBy ? { canSort: true } : {}),
+      ...(filterBy ? { canFilter: true } : {}),
     };
   }
   return wire;
 }
 
-/** What a frame's view is given from what was posted: the two functions of a rows input, made from its flags. */
+/** What a frame's view is given from what was posted: the functions of a rows input, made from its flags. */
 export function fromWireData(
   wire: Readonly<Record<string, WireData>>,
   ask: {
     more: (input: string) => void;
     sort: (input: string, sort: WireSort) => void;
+    filter?: (input: string, filters: readonly ColumnFilter[]) => void;
   },
 ): Record<string, WidgetData> {
   const data: Record<string, WidgetData> = {};
@@ -105,11 +111,13 @@ export function fromWireData(
       data[name] = one;
       continue;
     }
-    const { hasMore, canSort, ...plain } = one;
+    const { hasMore, canSort, canFilter, ...plain } = one;
+    const filter = ask.filter;
     data[name] = {
       ...plain,
       ...(hasMore ? { more: () => ask.more(name) } : {}),
       ...(canSort ? { sortBy: (sort) => ask.sort(name, sort ?? null) } : {}),
+      ...(canFilter && filter ? { filterBy: (filters) => filter(name, filters) } : {}),
     };
   }
   return data;
@@ -133,6 +141,13 @@ export type FrameMessage =
       type: "sort";
       input: string;
       sort: WireSort;
+    }
+  | {
+      protocol: typeof FRAME_PROTOCOL;
+      from: "frame";
+      type: "filter";
+      input: string;
+      filters: readonly ColumnFilter[];
     };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -149,7 +164,7 @@ export function isHostMessage(value: unknown): value is HostMessage {
   );
 }
 
-/** Whether a message received by the host is one of the five a frame may send. */
+/** Whether a message received by the host is one of the six a frame may send. */
 export function isFrameMessage(value: unknown): value is FrameMessage {
   if (!isObject(value) || value.protocol !== FRAME_PROTOCOL || value.from !== "frame") return false;
   switch (value.type) {
@@ -178,6 +193,12 @@ export function isFrameMessage(value: unknown): value is FrameMessage {
         Object.keys(value.sort).length === 2
       );
     }
+    case "filter":
+      return (
+        typeof value.input === "string" &&
+        value.input !== "" &&
+        columnFiltersProblem(value.filters) === undefined
+      );
     default:
       return false;
   }

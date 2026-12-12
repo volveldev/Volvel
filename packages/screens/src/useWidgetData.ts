@@ -1,5 +1,5 @@
 import type { PageWidget } from "@volvel/manifest";
-import type { WidgetData, WidgetState } from "@volvel/widgets";
+import type { ColumnFilter, WidgetData, WidgetState } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
@@ -33,6 +33,8 @@ export interface Reading {
   waiting?: string | undefined;
 }
 
+const NO_FILTERS: readonly ColumnFilter[] = [];
+
 /** The most rows a download reads. */
 export const DOWNLOAD_ROWS = 10_000;
 
@@ -56,6 +58,8 @@ export function useWidgetData({
   emptyMessage,
   chosen,
   kept,
+  columnFilters,
+  onColumnFilters,
 }: {
   client: PageDataClient;
   widget: PageWidget;
@@ -72,17 +76,31 @@ export function useWidgetData({
    * a Section, its tab opened again) starts from what it had, and reads again under it.
    */
   kept?: Map<string, { of: string; inputs: Record<string, WireData> }> | undefined;
+  /** A table's filters by column, as its reader set them (#731): the host keeps them, in the address. */
+  columnFilters?: readonly ColumnFilter[] | undefined;
+  /** Sets them: a rows input is given this as its `filterBy`. Left out, the view keeps its own. */
+  onColumnFilters?: ((filters: readonly ColumnFilter[]) => void) | undefined;
 }): Reading {
   const [attempt, setAttempt] = useState(0);
+  // Filters by column run on the server once the rows come a page at a time: over every row,
+  // not the page read. Until then the view filters the rows it has. Filters the address set
+  // before anything was read are asked of the server, which is right either way.
+  const filters = columnFilters ?? NO_FILTERS;
+  const [paged, setPaged] = useState(() => filters.length > 0);
+  const filterOf = paged && filters.length > 0 ? JSON.stringify(filters) : undefined;
   // What the widget is and reads, without what only asks again.
   const groupRows = widget.config?.groupRows;
-  const of = JSON.stringify([widget.type, widget.data, filterValues, chosen, groupRows]);
+  const of = JSON.stringify([widget.type, widget.data, filterValues, chosen, groupRows, filterOf]);
   // Which day it is, and where a day begins, are the reader's (D21): the server is told their zone.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [inputs, setInputs] = useState<Record<string, WireData> | undefined>(() => {
     const had = kept?.get(widget.id);
     return reads && had?.of === of ? had.inputs : undefined;
   });
+  // The filters by column the rows held now were read under: an old answer is never the new one.
+  const [readUnder, setReadUnder] = useState<string | undefined>(() =>
+    kept?.get(widget.id)?.of === of ? filterOf : undefined,
+  );
   const [failure, setFailure] = useState<{ forbidden: boolean; message: string }>();
   const [loading, setLoading] = useState(reads);
   const [more, setMore] = useState<{ loading: boolean; error?: string; input?: string }>({
@@ -105,6 +123,7 @@ export function useWidgetData({
     refreshKey,
     chosen,
     sortOf,
+    filterOf,
     attempt,
   ]);
 
@@ -120,6 +139,7 @@ export function useWidgetData({
         signal: controller.signal,
         ...(chosen ? { chosen } : {}),
         ...(sortOf ? { sort: sortOf } : {}),
+        ...(filterOf ? { filter: filterOf } : {}),
         ...(zone ? { zone } : {}),
       })
       .then(
@@ -129,6 +149,12 @@ export function useWidgetData({
           setInputs((before) =>
             before && JSON.stringify(before) === JSON.stringify(read.inputs) ? before : read.inputs,
           );
+          setReadUnder(filterOf);
+          // Rows that come a page at a time are filtered on the server from now on.
+          if (
+            Object.values(read.inputs).some((one) => one.shape === "rows" && one.next !== undefined)
+          )
+            setPaged(true);
           kept?.set(widget.id, { of, inputs: read.inputs });
           setLoading(false);
         },
@@ -158,6 +184,7 @@ export function useWidgetData({
           signal: controller.signal,
           ...(chosen ? { chosen } : {}),
           ...(sortOf ? { sort: sortOf } : {}),
+          ...(filterOf ? { filter: filterOf } : {}),
           ...(zone ? { zone } : {}),
         })
         .then(
@@ -208,13 +235,25 @@ export function useWidgetData({
         wire,
         next !== undefined ? () => !more.loading && page(name, next) : undefined,
       );
-      drawn[name] =
+      const sorted =
         shown.shape === "rows" && (next !== undefined || sorting)
           ? { ...shown, sortBy: setSorting, ...(sorting ? { sorted: sorting } : {}) }
           : shown;
+      drawn[name] =
+        sorted.shape === "rows" && onColumnFilters
+          ? {
+              ...sorted,
+              filterBy: onColumnFilters,
+              filtered: filters,
+              ...(filterOf !== undefined && readUnder === filterOf
+                ? { filteredOnServer: true }
+                : {}),
+              ...(paged && readUnder !== filterOf ? { filtering: true } : {}),
+            }
+          : sorted;
     }
     return drawn;
-  }, [inputs, more.loading, page, sorting]);
+  }, [inputs, more.loading, page, sorting, onColumnFilters, filters, filterOf, readUnder, paged]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` stands for the filters, order and widget
   const all = useCallback(async () => {
@@ -232,6 +271,7 @@ export function useWidgetData({
           size: Math.min(1000, DOWNLOAD_ROWS - rows.length),
           ...(chosen ? { chosen } : {}),
           ...(sortOf ? { sort: sortOf } : {}),
+          ...(filterOf ? { filter: filterOf } : {}),
           ...(zone ? { zone } : {}),
         });
         const next = read.inputs[name];
@@ -260,6 +300,7 @@ export function useWidgetData({
         cursor,
         ...(chosen ? { chosen } : {}),
         ...(sortOf ? { sort: sortOf } : {}),
+        ...(filterOf ? { filter: filterOf } : {}),
         ...(zone ? { zone } : {}),
       });
       const next = read.inputs[input];
@@ -284,7 +325,8 @@ export function useWidgetData({
       ? { status: failure.forbidden ? "forbidden" : "failed", message: failure.message }
       : !held || (loading && !held)
         ? { status: "loading" }
-        : inputs && isEmpty(inputs)
+        : // With filters by column set, the view says that nothing matches them, and offers Clear.
+          inputs && isEmpty(inputs) && !(onColumnFilters && filters.length > 0)
           ? { status: "empty", message: emptyMessage }
           : { status: "ready" };
   return {

@@ -13,8 +13,9 @@ import type { NavigateTo } from "./actions.tsx";
  * | `?sheet=<page>&record=<id>` | a side sheet over the page; the page stays in view |
  * | `?modal=<page>[&record=<id>]` | a modal over the page |
  * | `tab.<widget>=<tab>` | the open tab of a Tabs on the page |
+ * | `cf.<widget>=<filters>` | a table's filters by column, as JSON |
  *
- * A page's own parameters (`tab.*` and the filters' `f.*`) are kept in the address when a sheet
+ * A page's own parameters (`tab.*`, the filters' `f.*` and the tables' `cf.*`) are kept in the address when a sheet
  * or modal is opened over the page or closed, so the page under it stays as it was.
  */
 export interface Over {
@@ -22,8 +23,9 @@ export interface Over {
   record?: string;
 }
 
-/** The parameters that belong to the page on screen: its open tabs and its filters. */
-const isOwn = (key: string) => key.startsWith("tab.") || key.startsWith("f.") || key === "ask";
+/** The parameters that belong to the page on screen: its open tabs, its filters and its tables' filters by column. */
+const isOwn = (key: string) =>
+  key.startsWith("tab.") || key.startsWith("f.") || key.startsWith("cf.") || key === "ask";
 
 /** The page's own parameters in a query string. */
 export function ownParams(search: string): Record<string, string> {

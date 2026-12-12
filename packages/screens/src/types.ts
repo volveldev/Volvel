@@ -107,6 +107,8 @@ export interface PageDataClient {
       chosen?: Readonly<Record<string, string>>;
       /** A table's rows in the order of this column (`-name` for descending), over all its rows. */
       sort?: string;
+      /** A table's rows narrowed by its reader's filters by column, as JSON (`ColumnFilter[]`), over all its rows. */
+      filter?: string;
       /** The reader's time zone, for rows grouped by day: which day a time is on. */
       zone?: string;
       /** With `input`: how many rows to read, in place of the widget's own page (a download reads big ones). */
