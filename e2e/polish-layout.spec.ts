@@ -1,4 +1,4 @@
-import { firstRowTop, nested, overdraws } from "./measure.ts";
+import { firstRowTop, nested, overdraws, tabStripsScroll } from "./measure.ts";
 import {
   groupLabel,
   open,
@@ -87,13 +87,19 @@ for (const width of [1440, 768, 390]) {
 
 SCREEN_GROUPS.forEach((names, group) => {
   for (const width of WIDTHS) {
-    test(`no text draws over what is beside it, at ${width} px, on ${groupLabel(group)} @polish`, async ({
+    test(`no text draws over what is beside it, and no tab strip scrolls without need, at ${width} px, on ${groupLabel(group)} @polish`, async ({
       polish,
     }) => {
       await polish.page.setViewportSize({ width, height: 900 });
       for (const [name, path] of screensOf(polish, names)) {
         await open(polish.page, path);
         expect(await overdraws(polish.page), `${name} at ${width}px`).toEqual([]);
+        // A tab strip with room for its tabs shows no scrollbar (#728); one too narrow scrolls
+        // sideways only. Sideways is judged at 1440 px, where every strip has room.
+        expect(
+          await tabStripsScroll(polish.page, width >= 1440),
+          `${name}'s tab strips at ${width}px`,
+        ).toEqual([]);
       }
     });
   }

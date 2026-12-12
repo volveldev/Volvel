@@ -1,5 +1,5 @@
 import { Tabs as Base } from "@base-ui/react/tabs";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 export interface TabItem {
   /** Identifies the tab in `value` and `onChange`. */
@@ -53,13 +53,36 @@ export function Tabs({
   fill = false,
 }: TabsProps) {
   const pills = variant === "pills";
+  const listRef = useRef<HTMLDivElement>(null);
+  // What the strip holds: a count or a note that arrives later widens a tab.
+  const held = tabs.map((tab) => `${tab.id}:${tab.label}:${tab.count}:${tab.note}`).join("|");
+  // A strip too narrow for its tabs scrolls sideways: the open tab is scrolled into view, in the
+  // strip alone, never the page, when it opens and when the tabs change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `held` is when the tabs' widths change.
+  useLayoutEffect(() => {
+    const strip = listRef.current;
+    const open = strip?.querySelector<HTMLElement>("[role=tab][data-active]");
+    if (!strip || !open || strip.scrollWidth <= strip.clientWidth) return;
+    const box = strip.getBoundingClientRect();
+    const tab = open.getBoundingClientRect();
+    if (tab.left < box.left) strip.scrollLeft -= box.left - tab.left;
+    else if (tab.right > box.right) strip.scrollLeft += tab.right - box.right;
+  }, [value, held]);
+  /*
+   * The strip scrolls sideways only, never up and down (#728): `overflow-x: auto` alone turns
+   * `overflow-y` to `auto` too, and anything a pixel below the strip then gave it a vertical
+   * scrollbar. So the strip's line is drawn inside it (an inset shadow; a border in forced
+   * colors, where shadows are not drawn), and the open tab's underline covers that line from
+   * inside the strip, reaching nowhere below it.
+   */
   const list = (
     <Base.List
+      ref={listRef}
       aria-label={label}
       className={
         pills
-          ? "grid auto-cols-fr grid-flow-col gap-0.5 overflow-x-auto rounded-control border border-line bg-track p-1"
-          : `flex ${dense ? "gap-0" : "gap-1"} overflow-x-auto border-b border-line`
+          ? "grid auto-cols-fr grid-flow-col gap-0.5 overflow-x-auto overflow-y-hidden rounded-control border border-line bg-track p-1"
+          : `flex ${dense ? "gap-0" : "gap-1"} overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--vx-line)] forced-colors:border-b forced-colors:border-[CanvasText]`
       }
     >
       {tabs.map((tab) => (
@@ -70,7 +93,7 @@ export function Tabs({
           className={
             pills
               ? "inline-flex h-7 items-center justify-center gap-1.5 rounded-inner px-2 text-body-sm font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:bg-raised data-[active]:text-ink data-[active]:shadow-[0_0_0_1px_var(--vx-line-strong)] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50"
-              : `-mb-px border-b-2 border-transparent forced-colors:border-[Canvas] ${dense ? "px-2 text-body-sm" : "px-3"} py-2 font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:border-action data-[active]:text-action forced-colors:data-[active]:border-[Highlight] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50`
+              : `border-b-2 border-transparent forced-colors:border-[Canvas] ${dense ? "px-2 text-body-sm" : "px-3"} py-2 font-medium whitespace-nowrap text-ink-muted hover:text-ink data-[active]:border-action data-[active]:text-action forced-colors:data-[active]:border-[Highlight] forced-colors:data-[active]:underline forced-colors:data-[active]:underline-offset-4 data-[disabled]:opacity-50`
           }
         >
           {tab.icon ? (
@@ -118,7 +141,9 @@ export function Tabs({
         <div
           className={`flex flex-wrap items-center justify-between gap-x-3 ${pills ? "" : "border-b border-line"}`}
         >
-          <div className="min-w-0 ps-1 [&>[role=tablist]]:border-b-0">{list}</div>
+          <div className="min-w-0 ps-1 [&>[role=tablist]]:border-b-0 [&>[role=tablist]]:shadow-none">
+            {list}
+          </div>
           <div className="flex min-w-0 items-center gap-2 px-3 py-1">{end}</div>
         </div>
       )}

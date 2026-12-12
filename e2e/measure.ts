@@ -76,6 +76,31 @@ export function overdraws(page: Page): Promise<string[]> {
 }
 
 /**
+ * Tab strips that scroll without need (#728): a strip never scrolls up and down, and, when
+ * `sideways` is judged (a wide window), never sideways either. Each finding names the strip.
+ * The product's documentation draws its strips as `.vd-tablist`.
+ */
+export function tabStripsScroll(page: Page, sideways: boolean): Promise<string[]> {
+  return page.evaluate((judgeSideways) => {
+    const found: string[] = [];
+    for (const strip of document.querySelectorAll<HTMLElement>("[role=tablist], .vd-tablist")) {
+      if (strip.clientWidth === 0 || strip.clientHeight === 0) continue;
+      const name =
+        strip.getAttribute("aria-label") ?? (strip.textContent ?? "").trim().slice(0, 40);
+      if (strip.scrollHeight > strip.clientHeight) {
+        found.push(
+          `"${name}" scrolls up and down: ${strip.scrollHeight}px in ${strip.clientHeight}px`,
+        );
+      }
+      if (judgeSideways && strip.scrollWidth > strip.clientWidth + 1) {
+        found.push(`"${name}" scrolls sideways: ${strip.scrollWidth}px in ${strip.clientWidth}px`);
+      }
+    }
+    return found;
+  }, sideways);
+}
+
+/**
  * Bordered containers inside bordered containers (07 §7.5): block boxes with a
  * border on at least three sides, larger than a control, that have such a box
  * as an ancestor. Theme previews (`data-preview`), a sheet of the kit's samples, each in

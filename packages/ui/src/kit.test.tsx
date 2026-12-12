@@ -219,6 +219,28 @@ describe("kit components under React", () => {
     await waitFor(() => expect(document.activeElement).toBe(lines));
   });
 
+  test("a tab strip scrolls sideways only, and nothing in it reaches below it (#728)", () => {
+    // `overflow-x: auto` alone turns `overflow-y` to `auto`: a tab reaching a pixel below the
+    // strip then gave it a vertical scrollbar. The layout is measured by the polish suite
+    // (`tabStripsScroll`); this holds the classes that keep it so.
+    for (const variant of ["underline", "pills"] as const) {
+      const { unmount } = render(
+        <Tabs
+          label="Parts"
+          variant={variant}
+          tabs={[
+            { id: "a", label: "First", content: "One" },
+            { id: "b", label: "Second", content: "Two" },
+          ]}
+        />,
+      );
+      const strip = screen.getByRole("tablist");
+      expect(strip.className).toContain("overflow-y-hidden");
+      for (const tab of screen.getAllByRole("tab")) expect(tab.className).not.toMatch(/-m[by]-/);
+      unmount();
+    }
+  });
+
   test("tabs can be held from outside", async () => {
     const tabs = [
       { id: "a", label: "First", content: "One" },

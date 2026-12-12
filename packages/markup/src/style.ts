@@ -210,11 +210,15 @@ export const DOC_CSS = `
 .vd-doc .vd-tablist {
   display: flex;
   gap: 0.25em;
+  /* Sideways only (#728): the line is drawn inside the strip, and the open tab's underline covers it. */
   overflow-x: auto;
-  border-bottom: 1px solid var(--vd-line, #dcdcdc);
+  overflow-y: hidden;
+  box-shadow: inset 0 -1px 0 var(--vd-line, #dcdcdc);
+}
+@media (forced-colors: active) {
+  .vd-doc .vd-tablist { border-bottom: 1px solid CanvasText; }
 }
 .vd-doc .vd-tab-button {
-  margin-bottom: -1px;
   padding: 0.5em 0.85em;
   border: 0;
   border-bottom: 2px solid transparent;
