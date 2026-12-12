@@ -1,6 +1,6 @@
 # Decision 0029: an assistant's reply runs on the instance apart from the page that asked for it
 
-Status: **proposed**, 2026-12-12. For 0.12.3 (#725), from the owner's decisions of 2026-12-11.
+Status: **accepted**, 2026-12-12, by the owner. For 0.12.3 (#725), from the owner's decisions of 2026-12-11.
 Date: 2026-12-12.
 Amends: decision 0010 (the assistant), section 9, "What bounds it": a lost connection no longer ends a reply.
 
