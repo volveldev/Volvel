@@ -1,4 +1,4 @@
-import { Button, Notice, TextField } from "@volvel/ui";
+import { Button, ChooseAll, chosenState, Notice, TextField } from "@volvel/ui";
 import { ArrowRight, History, Rocket, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -120,6 +120,12 @@ const kindHeading = (kind: string) => {
 
 /** "1 draft", "3 drafts". */
 const draftsWord = (n: number) => `${n} draft${n === 1 ? "" : "s"}`;
+
+/** The Deploy button's words, the same in the panel and in the page's actions (#751). */
+const deployWords = (count: number, chosen: boolean) =>
+  chosen
+    ? `Deploy ${count} chosen ${count === 1 ? "draft" : "drafts"}`
+    : `Deploy ${count} ${count === 1 ? "change" : "changes"}`;
 
 /**
  * What deleting one draft does, said before it is done (#750): the resource goes back to its
@@ -307,6 +313,15 @@ function ReviewStep({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<string>();
+  /** Chooses, or stops choosing, some drafts, and leaves the rest as they are. */
+  const choose = (paths: string[], on: boolean) => {
+    const next = new Set(chosen);
+    for (const path of paths) {
+      if (on) next.add(path);
+      else next.delete(path);
+    }
+    setChosen(next);
+  };
 
   if (error) return <Notice tone="danger">{error}</Notice>;
   if (!drafts) return <Loading />;
@@ -346,10 +361,7 @@ function ReviewStep({
             ? [
                 {
                   key: "deploy",
-                  label:
-                    picked.length > 0
-                      ? `Deploy the ${count} chosen drafts`
-                      : `Deploy ${count} ${count === 1 ? "change" : "changes"}`,
+                  label: deployWords(count, picked.length > 0),
                   icon: Rocket,
                   run: deployNow,
                 },
@@ -365,6 +377,47 @@ function ReviewStep({
         minSecond={300}
         first={
           <div className="flex flex-col gap-5 lg:pr-6">
+            {/* What is done to the chosen drafts, over the list it acts on (#751). It is there with
+                none chosen too, so the list does not move when the first box is checked; it stays
+                in view while the list scrolls. */}
+            <fieldset
+              data-chosen-bar=""
+              className="sticky top-0 layer-sticky m-0 -mx-1 flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-x-0 border-t-0 border-b border-line border-solid bg-canvas px-1 py-2"
+            >
+              <legend className="sr-only">Chosen drafts</legend>
+              {/* biome-ignore lint/a11y/noLabelWithoutControl: ChooseAll is the checkbox, inside it */}
+              <label className="flex cursor-pointer items-center gap-2 text-body-sm text-ink">
+                <ChooseAll
+                  label={`Choose all ${drafts.length}`}
+                  checked={chosenState(picked.length, drafts.length)}
+                  onChange={(all) =>
+                    setChosen(all ? new Set(drafts.map((row) => row.path)) : new Set())
+                  }
+                />
+                <span aria-hidden="true">Choose all {drafts.length}</span>
+              </label>
+              <span aria-live="polite" className="text-meta font-medium text-ink-muted">
+                {picked.length > 0 ? `${picked.length} chosen` : ""}
+              </span>
+              {/* The buttons' line is there before the first draft is chosen, so the list does not
+                  move: on a phone it is a line of its own, and says what choosing is for. */}
+              <span className="flex h-8 items-center gap-2 max-sm:basis-full">
+                {picked.length > 0 ? (
+                  <>
+                    <Button size="small" variant="danger" onClick={() => void deleteChosen()}>
+                      Delete {draftsWord(picked.length)}
+                    </Button>
+                    <Button size="small" variant="quiet" onClick={() => setChosen(new Set())}>
+                      Choose none
+                    </Button>
+                  </>
+                ) : (
+                  <span className="text-meta text-ink-subtle">
+                    Choose drafts to deploy or delete only those.
+                  </span>
+                )}
+              </span>
+            </fieldset>
             {old.length > 0 ? (
               <Notice tone="attention">
                 {`${old.length === 1 ? "One of these was" : `${old.length} of these were`} saved more than a day ago: ${old
@@ -375,13 +428,26 @@ function ReviewStep({
                 }. Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want.`}
               </Notice>
             ) : null}
-            {groups.map((group) => (
-              <section key={group} className="flex flex-col gap-2">
-                <SectionLabel>{group}</SectionLabel>
-                <Panel as="div" className="divide-y divide-line">
-                  {drafts
-                    .filter((row) => kindHeading(row.kind) === group)
-                    .map((row) => {
+            {groups.map((group) => {
+              const inGroup = drafts.filter((row) => kindHeading(row.kind) === group);
+              const some = inGroup.filter((row) => chosen.has(row.path)).length;
+              return (
+                <section key={group} className="flex flex-col gap-2">
+                  <span className="flex items-center gap-2">
+                    <ChooseAll
+                      label={`Choose all ${group.toLowerCase()}`}
+                      checked={chosenState(some, inGroup.length)}
+                      onChange={(all) =>
+                        choose(
+                          inGroup.map((row) => row.path),
+                          all,
+                        )
+                      }
+                    />
+                    <SectionLabel>{group}</SectionLabel>
+                  </span>
+                  <Panel as="div" className="divide-y divide-line">
+                    {inGroup.map((row) => {
                       const to = editLink(row);
                       return (
                         <div key={row.path} className="flex flex-col gap-2 px-4 py-3">
@@ -391,12 +457,7 @@ function ReviewStep({
                                 type="checkbox"
                                 aria-label={`Choose ${row.path}`}
                                 checked={chosen.has(row.path)}
-                                onChange={(event) => {
-                                  const next = new Set(chosen);
-                                  if (event.target.checked) next.add(row.path);
-                                  else next.delete(row.path);
-                                  setChosen(next);
-                                }}
+                                onChange={(event) => choose([row.path], event.target.checked)}
                                 className="size-4 accent-[var(--color-action)]"
                               />
                               {to ? (
@@ -472,9 +533,10 @@ function ReviewStep({
                         </div>
                       );
                     })}
-                </Panel>
-              </section>
-            ))}
+                  </Panel>
+                </section>
+              );
+            })}
           </div>
         }
         second={
@@ -549,28 +611,13 @@ function ReviewStep({
               disabled={!preview.checking && !(preview.answer ?? preview.last)?.possible}
               onClick={() => void deployNow()}
             >
-              {preview.checking
-                ? "Checking…"
-                : picked.length > 0
-                  ? `Deploy the ${count} chosen`
-                  : `Deploy ${count} ${count === 1 ? "change" : "changes"}`}
+              {preview.checking ? "Checking…" : deployWords(count, picked.length > 0)}
             </Button>
-            {picked.length > 0 ? (
-              <span className="flex flex-wrap items-center gap-2">
-                <Button size="small" variant="danger" onClick={() => void deleteChosen()}>
-                  Delete {draftsWord(picked.length)}
-                </Button>
-                <Button size="small" variant="quiet" onClick={() => setChosen(new Set())}>
-                  Choose none
-                </Button>
-              </span>
-            ) : (
-              <p className="m-0 text-meta text-ink-subtle">
-                Choose drafts on the left to deploy or delete only those.
-              </p>
-            )}
             <p className="m-0 text-meta text-ink-subtle">
-              This deploys to this dev workspace only. Production is untouched.
+              {picked.length > 0
+                ? `This deploys the ${draftsWord(picked.length)} you chose, to this dev workspace only.`
+                : "With no draft chosen, this deploys all of them, to this dev workspace only."}{" "}
+              Production is untouched.
             </p>
           </Panel>
         }

@@ -28,8 +28,8 @@ The screen moves to **Deploy to dev**, and a message says "Deployed as version N
 ## Deploy only some
 
 :::steps
-1. On **Review draft**, tick the box **Choose *path*** of each draft you want.
-2. Press **Deploy the N chosen**. The others stay as drafts.
+1. On **Review draft**, tick the box **Choose *path*** of each draft you want. To choose every draft of one kind, tick the box beside its heading, such as **Choose all variables**. To choose all drafts, tick **Choose all N** in the bar over the list.
+2. Press **Deploy N chosen drafts**. The others stay as drafts.
 :::
 
 With none ticked, **Deploy** takes every draft. If some were saved more than a day ago, a notice says so and names them. Tick the ones you mean, or delete the old drafts.
@@ -37,7 +37,7 @@ With none ticked, **Deploy** takes every draft. If some were saved more than a d
 ## Delete a draft
 
 :::steps
-1. Press **Delete draft** on its row, or tick several and press **Delete N drafts**.
+1. Press **Delete draft** on its row. Or tick several, and press **Delete N drafts** in the bar over the list.
 2. Press **Delete draft**, or **Delete N drafts**, in the confirmation. The resource goes back to its deployed version. A new resource is not created.
 :::
 

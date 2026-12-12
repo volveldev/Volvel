@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
+import { ChooseAll, chosenState } from "./ChooseAll.tsx";
 import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
 import { TermText, Toggletip, useGlossaryMatch } from "./Term.tsx";
 
@@ -683,14 +684,13 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
           <tr>
             {checking ? (
               <th scope="col" className={`${head} sticky left-0 w-8 py-1`} {...cellProps(0, 0)}>
-                <input
-                  type="checkbox"
+                <ChooseAll
                   tabIndex={-1}
-                  aria-label="Check every row on this page"
+                  label="Check every row on this page"
                   // Centred on the line, not set on its baseline: the heading row is as tall as its words, not as a box standing on their baseline.
-                  className="align-middle size-4 accent-(--vx-action)"
-                  checked={everyChecked}
-                  onChange={() => onCheck(everyChecked ? new Set() : new Set(all))}
+                  className="align-middle"
+                  checked={chosenState(all.filter((key) => checked.has(key)).length, all.length)}
+                  onChange={(every) => onCheck(every ? new Set(all) : new Set())}
                 />
               </th>
             ) : null}

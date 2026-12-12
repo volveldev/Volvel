@@ -1771,6 +1771,10 @@ test("TAB-10: rows checked on one page are not checked, or deleted, on another",
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByLabelText("Check row r1"));
   expect(screen.getByRole("toolbar", { name: "What to do with the checked rows" })).toBeTruthy();
+  // Some rows checked: the heading's box is mixed (#752).
+  const some = screen.getByLabelText("Check every row on this page") as HTMLInputElement;
+  expect(some.indeterminate).toBe(true);
+  expect(some.getAttribute("aria-checked")).toBe("mixed");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(lastRows().get("cursor")).toBe("NTA"));
   await waitFor(() =>

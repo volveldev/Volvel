@@ -107,6 +107,15 @@ test("rows are checked by box, by Space, and as a range with Shift, and the batc
   render(<Checked />);
   fireEvent.click(screen.getByLabelText("Select a"));
   expect(screen.getByText("1 selected")).toBeTruthy();
+  // Some chosen: the heading's box is mixed, and a click on it chooses all shown (#752).
+  const all = screen.getByLabelText("Select all shown") as HTMLInputElement;
+  expect(all.indeterminate).toBe(true);
+  expect(all.getAttribute("aria-checked")).toBe("mixed");
+  fireEvent.click(all);
+  expect(all.checked).toBe(true);
+  fireEvent.click(all);
+  expect(all.checked).toBe(false);
+  fireEvent.click(screen.getByLabelText("Select a"));
   const first = screen.getByRole("grid").querySelector('[tabindex="0"]') as HTMLElement;
   first.focus();
   fireEvent.keyDown(first, { key: "ArrowDown", shiftKey: true });
