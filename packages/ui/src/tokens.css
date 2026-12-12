@@ -97,7 +97,7 @@
     --vx-raised: #192029;
     --vx-selected: #13212a;
     --vx-line-strong: #2a3542;
-    --vx-line-control: #5e6d81;
+    --vx-line-control: #64748a;
     --vx-ink-subtle: #8290a1;
     --vx-code-bg: #0b0f14;
     --vx-focus: #5cc2e6;
@@ -125,7 +125,7 @@
   --vx-raised: #192029;
   --vx-selected: #13212a;
   --vx-line-strong: #2a3542;
-  --vx-line-control: #5e6d81;
+  --vx-line-control: #64748a;
   --vx-ink-subtle: #8290a1;
   --vx-code-bg: #0b0f14;
   --vx-focus: #5cc2e6;
@@ -156,7 +156,8 @@
   /*
    * The edge of a secondary button: stronger than a control's edge (a ghost button's), so the
    * order primary > secondary > ghost reads by the edge (#736). Mixed from the scheme's own
-   * tokens, so it follows a theme: about 5.8:1 on canvas in light, 5.3:1 on raised in dark.
+   * tokens, so it follows a theme: 5.8:1 or more in light, 5.5:1 or more in dark, on canvas, surface
+   * and raised.
    */
   --color-line-button: color-mix(in srgb, var(--vx-line-control), var(--vx-ink) 30%);
   --color-ink-subtle: var(--vx-ink-subtle);

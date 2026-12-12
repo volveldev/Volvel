@@ -221,12 +221,12 @@ Each pattern below gives the symptom, examples from screens reviewed so far, why
 | Look | Drawn as | Light: canvas / surface / raised | Dark: canvas / surface / raised | For |
 | --- | --- | --- | --- | --- |
 | Primary | Filled `action` | 5.54 / 6.05 / 6.05 | 9.22 / 8.92 / 8.06 | The one main action of a view |
-| Secondary | An outline in `line-button` (`line-control` mixed 30% toward `ink`) | 5.77 / 6.30 / 6.30 | 6.01 / 5.82 / 5.25 | Other actions |
-| Quiet (ghost) | An outline in `line-control`, no fill; a focus ring | 3.67 / 4.01 / 4.01 | 3.56 / 3.44 / 3.11 | The least of the actions, icon-only buttons, a menu's own trigger (with a chevron), the dashed add place |
+| Secondary | An outline in `line-button` (`line-control` mixed 30% toward `ink`) | 5.84 / 6.38 / 6.38 | 6.34 / 6.13 / 5.54 | Other actions |
+| Quiet (ghost) | An outline in `line-control`, no fill; a focus ring | 3.67 / 4.01 / 4.01 | 3.94 / 3.81 / 3.44 | The least of the actions, icon-only buttons, a menu's own trigger (with a chevron), the dashed add place |
 | Danger | An outline in `danger`, red words | 5.98 / 6.54 / 6.54 | 8.29 / 8.02 / 7.24 | An action that removes |
 | Disabled | Its own look, outline kept, at half opacity | | | |
 
-The order primary > secondary > ghost reads by fill, then by the strength of the edge. `line` and `line-strong` are for panels and dividers, never a button's edge. Words that go to another page, in a sentence, stay links. A `<button>` written by hand in the console has an outline of 3:1, or says what else it is (a row, a tab, a chip's part) with `button-look:`; `enforce.test.ts` checks it, and `contrast.test.ts` checks the edges.
+On the tinted grounds (sunken, structure, selected and the soft tones) the ghost's edge is 3.41 or more in light and 3.18 or more in dark. The order primary > secondary > ghost reads by fill, then by the strength of the edge. `line` and `line-strong` are for panels and dividers, never a button's edge. Words that go to another page, in a sentence, stay links. A `<button>` written by hand in the console has an outline of 3:1, or says what else it is (a row, a tab, a chip's part) with `button-look:`; `enforce.test.ts` checks it, and `contrast.test.ts` checks the edges.
 
 ### F10. State and context are lost
 

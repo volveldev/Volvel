@@ -60,7 +60,18 @@ describe.each([
     const ratio = contrastRatio(values["line-control"] as string, values[ground] as string);
     expect(ratio).toBeGreaterThanOrEqual(CONTRAST_NEEDED.edge);
   });
-  test.each(["canvas", "surface", "raised"])(
+  test.each([
+    "canvas",
+    "surface",
+    "raised",
+    "sunken",
+    "structure",
+    "selected",
+    "action-soft",
+    "attention-soft",
+    "danger-soft",
+    "success-soft",
+  ])(
     "a button's edge stands out on %s, and a secondary's more than a ghost's (#736)",
     (ground) => {
       // `line-button` is `line-control` mixed 30% toward `ink` (tokens.css, `--color-line-button`).
