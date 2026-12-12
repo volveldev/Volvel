@@ -811,9 +811,10 @@ test("the end users screen keeps its search and the person open in the address, 
   history.replaceState(null, "", "/t/t1/end-users?q=ada");
   show(<EndUsers base={base} />);
   // A reload, or a link, comes back to the same search.
-  expect(
-    (await screen.findByLabelText("Find an end user")) as HTMLInputElement,
-  ).toHaveProperty("value", "ada");
+  expect((await screen.findByLabelText("Find an end user")) as HTMLInputElement).toHaveProperty(
+    "value",
+    "ada",
+  );
   fireEvent.click(await screen.findByText(ada.email));
   await waitFor(() => expect(new URLSearchParams(location.search).get("user")).toBe("u1"));
   history.back();
