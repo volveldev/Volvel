@@ -267,7 +267,11 @@ test("a request whose deletion looked like a rename offers Delete them anyway, a
   show(<PromotionRequests tenantId="t1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Review" }));
   const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByRole("button", { name: "Promote" })).toHaveProperty("disabled", true);
+  // While the first check runs the button says so (#726); once it refuses, Promote is off.
+  expect(await within(sheet).findByRole("button", { name: "Promote" })).toHaveProperty(
+    "disabled",
+    true,
+  );
   fireEvent.click(await within(sheet).findByRole("button", { name: "Delete them anyway" }));
   await answer("Delete them and look again");
   await waitFor(() =>

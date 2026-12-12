@@ -5,6 +5,7 @@ import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useNeeds } from "../kit/Can.tsx";
+import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { Current } from "../kit/current.ts";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
 import { ago } from "../kit/format.ts";
@@ -239,13 +240,15 @@ function ReviewStep({
   const picked = (drafts ?? []).filter((row) => chosen.has(row.path)).map((row) => row.path);
   const count = picked.length > 0 ? picked.length : (drafts?.length ?? 0);
   const only = picked.length > 0 ? `?paths=${picked.map(encodeURIComponent).join(",")}` : "";
-  const preview = useLoad<{ possible: boolean; refusal: Refusal | null; summary: Summary | null }>(
+  // The check follows the choice: an answer for the drafts chosen before is never this one's (#726).
+  const preview = useCheck<{ possible: boolean; refusal: Refusal | null; summary: Summary | null }>(
     count > 0 ? `${root}/changes/preview${only}` : null,
   );
+  const verdict = preview.answer ?? preview.last;
   const batch = useBatch();
   /** Deploys the chosen drafts, or every draft when none is chosen. */
   const deployNow = async () => {
-    if (!preview.data?.possible || busy) return;
+    if (!preview.answer?.possible || busy) return;
     setBusy(true);
     try {
       const result = await api.post<{ bundleVersion: number; applied: string[] }>(
@@ -257,7 +260,7 @@ function ReviewStep({
       onDeployed(`Deployed as version ${result.bundleVersion}: ${result.applied.join(", ")}.`);
     } catch (caught) {
       notify.error(caught);
-      preview.reload();
+      void preview.retry();
     } finally {
       setBusy(false);
     }
@@ -281,7 +284,7 @@ function ReviewStep({
     });
     setChosen(new Set());
     reload();
-    preview.reload();
+    void preview.retry();
   };
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -321,7 +324,7 @@ function ReviewStep({
       <Current
         object={{
           heading: "This release",
-          commands: preview.data?.possible
+          commands: preview.answer?.possible
             ? [
                 {
                   key: "deploy",
@@ -421,7 +424,7 @@ function ReviewStep({
                                   await api
                                     .delete(`${root}/drafts/${row.path}`)
                                     .then(reload, notify.error);
-                                  preview.reload();
+                                  void preview.retry();
                                 }}
                               >
                                 Set aside
@@ -459,44 +462,58 @@ function ReviewStep({
         second={
           <Panel className="flex h-fit flex-col gap-3 p-4 lg:ml-6">
             <SectionLabel>Deploy to this dev workspace</SectionLabel>
-            {preview.error ? <ErrorState error={preview.error} onRetry={preview.reload} /> : null}
-            {preview.data?.refusal ? (
-              <Notice tone="danger">
-                <p className="m-0">
-                  <strong>These changes cannot be deployed yet.</strong>
-                </p>
-                <p className="m-0 mt-1">{preview.data.refusal.detail}</p>
-                <RefusalList errors={preview.data.refusal.errors} link={link} />
-              </Notice>
-            ) : preview.data?.summary ? (
-              <>
-                <p className="m-0 text-ink-muted">
-                  Deploying creates {preview.data.summary.created}, changes{" "}
-                  {preview.data.summary.updated} and removes {preview.data.summary.deleted}.
-                  {preview.data.summary.data.length > 0
-                    ? ` ${preview.data.summary.data.join(" ")}`
-                    : ""}
-                </p>
-                <RetiredData cautions={preview.data.summary.cautions} />
-                <ModelReviewList models={preview.data.summary.models} link={link} />
-                {(preview.data.summary.warnings ?? []).length > 0 ? (
-                  <Notice tone="attention">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <TriangleAlert aria-hidden="true" size={14} /> Not set up here, and the deploy
-                      still works
-                    </span>
-                    <ul className="mt-1 mb-0 pl-5">
-                      {(preview.data.summary.warnings ?? []).map((one) => (
-                        <li key={one.path}>
-                          {one.message}. A run that reaches it fails until it is set up.
-                        </li>
-                      ))}
-                    </ul>
-                  </Notice>
-                ) : null}
-              </>
+            {preview.error ? (
+              // The check could not be made: said as that, with a way to ask again, never as a refusal.
+              <ErrorState
+                error={preview.error}
+                what="the deploy check"
+                onRetry={() => void preview.retry()}
+              />
             ) : (
-              <p className="m-0 text-ink-muted">Checking what a deploy would do…</p>
+              <CheckResult
+                checking={preview.checking}
+                words={`Checking ${count} ${count === 1 ? "change" : "changes"}…`}
+                said={
+                  preview.answer?.summary && !preview.answer.refusal
+                    ? `Ready to deploy ${count} ${count === 1 ? "change" : "changes"}.`
+                    : undefined
+                }
+              >
+                {verdict?.refusal ? (
+                  <Notice tone="danger">
+                    <p className="m-0">
+                      <strong>These changes cannot be deployed yet.</strong>
+                    </p>
+                    <p className="m-0 mt-1">{verdict.refusal.detail}</p>
+                    <RefusalList errors={verdict.refusal.errors} link={link} />
+                  </Notice>
+                ) : verdict?.summary ? (
+                  <>
+                    <p className="m-0 text-ink-muted">
+                      Deploying creates {verdict.summary.created}, changes {verdict.summary.updated}{" "}
+                      and removes {verdict.summary.deleted}.
+                      {verdict.summary.data.length > 0 ? ` ${verdict.summary.data.join(" ")}` : ""}
+                    </p>
+                    <RetiredData cautions={verdict.summary.cautions} />
+                    <ModelReviewList models={verdict.summary.models} link={link} />
+                    {(verdict.summary.warnings ?? []).length > 0 ? (
+                      <Notice tone="attention">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <TriangleAlert aria-hidden="true" size={14} /> Not set up here, and the
+                          deploy still works
+                        </span>
+                        <ul className="mt-1 mb-0 pl-5">
+                          {(verdict.summary.warnings ?? []).map((one) => (
+                            <li key={one.path}>
+                              {one.message}. A run that reaches it fails until it is set up.
+                            </li>
+                          ))}
+                        </ul>
+                      </Notice>
+                    ) : null}
+                  </>
+                ) : null}
+              </CheckResult>
             )}
             <TextField
               name="message"
@@ -509,13 +526,16 @@ function ReviewStep({
             />
             <Button
               variant="primary"
-              loading={busy}
-              disabled={!preview.data?.possible}
+              loading={busy || preview.checking}
+              // Only the answer to what is chosen now decides it; while that is asked it waits.
+              disabled={!preview.checking && !(preview.answer ?? preview.last)?.possible}
               onClick={() => void deployNow()}
             >
-              {picked.length > 0
-                ? `Deploy the ${count} chosen`
-                : `Deploy ${count} ${count === 1 ? "change" : "changes"}`}
+              {preview.checking
+                ? "Checking…"
+                : picked.length > 0
+                  ? `Deploy the ${count} chosen`
+                  : `Deploy ${count} ${count === 1 ? "change" : "changes"}`}
             </Button>
             {picked.length > 0 ? (
               <span className="flex flex-wrap items-center gap-2">
@@ -682,7 +702,8 @@ function PromoteStep({
 }) {
   /** Paths whoever promotes said may be deleted, after the preview refused to delete them. */
   const [allowed, setAllowed] = useState<string[]>([]);
-  const preview = useLoad<PromotionPreview>(
+  // Asked again when "allow delete" changes: the answer for the paths allowed before is not this one's (#726).
+  const preview = useCheck<PromotionPreview>(
     `${root}/promotion-preview${allowed.length > 0 ? `?allowDelete=${encodeURIComponent(allowed.join(","))}` : ""}`,
   );
   const [busy, setBusy] = useState(false);
@@ -695,7 +716,8 @@ function PromoteStep({
   // A fix made from a failed run there: once promoted, it can be run again on the fix.
   const [fromRun] = useUrlParam("fromRun");
   const [problem, setProblem] = useState<string>();
-  const data = preview.data;
+  // What is drawn: the answer, or while it is asked again, the last one, dimmed as that.
+  const data = preview.answer ?? preview.last;
   const moving = useNeeds({
     base: root,
     permission: "workspace:write",
@@ -745,15 +767,16 @@ function PromoteStep({
         preview.error.status === 409 ? (
           <Notice tone="plain">{preview.error.message}</Notice>
         ) : (
-          <ErrorState error={preview.error} onRetry={preview.reload} />
-        )
-      ) : null}
-      {!data ? (
-        preview.error ? null : (
-          <p className="text-ink-muted">Working out what promoting would do…</p>
+          <ErrorState
+            error={preview.error}
+            what="the promotion check"
+            onRetry={() => void preview.retry()}
+          />
         )
       ) : (
-        <PreviewPanels data={data} targetName={target.name} link={link} />
+        <CheckResult checking={preview.checking} words="Working out what promoting would do…">
+          {data ? <PreviewPanels data={data} targetName={target.name} link={link} /> : null}
+        </CheckResult>
       )}
       {data ? (
         <PromotionConfirm
@@ -790,7 +813,7 @@ function PromoteStep({
           version={data.bundle.version}
           targetName={target.name}
           request={data.request ?? null}
-          onChanged={preview.reload}
+          onChanged={() => void preview.retry()}
         />
       ) : null}
       {data && data.canPromote !== false && data.request?.status === "pending" ? (
@@ -804,8 +827,9 @@ function PromoteStep({
         {data?.canPromote === false ? null : (
           <Button
             variant="promote"
-            loading={busy}
-            disabled={!data?.possible}
+            loading={busy || preview.checking}
+            // While a check runs it waits, and says so after a moment; a press acts on the new answer alone.
+            disabled={!preview.checking && !(preview.answer ?? preview.last)?.possible}
             {...(!data && preview.error
               ? {
                   tooltip:
@@ -813,6 +837,7 @@ function PromoteStep({
                 }
               : {})}
             onClick={async () => {
+              if (!preview.answer?.possible) return;
               const sure = await ask.confirm({
                 ...promoteConfirm(
                   target,
@@ -832,7 +857,7 @@ function PromoteStep({
                 });
                 setAllowed([]);
                 setResult(promoted);
-                preview.reload();
+                void preview.retry();
                 const [runWorkspace, runId] = (fromRun ?? "").split(":");
                 const tenantRoot = root.split("/workspaces/")[0] as string;
                 const targetLink = `${link.split("/workspaces/")[0]}/workspaces/${promoted.workspaceId}`;
@@ -868,7 +893,13 @@ function PromoteStep({
               }
             }}
           >
-            <Rocket aria-hidden="true" size={16} /> {promoteLabel(target)}
+            {preview.checking ? (
+              "Checking…"
+            ) : (
+              <>
+                <Rocket aria-hidden="true" size={16} /> {promoteLabel(target)}
+              </>
+            )}
           </Button>
         )}
         {/* The link is changed by saving the workspace's settings: `workspace:write` of the workspace. */}
