@@ -15,6 +15,7 @@ import {
   PageShell,
   Pagination,
   SelectField,
+  Switch,
   Table,
   Tabs,
   TextAreaField,
@@ -237,6 +238,32 @@ describe("kit components under React", () => {
       const strip = screen.getByRole("tablist");
       expect(strip.className).toContain("overflow-y-hidden");
       for (const tab of screen.getAllByRole("tab")) expect(tab.className).not.toMatch(/-m[by]-/);
+      unmount();
+    }
+  });
+
+  test("a switch's knob is centered in its track, and the switch on the label's line (#729)", () => {
+    // jsdom draws nothing, so the classes that center them are held here: the track centers the
+    // knob on y, the knob moves on x alone, and the switch sits in a box one label line high.
+    for (const checked of [false, true]) {
+      const { unmount } = render(
+        <Switch
+          label="Full width"
+          hint="Uses the page's width"
+          checked={checked}
+          onChange={() => {}}
+        />,
+      );
+      const track = screen.getByRole("switch");
+      expect(track.className).toMatch(/\binline-flex\b/);
+      expect(track.className).toMatch(/\bitems-center\b/);
+      const knob = track.firstElementChild as HTMLElement;
+      expect(knob.className).not.toMatch(/translate-y|\bmt-|\bmb-|\btop-/);
+      const line = track.closest("[data-switch-line]") as HTMLElement;
+      expect(line.className).toContain("h-(--text-body-sm--line-height)");
+      expect(line.className).toMatch(/\bitems-center\b/);
+      // The row lines the switch up with the label's first line, not the label and hint together.
+      expect((line.parentElement as HTMLElement).className).toMatch(/\bitems-start\b/);
       unmount();
     }
   });
