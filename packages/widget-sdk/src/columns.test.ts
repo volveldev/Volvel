@@ -52,6 +52,11 @@ describe("the key a table's columns are kept under", () => {
       "columns:app/screens/front-desk/visits/list",
     );
     expect(columnsKey("console", "Resources")).toBe("columns:console/resources");
+    expect(columnsKey("app", "screens/x/", "p")).toBe("columns:app/screens/x/p");
+    // Many slashes are cut quickly.
+    const started = Date.now();
+    columnsKey("a", `${"/".repeat(50_000)}x`);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   test("is no longer than a key may be", () => {

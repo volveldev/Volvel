@@ -116,13 +116,17 @@ function hashOf(text: string): string {
  */
 export function columnsKey(...where: readonly string[]): string {
   const place = where
-    .map((part) =>
-      part
+    .map((part) => {
+      let clean = part
         .toLowerCase()
         .replace(/[^a-z0-9_./-]+/g, "-")
-        .replace(/^[^a-z0-9]+/, "")
-        .replace(/\/+$/, ""),
-    )
+        .replace(/^[^a-z0-9]+/, "");
+      // Trailing slashes, cut by hand: a pattern anchored at the end is slow on many slashes.
+      let end = clean.length;
+      while (end > 0 && clean[end - 1] === "/") end -= 1;
+      clean = clean.slice(0, end);
+      return clean;
+    })
     .filter((part) => part !== "")
     .join("/");
   const key = `${PREFIX}${place}`;
