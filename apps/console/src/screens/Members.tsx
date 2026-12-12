@@ -1,4 +1,4 @@
-import { Button, SelectField, TextField } from "@volvel/ui";
+import { Button, SelectField } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
@@ -8,6 +8,7 @@ import { FilterChips, Inspector, KeyValues, SectionLabel } from "../kit/layout.t
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
 import { consoleLink, kindName, objectHref } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
+import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
@@ -251,15 +252,13 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
         }
         toolbar={toolbarOf(
           framed,
-          <div className="w-full max-w-xs">
-            <TextField
-              name="search"
-              label="Search by email or name"
-              labelHidden
-              value={search}
-              onChange={setSearch}
-            />
-          </div>,
+          <SearchBox
+            label="Find a member"
+            placeholder="Find by name or email"
+            value={search}
+            onChange={setSearch}
+            width="w-72"
+          />,
         )}
         needs={{ base: base, permission: "member:write", what: "this tenant's members" }}
         label="Members"
@@ -315,7 +314,7 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
         ]}
         empty={
           needle
-            ? { title: "No member matches that search" }
+            ? noMatch("members", search, () => setSearch(undefined))
             : { title: "No members yet", text: "Add the people who work in this tenant." }
         }
         inspector={

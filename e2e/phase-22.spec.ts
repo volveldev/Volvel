@@ -390,7 +390,7 @@ test("POLISH-001: the 60 locums are past the first page of members, and are foun
   test.setTimeout(120_000);
   const last = "locum.60@fernhill.example";
   await owner.goto(`/t/${tenant.id}/members`);
-  const search = owner.getByRole("textbox", { name: /Search by email or name/ });
+  const search = owner.getByRole("searchbox", { name: "Find a member" });
   await search.fill(last);
   await expect(owner.getByRole("gridcell", { name: last }).first()).toBeVisible({
     timeout: 30_000,

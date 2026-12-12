@@ -1,6 +1,6 @@
 import { PATH_PATTERN } from "@volvel/manifest";
 import { Button, Dialog, EmptyState, SegmentedControl, TextAreaField, TextField } from "@volvel/ui";
-import { ChevronRight, Pencil, Plus, Search, Table2, Workflow } from "lucide-react";
+import { ChevronRight, Pencil, Plus, Table2, Workflow } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
@@ -17,6 +17,7 @@ import {
   RunsUnknown,
   writeModeSentence,
 } from "../kit/pipelines.tsx";
+import { SearchBox } from "../kit/SearchBox.tsx";
 import { Code, DraftMark, lookUp, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import { openNewModel } from "../pipelines/newModel.ts";
@@ -245,17 +246,14 @@ export function Pipelines({
             <div className="flex flex-col gap-3">
               {line}
               <div className="flex flex-wrap items-center gap-3">
-                <label className="flex h-8 w-80 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
-                  <Search aria-hidden="true" size={14} className="shrink-0" />
-                  <span className="sr-only">Find a pipeline, model or table</span>
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Find a pipeline, model or table"
-                    className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
-                  />
-                </label>
+                <SearchBox
+                  label="Find a pipeline, model or table"
+                  placeholder="Find a pipeline, model or table"
+                  value={search}
+                  onChange={setSearch}
+                  {...(items ? { count: { shown: rows.length, of: pipelines.length } } : {})}
+                  width="w-80"
+                />
                 <FilterChips<PipelineFilter>
                   label="Show"
                   value={filter}
@@ -324,7 +322,7 @@ export function Pipelines({
         ) : rows.length === 0 ? (
           <div className="pt-4">
             <EmptyState
-              title="No pipeline matches"
+              title={words ? `No pipelines match “${search.trim()}”` : "No pipeline matches"}
               action={
                 <Button
                   onClick={() => {
@@ -337,7 +335,7 @@ export function Pipelines({
               }
             >
               {words
-                ? `Nothing is named "${search.trim()}", and no model reads a table of that name.`
+                ? "No pipeline, model or table has a name near it. Check the spelling, or try fewer words."
                 : filter === "attention"
                   ? "No model needs attention: none failed, and none is behind."
                   : "No pipeline has a draft."}

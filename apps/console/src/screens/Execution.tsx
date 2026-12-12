@@ -26,6 +26,7 @@ import { consoleLink, ObjectLink } from "../kit/objects.tsx";
 import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
+import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import {
   Code,
@@ -178,7 +179,9 @@ export function Scripts({
   const [filter, setFilter] = useUrlParam<"all" | "failing" | "never" | "drafted">("filter", "all");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items = list.data?.items ?? [];
-  const rows = items.filter(
+  // Found by path and description, in the list's own order (#734).
+  const search = useListSearch(items, ["path", "description"]);
+  const rows = search.shown.filter(
     (row) =>
       filter === "all" ||
       (filter === "failing" && row.lastRun?.status === "failed") ||
@@ -216,29 +219,38 @@ export function Scripts({
         ) : undefined
       }
       toolbar={
-        <FilterChips
-          label="Show"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All", count: items.length },
-            {
-              value: "failing",
-              label: "Failing",
-              count: items.filter((row) => row.lastRun?.status === "failed").length,
-            },
-            {
-              value: "never",
-              label: "Never run",
-              count: items.filter((row) => !row.lastRun).length,
-            },
-            {
-              value: "drafted",
-              label: "Drafted",
-              count: items.filter((row) => row.draft === true).length,
-            },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchBox
+            label="Find a script"
+            placeholder="Find by path or description"
+            value={search.query}
+            onChange={search.setQuery}
+            count={{ shown: rows.length, of: items.length }}
+          />
+          <FilterChips
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: "All", count: items.length },
+              {
+                value: "failing",
+                label: "Failing",
+                count: items.filter((row) => row.lastRun?.status === "failed").length,
+              },
+              {
+                value: "never",
+                label: "Never run",
+                count: items.filter((row) => !row.lastRun).length,
+              },
+              {
+                value: "drafted",
+                label: "Drafted",
+                count: items.filter((row) => row.draft === true).length,
+              },
+            ]}
+          />
+        </div>
       }
       columns={[
         {
@@ -300,32 +312,36 @@ export function Scripts({
       onSelect={(row) => setChosen(row.path)}
       error={list.error}
       onRetry={list.reload}
-      empty={{
-        title: items.length > 0 ? "No script matches" : "No scripts yet",
-        text:
-          items.length > 0 ? (
-            "Show every script instead."
-          ) : editable ? (
-            <>
-              Write one here, or deploy them from the tenant's repository with{" "}
-              <code className="font-mono">volvel deploy</code>.
-            </>
-          ) : (
-            <>
-              Scripts reach production when a dev workspace is promoted here, or with{" "}
-              <code className="font-mono">volvel deploy</code> from the tenant's repository.
-            </>
-          ),
-        ...(items.length === 0 && editable
-          ? {
-              action: (
-                <Button variant="primary" onClick={() => navigate(`${link}/scripts/new`)}>
-                  New script
-                </Button>
-              ),
+      empty={
+        search.searching && items.length > 0
+          ? noMatch("scripts", search.query, search.clear)
+          : {
+              title: items.length > 0 ? "No script matches" : "No scripts yet",
+              text:
+                items.length > 0 ? (
+                  "Show every script instead."
+                ) : editable ? (
+                  <>
+                    Write one here, or deploy them from the tenant's repository with{" "}
+                    <code className="font-mono">volvel deploy</code>.
+                  </>
+                ) : (
+                  <>
+                    Scripts reach production when a dev workspace is promoted here, or with{" "}
+                    <code className="font-mono">volvel deploy</code> from the tenant's repository.
+                  </>
+                ),
+              ...(items.length === 0 && editable
+                ? {
+                    action: (
+                      <Button variant="primary" onClick={() => navigate(`${link}/scripts/new`)}>
+                        New script
+                      </Button>
+                    ),
+                  }
+                : {}),
             }
-          : {}),
-      }}
+      }
       inspector={
         open ? (
           <Inspector
@@ -914,6 +930,12 @@ export function Connections({ root, production = false }: { root: string; produc
     <>
       <ListScreen<ConnectionRow>
         title="Connections"
+        search={{
+          label: "Find a connection",
+          placeholder: "Find by path, connector or description",
+          noun: "connections",
+          fields: ["path", "connector", "description"],
+        }}
         description="Where each connection points in this workspace. Addresses and credentials are set here, never in the repository, so dev and production can differ."
         path={`${root}/connection-bindings`}
         rowKey={(row) => row.path}
@@ -1047,6 +1069,12 @@ export function Variables({ root }: { root: string }) {
         draft?: "new" | "changed" | "removed" | null;
       }>
         title="Variables"
+        search={{
+          label: "Find a variable",
+          placeholder: "Find by path or description",
+          noun: "variables",
+          fields: ["path", "description"],
+        }}
         needs={{ base: root, permission: "variable:write", what: "this workspace's variables" }}
         setupField="path"
         description="Settings a script reads at run time. Each workspace can set its own value. Without one, the default from the repository applies."

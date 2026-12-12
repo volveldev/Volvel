@@ -499,6 +499,12 @@ function Workspaces({ base, tenantId }: { base: string; tenantId: string }) {
   return (
     <ListScreen<Workspace>
       title="Workspaces"
+      search={{
+        label: "Find a workspace",
+        placeholder: "Find by name or slug",
+        noun: "workspaces",
+        fields: ["name", "slug"],
+      }}
       needs={{ base, permission: "workspace:write", what: "this tenant's workspaces" }}
       description="A workspace is a project or an environment. Each one is production or dev, decided when it is created."
       path={`${base}/workspaces`}
@@ -1005,6 +1011,13 @@ function WorkspaceScreens({
             description="Everything deployed to this workspace. Connections, variables, events, schedules and triggers can be made and changed here in a dev workspace. Scripts, flows and apps have screens of their own."
             path={`${root}/resources`}
             rowKey={(row) => row.id}
+            search={{
+              label: "Find a resource",
+              placeholder: "Find by path, kind or key",
+              noun: "resources",
+              fields: ["path", "kind", (row) => kindWords(row.kind), "key", "title"],
+            }}
+            chips={{ label: "Kind", param: "kind", of: (row) => row.kind, name: kindWords }}
             action={
               workspace.data.type === "dev" ? (
                 <Menu
@@ -1089,6 +1102,12 @@ function WorkspaceScreens({
       ) : tab === "secrets" ? (
         <ListScreen<{ name: string; updatedAt: string; updatedBy?: string | null }>
           title="Secrets"
+          search={{
+            label: "Find a secret",
+            placeholder: "Find by name",
+            noun: "secrets",
+            fields: ["name"],
+          }}
           needs={{ base: root, permission: "secret:write", what: "this workspace's secrets" }}
           setupField="name"
           description="Values are encrypted with this tenant's own key. A value can be replaced but never read back here."
@@ -1568,3 +1587,7 @@ function OperatorAccess({ base, operator }: { base: string; operator: boolean })
     />
   );
 }
+
+/** A resource's kind as its chip says it: `data_source` is "Data source". */
+const kindWords = (kind: string) =>
+  `${kind[0]?.toUpperCase() ?? ""}${kind.slice(1).replaceAll("_", " ")}`;

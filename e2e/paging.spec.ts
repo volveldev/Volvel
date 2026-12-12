@@ -64,7 +64,7 @@ test.afterAll(async () => {
 test("the 250th member is found by searching for them @data", async () => {
   await page.goto(`/t/${tenant.id}/members`);
   await expect(page.getByText("Showing the first")).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("textbox", { name: /Search by email or name/ }).fill(last);
+  await page.getByRole("searchbox", { name: "Find a member" }).fill(last);
   await expect(page.getByRole("gridcell", { name: last }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Showing the first")).toHaveCount(0);
 });

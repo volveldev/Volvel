@@ -12,6 +12,7 @@ import { bytes, count } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { ownedInWord } from "../kit/ownership.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
+import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { DraftMark, Mono, OwnershipTag, Tag } from "../kit/status.tsx";
 import { useRecordRecent } from "../recent.ts";
 import { useUrlParam } from "../router.tsx";
@@ -511,7 +512,7 @@ function AppList({
   const open = list.data?.items.find((row) => row.id === chosen || row.path === chosen);
   const ids = /^\/tenants\/([^/]+)\/workspaces\/([^/]+)/.exec(root);
   useRecordRecent(ids?.[1], ids?.[2], open ? "app" : undefined, open?.path);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useUrlParam("q", "");
   const [built, setBuilt] = useState<"all" | "builder" | "code" | "docs">("all");
   const [sort, setSort] = useState<SortState>();
   const items = list.data?.items ?? [];
@@ -533,15 +534,13 @@ function AppList({
       description="What end users and staff can open: apps built in the repository, and apps made in the App Builder. Each has an address here, and can have hostnames of the tenant's own under Domains."
       toolbar={
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex h-8 w-64 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
-            <span className="sr-only">Find an app</span>
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Find by name or path"
-              className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
-            />
-          </label>
+          <SearchBox
+            label="Find an app"
+            placeholder="Find by name or path"
+            value={search}
+            onChange={setSearch}
+            count={{ shown: shown.length, of: items.length }}
+          />
           <FilterChips
             label="Built"
             value={built}
@@ -629,13 +628,17 @@ function AppList({
       onSelect={(row) => setChosen(row.id)}
       error={list.error}
       onRetry={list.reload}
-      empty={{
-        title: items.length > 0 ? "No app matches" : "No apps yet",
-        text:
-          items.length > 0
-            ? "Clear the search or choose All."
-            : "An app is defined in the tenant's repository with defineApp, or made in the App Builder. It is served once it is deployed here.",
-      }}
+      empty={
+        search.trim() && items.length > 0
+          ? noMatch("apps", search, () => setSearch(undefined))
+          : {
+              title: items.length > 0 ? "No app matches" : "No apps yet",
+              text:
+                items.length > 0
+                  ? "Choose All to see every app."
+                  : "An app is defined in the tenant's repository with defineApp, or made in the App Builder. It is served once it is deployed here.",
+            }
+      }
       inspector={
         open ? (
           <Inspector

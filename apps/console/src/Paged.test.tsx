@@ -124,7 +124,7 @@ test("members past the first page are reached with Load more, and the 250th by s
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect((await screen.findAllByText("person3@acme.test")).length).toBeGreaterThan(0);
 
-  fireEvent.change(screen.getByRole("textbox", { name: /Search by email or name/ }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a member" }), {
     target: { value: "person250@" },
   });
   expect((await screen.findAllByText("person250@acme.test")).length).toBeGreaterThan(0);
@@ -155,7 +155,7 @@ test("tenants page and are searched on the server", async () => {
   expect(await screen.findByText("Tenant 1")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect(await screen.findByText("Tenant 3")).toBeTruthy();
-  fireEvent.change(screen.getByRole("textbox", { name: /Search tenants/ }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find in tenants" }), {
     target: { value: "tenant-5" },
   });
   expect(await screen.findByText("Tenant 5")).toBeTruthy();

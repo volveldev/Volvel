@@ -22,6 +22,7 @@ import { ago, stamp } from "../kit/format.ts";
 import { FilterChips, HeadNote, Inspector, KeyValues, NextStep } from "../kit/layout.tsx";
 import { triggerKey } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
+import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { DraftMark, Mono, type RunState, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
@@ -261,7 +262,17 @@ export function TriggersWorkbench({
   const [chosen, choose] = useQueryValue("trigger");
   const items = list.data?.items ?? [];
   const types = [...new Set(items.map((one) => one.type))];
-  const rows = items.filter((one) => type === "all" || one.type === type);
+  // Found by name, by what it runs and by its kind, in the list's own order (#734).
+  const search = useListSearch(items, [
+    "path",
+    "node",
+    "script",
+    (one) => (one.targetKind === "flow" ? "flow" : "script"),
+    "type",
+    (one) => TYPE_LABEL[one.type],
+    "event",
+  ]);
+  const rows = search.shown.filter((one) => type === "all" || one.type === type);
   const open = items.find((one) => triggerKey(one) === chosen);
   // One a resource holds (not a flow's own trigger) is remembered for the palette's Recent.
   const ids = /^\/tenants\/([^/]+)\/workspaces\/([^/]+)/.exec(root);
@@ -454,7 +465,15 @@ export function TriggersWorkbench({
           ) : undefined
         }
         toolbar={
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchBox
+              label="Find a trigger"
+              placeholder="Find by name, what it starts or kind"
+              value={search.query}
+              onChange={search.setQuery}
+              count={{ shown: rows.length, of: items.length }}
+              width="w-72"
+            />
             <FilterChips
               label="Kind"
               value={type}
@@ -500,10 +519,14 @@ export function TriggersWorkbench({
         }}
         error={list.error}
         onRetry={list.reload}
-        empty={{
-          title: "Nothing starts by itself yet",
-          text: "A schedule, a webhook, a form or an event in a flow or a script starts work here once it is deployed.",
-        }}
+        empty={
+          search.searching && items.length > 0
+            ? noMatch("triggers", search.query, search.clear)
+            : {
+                title: "Nothing starts by itself yet",
+                text: "A schedule, a webhook, a form or an event in a flow or a script starts work here once it is deployed.",
+              }
+        }
         inspector={
           open ? (
             <>

@@ -1,10 +1,11 @@
-import { Button, Closing, Dialog, Notice, SelectField, TextField } from "@volvel/ui";
+import { Button, Closing, Dialog, Notice, SelectField } from "@volvel/ui";
 import { useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { Inspector, KeyValues, SectionLabel } from "../kit/layout.tsx";
+import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
@@ -315,18 +316,16 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
         toolbar={
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-end justify-between gap-3">
-              <div className="w-full max-w-xs">
-                <TextField
-                  label="Search by email or name"
-                  labelHidden
-                  name="search"
-                  value={search}
-                  onChange={(value) => {
-                    setSearch(value);
-                    setTrail([null]);
-                  }}
-                />
-              </div>
+              <SearchBox
+                label="Find an end user"
+                placeholder="Find by name or email"
+                value={search}
+                onChange={(value) => {
+                  setSearch(value);
+                  setTrail([null]);
+                }}
+                width="w-72"
+              />
               {pages}
             </div>
             {problem ? <Notice tone="danger">{problem}</Notice> : null}
@@ -385,7 +384,10 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
         ]}
         empty={
           search.trim()
-            ? { title: "No end user matches that search" }
+            ? noMatch("end users", search, () => {
+                setSearch(undefined);
+                setTrail([null]);
+              })
             : {
                 title: "No end users yet",
                 text: "Invite someone by email. They get a link to choose a password, and can then open the apps that are open to them.",

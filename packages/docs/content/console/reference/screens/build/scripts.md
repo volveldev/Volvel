@@ -17,7 +17,7 @@ The screen is reached from **Build**, then **Scripts**, or with :kbd[g] then :kb
 
 ## The Scripts list
 
-The list has a description line ("Code this workspace runs. Each script declares what it reaches, so a run can reach only that."), the **Show** filter, and a table.
+The list has a description line ("Code this workspace runs. Each script declares what it reaches, so a run can reach only that."), a search box, the **Show** filter, and a table.
 
 ::screenshot{name=console/scripts-list alt="The Scripts list with the Show chips All, Failing, Never run and Drafted above a table of scripts, and the inspector of the chosen script showing its timeout, retries and what it uses, with Open editor, Run and Offer to an agent buttons."}
 
@@ -26,6 +26,7 @@ The list has a description line ("Code this workspace runs. Each script declares
 | Control | What it does |
 | --- | --- |
 | **New script** | Opens the editor on a new script. Shown in a dev workspace only. |
+| **Find a script** (its box says "Find by path or description") | Keeps the scripts whose path or description matches each word you type. A word matches as typed or spelled nearly so: `invoce` finds `invoices/export`. The list keeps its order. "*N* of *M*" says how many scripts show. :kbd[/] puts the cursor in the box, and :kbd[Esc] empties it. The text is in the address (`?q=`). If nothing matches, the list says "No scripts match “*text*”" with **Clear**. |
 | **Show** | Chips that filter the list: **All**, **Failing** (the last run failed), **Never run** and **Drafted** (the script has a draft). Each carries a count. The choice is in the address (`?filter=`). |
 | A row | Chooses the script and opens its inspector (`?item=`). The script's path is a link to its page. |
 
