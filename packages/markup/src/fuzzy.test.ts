@@ -90,9 +90,15 @@ test("the threshold keeps near spellings and drops what is only alike", () => {
     ["xyz", "lab/results"],
     // A word shorter than three letters is matched only as it is typed.
     ["lb", "lab/results"],
+    // So is a word with a digit: another number is not a misspelling of it.
+    ["person250", "person25@paging.example"],
+    ["person250-abc@paging.example", "person251-abc@paging.example"],
+    ["2026", "2025-report"],
   ] as const) {
     expect(matches(typed, name), `${typed} does not find ${name}`).toBe(false);
   }
+  expect(matches("person250-abc@paging.example", "person250-abc@paging.example")).toBe(true);
+  expect(matches("person250 pagng", "person250-abc@paging.example")).toBe(true);
   expect(MATCH_THRESHOLD).toBe(0.85);
 });
 

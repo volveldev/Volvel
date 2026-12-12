@@ -10,7 +10,8 @@
  * - A text is matched whole and by its parts: the pieces between `/`, `.`, `_`, `-`, `:`, `@` and
  *   spaces, so `invoice` matches `flows/invoice` as well as `invoice` does.
  * - A query of several words needs every word to match, each in some field.
- * - A word shorter than {@link FUZZY_MIN_LENGTH} matches only as an exact part.
+ * - A word shorter than {@link FUZZY_MIN_LENGTH} matches only as an exact part, and so does a word
+ *   with a digit: `person250` does not find `person251`.
  */
 
 /** How much a shared start raises the Jaro similarity (Winkler's `p`). */
@@ -216,6 +217,8 @@ function partNearness(word: string, part: string): number {
  * How well one folded word matches a prepared text: 0 for no match, below 1 for a near spelling
  * (at least {@link MATCH_THRESHOLD}), and 1 or more for an exact part, more for a better place.
  */
+const DIGIT = /\d/;
+
 function wordScore(word: string, text: Prepared): number {
   if (text.text === "") return 0;
   const at = text.text.indexOf(word);
@@ -230,7 +233,9 @@ function wordScore(word: string, text: Prepared): number {
     return EXACT + place + 0.09 * (word.length / text.text.length);
   }
   // A word with separators is matched nearly by its own parts (`wordOrPartsScore`), not whole.
-  if (word.length < FUZZY_MIN_LENGTH || PARTS.test(word)) return 0;
+  // A word with a digit is a number or a name with one (`person250`, `v2`, `2026`): another
+  // number is not a misspelling of it, so it matches only as typed.
+  if (word.length < FUZZY_MIN_LENGTH || PARTS.test(word) || DIGIT.test(word)) return 0;
   // Matched by part only: a whole path compared at once is near any other with the same start.
   let best = 0;
   for (const part of text.parts) best = Math.max(best, partNearness(word, part.text));
