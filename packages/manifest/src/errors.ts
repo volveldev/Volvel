@@ -408,6 +408,11 @@ export const ERROR_CODES = {
     "The assistant is still answering in this conversation",
     "One reply at a time per conversation. Wait for it to end, or stop it, then send again.",
   ),
+  no_reply: code(
+    404,
+    "No reply to read again in this conversation",
+    "Nothing was written in it since the reply's events were kept. Read the conversation's messages instead.",
+  ),
   action_closed: code(
     409,
     "That change is no longer waiting",

@@ -206,8 +206,6 @@ export interface HelpState {
   conversation: string | undefined;
   /** The help shows a page a chat led to: it offers the way back to that chat (#385). */
   fromChat: boolean;
-  /** The assistant did something while its tab was not shown: the tab carries a dot (#385). */
-  unread: boolean;
 }
 
 const CLOSED: HelpState = {
@@ -218,7 +216,6 @@ const CLOSED: HelpState = {
   target: undefined,
   conversation: undefined,
   fromChat: false,
-  unread: false,
 };
 
 let section: string | undefined;
@@ -356,18 +353,8 @@ export function openAssistant(conversation?: string | null) {
     open: true,
     tab: "assistant",
     fromChat: false,
-    unread: false,
     ...(conversation === undefined ? {} : { conversation: conversation ?? undefined }),
   });
-}
-
-/**
- * The assistant wrote, read or proposed something. While its tab is not what the person sees, the
- * tab says so with a dot until it is shown (#385).
- */
-export function noteAssistantActivity() {
-  if (state.open && state.tab === "assistant" && state.mode !== "minimized") return;
-  set({ unread: true });
 }
 
 /** The assistant's conversation is now this one: a new chat, once its first message made it. */
@@ -411,12 +398,12 @@ export function toggleAssistant() {
 }
 
 /**
- * Shows a tab of the open slot. The assistant's, once shown, has nothing unread, and the help is
- * no longer on an errand from the chat.
+ * Shows a tab of the open slot. Once the assistant's shows, the help is no longer on an errand
+ * from the chat.
  */
 export function showTab(tab: SlotTab) {
   restored = false;
-  set(tab === "assistant" ? { tab, unread: false, fromChat: false } : { tab });
+  set(tab === "assistant" ? { tab, fromChat: false } : { tab });
 }
 
 /** Goes back to the screen's own help. */
@@ -520,9 +507,7 @@ export function setFloatRect(rect: FloatRect | undefined) {
  * the pill's minimize and restore (#387).
  */
 export function setSlotMode(mode: SlotMode) {
-  // Brought back from its pill on the assistant: what it did is seen now.
-  const seen = mode !== "minimized" && state.open && state.tab === "assistant";
-  set(seen ? { mode, unread: false } : { mode });
+  set({ mode });
 }
 
 /**
@@ -675,11 +660,10 @@ export function enterSlotSession(tenantId: string | undefined) {
       target: kept.page?.target,
       fromChat: kept.page?.fromChat ?? false,
       conversation: kept.chat,
-      unread: false,
     });
     setLayout({ dockWidth: kept.dockWidth, floatRect: kept.floatRect });
   } else if (!first) {
-    set({ target: undefined, fromChat: false, conversation: undefined, unread: false });
+    set({ target: undefined, fromChat: false, conversation: undefined });
   }
   sessionKey = key;
   keep();

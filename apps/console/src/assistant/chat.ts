@@ -1,14 +1,19 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, apiFetch, invalidatePrefix, read, setRead } from "../api.ts";
-import { noteAssistantActivity, setConversation } from "../help/store.ts";
+import { setConversation } from "../help/store.ts";
 import { fetchStream } from "../kit/fetchStream.ts";
+import { noteEnded, noteWriting, type ReplyItem } from "./attention.ts";
 import type { AssistantContext } from "./context.ts";
 
 /**
  * The assistant's replies as they are written (#268), kept outside the panel so a reply goes on
  * while the slot is closed or shows the help, and the panel, opened again, shows where it is.
  * The control plane's stream (#262) says what happens: `text`, `tool`, `action`, `usage`,
- * `saved` and, last, `stop`.
+ * `saved` and, last, `stop`. Each event has its number as its id.
+ *
+ * The reply runs on the instance apart from this page (#725): a stream that drops, a reload, a
+ * closed tab or the documentation leave it running, and it is read again (`attach`) from the
+ * last event read, or from its start after a reload.
  */
 
 /** A part of a kept message, as `GET …/conversations/:id` reads it (#261). */
@@ -84,6 +89,10 @@ export interface Conversation {
   workspace: { id: string; slug: string; name: string } | null;
   messages: Message[];
   actions: Action[];
+  /** A reply is being written in it on the instance, read here or not (#725). */
+  replying?: boolean;
+  /** The last message kept before its latest reply began. */
+  turnFromSeq?: number | null;
 }
 
 /** A tool as it runs, in the stream's words. */
@@ -112,6 +121,11 @@ export interface Turn {
   stop?: { reason: StopReason; message: string } | undefined;
   /** How many messages were kept before it: the panel draws those, then this turn. */
   before: number;
+  /**
+   * For a reply read again (#725): the last message kept before it began. The panel draws the
+   * messages up to it, and the person's message after it, then this turn.
+   */
+  fromSeq?: number | undefined;
 }
 
 /** Why the person's message was not taken, in words, with what the panel does about it. */
@@ -136,6 +150,8 @@ const keyOf = (tenantId: string, conversation: string | undefined) =>
 
 const chats = new Map<string, Chat>();
 const controllers = new Map<string, AbortController>();
+/** The number of the last event read of each conversation's reply, to read on from there. */
+const lastRead = new Map<string, number>();
 const listeners = new Set<() => void>();
 /** Bumped when everything is forgotten (a test's end): a reading-again still going then stops. */
 let epoch = 0;
@@ -200,11 +216,15 @@ function kindOf(error: ApiError): Failure {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Whether the conversation, as kept, holds the end of a reply begun after its first `before` messages. */
-const ended = (conversation: Conversation, before: number) =>
-  conversation.messages
-    .slice(before)
-    .some((one) => one.role === "assistant" && one.stop !== null && one.stop !== "tool");
+/**
+ * Whether the conversation, as kept, holds the end of a reply begun after its first `before`
+ * messages, or after the message `fromSeq` for a reply read again.
+ */
+const ended = (conversation: Conversation, before: number, fromSeq?: number) =>
+  (fromSeq !== undefined
+    ? conversation.messages.filter((one) => one.seq > fromSeq)
+    : conversation.messages.slice(before)
+  ).some((one) => one.role === "assistant" && one.stop !== null && one.stop !== "tool");
 
 /**
  * Reads the conversation again until the reply's end is kept, then lets the panel draw it from
@@ -220,6 +240,7 @@ async function settle(
 ) {
   const path = conversationPath(tenantId, id);
   const before = chats.get(key)?.turn?.before ?? 0;
+  const fromSeq = chats.get(key)?.turn?.fromSeq;
   let kept: Conversation | undefined;
   const started = epoch;
   for (let attempt = 0; ; attempt += 1) {
@@ -228,7 +249,7 @@ async function settle(
       await new Promise((resolve) => addEventListener("online", resolve, { once: true }));
     }
     kept = await api.get<Conversation>(path).catch(() => undefined);
-    if (kept && (mode === "once" || ended(kept, before))) break;
+    if (kept && (mode === "once" || ended(kept, before, fromSeq))) break;
     if (mode !== "patient" && attempt >= 8) break;
     await wait(Math.min(5000, 300 * 2 ** Math.min(attempt, 4)));
   }
@@ -238,16 +259,21 @@ async function settle(
   put(key, (chat) => ({ ...chat, turn: undefined }));
 }
 
-/** Reads one stream into the turn of `key`. */
-async function run(
+/** What happened to one stream of a reply. */
+type Read = "ended" | "dropped" | "aborted" | "unsent" | { failure: unknown };
+
+/**
+ * Reads one stream of a reply into the turn of `key`: a POST that starts it (`body`), or a GET
+ * that reads it again from the last event read.
+ */
+async function readStream(
   tenantId: string,
   id: string,
   key: string,
   path: string,
   body: unknown,
-): Promise<"accepted" | Failure> {
-  const controller = new AbortController();
-  controllers.set(key, controller);
+  controller: AbortController,
+): Promise<Read> {
   let opened = false;
   let stopped = false;
   try {
@@ -255,16 +281,16 @@ async function run(
       signal: controller.signal,
       onOpen: () => {
         opened = true;
+        noteWriting(tenantId, id);
       },
-      onEvent: ({ event, data }) => {
+      onEvent: ({ event, data, id: seq }) => {
         let payload: Record<string, unknown> = {};
         try {
           payload = JSON.parse(data) as Record<string, unknown>;
         } catch {
           return;
         }
-        // Something the person has not seen, while the help is what the slot shows (#385).
-        if (["text", "tool", "action", "stop"].includes(event)) noteAssistantActivity();
+        if (seq !== undefined && Number.isFinite(Number(seq))) lastRead.set(key, Number(seq));
         if (event === "text") {
           editTurn(key, (turn) => ({
             ...turn,
@@ -280,51 +306,138 @@ async function run(
           }));
         } else if (event === "action") {
           const action = payload as unknown as Turn["actions"][number];
-          editTurn(key, (turn) => ({ ...turn, actions: [...turn.actions, action] }));
+          editTurn(key, (turn) => ({
+            ...turn,
+            actions: [...turn.actions.filter((one) => one.id !== action.id), action],
+          }));
         } else if (event === "stop") {
           stopped = true;
+          const reason = payload.reason as StopReason;
           editTurn(key, (turn) => ({
             ...turn,
             phase: "ending",
-            stop: {
-              reason: payload.reason as StopReason,
-              message: String(payload.message ?? ""),
-            },
+            stop: { reason, message: String(payload.message ?? "") },
           }));
+          // Done, or waiting on the person: a dot says so while they are elsewhere (#725).
+          noteEnded(tenantId, id, reason);
         }
       },
     });
   } catch (error) {
-    if (controller.signal.aborted && !opened) {
+    if (controller.signal.aborted) return opened ? "aborted" : "unsent";
+    if (!opened) return { failure: error };
+  }
+  return stopped ? "ended" : "dropped";
+}
+
+/**
+ * Follows a reply to its end: the first stream, then, when it drops before the end, the reply read
+ * again from the last event read, for as long as it takes, waiting while the browser is offline.
+ */
+async function follow(
+  tenantId: string,
+  id: string,
+  key: string,
+  first: { path: string; body: unknown } | undefined,
+): Promise<"accepted" | Failure> {
+  const controller = new AbortController();
+  controllers.set(key, controller);
+  const started = epoch;
+  const again = `${conversationPath(tenantId, id)}/reply`;
+  try {
+    let outcome = first
+      ? await readStream(tenantId, id, key, first.path, first.body, controller)
+      : await readStream(
+          tenantId,
+          id,
+          key,
+          `${again}?after=${lastRead.get(key) ?? 0}`,
+          undefined,
+          controller,
+        );
+    if (outcome === "unsent" && first) {
       put(key, (chat) => ({ ...chat, turn: undefined }));
       return { kind: "refused", words: "Stopped before it was sent. Your message is kept." };
     }
-    if (controller.signal.aborted) {
-      // Stop: what arrived stays, marked as stopped, while the control plane keeps it.
-      editTurn(key, (turn) => ({
-        ...turn,
-        phase: "ending",
-        stop: { reason: "stopped", message: "" },
-      }));
+    if (typeof outcome === "object" && first) {
+      // Not taken: nothing was kept, and the person's words go back where they wrote them.
+      put(key, (chat) => ({ ...chat, turn: undefined }));
+      return failureOf(outcome.failure);
+    }
+    for (let attempt = 0; outcome === "dropped" || typeof outcome === "object"; attempt += 1) {
+      if (epoch !== started) return "accepted";
+      if (typeof outcome === "object") {
+        // Nothing to read again (an older reply, or the conversation is gone), or the instance is
+        // out of reach: the kept conversation says how it ends.
+        const status = outcome.failure instanceof ApiError ? outcome.failure.status : 0;
+        if (status === 404 || status === 403 || attempt > 6) {
+          void settle(tenantId, id, key, "patient");
+          return "accepted";
+        }
+      }
+      editTurn(key, (turn) => ({ ...turn, phase: "reconnecting" }));
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        await new Promise((resolve) => addEventListener("online", resolve, { once: true }));
+      } else {
+        await wait(Math.min(5000, 300 * 2 ** Math.min(attempt, 4)));
+      }
+      if (controller.signal.aborted || epoch !== started) return "accepted";
+      outcome = await readStream(
+        tenantId,
+        id,
+        key,
+        `${again}?after=${lastRead.get(key) ?? 0}`,
+        undefined,
+        controller,
+      );
+    }
+    if (outcome === "aborted" || outcome === "unsent") {
+      // Stop that the instance did not answer in time, or a stream let go: the kept conversation
+      // says how it ends.
       void settle(tenantId, id, key, "brief");
       return "accepted";
     }
-    if (!opened) {
-      // Not taken: nothing was kept, and the person's words go back where they wrote them.
-      put(key, (chat) => ({ ...chat, turn: undefined }));
-      return failureOf(error);
-    }
+    void settle(tenantId, id, key, "once");
+    return "accepted";
   } finally {
     if (controllers.get(key) === controller) controllers.delete(key);
   }
-  if (stopped) {
-    void settle(tenantId, id, key, "once");
-    return "accepted";
-  }
-  // The connection dropped partway, or ended with no stop: read the conversation until it ends.
-  editTurn(key, (turn) => ({ ...turn, phase: "reconnecting" }));
-  void settle(tenantId, id, key, "patient");
-  return "accepted";
+}
+
+/** Reads one stream into the turn of `key`, from the request that starts the reply. */
+async function run(
+  tenantId: string,
+  id: string,
+  key: string,
+  path: string,
+  body: unknown,
+): Promise<"accepted" | Failure> {
+  lastRead.delete(key);
+  return follow(tenantId, id, key, { path, body });
+}
+
+/**
+ * Reads again a reply the instance is writing (#725), when this page did not start it or lost it:
+ * after a reload, on coming back from the documentation, or opened in another tab. It streams on
+ * into the chat, whether or not the panel shows it. Nothing happens when it is read already.
+ */
+export function attach(tenantId: string, item: Pick<ReplyItem, "id" | "turnFromSeq">) {
+  const key = keyOf(tenantId, item.id);
+  if (controllers.has(key) || chats.get(key)?.turn) return;
+  lastRead.delete(key);
+  put(key, (chat) => ({
+    ...(chat.refusals ? { refusals: chat.refusals } : {}),
+    turn: {
+      text: null,
+      reply: "",
+      tools: [],
+      actions: [],
+      phase: "streaming",
+      before: 0,
+      fromSeq: item.turnFromSeq ?? undefined,
+    },
+  }));
+  void follow(tenantId, item.id, key, undefined);
 }
 
 /**
@@ -537,18 +650,24 @@ export function clearRefusal(tenantId: string, conversation: string, action: str
  * is kept as stopped, not as cut off by a closed page (#359); it ends here whether that arrives or not.
  */
 export function stop(tenantId: string, conversation: string | undefined) {
-  const controller = controllers.get(keyOf(tenantId, conversation));
-  if (!controller) return;
+  const key = keyOf(tenantId, conversation);
+  const controller = controllers.get(key);
   if (!conversation) {
-    controller.abort();
+    controller?.abort();
     return;
   }
-  const told = api.post(`${conversationPath(tenantId, conversation)}/stop`, {}).catch(() => {});
-  void Promise.race([told, wait(STOP_TELL_MS)]).then(() => controller.abort());
+  // The instance ends the reply wherever it runs, and the stream says so (#725). One that does not
+  // end in time is let go, and the kept conversation says how it ended.
+  void api.post(`${conversationPath(tenantId, conversation)}/stop`, {}).catch(() => {});
+  if (controller) {
+    void wait(STOP_WAIT_MS).then(() => {
+      if (controllers.get(key) === controller) controller.abort();
+    });
+  }
 }
 
-/** How long Stop waits for the instance to note it before the reply is ended anyway. */
-const STOP_TELL_MS = 2000;
+/** How long Stop waits for the reply's stream to say it ended before it lets go. */
+const STOP_WAIT_MS = 5000;
 
 /** Puts away the line that said why the last message was not taken. */
 export function dismissFailure(tenantId: string, conversation: string | undefined) {
@@ -561,5 +680,6 @@ export function resetChats() {
   for (const controller of controllers.values()) controller.abort();
   controllers.clear();
   chats.clear();
+  lastRead.clear();
   for (const listener of listeners) listener();
 }

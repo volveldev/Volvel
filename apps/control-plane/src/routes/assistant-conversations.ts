@@ -12,7 +12,7 @@ import { effectivePolicy } from "../kernel/retention.js";
 import { rowsInWords } from "../kernel/tools/row-words.js";
 import { valueWords } from "../kernel/tools/words.js";
 import { workspaceTools } from "../kernel/tools/workspace-tools.js";
-import { PageQuery, pageOf } from "../pagination.js";
+import { listOf, PageQuery, pageOf } from "../pagination.js";
 import {
   AnyObject,
   Id,
@@ -105,6 +105,17 @@ const Conversation = Type.Object({
   lastMessageAt: Time,
   tokens: Used,
   mode: Mode,
+  replying: Type.Boolean({
+    description:
+      "A reply is being written in it now, on the instance, whether or not a page reads it (#725). `GET …/reply` reads it.",
+  }),
+  waiting: Type.Boolean({
+    description: "A change the assistant proposed, or a question it asked, waits on the person.",
+  }),
+  unseen: Type.Union([Type.Literal("ready"), Type.Literal("waiting"), Type.Null()], {
+    description:
+      "A reply that ended and that the person has not seen yet: `ready`, or `waiting` on them. Null once they have (`POST …/seen`) (#725).",
+  }),
 });
 
 const ReadablePart = Type.Union([
@@ -159,7 +170,7 @@ const Message = Type.Object({
     ],
     {
       description:
-        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed, `waiting` it waits for the person to confirm a change, `rate_limited` the provider was busy, `cap_reached` the tenant used its monthly allowance, `limit` it reached the most steps or time one reply may take, `stopped` the person stopped it, `cut_off` its page was closed or its connection lost before it ended.",
+        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed, `waiting` it waits for the person to confirm a change, `rate_limited` the provider was busy, `cap_reached` the tenant used its monthly allowance, `limit` it reached the most steps or time one reply may take, `stopped` the person stopped it, `cut_off` the instance stopped while it wrote the reply.",
     },
   ),
   stopMessage: Type.Union([Type.String(), Type.Null()], {
@@ -265,6 +276,20 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           "c.output_tokens",
           "c.cached_tokens",
           "c.mode",
+          "c.replying_since",
+          "c.unseen",
+          "c.turn_from_seq",
+          (eb) =>
+            eb
+              .exists(
+                eb
+                  .selectFrom("assistant_action as a")
+                  .select("a.id")
+                  .whereRef("a.conversation_id", "=", "c.id")
+                  .where("a.status", "=", "pending")
+                  .where("a.created_at", ">", new Date(Date.now() - ACTION_TTL_MS)),
+              )
+              .as("waiting"),
           "w.id as workspace_id",
           "w.slug as workspace_slug",
           "w.name as workspace_name",
@@ -285,6 +310,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
         cached: cachedOf(row.cached_tokens),
       },
       mode: row.mode,
+      replying: row.replying_since !== null,
+      waiting: Boolean(row.waiting),
+      // A change that no longer waits (decided, or expired) is a reply to read, not a wait.
+      unseen: row.unseen === "waiting" && !row.waiting ? ("ready" as const) : row.unseen,
     });
     /** Refuses Auto when a tenant admin turned it off (#288). */
     const mayAuto = async (tenantId: string) => {
@@ -333,6 +362,8 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
       },
       async ({ ctx, params, query }) => {
         const member = personOf(ctx, READ);
+        // A reply lost with its replica is not listed as being written (#725).
+        await kernel.assistantTurns.closeLost({ memberId: member });
         const args = pageArgs(query);
         let after: { at: Date; id: string } | undefined;
         if (args.after !== undefined) {
@@ -452,6 +483,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           response: {
             200: Type.Object({
               ...Conversation.properties,
+              turnFromSeq: Type.Union([Type.Integer(), Type.Null()], {
+                description:
+                  "The last message kept before its latest reply began (#725): while `replying`, the messages up to it are drawn, then the reply from `GET …/reply`.",
+              }),
               messages: Type.Array(Message),
               actions: Type.Array(Action, {
                 description:
@@ -463,6 +498,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
       },
       async ({ ctx, params }) => {
         const member = personOf(ctx, READ);
+        await kernel.assistantTurns.closeLost({ conversationId: params.id });
         const row = await own(params.t, member, params.id);
         if (!row) throw gone();
         const messages = await db
@@ -540,6 +576,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
         }
         return {
           ...conversationOf(row),
+          turnFromSeq: row.turn_from_seq,
           messages: messages.map((message) => ({
             id: message.id,
             seq: message.seq,
@@ -661,6 +698,90 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             .executeTakeFirst(),
         );
         if (Number(removed.numDeletedRows) === 0) throw gone();
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.get(
+      "/tenants/:t/assistant/replies",
+      {
+        config: { access: access.tenant(READ) },
+        schema: {
+          summary: "The caller's replies being written, or ended and not seen yet",
+          description:
+            "For the console's dot on the assistant's button (#725): the caller's own conversations in this tenant whose reply is being written (`writing`), or ended and not seen yet, `ready` to read or `waiting` on them (a change to confirm, or a question). Newest first, at most 20. A conversation that is seen leaves the list (`POST …/seen`).",
+          tags: ["assistant"],
+          params: TenantParams,
+          response: {
+            200: listOf(
+              Type.Object({
+                id: Id,
+                title: Type.Union([Type.String(), Type.Null()]),
+                state: Type.Union([
+                  Type.Literal("writing"),
+                  Type.Literal("ready"),
+                  Type.Literal("waiting"),
+                ]),
+                turnFromSeq: Type.Union([Type.Integer(), Type.Null()], {
+                  description: "The last message kept before its latest reply began.",
+                }),
+              }),
+              20,
+            ),
+          },
+        },
+      },
+      async ({ ctx, params }) => {
+        const member = personOf(ctx, READ);
+        await kernel.assistantTurns.closeLost({ memberId: member });
+        const rows = await select()
+          .where("c.tenant_id", "=", params.t)
+          .where("c.member_id", "=", member)
+          .where((eb) =>
+            eb.or([eb("c.replying_since", "is not", null), eb("c.unseen", "is not", null)]),
+          )
+          .orderBy("c.last_message_at", "desc")
+          .limit(20)
+          .execute();
+        return {
+          items: rows.map((row) => {
+            const one = conversationOf(row);
+            return {
+              id: one.id,
+              title: one.title,
+              state: one.replying ? ("writing" as const) : (one.unseen ?? "ready"),
+              turnFromSeq: row.turn_from_seq,
+            };
+          }),
+        };
+      },
+    );
+
+    app.post(
+      `${base}/:id/seen`,
+      {
+        config: { access: access.tenant(READ), preference: true },
+        schema: {
+          summary: "Say the caller has seen a conversation's latest reply",
+          description:
+            "The console says so when it shows the conversation (#725): its reply is no longer `unseen`, and the dot on the assistant's button goes. Not audited.",
+          tags: ["assistant"],
+          params: Params,
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params }, reply) => {
+        const member = personOf(ctx, READ);
+        const seen = await ctx.keepPreference((keep) =>
+          keep
+            .updateTable("assistant_conversation")
+            .set({ unseen: null })
+            .where("id", "=", params.id)
+            .where("tenant_id", "=", params.t)
+            .where("member_id", "=", member)
+            .executeTakeFirst(),
+        );
+        if (Number(seen.numUpdatedRows) === 0) throw gone();
         return reply.code(204).send(null);
       },
     );

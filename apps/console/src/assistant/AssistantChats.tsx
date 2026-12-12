@@ -8,6 +8,8 @@ import { openAssistant, useHelp } from "../help/store.ts";
 import { type TokensUsed, tokensUsed } from "../kit/format.ts";
 import { Time } from "../kit/Time.tsx";
 import { RenameField } from "../screens/builder/BuilderHeader.tsx";
+import { forgetReplies, type ReplyState, useReplies } from "./attention.ts";
+import { ReplyDot } from "./ReplyDot.tsx";
 
 const TITLE_MAX = 80;
 const PAGE = 20;
@@ -20,6 +22,12 @@ interface Item {
   lastMessageAt: string;
   /** What the conversation used, in the words of Usage this month (#463). */
   tokens: TokensUsed;
+  /** A reply is being written in it on the instance (#725). */
+  replying?: boolean;
+  /** A change or a question waits on the person. */
+  waiting?: boolean;
+  /** Its latest reply ended and the person has not seen it. */
+  unseen?: "ready" | "waiting" | null;
 }
 
 interface Page {
@@ -29,6 +37,13 @@ interface Page {
 }
 
 const titleOf = (item: Item) => item.title ?? "New chat";
+
+/** What the list says of a chat's reply (#725), beside its dot. */
+const STATE_WORDS: Record<ReplyState, string> = {
+  writing: "Writing a reply…",
+  ready: "Reply ready",
+  waiting: "Waiting for you",
+};
 
 /** How long the tenant keeps a chat: from its last message, as the retention sweep counts it. */
 export function keptWords(days: number | undefined): string | null {
@@ -75,9 +90,23 @@ export function AssistantChats({
     }
   }, [base]);
 
+  // What this tab knows of replies, newer than the list: a reply that ends reads the list again.
+  const replies = useReplies();
+  const writing = replies.items
+    .filter((one) => one.state === "writing")
+    .map((one) => one.id)
+    .join(" ");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reply that began or ended is the reason to read the list again
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, writing]);
+  const stateOf = (item: Item): ReplyState | undefined => {
+    const known = replies.items.find((one) => one.id === item.id)?.state;
+    if (known === "writing" || item.replying) return "writing";
+    if (known === "waiting" || item.waiting) return "waiting";
+    if (known === "ready" || item.unseen === "ready") return "ready";
+    return undefined;
+  };
 
   const loadMore = async () => {
     if (!next) return;
@@ -129,6 +158,7 @@ export function AssistantChats({
       return;
     }
     setItems((now) => now?.filter((had) => had.id !== item.id));
+    forgetReplies(item.id);
     setSaid(`Deleted ${titleOf(item)}.`);
     invalidatePrefix(base);
     if (open === item.id) openAssistant(null);
@@ -156,6 +186,7 @@ export function AssistantChats({
     setBusyAll(false);
     setItems([]);
     setNext(null);
+    forgetReplies();
     setSaid("Deleted all your chats.");
     invalidatePrefix(base);
     openAssistant(null);
@@ -238,8 +269,17 @@ export function AssistantChats({
                       <span title={titleOf(item)} className="block max-w-full truncate">
                         {titleOf(item)}
                       </span>
-                      <span className="text-meta text-ink-muted">
+                      <span className="flex max-w-full flex-wrap items-center gap-x-2 text-meta text-ink-muted">
                         <Time value={item.lastMessageAt} mode="ago" />
+                        {stateOf(item) ? (
+                          <span
+                            data-chat-state={stateOf(item)}
+                            className={`inline-flex items-center gap-1.5 ${stateOf(item) === "writing" ? "" : "font-medium text-ink"}`}
+                          >
+                            <ReplyDot state={stateOf(item) as ReplyState} said={false} />
+                            {STATE_WORDS[stateOf(item) as ReplyState]}
+                          </span>
+                        ) : null}
                       </span>
                       {item.tokens.input + item.tokens.output > 0 ? (
                         <span className="max-w-full break-words text-meta tabular-nums text-ink-muted">

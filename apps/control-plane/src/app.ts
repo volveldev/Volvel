@@ -195,6 +195,8 @@ export async function buildApp(options: AppOptions) {
   app.addHook("onClose", () => closeAllSources());
   app.addHook("onClose", () => kernel.data.close());
   app.addHook("onClose", () => kernel.stream.close());
+  // The assistant's turns end first, while the database is there to keep what they wrote (#725).
+  app.addHook("preClose", () => kernel.assistantTurns.close());
 
   app.setErrorHandler(errorHandler);
   app.decorateRequest("trace", null as unknown as TraceContext);

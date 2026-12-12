@@ -6,6 +6,7 @@ import type { Config } from "../config.js";
 import type { ObjectStore } from "../storage.js";
 import { Hosts } from "./apps/hosts.js";
 import { RuntimeFiles } from "./apps/runtime.js";
+import { AssistantTurns } from "./assistant/turns.js";
 import type { Db } from "./audit.js";
 import { type Auth, createAuth } from "./auth.js";
 import { Vault } from "./crypto.js";
@@ -50,6 +51,8 @@ export interface Kernel {
   screens: RuntimeFiles;
   /** What changes in runs, passed on to the browsers that may see it. */
   stream: StreamHub;
+  /** The assistant's turns this replica runs, apart from the pages that read them (#725). */
+  assistantTurns: AssistantTurns;
   /** What this replica counted: runs ended, waits, refusals. */
   metrics: Metrics;
   /** What happened in each tenant, counted and kept in buckets (#30). */
@@ -111,6 +114,7 @@ export function createKernel(
     hosts: new Hosts(db, config),
     mail: new Mailer(config, log),
     stream: new StreamHub(database, log),
+    assistantTurns: new AssistantTurns(db),
     metrics: new Metrics(),
     figures: new Figures(db, (error) =>
       log.warn({ err: error }, "figures could not be written: kept for the next try"),

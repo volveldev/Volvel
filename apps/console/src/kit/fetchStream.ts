@@ -9,8 +9,9 @@ export interface StreamEvent {
 }
 
 /**
- * A POST whose answer is a `text/event-stream`, read as it arrives (#268). `EventSource` cannot
- * send a body, so the assistant's replies are read this way. It goes through `apiFetch`, so an
+ * A POST whose answer is a `text/event-stream`, read as it arrives (#268), or a GET when `body` is
+ * `undefined` (a reply read again, #725). `EventSource` cannot send a body, so the assistant's
+ * replies are read this way. It goes through `apiFetch`, so an
  * ended session is renewed as for any other request, and the blocks are read as the control
  * plane's `TokenEventSource` reads them: `event:`, `data:` and `id:` lines, comments skipped, any
  * line ending.
@@ -34,9 +35,13 @@ export async function fetchStream(
   },
 ): Promise<void> {
   const response = await apiFetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(body),
+    ...(body === undefined
+      ? { method: "GET", headers: { accept: "text/event-stream" } }
+      : {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream" },
+          body: JSON.stringify(body),
+        }),
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) await read<unknown>(response);

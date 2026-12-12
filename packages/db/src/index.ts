@@ -52,6 +52,8 @@ export type {
   AssistantRole,
   AssistantStop,
   AssistantThinking,
+  AssistantTurnEventTable,
+  AssistantUnseen,
   AssistantUsageTable,
   ConnectionOAuth,
   DataLocation,

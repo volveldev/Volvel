@@ -39,9 +39,9 @@ export const EVERYTHING = [
       "^apps/console/(index\\.html|vite\\.config\\.ts|compress\\.mjs|tsconfig\\.json|public/)",
       `${CONSOLE}(App|Shell|main|router|nav|styles|theme|session|api|prefs|early|clearSession|SessionSheet|ListScreen|InputDialog|ask|viewer|recent|tasks|stream|builtinRoles|audit-words|screens/OldPaths)\\.(ts|tsx|css)$`,
       `${CONSOLE}kit/`,
-      // The shell asks these on every screen: whether the assistant's button is drawn, and
-      // whether the address opens its panel.
-      `${CONSOLE}assistant/(access|address)\\.ts$`,
+      // The shell asks these on every screen: whether the assistant's button is drawn, whether
+      // the address opens its panel, and the replies that put a dot on it (#725).
+      `${CONSOLE}assistant/(access|address|attention|ReplyDot|ReplyWatch)\\.tsx?$`,
     ),
     "the console's shell",
   ],

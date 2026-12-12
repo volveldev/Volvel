@@ -260,6 +260,55 @@ const decide = (id: string, actionId: string, decision: "do" | "decline", who = 
     { decision },
   );
 
+/** Reads a conversation's reply again (#725), from after the event `after`. */
+function attach(id: string, after = 0, who = "uma") {
+  const client = people[who]?.client as Client;
+  const events: (Sent & { id: number })[] = [];
+  const req = httpRequest(
+    `${url}/api/v1/tenants/${tenant}/assistant/conversations/${id}/reply?after=${after}`,
+    { method: "GET", headers: { ...client.headers, origin: t.config.publicUrl } },
+  );
+  let status: number | undefined;
+  let text = "";
+  const finished = new Promise<void>((resolve) => {
+    req.on("response", (res) => {
+      status = res.statusCode;
+      res.setEncoding("utf8");
+      let buffer = "";
+      res.on("data", (chunk: string) => {
+        text += chunk;
+        buffer += chunk;
+        for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = block.match(/^event: (.*)$/m)?.[1];
+          const data = block.match(/^data: (.*)$/m)?.[1];
+          const seq = block.match(/^id: (.*)$/m)?.[1];
+          if (event && data) events.push({ event, data: JSON.parse(data), id: Number(seq) });
+        }
+      });
+      res.on("end", resolve);
+      res.on("close", resolve);
+    });
+    req.on("error", () => resolve());
+  });
+  req.end();
+  return {
+    events,
+    close: () => req.destroy(),
+    async done() {
+      await finished;
+      return { status, events, json: status !== 200 && text ? JSON.parse(text) : null };
+    },
+  };
+}
+
+/** Presses Stop in a conversation, as the dock does. */
+const stopIn = (id: string, who = "uma") => {
+  const client = people[who]?.client as Client;
+  return client.post(`/tenants/${tenant}/assistant/conversations/${id}/stop`, {});
+};
+
 const types = (events: Sent[]) => events.map((one) => one.event);
 const stopOf = (events: Sent[]) => events.find((one) => one.event === "stop")?.data;
 
@@ -430,6 +479,13 @@ beforeAll(async () => {
   );
   say("decline politely", [{ type: "stop", reason: "refusal" }]);
   say("too busy", [{ type: "error", kind: "rate_limited", retryAfter: 20 }]);
+  // Long enough to close the page part way, short enough to wait for its end (#725).
+  turns.push({
+    when: "contains",
+    text: "tell a short story",
+    delayMs: 25,
+    events: [{ type: "text", text: "Once upon a time ".repeat(30) }],
+  });
   turns.push({
     when: "contains",
     text: "tell a long story",
@@ -810,8 +866,12 @@ describe("before any stream opens", () => {
     const second = await ask(id, "hello").done();
     expect(second.status).toBe(409);
     expect(second.json.code).toBe("conversation_busy");
+    // Closing the page does not free it: the reply goes on (#725).
     first.close();
     await first.done();
+    const third = await ask(id, "hello").done();
+    expect(third.json.code).toBe("conversation_busy");
+    await stopIn(id);
     await settled();
   });
 
@@ -825,9 +885,13 @@ describe("before any stream opens", () => {
     const answered = await three.done();
     expect(answered.status).toBe(429);
     expect(answered.json.code).toBe("too_many_streams");
+    expect(answered.json.detail).toMatch(/still writing two replies for you in other chats/);
+    // Replies with no page reading them still count (#725).
     one.close();
     two.close();
     await Promise.all([one.done(), two.done()]);
+    expect((await ask(c, "hello").done()).json.code).toBe("too_many_streams");
+    await Promise.all([stopIn(a), stopIn(b)]);
     await settled();
   });
 
@@ -887,33 +951,211 @@ describe("limits", () => {
   });
 
   /** Waits for the last message kept in the conversation to end with `reason`. */
-  const endedAs = async (id: string, reason: string) => {
+  const endedAs = async (id: string, reason: string, ms = 2000) => {
     let rows = await stored(id);
-    for (let i = 0; i < 100 && rows.at(-1)?.stop !== reason; i += 1) {
+    for (let i = 0; i < ms / 20 && rows.at(-1)?.stop !== reason; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 20));
       rows = await stored(id);
     }
     return rows;
   };
 
-  test("a closed connection aborts the adapter's signal; the message keeps the text so far, cut off, not stopped (#359)", async () => {
+  test("a reply whose connection closes goes on to its end, and is kept whole (#725)", async () => {
+    await settled();
     const id = await conversation();
-    const reply = ask(id, "tell a long story");
+    const reply = ask(id, "tell a short story");
     await reply.next((one) => one.event === "text" && reply.events.length > 5);
     const signal = calls.at(-1)?.abortSignal;
     reply.close();
     await reply.done();
-    // The reply is kept once it notices.
-    const rows = await endedAs(id, "cut_off");
-    expect(signal?.aborted).toBe(true);
+    const rows = await endedAs(id, "end", 20_000);
+    expect(signal?.aborted).toBe(false);
     const last = rows.at(-1) as Any;
-    expect(last.stop).toBe("cut_off");
-    expect(last.stop_message).toBe(CUT_OFF_WORDS);
-    expect(last.parts[0].text.startsWith("Once upon a time")).toBe(true);
-    expect(last.parts[0].text.length).toBeLessThan("Once upon a time ".repeat(200).length);
-    // And the conversation is free again.
+    expect(last.parts[0].text).toBe("Once upon a time ".repeat(30));
+    // Nobody saw it end: the dot waits for them.
+    const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies?.body.items).toContainEqual(expect.objectContaining({ id, state: "ready" }));
     await settled();
+  }, 30_000);
+
+  test("attaching after a close sends what was missed, then the rest as it is written (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    const reply = ask(id, "tell a short story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    reply.close();
+    await reply.done();
+    // While it is written, the conversation says so, and where its reply began.
+    const read = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
+    expect(read?.body).toMatchObject({ replying: true, turnFromSeq: 0 });
+    const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies?.body.items).toContainEqual(expect.objectContaining({ id, state: "writing" }));
+    // From the start: every event, numbered in order, the text whole, then the end.
+    const whole = attach(id);
+    const { events } = await whole.done();
+    expect(events.map((one) => one.id)).toEqual(events.map((_, i) => i + 1));
+    const text = events
+      .filter((one) => one.event === "text")
+      .map((one) => one.data.delta)
+      .join("");
+    expect(text).toBe("Once upon a time ".repeat(30));
+    expect(stopOf(events)).toEqual({ reason: "end", message: "" });
+    // From part way: only what came after.
+    const rest = await attach(id, 10).done();
+    expect(rest.events[0]?.id).toBe(11);
+    expect(rest.events.at(-1)?.event).toBe("stop");
+    // Another person's conversation is not theirs to read.
+    expect((await attach(id, 0, "ray").done()).status).toBe(404);
+    await settled();
+  }, 30_000);
+
+  test("a reply read again on another replica follows it from what is kept (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    const reply = ask(id, "tell a short story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    reply.close();
+    await reply.done();
+    // As if another replica wrote it: this one reads the table, and looks again for more.
+    const running = t.kernel.assistantTurns.here(id);
+    expect(running).toBeDefined();
+    const here = t.kernel.assistantTurns.here.bind(t.kernel.assistantTurns);
+    t.kernel.assistantTurns.here = () => undefined;
+    try {
+      const { events } = await attach(id, 3).done();
+      expect(events[0]?.id).toBe(4);
+      expect(events.map((one) => one.id)).toEqual(events.map((_, i) => i + 4));
+      expect(stopOf(events)).toEqual({ reason: "end", message: "" });
+    } finally {
+      t.kernel.assistantTurns.here = here;
+    }
+    await settled();
+  }, 30_000);
+
+  test("Stop after attaching again ends the reply as stopped, on every stream (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    const reply = ask(id, "tell a long story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    reply.close();
+    await reply.done();
+    const again = attach(id);
+    for (let i = 0; i < 100 && again.events.length < 10; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect((await stopIn(id)).body).toEqual({ asked: true });
+    const { events } = await again.done();
+    expect(stopOf(events)).toEqual({ reason: "stopped", message: stopWords("stopped") });
+    const last = (await endedAs(id, "stopped")).at(-1) as Any;
+    expect(last.stop_message).toBe(stopWords("stopped"));
+    expect(last.parts[0].text.length).toBeLessThan("Once upon a time ".repeat(200).length);
+    await settled();
+    // The person stopped it: there is nothing for them to see.
+    const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies?.body.items.map((one: Any) => one.id)).not.toContain(id);
+  }, 30_000);
+
+  test("Stop, asked on another replica, reaches the reply within a second or so (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    const reply = ask(id, "tell a long story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    // Noted, not ended here: the replica that writes it reads the note.
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({ stop_asked_at: new Date() })
+      .where("id", "=", id)
+      .execute();
+    const { events } = await reply.done();
+    expect(stopOf(events)?.reason).toBe("stopped");
+    await settled();
+  }, 30_000);
+
+  test("a reply the instance ends as it stops is kept, cut_off, and says why (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    const reply = ask(id, "tell a long story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    // What `close` does to each turn this replica runs, as the instance stops.
+    t.kernel.assistantTurns.here(id)?.controller.abort();
+    const { events } = await reply.done();
+    expect(stopOf(events)).toEqual({ reason: "cut_off", message: CUT_OFF_WORDS });
+    const last = (await endedAs(id, "cut_off")).at(-1) as Any;
+    expect(last.parts[0].text.startsWith("Once upon a time")).toBe(true);
+    await settled();
+  });
+
+  test("a reply lost with its replica ends cut_off, keeping the text it streamed (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    // What a replica that went away left: a turn being written, its last beat long ago.
+    const turnId = crypto.randomUUID();
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({
+        turn_id: turnId,
+        turn_from_seq: 0,
+        replying_since: new Date(Date.now() - 120_000),
+        replying_beat: new Date(Date.now() - 60_000),
+      })
+      .where("id", "=", id)
+      .execute();
+    await t.db
+      .insertInto("assistant_turn_event")
+      .values(
+        [
+          ["text", { delta: "Half " }],
+          ["usage", { input: 1, output: 1 }],
+          ["text", { delta: "a story" }],
+        ].map(([type, data], i) => ({
+          tenant_id: tenant,
+          conversation_id: id,
+          turn_id: turnId,
+          seq: i + 1,
+          type: type as string,
+          data: JSON.stringify(data),
+        })),
+      )
+      .execute();
+    const { events } = await attach(id).done();
+    expect(events.map((one) => one.event)).toEqual(["text", "usage", "text", "saved", "stop"]);
+    expect(stopOf(events)).toEqual({ reason: "cut_off", message: CUT_OFF_WORDS });
+    const last = (await stored(id)).at(-1) as Any;
+    expect(last).toMatchObject({ stop: "cut_off", stop_message: CUT_OFF_WORDS });
+    expect(last.parts).toEqual([{ type: "text", text: "a story" }]);
+    // It holds nothing up, and the person has a reply to see.
+    const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies?.body.items).toContainEqual(expect.objectContaining({ id, state: "ready" }));
     expect((await ask(id, "hello").done()).status).toBe(200);
+  });
+
+  test("seen takes a reply off the list; a reply waiting on the person says so (#725)", async () => {
+    await settled();
+    const id = await conversation();
+    await ask(id, "write please").done();
+    const uma = people.uma?.client as Client;
+    let replies = await uma.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies.body.items).toContainEqual(expect.objectContaining({ id, state: "waiting" }));
+    const listed = await uma.get(`/tenants/${tenant}/assistant/conversations`);
+    expect(listed.body.items).toContainEqual(
+      expect.objectContaining({ id, waiting: true, replying: false, unseen: "waiting" }),
+    );
+    expect(
+      (await uma.post(`/tenants/${tenant}/assistant/conversations/${id}/seen`, {})).status,
+    ).toBe(204);
+    replies = await uma.get(`/tenants/${tenant}/assistant/replies`);
+    expect(replies.body.items.map((one: Any) => one.id)).not.toContain(id);
+    // Still waiting on them, seen or not.
+    const again = await uma.get(`/tenants/${tenant}/assistant/conversations/${id}`);
+    expect(again.body).toMatchObject({ waiting: true, unseen: null });
+    // Only the person's own.
+    expect(
+      (await people.ray?.client.post(`/tenants/${tenant}/assistant/conversations/${id}/seen`, {}))
+        ?.status,
+    ).toBe(404);
+    // Nothing written since this version: nothing to read again.
+    const fresh = await conversation();
+    expect((await attach(fresh).done()).json).toMatchObject({ code: "no_reply" });
   });
 
   test("Stop, asked before the connection closes, keeps the reply as stopped; the next reply is not (#359)", async () => {
@@ -928,8 +1170,8 @@ describe("limits", () => {
     // Only the person whose conversation it is stops it.
     expect((await people.ray?.client.post(path, {}))?.status).toBe(404);
     expect((await uma.post(path, {})).body).toEqual({ asked: true });
-    reply.close();
-    await reply.done();
+    const { events } = await reply.done();
+    expect(stopOf(events)?.reason).toBe("stopped");
     const last = (await endedAs(id, "stopped")).at(-1) as Any;
     expect(last.stop).toBe("stopped");
     expect(last.stop_message).toBe(stopWords("stopped"));
@@ -940,12 +1182,9 @@ describe("limits", () => {
       .where("id", "=", id)
       .executeTakeFirstOrThrow();
     expect(row.stop_asked_at).toBeNull();
-    // A later reply closed without Stop is cut off: the earlier Stop is not carried over.
-    const again = ask(id, "tell a long story");
-    await again.next((one) => one.event === "text" && again.events.length > 5);
-    again.close();
-    await again.done();
-    expect((await endedAs(id, "cut_off")).at(-1)?.stop).toBe("cut_off");
+    // A later reply is not stopped by the earlier Stop.
+    const again = ask(id, "hello");
+    expect(stopOf((await again.done()).events)?.reason).toBe("end");
     await settled();
   });
 });
@@ -986,7 +1225,7 @@ describe("egress", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     expect(opened).toHaveLength(1);
-    reply.close();
+    await stopIn(id);
     await reply.done();
     for (let i = 0; i < 100 && ended === undefined; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1024,7 +1263,7 @@ describe("the words", () => {
       stopped:
         "Stopped. What was written so far is kept, and nothing more was asked of the provider.",
       cut_off:
-        "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.",
+        "Cut off: the instance stopped while it wrote this reply. What was written so far is kept. Ask it to go on.",
     });
     expect(stopWords("end", { cut: true })).toBe(CUT_WORDS);
     expect(stopWords("limit", { limit: { kind: "time", seconds: 300 } })).toContain(

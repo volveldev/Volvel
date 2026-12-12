@@ -23,7 +23,7 @@ The button, the shortcut and the two entries are drawn only for a person who hol
 
 ## The panel
 
-The panel has two tabs, **Help** and **Assistant** (the tab list is named "Beside the work"), at its top beside its close button, the X. The tabs show only for a person who has the assistant. :kbd[F1] shows the help and :kbd[⌘J] shows the assistant, each closing the panel when its own tab is already showing; :kbd[←], :kbd[→], :kbd[Home] and :kbd[End] on the tabs move between them. While the assistant does something and the help is showing, or the panel is closed, the **Assistant** tab carries a dot until you show it.
+The panel has two tabs, **Help** and **Assistant** (the tab list is named "Beside the work"), at its top beside its close button, the X. The tabs show only for a person who has the assistant. :kbd[F1] shows the help and :kbd[⌘J] shows the assistant, each closing the panel when its own tab is already showing; :kbd[←], :kbd[→], :kbd[Home] and :kbd[End] on the tabs move between them. The **Assistant** tab carries a dot while a reply that you did not see is ready, or waits for you, and the help shows. The same dot is on the assistant button at the top of the console when the panel is closed or shows another chat. See [Replies you did not see](#replies-you-did-not-see).
 
 The panel itself never scrolls. Its tabs, the chat's title and buttons stay at the top and the message box at the bottom; only the conversation scrolls, and on **Help** only the page. Each tab keeps its place: the help its page and where you were on it, the chat where you were in it, for each chat, and the words you typed. Moving between the tabs, opening another chat from **Chats** and back, or closing the panel and opening it again keeps it. Where you were scrolled is kept until the page is reloaded.
 
@@ -56,7 +56,7 @@ From 768 px wide, **Pop out the panel**, the picture-in-picture button in the pa
 - **Moving.** Drag the window by its header. Let go within 16 px of an edge of the browser window, or of two edges, and it snaps there, 16 px in from the edge and under the console's top bar; while you drag, an outline shows where it will go. The grip at the left of the header, **Move or resize the panel**, takes focus with :kbd[Tab]: the arrow keys move the window by 16 px, and :kbd[Shift] with the arrow keys makes it wider or narrower, taller or shorter, by 16 px.
 - **Resizing.** Drag any edge or corner. The window is at least 320 × 360 px.
 - **Staying on screen.** When the browser window gets smaller, the window moves, and shrinks if it has to, so all of it stays in view. Made larger again, it is where you left it.
-- **The pill.** It says what the assistant is doing: "Assistant · working, step 3" while a reply is written, "Assistant · new activity" when it did something you have not seen, and otherwise the tab, "Help" or "Assistant". A click on it brings the window back as it was. The Help and Assistant buttons, :kbd[F1], :kbd[⌘J] and a link to the help bring it back too.
+- **The pill.** It says what the assistant is doing: "Assistant · working, step 3" while a reply is written, "Assistant · waiting for you" or "Assistant · reply ready" for a reply you did not see, and otherwise the tab, "Help" or "Assistant". A click on it brings the window back as it was. The Help and Assistant buttons, :kbd[F1], :kbd[⌘J] and a link to the help bring it back too.
 
 The window is a dialog that is not modal, named "Help and Assistant" ("Help" for a person without the assistant): the page behind it stays in reach and focus is not held in it. :kbd[Esc] inside it closes it. Popped out or docked, focus goes to the button that undoes it; minimized, to the pill; brought back, into the window. Moving between screens in the same tenant keeps the window open with its place, size, tab, chat and scroll. Leaving the tenant, for another tenant or the instance's own screens, closes it and forgets its place and size; your chats stay, under **Chats**. Under 768 px there is no window: the panel takes the whole screen, whichever way it was last open, and has no **Pop out** button.
 
@@ -326,10 +326,26 @@ Reads in a row fold into one line, "Read 6 things", with ", one did not work" in
 | "Your chats could not be loaded." and the reason, with **Retry** | The list could not be read. |
 | The failure's words in red under **Load more** | More could not be read. |
 | "Chats are kept for N days after their last message." | At the foot of the view. N is the tenant's retention for the assistant, 90 unless it was set. |
+| A ring and "Writing a reply…" | The instance writes a reply in the chat now, also when no page shows it. |
+| A dot and "Waiting for you" | A change in the chat waits for **Do it**, or a question waits for an answer. |
+| A dot and "Reply ready" | A reply ended in the chat, and you did not see it. |
 
 A deleted chat, and all of them, are said once to a screen reader: "Deleted <title>." and "Deleted all your chats."
 
 Someone who holds `assistant:read` but not `assistant:write` has the panel open on this view. They can read, rename and delete their chats, and the view says "You can read, rename and delete your chats. Sending needs the assistant permission, which a tenant admin gives." Going back to the chat shows the same in place of the message box, and there is no **New chat**.
+
+## Replies you did not see
+
+The instance writes a reply, not the page. Closing the panel, **New chat**, a reload, a closed tab or the documentation leave the reply running. When the console opens again, it reads each reply that is still written, and the chat streams it on.
+
+| What you see | When | It goes |
+| --- | --- | --- |
+| A dot on the assistant button at the top. Its name is "Ask the assistant, a reply is ready". | A reply ended in a chat that did not show. | When that chat shows. |
+| A dot on the assistant button. Its name is "Ask the assistant, waiting for you". | A reply ended with a change to confirm, or a question, in a chat that did not show. | When that chat shows. |
+| A dot on the **Assistant** tab | The same, while the help shows in the panel. | When that chat shows. |
+| "The assistant's reply is ready." or "The assistant is waiting for you.", said once to a screen reader | A reply ends while the help shows in the panel. | |
+
+The instance keeps the dot with the chat, so the dot is still there after a reload. Pressing the assistant button, or :kbd[⌘J], with a dot opens the chat that the dot is for. A reply that you stopped has no dot.
 
 ## How a reply ends
 
@@ -338,7 +354,7 @@ A reply that ends other than plainly has a line under it. The line is the words 
 | Ends with | The line |
 | --- | --- |
 | You pressed **Stop** | "Stopped. What was written so far is kept, and nothing more was asked of the provider." |
-| The page closed first | "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on." with **Continue**. For a reload, a closed tab or a lost connection while the reply was being written. |
+| The instance stopped first | "Cut off: the instance stopped while it wrote this reply. What was written so far is kept. Ask it to go on." with **Continue**. A reload, a closed tab or a lost connection does not end a reply. |
 | A change waits | "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't." With more than one: "The assistant proposed N changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't." |
 | The model's limit | "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time." with **Continue**. |
 | The model declined | "Claude declined to answer this. Ask in other words, or start a new chat." (ChatGPT or Gemini for the other providers). In red. |
@@ -365,7 +381,7 @@ A message that was refused before the reply began is put back in the message box
 | "The assistant is not set up in this tenant yet. A tenant admin chooses a provider, a model and a key under Governance › AI assistant." | Not set up. |
 | "This conversation was deleted or is not yours." | The chat is gone. |
 | "The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again." | One reply at a time in a chat. |
-| "The assistant writes at most 2 replies at once for one person. Wait for one to end, or stop it." | Two replies at once for a person. |
+| "The assistant is still writing two replies for you in other chats, the most it writes at once. Wait for one to end, or open it and stop it." | Two replies at once for a person, also when no page shows them. |
 | "Offline. Your message is kept." | The browser is offline. |
 | "The instance could not be reached. Your message is kept: send it again." | No answer from the instance. |
 | "Stopped before it was sent. Your message is kept." | You pressed **Stop** before the reply began. |

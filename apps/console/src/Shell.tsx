@@ -25,6 +25,9 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, isOperator, type Me, useLoad } from "./api.ts";
 import { useAssistantAccess } from "./assistant/access.ts";
 import { useAssistantInAddress } from "./assistant/address.ts";
+import { pendingReplies, replyWords, useReplies } from "./assistant/attention.ts";
+import { ReplyDot } from "./assistant/ReplyDot.tsx";
+import { openOrToggleAssistant, ReplyAnnouncer, useReplyWatch } from "./assistant/ReplyWatch.tsx";
 import { WorkspaceGlossary } from "./help/glossary.tsx";
 import { SideDock, useHelpInAddress } from "./help/SideDock.tsx";
 import {
@@ -32,7 +35,6 @@ import {
   openAssistant,
   openHelp,
   setSectionTopic,
-  toggleAssistant,
   toggleHelp,
   useHelp,
 } from "./help/store.ts";
@@ -762,9 +764,17 @@ export function Shell({
   const help = useHelp();
   // The assistant shares the help's slot, for a person given it in this tenant (owner decision 5).
   const assistant = useAssistantAccess(tenantId ?? undefined);
-  useShortcut("assistant", toggleAssistant, { enabled: assistant.may });
+  useShortcut("assistant", openOrToggleAssistant, { enabled: assistant.may });
   useAssistantInAddress(tenantId ?? undefined);
+  // Replies the instance writes apart from this page (#725): read again after a reload, and a dot
+  // on the assistant's button while one is ready or waits on the person, unseen.
+  useReplyWatch(tenantId ?? undefined, assistant.may);
+  const replies = useReplies();
   const assistantShown = help.open && help.tab === "assistant" && Boolean(tenantId);
+  const replyDot = pendingReplies(
+    replies,
+    assistantShown && help.mode !== "minimized" ? help.conversation : undefined,
+  )[0]?.state;
   const helpShown = help.open && !assistantShown;
   const workspaceId = where.workspaceId;
   // One stream of run events for the tenant on screen, for every screen of the tab.
@@ -1356,15 +1366,25 @@ export function Shell({
               <Tooltip label="Ask the assistant" keys={formatCombo("Mod+J")}>
                 <button
                   type="button"
-                  onClick={toggleAssistant}
-                  aria-label="Ask the assistant"
+                  onClick={openOrToggleAssistant}
+                  aria-label={
+                    replyDot ? `Ask the assistant, ${replyWords(replyDot)}` : "Ask the assistant"
+                  }
                   aria-expanded={assistantShown}
                   aria-keyshortcuts={isMac() ? "Meta+J" : "Control+J"}
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
+                  data-assistant-button=""
+                  className={`relative flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
                     assistantShown ? "bg-surface text-ink" : "text-ink-muted"
                   }`}
                 >
                   <Sparkles aria-hidden="true" size={16} />
+                  {replyDot ? (
+                    <ReplyDot
+                      state={replyDot}
+                      said={false}
+                      className="absolute top-1 right-1 ring-2 ring-structure"
+                    />
+                  ) : null}
                 </button>
               </Tooltip>
             ) : null}
@@ -1435,6 +1455,7 @@ export function Shell({
         operator={operator}
         assistant={assistant}
       />
+      {assistant.may ? <ReplyAnnouncer /> : null}
 
       <SideSheet
         open={drawer}

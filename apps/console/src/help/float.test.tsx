@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { assistantShowing } from "../assistant/attention.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { show } from "../testing.tsx";
 import { forgetHelp } from "./content.ts";
@@ -16,7 +17,6 @@ import {
   getSlotLayout,
   type KeptSlot,
   keptSlotKey,
-  noteAssistantActivity,
   openAssistant,
   openHelp,
   resetHelp,
@@ -340,14 +340,14 @@ describe("the floating window is kept in the session (#387)", () => {
     expect(getSlot().open).toBe(false);
   });
 
-  test("the assistant working while minimized is unread, until it is brought back", () => {
-    act(() => openAssistant());
+  test("a chat in the minimized window is not what the person sees, until it is brought back (#725)", () => {
+    act(() => openAssistant("c1"));
     act(() => setSlotMode("floating"));
+    expect(assistantShowing("c1")).toBe(true);
     act(() => setSlotMode("minimized"));
-    act(() => noteAssistantActivity());
-    expect(getSlot().unread).toBe(true);
+    expect(assistantShowing("c1")).toBe(false);
     act(() => setSlotMode("floating"));
-    expect(getSlot().unread).toBe(false);
+    expect(assistantShowing("c1")).toBe(true);
   });
 });
 

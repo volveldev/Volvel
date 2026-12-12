@@ -157,11 +157,21 @@ In either mode, when it is not sure what you meant, the assistant shows a card, 
 
 While a reply is being written, the **Send** button is **Stop**. Press it. What was written so far stays, and the line under it says "Stopped. What was written so far is kept, and nothing more was asked of the provider."
 
-Reloading the page, closing the tab or losing the connection also ends the reply, and keeps what was written. That is not a Stop, so the line says "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on." Press **Continue** under it to have the assistant go on.
+## Leave a reply running
+
+The instance writes the reply, not the page. You can close the panel, read the help, go to the documentation, reload the page or close the tab. The reply goes on to its end.
+
+When you come back, the chat shows the reply where it is. A reply that is still being written streams on. A reply that ended shows in full.
+
+If a reply ends while you are not looking at its chat, the assistant button at the top of the console shows a dot. The button's name then says why: "Ask the assistant, a reply is ready" or "Ask the assistant, waiting for you". The second is for a change to confirm or a question to answer. Press the button to open that chat. The dot goes when the chat shows.
+
+If the help shows in the panel when the reply ends, the **Assistant** tab shows the dot. A screen reader says "The assistant's reply is ready." or "The assistant is waiting for you." once.
+
+Only **Stop** and the time limit end a reply early. If the instance stops while it writes a reply, the reply ends, and the line says "Cut off: the instance stopped while it wrote this reply. What was written so far is kept. Ask it to go on." Press **Continue** under it to have the assistant go on.
 
 ## Start a new chat
 
-Press **New chat**, the pencil button at the top of the panel. If a reply is being written, it is stopped. The old chat is kept for you, and is in **Chats**.
+Press **New chat**, the pencil button at the top of the panel. A reply that is being written goes on in its own chat. **Chats** lists it as "Writing a reply…". The old chat is kept for you, and is in **Chats**.
 
 ## Find, rename and delete your chats
 
@@ -196,11 +206,12 @@ The assistant answered in the panel beside your screen. Anything it asked to cha
 - **"An operator of this instance turned the assistant off for this tenant."** or **"An operator turned the assistant off for this whole instance, with ASSISTANT_OFF."** Only an operator turns it on again.
 - **"Stopped for this month: this tenant has used its monthly cap of tokens."** The line goes on: "The assistant starts again on <date> (UTC), or when a tenant admin raises the cap under Governance › AI assistant." A tenant admin can raise it.
 - **A message you sent was not taken.** It goes back into the box, with a line under it saying why. Send it again.
-- **"The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again."** A chat has one reply at a time, and a person has two at once.
+- **"The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again."** A chat has one reply at a time.
+- **"The assistant is still writing two replies for you in other chats, the most it writes at once."** A person has two replies at once, also when no page shows them. Open one in **Chats** and press **Stop**, or wait for it to end.
 - **"A tenant admin turned Auto off for this tenant, so every change waits on a card for you."** You turned Auto on in a chat after a tenant admin turned it off. There is no switch until they allow it again under Governance › AI assistant.
 - **"Auto took 25 steps on this task…"** It reached the most it takes by itself. Say how to go on and it takes up to 25 more.
 - **Undo is refused.** The line says why: the draft was saved again since, or it is open in an editor.
-- **The reply was cut off.** The line says so and offers **Continue**.
+- **The reply was cut off.** The instance stopped while it wrote the reply. The line says so and offers **Continue**.
 
 Every line the panel can show is in [The assistant](../../reference/assistant).
 

@@ -67,11 +67,12 @@ export const CUT_WORDS =
   "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view.";
 
 /**
- * A reply whose page was closed or reloaded, or whose connection was lost, before it ended: not the
- * person's Stop (#359). The console says the same for a reply kept without words.
+ * A reply the instance lost before it ended: it stopped or restarted while the reply was written
+ * (#725). A closed page no longer ends a reply. The console says the same for a reply kept without
+ * words.
  */
 export const CUT_OFF_WORDS =
-  "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.";
+  "Cut off: the instance stopped while it wrote this reply. What was written so far is kept. Ask it to go on.";
 
 const duration = (seconds: number) =>
   seconds % 60 === 0
