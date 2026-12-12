@@ -1,6 +1,6 @@
-# Decision 0029: an app's people keep their own settings
+# Decision 0030: an app's people keep their own settings
 
-Status: **proposed**, 2026-12-12. For 0.12.3 (#737), from #731.
+Status: **accepted**, 2026-12-12, by the owner. For 0.12.3 (#737), from #731.
 Date: 2026-12-12.
 Builds on: the preference routes of phase 15 (`member_preference`, `PREFERENCE_ROUTES`).
 
