@@ -1,0 +1,197 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { BIG_STEP, MIN_COLUMN, STEP } from "./kit/columnWidths.tsx";
+import { classWidth, contentWidths, type DataColumn, DataTable } from "./kit/DataTable.tsx";
+import { dropWaitingPreferences, readPreference, resetPreferences } from "./prefs.ts";
+
+/** A console table's columns are resized, and keep their widths per person (#735). */
+
+interface Row {
+  id: string;
+  path: string;
+  key: string;
+}
+const ROWS: Row[] = [
+  { id: "a", path: "access/agent-approvals", key: "" },
+  { id: "b", path: "approvals/managers-approval", key: "" },
+];
+const COLUMNS: DataColumn<Row>[] = [
+  { header: "Path", cell: (row) => row.path },
+  { header: "Key", cell: (row) => row.key },
+];
+const KEY = "columns:console/resources";
+
+const widths = (): Record<string, number> | undefined =>
+  readPreference<{ widths?: Record<string, number> } | undefined>(KEY, undefined)?.widths;
+
+const table = () => (
+  <DataTable
+    id="resources"
+    label="Resources"
+    columns={COLUMNS}
+    rows={ROWS}
+    rowKey={(row) => row.id}
+    empty={{ title: "None" }}
+  />
+);
+
+// happy-dom lays nothing out: the table's box is given a desktop's room, and a heading a width.
+const room = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+const drawn = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 1200,
+  });
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+    configurable: true,
+    get: () => 200,
+  });
+});
+afterAll(() => {
+  if (room) Object.defineProperty(HTMLElement.prototype, "clientWidth", room);
+  if (drawn) Object.defineProperty(HTMLElement.prototype, "offsetWidth", drawn);
+});
+beforeEach(() => {
+  localStorage.clear();
+  resetPreferences();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 204 })),
+  );
+});
+afterEach(() => {
+  cleanup();
+  dropWaitingPreferences();
+  vi.unstubAllGlobals();
+});
+
+const handle = (heading: string) => screen.getByRole("separator", { name: `Width of ${heading}` });
+const heading = (name: string) =>
+  screen.getByRole("columnheader", { name: new RegExp(`^${name}`) }) as HTMLElement;
+
+describe("a console table's column widths", () => {
+  test("each heading has a handle that says its width, for a keyboard and a reader", () => {
+    render(table());
+    const path = handle("Path");
+    expect(path.getAttribute("aria-orientation")).toBe("vertical");
+    expect(path.tabIndex).toBe(0);
+    expect(Number(path.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
+    expect(handle("Key")).toBeTruthy();
+  });
+
+  test("a drag sets the column's width, and it is kept for the person", () => {
+    render(table());
+    const path = handle("Path");
+    fireEvent.pointerDown(path, { button: 0, clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(path, { clientX: 180, pointerId: 1 });
+    // While dragging the heading follows; the width is kept when the drag ends.
+    expect(heading("Path").style.width).toBe("280px");
+    expect(widths()).toBeUndefined();
+    fireEvent.pointerUp(path, { clientX: 180, pointerId: 1 });
+    expect(widths()).toEqual({ Path: 280 });
+    expect(heading("Path").style.width).toBe("280px");
+  });
+
+  test("arrow keys move the handle 16 px, and 64 with Shift", () => {
+    render(table());
+    const key = handle("Key");
+    const from = Number(key.getAttribute("aria-valuenow"));
+    fireEvent.keyDown(key, { key: "ArrowRight" });
+    expect(widths()?.Key).toBe(from + STEP);
+    fireEvent.keyDown(key, { key: "ArrowRight", shiftKey: true });
+    expect(widths()?.Key).toBe(from + STEP + BIG_STEP);
+    expect(key.getAttribute("aria-valuenow")).toBe(String(from + STEP + BIG_STEP));
+  });
+
+  test("a column is never made narrower than its heading needs", () => {
+    render(table());
+    const key = handle("Key");
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(key, { key: "ArrowLeft", shiftKey: true });
+    expect(widths()?.Key).toBeGreaterThanOrEqual(MIN_COLUMN);
+    fireEvent.keyDown(key, { key: "Home" });
+    expect(widths()?.Key).toBeGreaterThanOrEqual(MIN_COLUMN);
+  });
+
+  test("the width is there again after a reload, and Reset widths goes back to the default", async () => {
+    const first = render(table());
+    const from = Number(handle("Path").getAttribute("aria-valuenow"));
+    fireEvent.keyDown(handle("Path"), { key: "ArrowRight", shiftKey: true });
+    first.unmount();
+    resetPreferences();
+    render(table());
+    expect(heading("Path").style.width).toBe(`${from + BIG_STEP}px`);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reset widths" }));
+    });
+    expect(widths()).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
+  });
+
+  test("a column added later takes its default width", () => {
+    render(table());
+    const from = Number(handle("Path").getAttribute("aria-valuenow"));
+    fireEvent.keyDown(handle("Path"), { key: "ArrowRight" });
+    cleanup();
+    render(
+      <DataTable
+        id="resources"
+        label="Resources"
+        columns={[...COLUMNS, { key: "where", header: "Defined in", cell: () => "repo" }]}
+        rows={ROWS}
+        rowKey={(row) => row.id}
+        empty={{ title: "None" }}
+      />,
+    );
+    expect(widths()).toEqual({ Path: from + STEP });
+    expect(handle("Defined in")).toBeTruthy();
+  });
+
+  test("the arrows of the handle do not move the table's focus", () => {
+    render(table());
+    const path = handle("Path");
+    path.focus();
+    fireEvent.keyDown(path, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(path);
+  });
+});
+
+describe("default widths by content", () => {
+  test("a column gets what its widest value needs, when the room allows", () => {
+    expect(
+      contentWidths(
+        [
+          { key: "path", natural: 300, min: 64 },
+          { key: "key", natural: 64, min: 64 },
+        ],
+        1000,
+      ),
+    ).toEqual({ path: 300, key: 64 });
+  });
+
+  test("when they need more than there is, each gets its share, never less than its heading", () => {
+    expect(
+      contentWidths(
+        [
+          { key: "path", natural: 800, min: 64 },
+          { key: "key", natural: 200, min: 120 },
+        ],
+        500,
+      ),
+    ).toEqual({ path: 400, key: 120 });
+  });
+
+  test("a width class is read as the room it asks for", () => {
+    const column = (width?: string, wide?: boolean): DataColumn<Row> => ({
+      header: "x",
+      cell: () => "",
+      ...(width ? { width } : {}),
+      ...(wide ? { wide } : {}),
+    });
+    expect(classWidth(column("w-40"))).toBe(160);
+    expect(classWidth(column("w-[10rem]"))).toBe(160);
+    expect(classWidth(column(undefined, true))).toBe(224);
+    expect(classWidth(column())).toBeUndefined();
+  });
+});

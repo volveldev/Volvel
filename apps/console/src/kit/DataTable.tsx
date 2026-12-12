@@ -15,6 +15,14 @@ import {
 } from "react";
 import { usePreference } from "../prefs.ts";
 import { useRestoredScroll } from "../router.tsx";
+import {
+  headingMinimum,
+  MAX_COLUMN,
+  MIN_COLUMN,
+  naturalWidth,
+  ResizeHandle,
+  useKeptWidths,
+} from "./columnWidths.tsx";
 import { isTyping, singleKeysOn } from "./keys.ts";
 import { ErrorState, useDelayed } from "./LoadState.tsx";
 import { Breakable, fullOnHover } from "./Truncate.tsx";
@@ -105,6 +113,13 @@ export function fittingTier(room: number, minimums: readonly number[], rem = 16)
   return 1;
 }
 
+/**
+ * A value cut in its middle (`Truncate mode="middle"`) is shown whole, wrapping, while its cell or
+ * the link in it has the focus: the keyboard's hover (#735).
+ */
+const WHOLE_ON_FOCUS =
+  "[&:focus-within_[data-full]]:whitespace-normal [&:focus-within_[data-full]>.sr-only]:not-sr-only [&:focus-within_[data-full]>[aria-hidden]]:hidden";
+
 const PAD: Record<Density, string> = { compact: "py-0.5", standard: "py-2", comfortable: "py-3" };
 /** Row heights the virtual list estimates with, matching the paddings above. */
 const HEIGHT: Record<Density, number> = { compact: 28, standard: 36, comfortable: 44 };
@@ -112,6 +127,32 @@ const HEIGHT: Record<Density, number> = { compact: 28, standard: 36, comfortable
 const VIRTUAL_AFTER = 200;
 
 export const columnKey = <Row,>(column: DataColumn<Row>) => column.key ?? column.header;
+
+/** The room a column's width class asks for, in pixels, when it names one (`w-40`, `w-[14rem]`). */
+export function classWidth<Row>(column: DataColumn<Row>, rem = 16): number | undefined {
+  if (column.wide === true) return 14 * rem;
+  const named = column.width?.match(/(?:^|\s)w-(\d+(?:\.\d+)?)(?:\s|$)/);
+  if (named) return Number(named[1]) * (rem / 4);
+  const exact = column.width?.match(/(?:^|\s)w-\[(\d+(?:\.\d+)?)(rem|px)\](?:\s|$)/);
+  if (exact) return Number(exact[1]) * (exact[2] === "rem" ? rem : 1);
+  return undefined;
+}
+
+/**
+ * Widths for the columns nobody set, from what they hold (#735): each gets what its widest value
+ * needs on one line, so an empty column does not take the room a path needs. When they need more
+ * than there is, each gets its share of the room, and never less than its heading.
+ */
+export function contentWidths(
+  wants: readonly { key: string; natural: number; min: number }[],
+  room: number,
+): Record<string, number> {
+  const total = wants.reduce((sum, one) => sum + one.natural, 0);
+  const scale = total > room && total > 0 ? Math.max(0, room) / total : 1;
+  return Object.fromEntries(
+    wants.map((one) => [one.key, Math.round(Math.max(one.min, one.natural * scale))]),
+  );
+}
 
 const DENSITIES: Density[] = ["compact", "standard", "comfortable"];
 
@@ -430,6 +471,78 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       ? 16
       : Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const fit = room === undefined ? undefined : fittingTier(room, mins, rem);
+
+  // Widths (#735). On a phone's width the columns take what they need, and no handle is drawn.
+  const resizable = room !== undefined && room >= 640;
+  const sized = useKeptWidths(id ?? label);
+  const [live, setLive] = useState<{ key: string; width: number } | undefined>();
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const [byContent, setByContent] = useState<Record<string, number>>({});
+  const visible = useMemo(
+    () => columns.filter((column) => (column.priority ?? 1) <= (fit ?? 3)),
+    [columns, fit],
+  );
+  const offset = checking ? 1 : 0;
+  const cellsOf = useCallback((position: number) => {
+    const table = tableRef.current;
+    if (!table) return { heading: undefined, cells: [] as Element[] };
+    return {
+      heading: table.querySelectorAll("thead th")[position],
+      cells: [...table.querySelectorAll(`tbody td[data-cell$=":${position}"]`)],
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!resizable || room === undefined || !rows || rows.length === 0) {
+      setByContent((was) => (Object.keys(was).length === 0 ? was : {}));
+      return;
+    }
+    let fixed = (checking ? 40 : 0) + (actions ? 48 : 0);
+    const wants: { key: string; natural: number; min: number }[] = [];
+    for (const column of visible) {
+      const key = columnKey(column);
+      const set = sized.widths[key];
+      const asked = column.wide === true ? undefined : classWidth(column, rem);
+      if (set !== undefined || asked !== undefined) {
+        fixed += set ?? asked ?? 0;
+        continue;
+      }
+      const { heading, cells } = cellsOf(offset + columns.indexOf(column));
+      const min = Math.max(
+        heading ? headingMinimum(heading) : MIN_COLUMN,
+        column.wide ? 14 * rem : 0,
+      );
+      wants.push({ key, natural: Math.max(min, naturalWidth(cells)), min });
+    }
+    const next = contentWidths(wants, room - fixed);
+    setByContent((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+  }, [
+    resizable,
+    room,
+    rows,
+    visible,
+    columns,
+    sized.widths,
+    checking,
+    actions,
+    offset,
+    rem,
+    cellsOf,
+  ]);
+  const widthOf = (key: string): number | undefined =>
+    !resizable ? undefined : live?.key === key ? live.width : (sized.widths[key] ?? byContent[key]);
+  const fitColumn = (column: DataColumn<Row>) => {
+    const { heading, cells } = cellsOf(offset + columns.indexOf(column));
+    const min = heading ? headingMinimum(heading) : MIN_COLUMN;
+    sized.set(columnKey(column), Math.max(min, naturalWidth(cells, MAX_COLUMN)));
+  };
+  // Set widths wider than the box make the table scroll sideways in it, never the page.
+  const setTotal =
+    resizable && (sized.any || live)
+      ? visible.reduce(
+          (sum, column) => sum + (widthOf(columnKey(column)) ?? classWidth(column, rem) ?? 7 * rem),
+          (checking ? 40 : 0) + (actions ? 48 : 0),
+        )
+      : undefined;
   /** Which tier a column belongs to shows by the box when it is measured, by the window when not. */
   const shownAt = (priority: 1 | 2 | 3 | undefined) =>
     fit === undefined ? tier[priority ?? 1] : (priority ?? 1) <= fit ? "" : "hidden";
@@ -507,6 +620,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
           </div>
         ) : null}
         <table
+          ref={tableRef}
           aria-label={label}
           role={grid ? "grid" : undefined}
           aria-rowcount={grid ? shown.length + 1 : undefined}
@@ -516,6 +630,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
               ...minimums,
               // Measured: the minimum of the tier that fits, and never more than the box has.
               ...(fit !== undefined ? { minWidth: `min(var(--table-min-${fit}), 100%)` } : {}),
+              ...(setTotal !== undefined ? { width: `max(100%, ${Math.ceil(setTotal)}px)` } : {}),
             } as CSSProperties
           }
           className={`w-full table-fixed border-collapse text-left ${
@@ -554,10 +669,12 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                   );
                 const { column } = cell;
                 const sorted = column.sort && sort?.key === column.sort ? sort : undefined;
+                const set = widthOf(columnKey(column));
                 return (
                   <th
                     key={columnKey(column)}
                     scope="col"
+                    style={set !== undefined ? { width: set } : undefined}
                     aria-sort={
                       column.sort && onSort
                         ? sorted
@@ -568,7 +685,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                         : undefined
                     }
                     // A width asked for is for a table with room: on a phone the columns take what they need, or the one beside it is squeezed.
-                    className={`px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} max-sm:w-auto` : ""} ${shownAt(column.priority)} ${
+                    className={`${resizable ? "relative" : ""} px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} max-sm:w-auto` : ""} ${shownAt(column.priority)} ${
                       column.align === "end" ? "text-right" : ""
                     } ${edges}`}
                   >
@@ -590,6 +707,24 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                     ) : (
                       column.header
                     )}
+                    {resizable ? (
+                      <ResizeHandle
+                        heading={column.header}
+                        // Only a width the person set: else the handle says what the column draws.
+                        width={
+                          live?.key === columnKey(column)
+                            ? live.width
+                            : sized.widths[columnKey(column)]
+                        }
+                        onResize={(width, done) => {
+                          if (done) {
+                            setLive(undefined);
+                            sized.set(columnKey(column), width);
+                          } else setLive({ key: columnKey(column), width });
+                        }}
+                        onFit={() => fitColumn(column)}
+                      />
+                    ) : null}
                   </th>
                 );
               })}
@@ -717,12 +852,14 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                         {...common}
                         className={`px-3 [overflow-wrap:anywhere] ${PAD[density]} ${shownAt(column.priority)} ${
                           column.align === "end" ? "text-right tabular-nums" : ""
-                        } ${column.truncate ? "truncate" : ""} ${edges} ${ring}`}
+                        } ${column.truncate ? "truncate focus-within:overflow-visible focus-within:whitespace-normal" : ""} ${WHOLE_ON_FOCUS} ${edges} ${ring}`}
                         onPointerEnter={column.truncate ? fullOnHover : undefined}
                       >
                         {breakable(column.cell(row))}
                         {position === (checking ? 1 : 0) && extra ? (
-                          <div className="mt-0.5 truncate text-meta">{extra}</div>
+                          <div data-detail="" className="mt-0.5 truncate text-meta">
+                            {extra}
+                          </div>
                         ) : null}
                       </td>
                     );
@@ -746,6 +883,13 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
           <div className="px-4 py-2 md:px-6">
             <Button size="small" variant="quiet" onClick={() => setAll(true)}>
               Show all {rows.length}
+            </Button>
+          </div>
+        ) : null}
+        {resizable && sized.any ? (
+          <div className="flex justify-end px-4 pt-2 md:px-6">
+            <Button size="small" variant="quiet" onClick={sized.reset}>
+              Reset widths
             </Button>
           </div>
         ) : null}

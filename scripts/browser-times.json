@@ -5,6 +5,7 @@
   "assistant.spec.ts": 364,
   "auth.setup.ts": 6,
   "batch.spec.ts": 24,
+  "column-widths.spec.ts": 10,
   "columns.spec.ts": 12,
   "compare.spec.ts": 19,
   "create-guard.spec.ts": 9,
