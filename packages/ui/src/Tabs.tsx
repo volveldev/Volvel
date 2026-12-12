@@ -71,7 +71,7 @@ export function Tabs({
   /*
    * The strip scrolls sideways only, never up and down (#728): `overflow-x: auto` alone turns
    * `overflow-y` to `auto` too, and anything a pixel below the strip then gave it a vertical
-   * scrollbar. So the strip's line is drawn inside it (an inset shadow; a border in forced
+   * scrollbar. So the strip's line is drawn inside it (an inset box-shadow; a border in forced
    * colors, where shadows are not drawn), and the open tab's underline covers that line from
    * inside the strip, reaching nowhere below it.
    */
