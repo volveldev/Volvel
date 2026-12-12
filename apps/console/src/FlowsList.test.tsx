@@ -66,6 +66,20 @@ test("every kind of start, and a retry, has words to be shown by (FLW-17)", () =
   }
 });
 
+test("the search forgives a typo, and keeps the list's own order (#733)", async () => {
+  history.replaceState(null, "", "/?q=ordr%2Fsnyc");
+  show(<Flows root={root} link={link} editable />);
+  expect(await screen.findByRole("link", { name: "orders/sync" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "orders/new" })).toBeNull();
+  // A word both share keeps both, in the list's order.
+  history.replaceState(null, "", "/?q=ordrs");
+  cleanup();
+  show(<Flows root={root} link={link} editable />);
+  const sync = await screen.findByRole("link", { name: "orders/sync" });
+  const made = screen.getByRole("link", { name: "orders/new" });
+  expect(sync.compareDocumentPosition(made) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("counts of the last 24 hours are called that, not today (FLW-28)", async () => {
   show(<Flows root={root} link={link} editable />);
   expect(await screen.findByText(/Failed in 24 hours/)).toBeTruthy();

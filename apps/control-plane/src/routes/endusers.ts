@@ -39,12 +39,15 @@ import { requireEndUserPasswordAllowed } from "../kernel/sso/people.js";
 import { accessResource, freeKey, releaseOne } from "../kernel/tenant/releases.js";
 import {
   afterName,
-  likeTerm,
   listOf,
   NamedListQuery,
   nameKey,
+  nearSearch,
   PageQuery,
   pageOf,
+  SEARCH_CANDIDATES,
+  searchPage,
+  searchWords,
 } from "../pagination.js";
 import {
   Id,
@@ -257,7 +260,9 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           params: TenantParams,
           querystring: Type.Object({
             ...PageQuery.properties,
-            search: Type.Optional(Type.String({ maxLength: 200 })),
+            search: Type.Optional(
+              Type.String({ maxLength: 200, description: searchWords("the name or email") }),
+            ),
           }),
           response: { 200: pageOf(EndUser) },
         },
@@ -266,10 +271,16 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const args = pageArgs(query);
         let select = endUsers(params.t);
         if (query.search) {
-          const term = `%${query.search.toLowerCase().replace(/[%_\\]/g, "\\$&")}%`;
-          select = select.where((eb) =>
-            eb.or([eb("email", "like", term), eb(eb.fn("lower", ["name"]), "like", term)]),
-          );
+          // Narrowed in SQL, then ranked as the console matches (#733).
+          const near = nearSearch(query.search, ["email", "name"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          const found = searchPage(candidates, query.search, ["name", "email"], args);
+          return toPage(found.rows, args, found.key, toEndUser);
         }
         if (args.after) select = select.where("id", ">", args.after);
         const rows = await select
@@ -659,12 +670,24 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               .as("member_count"),
           )
           .where("tenant_id", "=", params.t);
-        if (query.search) {
-          select = select.where((eb) =>
-            eb(eb.fn("lower", ["end_user_group.name"]), "like", likeTerm(query.search as string)),
-          );
-        }
         const args = pageArgs(query);
+        let found:
+          | { rows: Awaited<ReturnType<typeof select.execute>>; key: () => string }
+          | undefined;
+        if (query.search) {
+          const near = nearSearch(query.search, ["end_user_group.name"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("end_user_group.name")
+            .orderBy("end_user_group.id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          found = searchPage(candidates, query.search, ["name"], {
+            ...args,
+            limit: query.limit ?? SEARCH_CANDIDATES,
+          });
+        }
         const after = afterName(args.after);
         if (after) {
           select = select.where((eb) =>
@@ -688,6 +711,10 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           signInValues: [...row.sso_values].sort(),
           createdAt: iso(row.created_at),
         });
+        if (found) {
+          if (query.limit === undefined) return { items: found.rows.map(toItem), nextCursor: null };
+          return toPage(found.rows, { ...args, limit: query.limit }, found.key, toItem);
+        }
         if (query.limit === undefined) {
           return { items: (await select.execute()).map(toItem), nextCursor: null };
         }

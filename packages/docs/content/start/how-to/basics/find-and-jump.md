@@ -19,7 +19,7 @@ By the end you have opened a screen and an object by name, pinned one, and start
 :::steps
 1. Press :kbd[⌘K], or press **Search or jump to…** in the header. The dialog **Go to** opens with the cursor in its box.
 2. With nothing typed it lists, in this order: the commands of the object that is open (under its own heading), **Pinned**, **Recent**, **Screens** and **Actions**. **Recent** shows the last 8 things you opened in this tenant.
-3. Type a few letters of a name. Every word you type must appear in a result. Results come in groups: **This workspace**, **Other workspaces**, **Runs**, **People**, **Screens** and **Actions**. The line under a result says what it is and where.
+3. Type a few letters of a name. Each word you type must match a result. A small typo still finds it: `remnders` finds `reminders/send`, below the results that match as typed. Results come in groups: **This workspace**, **Other workspaces**, **Runs**, **People**, **Screens** and **Actions**. The line under a result says what it is and where.
 4. Move with :kbd[↓] and :kbd[↑] and press :kbd[Enter]. The result opens, and the dialog closes. A mouse click does the same.
 :::
 

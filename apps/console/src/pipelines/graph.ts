@@ -1,4 +1,5 @@
 import type { ModelTest, ModelTrigger } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { cardSize, layOutOnce, type Positions } from "../flowCanvas.ts";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
@@ -534,7 +535,7 @@ export const NEEDS_ATTENTION: readonly ModelStatus[] = [
 export function matches(node: PipelineNode, search: string): boolean {
   const words = search.trim().toLowerCase();
   if (!words) return true;
-  return [node.id, node.folder].some((one) => one.toLowerCase().includes(words));
+  return fuzzy.matches(words, node.id, node.folder);
 }
 
 // ----- What is drawn -----

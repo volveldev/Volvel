@@ -4,7 +4,9 @@
  * opens an editor; the editors are exported so a widget's own drawer (the chart's three
  * questions) puts them where its words ask for them.
  */
+
 import { groupName, type PageWidget, type VisualFunction } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import {
   DashedAdd,
   DrawerGroup,
@@ -394,9 +396,9 @@ export function BreakdownEditor({
   onRemove?: () => void;
 }) {
   const [find, setFind] = useState("");
-  const ordered = columnsByGrouping(columns, rows).filter(
-    (one) => find === "" || heading(one.name).toLowerCase().includes(find.trim().toLowerCase()),
-  );
+  const ordered = fuzzy.filter(find, columnsByGrouping(columns, rows), [
+    (one) => heading(one.name),
+  ]);
   // A few values, a choice or a date group well; the rest are listed after.
   const good = ordered.filter((one) => one.rank <= 3);
   const other = ordered.filter((one) => one.rank > 3);

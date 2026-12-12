@@ -1,4 +1,5 @@
 import type { ModelTrigger } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { listOf } from "../kit/format.ts";
 import { type ModelStatus, pipelineStatusOf } from "../kit/pipelines.tsx";
 import type { Pipeline, PipelineNode } from "./graph.ts";
@@ -162,7 +163,7 @@ export function lineageOf(
 export function searchMarks(lineage: Lineage, search: string): Set<string> | undefined {
   const words = search.trim().toLowerCase();
   if (!words) return undefined;
-  const has = (text: string) => text.toLowerCase().includes(words);
+  const has = (text: string) => fuzzy.matches(words, text);
   const marked = new Set<string>();
   for (const lane of lineage.lanes) {
     if (lane.path && (has(lane.path) || has(lane.description))) marked.add(`lane:${lane.path}`);

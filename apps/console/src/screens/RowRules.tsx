@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import {
   AddChip,
   Button,
@@ -1081,11 +1082,21 @@ export function SeeAsField({
         label: personLabel(user),
         hint: user.email,
       })),
-      ...[
-        ...(endUserGroups.data?.items ?? []).map((one) => ({ ...one, hint: "Group of end users" })),
-        ...(memberGroups.data?.items ?? []).map((one) => ({ ...one, hint: "Group of members" })),
-      ]
-        .filter((one) => found === "" || one.name.toLowerCase().includes(found))
+      ...fuzzy
+        .rank(
+          found,
+          [
+            ...(endUserGroups.data?.items ?? []).map((one) => ({
+              ...one,
+              hint: "Group of end users",
+            })),
+            ...(memberGroups.data?.items ?? []).map((one) => ({
+              ...one,
+              hint: "Group of members",
+            })),
+          ],
+          ["name"],
+        )
         .map((one) => ({ value: `group:${one.id}`, label: one.name, hint: one.hint })),
     ];
   }, [picked, users.items, endUserGroups.data, memberGroups.data, found]);

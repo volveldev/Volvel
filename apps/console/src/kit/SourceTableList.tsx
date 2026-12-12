@@ -1,4 +1,5 @@
 import type { ChangeColumn, RowEstimate } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { TextField } from "@volvel/ui";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { count } from "./format.ts";
@@ -97,8 +98,7 @@ export function SourceTableList({
       box.scrollTop = node.offsetTop;
     }
   }, [chosen, tables]);
-  const term = query.trim().toLowerCase();
-  const shown = term ? tables.filter((one) => one.name.toLowerCase().includes(term)) : tables;
+  const shown = fuzzy.filter(query, tables, ["name"]);
   return (
     <div className={`flex min-h-0 min-w-0 flex-col gap-2 ${className}`}>
       {tables.length >= SEARCH_FROM ? (
@@ -118,9 +118,7 @@ export function SourceTableList({
         className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto"
       >
         {shown.length === 0 ? (
-          <p className="m-0 px-3 py-1.5 text-body-sm text-ink-muted">
-            No table's name has "{query}".
-          </p>
+          <p className="m-0 px-3 py-1.5 text-body-sm text-ink-muted">No table matches "{query}".</p>
         ) : null}
         {shown.map((table) => {
           const current = table.name === chosen;
@@ -198,8 +196,7 @@ export function SourceTableRadios({
 }) {
   const [query, setQuery] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const term = query.trim().toLowerCase();
-  const shown = term ? tables.filter((one) => one.name.toLowerCase().includes(term)) : tables;
+  const shown = fuzzy.filter(query, tables, ["name"]);
   // The one Tab lands on: the chosen table, else the first shown.
   const focusable = shown.some((one) => one.name === chosen) ? chosen : shown[0]?.name;
   // biome-ignore lint/correctness/useExhaustiveDependencies: run again once the tables come, so the chosen one is drawn
@@ -256,7 +253,7 @@ export function SourceTableRadios({
         >
           {shown.length === 0 ? (
             <p className="m-0 px-3 py-2 text-body-sm text-ink-muted">
-              {term ? `No table's name has "${query}".` : "No tables."}
+              {query.trim() ? `No table matches "${query}".` : "No tables."}
             </p>
           ) : null}
           {shown.map((table) => {

@@ -49,6 +49,28 @@ describe("lists that page are searched on the server", () => {
     expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
   });
 
+  test("a typo still finds a member, and a search pages in its ranked order (#733)", async () => {
+    // "lovelce" is in no name: the database narrows loosely, and the rows are ranked in Node.
+    expect(emails((await t.admin.get(`/tenants/${tenant}/members?search=lovelce`)).body)).toEqual([
+      "ada@lists.example",
+    ]);
+    expect(emails((await t.admin.get("/members?search=peeep")).body)).toEqual(["bo@lists.example"]);
+    // The pages of a search hold each match once, best first.
+    const all = emails((await t.admin.get(`/tenants/${tenant}/members?search=lists`)).body);
+    const paged: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { body: { items: { email: string }[]; nextCursor: string | null } } =
+        await t.admin.get(
+          `/tenants/${tenant}/members?search=lists&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+        );
+      paged.push(...emails(page.body));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    expect(paged).toEqual(all);
+    expect(all).toHaveLength(3);
+  });
+
   test("a search takes % and _ as themselves", async () => {
     const percent = await t.admin.get(
       `/tenants/${tenant}/members?search=${encodeURIComponent("50%")}`,

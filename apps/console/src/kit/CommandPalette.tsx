@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { CheckboxField, Closing, Dialog, Kbd } from "@volvel/ui";
 import {
   Activity,
@@ -154,18 +155,6 @@ const SECTIONS = [
   "Actions",
   "Choose",
 ];
-
-/** Ranks a text for what was typed: every word must appear; earlier is better. */
-function score(label: string, where: string | undefined, words: string[]): number {
-  const text = `${label} ${where ?? ""}`.toLowerCase();
-  let total = 0;
-  for (const word of words) {
-    const at = text.indexOf(word);
-    if (at < 0) return -1;
-    total += at === 0 ? 0 : label.toLowerCase().startsWith(word) ? 1 : 2 + at / 100;
-  }
-  return total;
-}
 
 /** Items in their sections, each with its place in the whole list, for the arrow keys. */
 function groupsOf(items: Item[]): [string, [Item, number][]][] {
@@ -469,10 +458,9 @@ export function CommandPalette({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the helpers it calls read only what is listed
   const items = useMemo<Item[]>(() => {
-    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = (label: string, where?: string) =>
-      words.length === 0 || score(label, where, words) >= 0;
-    if (picking) return choices.filter((one) => matches(one.label, one.where));
+    // Every word must match the label or where it is, as every search matches (#733).
+    const matches = (label: string, where?: string) => fuzzy.matches(text, label, where);
+    if (picking) return fuzzy.rank(text, choices, ["label", "where"]);
 
     const actions: Item[] = [
       ...(ws && workspaceId
@@ -700,13 +688,9 @@ export function CommandPalette({
       };
     };
 
-    const screens: Item[] = destinations
-      .map(
-        (destination) => [destination, score(destination.label, destination.where, words)] as const,
-      )
-      .filter(([, rank]) => words.length === 0 || rank >= 0)
-      .sort((a, b) => a[1] - b[1])
-      .map(([destination]) => ({
+    const screens: Item[] = fuzzy
+      .rank(text, destinations, ["label", "where"])
+      .map((destination) => ({
         key: `d-${destination.key}`,
         label: destination.label,
         where: destination.where,

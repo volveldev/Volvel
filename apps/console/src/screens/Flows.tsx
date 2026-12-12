@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import {
   Button,
   duration,
@@ -83,16 +84,13 @@ export function Flows({
   const [search, setSearch] = useUrlParam("q", "");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items = list.data?.items ?? [];
-  const wanted = search.trim().toLowerCase();
   const rows = items.filter(
     (row) =>
       (filter === "all" ||
         (filter === "failing" && row.runs.failedLastDay > 0) ||
         (filter === "waiting" && row.runs.waiting > 0) ||
         (filter === "draft" && row.draft !== null)) &&
-      (!wanted ||
-        row.path.toLowerCase().includes(wanted) ||
-        row.description.toLowerCase().includes(wanted)),
+      fuzzy.matches(search, row.path, row.description),
   );
   const open = items.find((row) => row.path === chosen);
   const waiting = items.reduce((sum, row) => sum + row.runs.waiting, 0);

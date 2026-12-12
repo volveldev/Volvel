@@ -1,4 +1,5 @@
 import { checkExpression, type ScopeKind, type ScopeType } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import type { CelSource } from "../editor/celCompletion.ts";
 import { describeType, type SampleData, sampleText, valueAtPath } from "./celScope.ts";
 
@@ -142,10 +143,7 @@ export function pickEntries(
 
 /** Whether an entry has the words searched for, in its path or as its chip reads (`quote · lines`). */
 export function entryMatches(entry: PickEntry, words: string): boolean {
-  const wanted = words.trim().toLowerCase();
-  if (!wanted) return true;
-  const path = entry.path.toLowerCase();
-  return path.includes(wanted) || path.replace(/\./g, " · ").includes(wanted);
+  return fuzzy.matches(words, entry.path);
 }
 
 /** A text value as an expression writes it: `"AMX-250"`. JSON's escapes are CEL's. */

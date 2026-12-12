@@ -1,12 +1,13 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
+import { rank } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
 import { forbidden, HttpError, notFound } from "../kernel/errors.js";
 import type { Every } from "../kernel/figures-read.js";
 import { gatherFacts, instanceHealth, judge, managedOn, tenantHealth } from "../kernel/health.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { likeTerm } from "../pagination.js";
+import { nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
 import { figuresFor, instanceFiguresFor } from "./figures.js";
 import { serveTools, type Tool } from "./mcp-server.js";
 
@@ -113,7 +114,10 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
       inputSchema: {
         type: "object",
         properties: {
-          search: { type: "string", description: "Part of a slug or a name." },
+          search: {
+            type: "string",
+            description: "A slug or a name, or part of one, as typed or spelled nearly so.",
+          },
           limit: { type: "integer", minimum: 1, maximum: LIST_MAX, description: "Default: 50." },
         },
         additionalProperties: false,
@@ -124,17 +128,22 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
         if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX) {
           throw bad(`limit must be a whole number from 1 to ${LIST_MAX}.`);
         }
-        let query = db.selectFrom("tenant").select(["id", "slug", "name"]);
-        if (typeof input.search === "string" && input.search.trim() !== "") {
-          const term = likeTerm(input.search.trim());
-          query = query.where((eb) =>
-            eb.or([
-              eb(eb.fn("lower", ["slug"]), "like", term),
-              eb(eb.fn("lower", ["name"]), "like", term),
-            ]),
-          );
-        }
-        const rows = await query.orderBy("slug").limit(limit).execute();
+        const query = db.selectFrom("tenant").select(["id", "slug", "name"]);
+        const search = typeof input.search === "string" ? input.search.trim() : "";
+        // A search is narrowed in SQL, then ranked as the console matches (#733).
+        const near = search ? nearSearch(search, ["slug", "name"]) : undefined;
+        const rows = near
+          ? rank(
+              search,
+              await query
+                .where(near.where)
+                .orderBy(near.closeness, "desc")
+                .orderBy("slug")
+                .limit(SEARCH_CANDIDATES)
+                .execute(),
+              ["slug", "name"],
+            ).slice(0, limit)
+          : await query.orderBy("slug").limit(limit).execute();
         // A tenant with nothing to say is well.
         const facts = await gatherFacts(kernel);
         const managed = managedOn(kernel);

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type DataLocation, newId, sql } from "@volvel/db";
 import { ACCESS_DESCRIPTION_MAX } from "@volvel/manifest";
+import { rank } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
 import { MIN_PASSWORD_LENGTH, RETENTION_BOUNDS } from "../config.js";
 import { endSessions, isOperator, keepingAnAdmin } from "../kernel/administer.js";
@@ -15,12 +16,14 @@ import { holdsAnyPlace, startOverIfUnproved, stripIfNoMembership } from "../kern
 import { accessResource, freeKey, releaseOne } from "../kernel/tenant/releases.js";
 import {
   afterName,
-  likeTerm,
   listOf,
   NamedListQuery,
   nameKey,
+  nearSearch,
   pageOf,
+  SEARCH_CANDIDATES,
   SearchPageQuery,
+  searchPage,
 } from "../pagination.js";
 import {
   ApiKey,
@@ -220,20 +223,29 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 )
               : select.where("id", "=", principal.tenantId as string);
         }
-        if (query.search) {
-          const term = likeTerm(query.search);
-          select = select.where((eb) =>
-            eb.or([eb(eb.fn("lower", ["name"]), "like", term), eb("slug", "like", term)]),
-          );
-        }
         if (query.dataLocation !== undefined) {
           select = select.where(sql<boolean>`data_location ->> 'ref' = ${query.dataLocation}`);
         }
-        if (args.after) select = select.where("id", ">", args.after);
-        const rows = await select
-          .orderBy("id")
-          .limit(args.limit + 1)
-          .execute();
+        // A search is narrowed in SQL, then ranked as the console matches, and paged in that order.
+        let found:
+          | { rows: Awaited<ReturnType<typeof select.execute>>; key: () => string }
+          | undefined;
+        if (query.search) {
+          const near = nearSearch(query.search, ["name", "slug"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          found = searchPage(candidates, query.search, ["name", "slug"], args);
+        } else if (args.after) select = select.where("id", ">", args.after);
+        const rows =
+          found?.rows ??
+          (await select
+            .orderBy("id")
+            .limit(args.limit + 1)
+            .execute());
         const counts =
           rows.length === 0
             ? []
@@ -253,16 +265,11 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           shown.map((row) => ({ tenantId: row.id, orInstance: true })),
         );
         const mayRename = new Map(shown.map((row, index) => [row.id, may[index] === true]));
-        return toPage(
-          rows,
-          args,
-          (row) => row.id,
-          (row) => ({
-            ...toTenant(row, kernel.config.limits.assistantOff),
-            workspaceCount: Number(counts.find((one) => one.tenant_id === row.id)?.count ?? 0),
-            mayRename: mayRename.get(row.id) ?? false,
-          }),
-        );
+        return toPage(rows, args, found?.key ?? ((row) => row.id), (row) => ({
+          ...toTenant(row, kernel.config.limits.assistantOff),
+          workspaceCount: Number(counts.find((one) => one.tenant_id === row.id)?.count ?? 0),
+          mayRename: mayRename.get(row.id) ?? false,
+        }));
       },
     );
 
@@ -715,13 +722,16 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const args = pageArgs(query);
         let select = tenantMembers(params.t);
         if (query.search) {
-          const term = likeTerm(query.search);
-          select = select.where((eb) =>
-            eb.or([
-              eb(eb.fn("lower", ["member.email"]), "like", term),
-              eb(eb.fn("lower", ["member.name"]), "like", term),
-            ]),
-          );
+          // Narrowed in SQL, then ranked as the console matches (#733).
+          const near = nearSearch(query.search, ["member.email", "member.name"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("member.id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          const found = searchPage(candidates, query.search, ["name", "email"], args);
+          return toPage(found.rows, args, found.key, toMember);
         }
         if (args.after) select = select.where("member.id", ">", args.after);
         const rows = await select
@@ -978,12 +988,28 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ params, query }) => {
         let select = db.selectFrom("principal_group").selectAll().where("tenant_id", "=", params.t);
-        if (query.search) {
-          select = select.where((eb) =>
-            eb(eb.fn("lower", ["name"]), "like", likeTerm(query.search as string)),
-          );
-        }
         const args = pageArgs(query);
+        if (query.search) {
+          const near = nearSearch(query.search, ["name"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("name")
+            .orderBy("id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          if (query.limit === undefined) {
+            return {
+              items: rank(query.search, candidates, ["name"]).map(toGroup),
+              nextCursor: null,
+            };
+          }
+          const found = searchPage(candidates, query.search, ["name"], {
+            ...args,
+            limit: query.limit,
+          });
+          return toPage(found.rows, { ...args, limit: query.limit }, found.key, toGroup);
+        }
         const after = afterName(args.after);
         if (after) {
           select = select.where((eb) =>

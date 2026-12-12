@@ -1,4 +1,5 @@
 import { type ProfileName, parse, type Root, walk } from "@volvel/markup";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Doc, Popover, reveal as revealIn, useMarkdownKnowledge } from "@volvel/ui";
 import {
   Bold,
@@ -489,11 +490,11 @@ function InsertMenu({
 }) {
   const [typed, setTyped] = useState("");
   const [active, setActive] = useState(0);
-  const found = items.filter((one) =>
-    `${one.name} ${one.spec.summary} ${one.spec.name}`
-      .toLowerCase()
-      .includes(typed.trim().toLowerCase()),
-  );
+  const found = fuzzy.rank(typed, items, [
+    "name",
+    (one) => one.spec.summary,
+    (one) => one.spec.name,
+  ]);
   const groups = [
     { label: "Blocks", list: found.filter((one) => one.block) },
     { label: "Inline", list: found.filter((one) => !one.block) },

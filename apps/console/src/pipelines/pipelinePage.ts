@@ -9,6 +9,7 @@
  * reads. Nothing is laid out by a pass that could move a card when something opens (F8).
  */
 
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { counted, hm } from "../kit/format.ts";
 import { kindName, objectHref } from "../kit/objects.tsx";
 import type { Reference } from "../kit/references.tsx";
@@ -173,9 +174,7 @@ function fromCard(
 
 /** Whether a card or a row matches what is being found: its name, or what it is about. */
 export function found(words: string, ...texts: (string | undefined)[]): boolean {
-  const said = words.trim().toLowerCase();
-  if (said === "") return true;
-  return texts.some((text) => text?.toLowerCase().includes(said));
+  return fuzzy.matches(words, ...texts);
 }
 
 /** What a model is, under its name in the panel: "Model, in SQL · builds the table of the same name". */
