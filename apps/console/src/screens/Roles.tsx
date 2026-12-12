@@ -236,7 +236,7 @@ export function PermissionPicker({
                 className="inline-flex items-center gap-1 rounded-inner bg-surface px-1.5 font-mono text-code"
               >
                 {one}
-                <button
+                <button /* button-look: a value in a chip, pressed to remove it; the chip carries the outline */
                   type="button"
                   aria-label={`Remove ${one}`}
                   className="text-ink-muted hover:text-ink"

@@ -1055,14 +1055,14 @@ function toNodes(options: {
                     event.stopPropagation();
                     options.onRename(row.id);
                   }}
-                  className="inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  className="border border-line inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
                 >
                   <Pencil aria-hidden size={14} />
                 </button>
                 <Menu
                   ariaLabel={`More for ${row.title}`}
                   align="end"
-                  triggerClassName="inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  triggerClassName="border border-line inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
                   label={<MoreHorizontal aria-hidden size={14} />}
                   items={options.menu(row)}
                 />

@@ -552,7 +552,7 @@ export function WhenFields({
                 title="Edit the cron line"
                 aria-label={`As cron ${cron}. Edit it under Cron.`}
                 onClick={() => setMode("custom")}
-                className="cursor-pointer rounded-inner bg-transparent px-1 font-mono text-code text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                className="border border-line cursor-pointer rounded-inner bg-transparent px-1 font-mono text-code text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {cron}
               </button>

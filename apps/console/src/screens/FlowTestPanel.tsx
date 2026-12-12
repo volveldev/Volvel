@@ -182,7 +182,10 @@ export function FlowTestPanel({
               <ul className="sr-only" aria-label="Steps of the test">
                 {steps.map((step) => (
                   <li key={step.node}>
-                    <button type="button" onClick={() => onChoose(step.node)}>
+                    <button /* button-look: for screen readers only, never seen */
+                      type="button"
+                      onClick={() => onChoose(step.node)}
+                    >
                       {step.node} <StatePill state={step.state} detail={took(step)} />
                     </button>
                   </li>

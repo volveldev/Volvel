@@ -836,7 +836,7 @@ export function RunsWorkbench({
             </span>
           ) : null}
           {one.tags.map((tag) => (
-            <button
+            <button /* button-look: a tag in a row, drawn as its pill */
               key={tag}
               type="button"
               tabIndex={-1}

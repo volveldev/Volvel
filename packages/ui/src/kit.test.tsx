@@ -483,4 +483,43 @@ describe("kit components under React", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(screen.getByRole("banner").querySelector("img")).toBeNull();
   });
+  test("a quiet button is a ghost: an outline at rest, kept when disabled (#736)", () => {
+    render(
+      <>
+        <Button variant="quiet">Rename</Button>
+        <Button variant="quiet" disabled>
+          Delete
+        </Button>
+        <Button>Save</Button>
+      </>,
+    );
+    const ghost = screen.getByRole("button", { name: "Rename" }).className.split(" ");
+    expect(ghost).toContain("border");
+    expect(ghost).toContain("border-line");
+    expect(ghost).toContain("bg-transparent");
+    // Lighter than secondary's line, so the order still reads.
+    expect(screen.getByRole("button", { name: "Save" }).className).toContain("border-line-strong");
+    const off = screen.getByRole("button", { name: "Delete" }).className.split(" ");
+    expect(off).toContain("border-line");
+    expect(off).toContain("disabled:opacity-50");
+  });
+
+  test("a menu's own trigger is a ghost button with a chevron; a trigger given a look keeps it (#736)", () => {
+    render(
+      <>
+        <Menu label="New" items={[{ label: "Variable", onSelect: () => {} }]} />
+        <Menu
+          label="More"
+          triggerClassName="size-7 border border-line"
+          items={[{ label: "Copy", onSelect: () => {} }]}
+        />
+      </>,
+    );
+    const own = screen.getByRole("button", { name: "New" });
+    expect(own.className.split(" ")).toContain("border-line");
+    expect(own.querySelector("svg")).not.toBeNull();
+    const given = screen.getByRole("button", { name: "More" });
+    expect(given.className).toBe("size-7 border border-line");
+    expect(given.querySelector("svg")).toBeNull();
+  });
 });

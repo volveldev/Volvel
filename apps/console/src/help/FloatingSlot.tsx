@@ -255,7 +255,7 @@ export function FloatingSlot({
   const corner = floatCorner(rect, screen.width, screen.height);
 
   const button =
-    "flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
+    "border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
 
   return (
     <>

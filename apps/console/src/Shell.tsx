@@ -575,7 +575,7 @@ function RailItem({
   );
   if (onReveal) {
     return (
-      <button
+      <button /* button-look: the navigation rail: a place to go, drawn as the rail draws it */
         type="button"
         onClick={onReveal}
         aria-expanded={revealed}
@@ -603,7 +603,7 @@ function ThemeMenu({ compact = false }: { compact?: boolean }) {
     <Menu
       ariaLabel="Color theme"
       align={compact ? "start" : "end"}
-      triggerClassName="flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink"
+      triggerClassName="border border-line flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink"
       label={<ThemeIcon aria-hidden="true" size={16} />}
       items={THEMES.map(([choice, label, Icon]) => ({
         label,
@@ -1131,7 +1131,7 @@ export function Shell({
               type="button"
               aria-label="Hide navigation"
               onClick={() => togglePanel(false)}
-              className="flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-surface hover:text-ink"
+              className="border border-line flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-surface hover:text-ink"
             >
               <PanelLeftClose aria-hidden="true" size={16} />
             </button>
@@ -1164,7 +1164,7 @@ export function Shell({
               type="button"
               aria-label="Open the menu"
               onClick={() => setDrawer(true)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink md:hidden"
+              className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink md:hidden"
             >
               <MenuIcon aria-hidden="true" size={16} />
             </button>
@@ -1176,7 +1176,7 @@ export function Shell({
                   if (window.matchMedia?.("(min-width: 1024px)").matches) togglePanel(true);
                   else setDrawer(true);
                 }}
-                className={`size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink ${
+                className={`border border-line size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink ${
                   panelOpen ? "hidden md:flex lg:hidden" : "hidden md:flex"
                 }`}
               >
@@ -1263,7 +1263,7 @@ export function Shell({
                 <>
                   <Menu
                     ariaLabel={`${tenant?.name ?? "Tenant"}, switch tenant`}
-                    triggerClassName="flex min-w-0 items-center gap-1.5 text-ink-muted hover:text-ink"
+                    triggerClassName="flex min-w-0 items-center gap-1 rounded-control border border-line py-[3px] pr-1.5 pl-2 text-ink-muted hover:bg-surface hover:text-ink"
                     label={
                       <>
                         <span className="truncate">{tenant?.name ?? "Tenant"}</span>
@@ -1355,7 +1355,7 @@ export function Shell({
                 onClick={toggleHelp}
                 aria-label="Help for this page"
                 aria-expanded={helpShown}
-                className={`flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
+                className={`border border-line flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
                   helpShown ? "bg-surface text-ink" : "text-ink-muted"
                 }`}
               >
@@ -1373,7 +1373,7 @@ export function Shell({
                   aria-expanded={assistantShown}
                   aria-keyshortcuts={isMac() ? "Meta+J" : "Control+J"}
                   data-assistant-button=""
-                  className={`relative flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
+                  className={`relative flex size-8 border border-line shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
                     assistantShown ? "bg-surface text-ink" : "text-ink-muted"
                   }`}
                 >
@@ -1395,7 +1395,7 @@ export function Shell({
               // includes what is seen (WCAG 2.5.3). On a phone only the icon shows.
               aria-label={`Search or jump to… ${formatCombo("Mod+K")}`}
               aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
-              className="flex h-8 items-center gap-2 rounded-control text-meta whitespace-nowrap text-ink-subtle hover:text-ink md:h-7 md:w-[calc(14rem*var(--vx-type-scale,1))] md:min-w-0 md:shrink md:border md:border-line md:bg-structure md:pr-1.5 md:pl-3 @max-2xl/top:w-auto @max-2xl/top:border-0 @max-2xl/top:bg-transparent @max-2xl/top:px-0"
+              className="flex h-8 items-center gap-2 rounded-control text-meta whitespace-nowrap text-ink-subtle hover:text-ink md:h-7 md:w-[calc(14rem*var(--vx-type-scale,1))] md:min-w-0 md:shrink border border-line md:bg-structure md:pr-1.5 md:pl-3 @max-2xl/top:w-auto @max-2xl/top:bg-transparent @max-2xl/top:px-0"
             >
               <Search aria-hidden="true" size={16} className="mx-1.5 md:mx-0 @max-2xl/top:mx-1.5" />
               <span className="hidden min-w-0 flex-1 truncate text-left md:inline @max-2xl/top:hidden">

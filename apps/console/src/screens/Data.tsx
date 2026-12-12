@@ -3033,7 +3033,7 @@ export function ColumnsTable({
                     <span>
                       <Menu
                         ariaLabel={`Actions for ${row.name}`}
-                        triggerClassName="inline-flex size-9 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+                        triggerClassName="border border-line inline-flex size-9 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
                         label={<Ellipsis aria-hidden="true" size={16} />}
                         items={actionsOf(row).filter((one) => !one.disabled)}
                       />

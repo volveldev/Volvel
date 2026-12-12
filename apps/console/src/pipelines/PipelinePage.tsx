@@ -756,7 +756,7 @@ function HeaderActions({
           label={<Ellipsis aria-hidden="true" size={16} />}
           ariaLabel={`More for ${path}`}
           align="end"
-          triggerClassName="inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+          triggerClassName="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
           items={more}
         />
       ) : null}
@@ -1634,7 +1634,7 @@ function PanelFooter({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel={`More for ${node.id}`}
             align="end"
-            triggerClassName="inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+            triggerClassName="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
             items={more}
           />
         </span>

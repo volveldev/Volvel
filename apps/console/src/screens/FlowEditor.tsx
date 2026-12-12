@@ -3047,7 +3047,7 @@ export function FlowEditor({
                   type="button"
                   aria-label={problemCount(found.length).label}
                   onClick={goToNextProblem}
-                  className="flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-meta text-attention hover:bg-attention-soft"
+                  className="border border-attention/50 flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-meta text-attention hover:bg-attention-soft"
                 >
                   <TriangleAlert aria-hidden="true" size={14} /> {problemCount(found.length).text}
                 </button>

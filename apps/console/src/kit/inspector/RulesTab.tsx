@@ -53,7 +53,7 @@ function GroupChip({
         <span className="truncate">{name}</span>
         {gone ? <span className="text-meta">not found</span> : null}
       </span>
-      <button
+      <button /* button-look: part of a chip, which carries the outline */
         type="button"
         onClick={onRemove}
         aria-label={`Remove ${name}`}

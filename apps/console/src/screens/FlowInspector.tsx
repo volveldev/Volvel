@@ -478,7 +478,7 @@ function ProblemsList({
               type="button"
               title={PROBLEM_PLACE}
               onClick={() => onGo(one)}
-              className="min-w-0 cursor-pointer break-words bg-transparent p-0 text-left text-body-sm text-ink underline-offset-2 hover:underline"
+              className="underline underline-offset-2 min-w-0 cursor-pointer break-words bg-transparent p-0 text-left text-body-sm text-ink underline-offset-2 hover:underline"
             >
               {namesItsStep(one) ? null : (
                 <>

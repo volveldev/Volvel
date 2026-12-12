@@ -216,6 +216,17 @@ Each pattern below gives the symptom, examples from screens reviewed so far, why
 - Destructive actions confirm and offer Undo.
 - The main action is the only filled button.
 
+**Buttons (#736).** Every button looks like a button at rest, not only when pointed at:
+
+| Look | Drawn as | For |
+| --- | --- | --- |
+| Primary | Filled cyan | The one main action of a view |
+| Secondary | An outline in `line-strong` | Other actions |
+| Quiet (ghost) | An outline in `line`, no fill; the hover fill as before; a focus ring | The least of the actions, icon-only buttons, a menu's own trigger (with a chevron) |
+| Disabled | Its own look, outline kept, at half opacity | |
+
+Words that go to another page, in a sentence, stay links. A `<button>` written by hand in the console has an outline, or says what else it is (a row, a tab, a chip's part) with `button-look:`; `enforce.test.ts` checks it.
+
 ### F10. State and context are lost
 
 **Symptom:** the UI forgets where the person was, or shows something different from what will happen.

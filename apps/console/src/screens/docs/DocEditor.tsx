@@ -656,7 +656,7 @@ export function DocEditor({
               {issues.map((issue, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: two problems may be on one line with one message.
                 <li key={index}>
-                  <button
+                  <button /* button-look: a row of a list of problems */
                     type="button"
                     className="flex w-full items-baseline gap-3 rounded-control border-0 bg-transparent px-2 py-1 text-left hover:bg-sunken"
                     onClick={() => setReveal({ line: issue.line, at: Date.now() })}

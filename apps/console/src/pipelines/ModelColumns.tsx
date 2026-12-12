@@ -327,7 +327,7 @@ function TypeCell({
     <Popover
       title={`What ${name} points to`}
       trigger={
-        <button
+        <button /* button-look: its words are underlined, as a link's, in the span inside it */
           type="button"
           aria-label={`${name} is a ${said}${references ? ` of a row of ${references}` : ""}: change what it points to`}
           className="inline-flex flex-col items-start rounded-control border-0 bg-transparent p-0 text-start text-meta text-ink-muted hover:text-ink"
@@ -817,7 +817,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
           aria-label="Show a row the default way"
           title={DISPLAY_DEFAULT}
           onClick={() => show(undefined)}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control border-0 bg-transparent p-0 text-ink-muted hover:bg-hover hover:text-ink"
+          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control border border-line bg-transparent p-0 text-ink-muted hover:bg-hover hover:text-ink"
         >
           <X aria-hidden="true" size={14} />
         </button>

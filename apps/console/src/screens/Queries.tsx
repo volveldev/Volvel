@@ -756,7 +756,7 @@ export function Queries({
                 label={<Ellipsis aria-hidden="true" size={16} />}
                 ariaLabel={current ? `More for ${current.path}` : "More"}
                 align="end"
-                triggerClassName="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-8"
+                triggerClassName="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-8"
                 items={more}
               />
             ) : null}

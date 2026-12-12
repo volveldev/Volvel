@@ -476,7 +476,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-expanded={over}
             title={over ? "Hide the tables" : "Show the tables"}
             onClick={() => setOver(!over)}
-            className="inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             {over ? (
               <PanelLeftClose aria-hidden="true" size={16} />
@@ -489,7 +489,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-label="Find a table or column"
             title="Find a table or column"
             onClick={() => setOver(true)}
-            className="inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <Search aria-hidden="true" size={16} />
           </button>

@@ -4,15 +4,18 @@ import { Tooltip } from "./Tooltip.tsx";
 
 /**
  * The boards' four looks: `primary` (main) is solid cyan with dark text,
- * `secondary` (normal) an outline, `quiet` words alone, `danger` an outline
- * with red words. `dashed` is the dashed box that stands for an add place:
+ * `secondary` (normal) an outline in `line-strong`, `quiet` a ghost: an outline
+ * in the lighter `line`, so primary, secondary and quiet still read in that
+ * order, and every button looks like a button at rest, not only when pointed
+ * at (#736). `danger` is an outline with red words. A disabled button keeps
+ * its outline, dimmed. `dashed` is the dashed box that stands for an add place:
  * "+ Add a step".
  */
 const styles = {
   primary:
     "bg-action text-action-ink font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
   secondary: "border border-line-strong bg-transparent text-ink hover:bg-hover",
-  quiet: "text-ink hover:bg-hover",
+  quiet: "border border-line bg-transparent text-ink hover:bg-hover",
   danger: "border border-danger/50 text-danger hover:bg-danger-soft",
   "danger-solid":
     "bg-danger text-action-ink font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
@@ -66,7 +69,8 @@ const SIZES = {
   large: "h-10 gap-2 px-4",
 };
 
-const classesOf = (
+/** The classes of a button of this look: for a trigger the kit draws itself, such as a menu's. */
+export const classesOf = (
   named: keyof typeof styles | keyof typeof ALIASES,
   size: "regular" | "small" | "large",
   extra = "",

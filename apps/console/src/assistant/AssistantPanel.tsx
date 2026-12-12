@@ -871,7 +871,7 @@ export function AssistantPanel({
             type="button"
             aria-label="Close the assistant"
             onClick={closeHelp}
-            className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <X aria-hidden="true" size={16} />
           </button>

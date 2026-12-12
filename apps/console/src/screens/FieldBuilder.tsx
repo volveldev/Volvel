@@ -372,7 +372,7 @@ function TagList({
             className="inline-flex max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 text-meta"
           >
             <span className="min-w-0 break-all">{one}</span>
-            <button
+            <button /* button-look: a value in a chip, pressed to remove it; the chip carries the outline */
               type="button"
               className="inline-flex cursor-pointer border-0 bg-transparent p-0 text-ink-muted"
               aria-label={`Remove ${one} from ${label}`}
@@ -472,7 +472,7 @@ function EditorRow({
 }) {
   return (
     <div className="flex min-w-0 flex-col">
-      <button
+      <button /* button-look: a row that opens and closes what is under it */
         type="button"
         aria-expanded={open}
         onClick={onOpen}
@@ -937,7 +937,7 @@ export function FieldBuilder({
               const open = editing === key;
               const label = row.label || row.name || "New field";
               const button = (
-                <button
+                <button /* button-look: a row of a list of fields */
                   type="button"
                   data-field-row=""
                   data-main=""
@@ -1025,7 +1025,7 @@ export function FieldBuilder({
                             type="button"
                             aria-label="Close the field's editor"
                             onClick={() => setEditing(undefined)}
-                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                            className="border border-line inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <X size={16} aria-hidden />
                           </button>

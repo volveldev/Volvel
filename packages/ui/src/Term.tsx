@@ -38,7 +38,7 @@ export function Toggletip({
         <button
           type="button"
           aria-label={label}
-          className="inline-flex size-5 items-center justify-center rounded-inner align-middle text-ink-muted hover:text-ink"
+          className="inline-flex size-5 items-center justify-center rounded-inner border border-line align-middle text-ink-muted hover:bg-hover hover:text-ink"
         >
           <Info size={ICON.sm} strokeWidth={STROKE} aria-hidden />
         </button>

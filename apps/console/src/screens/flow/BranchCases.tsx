@@ -316,7 +316,7 @@ function CaseEditorOpener({
     if (open && event.key === "Escape") event.stopPropagation();
   };
   const trigger = (
-    <button
+    <button /* button-look: a row of a list of cases */
       type="button"
       data-main=""
       aria-haspopup="dialog"
@@ -350,7 +350,7 @@ function CaseEditorOpener({
                 type="button"
                 aria-label="Close the case"
                 onClick={() => onOpen(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <X aria-hidden="true" size={16} />
               </button>

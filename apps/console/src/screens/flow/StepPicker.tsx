@@ -435,7 +435,7 @@ export function StepPicker({
                 type="button"
                 aria-label="Close"
                 onClick={() => onClose(true)}
-                className="grid size-11 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-selected sm:hidden"
+                className="border border-line grid size-11 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-selected sm:hidden"
               >
                 <X aria-hidden="true" size={16} />
               </button>

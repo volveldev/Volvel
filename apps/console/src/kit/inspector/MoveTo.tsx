@@ -29,7 +29,7 @@ export function MoveTo({
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {places.map((place) => (
           <li key={place.key}>
-            <button
+            <button /* button-look: a row of a list of places */
               type="button"
               onClick={() => {
                 onChoose(place.key);

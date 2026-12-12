@@ -319,7 +319,7 @@ function FieldSetter({
           <Menu
             ariaLabel="Set another field"
             label="+ Set another field"
-            triggerClassName="inline-flex h-6 cursor-pointer items-center rounded-control px-1 text-body-sm text-ink-muted hover:text-ink"
+            triggerClassName="border border-line inline-flex h-6 cursor-pointer items-center rounded-control px-1 text-body-sm text-ink-muted hover:text-ink"
             items={left.map((column) => ({
               label: heading(column.name),
               onSelect: () => onChange({ ...set, [column.name]: { value: "" } }),

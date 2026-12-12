@@ -547,7 +547,7 @@ function InsertMenu({
             {group.list.map((one) => {
               const index = ordered.indexOf(one);
               return (
-                <button
+                <button /* button-look: a row of a list of suggestions */
                   key={one.spec.name}
                   type="button"
                   onMouseEnter={() => setActive(index)}

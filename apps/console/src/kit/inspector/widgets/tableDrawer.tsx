@@ -160,7 +160,7 @@ export function TableColumnsSection({ env, bare, ...source }: TableSectionProps)
             <ul className="m-0 flex list-none flex-col p-0">
               {left.map((name) => (
                 <li key={name}>
-                  <button
+                  <button /* button-look: a row of a list of choices */
                     type="button"
                     onClick={() => set([...columns, { column: name }])}
                     className="flex h-9 w-full cursor-pointer items-center rounded-control px-2 text-left text-body-sm text-ink hover:bg-selected"
@@ -481,7 +481,7 @@ export function ActionSubView({ env }: { env: Env }) {
             `removing ${noun}`,
           );
         }}
-        className="inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-control px-2 text-body-sm text-danger outline-offset-2 hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-focus"
+        className="border border-danger/50 inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-control px-2 text-body-sm text-danger outline-offset-2 hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-focus"
       >
         <Trash2 aria-hidden="true" size={14} />
         Remove {one.label || noun}

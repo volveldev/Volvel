@@ -573,7 +573,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                     } ${edges}`}
                   >
                     {column.sort && onSort ? (
-                      <button
+                      <button /* button-look: a column's heading, which sorts it */
                         type="button"
                         tabIndex={-1}
                         onClick={() => onSort(nextSort(sort, column.sort as string))}
@@ -704,7 +704,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                               ariaLabel={`Actions for ${key}`}
                               items={items}
                               align="end"
-                              triggerClassName={`inline-flex ${density === "compact" ? "size-6" : "size-7"} items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink`}
+                              triggerClassName={`border border-line inline-flex ${density === "compact" ? "size-6" : "size-7"} items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink`}
                             />
                           ) : null}
                         </td>
@@ -782,7 +782,7 @@ export function DensityMenu({
       label={<Rows3 aria-hidden="true" size={16} />}
       ariaLabel="Row density"
       align="end"
-      triggerClassName="inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+      triggerClassName="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
       items={choices.map((choice) => ({
         label: choice[0]?.toUpperCase() + choice.slice(1),
         current: choice === density,

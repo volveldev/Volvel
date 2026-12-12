@@ -377,7 +377,7 @@ export function CelField({
             />
           </div>
         ) : (
-          <button
+          <button /* button-look: a field that opens a picker, drawn as a field */
             ref={chip}
             type="button"
             data-cel-chips=""
@@ -435,7 +435,7 @@ export function CelField({
               onBeautify={() => editor.current?.beautify()}
             />
           ) : null}
-          <button
+          <button /* button-look: part of a field, which carries the outline */
             ref={pickButton}
             type="button"
             disabled={disabled}
@@ -452,7 +452,7 @@ export function CelField({
             <ListFilter size={14} aria-hidden />
             Pick
           </button>
-          <button
+          <button /* button-look: part of a field, which carries the outline */
             type="button"
             disabled={disabled}
             // In the flow editor's sheet on a phone, asking for the large view gives the sheet the whole height.

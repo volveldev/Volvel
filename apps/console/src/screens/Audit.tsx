@@ -297,7 +297,7 @@ export function AuditTable({
       width: "w-52",
       cell: (entry) => (
         // The shared time: on a phone its day and hour take two lines in the column (#364).
-        <button
+        <button /* button-look: a cell of a row, which opens the row */
           type="button"
           className="text-left font-mono text-code text-ink-muted"
           aria-label={`Open the entry of ${stamp(entry.occurredAt)}`}

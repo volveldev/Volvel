@@ -453,7 +453,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
         label={<Ellipsis aria-hidden="true" size={16} />}
         ariaLabel={`More for ${said.sentence}`}
         align="end"
-        triggerClassName="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        triggerClassName="border border-line inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
         items={[
           ...(full
             ? []
@@ -498,7 +498,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
         } bg-surface`}
       >
         <div className="flex min-w-0 items-center gap-1 pe-1">
-          <button
+          <button /* button-look: a row that opens and closes what is under it */
             type="button"
             aria-expanded={open}
             aria-controls={`${id}-s${index}`}
@@ -524,7 +524,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
               type="button"
               aria-label={`Close ${said.sentence}`}
               onClick={() => setOpenAt(undefined)}
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
+              className="border border-line inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
             >
               <X aria-hidden="true" size={14} />
             </button>
@@ -839,7 +839,7 @@ export function WhenItRunsPopover({
             type="button"
             aria-label="Close When it runs"
             onClick={() => onOpenChange(false)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
           >
             <X aria-hidden="true" size={16} />
           </button>

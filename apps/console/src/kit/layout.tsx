@@ -393,7 +393,7 @@ function DockedInspector({
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
         >
           <X aria-hidden="true" size={16} />
         </button>
@@ -578,7 +578,7 @@ export function Stepper({
             ) : null}
             <Junction kind={kind} />
             {onChoose ? (
-              <button
+              <button /* button-look: a step of a stepper */
                 type="button"
                 aria-current={here ? "step" : undefined}
                 onClick={() => onChoose(step.key)}

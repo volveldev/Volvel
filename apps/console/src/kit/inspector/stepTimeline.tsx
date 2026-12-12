@@ -97,7 +97,7 @@ export function StepTimeline({
               <div className="group mb-2 min-w-0 flex-1 rounded-panel border border-line bg-surface in-data-[dragging]:bg-raised in-data-[dragging]:shadow-drag">
                 <div className="flex items-center gap-1">
                   {item.sentence !== undefined ? (
-                    <button
+                    <button /* button-look: a row of a timeline */
                       type="button"
                       aria-expanded={item.more ? open : undefined}
                       aria-label={`Step ${n}: ${item.title}${item.more ? (open ? ", close it" : ", open it") : ""}`}
@@ -111,7 +111,7 @@ export function StepTimeline({
                       <span className="min-w-0 truncate font-semibold text-ink">{item.title}</span>
                     </button>
                   ) : (
-                    <button
+                    <button /* button-look: a row of a timeline */
                       type="button"
                       aria-expanded={open}
                       aria-label={`${open ? "Collapse" : "Expand"} step ${n}: ${item.title}`}
@@ -164,7 +164,7 @@ export function StepTimeline({
                     type="button"
                     aria-label={`Remove step ${n}`}
                     onClick={item.onRemove}
-                    className={`mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-inner text-ink-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`}
+                    className={`border border-line mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-inner text-ink-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`}
                   >
                     <X aria-hidden="true" size={14} />
                   </button>

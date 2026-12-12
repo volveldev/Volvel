@@ -148,7 +148,7 @@ function OpenRow({
   const id = useId();
   return (
     <div className="flex min-w-0 flex-col border-line border-b last:border-b-0">
-      <button
+      <button /* button-look: a row that opens and closes what is under it */
         type="button"
         aria-expanded={open}
         aria-controls={id}
@@ -435,7 +435,7 @@ export function StepOptionsRow(props: StepOptionsProps) {
                 type="button"
                 aria-label="Close the options"
                 onClick={() => setOpen(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <X aria-hidden="true" size={16} />
               </button>

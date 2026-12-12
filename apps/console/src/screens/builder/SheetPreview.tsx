@@ -83,7 +83,7 @@ export function SheetPreview({
               type="button"
               disabled={!before}
               onClick={() => onStep(-1)}
-              className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 font-mono text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-40"
+              className="flex cursor-pointer items-center gap-1 border border-line bg-transparent p-0 font-mono text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-40"
             >
               <ChevronLeft aria-hidden="true" size={14} /> {before ?? ""}
             </button>
@@ -94,7 +94,7 @@ export function SheetPreview({
               type="button"
               disabled={!after}
               onClick={() => onStep(1)}
-              className="flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 font-mono text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-40"
+              className="flex cursor-pointer items-center gap-1 border border-line bg-transparent p-0 font-mono text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-40"
             >
               {after ?? ""} <ChevronRight aria-hidden="true" size={14} />
             </button>

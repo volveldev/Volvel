@@ -216,7 +216,7 @@ export function ConditionsEditor({
               open={editing === at}
               onOpenChange={(open) => setEditing(open ? at : undefined)}
               trigger={
-                <button
+                <button /* button-look: part of a chip, which carries the outline */
                   type="button"
                   aria-label={`Edit ${noun} ${n}`}
                   className="h-full min-w-0 cursor-pointer truncate rounded-l-control pr-1 pl-3 outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
@@ -227,7 +227,7 @@ export function ConditionsEditor({
             >
               {body(one, at)}
             </DrawerEditor>
-            <button
+            <button /* button-look: part of a chip, which carries the outline */
               type="button"
               aria-label={`Remove ${noun} ${n}`}
               onClick={() => {

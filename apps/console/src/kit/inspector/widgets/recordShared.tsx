@@ -56,7 +56,7 @@ export function BackHead({
         ref={back}
         type="button"
         onClick={onBack}
-        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-2 text-body-sm text-ink-muted outline-offset-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+        className="border border-line inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-2 text-body-sm text-ink-muted outline-offset-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
       >
         <ChevronLeft aria-hidden="true" size={14} />
         Back

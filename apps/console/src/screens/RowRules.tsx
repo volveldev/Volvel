@@ -353,7 +353,7 @@ function RuleSentence({
       label={<Ellipsis aria-hidden="true" size={16} />}
       ariaLabel={`More for rule ${index + 1}`}
       align="end"
-      triggerClassName="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-60"
+      triggerClassName="border border-line grid size-7 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-60"
       items={[
         { label: "Duplicate", onSelect: onDuplicate },
         { label: "Remove", danger: true, onSelect: onRemove },
