@@ -178,7 +178,7 @@ export function ViewsMenu({
       triggerClassName={`flex h-7 items-center gap-1.5 rounded-control text-meta hover:bg-sunken ${
         showing
           ? "border border-line-control bg-surface px-2"
-          : "w-7 justify-center border border-line text-ink-muted hover:text-ink"
+          : "w-7 justify-center border border-line-control text-ink-muted hover:text-ink"
       }`}
       label={
         <>
@@ -251,7 +251,7 @@ export function ColumnsMenu({
           type="button"
           aria-label="Columns"
           onClick={() => setOpen(true)}
-          className="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
         >
           <Columns3 aria-hidden="true" size={16} />
         </button>

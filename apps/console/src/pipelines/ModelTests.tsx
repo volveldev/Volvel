@@ -1052,7 +1052,7 @@ export function useTestsTab({
         label={<MoreHorizontal aria-hidden="true" size={16} />}
         ariaLabel={`More for the test ${testText(test)}`}
         align="end"
-        triggerClassName="border border-line inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
+        triggerClassName="border border-line-control inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
         items={[
           { label: "Edit", onSelect: () => open(index, test) },
           ...(mayAdd

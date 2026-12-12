@@ -251,7 +251,7 @@ export function HelpPanel({
                 moved.current = true;
                 showPageHelp();
               }}
-              className="border border-line -ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control -ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <ArrowLeft aria-hidden="true" size={16} />
             </button>
@@ -270,7 +270,7 @@ export function HelpPanel({
               type="button"
               aria-label="Help home"
               onClick={() => go("index")}
-              className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <House aria-hidden="true" size={16} />
             </button>
@@ -281,7 +281,7 @@ export function HelpPanel({
             type="button"
             aria-label="Copy a link to this help"
             onClick={copyLink}
-            className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <Link2 aria-hidden="true" size={16} />
           </button>
@@ -293,7 +293,7 @@ export function HelpPanel({
               type="button"
               aria-label="Close help"
               onClick={closeHelp}
-              className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+              className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
             >
               <X aria-hidden="true" size={16} />
             </button>

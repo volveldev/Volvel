@@ -144,7 +144,7 @@ function Title({
         title="Rename"
         data-chrome="title"
         // Its edge lies outside the words, so that choosing a widget moves nothing in it.
-        className="-my-[3px] -ml-[7px] min-w-0 truncate rounded-inner border border-line-strong bg-surface px-1.5 py-0.5 text-left text-body font-semibold"
+        className="-my-[3px] -ml-[7px] min-w-0 truncate rounded-inner border border-line-control bg-surface px-1.5 py-0.5 text-left text-body font-semibold"
         onClick={(event) => {
           event.stopPropagation();
           setRenaming(true);
@@ -361,7 +361,7 @@ export function Frame({
     <Menu
       ariaLabel={`Download ${name}`}
       align="end"
-      triggerClassName="flex items-center justify-center rounded-control p-1 text-ink-muted hover:bg-sunken hover:text-ink pointer-coarse:min-h-8 pointer-coarse:min-w-8"
+      triggerClassName="flex items-center justify-center rounded-control border border-line-control p-1 text-ink-muted hover:bg-sunken hover:text-ink pointer-coarse:min-h-8 pointer-coarse:min-w-8"
       label={<Download aria-hidden="true" size={16} />}
       items={[
         {

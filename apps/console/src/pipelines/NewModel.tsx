@@ -182,7 +182,7 @@ function KindCards({
             className={`flex min-w-0 flex-col items-start gap-1 rounded-panel border p-3 text-left disabled:cursor-not-allowed disabled:opacity-60 ${
               on
                 ? "border-action bg-action-soft shadow-[0_0_0_1px_var(--vx-action)]"
-                : "border-line hover:border-line-strong hover:bg-hover"
+                : "border-line-control hover:border-line-button hover:bg-hover"
             }`}
           >
             <span className={on ? "text-action" : "text-ink-muted"}>{one.icon}</span>

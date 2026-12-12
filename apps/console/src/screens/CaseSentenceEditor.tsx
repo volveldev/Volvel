@@ -203,7 +203,7 @@ function PathPicker({
           setText(value);
           setEditing(true);
         }}
-        className="flex min-h-7 w-auto max-w-full min-w-0 items-center rounded-control border border-line-control bg-field px-1 py-0.5 text-left text-xs hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-h-7 w-auto max-w-full min-w-0 items-center rounded-control border border-line-control bg-field px-1 py-0.5 text-left text-xs hover:border-line-button focus-visible:outline-2 focus-visible:outline-ring"
       >
         {value ? (
           // Coloured as CelField's chips are: by where the value comes from, quiet at rest.
@@ -534,7 +534,7 @@ function ValueControl({
 
 /** "+ And", "+ Or": dashed, as the drawer's other ways to add are. */
 const ADD =
-  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-control border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
 
 /** A link-like button: "Write as an expression", "Show as a sentence". */
 const LINKISH =
@@ -621,7 +621,7 @@ function ConditionRow({
             aria-label={`Remove condition ${n}`}
             title="Remove condition"
             onClick={onRemove}
-            className="border border-line ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+            className="border border-line-control ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X size={14} aria-hidden />
           </button>

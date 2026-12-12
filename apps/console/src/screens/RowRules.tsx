@@ -353,7 +353,7 @@ function RuleSentence({
       label={<Ellipsis aria-hidden="true" size={16} />}
       ariaLabel={`More for rule ${index + 1}`}
       align="end"
-      triggerClassName="border border-line grid size-7 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-60"
+      triggerClassName="border border-line-control grid size-7 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-60"
       items={[
         { label: "Duplicate", onSelect: onDuplicate },
         { label: "Remove", danger: true, onSelect: onRemove },
@@ -971,7 +971,7 @@ export function RowRulesEditor({
                       key={start.label}
                       type="button"
                       onClick={() => add(start.rule)}
-                      className="inline-flex h-7 cursor-pointer items-center rounded-control border border-line px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                      className="inline-flex h-7 cursor-pointer items-center rounded-control border border-line-control px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-line-button hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
                     >
                       {start.label}
                     </button>

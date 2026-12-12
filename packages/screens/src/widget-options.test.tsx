@@ -169,7 +169,7 @@ describe("button options", () => {
     const button = await screen.findByRole("button", { name: "Send" });
     // Quiet is the kit's ghost: a light outline at rest, a wash on hover (#736).
     expect(button.className).toContain("hover:bg-hover");
-    expect(button.className.split(" ")).toContain("border-line");
+    expect(button.className.split(" ")).toContain("border-line-control");
     expect(button.className).toContain("w-full");
     expect(button.querySelector("svg")).toBeTruthy();
     const holder = button.parentElement as HTMLElement;

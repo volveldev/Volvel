@@ -126,7 +126,7 @@ export function SplitPane({
         <button
           type="button"
           onClick={() => fold(undefined)}
-          className="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           aria-label={`Show ${paneLabels[which]}`}
           title={`Show ${paneLabels[which]}`}
         >

@@ -1035,7 +1035,7 @@ function OpenModel({
                 label={<Ellipsis aria-hidden="true" size={16} />}
                 ariaLabel={`More for ${path}`}
                 align="end"
-                triggerClassName="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+                triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
                 items={more}
               />
             ) : null}

@@ -60,6 +60,32 @@ describe.each([
     const ratio = contrastRatio(values["line-control"] as string, values[ground] as string);
     expect(ratio).toBeGreaterThanOrEqual(CONTRAST_NEEDED.edge);
   });
+  test.each(["canvas", "surface", "raised"])(
+    "a button's edge stands out on %s, and a secondary's more than a ghost's (#736)",
+    (ground) => {
+      // `line-button` is `line-control` mixed 30% toward `ink` (tokens.css, `--color-line-button`).
+      const mix = (a: string, b: string, part: number) =>
+        `#${[1, 3, 5]
+          .map((at) => {
+            const one = Number.parseInt(a.slice(at, at + 2), 16);
+            const two = Number.parseInt(b.slice(at, at + 2), 16);
+            return Math.round(one * (1 - part) + two * part)
+              .toString(16)
+              .padStart(2, "0");
+          })
+          .join("")}`;
+      const on = values[ground] as string;
+      const ghost = contrastRatio(values["line-control"] as string, on) as number;
+      const secondary = contrastRatio(
+        mix(values["line-control"] as string, values.ink as string, 0.3),
+        on,
+      ) as number;
+      const danger = contrastRatio(values.danger as string, on) as number;
+      expect(ghost).toBeGreaterThanOrEqual(CONTRAST_NEEDED.edge);
+      expect(secondary).toBeGreaterThan(ghost);
+      expect(danger).toBeGreaterThanOrEqual(CONTRAST_NEEDED.edge);
+    },
+  );
   if (scheme === "light") {
     test("status words are readable on their own soft backgrounds", () => {
       for (const tone of ["attention", "success", "danger"]) {

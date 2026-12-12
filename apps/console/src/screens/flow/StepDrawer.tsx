@@ -328,7 +328,7 @@ function DrawerHeader({
     ...(onRemove ? [{ label: "Remove", onSelect: onRemove, danger: true, separated: true }] : []),
   ];
   const iconButton =
-    "border border-line inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
+    "border border-line-control inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <header
       {...kindScope(kindFamily(kind), true)}
@@ -436,7 +436,7 @@ function DrawerHeader({
             type="button"
             onClick={onProblems}
             aria-label={`${problemCount} problem${problemCount === 1 ? "" : "s"} on this step, go to the first`}
-            className="border border-danger/50 inline-flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-ring"
+            className="border border-danger inline-flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-ring"
           >
             <TriangleAlert size={14} aria-hidden />
             {problemCount}

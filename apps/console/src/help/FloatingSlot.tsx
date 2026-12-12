@@ -255,7 +255,7 @@ export function FloatingSlot({
   const corner = floatCorner(rect, screen.width, screen.height);
 
   const button =
-    "border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
+    "border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
 
   return (
     <>
@@ -380,7 +380,7 @@ export function FloatingSlot({
               [corner.across]: FLOAT.margin,
               [corner.down]: corner.down === "top" ? FLOAT.top + FLOAT.margin : FLOAT.margin,
             }}
-            className="fixed layer-sheet flex h-9 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-line bg-raised px-3 text-meta text-ink shadow-overlay hover:bg-sunken animate-arrive"
+            className="fixed layer-sheet flex h-9 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-line-control bg-raised px-3 text-meta text-ink shadow-overlay hover:bg-sunken animate-arrive"
           >
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-action" />
             <span className="truncate">{pill}</span>

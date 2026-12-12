@@ -149,7 +149,7 @@ export function TableColumnsSection({ env, bare, ...source }: TableSectionProps)
           trigger={
             <button
               type="button"
-              className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-dashed border-line-strong px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+              className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-dashed border-line-control px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
             >
               <span aria-hidden="true">+</span>
               Column
@@ -481,7 +481,7 @@ export function ActionSubView({ env }: { env: Env }) {
             `removing ${noun}`,
           );
         }}
-        className="border border-danger/50 inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-control px-2 text-body-sm text-danger outline-offset-2 hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-focus"
+        className="border border-danger inline-flex h-8 w-fit cursor-pointer items-center gap-1.5 rounded-control px-2 text-body-sm text-danger outline-offset-2 hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-focus"
       >
         <Trash2 aria-hidden="true" size={14} />
         Remove {one.label || noun}

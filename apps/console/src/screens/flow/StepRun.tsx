@@ -260,7 +260,7 @@ export function StepRun({
                 aria-pressed={shown === one}
                 onClick={() => setItem(shown === one ? undefined : one.item)}
                 className={`rounded-control border px-2 py-0.5 font-mono text-code ${
-                  shown === one ? "border-action bg-selected" : "border-line hover:bg-hover"
+                  shown === one ? "border-action bg-selected" : "border-line-control hover:bg-hover"
                 } ${one.status === "failed" ? "text-danger" : ""}`}
               >
                 {one.item}

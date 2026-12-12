@@ -756,7 +756,7 @@ function HeaderActions({
           label={<Ellipsis aria-hidden="true" size={16} />}
           ariaLabel={`More for ${path}`}
           align="end"
-          triggerClassName="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+          triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
           items={more}
         />
       ) : null}
@@ -1182,7 +1182,7 @@ function OutsideCardView({ card, dimmed }: { card: OutsideCard; dimmed: boolean 
     </>
   );
   const className = `flex min-w-0 items-center gap-3 rounded-control border border-dashed bg-surface p-3 no-underline ${
-    card.missing ? "border-attention" : "border-line-strong hover:border-action"
+    card.missing ? "border-attention" : "border-line-button hover:border-action"
   } ${dimmed ? "opacity-40" : ""}`;
   return (
     <div data-outside={card.key} data-joins={card.joins.join(" ")} className="min-w-0">
@@ -1634,7 +1634,7 @@ function PanelFooter({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel={`More for ${node.id}`}
             align="end"
-            triggerClassName="border border-line inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+            triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
             items={more}
           />
         </span>

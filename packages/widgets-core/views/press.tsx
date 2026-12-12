@@ -139,7 +139,7 @@ export function RowActionButtons({
       <Menu
         align="end"
         ariaLabel="Row actions"
-        triggerClassName="inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
+        triggerClassName="inline-flex size-8 items-center justify-center rounded-control border border-line-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
         label={
           running !== undefined ? (
             <LoaderCircle aria-hidden="true" size={14} className="animate-spin" />

@@ -26,7 +26,7 @@ export function CopyIcon({ value, label }: { value: string; label: string }) {
           }
           setTimeout(() => setState("idle"), 1500);
         }}
-        className="border border-line inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control align-middle text-ink-subtle hover:bg-surface hover:text-ink"
+        className="border border-line-control inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control align-middle text-ink-subtle hover:bg-surface hover:text-ink"
       >
         {state === "copied" ? (
           <Check aria-hidden="true" size={14} className="text-success" />

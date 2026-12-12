@@ -716,7 +716,7 @@ export function Queries({
                 ariaLabel="Save"
                 align="end"
                 wide
-                triggerClassName="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-line-strong px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-8"
+                triggerClassName="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-line-button px-2 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-8"
                 items={[
                   {
                     label: current ? "Save query" : "Save query…",
@@ -756,7 +756,7 @@ export function Queries({
                 label={<Ellipsis aria-hidden="true" size={16} />}
                 ariaLabel={current ? `More for ${current.path}` : "More"}
                 align="end"
-                triggerClassName="border border-line inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-8"
+                triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-8"
                 items={more}
               />
             ) : null}

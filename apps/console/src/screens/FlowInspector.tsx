@@ -367,7 +367,7 @@ export function ConnectionsBody({
                 type="button"
                 title="The step goes on to both, at the same time."
                 onClick={() => setAdding(true)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-control border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <Plus size={14} aria-hidden /> Also go to
               </button>

@@ -164,7 +164,7 @@ export function StepTimeline({
                     type="button"
                     aria-label={`Remove step ${n}`}
                     onClick={item.onRemove}
-                    className={`border border-line mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-inner text-ink-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`}
+                    className={`border border-line-control mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-inner text-ink-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`}
                   >
                     <X aria-hidden="true" size={14} />
                   </button>

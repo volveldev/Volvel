@@ -56,7 +56,7 @@ export function BackHead({
         ref={back}
         type="button"
         onClick={onBack}
-        className="border border-line inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-2 text-body-sm text-ink-muted outline-offset-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+        className="border border-line-control inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-2 text-body-sm text-ink-muted outline-offset-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
       >
         <ChevronLeft aria-hidden="true" size={14} />
         Back
@@ -84,7 +84,7 @@ export function LabelledBlock({ label, children }: { label: string; children: Re
 
 /** A dashed "+ …" that opens something: the same look as `DashedAdd`, and it can anchor a popover. */
 export const dashedFace =
-  "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-dashed border-line-strong px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus";
+  "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-control border border-dashed border-line-control px-3 text-body-sm text-ink-muted outline-offset-2 hover:border-action hover:text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
 /** A button drawn as it is on the page, in a tone. For a tile. */
 export function ButtonPreview({
@@ -186,7 +186,7 @@ function IconChoice({
       className={`grid h-10 cursor-pointer place-items-center rounded-control border text-body-sm outline-offset-1 focus-visible:outline-2 focus-visible:outline-focus ${
         on
           ? "border-action bg-action-soft text-action"
-          : "border-line text-ink hover:border-line-strong"
+          : "border-line-control text-ink hover:border-line-button"
       }`}
     >
       {Icon ? <Icon size={16} aria-hidden /> : <span className="text-meta">None</span>}

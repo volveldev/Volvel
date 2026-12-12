@@ -352,8 +352,9 @@ export function KitSheet() {
           <p className="m-0 text-meta text-ink-muted">
             One primary per screen. The amber button is kept for the one action that changes
             production. Every button looks like a button before it is pointed at: the least of them
-            is a ghost, an outline in the light line. A menu's own trigger is a ghost with a
-            chevron. Words that move to another page in a sentence stay links.
+            is a ghost, an outline in the control edge, and a secondary's edge is stronger. Every
+            edge stands out 3:1 or more. A menu's own trigger is a ghost with a chevron. Words that
+            move to another page in a sentence stay links.
           </p>
         </Panel>
       </section>
@@ -824,7 +825,7 @@ export function KitSheet() {
             <Menu
               label={<Ellipsis aria-hidden="true" size={16} />}
               ariaLabel="More"
-              triggerClassName="flex size-9 items-center justify-center rounded-control border border-line-strong hover:bg-hover"
+              triggerClassName="flex size-9 items-center justify-center rounded-control border border-line-button hover:bg-hover"
               items={[
                 { label: "Duplicate", onSelect: () => {}, icon: <Table2 size={14} />, keys: "⌘D" },
                 { label: "Layout", onSelect: () => {}, current: true },

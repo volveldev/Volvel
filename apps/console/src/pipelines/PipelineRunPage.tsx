@@ -421,7 +421,7 @@ function PipelineRunHeader({
                       <ChevronDown aria-hidden="true" size={14} />
                     </span>
                   }
-                  triggerClassName="flex h-8 items-center rounded-control border border-line px-3 text-meta hover:bg-surface"
+                  triggerClassName="flex h-8 items-center rounded-control border border-line-control px-3 text-meta hover:bg-surface"
                   align="end"
                   items={[
                     ...(retried.length > 0

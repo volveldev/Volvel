@@ -224,7 +224,7 @@ export function CelPicker({
           type="button"
           aria-label="Close"
           onClick={() => onClose(true)}
-          className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring max-sm:size-11"
+          className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring max-sm:size-11"
         >
           <X size={16} aria-hidden />
         </button>

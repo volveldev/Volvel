@@ -167,6 +167,7 @@ export function ComboboxField({
             onKeyDown={enter.onEnter}
             {...(placeholder ? { placeholder } : {})}
           />
+          {/* button-look: part of the field, which carries the outline (#736). */}
           <Base.Clear aria-label="Clear" className="px-1 text-ink-muted hover:text-ink">
             <X aria-hidden="true" size={14} />
           </Base.Clear>

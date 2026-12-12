@@ -78,7 +78,7 @@ export function JsonView({ value, label, tone = "plain", maxHeight = "18rem" }: 
       {text ? (
         <button
           type="button"
-          className="absolute top-1.5 right-1.5 rounded-inner border border-line bg-surface px-1.5 py-0.5 text-meta text-ink-muted opacity-0 hover:text-ink focus:opacity-100 group-hover:opacity-100"
+          className="absolute top-1.5 right-1.5 rounded-inner border border-line-control bg-surface px-1.5 py-0.5 text-meta text-ink-muted opacity-0 hover:text-ink focus:opacity-100 group-hover:opacity-100"
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(text);

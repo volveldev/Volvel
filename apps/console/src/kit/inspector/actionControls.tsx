@@ -214,7 +214,7 @@ function ChipEditor({
           className={`inline-flex h-7 max-w-full cursor-pointer items-center truncate rounded-control border px-3 text-body-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-focus ${
             tone === "field"
               ? "border-action bg-action-soft text-action"
-              : "border-line-strong bg-sunken text-ink"
+              : "border-line-button bg-sunken text-ink"
           }`}
         >
           {chip}
@@ -319,7 +319,7 @@ function FieldSetter({
           <Menu
             ariaLabel="Set another field"
             label="+ Set another field"
-            triggerClassName="border border-line inline-flex h-6 cursor-pointer items-center rounded-control px-1 text-body-sm text-ink-muted hover:text-ink"
+            triggerClassName="border border-line-control inline-flex h-6 cursor-pointer items-center rounded-control px-1 text-body-sm text-ink-muted hover:text-ink"
             items={left.map((column) => ({
               label: heading(column.name),
               onSelect: () => onChange({ ...set, [column.name]: { value: "" } }),
@@ -1236,7 +1236,7 @@ export function ActionEditor({
             <Plus aria-hidden="true" size={14} /> Add a step
           </span>
         }
-        triggerClassName="flex h-8 w-full cursor-pointer items-center justify-center rounded-control border border-dashed border-line-strong px-3 text-body-sm text-ink-muted hover:border-action hover:text-ink"
+        triggerClassName="flex h-8 w-full cursor-pointer items-center justify-center rounded-control border border-dashed border-line-control px-3 text-body-sm text-ink-muted hover:border-action hover:text-ink"
         items={items}
       />
       {count > 0 ? (

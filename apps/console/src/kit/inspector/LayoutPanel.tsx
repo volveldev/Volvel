@@ -192,7 +192,7 @@ export function LayoutPanel(props: LayoutPanelProps) {
           ref={back}
           type="button"
           onClick={props.onBack}
-          className="border border-line inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-1 text-body-sm text-ink-muted outline-offset-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="border border-line-control inline-flex h-8 cursor-pointer items-center gap-1 rounded-control px-1 text-body-sm text-ink-muted outline-offset-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
         >
           <ChevronLeft aria-hidden="true" size={14} /> Back to settings
         </button>

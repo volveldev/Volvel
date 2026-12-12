@@ -139,7 +139,7 @@ export function TokenText({
           <Menu
             ariaLabel={`Insert a field into ${label}`}
             label="+ Field"
-            triggerClassName="border border-line inline-flex h-6 cursor-pointer items-center rounded-control px-1.5 text-meta text-ink-muted hover:text-ink"
+            triggerClassName="border border-line-control inline-flex h-6 cursor-pointer items-center rounded-control px-1.5 text-meta text-ink-muted hover:text-ink"
             items={fields.map((field) => ({
               label: field.label ?? heading(field.name),
               onSelect: () => insert(field),

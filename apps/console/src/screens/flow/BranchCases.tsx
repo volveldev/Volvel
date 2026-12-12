@@ -263,7 +263,7 @@ export function CasesEditor({
             onChange([...cases, { name: freeName("case", cases), when: "" }]);
             setOpening(cases.length);
           }}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-control border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
         >
           <Plus size={14} aria-hidden /> Case
         </button>
@@ -350,7 +350,7 @@ function CaseEditorOpener({
                 type="button"
                 aria-label="Close the case"
                 onClick={() => onOpen(false)}
-                className="border border-line flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 <X aria-hidden="true" size={16} />
               </button>

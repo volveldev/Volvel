@@ -871,7 +871,7 @@ export function AssistantPanel({
             type="button"
             aria-label="Close the assistant"
             onClick={closeHelp}
-            className="border border-line flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
             <X aria-hidden="true" size={16} />
           </button>
@@ -911,7 +911,7 @@ export function AssistantPanel({
               type="button"
               data-jump-latest={fresh > 0 ? fresh : ""}
               onClick={() => scroll.toEnd(motion)}
-              className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-raised px-3 text-meta whitespace-nowrap text-ink shadow-overlay hover:bg-hover"
+              className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line-control bg-raised px-3 text-meta whitespace-nowrap text-ink shadow-overlay hover:bg-hover"
             >
               <ArrowDown aria-hidden="true" size={14} />
               {fresh > 0 ? `${fresh} new message${fresh === 1 ? "" : "s"}` : "Jump to latest"}

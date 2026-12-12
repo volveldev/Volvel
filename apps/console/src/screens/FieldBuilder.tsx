@@ -1025,7 +1025,7 @@ export function FieldBuilder({
                             type="button"
                             aria-label="Close the field's editor"
                             onClick={() => setEditing(undefined)}
-                            className="border border-line inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                            className="border border-line-control inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
                           >
                             <X size={16} aria-hidden />
                           </button>
