@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Notice, Skeleton } from "@volvel/ui";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -179,8 +180,7 @@ export function AssistantChats({
     }
   };
 
-  const q = query.trim().toLowerCase();
-  const shown = (items ?? []).filter((item) => q === "" || titleOf(item).toLowerCase().includes(q));
+  const shown = fuzzy.filter(query, items ?? [], [titleOf]);
   const retention = keptWords(kept);
 
   const list = () => {

@@ -7,6 +7,7 @@
  * The browser's width, the tables opened in it and the rows tab chosen are kept per workspace,
  * with the member's other settings, so a reload finds them as they were (POLISH-006, F10).
  */
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { type GridColumn, Menu, type TabItem, Tabs, Tree, type TreeNode } from "@volvel/ui";
 import {
   ChevronDown,
@@ -229,7 +230,7 @@ export function TableBrowser({
   );
   const sourceTables = useSourceTables(root, memory.open);
   const term = find.trim().toLowerCase();
-  const has = (text: string) => text.toLowerCase().includes(term);
+  const has = (text: string) => fuzzy.matches(term, text);
 
   const tables = (schema.data?.tables ?? []).filter(
     (table) => table.inSql !== false && table.name !== leaveOut,

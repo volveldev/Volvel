@@ -4,6 +4,7 @@ import {
   type ScopeKind,
   type ScopeType,
 } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Dialog } from "@volvel/ui";
 import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -61,7 +62,7 @@ export function dataEntries(source: CelSource): Entry[] {
 function search(entries: Entry[], words: string, depth = 0): Entry[] {
   const found: Entry[] = [];
   for (const one of entries) {
-    if (one.path.toLowerCase().includes(words)) found.push(one);
+    if (fuzzy.matches(words, one.path)) found.push(one);
     if (depth < 3) found.push(...search(one.children(), words, depth + 1));
   }
   return found;

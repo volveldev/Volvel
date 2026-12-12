@@ -2,7 +2,6 @@ import type {
   FastifyPluginAsyncTypebox,
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
-import { sql } from "@volvel/db";
 import type { SourceConnectorName } from "@volvel/manifest";
 import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
@@ -48,7 +47,13 @@ import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { UUID } from "../kernel/pages/locate.js";
-import { likeTerm, pageOf, SearchPageQuery } from "../pagination.js";
+import {
+  nearSearch,
+  pageOf,
+  SEARCH_CANDIDATES,
+  SearchPageQuery,
+  searchPage,
+} from "../pagination.js";
 import { CopyFactsFields } from "./copy-facts.js";
 import { parseRowsQuery, RowsPage, RowsQuery, toRowsPage, WildParams, wildPath } from "./data.js";
 import {
@@ -811,7 +816,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "Every file of the workspace, so it also needs `data_all:read`. A person who only has `file:read` gets a file by its ID, through a row they may read or because they uploaded it. " +
             "Each file says which tables name it (`namedBy`): a file that a row names cannot be deleted. " +
-            "`nextCursor` is given while there are more: send it back as `cursor`. `search` matches anywhere in the name.",
+            "`nextCursor` is given while there are more: send it back as `cursor`. `search` finds a name as typed or spelled nearly so, the best matches first.",
           tags: ["files"],
           params: WorkspaceParams,
           querystring: SearchPageQuery,
@@ -821,28 +826,40 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, query }) => {
         await ctx.authorize("data_all:read", { tenantId: params.t, workspaceId: params.w });
         const args = pageArgs(query);
-        if (args.after !== undefined && !UUID.test(args.after)) {
+        if (args.after !== undefined && !UUID.test(args.after) && !query.search) {
           throw badRequest("The cursor is not valid.");
         }
         let found = db.selectFrom("file").selectAll().where("workspace_id", "=", params.w);
-        if (args.after) found = found.where("id", "<", args.after);
-        if (query.search) found = found.where(sql`lower(name)`, "like", likeTerm(query.search));
-        const rows = await found
-          .orderBy("id", "desc")
-          .limit(args.limit + 1)
-          .execute();
+        // A search is narrowed in SQL, then ranked as the console matches (#733).
+        let searched:
+          | { rows: Awaited<ReturnType<typeof found.execute>>; key: () => string }
+          | undefined;
+        if (query.search) {
+          const near = nearSearch(query.search, ["name"]);
+          const candidates = await found
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("id", "desc")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          searched = searchPage(candidates, query.search, ["name"], args);
+        } else if (args.after) found = found.where("id", "<", args.after);
+        const rows =
+          searched?.rows ??
+          (await found
+            .orderBy("id", "desc")
+            .limit(args.limit + 1)
+            .execute());
         const naming = await namingOf(
           kernel,
           params.t,
           rows.slice(0, args.limit).map((row) => row.id),
           params.w,
         );
-        return toPage(
-          rows,
-          args,
-          (row) => row.id,
-          (row) => ({ ...toStoredFile(row), namedBy: naming.get(row.id) ?? [] }),
-        );
+        return toPage(rows, args, searched?.key ?? ((row) => row.id), (row) => ({
+          ...toStoredFile(row),
+          namedBy: naming.get(row.id) ?? [],
+        }));
       },
     );
 

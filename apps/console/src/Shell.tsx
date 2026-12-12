@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Appear, Menu, SideSheet, Tooltip } from "@volvel/ui";
 import {
   ChevronLeft,
@@ -305,11 +306,10 @@ function SectionList({
   filter: string;
   onGo?: () => void;
 }) {
-  const wanted = filter.trim().toLowerCase();
   const shown = groups
     .map((group) => ({
       ...group,
-      entries: group.entries.filter((entry) => entry.label.toLowerCase().includes(wanted)),
+      entries: fuzzy.filter(filter, group.entries, ["label"]),
     }))
     .filter((group) => group.entries.length > 0);
   return (

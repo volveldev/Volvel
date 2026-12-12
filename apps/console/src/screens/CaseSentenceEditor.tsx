@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import {
   DateField,
   MultiSelectField,
@@ -159,11 +160,7 @@ function PathPicker({
   const listId = useId();
   const typed = text.trim();
   const shown = useMemo(() => {
-    const wanted = typed.toLowerCase();
-    const matches = options.filter(
-      (one) => wanted === "" || one.path.toLowerCase().includes(wanted),
-    );
-    return matches.slice(0, 60);
+    return fuzzy.rank(typed, options, ["path"]).slice(0, 60);
   }, [options, typed]);
   // A name typed by hand is offered too, for what the scope does not list (an untyped start's field).
   const own =

@@ -1,4 +1,5 @@
 import { type PageWidget, widgetTables } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Notice, SelectField, SideSheet, Tabs, TermText } from "@volvel/ui";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -514,14 +515,11 @@ function AppList({
   const [built, setBuilt] = useState<"all" | "builder" | "code" | "docs">("all");
   const [sort, setSort] = useState<SortState>();
   const items = list.data?.items ?? [];
-  const needle = search.trim().toLowerCase();
   const shown = items
     .filter(
       (row) =>
         (built === "all" || (row.builtWith ?? "code") === built) &&
-        (needle === "" ||
-          row.title.toLowerCase().includes(needle) ||
-          row.path.toLowerCase().includes(needle)),
+        fuzzy.matches(search, row.title, row.path),
     )
     .sort((a, b) => {
       if (!sort) return 0;

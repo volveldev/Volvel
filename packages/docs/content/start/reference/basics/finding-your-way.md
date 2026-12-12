@@ -82,7 +82,7 @@ A production workspace shows an amber rule under the header on every screen. An 
 
 ## The palette
 
-:kbd[⌘K] or **Search or jump to…** opens the dialog **Go to**. With nothing typed it lists the commands of the object that is open, **Pinned**, **Recent**, 12 screens and 4 actions. Typing finds, by every word you type, in groups.
+:kbd[⌘K] or **Search or jump to…** opens the dialog **Go to**. With nothing typed it lists the commands of the object that is open, **Pinned**, **Recent**, 12 screens and 4 actions. Typing finds, by every word you type, in groups. A word matches as typed or spelled nearly so, and the closest matches come first.
 
 | Prefix | Looks for |
 | --- | --- |

@@ -18,7 +18,15 @@ import { effectivePolicy } from "../kernel/retention.js";
 import { holdsAnyPlace, startOverIfUnproved } from "../kernel/sign-ins.js";
 import { nameOwnedBy } from "../kernel/sso/people.js";
 import { makeRecoveryCodes, ownsATenant } from "../kernel/sso/recovery.js";
-import { likeTerm, listOf, PageQuery, pageOf, SearchPageQuery } from "../pagination.js";
+import {
+  listOf,
+  nearSearch,
+  PageQuery,
+  pageOf,
+  SEARCH_CANDIDATES,
+  SearchPageQuery,
+  searchPage,
+} from "../pagination.js";
 import { csvCell } from "./data.js";
 import {
   AnyObject,
@@ -1100,20 +1108,26 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         let select = kernel.db
           .selectFrom("member")
           .select(["id", "name", "email", "created_at", "disabled_at"]);
+        // A search is narrowed in SQL, then ranked as the console matches (#733).
+        let found:
+          | { rows: Awaited<ReturnType<typeof select.execute>>; key: () => string }
+          | undefined;
         if (query.search) {
-          const term = likeTerm(query.search);
-          select = select.where((eb) =>
-            eb.or([
-              eb(eb.fn("lower", ["email"]), "like", term),
-              eb(eb.fn("lower", ["name"]), "like", term),
-            ]),
-          );
-        }
-        if (args.after) select = select.where("id", ">", args.after);
-        const rows = await select
-          .orderBy("id")
-          .limit(args.limit + 1)
-          .execute();
+          const near = nearSearch(query.search, ["email", "name"]);
+          const candidates = await select
+            .where(near.where)
+            .orderBy(near.closeness, "desc")
+            .orderBy("id")
+            .limit(SEARCH_CANDIDATES)
+            .execute();
+          found = searchPage(candidates, query.search, ["name", "email"], args);
+        } else if (args.after) select = select.where("id", ">", args.after);
+        const rows =
+          found?.rows ??
+          (await select
+            .orderBy("id")
+            .limit(args.limit + 1)
+            .execute());
         const ids = rows.map((row) => row.id);
         const belongs =
           ids.length === 0
@@ -1125,17 +1139,12 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .where("tenant_member.member_id", "in", ids)
                 .orderBy("tenant.name")
                 .execute();
-        return toPage(
-          rows,
-          args,
-          (row) => row.id,
-          (row) => ({
-            ...toMember(row),
-            tenants: belongs
-              .filter((one) => one.member_id === row.id)
-              .map((one) => ({ id: one.id, name: one.name })),
-          }),
-        );
+        return toPage(rows, args, found?.key ?? ((row) => row.id), (row) => ({
+          ...toMember(row),
+          tenants: belongs
+            .filter((one) => one.member_id === row.id)
+            .map((one) => ({ id: one.id, name: one.name })),
+        }));
       },
     );
 

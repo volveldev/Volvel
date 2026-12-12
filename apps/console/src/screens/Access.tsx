@@ -1,4 +1,5 @@
 import { isExplicitKind } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Notice, TextField } from "@volvel/ui";
 import { useState } from "react";
 import { type Me, useLoad } from "../api.ts";
@@ -118,13 +119,7 @@ export function EffectiveAccess({
   const { sources, permissions, principal } = report.data;
   const byId = new Map(sources.map((source) => [source.id, source]));
   const wanted = query.trim().toLowerCase();
-  const shown = permissions.filter(
-    (one) =>
-      !wanted ||
-      one.permission.includes(wanted) ||
-      one.label.toLowerCase().includes(wanted) ||
-      one.meaning.toLowerCase().includes(wanted),
-  );
+  const shown = fuzzy.filter(query, permissions, ["permission", "label", "meaning"]);
   const groups = [...new Set(shown.map((one) => one.group))];
   const checking = PERMISSION.test(wanted) && !wanted.includes("*");
   const held = checking ? permissions.find((one) => one.permission === wanted) : undefined;

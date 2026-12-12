@@ -1,4 +1,5 @@
 import { RESPONSE_HEADERS_REFUSED } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, ComboboxField, type Option } from "@volvel/ui";
 import { useState } from "react";
 import { CelField, shortJson, useAnswer } from "./CelField.tsx";
@@ -102,12 +103,7 @@ function OpenCombobox({
   error?: string | undefined;
 }) {
   const [typed, setTyped] = useState("");
-  const narrowed = options.filter(
-    (one) =>
-      typed === "" ||
-      one.label.toLowerCase().includes(typed.toLowerCase()) ||
-      one.value.toLowerCase().includes(typed.toLowerCase()),
-  );
+  const narrowed = fuzzy.rank(typed, options, ["label", "value"]);
   const own = typed.trim();
   const shown: Option[] = [
     ...(value && !options.some((one) => one.value === value) && (own === "" || value.includes(own))

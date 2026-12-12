@@ -1,4 +1,5 @@
 import { grants, type KindOfPermission, setEveryone, setPermission } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Closing, Notice, SideSheet, TextField, Toggletip, Tooltip } from "@volvel/ui";
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -91,14 +92,7 @@ export function PermissionPicker({
     return !(verb === "*" && kindNames.has(kind as string));
   });
   const everything = value.includes("*:*");
-  const needle = query.trim().toLowerCase();
-  const shown = usable(kinds).filter(
-    (entry) =>
-      needle === "" ||
-      entry.label.toLowerCase().includes(needle) ||
-      entry.kind.includes(needle) ||
-      entry.group.toLowerCase().includes(needle),
-  );
+  const shown = fuzzy.filter(query, usable(kinds), ["label", "kind", "group"]);
   const groups = [...new Set(shown.map((entry) => entry.group))];
 
   const all = (verb: Verb, on: boolean) => onChange(setEveryone(value, asKinds(kinds), verb, on));

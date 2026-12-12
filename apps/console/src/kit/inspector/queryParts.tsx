@@ -2,7 +2,9 @@
  * What the data rows share: writing one part of an input's visual query, the types a column has
  * in words and icons, and a list of choices that reads as radio rows.
  */
+
 import type { DataInput, VisualQuery } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import type { DrawerIcon } from "@volvel/ui";
 import { Calendar, Hash, Link2, List, ToggleLeft, Type } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -86,10 +88,7 @@ export function ChoiceList<Value extends string>({
   const [typed, setTyped] = useState("");
   const [moved, setMoved] = useState<Value>();
   const arrow = useRef(false);
-  const needle = typed.trim().toLowerCase();
-  const shown = needle
-    ? options.filter((one) => `${one.label} ${one.hint ?? ""}`.toLowerCase().includes(needle))
-    : options;
+  const shown = fuzzy.rank(typed, options, ["label", "hint"]);
   const marked = onEnter ? (moved ?? value) : value;
   const list = useRef<HTMLFieldSetElement>(null);
   const apply = (next: Value | undefined) => {

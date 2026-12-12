@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Appear } from "@volvel/ui";
 import { Braces, Plus, RotateCw, Search, X } from "lucide-react";
 import {
@@ -192,9 +193,8 @@ export function StepPicker({
 
   const afterStep = place.after !== undefined;
   const options = useMemo<Option[]>(() => {
-    const words = query.trim().toLowerCase();
-    const fits = (...texts: (string | undefined)[]) =>
-      !words || texts.some((text) => (text ?? "").toLowerCase().includes(words));
+    const words = query.trim();
+    const fits = (...texts: (string | undefined)[]) => fuzzy.matches(words, ...texts);
     const found: Option[] = [];
     // A group that could not be listed offers Try again first, whatever is typed.
     if (scriptsState === "failed") found.push(retryOption("Your scripts", "your scripts"));

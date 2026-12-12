@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
+import { matcher, rank } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
 import { runIdMatch } from "../kernel/execution/run-id.js";
 import { TAG_PATTERN } from "../kernel/execution/runs.js";
@@ -7,7 +8,7 @@ import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { keptInOf } from "../kernel/resources.js";
-import { listOf } from "../pagination.js";
+import { listOf, nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
 import { Id, NoContent, NullableString } from "./shared.js";
 
 /** What each kind of resource is read with: the permission its own list asks for. */
@@ -61,8 +62,11 @@ const Result = Type.Object({
   ),
 });
 
-/** `%`, `_` and `\` mean something to LIKE: matched as themselves. */
-const literal = (text: string) => text.replace(/[\\%_]/g, (char) => `\\${char}`);
+/** Ranked rows with those of the current workspace first, each part in its ranked order. */
+const hereFirst = <Row extends { workspace_id: string }>(rows: Row[], current: string) => [
+  ...rows.filter((row) => row.workspace_id === current),
+  ...rows.filter((row) => row.workspace_id !== current),
+];
 
 /** Whether a member may read a kind in a workspace: once per workspace and kind, not per row. */
 function allowance(ctx: RequestContext, tenantId: string) {
@@ -140,19 +144,21 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }[] = [];
 
         if (query.only === "people") {
-          const term = `%${literal(q)}%`;
+          // People by name or email: narrowed in SQL, then ranked as the console matches (#733).
+          const people = nearSearch(q, ["name", "email"]);
           if (await ctx.allowed("member:read", { tenantId: params.t })) {
-            const members = await db
+            const byMember = nearSearch(q, ["member.name", "member.email"]);
+            const candidates = await db
               .selectFrom("tenant_member")
               .innerJoin("member", "member.id", "tenant_member.member_id")
               .select(["member.id", "member.name", "member.email"])
               .where("tenant_member.tenant_id", "=", params.t)
-              .where((eb) =>
-                eb.or([eb("member.name", "ilike", term), eb("member.email", "ilike", term)]),
-              )
+              .where(byMember.where)
+              .orderBy(byMember.closeness, "desc")
               .orderBy("member.name")
-              .limit(limit)
+              .limit(SEARCH_CANDIDATES)
               .execute();
+            const members = rank(q, candidates, ["name", "email"]).slice(0, limit);
             for (const one of members) {
               items.push({
                 kind: "member",
@@ -166,15 +172,16 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             }
           }
           if (await ctx.allowed("end_user:read", { tenantId: params.t })) {
-            const people = await db
+            const candidates = await db
               .selectFrom("end_user")
               .select(["id", "name", "email"])
               .where("tenant_id", "=", params.t)
-              .where((eb) => eb.or([eb("name", "ilike", term), eb("email", "ilike", term)]))
+              .where(people.where)
+              .orderBy(people.closeness, "desc")
               .orderBy("name")
-              .limit(limit)
+              .limit(SEARCH_CANDIDATES)
               .execute();
-            for (const one of people) {
+            for (const one of rank(q, candidates, ["name", "email"]).slice(0, limit)) {
               items.push({
                 kind: "end_user",
                 id: one.id,
@@ -186,7 +193,15 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               });
             }
           }
-          return { items: items.slice(0, limit) };
+          // Of the two lists, the closer matches first.
+          const closeness = matcher<(typeof items)[number]>(q, ["title", "hint"]);
+          return {
+            items: items
+              .map((item, at) => ({ item, at, score: closeness(item) }))
+              .sort((a, b) => b.score - a.score || a.at - b.at)
+              .slice(0, limit)
+              .map((one) => one.item),
+          };
         }
 
         if (query.only !== "resources") {
@@ -233,10 +248,11 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (query.only === "runs") return { items: items.slice(0, limit) };
         }
 
-        // Resources by path: exact, then from the start, then anywhere; this workspace first.
-        const term = literal(q.toLowerCase());
+        // Resources by path, as typed or spelled nearly so: the database narrows them, and they are
+        // ranked as the console matches (#733), this workspace first.
         const current = query.workspace ?? "00000000-0000-0000-0000-000000000000";
-        const rows = await sql<{
+        const near = nearSearch(q, ["path"]);
+        const candidates = await sql<{
           id: string;
           workspace_id: string;
           kind: string;
@@ -246,13 +262,12 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           meta: { keptIn?: string } | null;
         }>`
           select id, workspace_id, kind, path, body->>'description' as description, ownership, meta from resource
-          where tenant_id = ${params.t} and kind in (${sql.join(KINDS)})
-            and lower(path) like ${`%${term}%`}
-          order by (workspace_id = ${current}::uuid) desc, (lower(path) = ${term}) desc,
-            (lower(path) like ${`${term}%`}) desc, length(path), path
-          limit ${limit * 4}
+          where tenant_id = ${params.t} and kind in (${sql.join(KINDS)}) and ${near.where}
+          order by ${near.closeness} desc, (workspace_id = ${current}::uuid) desc, length(path), path
+          limit ${SEARCH_CANDIDATES}
         `.execute(db);
-        for (const row of rows.rows) {
+        const rows = hereFirst(rank(q, candidates.rows, ["path"]), current);
+        for (const row of rows) {
           if (items.length >= limit) break;
           const permission = READ[row.kind] as string;
           const readable =
@@ -275,14 +290,14 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // Secrets are kept apart from resources, and only their names are found: the list that
         // shows them asks `secret:read`.
         if (items.length < limit) {
+          const byName = nearSearch(q, ["name"]);
           const named = await sql<{ id: string; workspace_id: string; name: string }>`
             select id, workspace_id, name from secret
-            where tenant_id = ${params.t} and lower(name) like ${`%${term}%`}
-            order by (workspace_id = ${current}::uuid) desc, (lower(name) = ${term}) desc,
-              (lower(name) like ${`${term}%`}) desc, length(name), name
-            limit ${limit * 4}
+            where tenant_id = ${params.t} and ${byName.where}
+            order by ${byName.closeness} desc, (workspace_id = ${current}::uuid) desc, length(name), name
+            limit ${SEARCH_CANDIDATES}
           `.execute(db);
-          for (const row of named.rows) {
+          for (const row of hereFirst(rank(q, named.rows, ["name"]), current)) {
             if (items.length >= limit) break;
             if (!(await may("secret:read", row.workspace_id))) continue;
             items.push({

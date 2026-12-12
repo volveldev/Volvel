@@ -180,6 +180,21 @@ describe("searching a tenant", () => {
     expect((await search(alice, "%")).body.items).toEqual([]);
   });
 
+  test("a typo still finds it, below what matches as typed (#733)", async () => {
+    // "remnders" is in no path: the database's loose cut still reaches the candidates, and they
+    // are ranked as the console ranks them.
+    expect(found((await search(alice, "remnders")).body)).toEqual([
+      "script dev/reminders/send",
+      "flow dev/reminders/chase",
+      "schedule dev/reminders/hourly",
+      "script main/reminders/send",
+      "flow main/reminders/chase",
+      "schedule main/reminders/hourly",
+    ]);
+    expect(found((await search(alice, "ordrs/snyc")).body)[0]).toBe("script dev/orders/sync");
+    expect((await search(alice, "zzzqqq")).body.items).toEqual([]);
+  });
+
   test("only what each member may read is found", async () => {
     // A developer of dev finds dev's, and nothing of production's.
     expect(found((await search(dora, "reminders")).body)).toEqual([

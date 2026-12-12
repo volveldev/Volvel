@@ -12,7 +12,9 @@
  *   merge key and its tests.
  * - `GET …/models/status` (#401, #671): each model's runs, its next runs and what holds it.
  */
+
 import type { ModelTest, ModelTrigger } from "@volvel/manifest";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { zoneWords } from "../kit/format.ts";
 import type { OwnedIn } from "../kit/ownership.ts";
 import { ownedIn } from "../kit/ownership.ts";
@@ -384,10 +386,9 @@ export function modelMatches(model: PipelineModel, words: string): boolean {
     ...model.after,
     ...model.reads,
     ...(model.copies ? [model.copies.table, model.copies.path] : []),
-  ].some((one) => one.toLowerCase().includes(words));
+  ].some((one) => fuzzy.matches(words, one));
 }
 
 /** A pipeline a search finds by its own name or description. */
 export const pipelineMatches = (row: PipelineRow, words: string): boolean =>
-  Boolean(words) &&
-  (row.folder.toLowerCase().includes(words) || row.description.toLowerCase().includes(words));
+  Boolean(words) && fuzzy.matches(words, row.folder, row.description);

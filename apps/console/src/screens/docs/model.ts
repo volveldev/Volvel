@@ -12,6 +12,7 @@ import {
   readPage,
   resolveLink,
 } from "@volvel/docs-engine";
+import * as fuzzy from "@volvel/markup/fuzzy";
 import type { Described } from "../../help/glossary.tsx";
 
 /** A page, as the workspace's list of documentation gives it. */
@@ -276,7 +277,7 @@ export function filterRows(rows: readonly DocRow[], typed: string): DocRow[] {
   const wanted = typed.trim().toLowerCase();
   if (wanted === "") return [...rows];
   return rows.flatMap((row) => {
-    const own = `${row.title} ${row.name}`.toLowerCase().includes(wanted);
+    const own = fuzzy.matches(wanted, row.title, row.name);
     if (row.kind === "page") return own ? [row] : [];
     const inside = filterRows(row.children ?? [], wanted);
     return own || inside.length > 0

@@ -1,3 +1,4 @@
+import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, Notice, TextField } from "@volvel/ui";
 import { type ReactNode, useState } from "react";
 import { type CreateConfig, CreateDialog } from "../ListScreen.tsx";
@@ -77,9 +78,7 @@ export function ListCollection<Row>({
   });
   const rows = paged
     ? list.items
-    : list.items?.filter(
-        (row) => !search || wanted === "" || search(row).toLowerCase().includes(wanted),
-      );
+    : list.items?.filter((row) => !search || fuzzy.matches(query, search(row)));
   const row = chosen ? list.items?.find((one) => rowKey(one) === chosen) : undefined;
   const close = () => setChosen(undefined);
 
