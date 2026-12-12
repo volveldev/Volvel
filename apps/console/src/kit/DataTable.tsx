@@ -141,7 +141,8 @@ export function classWidth<Row>(column: DataColumn<Row>, rem = 16): number | und
 
 /**
  * Widths for the columns nobody set, from what they hold (#735): each gets what its widest value
- * needs on one line, so an empty column does not take the room a path needs. When they need more
+ * needs on one line, and room to spare is shared the same way, so an empty column does not take
+ * the room a path needs. When they need more
  * than there is, the room is shared by what each needs, and a column whose share is under its
  * heading keeps its heading: the others share what is left, so the sum is never more than the
  * room. When the headings alone need more, nothing is set, and the table lays itself out.
@@ -151,7 +152,13 @@ export function contentWidths(
   room: number,
 ): Record<string, number> {
   const total = wants.reduce((sum, one) => sum + one.natural, 0);
-  if (total <= room) return Object.fromEntries(wants.map((one) => [one.key, one.natural]));
+  // Room to spare is shared by what each needs: a table whose every column has a width gives what
+  // is left to whichever it likes (a column of check boxes, say), and draws it there.
+  if (total <= room) {
+    return Object.fromEntries(
+      wants.map((one) => [one.key, total > 0 ? Math.floor((one.natural * room) / total) : 0]),
+    );
+  }
   if (wants.reduce((sum, one) => sum + one.min, 0) > room) return {};
   const pinned = new Set<string>();
   for (;;) {

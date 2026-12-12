@@ -158,7 +158,7 @@ describe("a console table's column widths", () => {
 });
 
 describe("default widths by content", () => {
-  test("a column gets what its widest value needs, when the room allows", () => {
+  test("when the room allows, each column gets its share of it by what its widest value needs", () => {
     expect(
       contentWidths(
         [
@@ -167,7 +167,7 @@ describe("default widths by content", () => {
         ],
         1000,
       ),
-    ).toEqual({ path: 300, key: 64 });
+    ).toEqual({ path: 824, key: 175 });
   });
 
   test("when they need more than there is, each gets its share, never less than its heading, and no more than the room", () => {
