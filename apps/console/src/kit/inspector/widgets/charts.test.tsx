@@ -2,14 +2,16 @@
 
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { PageFilter, PageWidget } from "@volvel/manifest";
-import type { WidgetDefinition } from "@volvel/widgets";
+import type { SummaryData, WidgetDefinition } from "@volvel/widgets";
 import { chart, goal, pivot, stat } from "@volvel/widgets-core";
+import { type ChartKind, chartFits } from "@volvel/widgets-core/views";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { show } from "../../../testing.tsx";
 import type { Env } from "../controls.tsx";
 import { drawersFor } from "../custom.ts";
 import { type Catalog, configOf, heading } from "../model.ts";
+import { summaryShape } from "./chartDrawer.tsx";
 import { type DrawerData, DrawerDataProvider } from "./chartShared.tsx";
 import "./registerCharts.ts";
 
@@ -283,6 +285,100 @@ test("chart types that cannot work with the data are greyed with what they need"
   fireEvent.click(tile("Pie"));
   expect(last().config?.mark).toBe("pie");
   expect(last().config?.horizontal).toBeUndefined();
+});
+
+// A chart on a saved query (#730): its shape is its result's, as the server answers it.
+const onQuery = (config: Record<string, unknown> = {}): PageWidget => ({
+  id: "w",
+  type: "core/chart",
+  title: "Visits",
+  at: place,
+  config: { mark: "bar", ...config },
+  data: { rows: { source: { query: "reports/visits" } } },
+});
+const answered = (columns: { name: string; type: string }[], breakdowns: string[]) => ({
+  summary: {
+    shape: "summary" as const,
+    columns: columns.map((one) => ({ ...one, label: heading(one.name) })),
+    breakdowns,
+    values: columns.map((one) => one.name).filter((name) => !breakdowns.includes(name)),
+    rows: [],
+  },
+});
+const TWO_GROUPS = answered(
+  [
+    { name: "clinic", type: "text" },
+    { name: "status", type: "text" },
+    { name: "visits", type: "integer" },
+  ],
+  ["clinic", "status"],
+);
+const ONE_GROUP = answered(
+  [
+    { name: "clinic", type: "text" },
+    { name: "visits", type: "integer" },
+  ],
+  ["clinic"],
+);
+const BY_DAY = answered(
+  [
+    { name: "day", type: "date" },
+    { name: "visits", type: "integer" },
+  ],
+  ["day"],
+);
+
+test("a saved query's shape is its result's columns, the one along the bottom first", () => {
+  const fits = (kind: ChartKind, data: { summary: SummaryData }, config = {}) =>
+    chartFits(kind, summaryShape(data.summary, config)).fits;
+  expect(fits("heatmap", TWO_GROUPS)).toBe(true);
+  expect(fits("heatmap", ONE_GROUP)).toBe(false);
+  expect(fits("line", BY_DAY)).toBe(true);
+  expect(fits("line", ONE_GROUP)).toBe(false);
+  expect(fits("pie", ONE_GROUP)).toBe(true);
+  expect(fits("pie", BY_DAY)).toBe(false);
+  expect(summaryShape(TWO_GROUPS.summary, { x: "status" }).breakdowns).toEqual([
+    "status",
+    "clinic",
+  ]);
+  // A name that is not a breakdown leaves the order as it is.
+  expect(summaryShape(TWO_GROUPS.summary, { x: "visits" }).breakdowns).toEqual([
+    "clinic",
+    "status",
+  ]);
+  // A table source's shape is its visual query's, as before.
+  expect(summaryShape(ONE_GROUP.summary).columns).toBe(ONE_GROUP.summary.columns);
+});
+
+test("a chart on a saved query with two groups can be a heatmap, and offers its columns for the axes", async () => {
+  show(<Harness start={onQuery()} definition={chart} tab="display" data={TWO_GROUPS} />);
+  const tile = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}( |$)`) });
+  expect((tile("Heatmap") as HTMLInputElement).disabled).toBe(false);
+  expect((tile("Line") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(tile("Heatmap"));
+  expect(last().config?.mark).toBe("heatmap");
+  // "Along the bottom" offers the query's breakdowns, as it does a table's groups.
+  fireEvent.click(screen.getByRole("button", { name: /^Along the bottom/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Status" }));
+  expect(last().config?.x).toBe("status");
+});
+
+test("a chart on a saved query: one group is no heatmap, a date first is a line", () => {
+  show(<Harness start={onQuery()} definition={chart} tab="display" data={ONE_GROUP} />);
+  const tile = (name: string) => screen.getByRole("radio", { name: new RegExp(`^${name}( |$)`) });
+  expect((tile("Heatmap") as HTMLInputElement).disabled).toBe(true);
+  expect((tile("Pie") as HTMLInputElement).disabled).toBe(false);
+  cleanup();
+  show(<Harness start={onQuery()} definition={chart} tab="display" data={BY_DAY} />);
+  expect((tile("Line") as HTMLInputElement).disabled).toBe(false);
+  expect((tile("Pie") as HTMLInputElement).disabled).toBe(true);
+});
+
+test("a chart on a saved query grays no type before its result is read", () => {
+  show(<Harness start={onQuery()} definition={chart} tab="display" />);
+  for (const one of screen.getAllByRole("radio")) {
+    expect((one as HTMLInputElement).disabled).toBe(false);
+  }
 });
 
 test("a pie is not for time", () => {

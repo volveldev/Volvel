@@ -14,6 +14,7 @@ import {
   TilePicker,
   ToggleRow,
 } from "@volvel/ui";
+import type { SummaryData } from "@volvel/widgets";
 import type { ChartKind, ChartShape } from "@volvel/widgets-core/views";
 import {
   chartFits,
@@ -84,6 +85,25 @@ export function shapeOf(query: Query, groups = query.visual.groupBy ?? []): Char
   return {
     columns: query.columns,
     breakdowns: groups.map((group) => group.column),
+  };
+}
+
+/**
+ * What the data is when it is not a visual query on a table, such as a saved query or SQL: the
+ * columns of its result, as the server answers them, and the columns it is broken down by (#730).
+ * The server takes the leading text and date columns as the breakdowns, as the chart draws them;
+ * the one chosen as "Along the bottom" leads.
+ */
+export function summaryShape(
+  summary: SummaryData,
+  config: Record<string, unknown> = {},
+): ChartShape {
+  const along = summary.breakdowns.find((name) => name === config.x);
+  return {
+    columns: summary.columns,
+    breakdowns: along
+      ? [along, ...summary.breakdowns.filter((name) => name !== along)]
+      : summary.breakdowns,
   };
 }
 
@@ -425,22 +445,36 @@ export function ChartDisplay({ env, data }: SectionProps) {
   const query = queryOf(env, "rows");
   const set = setter(env);
   const config = env.config;
-  const shape = query ? shapeOf(query) : { columns: [], breakdowns: [] };
+  // A saved query or SQL has no visual query: its shape is what its result says it is. Until the
+  // result is read, no type is grayed, because nothing yet says which do not fit.
+  const summary = query ? undefined : data?.summary;
+  const shape = query ? shapeOf(query) : summary ? summaryShape(summary, config) : undefined;
   const groups = groupsOf(query);
-  const dated = groups[0]?.type !== undefined && TEMPORAL.has(groups[0].type);
+  const firstType = query
+    ? groups[0]?.type
+    : shape?.columns.find((one) => one.name === shape.breakdowns[0])?.type;
+  const dated = firstType !== undefined && TEMPORAL.has(firstType);
+  // The names of the breakdowns and of the values, from the visual query or from the result.
+  const across = query ? groups.map((one) => groupName(one)) : (summary?.breakdowns ?? []);
+  const values = query
+    ? (query.visual.measures ?? []).map((one) => one.as)
+    : (summary?.values ?? []);
   const kind = kindOf(config);
   const mark = (config.mark as string | undefined) ?? "bar";
   const filters = dateFilters(env);
   const measure = query ? drawnMeasure(query, config) : undefined;
-  const along = query ? drawnGroups(query, config)[0] : undefined;
+  const along = query ? drawnGroups(query, config)[0]?.column : shape?.breakdowns[0];
   // A heatmap's side is the column it splits into rows; every other chart's is the measure.
-  const side =
-    mark === "heatmap" && query
+  const side = query
+    ? mark === "heatmap"
       ? (drawnGroups(query, config)[1]?.column ?? "")
-      : (measure?.column ?? measure?.as ?? "");
+      : (measure?.column ?? measure?.as ?? "")
+    : mark === "heatmap"
+      ? (shape?.breakdowns[1] ?? "")
+      : (values.find((name) => name === config.y) ?? values[0] ?? "");
 
   const tiles: TileOption<ChartKind>[] = KINDS.map((one) => {
-    const fit = chartFits(one.value, shape);
+    const fit = shape ? chartFits(one.value, shape) : { fits: true };
     return {
       value: one.value,
       label: one.label,
@@ -452,7 +486,6 @@ export function ChartDisplay({ env, data }: SectionProps) {
   const colors = (config.colors as string | undefined) ?? "theme";
   const palette = (name: string) =>
     name === "theme" ? THEME_SWATCHES : (PALETTES[name as keyof typeof PALETTES] ?? []).slice(0, 3);
-  void data;
 
   return (
     <>
@@ -477,7 +510,7 @@ export function ChartDisplay({ env, data }: SectionProps) {
             }
           />
         </DrawerBlock>
-        {mark === "bar" && kind !== "pie" && groups.length > 1 ? (
+        {mark === "bar" && kind !== "pie" && across.length > 1 ? (
           <DrawerBlock>
             <p className="m-0 mb-2 text-body-sm text-ink-muted">Several series</p>
             <SegmentedControl
@@ -494,7 +527,7 @@ export function ChartDisplay({ env, data }: SectionProps) {
       </DrawerGroup>
       <DrawerGroup label="Look">
         <NumbersRow env={env} />
-        {query ? <AxisRows env={env} query={query} /> : null}
+        <AxisRows env={env} across={across} up={values} />
         <ChoiceRow
           idPrefix={env.widget.id}
           label="Colors"
@@ -520,17 +553,14 @@ export function ChartDisplay({ env, data }: SectionProps) {
             label="Show axis titles"
             on={config.axisTitles !== false}
             help={
-              along && measure
-                ? `${heading(along.column)} along the bottom, ${heading(side)} up the side`
+              along && side
+                ? `${heading(along)} along the bottom, ${heading(side)} up the side`
                 : undefined
             }
           />
         )}
 
-        {mark === "pie" ||
-        mark === "heatmap" ||
-        groups.length > 1 ||
-        (query?.visual.measures?.length ?? 0) > 1 ? (
+        {mark === "pie" || mark === "heatmap" || across.length > 1 || values.length > 1 ? (
           <ChoiceRow
             idPrefix={env.widget.id}
             label="Legend"
@@ -575,10 +605,18 @@ export function ChartDisplay({ env, data }: SectionProps) {
 }
 
 /** "Along the bottom" and "Up the side": which of the result's columns each axis draws; left out is the first. */
-function AxisRows({ env, query }: { env: Env; query: Query }) {
+function AxisRows({
+  env,
+  across,
+  up,
+}: {
+  env: Env;
+  /** The breakdowns' names: a visual query's groups, or a saved query's leading columns. */
+  across: readonly string[];
+  /** The values' names: a visual query's measures, or a saved query's number columns. */
+  up: readonly string[];
+}) {
   const set = setter(env);
-  const across = groupsOf(query).map((one) => groupName(one));
-  const up = (query.visual.measures ?? []).map((one) => one.as);
   const rows = [
     { name: "x", label: "Along the bottom", first: "First breakdown", names: across },
     { name: "y", label: "Up the side", first: "First value", names: up },
