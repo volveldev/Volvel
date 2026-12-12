@@ -350,7 +350,7 @@ export function PhoneRows({
 
 /** Classes of a heading's small controls: shown on hover and focus, always on a touch screen, and while in use. */
 const HEAD_CONTROL =
-  "inline-flex size-6 shrink-0 items-center justify-center rounded-inner text-ink-muted hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-action opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 aria-expanded:opacity-100 data-[popup-open]:opacity-100 [@media(pointer:coarse)]:opacity-100";
+  "inline-flex size-6 shrink-0 items-center justify-center rounded-inner bg-surface text-ink-muted hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-action opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 aria-expanded:opacity-100 data-[popup-open]:opacity-100 [@media(pointer:coarse)]:opacity-100";
 
 /** A column's filter, behind a control on its heading: lit while a filter is set on it. */
 function HeadFilter({
@@ -856,7 +856,19 @@ export function TableView(props: WithSelected<TableConfig>) {
                     }
                     className={`group/head sticky top-0 border-b border-line bg-surface ${edge} py-2 text-meta font-medium whitespace-nowrap text-ink-muted ${
                       isRight(spec, info) ? "text-right" : ""
-                    } ${dragging === column ? "opacity-50" : ""} ${rearrangeable ? "cursor-grab active:cursor-grabbing" : ""}`}
+                    } ${dragging === column ? "opacity-50" : ""} ${rearrangeable ? "cursor-grab active:cursor-grabbing" : ""} ${
+                      // The controls float over the heading's end and take no room while hidden;
+                      // room is kept where one stays shown: a filter set, or a touch screen.
+                      kind || rearrangeable
+                        ? filters.some((one) => one.column === column)
+                          ? isRight(spec, info)
+                            ? "ps-16"
+                            : "pe-16"
+                          : isRight(spec, info)
+                            ? "[@media(pointer:coarse)]:ps-16"
+                            : "[@media(pointer:coarse)]:pe-16"
+                        : ""
+                    }`}
                   >
                     {dropAt?.column === column ? (
                       // Where the column held by the pointer will land.
@@ -920,7 +932,9 @@ export function TableView(props: WithSelected<TableConfig>) {
                           </span>
                         ) : null}
                         {kind || rearrangeable ? (
-                          <span className="ml-0.5 inline-flex items-center gap-0.5 align-middle font-normal normal-case">
+                          <span
+                            className={`absolute inset-y-0 ${isRight(spec, info) ? "start-1" : "end-1"} flex items-center gap-0.5 font-normal normal-case`}
+                          >
                             {kind ? (
                               <HeadFilter
                                 spec={spec}
