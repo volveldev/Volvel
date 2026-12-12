@@ -7,9 +7,17 @@
  *
  * `useColumnsTab` gives the tab's end ("4 of 5 described") and its content, as `useTestsTab` does.
  */
-import { Menu, Panel, Popover, SelectField } from "@volvel/ui";
+import { Button, Menu, Panel, Popover, SelectField } from "@volvel/ui";
 import { Check, ChevronDown, CircleDashed, CircleDot, KeyRound, Lock, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  headingMinimum,
+  MAX_COLUMN,
+  MIN_COLUMN,
+  naturalWidth,
+  ResizeHandle,
+  useKeptWidths,
+} from "../kit/columnWidths.tsx";
 import { counted } from "../kit/format.ts";
 import { Code } from "../kit/status.tsx";
 import type { Policy } from "../screens/RowRules.tsx";
@@ -171,6 +179,16 @@ const TABLE_FROM = 600;
 /** The widths of Column, Type, What it holds, Shown as, Look up fast, Tests and Access. */
 const WIDE_COLUMNS = ["w-[15%]", "w-[8%]", "", "w-[7%]", "w-[8%]", "w-[17%]", "w-[7%]"];
 const NARROW_COLUMNS = ["w-[18%]", "w-[11%]", "", "w-[8%]", "w-[9%]", "w-[17%]", "w-[10%]"];
+/** The table's headings, in order, with the keys their widths are kept under. */
+const HEADINGS = [
+  { key: "column", name: "Column" },
+  { key: "type", name: "Type" },
+  { key: "holds", name: "What it holds" },
+  { key: "shown", name: "Shown as" },
+  { key: "lookup", name: "Look up fast" },
+  { key: "tests", name: "Tests" },
+  { key: "access", name: "Access" },
+] as const;
 
 /** An element's width, kept as it changes; nothing until it is measured. */
 function useWidthOf(element: HTMLElement | null): number | undefined {
@@ -433,6 +451,35 @@ export function useColumnsTab(props: ColumnsTabProps): {
   >();
   const counter = useRef(0);
   const tests = body.tests ?? [];
+  // The widths a person gives the columns, kept for them for every model's table (#735).
+  const widths = useKeptWidths("model-columns");
+  const [dragged, setDragged] = useState<{ key: string; width: number } | undefined>();
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const fitColumn = (at: number) => {
+    const table = tableRef.current;
+    const key = HEADINGS[at]?.key;
+    if (!table || !key) return;
+    const heading = table.querySelectorAll("thead th")[at];
+    const cells = [...table.querySelectorAll(`tbody tr[data-column-row] > :nth-child(${at + 1})`)];
+    widths.set(
+      key,
+      Math.max(heading ? headingMinimum(heading) : MIN_COLUMN, naturalWidth(cells, MAX_COLUMN)),
+    );
+  };
+  // With a width set, the others keep what they had: their share of the tab, and the room
+  // What it holds needs, so a widened column never squeezes another to nothing.
+  // In pixels, every column, so the shares of a wider table do not grow and leave nothing.
+  const anySet = dragged !== undefined || widths.any;
+  const widthAt = (at: number): number | undefined => {
+    const key = HEADINGS[at]?.key ?? "";
+    const set = dragged?.key === key ? dragged.width : widths.widths[key];
+    if (set !== undefined || !anySet) return set;
+    const share = Number(
+      (narrow ? NARROW_COLUMNS : WIDE_COLUMNS)[at]?.match(/w-\[(\d+)%\]/)?.[1] ?? 0,
+    );
+    return Math.round(share > 0 ? Math.max(MIN_COLUMN, ((width ?? 900) * share) / 100) : 200);
+  };
+  const setTotal = anySet ? HEADINGS.reduce((sum, _, at) => sum + (widthAt(at) ?? 0), 0) : 0;
 
   const fromBuilt = columns === undefined && built !== undefined && built.length > 0;
   const rows: Row[] = useMemo(() => {
@@ -829,37 +876,46 @@ export function useColumnsTab(props: ColumnsTabProps): {
     "sticky top-0 z-[1] bg-canvas px-2 py-2 text-start align-bottom font-normal text-meta text-ink-muted first:ps-3 last:pe-3";
   const td = "px-2 py-2 align-middle first:ps-3 last:pe-3";
   const table = (
-    <table aria-label="Its columns" className="w-full table-fixed border-collapse text-body-sm">
+    <table
+      ref={tableRef}
+      aria-label="Its columns"
+      className="w-full table-fixed border-collapse text-body-sm"
+      // Widths a person set wider than the tab make the table scroll sideways in it (#735).
+      style={setTotal > 0 ? { minWidth: setTotal } : undefined}
+    >
       {/* What it holds takes the room the others leave; a narrower tab gives them more of it. */}
       <colgroup>
-        {(narrow ? NARROW_COLUMNS : WIDE_COLUMNS).map((size, at) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the table's columns, in order
-          <col key={at} className={size} />
-        ))}
+        {(narrow ? NARROW_COLUMNS : WIDE_COLUMNS).map((size, at) => {
+          const set = widthAt(at);
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the table's columns, in order
+            <col key={at} className={size} style={set !== undefined ? { width: set } : undefined} />
+          );
+        })}
       </colgroup>
       <thead>
         <tr className="border-line border-b">
-          <th scope="col" className={th}>
-            Column
-          </th>
-          <th scope="col" className={th}>
-            Type
-          </th>
-          <th scope="col" className={th}>
-            What it holds
-          </th>
-          <th scope="col" className={th}>
-            {shownAsHead}
-          </th>
-          <th scope="col" className={th}>
-            Look up fast
-          </th>
-          <th scope="col" className={th}>
-            Tests
-          </th>
-          <th scope="col" className={`${th} text-end`}>
-            Access
-          </th>
+          {HEADINGS.map((heading, at) => (
+            <th
+              key={heading.key}
+              scope="col"
+              // Sticky, so the handle is placed in it as in a relative heading.
+              className={`${th} ${at === HEADINGS.length - 1 ? "text-end" : ""}`}
+            >
+              {heading.key === "shown" ? shownAsHead : heading.name}
+              <ResizeHandle
+                heading={heading.name}
+                width={widths.widths[heading.key]}
+                onResize={(width, done) => {
+                  if (done) {
+                    setDragged(undefined);
+                    widths.set(heading.key, width);
+                  } else setDragged({ key: heading.key, width });
+                }}
+                onFit={() => fitColumn(at)}
+              />
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody>
@@ -961,7 +1017,23 @@ export function useColumnsTab(props: ColumnsTabProps): {
           </ul>
         </div>
       ) : (
-        table
+        <>
+          {/* Sideways, within the tab, when the widths set are wider than it: only then, as a
+              box that scrolls would hold the sticky headings to itself. The box is always there,
+              so the table, and the handle with the focus, is not drawn again. */}
+          <div
+            className={`min-w-0 ${width !== undefined && setTotal > width ? "overflow-x-auto" : ""}`}
+          >
+            {table}
+          </div>
+          {widths.any ? (
+            <div className="flex justify-end px-3 pt-2">
+              <Button size="small" variant="quiet" onClick={widths.reset}>
+                Reset widths
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
       {together.length > 0 ? (
         <p className="m-0 px-3 pt-2 text-body-sm" data-indexes-together="">

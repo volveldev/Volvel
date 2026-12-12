@@ -16,3 +16,11 @@ pages:
 - [Operate](operate/index): what is running.
 - [Data](data/index): tables, queries and dashboards.
 - [Configure](configure/index): connections, variables and secrets.
+
+## The columns of a list
+
+A list in the console sizes its columns by what they hold. A column with long values gets more room than a column that is empty.
+
+You can change the width of a column. The right edge of each heading has a handle. If you point at the handle or tab to it, it shows. Drag the handle, or press the left and right arrow keys to move it 16 px. Hold :kbd[Shift] to move it 64 px. A double click on the handle, or :kbd[Enter], fits the column to its widest value on the page. A column is never narrower than its heading.
+
+The console keeps the widths for you, for each list, and they come back after a reload and in another browser. **Reset widths**, under the list, goes back to the widths the console chooses. A column that is added later gets the width the console chooses. A list that is narrower than 640 px shows fewer columns and has no handles.
