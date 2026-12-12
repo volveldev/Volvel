@@ -1,3 +1,4 @@
+import { type Field, filter as fuzzyFilter } from "@volvel/markup/fuzzy";
 import {
   Button,
   CheckboxField,
@@ -20,11 +21,12 @@ import { type DataColumn, DataTable } from "./kit/DataTable.tsx";
 import { keepPlace } from "./kit/focus.ts";
 import { clock } from "./kit/format.ts";
 import { Loading } from "./kit/LoadState.tsx";
-import { PageHeader } from "./kit/layout.tsx";
-import { usePagedList } from "./kit/paged.tsx";
+import { FilterChips, PageHeader } from "./kit/layout.tsx";
+import { LoadMore, usePagedList } from "./kit/paged.tsx";
 import { READ_ONLY_WORDS, useReadOnly } from "./kit/ReadOnly.tsx";
 import { useRowActionColumns } from "./kit/rowActions.tsx";
-import { useQueryValue } from "./router.tsx";
+import { noMatch, SearchBox } from "./kit/SearchBox.tsx";
+import { useQueryValue, useUrlParam } from "./router.tsx";
 export interface FormField {
   name: string;
   label: string;
@@ -158,6 +160,35 @@ export interface ListScreenProps<Row> {
    * may only read it (GOV-37).
    */
   needs?: Needs;
+  /**
+   * A search box over the list, kept in the address as `q` (#734). The rows are found by
+   * `fields`, matched as every console search matches, in the list's own order. With `paged`, the
+   * route pages and takes `?search=`: the server is asked, so a row past the first page is found,
+   * best match first.
+   */
+  search?: {
+    /** What a screen reader says: "Find a resource". */
+    label: string;
+    /** What is searched: "Find by path, kind or key". */
+    placeholder: string;
+    /** The rows, in the plural, for "No resources match …". */
+    noun: string;
+    fields: readonly Field<Row>[];
+    paged?: boolean;
+  };
+  /**
+   * Chips beside the search box that show one kind of row, as Flows' status chips do: one chip
+   * for each value of `of` among the rows, with its count, and All. The choice is in the address
+   * as `param`.
+   */
+  chips?: {
+    /** What the chips choose, for a screen reader: "Kind". */
+    label: string;
+    param: string;
+    of: (row: Row) => string;
+    /** The words of a value on its chip. */
+    name?: (value: string) => string;
+  };
 }
 
 export function Page({
@@ -421,7 +452,30 @@ export function CreateDialog({
 
 /** A titled list with an optional create dialog. Most console screens are one of these. */
 export function ListScreen<Row>(props: ListScreenProps<Row>) {
-  const list = useLoad<{ items: Row[] }>(props.path);
+  const { search: searchBy, chips } = props;
+  const [query, setQuery] = useUrlParam("q", "");
+  const [chip, setChip] = useUrlParam(chips?.param ?? "kind", "all");
+  const pagedSearch = Boolean(searchBy?.paged);
+  const whole = useLoad<{ items: Row[] }>(pagedSearch ? null : props.path);
+  const paged = usePagedList<Row>(pagedSearch ? props.path : null, { search: query });
+  const list = pagedSearch
+    ? {
+        data: paged.items ? { items: paged.items } : undefined,
+        error: paged.error,
+        reload: paged.reload,
+      }
+    : whole;
+  const items = list.data?.items;
+  // A route that pages has searched on the server; a whole list is searched here.
+  const found =
+    items && searchBy && !pagedSearch ? fuzzyFilter(query, items, searchBy.fields) : items;
+  const rows =
+    found && chips && chip !== "all" ? found.filter((row) => chips.of(row) === chip) : found;
+  // A chip for each value there is, with how many rows have it.
+  const values = new Map<string, number>();
+  if (chips)
+    for (const row of items ?? []) values.set(chips.of(row), (values.get(chips.of(row)) ?? 0) + 1);
+  const searching = Boolean(searchBy) && query.trim() !== "";
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<ReactNode>();
   const { create, setupField } = props;
@@ -466,23 +520,87 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
     >
       {created ? <Notice tone="attention">{created}</Notice> : null}
       {line}
+      {searchBy || chips ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {searchBy ? (
+            <SearchBox
+              label={searchBy.label}
+              placeholder={searchBy.placeholder}
+              value={query}
+              onChange={setQuery}
+              {...(items && rows && !pagedSearch
+                ? { count: { shown: rows.length, of: items.length } }
+                : {})}
+            />
+          ) : null}
+          {chips && values.size > 1 ? (
+            <FilterChips
+              label={chips.label}
+              value={chip}
+              onChange={(value) => setChip(value === "all" ? undefined : value)}
+              options={[
+                { value: "all", label: "All", count: items?.length ?? 0 },
+                ...[...values]
+                  .map(([value, count]) => ({ value, label: chips.name?.(value) ?? value, count }))
+                  .sort((a, b) => a.label.localeCompare(b.label)),
+              ]}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {list.error ? (
         <Notice tone="danger" action={<Button onClick={list.reload}>Try again</Button>}>
           {list.error.message}
         </Notice>
-      ) : list.data ? (
+      ) : rows ? (
         <DataTable
           variant="static"
           framed
           label={props.title}
           columns={columns}
-          rows={list.data.items}
+          rows={rows}
           rowKey={props.rowKey}
           empty={
-            <EmptyState title={props.empty.title} action={createButton}>
-              {props.empty.text}
-            </EmptyState>
+            searching && (pagedSearch || (items?.length ?? 0) > 0) && searchBy ? (
+              (() => {
+                const said = noMatch(searchBy.noun, query, () => setQuery(undefined));
+                return (
+                  <EmptyState title={said.title} action={said.action}>
+                    {said.text}
+                  </EmptyState>
+                );
+              })()
+            ) : chips && chip !== "all" && (items?.length ?? 0) > 0 ? (
+              <EmptyState
+                title={`None of this ${chips.label.toLowerCase()}`}
+                action={
+                  <Button size="small" onClick={() => setChip(undefined)}>
+                    Show all
+                  </Button>
+                }
+              >
+                Choose another, or show all.
+              </EmptyState>
+            ) : (
+              <EmptyState title={props.empty.title} action={createButton}>
+                {props.empty.text}
+              </EmptyState>
+            )
           }
+          {...(pagedSearch
+            ? {
+                footer: (
+                  <LoadMore
+                    shown={paged.items?.length ?? 0}
+                    hasMore={paged.hasMore}
+                    loading={paged.loadingMore}
+                    error={paged.moreError}
+                    noun={searchBy?.noun ?? props.title.toLowerCase()}
+                    onMore={paged.loadMore}
+                  />
+                ),
+              }
+            : {})}
         />
       ) : (
         <Loading />

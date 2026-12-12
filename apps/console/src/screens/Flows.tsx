@@ -38,6 +38,7 @@ import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
+import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { STARTED_BY, STARTED_ON } from "../kit/starts.ts";
 import { Code, DraftMark, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -118,15 +119,13 @@ export function Flows({
       toolbar={
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex h-8 w-64 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
-              <span className="sr-only">Find a flow</span>
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Find by path or purpose"
-                className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
-              />
-            </label>
+            <SearchBox
+              label="Find a flow"
+              placeholder="Find by path or purpose"
+              value={search}
+              onChange={setSearch}
+              count={{ shown: rows.length, of: items.length }}
+            />
             <FilterChips<FlowFilter>
               label="Show"
               value={filter}
@@ -227,24 +226,28 @@ export function Flows({
       onSelect={(row) => setChosen(row.path)}
       error={list.error}
       onRetry={list.reload}
-      empty={{
-        title: items.length > 0 ? "No flow matches" : "No flows yet",
-        text:
-          items.length > 0
-            ? "Try another word, or show every flow."
-            : editable
-              ? "Draw one here, or write a <path>.flow.yaml file in your repository's resources folder, or use defineFlow in code."
-              : "Flows reach a production workspace by promotion from its dev workspace.",
-        ...(editable && items.length === 0
-          ? {
-              action: (
-                <Button variant="primary" onClick={() => navigate(`${link}/flows/new`)}>
-                  New flow
-                </Button>
-              ),
+      empty={
+        search.trim() && items.length > 0
+          ? noMatch("flows", search, () => setSearch(undefined))
+          : {
+              title: items.length > 0 ? "No flow matches" : "No flows yet",
+              text:
+                items.length > 0
+                  ? "Try another word, or show every flow."
+                  : editable
+                    ? "Draw one here, or write a <path>.flow.yaml file in your repository's resources folder, or use defineFlow in code."
+                    : "Flows reach a production workspace by promotion from its dev workspace.",
+              ...(editable && items.length === 0
+                ? {
+                    action: (
+                      <Button variant="primary" onClick={() => navigate(`${link}/flows/new`)}>
+                        New flow
+                      </Button>
+                    ),
+                  }
+                : {}),
             }
-          : {}),
-      }}
+      }
       inspector={
         open ? (
           <Inspector

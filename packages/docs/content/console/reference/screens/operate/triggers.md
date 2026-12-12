@@ -26,6 +26,7 @@ The description reads "What starts work here without anyone asking. Pause one to
 | Control | What it does |
 | --- | --- |
 | **New trigger** | A menu: **Schedule** opens the **New schedule** sheet; **Webhook**, **Form** and **Event** open the new-trigger editor with that kind. Disabled in a production workspace, with the tooltip "Triggers change in a dev workspace and reach production by promotion." Needs `resource:write`. |
+| **Find a trigger** (its box says "Find by name, what it starts or kind") | Keeps the triggers whose path, the script or flow they start, or kind (such as `schedule` or `webhook`) matches each word you type. A word matches as typed or spelled nearly so. "*N* of *M*" says how many triggers show. :kbd[/] puts the cursor in the box, and :kbd[Esc] empties it. The text is in the address (`?q=`). If nothing matches, the list says "No triggers match “*text*”" with **Clear**. |
 | **Kind** chips | **All**, **Events**, **Schedules**, **Webhooks**, **Forms**, each with its count. Only kinds that exist here are listed. Kept in the address as `?kind=`. |
 | Checkboxes and the batch bar | With rows checked, the bar offers **Pause** and **Resume** for the checked triggers. **Pause** asks "Pause N trigger(s)?" with the first three paths and **Why (shown to everyone here)**; in production the question is a danger. A draft that was never deployed is skipped: "A draft starts nothing until it is deployed, so there is nothing to pause." Offered only with `trigger:write`. The server takes at most 100 at a time and the console sends slices of 100. |
 

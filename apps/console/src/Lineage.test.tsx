@@ -259,7 +259,7 @@ test("a search marks the lanes, chips and tables it finds, and says when nothing
   cleanup();
   history.replaceState(null, "", "/?q=nothing-like-it");
   show(<Lineage root={root} link={link} editable={false} view="lineage" onView={() => {}} />);
-  expect(await screen.findByText(/No pipeline, model or table here is called/)).toBeTruthy();
+  expect(await screen.findByText(/No pipeline, model or table here has a name near/)).toBeTruthy();
 });
 
 test("with no models, it says what a pipeline is and how to make one", async () => {

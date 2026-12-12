@@ -72,5 +72,6 @@
   "views.spec.ts": 17,
   "wide.spec.ts": 35,
   "widget-dev.spec.ts": 4,
-  "widget-frame.spec.ts": 46
+  "widget-frame.spec.ts": 46,
+  "list-search.spec.ts": 15
 }

@@ -1,5 +1,5 @@
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { Button, Notice, TextField } from "@volvel/ui";
+import { Button, Notice } from "@volvel/ui";
 import { type ReactNode, useState } from "react";
 import { type CreateConfig, CreateDialog } from "../ListScreen.tsx";
 import { useUrlState } from "../router.tsx";
@@ -8,6 +8,7 @@ import { type CollectionColumn, CollectionView } from "./CollectionView.tsx";
 import { Inspector } from "./layout.tsx";
 import { LoadMore, usePagedList } from "./paged.tsx";
 import { useRowActionColumns } from "./rowActions.tsx";
+import { noMatch, SearchBox } from "./SearchBox.tsx";
 
 const LIST_URL = { q: { type: "string" }, item: { type: "string", push: true } } as const;
 
@@ -26,6 +27,7 @@ export function ListCollection<Row>({
   create,
   rowActions,
   search,
+  searchPlaceholder,
   paged,
   filters,
   inspect,
@@ -42,6 +44,8 @@ export function ListCollection<Row>({
   rowActions?: (row: Row, reload: () => void) => ReactNode;
   /** The words a row is found by, for the search box. Without it there is no box. */
   search?: (row: Row) => string;
+  /** What the box says is searched: "Find by name or email". */
+  searchPlaceholder?: string;
   /**
    * The route pages and takes `?search=`: the box then asks the server, so a
    * row past the first page is found, and "Load more" follows the list.
@@ -110,14 +114,15 @@ export function ListCollection<Row>({
               {hasSearch || filters ? (
                 <div className="flex flex-wrap items-end gap-3">
                   {hasSearch ? (
-                    <div className="w-full max-w-sm">
-                      <TextField
-                        label={`Search ${title.toLowerCase()}`}
-                        name="search"
-                        value={query}
-                        onChange={setQuery}
-                      />
-                    </div>
+                    <SearchBox
+                      label={`Find in ${title.toLowerCase()}`}
+                      placeholder={searchPlaceholder ?? `Find in ${title.toLowerCase()}`}
+                      value={query}
+                      onChange={setQuery}
+                      {...(!paged && rows && list.items
+                        ? { count: { shown: rows.length, of: list.items.length } }
+                        : {})}
+                    />
                   ) : null}
                   {filters}
                 </div>
@@ -152,7 +157,7 @@ export function ListCollection<Row>({
         }
         empty={
           wanted !== "" && list.items && (paged || list.items.length > 0)
-            ? { title: "Nothing matches", text: "Try fewer or other words." }
+            ? noMatch(title.toLowerCase(), query, () => setQuery(""))
             : { ...empty, action: createButton }
         }
         error={list.error}
@@ -174,7 +179,6 @@ export function ListCollection<Row>({
                 ),
               }
             : {}),
-          ...(wanted !== "" ? { filtered: { onClear: () => setQuery("") } } : {}),
         }}
       />
       {create ? (

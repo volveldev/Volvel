@@ -1,13 +1,5 @@
 import { Button, Notice } from "@volvel/ui";
-import {
-  ChevronRight,
-  Database,
-  Plus,
-  Search,
-  Table2,
-  TriangleAlert,
-  Workflow,
-} from "lucide-react";
+import { ChevronRight, Database, Plus, Table2, TriangleAlert, Workflow } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -27,6 +19,7 @@ import { reducedMotion } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { pipelineStatusOf, RunsUnknown } from "../kit/pipelines.tsx";
+import { SearchBox } from "../kit/SearchBox.tsx";
 import { Code, DraftMark, lookUp, StatePill } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
@@ -244,17 +237,13 @@ export function Lineage({
   );
   const toolbar = (
     <div className="flex flex-wrap items-center gap-3">
-      <label className="flex h-8 w-72 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
-        <Search size={14} aria-hidden />
-        <span className="sr-only">Find a pipeline, model or table</span>
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => setSearch(event.target.value || undefined)}
-          placeholder="Find a pipeline, model or table"
-          className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
-        />
-      </label>
+      <SearchBox
+        label="Find a pipeline, model or table"
+        placeholder="Find a pipeline, model or table"
+        value={search}
+        onChange={(value) => setSearch(value || undefined)}
+        width="w-72"
+      />
       {marks && marks.size > 0 ? (
         <span className="text-meta text-ink-muted" aria-live="polite">
           {counted(marks.size, "match", "matches")} marked
@@ -276,7 +265,7 @@ export function Lineage({
             </Button>
           }
         >
-          No pipeline, model or table here is called “{search}”.
+          No pipeline, model or table here has a name near “{search.trim()}”.
         </Notice>
       ) : null}
       <LanesPanel

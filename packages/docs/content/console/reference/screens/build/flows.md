@@ -19,7 +19,7 @@ The list has a search box, the filter chips and a table. **New flow** is in the 
 | Control | What it does |
 | --- | --- |
 | **New flow** | Opens the editor on a new flow. Dev workspaces only. |
-| **Find a flow** (its box says "Find by path or purpose") | Keeps the flows whose path or description contains what you type, ignoring capitals. The text is in the address (`q`). |
+| **Find a flow** (its box says "Find by path or purpose") | Keeps the flows whose path or description matches each word you type. A word matches as typed or spelled nearly so, and capitals and accents do not count. The list keeps its order. "*N* of *M*" says how many flows show. :kbd[/] puts the cursor in the box, and :kbd[Esc] empties it. The text is in the address (`q`). If nothing matches, the list says "No flows match “*text*”" with **Clear**. |
 | **All**, **Failed in 24 hours**, **Waiting**, **Drafted** | Chips, each with a count. **Failed in 24 hours** keeps flows with a failed run in the last 24 hours. **Waiting** keeps flows with a run waiting for a person. **Drafted** keeps flows with a saved draft. The choice is in the address (`filter`). |
 
 A note above the list says "N runs are waiting for a person." ("1 run is waiting for a person." for one) with a link, **Decide**, to the Approvals screen. It counts runs waiting at an approval step. A run waiting at a **Wait** step or on a sub-flow is not counted.

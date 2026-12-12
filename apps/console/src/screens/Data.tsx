@@ -1882,6 +1882,12 @@ export function Tables({ root, link }: { root: string; link: string }) {
   return (
     <ListScreen<TableSummary>
       title="Tables"
+      search={{
+        label: "Find a table",
+        placeholder: "Find by name or description",
+        noun: "tables",
+        fields: ["name", "description"],
+      }}
       needs={{ base: root, permission: "resource:write", what: "this workspace's tables" }}
       description="The data this workspace keeps. A table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
       path={`${root}/tables?drafts=true`}
@@ -4121,6 +4127,12 @@ export function Sources({ root, link }: { root: string; link: string }) {
   return (
     <ListScreen<SourceBinding>
       title="Data sources"
+      search={{
+        label: "Find a data source",
+        placeholder: "Find by path or description",
+        noun: "data sources",
+        fields: ["path", "description"],
+      }}
       needs={{ base: root, permission: "data_source:write", what: "this workspace's data sources" }}
       setupField="path"
       description="Databases outside Volvel that this workspace reads, and writes when they are PostgreSQL. The address and password are set here, never in the repository, so dev and production can point at different databases."

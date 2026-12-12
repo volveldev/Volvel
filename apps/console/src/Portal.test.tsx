@@ -285,7 +285,7 @@ test("a link that was emailed says so, and the search is sent to the server", as
   );
   expect(sent("POST")[0]?.body).toEqual({ purpose: "reset" });
 
-  fireEvent.input(screen.getByLabelText("Search by email or name"), { target: { value: "ada" } });
+  fireEvent.input(screen.getByLabelText("Find an end user"), { target: { value: "ada" } });
   await waitFor(() =>
     expect(calls.at(-1)?.url).toBe(`/api/v1${base}/end-users?limit=50&search=ada`),
   );
@@ -811,9 +811,10 @@ test("the end users screen keeps its search and the person open in the address, 
   history.replaceState(null, "", "/t/t1/end-users?q=ada");
   show(<EndUsers base={base} />);
   // A reload, or a link, comes back to the same search.
-  expect(
-    (await screen.findByLabelText("Search by email or name")) as HTMLInputElement,
-  ).toHaveProperty("value", "ada");
+  expect((await screen.findByLabelText("Find an end user")) as HTMLInputElement).toHaveProperty(
+    "value",
+    "ada",
+  );
   fireEvent.click(await screen.findByText(ada.email));
   await waitFor(() => expect(new URLSearchParams(location.search).get("user")).toBe("u1"));
   history.back();
