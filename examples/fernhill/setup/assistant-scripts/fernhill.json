@@ -501,9 +501,9 @@
     },
     {
       "when": "contains",
-      "text": "set that draft aside",
+      "text": "delete that draft",
       "events": [
-        { "type": "text", "text": "I can set the draft aside. It waits for you." },
+        { "type": "text", "text": "I can delete the draft. It waits for you." },
         {
           "type": "tool_call",
           "name": "discard_draft",
@@ -514,9 +514,9 @@
     },
     {
       "when": "contains",
-      "text": "set that draft aside",
+      "text": "delete that draft",
       "events": [
-        { "type": "text", "text": "The draft is set aside. The visits query stays as it is." },
+        { "type": "text", "text": "The draft is deleted. The visits query stays as it is." },
         { "type": "usage", "input": 2100, "output": 14 }
       ]
     },

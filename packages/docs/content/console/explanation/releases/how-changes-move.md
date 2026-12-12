@@ -17,7 +17,7 @@ flowchart LR
   C -->|Roll back| D[An earlier version again]
 ```
 
-- A **draft** is a change saved in a dev workspace and not yet running. Anyone who may write there sees it, and it can be set aside.
+- A **draft** is a change saved in a dev workspace and not yet running. Anyone who may write there sees it, and can delete it.
 - **Deploying** drafts makes a **version** of that dev workspace. The drafts become part of what it runs, as one step that takes all of them or none.
 - **Promoting** sends the version that runs in the dev workspace to the workspace it is linked to. It is deliberate, and it is a separate step from deploying.
 - **Rolling back** is deploying an earlier version again.

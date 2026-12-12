@@ -1,6 +1,6 @@
 ---
 title: Deploy drafts to a dev workspace
-description: "Review the drafts waiting in a dev workspace, deploy all of them or some, set aside what you do not want, and read a refusal."
+description: "Review the drafts waiting in a dev workspace, deploy all of them or some, delete the drafts you do not want, and read a refusal."
 subjects: [deploy]
 ---
 
@@ -32,16 +32,16 @@ The screen moves to **Deploy to dev**, and a message says "Deployed as version N
 2. Press **Deploy the N chosen**. The others stay as drafts.
 :::
 
-With none ticked, **Deploy** takes every draft. If some were saved more than a day ago, a notice says so and names them. Tick the ones you mean, or set the old ones aside.
+With none ticked, **Deploy** takes every draft. If some were saved more than a day ago, a notice says so and names them. Tick the ones you mean, or delete the old drafts.
 
-## Set a draft aside
+## Delete a draft
 
 :::steps
-1. Press **Set aside** on its row, or tick several and press **Set aside the N chosen**.
-2. Confirm. The resource goes back to how it was last deployed.
+1. Press **Delete draft** on its row, or tick several and press **Delete N drafts**.
+2. Press **Delete draft**, or **Delete N drafts**, in the confirmation. The resource goes back to its deployed version. A new resource is not created.
 :::
 
-The draft stays in its history. **Earlier** on its row lists the saves, and **Bring back** makes one the draft again.
+A copy of the draft stays in its history. **Earlier** on its row lists the saves, and **Bring back** makes one the draft again.
 
 ## Deploy one change from its editor
 

@@ -41,12 +41,12 @@ Drafts are grouped under a heading for their kind: **Apps** (an interface shows 
 | A tag | **New**, **Changed**, **Removed**, **Takes over from code** or **Renamed**. A renamed draft also says "from" and the path it had. |
 | "saved … ago" | When the draft was last saved. |
 | **Earlier** | Opens the sheet of earlier saves of this draft. |
-| **Set aside** | Asks "Set aside the draft of *path*?" and, if you confirm, sends the draft back to how it was last deployed. The draft stays in its history. |
+| **Delete draft** | Asks "Delete the draft of *path*?" and says what happens: "*path* goes back to its deployed version. A copy of the draft stays in its history." For a new resource it says "*path* has no deployed version, so it is not created." **Delete draft** in the confirmation deletes the draft. |
 | Lines of text | What the change does, in plain words: "A new variable.", "Changes who sees which rows." A renamed resource is described against what runs, not as new. |
 
 A draft with the tag **Takes over from code** is one the repository's code still defines. The row says: "The repository's code defines this *kind* now. Deployed, it becomes a file the console owns, which git sync then carries. A deploy from the repository that still defines it takes it back."
 
-When the review has more than one draft, none is chosen, and some were saved more than 24 hours ago, a notice says "One of these was saved more than a day ago" (or "N of these were") and names up to three. It ends: "Deploying deploys every draft here. Check the ones you mean, or set aside what is no longer wanted."
+When the review has more than one draft, none is chosen, and some were saved more than 24 hours ago, a notice says "One of these was saved more than a day ago" (or "N of these were") and names up to three. It ends: "Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want."
 
 ### The panel Deploy to this dev workspace
 
@@ -57,14 +57,14 @@ When the review has more than one draft, none is chosen, and some were saved mor
 | **Not set up here, and the deploy still works** | A warning listed per item, such as "the connection "x" is not set up in this workspace. A run that reaches it fails until it is set up." A dev workspace deploys with something not set up. |
 | **What changed** (optional) | A message kept with the version. When the workspace follows a branch, it is the commit message. At most 500 characters. |
 | **Deploy N change(s)** / **Deploy the N chosen** | Deploys. Disabled while the deploy would be refused. |
-| **Set aside the N chosen** | With some drafts chosen. Asks "Set aside N drafts?" and sets them aside, 100 at a time. |
+| **Delete N drafts** | With some drafts chosen. Asks "Delete N drafts?" and deletes them, 100 at a time. Then it says "N drafts deleted." |
 | **Choose none** | Clears the choice. |
 
 When it works, the screen moves to **Deploy to dev**, and a message says "Deployed as version N: *paths*." with **Promote to *name*** when the workspace has a link. Deploying drafts to a dev workspace changes only that workspace. A deploy of every draft never stops for something it takes for a rename, because the drafts are what you asked for.
 
 ### Earlier saves of a draft
 
-**Earlier** opens the sheet "Earlier versions of *path*": "Each save keeps what it replaced. Bringing one back makes it the draft again." Each row says "Revision N", with a **Set aside** tag for a draft that was set aside, when it was saved, and **Bring back**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
+**Earlier** opens the sheet "Earlier versions of *path*": "Each save keeps what it replaced. Bringing one back makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Bring back**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
 
 ### States of the step
 
@@ -203,7 +203,7 @@ There is no workspace lock. The editors show a notice on a production resource, 
 | Action | Needs |
 | --- | --- |
 | See the screen, the versions and the promotion preview | `deployment:read` |
-| Save, set aside and restore drafts | `resource:write`; `interface:write` or `doc:write` alone for drafts of those kinds |
+| Save, delete and restore drafts | `resource:write`; `interface:write` or `doc:write` alone for drafts of those kinds |
 | See what deploying the drafts would do | `deployment:read` (or `interface:write` for the paths it names) |
 | Deploy drafts | `deployment:write`; `interface:write` or `doc:write` alone deploys only drafts of those kinds, named by path |
 | Deploy drafts that hold code | also `code:write` |

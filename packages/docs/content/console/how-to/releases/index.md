@@ -11,7 +11,7 @@ pages:
 
 Deploying drafts, promoting a version to production, rolling back, asking for a promotion and keeping a workspace in step with Git.
 
-- [Deploy drafts to a dev workspace](deploy-drafts): review what is waiting, choose, deploy, or set aside.
+- [Deploy drafts to a dev workspace](deploy-drafts): review what is waiting, choose, deploy, or delete drafts.
 - [Promote a version](promote-a-version): send what runs in a dev workspace to production or to another dev workspace.
 - [Roll back to an earlier version](roll-back-a-version): put an earlier version in place, in dev or in production.
 - [Ask for a promotion, and decide one](ask-for-a-promotion): when you may not promote, ask; when you may, decide.

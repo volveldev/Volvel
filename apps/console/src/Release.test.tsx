@@ -154,10 +154,16 @@ test("WLK-17h: a refusal is a title, a sentence and a list, and what is missing 
   );
 });
 
-test("a draft is set aside after asking, and a production workspace has no review step", async () => {
+test("a draft is deleted after asking, and a production workspace has no review step", async () => {
   const { unmount } = show(review());
-  fireEvent.click((await screen.findAllByRole("button", { name: "Set aside" }))[0] as HTMLElement);
-  expect(await answer("Set aside")).toContain("It goes back to how it was last deployed.");
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: "Delete draft" }))[0] as HTMLElement,
+  );
+  const said = await answer("Delete draft");
+  expect(said).toContain("Delete the draft of orders/sync?");
+  expect(said).toContain(
+    "orders/sync goes back to its deployed version. A copy of the draft stays in its history.",
+  );
   await waitFor(() => expect(calls.some((call) => call.method === "DELETE")).toBe(true));
   expect(calls.find((call) => call.method === "DELETE")?.url).toBe(
     `/api/v1${root}/drafts/orders/sync`,
@@ -406,4 +412,26 @@ test("VOC-41: the release screen is Deploy in a dev workspace and Versions in pr
   const runs = WORKSPACE_SECTIONS.operate.find((one) => one.slug === "runs");
   if (!runs) throw new Error("the runs section is gone");
   expect(sectionLabel(runs, "production")).toBe("Runs");
+});
+
+test("deleting a new resource's draft says it is not created, and chosen drafts are deleted together (#750)", async () => {
+  show(review());
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: "Delete draft" }))[1] as HTMLElement,
+  );
+  expect(await answer("Cancel")).toContain(
+    "orders/size has no deployed version, so it is not created. A copy of the draft stays in its history.",
+  );
+  fireEvent.click(screen.getByLabelText("Choose orders/sync"));
+  fireEvent.click(screen.getByLabelText("Choose orders/size"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete 2 drafts" }));
+  const said = await answer("Delete 2 drafts");
+  expect(said).toContain("Delete 2 drafts?");
+  expect(said).toContain("A copy of each draft stays in its history.");
+  await waitFor(() =>
+    expect(calls.some((call) => call.url.endsWith("/drafts/batch-discard"))).toBe(true),
+  );
+  expect(calls.find((call) => call.url.endsWith("/drafts/batch-discard"))?.body).toEqual({
+    paths: ["orders/sync", "orders/size"],
+  });
 });

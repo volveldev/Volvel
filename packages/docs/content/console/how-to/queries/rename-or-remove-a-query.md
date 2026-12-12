@@ -26,7 +26,7 @@ By the end you will have renamed a query as a draft, seen which dashboards the r
 7. Deploy the query, and the dashboards it drafted, from the **Deploy** screen. Nothing changes for anyone until then.
 :::
 
-To take the rename back before it is deployed, open the query and press **Discard draft**, then **Discard** in "Discard this draft?". The screen moves to the query at its old path, which is back to how it was last deployed, and the dashboard drafts the rename made are set aside with it. A dashboard draft you changed since is kept, because it is your work.
+To take the rename back before it is deployed, open the query and press **Discard draft**, then **Discard** in "Discard this draft?". The screen moves to the query at its old path, which is back to how it was last deployed, and the dashboard drafts the rename made are deleted with it. A dashboard draft you changed since is kept, because it is your work.
 
 ## Remove a query
 

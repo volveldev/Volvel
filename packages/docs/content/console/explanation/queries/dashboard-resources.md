@@ -29,7 +29,7 @@ A resource has a **key** that never changes and a **path** that does. **Name and
 A widget that reads a saved query names it by path, and a path can move. Two things keep the widget running:
 
 - When a dashboard is deployed, Volvel records the key of each query its widgets name. If the path stops answering, because the query was renamed and the old path's 90 days ended, the widget runs the query with that key.
-- When a query is renamed from the console, the dashboards the console keeps that name it are saved as drafts with the new path, so they are deployed together with the rename. The dialog lists them first. If the rename is discarded, the dashboard drafts it made are set aside with it, and one you changed since is kept, because it is your work.
+- When a query is renamed from the console, the dashboards the console keeps that name it are saved as drafts with the new path, so they are deployed together with the rename. The dialog lists them first. If the rename is discarded, the dashboard drafts it made are deleted with it, and one you changed since is kept, because it is your work.
 
 A dashboard written in the repository is not changed by a rename in the console. Its widgets go on running through the recorded key, and show "Names `<old>`, now `<new>`: change it in the repository" until the path is changed in the code.
 

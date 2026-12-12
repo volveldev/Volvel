@@ -550,11 +550,11 @@ describe("other kinds", () => {
     ).toBeTruthy();
   });
 
-  test("a draft set aside: once done, it says what is deployed stays (#381)", async () => {
+  test("a draft deleted: once done, it says what is deployed stays (#381)", async () => {
     waiting({
       tool: "discard_draft",
       summary:
-        "Set aside the draft of the flow `orders/run`, revision 2: it goes back to how it was last deployed.",
+        "Delete the draft of the flow `orders/run`, revision 2: it goes back to how it was last deployed.",
       diff: { removes: "draft", kind: "flow", path: "orders/run", revision: 2 },
     });
     onDecide = (one) => {
@@ -569,7 +569,9 @@ describe("other kinds", () => {
     await opened();
     fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
     await within(panel()).findByRole("link", { name: "Open the Deploy screen" });
-    expect(within(card()).getByText("Set aside. What is deployed stays as it was.")).toBeTruthy();
+    expect(
+      within(card()).getByText("Draft deleted. What is deployed stays as it was."),
+    ).toBeTruthy();
   });
 
   describe("a model draft's card (#409)", () => {

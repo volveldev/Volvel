@@ -588,7 +588,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "The interfaces and dashboards whose widgets name the query's path. Renaming the query in the " +
             "console drafts the ones made in the console with the new path, in the same " +
-            "request, and sets those drafts aside when the rename's draft is. A dashboard from " +
+            "request, and deletes those drafts when the rename's draft is deleted. A dashboard from " +
             "the repository is changed in the repository: until then its widgets reach the " +
             "query by its key.",
           tags: ["authoring"],
@@ -721,7 +721,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "moved, a page put before another, a folder removed. Every change is made, or none " +
             "is: a revision that is not the draft's now refuses them all. Each is audited as the " +
             "save it is. A page is given whole, as `source`; `to` moves it, `deleted` removes it, " +
-            "and a page that was only ever a draft is then set aside. Another kind of resource, " +
+            "and a page that was only ever a draft then has its draft deleted. Another kind of resource, " +
             "such as the app that publishes a folder as a site, is given as `kind` and `body`. " +
             "Needs what saving each needs: `resource:write`, or `doc:write` for pages and apps " +
             "that serve them.",
@@ -856,7 +856,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Earlier versions of a draft, newest first",
           description:
-            "What each save replaced, and each draft that was set aside. The newest thirty " +
+            "What each save replaced, and each draft that was deleted. The newest thirty " +
             "are kept. Needs what reading the draft needs.",
           tags: ["authoring"],
           params: PathParams,

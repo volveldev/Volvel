@@ -118,6 +118,24 @@ const kindHeading = (kind: string) => {
   return name.endsWith("y") ? `${name.slice(0, -1)}ies` : `${name}s`;
 };
 
+/** "1 draft", "3 drafts". */
+const draftsWord = (n: number) => `${n} draft${n === 1 ? "" : "s"}`;
+
+/**
+ * What deleting one draft does, said before it is done (#750): the resource goes back to its
+ * deployed version, or, never deployed, is not created. The server keeps the draft in its history.
+ */
+export const deleteDraftText = (row: Pick<DraftRow, "path" | "change" | "renamedFrom">) =>
+  `${
+    row.change === "create"
+      ? `${row.path} has no deployed version, so it is not created.`
+      : row.change === "delete"
+        ? `${row.path} is not removed: it stays as it is deployed.`
+        : row.change === "rename" && row.renamedFrom
+          ? `${row.renamedFrom} keeps its path and goes back to its deployed version.`
+          : `${row.path} goes back to its deployed version.`
+  } A copy of the draft stays in its history.`;
+
 export type ReleaseStep = "review" | "deploy" | "promote";
 
 /**
@@ -235,7 +253,7 @@ function ReviewStep({
   reload: () => void;
   onDeployed: (said: string) => void;
 }) {
-  // Drafts checked to deploy, or set aside, without the rest. None checked means all of them.
+  // Drafts checked to deploy, or delete, without the rest. None checked means all of them.
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const picked = (drafts ?? []).filter((row) => chosen.has(row.path)).map((row) => row.path);
   const count = picked.length > 0 ? picked.length : (drafts?.length ?? 0);
@@ -265,11 +283,11 @@ function ReviewStep({
       setBusy(false);
     }
   };
-  const setAsideChosen = async () => {
+  const deleteChosen = async () => {
     const sure = await ask.confirm({
-      title: `Set aside ${picked.length} draft${picked.length === 1 ? "" : "s"}?`,
-      text: `${picked.slice(0, 3).join(", ")}${picked.length > 3 ? ` and ${picked.length - 3} more` : ""}. Each goes back to how it was last deployed; its draft stays in its history.`,
-      action: "Set aside",
+      title: `Delete ${draftsWord(picked.length)}?`,
+      text: `${picked.slice(0, 3).join(", ")}${picked.length > 3 ? ` and ${picked.length - 3} more` : ""}. Each goes back to its deployed version, and one that was never deployed is not created. A copy of each draft stays in its history.`,
+      action: `Delete ${draftsWord(picked.length)}`,
       danger: true,
     });
     if (!sure) return;
@@ -278,8 +296,8 @@ function ReviewStep({
         api.post<BatchAnswer>(`${root}/drafts/batch-discard`, { paths: slice }),
       );
     await batch.run(() => send(picked), {
-      title: "Setting drafts aside",
-      done: (n) => `${n} draft${n === 1 ? "" : "s"} set aside.`,
+      title: "Deleting drafts",
+      done: (n) => `${draftsWord(n)} deleted.`,
       retry: send,
     });
     setChosen(new Set());
@@ -354,7 +372,7 @@ function ReviewStep({
                   .map((row) => row.path)
                   .join(", ")}${
                   old.length > 3 ? ` and ${old.length - 3} more` : ""
-                }. Deploying deploys every draft here. Check the ones you mean, or set aside what is no longer wanted.`}
+                }. Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want.`}
               </Notice>
             ) : null}
             {groups.map((group) => (
@@ -415,9 +433,9 @@ function ReviewStep({
                                 variant="danger"
                                 onClick={async () => {
                                   const sure = await ask.confirm({
-                                    title: `Set aside the draft of ${row.path}?`,
-                                    text: "It goes back to how it was last deployed. The draft stays in its history, and can be brought back.",
-                                    action: "Set aside",
+                                    title: `Delete the draft of ${row.path}?`,
+                                    text: deleteDraftText(row),
+                                    action: "Delete draft",
                                     danger: true,
                                   });
                                   if (!sure) return;
@@ -427,7 +445,7 @@ function ReviewStep({
                                   void preview.retry();
                                 }}
                               >
-                                Set aside
+                                Delete draft
                               </Button>
                             </span>
                           </div>
@@ -539,8 +557,8 @@ function ReviewStep({
             </Button>
             {picked.length > 0 ? (
               <span className="flex flex-wrap items-center gap-2">
-                <Button size="small" variant="danger" onClick={() => void setAsideChosen()}>
-                  Set aside the {picked.length} chosen
+                <Button size="small" variant="danger" onClick={() => void deleteChosen()}>
+                  Delete {draftsWord(picked.length)}
                 </Button>
                 <Button size="small" variant="quiet" onClick={() => setChosen(new Set())}>
                   Choose none
@@ -548,7 +566,7 @@ function ReviewStep({
               </span>
             ) : (
               <p className="m-0 text-meta text-ink-subtle">
-                Choose drafts on the left to deploy, or set aside, only those.
+                Choose drafts on the left to deploy or delete only those.
               </p>
             )}
             <p className="m-0 text-meta text-ink-subtle">
