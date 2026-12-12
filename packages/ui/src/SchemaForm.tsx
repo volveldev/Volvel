@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { Button } from "./Button.tsx";
+import { CodeField } from "./CodeField.tsx";
 import {
   CheckboxField,
   DateField,
@@ -835,13 +836,14 @@ function JsonNode({
   const hint =
     typeof schema.description === "string" ? `${schema.description} As JSON.` : "As JSON.";
   return (
-    <TextAreaField
+    <CodeField
       name={pointer || "/"}
       label={label}
       hint={hint}
       error={errors[pointer]}
       required={required}
       disabled={disabled}
+      language="json"
       rows={4}
       value={text}
       onChange={(next) => {
@@ -1013,9 +1015,10 @@ export function SchemaForm({
           disabled={off}
         />
       ) : (
-        <TextAreaField
+        <CodeField
           name="json"
           label="As JSON"
+          language="json"
           rows={10}
           value={text}
           disabled={off}

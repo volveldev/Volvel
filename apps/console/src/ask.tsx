@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { isErrorCode } from "@volvel/manifest";
 import {
+  CodeInputHost,
   type Dialogs,
   DialogsProvider,
   setFailureExplainer,
@@ -15,6 +16,7 @@ import { type ReactNode, useState } from "react";
 import { ApiError, codeOfWords, makeQueryClient, setActiveClient, withCode } from "./api.ts";
 import { ErrorMeans, errorDocsHref } from "./help/ErrorMeans.tsx";
 import { openHelp } from "./help/store.ts";
+import { ConsoleCodeInput } from "./kit/CodeInput.tsx";
 import { navigate, setLeaveQuestion } from "./router.tsx";
 
 let dialogs: Dialogs | undefined;
@@ -54,7 +56,8 @@ export function Providers({ children }: { children: ReactNode }) {
         <TooltipProvider>
           <DialogsProvider>
             <Bridge />
-            {children}
+            {/* A code field anywhere in the console, a schema form's JSON too, is the code editor. */}
+            <CodeInputHost.Provider value={ConsoleCodeInput}>{children}</CodeInputHost.Provider>
           </DialogsProvider>
         </TooltipProvider>
       </ToastProvider>

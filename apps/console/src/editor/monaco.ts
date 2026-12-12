@@ -26,6 +26,16 @@ import { rowFunctionsAt, TABLE_NEXT } from "./sqlNext.ts";
   },
 };
 
+// JSON is checked as JSON. A `$schema` it names, as every JSON Schema does, is not fetched: it
+// was marked as a schema that could not be loaded.
+monaco.json.jsonDefaults.setDiagnosticsOptions({
+  validate: true,
+  allowComments: false,
+  enableSchemaRequest: false,
+  schemaRequest: "ignore",
+  schemaValidation: "ignore",
+});
+
 // What code written in the console may import: the SDK's types for what a script is given.
 monaco.typescript.typescriptDefaults.setCompilerOptions({
   target: monaco.typescript.ScriptTarget.ESNext,

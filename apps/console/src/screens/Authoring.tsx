@@ -1,13 +1,13 @@
 import {
   Button,
   CheckboxField,
+  CodeField,
   EmptyState,
   MultiSelectField,
   Notice,
   Panel,
   SelectField,
   Tabs,
-  TextAreaField,
   TextField,
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +17,6 @@ import { CodeEditor, type Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { InputForm, withoutMasked } from "../InputDialog.tsx";
-import { BeautifyJson } from "../kit/Beautify.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
@@ -800,33 +799,32 @@ export function ScriptEditor({
       ) : null}
       {kind === "script" && body.schemaSource === "code" ? (
         <div className="flex flex-col gap-1">
-          <TextAreaField
+          <CodeField
             name="schema"
             label="Input schema, read from your code"
+            language="json"
             value={JSON.stringify(body.input ?? {}, null, 2)}
             rows={7}
-            disabled
+            readOnly
             hint="From the input export in the code. Change it there, and save."
-            onChange={() => {}}
           />
         </div>
       ) : about.schema ? (
-        <BeautifyJson value={schemaText} onChange={changeSchema} disabled={readOnly}>
-          <TextAreaField
-            name="schema"
-            label={about.schema.label}
-            value={schemaText}
-            rows={kind === "connector" ? 14 : 7}
-            disabled={readOnly}
-            hint={
-              kind === "script"
-                ? `${about.schema.hint} Export an input schema made with z from the code, and it is read from there instead.`
-                : about.schema.hint
-            }
-            error={fieldError(`/body/${about.schema.field}`)}
-            onChange={changeSchema}
-          />
-        </BeautifyJson>
+        <CodeField
+          name="schema"
+          label={about.schema.label}
+          language="json"
+          value={schemaText}
+          rows={kind === "connector" ? 14 : 7}
+          disabled={readOnly}
+          hint={
+            kind === "script"
+              ? `${about.schema.hint} Export an input schema made with z from the code, and it is read from there instead.`
+              : about.schema.hint
+          }
+          error={fieldError(`/body/${about.schema.field}`)}
+          onChange={changeSchema}
+        />
       ) : null}
       {kind === "script" ? (
         <SchemaReading

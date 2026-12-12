@@ -60,6 +60,9 @@ const fake = vi.hoisted(() => {
     getSelection: () => null,
     onDidChangeCursorPosition: () => none,
     onDidChangeModelContent: () => none,
+    onDidBlurEditorText: () => none,
+    onDidContentSizeChange: () => none,
+    getContentHeight: () => 0,
     createDecorationsCollection: () => ({ set() {}, clear() {} }),
     dispose() {},
   };

@@ -1,4 +1,4 @@
-import { Button, Notice, SideSheet, TextAreaField } from "@volvel/ui";
+import { Button, CodeField, Notice, SideSheet, TextAreaField } from "@volvel/ui";
 import { useState } from "react";
 import { api } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
@@ -9,6 +9,59 @@ export interface VariableValue {
   description: string;
   default: string | null;
   value: string | null;
+}
+
+/** Whether a variable's text is a JSON object or list. A number or a word is not code. */
+export function jsonShaped(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
+  try {
+    JSON.parse(trimmed);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A variable's value. A variable has no type: its value is text. Text that opens as a JSON object
+ * or list is shown as code, and stays code while it is changed, so the field never changes under
+ * the cursor. Any other value is a text box.
+ */
+export function VariableValueField({
+  name,
+  label,
+  value,
+  onChange,
+  rows,
+  hint,
+  required,
+  disabled,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows: number;
+  hint?: string | undefined;
+  required?: boolean | undefined;
+  disabled?: boolean | undefined;
+}) {
+  const [code] = useState(() => jsonShaped(value));
+  const common = {
+    name,
+    label,
+    value,
+    onChange,
+    rows,
+    ...(required === undefined ? {} : { required }),
+    disabled: disabled === true,
+  };
+  return code ? (
+    <CodeField {...common} language="json" {...(hint ? { hint } : {})} />
+  ) : (
+    <TextAreaField {...common} {...(hint ? { hint } : {})} />
+  );
 }
 
 /**
@@ -62,7 +115,7 @@ export function VariableSheet({
     >
       <div className="flex flex-col gap-4">
         {failure ? <Notice tone="danger">{failure}</Notice> : null}
-        <TextAreaField
+        <VariableValueField
           name="value"
           label="Value"
           rows={4}
