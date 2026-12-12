@@ -1,6 +1,6 @@
 # Decision 0031: folders organize a workspace, and `folder.yaml` names them
 
-Status: **proposed**. For the owner to accept, with the open decisions at the end.
+Status: **proposed**. The owner decided open decisions 1, 2 and 3 on 2026-12-12 (see the end). Decisions 4, 5 and 6 are taken as recommended, and each is the owner's to change.
 Date: 2026-12-12.
 Prompted by: the owner's decisions of 2026-12-12 for 0.13.0 (milestone "v0.13.0: workspace folders").
 Amends: decision 0027 (a pipeline is a folder of models and an optional `pipeline.yaml`), all of it but point 4. Decision 0028 (pipeline views are fixed layouts), section 3. The rule that the console does not rename a resource defined in the repository's code (`cannotRename`, `apps/console/src/screens/ResourceIdentity.tsx:31-40`), for a move of a folder.
@@ -220,11 +220,18 @@ What stays:
 - A folder of models with no file is a pipeline, as before.
 - Decision 0001: the control plane runs no tenant code. The move of a code-defined resource changes its path in the registry, never its code.
 
-## Open decisions for the owner
+## Open decisions, and the owner's answers
 
 1. **The folder file's resource path is `<folder>/folder`, and `folder` is refused as the last part of another resource's path.** The other choice is a namespace for folders of their own, which changes every lookup by path (Options considered). Recommendation: `<folder>/folder`. The API shows it, and the console shows the folder's title and path.
+   **Owner, 2026-12-12: `<folder>/folder`.**
 2. **A folder with no models of its own and a sub-pipeline under it is a pipeline**, with a page, **Run** and **Pause**. Its run runs its sub-pipelines. The other choice is that only a folder with models of its own is a pipeline. Recommendation: it is a pipeline. Otherwise a folder that groups two pipelines has no way to run them together.
+   **Owner, 2026-12-12: it is a pipeline.** A pipeline can have models of its own and sub-pipelines at the same time, and a sub-pipeline can have a parent pipeline at any depth.
 3. **A repository deploy that moves a code-defined resource back to the path it had before a console move is refused.** The message names the resource, the TypeScript file, and the `path:` and `key:` to write. `--allow-move <path>` lets it through, as `--allow-delete <path>` does for the delete guard. The other choice is to let it move back and say so in the deploy summary. Then a folder splits in two at the next repository deploy, with no stop. Recommendation: refuse.
+   **Owner, 2026-12-12: refuse, and name the fix.**
 4. **An `index.md` keeps its own `title` and `description`.** The move copies them into `folder.yaml` and does not remove them, because a page needs a title (`schema.ts:178`). The folder file's title is the one shown for the folder. The other choice is that an `index.md` without a title takes its folder's title, which makes the title optional for one kind of page. Recommendation: copy and keep.
 5. **A docs folder's file is kept beside its pages**, under the docs root (`platform/docs/handbook/folder.yaml`). A file found in the other place stays there. The other choice is one place for every folder file, in the resource folder. That takes a docs folder's file away from its pages, and away from the layout of Volvel's own docs. Recommendation: beside the pages.
 6. **A run of a pipeline offers no "only its own models".** The owner decided that a run cascades. A sub-pipeline runs alone from its own page, and a model runs alone from its editor. Recommendation: no such option in 0.13.
+
+### Also decided by the owner, 2026-12-12
+
+- **Delete folder and everything in it** exists in the console. The person types the folder's path to confirm. The deploy review lists every resource that goes, and a rollback of the version brings them back.
