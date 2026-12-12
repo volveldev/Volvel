@@ -29,6 +29,8 @@ Two permissions are asked at two times:
 - **When the page is saved or published.** The person who saves a page that names a table from an external data source needs `data_source:read`. A person who types SQL into a dashboard widget needs `sql:read`.
 - **When the page is read.** A reader needs `data:read`.
 
+A reader can also filter a Table by its columns, and put its columns in another order. A filter button is on each heading. It shows on hover and on focus, and always on a touch screen. Text is found with "contains". A number or a day takes a from and a to. A status takes one or more of its values. The filters that are set are listed above the table, each with a cross, and **Clear all** removes them. They narrow the rows that the page's filters leave. When the rows come 25 at a time, the instance filters every row, and "Showing 25 of" counts the rows that match. The filters are in the page's address, so a link shares them. Each heading also has a menu with **Move left**, **Move right** and **Reset columns**. A heading can also be dragged, and Alt with an arrow key moves the column. The instance keeps the order for each person who is signed in. For a reader who is not signed in, the browser keeps it. **Reset columns** goes back to the order of the person who built the page.
+
 Hiding a widget is not security. **Show this widget** and **Who can see it** in **Rules** decide what is drawn. They do not decide which rows a person receives: the table's row rules do. The **Rules** tab says so beside the Appointments table in the Fernhill example: "What rows each person receives is decided by the Appointments row rules."
 
 ## The reader's clock and the limits of a read

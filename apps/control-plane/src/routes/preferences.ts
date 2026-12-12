@@ -2,10 +2,10 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { Type } from "typebox";
 import { badRequest, conflict, forbiddenBecause, notFound } from "../kernel/errors.js";
-import { access, type RequestContext } from "../kernel/http.js";
+import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
-import { AnyObject, Id, iso, NoContent, Time } from "./shared.js";
+import { AnyObject, Id, iso, NoContent, TenantParams, Time } from "./shared.js";
 
 /**
  * A member's own settings and saved views (phase 15, P3-1, P3-4, P3-5). Each
@@ -13,9 +13,19 @@ import { AnyObject, Id, iso, NoContent, Time } from "./shared.js";
  * preference routes, listed in `PREFERENCE_ROUTES`.
  */
 
+/**
+ * A table's columns as one person likes them (#731, #735): `columns:<where>`, holding
+ * `{ order?: string[], widths?: Record<string, number> }`. `<where>` is `app/<interface>/<page>/<widget>`,
+ * `dashboard/<id>/<widget>`, or `console/<table>` for a console list; one too long for the key is
+ * shortened to a hash of it (`columnsKey` in `@volvel/widgets`).
+ */
+const COLUMNS_KEY = "columns:[a-z0-9][a-z0-9_./-]{0,111}";
+/** The settings an app's end user, or a member in an app, may keep there: a table's columns. */
+export const APP_PREFERENCE_KEY = new RegExp(`^${COLUMNS_KEY}$`);
+
 /** The settings a member may keep, by the shape of their key. Anything else is refused. */
 export const PREFERENCE_KEY =
-  /^(theme|panel|shortcuts\.single-key|editor\.[a-z][a-z-]{0,30}|density:[a-z][a-z0-9-]{0,39}|split:[a-z][a-z0-9-]{0,39}|terms\.underline|palette\.pins:(?:none|[0-9a-f-]{36})|pipelines\.view:[0-9a-f-]{36}|seen:[a-z][a-z0-9-]{0,39}|workbench:(?:none|[0-9a-f-]{36})|operator\.strip)$/;
+  /^(theme|panel|shortcuts\.single-key|editor\.[a-z][a-z-]{0,30}|density:[a-z][a-z0-9-]{0,39}|split:[a-z][a-z0-9-]{0,39}|terms\.underline|palette\.pins:(?:none|[0-9a-f-]{36})|pipelines\.view:[0-9a-f-]{36}|seen:[a-z][a-z0-9-]{0,39}|workbench:(?:none|[0-9a-f-]{36})|operator\.strip|columns:[a-z0-9][a-z0-9_./-]{0,111})$/;
 /** The largest one value may be, written out. */
 export const MAX_PREFERENCE_BYTES = 4096;
 /** The most settings one member keeps, and the most views of one list. */
@@ -149,6 +159,179 @@ export function preferenceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .where("member_id", "=", member)
             .where("key", "=", params.key)
             .execute(),
+        );
+        return reply.code(204).send(null);
+      },
+    );
+
+    // ----- The same store as an app sees its people (#731) -----
+    // An app's end user keeps their own settings in `end_user_preference`; a member signed in to
+    // an app keeps theirs in `member_preference`, the same as in the console. Only the keys an app
+    // writes (`APP_PREFERENCE_KEY`) are taken, with the same limits.
+
+    /** Whose settings these are: an end user of the tenant, or a member. Anyone else keeps none. */
+    const personOf = (ctx: RequestContext, tenantId: string) => {
+      const { principal } = ctx;
+      if (principal.type === "end_user" && principal.id) {
+        if (principal.tenantId !== undefined && principal.tenantId !== tenantId) {
+          throw notFound("The tenant");
+        }
+        return { kind: "end_user" as const, id: principal.id };
+      }
+      if (principal.type === "member" && principal.id) {
+        if (principal.appTenantId !== undefined && principal.appTenantId !== tenantId) {
+          throw notFound("The tenant");
+        }
+        return { kind: "member" as const, id: principal.id };
+      }
+      return undefined;
+    };
+    const keeper = (ctx: RequestContext, tenantId: string) => {
+      const person = personOf(ctx, tenantId);
+      if (!person) {
+        throw forbiddenBecause("Settings belong to a person, so this needs a sign-in.");
+      }
+      return person;
+    };
+    const appKey = (key: string) => {
+      if (!APP_PREFERENCE_KEY.test(key))
+        throw badRequest(`"${key}" is not a setting an app keeps.`);
+    };
+    const APP_ACCESS = access.custom(
+      "The caller's own: an end user of the tenant keeps theirs, and a member theirs. No one else keeps any.",
+    );
+
+    app.get(
+      "/tenants/:t/session/preferences",
+      {
+        config: { access: APP_ACCESS, rateLimit: guestLimit },
+        schema: {
+          summary: "The caller's own settings, as the tenant's apps keep them",
+          description:
+            "For apps: what a person keeps between browsers, such as the order of a table's columns. An end user's are their own; a member's are the ones `/me/preferences` lists. Empty for anyone not signed in.",
+          tags: ["end users"],
+          params: TenantParams,
+          response: { 200: listOf(Preference) },
+        },
+      },
+      async ({ ctx, params }) => {
+        const person = personOf(ctx, params.t);
+        if (!person) return { items: [] };
+        const rows =
+          person.kind === "end_user"
+            ? await db
+                .selectFrom("end_user_preference")
+                .select(["key", "value", "updated_at"])
+                .where("end_user_id", "=", person.id)
+                .orderBy("key")
+                .execute()
+            : await db
+                .selectFrom("member_preference")
+                .select(["key", "value", "updated_at"])
+                .where("member_id", "=", person.id)
+                .where("key", "like", "columns:%")
+                .orderBy("key")
+                .execute();
+        return {
+          items: rows.map((row) => ({
+            key: row.key,
+            value: row.value,
+            updatedAt: iso(row.updated_at),
+          })),
+        };
+      },
+    );
+
+    app.put(
+      "/tenants/:t/session/preferences/:key",
+      {
+        config: { access: APP_ACCESS, preference: true, rateLimit: guestLimit },
+        schema: {
+          summary: "Keep one of the caller's own settings in an app",
+          description:
+            "A preference of the caller's own: no audit entry. Only the keys an app writes are kept: `columns:<where>`.",
+          tags: ["end users"],
+          params: Type.Object({ t: Id, key: Type.String({ maxLength: 120 }) }),
+          body: Type.Object({ value: Type.Unknown() }),
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params, body }, reply) => {
+        const person = keeper(ctx, params.t);
+        appKey(params.key);
+        if (body.value === undefined) throw badRequest("A setting needs a value.");
+        if (size(body.value) > MAX_PREFERENCE_BYTES) {
+          throw badRequest(`A setting may be at most ${MAX_PREFERENCE_BYTES} bytes.`);
+        }
+        const value = JSON.stringify(body.value);
+        await ctx.keepPreference(async (keep) => {
+          if (person.kind === "member") {
+            const kept = await keep
+              .selectFrom("member_preference")
+              .select((eb) => eb.fn.countAll<string>().as("count"))
+              .where("member_id", "=", person.id)
+              .where("key", "!=", params.key)
+              .executeTakeFirstOrThrow();
+            if (Number(kept.count) >= MAX_PREFERENCES) {
+              throw conflict(`A person keeps at most ${MAX_PREFERENCES} settings.`);
+            }
+            await keep
+              .insertInto("member_preference")
+              .values({ member_id: person.id, key: params.key, value })
+              .onConflict((oc) =>
+                oc.columns(["member_id", "key"]).doUpdateSet({ value, updated_at: new Date() }),
+              )
+              .execute();
+            return;
+          }
+          const kept = await keep
+            .selectFrom("end_user_preference")
+            .select((eb) => eb.fn.countAll<string>().as("count"))
+            .where("end_user_id", "=", person.id)
+            .where("key", "!=", params.key)
+            .executeTakeFirstOrThrow();
+          if (Number(kept.count) >= MAX_PREFERENCES) {
+            throw conflict(`A person keeps at most ${MAX_PREFERENCES} settings.`);
+          }
+          await keep
+            .insertInto("end_user_preference")
+            .values({ end_user_id: person.id, key: params.key, value })
+            .onConflict((oc) =>
+              oc.columns(["end_user_id", "key"]).doUpdateSet({ value, updated_at: new Date() }),
+            )
+            .execute();
+        });
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.delete(
+      "/tenants/:t/session/preferences/:key",
+      {
+        config: { access: APP_ACCESS, preference: true, rateLimit: guestLimit },
+        schema: {
+          summary: "Forget one of the caller's own settings in an app",
+          description: "The app's default applies again. No audit entry.",
+          tags: ["end users"],
+          params: Type.Object({ t: Id, key: Type.String({ maxLength: 120 }) }),
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params }, reply) => {
+        const person = keeper(ctx, params.t);
+        appKey(params.key);
+        await ctx.keepPreference((keep) =>
+          person.kind === "member"
+            ? keep
+                .deleteFrom("member_preference")
+                .where("member_id", "=", person.id)
+                .where("key", "=", params.key)
+                .execute()
+            : keep
+                .deleteFrom("end_user_preference")
+                .where("end_user_id", "=", person.id)
+                .where("key", "=", params.key)
+                .execute(),
         );
         return reply.code(204).send(null);
       },

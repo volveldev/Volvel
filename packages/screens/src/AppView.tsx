@@ -1,9 +1,16 @@
 import type { ActingUser, Page } from "@volvel/manifest";
 import { filtersOf } from "@volvel/manifest/parts";
 import { Button, Closing, Dialog, pageIconOf, SideSheet, Tabs } from "@volvel/ui";
+import { columnsKey } from "@volvel/widgets";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import type { NavigateTo } from "./actions.tsx";
-import { filtersFromSearch, searchWithFilters } from "./filterAddress.ts";
+import {
+  columnFiltersFromSearch,
+  filtersFromSearch,
+  searchWithColumnFilters,
+  searchWithFilters,
+} from "./filterAddress.ts";
+import { type ColumnsStore, useColumnOrder } from "./keptColumns.ts";
 import { overlayWidth } from "./layout.ts";
 import { type Address, Stepper, tabsOfAddress, type useAddress } from "./navigation.tsx";
 import { PageView } from "./PageView.tsx";
@@ -42,6 +49,7 @@ function PageOf({
   onActed,
   tabs,
   ask,
+  columns,
 }: {
   over?: boolean;
   overRecord?: string;
@@ -60,6 +68,8 @@ function PageOf({
   tabs?: { open: Readonly<Record<string, string>>; choose(widget: string, tab: string): void };
   /** The question an action asks, kept in the address (the page on screen; not one over it). */
   ask?: { open: string | undefined; set(ref: string | undefined): void };
+  /** Where a person's order of a table's columns is kept, and the app's place in its keys. */
+  columns?: { store: ColumnsStore; at: string } | undefined;
 }) {
   const client = useMemo(() => clientFor(page.id, record), [clientFor, page.id, record]);
   const roles = useMemo(
@@ -77,6 +87,13 @@ function PageOf({
           filters.map((one) => one.name),
         )
       : {},
+  );
+  // A table's filters by column: in the address too, for the page on screen (#731).
+  const [columnFilters, setColumnFilters] = useState(() =>
+    kept ? columnFiltersFromSearch(window.location.search) : {},
+  );
+  const columnOrder = useColumnOrder(columns?.store, (widget) =>
+    columnsKey("app", columns?.at ?? "", page.id, widget),
   );
   const keep = (next: FilterValues) => {
     if (!kept) return;
@@ -98,6 +115,23 @@ function PageOf({
         setValues(next);
         keep(next);
       }}
+      columnFilters={{
+        value: columnFilters,
+        set: (widget, filters) => {
+          setColumnFilters((now) => {
+            const { [widget]: _left, ...rest } = now;
+            return filters.length > 0 ? { ...rest, [widget]: filters } : rest;
+          });
+          if (!kept) return;
+          // Replaced, as the page's filters are: Back is not for undoing a letter typed.
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `${window.location.pathname}${searchWithColumnFilters(window.location.search, widget, filters)}${window.location.hash}`,
+          );
+        },
+      }}
+      {...(columnOrder ? { columnOrder } : {})}
       pages={pages}
       foldKey={foldKey}
       {...(tabs && kept ? { tabs } : {})}
@@ -131,6 +165,7 @@ export function AppView({
   clientFor,
   appKey,
   empty,
+  columns,
 }: {
   nav: ReturnType<typeof useAddress>;
   pages: readonly Page[];
@@ -141,6 +176,11 @@ export function AppView({
   /** Names the app for what a page remembers (a folded section). */
   appKey: string;
   empty?: ReactNode;
+  /**
+   * Where each person's order of a table's columns is kept (#731), and the app's place in its
+   * keys (its interface's path). Left out, nothing is kept.
+   */
+  columns?: { store: ColumnsStore; at: string };
 }) {
   const { address, go, stepping, step, choose } = nav;
   // An action that ran on any page on screen makes every page on screen read again.
@@ -162,6 +202,7 @@ export function AppView({
       onActed={() => setChanged((count) => count + 1)}
       {...(!over ? { tabs: { open: tabsOfAddress(address), choose } } : {})}
       {...(!over ? { ask: { open: address.own?.ask, set: nav.ask } } : {})}
+      {...(columns ? { columns } : {})}
       {...(record ? { record } : {})}
       {...(over ? { over } : {})}
       {...(!over && overRecord ? { overRecord } : {})}

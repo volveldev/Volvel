@@ -38,6 +38,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
   end_user_token: SIGN_INS,
   app_session: SIGN_INS,
   app_handoff: SIGN_INS,
+  end_user_preference:
+    "End users' own settings in apps, such as the order of a table's columns: each person's own, kept by the instance they use.",
   app_domain:
     "Hostnames registered for apps: a name points at one instance. Register it again where the tenant arrives.",
   scim_token:

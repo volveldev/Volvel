@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, useLoad } from "../../api.ts";
 import { Loading } from "../../kit/LoadState.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
+import { columnsPreferences } from "../../prefs.ts";
 import { navigate } from "../../router.tsx";
 import { useViewer } from "../../viewer.ts";
 import { DeviceSwitch, VIEWPORTS } from "./BuilderHeader.tsx";
@@ -119,6 +120,8 @@ export function AppPreview({
                 registry={views}
                 clientFor={clientFor}
                 appKey={`preview.${path}`}
+                // The member's own order of a table's columns: the one the published app keeps for them.
+                columns={{ store: columnsPreferences, at: path }}
               />
             </div>
           </>

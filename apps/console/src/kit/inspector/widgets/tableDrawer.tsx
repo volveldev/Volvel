@@ -205,7 +205,7 @@ export function TableColumnsSection({ env, bare, ...source }: TableSectionProps)
   );
 }
 
-/** LOOK: row height, rows at a time, what an empty table says, stripes. */
+/** LOOK: row height, rows at a time, what an empty table says, stripes, and what readers may change. */
 export function TableLookSection({ env, bare }: TableSectionProps) {
   const config = env.config;
   const height = config.rowHeight === "compact" ? "compact" : "comfortable";
@@ -285,6 +285,21 @@ export function TableLookSection({ env, bare }: TableSectionProps) {
         label="Stripe rows"
         checked={config.stripes === true}
         onChange={(next) => put("stripes", next || undefined, "changing stripes")}
+      />
+      {/* On unless turned off: a table saved before these were here has both on. */}
+      <ToggleRow
+        label="Viewers can filter by column"
+        checked={config.filterByColumn !== false}
+        onChange={(next) =>
+          put("filterByColumn", next ? undefined : false, "changing filters by column")
+        }
+      />
+      <ToggleRow
+        label="Viewers can rearrange columns"
+        checked={config.rearrangeColumns !== false}
+        onChange={(next) =>
+          put("rearrangeColumns", next ? undefined : false, "changing rearranging columns")
+        }
       />
     </Section>
   );

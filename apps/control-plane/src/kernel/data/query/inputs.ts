@@ -16,7 +16,7 @@ import {
   widgetRegistry,
 } from "@volvel/manifest";
 import { QueryRefused } from "@volvel/sql";
-import type { ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
+import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";
@@ -34,6 +34,7 @@ import {
   withData,
 } from "../rows.js";
 import { onSource, sourceTable } from "../sources.js";
+import { filteredSql, visualConditionsOf } from "./column-filters.js";
 import {
   dayAfter,
   type FilterValues,
@@ -150,6 +151,11 @@ export interface ReadRequest {
   size?: number;
   /** A table's rows in the order of this column (`-name` for descending): the whole table's, not the page's. */
   sort?: string;
+  /**
+   * A table's rows narrowed by its reader's filters by column (#731), over every row the page's
+   * filters leave: the count is of the rows they leave, as the reader may see them.
+   */
+  columnFilters?: readonly ColumnFilter[];
   /** Where whoever looks is, as an IANA time zone: what a time's day is, for rows grouped by day. */
   zone?: string;
   /** With `only`: read the rows behind one group of that summary, by the groups' names. */
@@ -1128,6 +1134,30 @@ export async function readWidget(
         },
       };
     }
+    // The reader's filters by column narrow what the page's filters leave (#731).
+    const columnFilters =
+      declared.shape === "rows" && request.columnFilters && request.columnFilters.length > 0
+        ? request.columnFilters
+        : undefined;
+    if (columnFilters && "visual" in input.source) {
+      // Only by what the widget reads: a filter on a column it does not send would tell of it.
+      const read = input.source.visual.columns;
+      const unread = read ? columnFilters.find((one) => !read.includes(one.column)) : undefined;
+      if (unread) {
+        throw badRequest("The table can't be filtered by that.", [
+          { path: "/filter", message: `the widget does not read "${unread.column}"` },
+        ]);
+      }
+      input = {
+        ...input,
+        source: {
+          visual: {
+            ...input.source.visual,
+            filters: [...(input.source.visual.filters ?? []), ...visualConditionsOf(columnFilters)],
+          },
+        },
+      };
+    }
     // Rows kept together by a column: it leads their order, and within a group they are as asked.
     let lead: RowsGroup | undefined;
     let leadType = "text";
@@ -1196,10 +1226,27 @@ export async function readWidget(
     }
     if (declared.shape === "approvals")
       throw badRequest("An approvals input has no table to read.");
-    const asked = await inputQuery(kernel, at, input, page, {
+    let asked = await inputQuery(kernel, at, input, page, {
       shape: declared.shape,
       ...(lead ? { lead } : {}),
     });
+    // A saved query's rows are filtered as its result, by the columns it answers with.
+    if (columnFilters && !("visual" in input.source)) {
+      const needs = await checkFor(kernel, tenantId, workspaceId, asked.text).catch((error) => {
+        throw error instanceof QueryRefused ? refusal(error) : error;
+      });
+      const known = asked.columns;
+      const unknown = known ? columnFilters.find((one) => !known.includes(one.column)) : undefined;
+      if (unknown) {
+        throw badRequest("The table can't be filtered by that.", [
+          { path: "/filter", message: `the query answers with no column "${unknown.column}"` },
+        ]);
+      }
+      asked = {
+        ...asked,
+        ...filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters),
+      };
+    }
     const size = declared.shape === "record" ? 1 : pageOf(widget, request.size);
     const result = await run(asked, { limit: size, offset }).catch((error) => {
       // A chosen or own row the caller may not read is told as one that is not there.

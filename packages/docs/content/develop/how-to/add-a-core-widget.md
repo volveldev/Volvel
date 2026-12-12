@@ -108,7 +108,7 @@ A widget does not fetch. Volvel reads each input under the viewer's permissions 
 
 | Shape | What the view gets |
 | --- | --- |
-| `rows` | Rows of a table or a query, a page at a time, with `more`, `total`, `groups`, `sortBy` and `sorted`. |
+| `rows` | Rows of a table or a query, a page at a time, with `more`, `total`, `groups`, `sortBy`, `sorted`, `filterBy`, `filtered`, `filteredOnServer` and `filtering`. |
 | `summary` | Rows gathered into groups with a value for each group, or one line of values with no groups. It may carry `previous` and a `trend`. A summary says how many values it takes and how many breakdowns. |
 | `record` | One row. |
 | `approvals` | The steps of the workspace's flows that wait for a decision. A widget that reads it is read for a member only. |

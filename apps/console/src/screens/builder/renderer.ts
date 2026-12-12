@@ -21,6 +21,7 @@ export {
   movedAside,
   PageView,
   placed,
+  useColumnOrder,
   viewRegistry,
 } from "@volvel/screens";
 export { corePack } from "@volvel/widgets-core/views";

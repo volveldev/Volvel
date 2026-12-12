@@ -15,6 +15,7 @@
  * contract growing, for every widget.
  */
 
+import type { ColumnFilter } from "./columns.js";
 import { readerLocale, usableLocale } from "./locale.js";
 
 /** Where a widget is offered. A dashboard only reads. */
@@ -540,6 +541,20 @@ export interface RowsData {
   /** The order the rows were read in, when `sortBy` set one. */
   sorted?: { column: string; descending: boolean };
   /**
+   * Sets the reader's filters by column (#731), which narrow what the page's filters leave. The
+   * host keeps them (in the page's address, so a link shares them) and gives them back as
+   * `filtered`. Rows that come a page at a time are then filtered by the server, over every row,
+   * and `filteredOnServer` says so; rows that are all here are filtered by the view. Left out on
+   * a host that keeps none: the view may keep its own.
+   */
+  filterBy?: (filters: readonly ColumnFilter[]) => void;
+  /** The reader's filters by column, as `filterBy` last set them. */
+  filtered?: readonly ColumnFilter[];
+  /** The rows given are already narrowed by `filtered`, by the server, over every row: the view does not filter them again. */
+  filteredOnServer?: boolean;
+  /** A read narrowed by the newest `filtered` is on its way: the rows given are from before it. */
+  filtering?: boolean;
+  /**
    * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */
@@ -801,6 +816,15 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   tab?: { open: string | undefined; choose: (tab: string) => void };
   /** A filter widget's (`role: "filters"`): what is set now, and how to set it. */
   filters?: FilterHost;
+  /**
+   * For a table: the order of its columns that the person looking keeps (#731), and how to keep
+   * another. `order` is by column name, and is left out when they keep none; `set(undefined)`
+   * goes back to the author's order. Absent on a host that keeps none, and in a frame.
+   */
+  columns?: {
+    order: readonly string[] | undefined;
+    set: (order: readonly string[] | undefined) => void;
+  };
 }
 
 /** What a filter widget is given: the page's values of its filters, and a way to change them. */
@@ -1008,5 +1032,6 @@ export interface WidgetPack<View = unknown> {
   views: Readonly<Record<string, View>>;
 }
 
+export * from "./columns.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";

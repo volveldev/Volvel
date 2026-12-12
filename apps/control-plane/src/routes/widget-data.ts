@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { DataInput, FilterBinding } from "@volvel/manifest";
-import { choiceWords } from "@volvel/widgets";
+import { type ColumnFilter, choiceWords, columnFiltersProblem } from "@volvel/widgets";
 import { Type } from "typebox";
 import { resolveFilters } from "../kernel/data/query/filters.js";
 import { readWidget } from "../kernel/data/query/inputs.js";
@@ -95,6 +95,13 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "A rows input of a table in the order of this column (`-name` for descending), over all its rows.",
               }),
             ),
+            filter: Type.Optional(
+              Type.String({
+                maxLength: 4000,
+                description:
+                  'A rows input of a table narrowed by its reader\'s filters by column, as a JSON list, over every row the page\'s filters leave: `[{"column":"client","op":"contains","value":"eva"}]`. `op` is `contains`, `in` (a list), `gte`, `lte` (a number or a day) or `between` (`[from, to]`, both included). The count with the first page is of the rows they leave.',
+              }),
+            ),
             zone: Type.Optional(
               Type.String({
                 minLength: 1,
@@ -153,6 +160,18 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             throw badRequest("The filters must be JSON.");
           }
         }
+        let columnFilters: ColumnFilter[] | undefined;
+        if (query.filter !== undefined) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(query.filter);
+          } catch {
+            throw badRequest("`filter` must be JSON.");
+          }
+          const problem = columnFiltersProblem(parsed);
+          if (problem) throw badRequest(`\`filter\`: ${problem}.`);
+          columnFilters = parsed as ColumnFilter[];
+        }
         let behind: Record<string, unknown> | undefined;
         if (query.behind !== undefined) {
           if (query.input === undefined) {
@@ -208,6 +227,7 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ...(behind ? { behind } : {}),
           ...(chosen ? { chosen } : {}),
           ...(query.sort !== undefined ? { sort: query.sort } : {}),
+          ...(columnFilters && columnFilters.length > 0 ? { columnFilters } : {}),
           ...(query.zone !== undefined ? { zone: query.zone } : {}),
           ...(query.size !== undefined && query.input !== undefined ? { size: query.size } : {}),
           ...(query.draft === "1" || query.draft === "true" ? { draft: true } : {}),

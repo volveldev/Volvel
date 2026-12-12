@@ -27,6 +27,7 @@ export {
   valueFor as filterValueOf,
 } from "./filters.ts";
 export { type FrameSource, frameUrl, setFrameSource } from "./frameSource.ts";
+export { type ColumnsStore, columnsStore, useColumnOrder } from "./keptColumns.ts";
 export {
   copyId,
   duplicated,

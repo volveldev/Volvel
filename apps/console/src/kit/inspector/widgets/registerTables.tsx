@@ -95,7 +95,15 @@ registerDrawer(TABLE, {
   tab: "display",
   group: "Look",
   order: 2,
-  hides: ["groupRows", "rowHeight", "pageSize", "empty", "stripes"],
+  hides: [
+    "groupRows",
+    "rowHeight",
+    "pageSize",
+    "empty",
+    "stripes",
+    "filterByColumn",
+    "rearrangeColumns",
+  ],
   render: (env) => <TableLookSection env={env} bare />,
 });
 
