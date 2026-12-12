@@ -35,6 +35,11 @@ const TONE_CLASS: Record<Tone, string> = {
 /**
  * A status: a chip with a dot, as the boards draw it. Its tone is the widget's (`badges`); with
  * none, the color the column gives the value, drawn as a tint with that color's dot.
+ *
+ * Its baseline is its words' baseline (#732): the dot is centered apart (`self-center`), so the
+ * chip lines up with the text beside it in a table's row, a list or a phone row, as a word would.
+ * Its height is a 16 px line and 3 px above and below, 22 px as the boards draw it, at any
+ * `--vx-type-scale`: never more than the row's own line, so a row with a chip is no taller.
  */
 export function DotBadge({
   tone,
@@ -48,7 +53,7 @@ export function DotBadge({
   const tinted = tone === undefined && color !== undefined;
   return (
     <span
-      className={`inline-flex h-[22px] items-center gap-[5px] rounded-full px-2 text-meta font-medium whitespace-nowrap forced-colors:border forced-colors:border-[CanvasText] ${
+      className={`inline-flex items-baseline gap-[5px] rounded-full px-2 py-[3px] text-meta leading-4 font-medium whitespace-nowrap forced-colors:border forced-colors:border-[CanvasText] ${
         tinted ? "text-ink" : TONE_CLASS[tone ?? "neutral"]
       }`}
       style={
@@ -57,7 +62,7 @@ export function DotBadge({
     >
       <span
         aria-hidden="true"
-        className="size-1.5 shrink-0 rounded-full bg-current"
+        className="size-1.5 shrink-0 self-center rounded-full bg-current"
         style={tinted ? { backgroundColor: color } : undefined}
       />
       {children}
