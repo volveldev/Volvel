@@ -37,6 +37,7 @@ import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
 import { readPayload, startRun } from "../kernel/execution/runs.js";
 import { downstreamOf, keptNodes, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
+import { folderTitles, placeOf } from "../kernel/folders.js";
 import { draftManifests, markAhead } from "../kernel/git.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -103,6 +104,14 @@ const DraftSummary = Type.Object({
   renamedFrom: Type.Optional(
     Type.String({ description: "The path the resource has now, when the draft renames it." }),
   ),
+  folder: Type.String({
+    description:
+      'The folder the draft puts it in: its path up to the last `/`, `""` at the top of the workspace (decision 0031).',
+  }),
+  folderTitle: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "The title that folder's `folder.yaml` will give it once the drafts are deployed. Null at the top, and for a folder with no file or no title.",
+  }),
   updatedByType: Type.String(),
   updatedById: NullableId,
   updatedAt: Time,
@@ -199,10 +208,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         title: string | null;
       },
       of: { ownership: string; path: string } | undefined,
+      titles: ReadonlyMap<string, string | null>,
     ) => ({
       path: row.path,
       key: row.key,
       title: row.title,
+      ...placeOf(row.path, titles),
       ...(of && of.path !== row.path && !row.deleted ? { renamedFrom: of.path } : {}),
       kind: row.kind,
       schemaVersion: row.schema_version,
@@ -298,9 +309,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   .execute()
               ).map((row) => [row.key, row.body as Record<string, unknown>]),
         );
+        const titles = await folderTitles(db, workspace.id, { drafts: true });
         return {
           items: rows.map((row) => ({
-            ...summarize(row, owned.get(row.key)),
+            ...summarize(row, owned.get(row.key), titles),
             // A dashboard is named in its body until a title is set apart from it.
             ...(row.kind === "dashboard" &&
             !row.deleted &&
@@ -563,7 +575,11 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("key", "=", row.key)
           .executeTakeFirst();
         return {
-          ...summarize(row, owned.get(row.key)),
+          ...summarize(
+            row,
+            owned.get(row.key),
+            await folderTitles(db, workspace.id, { drafts: true }),
+          ),
           body: row.body,
           about: describeChange(
             row.kind,
@@ -698,7 +714,11 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         });
         const owned = await ownership(workspace.id, [saved.draft.key]);
         return {
-          ...summarize(saved.draft, owned.get(saved.draft.key)),
+          ...summarize(
+            saved.draft,
+            owned.get(saved.draft.key),
+            await folderTitles(db, workspace.id, { drafts: true }),
+          ),
           body: saved.draft.body,
           ...(saved.schemaTaskId ? { schemaTaskId: saved.schemaTaskId } : {}),
           ...(saved.problems ? { problems: saved.problems } : {}),
@@ -1002,7 +1022,11 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }),
         );
         const owned = await ownership(workspace.id, [saved.draft.key]);
-        return summarize(saved.draft, owned.get(saved.draft.key));
+        return summarize(
+          saved.draft,
+          owned.get(saved.draft.key),
+          await folderTitles(db, workspace.id, { drafts: true }),
+        );
       },
     );
 

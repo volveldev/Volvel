@@ -58,6 +58,7 @@ import { executionRoutes } from "./routes/execution.js";
 import { figuresRoutes } from "./routes/figures.js";
 import { flowSampleRoutes } from "./routes/flow-samples.js";
 import { flowRoutes } from "./routes/flows.js";
+import { folderRoutes } from "./routes/folders.js";
 import { gitRoutes } from "./routes/git.js";
 import { healthRoutes } from "./routes/health.js";
 import { iconRoutes, instanceIcon } from "./routes/icons.js";
@@ -385,6 +386,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(appRoutes(kernel));
       await api.register(workerRoutes(kernel));
       await api.register(searchRoutes(kernel));
+      await api.register(folderRoutes(kernel));
       await api.register(preferenceRoutes(kernel));
       await api.register(batchRoutes(kernel));
       await api.register(compareRoutes(kernel));

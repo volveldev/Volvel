@@ -12,6 +12,7 @@ import {
 import { badRequest, conflict, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash } from "../kernel/execution/basis.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
+import { folderTitles, placeOf } from "../kernel/folders.js";
 import { access, reachedFromInside, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { refuseWorkspaceModelProblems } from "../kernel/models.js";
@@ -143,6 +144,14 @@ const Resource = Type.Object({
     description:
       "Where it is kept: `repository` when it is defined in code, or for a model or a pipeline's file last deployed from the repository's files (`volvel deploy`, CI, a git sync pull); `console` otherwise. One kept in the repository is changed there, or taken over in the console.",
   }),
+  folder: Type.String({
+    description:
+      'The folder it is in: its path up to the last `/`, `""` at the top of the workspace (decision 0031).',
+  }),
+  folderTitle: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "The title that folder's `folder.yaml` gives it. Null at the top, and for a folder with no file or no title.",
+  }),
   version: Type.Integer(),
   body: AnyObject,
   updatedAt: Time,
@@ -160,7 +169,11 @@ interface ResourceRow {
   body: Record<string, unknown>;
   updated_at: Date;
 }
-const toResource = (row: ResourceRow, workspace: WorkspaceRef) => ({
+const toResource = (
+  row: ResourceRow,
+  workspace: WorkspaceRef,
+  titles: ReadonlyMap<string, string | null>,
+) => ({
   id: row.id,
   kind: row.kind,
   schemaVersion: row.schema_version,
@@ -171,6 +184,7 @@ const toResource = (row: ResourceRow, workspace: WorkspaceRef) => ({
   workspace: workspace.slug,
   ownership: row.ownership,
   keptIn: keptInOf(row),
+  ...placeOf(row.path, titles),
   version: row.version,
   body: row.body,
   updatedAt: iso(row.updated_at),
@@ -741,7 +755,8 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Resources in a workspace",
           description:
-            "What is deployed in the workspace, by path and kind, with whether the console or a repository manages each.",
+            "What is deployed in the workspace, by path and kind, with whether the console or a repository manages each, and the folder each is in with that folder's title. " +
+            "A folder is a part of a path: `inventory/reorder` is in the folder `inventory`, and its optional `folder.yaml` gives it a title (decision 0031). `GET …/folders` answers the tree.",
           tags: ["resources"],
           params: WorkspaceParams,
           querystring: Type.Object({ kind: Type.Optional(Type.String()) }),
@@ -750,8 +765,11 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         const workspace = ctx.workspace as WorkspaceRef;
-        const rows = await resourcesOf(db, params.w, query.kind || undefined);
-        return { items: rows.map((row) => toResource(row, workspace)) };
+        const [rows, titles] = await Promise.all([
+          resourcesOf(db, params.w, query.kind || undefined),
+          folderTitles(db, params.w),
+        ]);
+        return { items: rows.map((row) => toResource(row, workspace, titles)) };
       },
     );
 
@@ -773,7 +791,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const found = await resolveResource(db, workspace.id, resourcePath(params));
         if (!found) throw notFound("The resource");
         ctx.moved = found.alias;
-        return toResource(found.resource, workspace);
+        return toResource(found.resource, workspace, await folderTitles(db, workspace.id));
       },
     );
 
@@ -905,7 +923,13 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         });
         return reply
           .code(result.created ? 201 : 200)
-          .send(toResource(result.resource as ResourceRow, workspace));
+          .send(
+            toResource(
+              result.resource as ResourceRow,
+              workspace,
+              await folderTitles(db, workspace.id),
+            ),
+          );
       },
     );
 

@@ -1,3 +1,4 @@
+import { sql } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 
 /** How long the path a renamed resource had keeps answering. */
@@ -188,6 +189,39 @@ export function aliasHeaders(alias: AliasUse): Record<string, string> {
     "volvel-resource-moved": alias.now,
     warning: `299 - "${alias.path} was renamed to ${alias.now}. The old path stops answering on ${alias.expiresAt.toISOString().slice(0, 10)}."`,
   };
+}
+
+/**
+ * Where a folder that is no longer there went (decision 0031, section 8): a folder has no alias
+ * of its own, but each resource that moved with it left one. The old path of a resource in the
+ * folder, `inventory/reorder`, answers for `stock/reorder`, so the folder `inventory` is now
+ * `stock`. The newest such alias says it, while it lasts. Undefined when no alias says.
+ */
+export async function folderMovedTo(
+  db: Db | Trx,
+  workspaceId: string,
+  folder: string,
+): Promise<AliasUse | undefined> {
+  const prefix = `${folder}/`;
+  const rows = await db
+    .selectFrom("resource_alias as alias")
+    .innerJoin("resource", "resource.id", "alias.resource_id")
+    .select(["alias.path", "alias.created_at", "alias.expires_at", "resource.path as now"])
+    .where("alias.workspace_id", "=", workspaceId)
+    .where("alias.expires_at", ">", new Date())
+    // `starts_with` takes the folder as it is: `_` and `%` are parts of paths, not patterns.
+    .where(sql<boolean>`starts_with(alias.path, ${prefix})`)
+    .orderBy("alias.created_at", "desc")
+    .limit(50)
+    .execute();
+  for (const row of rows) {
+    const rest = row.path.slice(prefix.length);
+    if (!row.now.endsWith(`/${rest}`)) continue;
+    const now = row.now.slice(0, row.now.length - rest.length - 1);
+    if (now === folder) continue;
+    return { path: folder, now, createdAt: row.created_at, expiresAt: row.expires_at };
+  }
+  return undefined;
 }
 
 /** Forgets the aliases that have run out: their paths answer nothing already. */
