@@ -4,6 +4,7 @@ import { commandOf, USAGE } from "./commands.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { bootstrapAdmin, recoverOperator } from "./kernel/bootstrap.js";
 import { setWorkerUserMode } from "./kernel/execution/isolation.js";
+import { convertPipelineFiles } from "./kernel/folder-files.js";
 import { rekey, rekeyDataRole, rekeyIfRotating } from "./kernel/rekey.js";
 import { S3ObjectStore } from "./storage.js";
 import { version } from "./version.js";
@@ -71,6 +72,8 @@ if (command.run === "migrate") {
 const readOnlyAtStart = await database.readOnly().catch(() => false);
 if (!readOnlyAtStart) await database.queue.start();
 const app = await buildApp({ database, storage, version, config, logLevel: config.logLevel });
+// An instance upgraded from 0.12 has pipeline files deployed: they are folder files now.
+if (!readOnlyAtStart) await convertPipelineFiles(database.router.platform(), app.log);
 const writer = createWriter({
   database,
   kernel: app.kernel,

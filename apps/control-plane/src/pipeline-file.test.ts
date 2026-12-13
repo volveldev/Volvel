@@ -10,6 +10,8 @@ import {
   renderResourceFiles,
 } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { contentHash } from "./kernel/execution/basis.js";
+import { convertPipelineFiles } from "./kernel/folder-files.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -262,6 +264,118 @@ describe("a pipeline's file from before 0.13 (decision 0031)", () => {
     expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).body.body).toEqual({
       description: "Visits, counted.",
     });
+  });
+
+  test("an instance upgraded from 0.12.2 makes its deployed pipeline files folder files at start, before any deploy", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
+    // What 0.12.2 left: the kind `pipeline` at the folder's path, its history the same, and a
+    // basis in step with what the repository had (a repository deploy, so a take-over can tell).
+    const was = { path: "vetbase", key: "vetbase", title: null, body: { description: "Visits." } };
+    const [row] = await t.db
+      .updateTable("resource")
+      .set({ kind: "pipeline", path: "vetbase", key: "vetbase", basis_hash: contentHash(was) })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "vetbase/folder")
+      .returning("id")
+      .execute();
+    await t.db
+      .updateTable("resource_version")
+      .set({ kind: "pipeline", path: "vetbase", key: "vetbase" })
+      .where("resource_id", "=", row?.id as string)
+      .execute();
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).status).toBe(404);
+
+    // The instance starts: the step after the migrations.
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 1, left: 0 });
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 0, left: 0 });
+    const found = await alice.get(`${ws(id)}/resources/vetbase/folder`);
+    expect(found.status, JSON.stringify(found.body)).toBe(200);
+    expect(found.body).toMatchObject({ kind: "folder", body: { description: "Visits." } });
+    const stored = await t.db
+      .selectFrom("resource")
+      .select(["id", "key", "basis_hash"])
+      .where("workspace_id", "=", id)
+      .where("path", "=", "vetbase/folder")
+      .executeTakeFirstOrThrow();
+    // The same resource, still in step with the repository.
+    expect(stored.id).toBe(row?.id);
+    expect(stored.key).toBe("vetbase/folder");
+    expect(stored.basis_hash).toBe(
+      contentHash({ ...was, path: "vetbase/folder", key: "vetbase/folder" }),
+    );
+    const history = await t.db
+      .selectFrom("resource_version")
+      .select(["kind", "path"])
+      .where("resource_id", "=", stored.id)
+      .execute();
+    expect(history.every((one) => one.kind === "folder" && one.path === "vetbase/folder")).toBe(
+      true,
+    );
+    // A deploy of the same repository is not refused as a console change.
+    const same = await deploy(id, [...STARTING, oldPipeline("Visits.")]);
+    expect(same.status, JSON.stringify(same.body)).toBe(201);
+
+    // Rename, as the console sends it: the file at its new path, read first by that path.
+    const moved = await alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [
+        {
+          kind: "model",
+          path: "vetbase/daily_visits",
+          to: "clinics/daily_visits",
+          body: model("x").body,
+        },
+        { kind: "folder", path: "vetbase/folder", to: "clinics/folder", body: found.body.body },
+      ],
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const done = await alice.post(`${ws(id)}/changes/deploy`, {
+      paths: ["clinics/daily_visits", "clinics/folder"],
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.map((one: Any) => [one.path, one.description])).toEqual([
+      ["clinics", "Visits."],
+      ["lab", null],
+    ]);
+    // Remove, as the console sends it.
+    const removed = await alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [{ kind: "folder", path: "clinics/folder", deleted: true }],
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(
+      (await alice.post(`${ws(id)}/changes/deploy`, { paths: ["clinics/folder"] })).status,
+    ).toBe(201);
+    expect((await alice.get(`${ws(id)}/resources/clinics/folder`)).status).toBe(404);
+  });
+
+  test("a pipeline file whose new path another resource has is left as it was, and still read as the folder's file", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Lab.", "lab")])).status).toBe(201);
+    await t.db
+      .updateTable("resource")
+      .set({ kind: "pipeline", path: "lab", key: "lab" })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "lab/folder")
+      .execute();
+    // 0.12 let a variable be called folder.
+    await t.db
+      .updateTable("resource")
+      .set({ path: "lab/folder", key: "lab/folder" })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "visits")
+      .execute();
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 0, left: 1 });
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.find((one: Any) => one.path === "lab")).toMatchObject({
+      description: "Lab.",
+    });
+    // Cleared, so that no other test's start finds it.
+    await t.db
+      .deleteFrom("resource")
+      .where("workspace_id", "=", id)
+      .where("kind", "=", "pipeline")
+      .execute();
   });
 
   test("migration 0143 makes its drafts, and their history, drafts of the folder's file", async () => {

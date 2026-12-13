@@ -17,6 +17,7 @@ import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { recentAuthLog } from "./kernel/auth.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { bootstrapAdmin } from "./kernel/bootstrap.js";
+import { convertPipelineFiles } from "./kernel/folder-files.js";
 import type { WorkspaceRef } from "./kernel/http.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
 import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
@@ -182,6 +183,7 @@ export async function startTestApp(
     config,
     onRoute: (route) => routes.push(route),
   });
+  await convertPipelineFiles(database.router.platform(), app.log);
   await bootstrapAdmin(app.kernel, app.log);
   await app.kernel.data.platform();
   await app.ready();
