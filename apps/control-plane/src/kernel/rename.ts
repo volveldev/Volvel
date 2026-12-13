@@ -183,7 +183,7 @@ export async function renamePathState(
     .executeTakeFirst();
   if (blocking && !isSwap(to)) {
     throw conflict(
-      `There is a draft at ${to} in the console, of another resource. Deploy or set aside that draft, then rename.`,
+      `There is a draft at ${to} in the console, of another resource. Deploy or delete that draft, then rename.`,
     );
   }
   await trx

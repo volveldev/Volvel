@@ -302,7 +302,7 @@ describe("deleting", () => {
     await t.admin.put(`${ws()}/drafts/hello/new`, script("export default async () => ({});\n"));
     expect(
       (await refusal(card("delete_resource", { kind: "script", path: "hello/new" }))).message,
-    ).toContain("was never deployed: it is only a draft. Set the draft aside instead.");
+    ).toContain("was never deployed: it is only a draft. Delete the draft instead.");
 
     await t.db
       .updateTable("resource")
@@ -329,7 +329,7 @@ describe("discarding", () => {
   test("a draft that deletes: the card says it stays; Do it discards it, audited via the assistant", async () => {
     const { summary, diff } = await card("discard_draft", { path: "hello/greet" });
     expect(summary).toBe(
-      `Set aside the draft that deletes the script \`hello/greet\`: it stays as it is deployed. ${KEPT_IN_HISTORY}`,
+      `Delete the draft that removes the script \`hello/greet\`: it stays as it is deployed. ${KEPT_IN_HISTORY}`,
     );
     const answer = await (await tool("ada", "discard_draft")).call(
       { path: "hello/greet" },
@@ -346,7 +346,7 @@ describe("discarding", () => {
     await t.admin.put(`${ws()}/drafts/orders/new`, calling("hello/new"));
     const { summary, diff } = await card("discard_draft", { path: "hello/new" });
     expect(summary).toContain(
-      "Set aside the draft of the script `hello/new`, which was never deployed: it is no longer in the workspace. The flow `orders/new` names it.",
+      "Delete the draft of the script `hello/new`, which was never deployed: it is no longer in the workspace. The flow `orders/new` names it.",
     );
     await (await tool("ada", "discard_draft")).call({ path: "hello/new" }, { proposal: diff });
     expect(await draftAt("hello/new")).toBeUndefined();

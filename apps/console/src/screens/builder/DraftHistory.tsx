@@ -121,11 +121,11 @@ export function DraftHistory({
                 >
                   <span className="text-body-sm font-medium text-ink">
                     {when(one.savedAt)}
-                    {one.reason === "set_aside" ? " · set aside" : ""}
+                    {one.reason === "set_aside" ? " · deleted" : ""}
                     <span className="font-normal text-ink-muted"> · {who(one.savedById)}</span>
                   </span>
                   <span className="text-meta text-ink-muted">
-                    {one.reason === "set_aside" ? "The draft was set aside" : did(at)}
+                    {one.reason === "set_aside" ? "The draft was deleted" : did(at)}
                   </span>
                 </button>
               </li>

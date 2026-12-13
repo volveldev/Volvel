@@ -53,7 +53,7 @@ export function DraftHistory({
               <span className="flex flex-col">
                 <span>
                   Revision <Mono>{one.revision}</Mono>{" "}
-                  {one.reason === "set_aside" ? <Tag tone="neutral">Set aside</Tag> : null}
+                  {one.reason === "set_aside" ? <Tag tone="neutral">Deleted</Tag> : null}
                 </span>
                 <span className="text-meta text-ink-subtle">saved {ago(one.savedAt)}</span>
               </span>
