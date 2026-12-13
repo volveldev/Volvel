@@ -4,6 +4,7 @@ import { matcher, rank } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
 import { runIdMatch } from "../kernel/execution/run-id.js";
 import { TAG_PATTERN } from "../kernel/execution/runs.js";
+import { READ_PERMISSION } from "../kernel/folders.js";
 import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -11,29 +12,8 @@ import { keptInOf } from "../kernel/resources.js";
 import { listOf, nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
 import { Id, NoContent, NullableString } from "./shared.js";
 
-/** What each kind of resource is read with: the permission its own list asks for. */
-const READ: Record<string, string> = {
-  script: "script:read",
-  flow: "flow:read",
-  app: "app:read",
-  interface: "interface:read",
-  table: "table:read",
-  trigger: "trigger:read",
-  schedule: "trigger:read",
-  connection: "connection:read",
-  event: "event:read",
-  doc: "doc:read",
-  variable: "variable:read",
-  // Saved queries are listed with `resource:read`, as `GET .../queries` does.
-  query: "resource:read",
-  data_source: "data_source:read",
-  // A model, and the derived table it builds, read as the model graph is (#485).
-  model: "resource:read",
-  // A folder's file (decision 0031), read as the resources in the folder are.
-  folder: "resource:read",
-  // A pipeline's file deployed before 0.13, until the next deploy makes it a folder's file.
-  pipeline: "resource:read",
-};
+/** What each kind of resource is read with, as the folder tree reads it (#761). */
+const READ = READ_PERMISSION;
 const KINDS = Object.keys(READ);
 const RUN_KINDS = ["run", "flow_run", "pipeline_run"];
 /** What each kind of run is read with, by its table, with the column its path is in. */
