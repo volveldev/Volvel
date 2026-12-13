@@ -1,4 +1,4 @@
-import { Button, CheckboxField, Notice, SelectField } from "@volvel/ui";
+import { Button, CheckboxField, IconButton, Notice, SelectField } from "@volvel/ui";
 import { X } from "lucide-react";
 import { InputForm } from "../InputDialog.tsx";
 import { between } from "../kit/format.ts";
@@ -104,9 +104,9 @@ export function FlowTestPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-title">Test the draft</h2>
-        <Button size="small" variant="quiet" aria-label="Close the test panel" onClick={onClose}>
+        <IconButton size="small" label="Close the test panel" onClick={onClose}>
           <X aria-hidden="true" size={14} />
-        </Button>
+        </IconButton>
       </div>
       <p className="m-0 text-meta text-ink-muted">
         Runs {path} as it is saved now, as a test run in this workspace. Nothing is deployed.

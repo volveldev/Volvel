@@ -1,4 +1,12 @@
-import { Button, Dialog, Popover, TextField, useKeys, useSortable } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  iconClassesOf,
+  Popover,
+  TextField,
+  useKeys,
+  useSortable,
+} from "@volvel/ui";
 import { GripVertical, Plus, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { OTHERWISE } from "../../flowCanvas.ts";
@@ -350,7 +358,7 @@ function CaseEditorOpener({
                 type="button"
                 aria-label="Close the case"
                 onClick={() => onOpen(false)}
-                className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className={iconClassesOf("quiet", "medium")}
               >
                 <X aria-hidden="true" size={16} />
               </button>

@@ -10,6 +10,7 @@ import {
   CheckboxField,
   Dialog,
   EmptyState,
+  iconClassesOf,
   Menu,
   MultiSelectField,
   Notice,
@@ -667,7 +668,7 @@ export function DashboardView({
     <Menu
       ariaLabel="More"
       align="end"
-      triggerClassName="inline-flex size-8 items-center justify-center rounded-control border border-line-control hover:bg-sunken"
+      triggerClassName={iconClassesOf("quiet", "medium")}
       label={<Ellipsis aria-hidden="true" size={16} />}
       // A dashboard the workspace keeps is named by its path and removed as a resource: those are beside Edit.
       items={menuItems.filter((one) => !resource || one.label === describeLabel)}

@@ -1,5 +1,5 @@
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { Appear } from "@volvel/ui";
+import { Appear, iconClassesOf } from "@volvel/ui";
 import { Braces, Plus, RotateCw, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -435,7 +435,7 @@ export function StepPicker({
                 type="button"
                 aria-label="Close"
                 onClick={() => onClose(true)}
-                className="border border-line-control grid size-11 shrink-0 place-items-center rounded-control text-ink-muted hover:bg-selected sm:hidden"
+                className={iconClassesOf("quiet", "own", "size-11 sm:hidden")}
               >
                 <X aria-hidden="true" size={16} />
               </button>

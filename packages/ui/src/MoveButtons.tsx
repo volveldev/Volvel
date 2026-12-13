@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
 import { useState } from "react";
-import { Button } from "./Button.tsx";
+import { IconButton } from "./Button.tsx";
 
 export interface MoveButtonsProps {
   /** What is moved, as its buttons name it: "Move Status up". */
@@ -39,24 +39,22 @@ export function MoveButtons({
   };
   return (
     <>
-      <Button
+      <IconButton
         size="small"
-        variant="quiet"
-        aria-label={`Move ${label} ${back}`}
+        label={`Move ${label} ${back}`}
         disabled={disabled || at <= 0}
         onClick={() => move(-1)}
       >
         <Back aria-hidden="true" size={14} />
-      </Button>
-      <Button
+      </IconButton>
+      <IconButton
         size="small"
-        variant="quiet"
-        aria-label={`Move ${label} ${forth}`}
+        label={`Move ${label} ${forth}`}
         disabled={disabled || at >= count - 1}
         onClick={() => move(1)}
       >
         <Forth aria-hidden="true" size={14} />
-      </Button>
+      </IconButton>
       <span role="status" className="sr-only">
         {said}
       </span>

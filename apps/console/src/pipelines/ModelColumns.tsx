@@ -7,7 +7,7 @@
  *
  * `useColumnsTab` gives the tab's end ("4 of 5 described") and its content, as `useTestsTab` does.
  */
-import { Button, Menu, Panel, Popover, SelectField } from "@volvel/ui";
+import { Button, iconClassesOf, Menu, Panel, Popover, SelectField } from "@volvel/ui";
 import { Check, ChevronDown, CircleDashed, CircleDot, KeyRound, Lock, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -864,7 +864,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
           aria-label="Show a row the default way"
           title={DISPLAY_DEFAULT}
           onClick={() => show(undefined)}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-control border border-line-control bg-transparent p-0 text-ink-muted hover:bg-hover hover:text-ink"
+          className={iconClassesOf("quiet", "own", "size-5")}
         >
           <X aria-hidden="true" size={14} />
         </button>

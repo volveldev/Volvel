@@ -1,5 +1,5 @@
 import { parse, renderText } from "@volvel/markup";
-import { Button, Notice, Skeleton } from "@volvel/ui";
+import { Button, IconButton, iconClassesOf, Notice, Skeleton } from "@volvel/ui";
 import { ArrowDown, ArrowLeft, History, SquarePen, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type ApiError, useLoadOf } from "../api.ts";
@@ -823,15 +823,14 @@ export function AssistantPanel({
     >
       <div className="flex h-12 shrink-0 items-center gap-1 border-line border-b pr-2 pl-4">
         {view === "chats" ? (
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
             onClick={() => setView("chat")}
-            aria-label="Back to the chat"
+            label="Back to the chat"
             tooltip="Back to the chat (Esc)"
           >
             <ArrowLeft aria-hidden="true" size={16} />
-          </Button>
+          </IconButton>
         ) : null}
         <h2
           ref={heading}
@@ -841,37 +840,34 @@ export function AssistantPanel({
           {title || <span className="sr-only">Loading the conversation</span>}
         </h2>
         {noPermission || view === "chats" ? null : (
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
             onClick={() => setView("chats")}
-            aria-label="Chats"
+            label="Chats"
             tooltip="Your past chats"
           >
             <History aria-hidden="true" size={16} />
-          </Button>
+          </IconButton>
         )}
         {noPermission || readOnly ? null : (
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
             onClick={() => {
               // A reply being written goes on in its own chat, listed as being written (#725).
               openAssistant(null);
               setView("chat");
             }}
-            aria-label="New chat"
-            tooltip="New chat"
+            label="New chat"
           >
             <SquarePen aria-hidden="true" size={16} />
-          </Button>
+          </IconButton>
         )}
         {closeButton ? (
           <button
             type="button"
             aria-label="Close the assistant"
             onClick={closeHelp}
-            className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "small")}
           >
             <X aria-hidden="true" size={16} />
           </button>

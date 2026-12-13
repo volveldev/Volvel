@@ -5,6 +5,7 @@ import {
   ComboboxField,
   EmptyState,
   Facts,
+  IconButton,
   JsonView,
   Notice,
   Panel,
@@ -685,12 +686,13 @@ function Groups({ base, root, audience }: { base: string; root: string; audience
               }
             />
           </div>
-          <Button
-            aria-label={`Remove mapping ${index + 1}`}
+          <IconButton
+            size="regular"
+            label={`Remove mapping ${index + 1}`}
             onClick={() => setEdited(rows.filter((_, at) => at !== index))}
           >
             <Trash2 size={16} aria-hidden="true" />
-          </Button>
+          </IconButton>
         </div>
       ))}
       <LoadMore

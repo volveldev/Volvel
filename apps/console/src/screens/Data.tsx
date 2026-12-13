@@ -22,6 +22,7 @@ import {
   Grid,
   type GridColumn,
   type GridSort,
+  iconClassesOf,
   keepsKey,
   localWall,
   Menu,
@@ -3046,7 +3047,7 @@ export function ColumnsTable({
                     <span>
                       <Menu
                         ariaLabel={`Actions for ${row.name}`}
-                        triggerClassName="border border-line-control inline-flex size-9 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+                        triggerClassName={iconClassesOf("quiet", "regular")}
                         label={<Ellipsis aria-hidden="true" size={16} />}
                         items={actionsOf(row).filter((one) => !one.disabled)}
                       />

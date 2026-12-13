@@ -12,7 +12,15 @@ import {
   setFrontmatter,
   type TermDefinition,
 } from "@volvel/docs-engine";
-import { Button, Notice, Panel, SelectField, TextAreaField, TextField } from "@volvel/ui";
+import {
+  Button,
+  IconButton,
+  Notice,
+  Panel,
+  SelectField,
+  TextAreaField,
+  TextField,
+} from "@volvel/ui";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
 
@@ -200,14 +208,13 @@ export function PageDetails({
                   }`}
                 >
                   {subject}
-                  <Button
+                  <IconButton
                     size="small"
-                    variant="quiet"
-                    aria-label={`Remove ${subject}`}
+                    label={`Remove ${subject}`}
                     onClick={() => set({ subjects: chosen.filter((one) => one !== subject) })}
                   >
                     <X size={14} aria-hidden="true" />
-                  </Button>
+                  </IconButton>
                 </li>
               ))}
             </ul>
@@ -325,15 +332,14 @@ export function PageDetails({
                   onChange={(value) => change({ short: value })}
                 />
               </div>
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
                 className="@xl:col-span-3 @xl:justify-self-end @4xl:col-span-1"
-                aria-label={`Remove ${named}`}
+                label={`Remove ${named}`}
                 onClick={() => set({ terms: terms.filter((_, index) => index !== at) })}
               >
                 <X size={14} aria-hidden="true" />
-              </Button>
+              </IconButton>
             </div>
           );
         })}
@@ -376,15 +382,14 @@ export function PageDetails({
                 placeholder="sales/orders"
                 onChange={(value) => change(kind, value)}
               />
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
                 className={at === 0 ? "md:mt-6" : ""}
-                aria-label={`Remove ${kind} ${path || at + 1}`}
+                label={`Remove ${kind} ${path || at + 1}`}
                 onClick={() => set({ about: about.filter((_, index) => index !== at) })}
               >
                 <X size={14} aria-hidden="true" />
-              </Button>
+              </IconButton>
             </div>
           );
         })}
@@ -408,14 +413,13 @@ export function PageDetails({
                 className="inline-flex items-center gap-1 rounded-control border border-line bg-sunken py-0.5 pr-1 pl-2 text-body-sm"
               >
                 {titleOf(topic)}
-                <Button
+                <IconButton
                   size="small"
-                  variant="quiet"
-                  aria-label={`Remove ${titleOf(topic)}`}
+                  label={`Remove ${titleOf(topic)}`}
                   onClick={() => set({ extends: extended.filter((one) => one !== topic) })}
                 >
                   <X size={14} aria-hidden="true" />
-                </Button>
+                </IconButton>
               </li>
             ))}
           </ul>

@@ -1,4 +1,4 @@
-import { Button, Notice } from "@volvel/ui";
+import { Button, IconButton, Notice } from "@volvel/ui";
 import { Play, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../api.ts";
@@ -246,15 +246,14 @@ function Banner({
       className="pointer-events-auto relative flex w-full max-w-3xl flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-line bg-raised py-2 pr-12 pl-3 shadow-modal"
     >
       {children}
-      <Button
+      <IconButton
         size="small"
-        variant="quiet"
-        className="absolute top-1 right-1 max-sm:h-11 max-sm:min-w-11"
-        aria-label={closeLabel}
+        className="absolute top-1 right-1 max-sm:size-11"
+        label={closeLabel}
         onClick={onClose}
       >
         <X aria-hidden="true" size={14} />
-      </Button>
+      </IconButton>
     </section>
   );
 }

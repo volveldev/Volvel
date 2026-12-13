@@ -1,5 +1,13 @@
 import { outputColumns } from "@volvel/manifest";
-import { Button, Dialog, Menu, MultiSelectField, Notice, SegmentedControl } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  iconClassesOf,
+  Menu,
+  MultiSelectField,
+  Notice,
+  SegmentedControl,
+} from "@volvel/ui";
 import { Check, CircleAlert, Ellipsis, Pencil, Play } from "lucide-react";
 import {
   lazy,
@@ -1035,7 +1043,7 @@ function OpenModel({
                 label={<Ellipsis aria-hidden="true" size={16} />}
                 ariaLabel={`More for ${path}`}
                 align="end"
-                triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+                triggerClassName={iconClassesOf("quiet", "small", "pointer-coarse:size-9")}
                 items={more}
               />
             ) : null}

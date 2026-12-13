@@ -2,6 +2,7 @@ import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Button,
   EmptyState,
+  iconClassesOf,
   Menu,
   type MenuItem,
   SelectAll,
@@ -882,7 +883,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                               ariaLabel={`Actions for ${key}`}
                               items={items}
                               align="end"
-                              triggerClassName={`border border-line-control inline-flex ${density === "compact" ? "size-6" : "size-7"} items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink`}
+                              triggerClassName={iconClassesOf(
+                                "quiet",
+                                density === "compact" ? "tiny" : "small",
+                              )}
                             />
                           ) : null}
                         </td>
@@ -969,7 +973,7 @@ export function DensityMenu({
       label={<Rows3 aria-hidden="true" size={16} />}
       ariaLabel="Row density"
       align="end"
-      triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+      triggerClassName={iconClassesOf("quiet", "small")}
       items={choices.map((choice) => ({
         label: choice[0]?.toUpperCase() + choice.slice(1),
         current: choice === density,

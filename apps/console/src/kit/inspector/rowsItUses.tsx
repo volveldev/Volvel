@@ -24,6 +24,7 @@ import {
   DrawerEditor,
   DrawerGroup,
   DrawerRow,
+  IconButton,
   MultiSelectField,
   SelectField,
   SentenceChip,
@@ -539,10 +540,9 @@ function ConstantValues({ env, input }: { env: Env; input: string }) {
               )
             }
           />
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label={`Remove the value of ${name}`}
+            label={`Remove the value of ${name}`}
             onClick={() =>
               put(
                 given.filter((_, at) => at !== index),
@@ -551,7 +551,7 @@ function ConstantValues({ env, input }: { env: Env; input: string }) {
             }
           >
             <X aria-hidden="true" size={14} />
-          </Button>
+          </IconButton>
         </div>
       ))}
       <div>

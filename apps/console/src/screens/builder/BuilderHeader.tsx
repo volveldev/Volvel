@@ -1,4 +1,4 @@
-import { Button, LimitNote, Menu, Popover, Tooltip } from "@volvel/ui";
+import { Button, IconButton, LimitNote, Menu, Popover, Tooltip } from "@volvel/ui";
 import {
   ChevronDown,
   Eye,
@@ -104,15 +104,9 @@ export function RenameField({
 /** The pencil beside the name: it renames the app where the name stands. */
 export function RenameButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button
-      size="small"
-      variant="quiet"
-      aria-label="Rename the app"
-      tooltip="Rename the app"
-      onClick={onClick}
-    >
+    <IconButton size="small" label="Rename the app" onClick={onClick}>
       <Pencil aria-hidden="true" size={14} />
-    </Button>
+    </IconButton>
   );
 }
 
@@ -340,13 +334,14 @@ export function PublishSplit({
         anchor={whole}
         wide
         trigger={
-          <Button
+          <IconButton
+            size="regular"
             variant="primary"
-            aria-label="More ways to publish"
-            className="rounded-l-none border-l border-action-ink/30 px-2"
+            label="More ways to publish"
+            className="rounded-l-none border-l border-action-ink/30"
           >
             <ChevronDown aria-hidden="true" size={14} />
-          </Button>
+          </IconButton>
         }
       >
         <div role="menu" aria-label="Publish" className="flex flex-col p-1">

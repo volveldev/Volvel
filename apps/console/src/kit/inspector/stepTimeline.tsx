@@ -6,7 +6,7 @@
  * The "Ask to confirm" card is always first and stays where it is.
  */
 
-import { useSortable } from "@volvel/ui";
+import { iconClassesOf, useSortable } from "@volvel/ui";
 import { ChevronDown, ChevronRight, GripVertical, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useState } from "react";
 
@@ -164,7 +164,11 @@ export function StepTimeline({
                     type="button"
                     aria-label={`Remove step ${n}`}
                     onClick={item.onRemove}
-                    className={`border border-line-control mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-inner text-ink-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`}
+                    className={iconClassesOf(
+                      "quiet",
+                      "own",
+                      `mr-1 size-7 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${focus}`,
+                    )}
                   >
                     <X aria-hidden="true" size={14} />
                   </button>

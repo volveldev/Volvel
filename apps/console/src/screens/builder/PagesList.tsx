@@ -1,5 +1,5 @@
 import type { Page } from "@volvel/manifest";
-import { Button, LIFTED, MoveButtons, useSortable } from "@volvel/ui";
+import { IconButton, LIFTED, MoveButtons, useSortable } from "@volvel/ui";
 import type { LucideIcon } from "lucide-react";
 import { AppWindow, File, FileText, GripVertical, PanelRight, Plus } from "lucide-react";
 import type { PageKind } from "./contract.ts";
@@ -51,16 +51,9 @@ export function PagesList({
           Pages
         </h2>
         {onAdd ? (
-          <Button
-            size="small"
-            variant="quiet"
-            aria-label="Add a page"
-            tooltip="Add a page"
-            className="-mr-1 px-1.5 text-ink-muted"
-            onClick={onAdd}
-          >
+          <IconButton size="small" label="Add a page" className="-mr-1" onClick={onAdd}>
             <Plus size={14} aria-hidden="true" />
-          </Button>
+          </IconButton>
         ) : null}
       </div>
       <ul ref={sort.list} className="m-0 flex list-none flex-col gap-0.5 p-0">

@@ -1,5 +1,11 @@
 import { LoaderCircle } from "lucide-react";
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
+import type {
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+  ReactElement,
+  ReactNode,
+  Ref,
+} from "react";
 import { Tooltip } from "./Tooltip.tsx";
 
 /**
@@ -11,6 +17,11 @@ import { Tooltip } from "./Tooltip.tsx";
  * raised (WCAG 1.4.11). `danger` is an outline with red words. A disabled
  * button keeps its outline, dimmed. `dashed` is the dashed box that stands for an add place:
  * "+ Add a step".
+ *
+ * A button that shows only an icon is exempt from the outline at rest (owner, #788): drawn with
+ * `IconButton`, or `iconClassesOf` for a trigger the kit draws itself. Its icon alone says it is a
+ * button, and a strip of outlined squares (the ⋯ menus, ✕, the toolbars) is noise beside the
+ * buttons with words. It shows its edge when it is pointed at, open or pressed.
  */
 const styles = {
   primary:
@@ -25,6 +36,35 @@ const styles = {
     "bg-attention text-canvas font-semibold hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
   dashed:
     "border border-dashed border-line-control bg-transparent text-ink-muted hover:bg-hover hover:text-ink",
+};
+
+/**
+ * An icon-only button's looks (#788). `quiet` has no edge at rest: its icon is `ink-muted`, 4.5:1 or
+ * more against canvas, surface and raised. Pointed at, it gets the `hover` fill and the ghost's
+ * `line-control` edge (3:1 or more, WCAG 1.4.11), as it does when its menu or panel is open
+ * (`aria-expanded`) or it is on (`aria-pressed`), with the `selected` fill. A keyboard's focus gets
+ * the focus ring. `danger` and `primary` keep their own looks: a red edge, a fill.
+ */
+const ICON_STYLES = {
+  quiet:
+    "border border-transparent bg-transparent text-ink-muted hover:border-line-control hover:bg-hover hover:text-ink aria-expanded:border-line-control aria-expanded:bg-selected aria-expanded:text-ink aria-pressed:border-line-control aria-pressed:bg-selected aria-pressed:text-ink",
+  danger: "border border-danger text-danger hover:bg-danger-soft",
+  primary:
+    "bg-action text-action-ink hover:brightness-110 forced-colors:border-2 forced-colors:border-[ButtonText]",
+};
+
+/**
+ * Square. `tiny` (24 px, 32 on a touch screen) is for a control inside a row or a chip, `small`
+ * (28 px, 32 on a touch screen) for a pane's toolbar, `medium` (32 px) beside a heading, `regular`
+ * the page's own control height, 36 px. `own` sets none: the call gives its size in its classes.
+ */
+const ICON_SIZES = {
+  own: "",
+  tiny: "size-6 pointer-coarse:size-8",
+  small: "size-7 pointer-coarse:size-8",
+  medium: "size-8",
+  regular: "h-control aspect-square",
+  large: "size-10",
 };
 
 /** The boards' names for the same looks, so a call reads as the board does. */
@@ -78,15 +118,44 @@ export const classesOf = (
 ) => {
   const variant =
     named in ALIASES ? ALIASES[named as keyof typeof ALIASES] : (named as keyof typeof styles);
-  return `inline-flex items-center justify-center rounded-control text-body-sm font-medium whitespace-nowrap no-underline transition-[background-color,filter] motion-fast forced-colors:border forced-colors:border-[ButtonText] forced-colors:disabled:border-[GrayText] active:brightness-95 disabled:opacity-50 disabled:pointer-events-none aria-disabled:opacity-50 aria-disabled:pointer-events-none ${SIZES[size]} ${styles[variant]} ${extra}`;
+  return `${BASE} ${SIZES[size]} ${styles[variant]} ${extra}`;
 };
 
+/**
+ * Every button's own classes. In forced colors (Windows high contrast) every button, an icon-only
+ * one too, has a `ButtonText` edge.
+ */
+const BASE =
+  "inline-flex items-center justify-center rounded-control text-body-sm font-medium whitespace-nowrap no-underline transition-[background-color,border-color,filter] motion-fast forced-colors:border forced-colors:border-[ButtonText] forced-colors:disabled:border-[GrayText] active:brightness-95 disabled:opacity-50 disabled:pointer-events-none aria-disabled:opacity-50 aria-disabled:pointer-events-none";
+
+export type IconLook = keyof typeof ICON_STYLES;
+export type IconSize = keyof typeof ICON_SIZES;
+
+/**
+ * The classes of an icon-only button (#788): for one the kit cannot draw as `IconButton`, such as a
+ * menu's trigger (`triggerClassName`) or a toggle that must stay a `<button>`.
+ */
+export const iconClassesOf = (look: IconLook = "quiet", size: IconSize = "small", extra = "") =>
+  `${BASE} shrink-0 p-0 ${ICON_SIZES[size]} ${ICON_STYLES[look]} ${extra}`;
+
 export function Button({ tooltip, keys, ...props }: ButtonProps) {
-  const drawn = <Plain {...props} />;
+  return withTooltip(
+    <Plain {...props} />,
+    tooltip,
+    keys,
+    props.href === undefined && props.disabled,
+  );
+}
+
+function withTooltip(
+  drawn: ReactElement,
+  tooltip: ReactNode,
+  keys: string | undefined,
+  disabled: boolean | undefined,
+) {
   if (tooltip === undefined) return drawn;
   // A disabled button takes no pointer or focus: a wrapper that does says why.
   // A loading button is not disabled: it keeps the focus it has while it works.
-  const disabled = props.href === undefined && props.disabled;
   return (
     <Tooltip label={tooltip} keys={keys} tapToShow={disabled === true}>
       {disabled ? (
@@ -95,9 +164,65 @@ export function Button({ tooltip, keys, ...props }: ButtonProps) {
           {drawn}
         </span>
       ) : (
-        (drawn as ReactElement)
+        drawn
       )}
     </Tooltip>
+  );
+}
+
+export type IconButtonProps = Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "aria-label" | "children"
+> & {
+  /** Its name for a screen reader, and what its tooltip says: required, as the icon says nothing. */
+  label: string;
+  /** The icon, `aria-hidden`. */
+  children: ReactElement;
+  /** Its own look: `quiet` has no edge at rest. `danger` and `primary` keep theirs. */
+  variant?: IconLook;
+  size?: IconSize;
+  /** Said when pointed at or focused, when it says more than `label` (a reason, a shortcut); `false` for none, as when another tooltip is drawn around it. */
+  tooltip?: ReactNode | false;
+  keys?: string | undefined;
+  /** A toggle: on or off, heard as pressed and drawn with the `selected` fill and its edge. */
+  pressed?: boolean;
+  loading?: boolean;
+  /** React 19 passes a ref as a prop: a popover's or a menu's trigger sets one. */
+  ref?: Ref<HTMLButtonElement>;
+};
+
+/**
+ * A button that shows only an icon (#788): square, with its name as `aria-label` and as its
+ * tooltip. It has no outline at rest; buttons with words keep theirs (#736).
+ */
+export function IconButton({
+  label,
+  children,
+  variant = "quiet",
+  size = "small",
+  tooltip,
+  keys,
+  pressed,
+  loading = false,
+  className,
+  ...rest
+}: IconButtonProps) {
+  if (label.trim() === "") throw new Error("An icon-only button needs a label: its name.");
+  return withTooltip(
+    <Plain
+      {...rest}
+      {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+      aria-label={label}
+      loading={loading}
+      look={iconClassesOf(variant, size, className)}
+    >
+      {loading ? null : children}
+    </Plain>,
+    // Its name is its tooltip, but not while disabled: a disabled button with a tooltip takes a
+    // place in the keyboard's order, which is for a reason (`tooltip`), not for its name.
+    tooltip === false ? undefined : (tooltip ?? (rest.disabled ? undefined : label)),
+    keys,
+    rest.disabled,
   );
 }
 
@@ -105,9 +230,14 @@ function Plain({
   variant = "secondary",
   size = "regular",
   loading = false,
+  look,
   children,
   ...rest
-}: Omit<ButtonProps, "tooltip" | "keys">) {
+}: Omit<ButtonProps, "tooltip" | "keys"> & {
+  /** All its classes, in place of the variant's and the size's: an icon-only button's. */
+  look?: string;
+}) {
+  const classes = (extra?: string) => look ?? classesOf(variant, size, extra);
   const label = loading ? (
     <>
       <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />
@@ -122,7 +252,7 @@ function Plain({
       <a
         {...link}
         {...(loading ? { "aria-busy": true, "aria-disabled": true } : {})}
-        className={classesOf(variant, size, className)}
+        className={classes(className)}
       >
         {label}
       </a>
@@ -148,7 +278,7 @@ function Plain({
             }
           : button.onClick
       }
-      className={classesOf(variant, size, className)}
+      className={classes(className)}
     >
       {label}
     </button>

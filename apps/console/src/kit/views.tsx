@@ -7,7 +7,16 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Button, Dialog, Menu, type MenuItem, MoveButtons, Tooltip, useFlip } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  iconClassesOf,
+  Menu,
+  type MenuItem,
+  MoveButtons,
+  Tooltip,
+  useFlip,
+} from "@volvel/ui";
 import { Bookmark, Columns3, GripVertical } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -251,7 +260,7 @@ export function ColumnsMenu({
           type="button"
           aria-label="Columns"
           onClick={() => setOpen(true)}
-          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className={iconClassesOf("quiet", "small")}
         >
           <Columns3 aria-hidden="true" size={16} />
         </button>

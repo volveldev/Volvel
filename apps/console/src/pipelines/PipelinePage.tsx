@@ -3,6 +3,8 @@ import {
   Button,
   Closing,
   Dialog,
+  IconButton,
+  iconClassesOf,
   Menu,
   type MenuItem,
   Notice,
@@ -763,7 +765,7 @@ function HeaderActions({
           label={<Ellipsis aria-hidden="true" size={16} />}
           ariaLabel={`More for ${path}`}
           align="end"
-          triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+          triggerClassName={iconClassesOf("quiet", "medium")}
           items={more}
         />
       ) : null}
@@ -1035,27 +1037,25 @@ function Columns({
       </div>
       {tablet ? (
         <div className="sticky bottom-3 left-3 z-10 mx-3 mt-auto mb-3 inline-flex self-start items-center gap-1 rounded-control border border-line bg-raised p-1 shadow-overlay">
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label="Zoom in"
+            label="Zoom in"
             disabled={zoom >= ZOOM.most}
             onClick={() => step(ZOOM.step)}
           >
             <Plus size={14} aria-hidden />
-          </Button>
-          <Button
+          </IconButton>
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label="Zoom out"
+            label="Zoom out"
             disabled={zoom <= ZOOM.least}
             onClick={() => step(-ZOOM.step)}
           >
             <Minus size={14} aria-hidden />
-          </Button>
-          <Button size="small" variant="quiet" aria-label="Fit in view" onClick={fit}>
+          </IconButton>
+          <IconButton size="small" label="Fit in view" onClick={fit}>
             <Maximize2 size={14} aria-hidden />
-          </Button>
+          </IconButton>
           <Button
             size="small"
             variant="quiet"
@@ -1641,7 +1641,7 @@ function PanelFooter({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel={`More for ${node.id}`}
             align="end"
-            triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+            triggerClassName={iconClassesOf("quiet", "medium")}
             items={more}
           />
         </span>

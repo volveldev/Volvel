@@ -30,6 +30,8 @@ import {
   Doc,
   type DropPosition,
   EmptyState,
+  IconButton,
+  iconClassesOf,
   LimitNote,
   Menu,
   Notice,
@@ -657,13 +659,13 @@ export function Docs({
                   className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
                 />
               </label>
-              <Button
-                variant="quiet"
-                aria-label={treeKey.open ? "Close every folder" : "Open every folder"}
+              <IconButton
+                size="regular"
+                label={treeKey.open ? "Close every folder" : "Open every folder"}
                 onClick={() => setTreeKey((before) => ({ n: before.n + 1, open: !before.open }))}
               >
                 <ChevronsDownUp aria-hidden="true" size={16} />
-              </Button>
+              </IconButton>
             </div>
             <div className="max-h-[70vh] overflow-y-auto p-1.5 lg:max-h-[calc(100vh-16rem)]">
               <Tree
@@ -1055,14 +1057,14 @@ function toNodes(options: {
                     event.stopPropagation();
                     options.onRename(row.id);
                   }}
-                  className="border border-line-control inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  className={iconClassesOf("quiet", "tiny")}
                 >
                   <Pencil aria-hidden size={14} />
                 </button>
                 <Menu
                   ariaLabel={`More for ${row.title}`}
                   align="end"
-                  triggerClassName="border border-line-control inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  triggerClassName={iconClassesOf("quiet", "tiny")}
                   label={<MoreHorizontal aria-hidden size={14} />}
                   items={options.menu(row)}
                 />
