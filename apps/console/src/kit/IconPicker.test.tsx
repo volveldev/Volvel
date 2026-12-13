@@ -149,3 +149,23 @@ test("an icon a site cannot draw is said, and a problem saving stays in the pick
   expect(await screen.findByText("The draft could not be saved.")).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
 });
+
+test("a note, when given, says where the icon shows; with none, nothing is said", async () => {
+  show(
+    <IconPicker
+      open
+      title="Edit the icon of Checking in"
+      value={undefined}
+      onClose={() => {}}
+      onSave={() => undefined}
+      note="A docs site does not draw the icon of this folder."
+    />,
+  );
+  expect(
+    await screen.findByText("A docs site does not draw the icon of this folder."),
+  ).toBeTruthy();
+  cleanup();
+  picker(undefined);
+  await screen.findByRole("dialog");
+  expect(document.querySelector("[data-icon-note]")).toBeNull();
+});

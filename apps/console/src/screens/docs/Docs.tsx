@@ -735,6 +735,7 @@ export function Docs({
         value={iconOf ? folderIconOf(iconOf) : undefined}
         onClose={() => setIconOf(undefined)}
         onSave={(icon) => (iconOf ? saveIcon(iconOf, icon) : undefined)}
+        note={iconOf && !drawnBySite(data, iconOf.path) ? NOT_DRAWN : undefined}
       />
       <MoveDialog
         row={moving}
@@ -895,6 +896,19 @@ async function send(root: string, changes: readonly Change[]) {
     changes: batchOf(changes, (path) => revision.get(path)),
   });
 }
+
+/** Said in the icon picker of a folder whose icon no docs site draws. */
+export const NOT_DRAWN =
+  "A docs site does not draw the icon of this folder. The console shows it in the folder tree.";
+
+/**
+ * Whether a docs site draws a folder's icon: only for a folder directly inside the folder a site
+ * serves, on its home page and in its menu of collections (`badge` in `@volvel/docs-site`).
+ */
+export const drawnBySite = (list: DocsList, folder: string) =>
+  list.apps.some(
+    (app) => folder.startsWith(`${app.docs}/`) && !folder.slice(app.docs.length + 1).includes("/"),
+  );
 
 /** A folder's icon: its file's, or before 0.13 its own page's, until the file has one. */
 export function folderIconOf(row: DocRow): string | undefined {

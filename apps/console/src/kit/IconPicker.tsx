@@ -77,6 +77,7 @@ export function IconPicker({
   onClose,
   onSave,
   icons = DOCS_ICON_NAMES,
+  note,
 }: {
   open: boolean;
   title: string;
@@ -87,6 +88,8 @@ export function IconPicker({
   onSave: (icon: string | undefined) => Promise<string | undefined> | string | undefined;
   /** The icons to offer. Left out, every icon a docs site can draw. */
   icons?: readonly string[];
+  /** Said above the grid: where the icon shows, when that is not where the person may expect. */
+  note?: string | undefined;
 }) {
   const id = useId();
   const [query, setQuery] = useState("");
@@ -271,6 +274,11 @@ export function IconPicker({
       }
     >
       <div className="flex min-w-0 flex-col gap-3" data-icon-picker="">
+        {note ? (
+          <p className="m-0 text-body-sm text-ink-muted" data-icon-note="">
+            {note}
+          </p>
+        ) : null}
         {unknown ? (
           <Notice tone="attention">
             The icon now, <code className="font-mono text-code-sm">{current}</code>, is not one a
