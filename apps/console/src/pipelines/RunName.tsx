@@ -25,6 +25,17 @@ export function RunName({
       <span className={`min-w-0 font-mono [overflow-wrap:anywhere] ${className}`}>{path}</span>
     );
   }
+  if (cut) {
+    // In a row, the title and the path keep to one line: the path gives way first, then the title.
+    return (
+      <span className={`flex min-w-0 items-baseline gap-x-1.5 ${className}`}>
+        <span className="min-w-0 shrink truncate font-sans">{named.title}</span>
+        <span className="min-w-0 shrink-[1000] font-mono text-code font-normal text-ink-muted">
+          {path}
+        </span>
+      </span>
+    );
+  }
   return (
     <span className={`inline min-w-0 [overflow-wrap:anywhere] ${className}`}>
       <span className="font-sans">{named.title}</span>{" "}
