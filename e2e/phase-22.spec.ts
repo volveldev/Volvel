@@ -338,7 +338,7 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
     .click();
   await owner.getByRole("menuitem", { name: /Remove the site's app/ }).click();
   await expect(owner.getByRole("dialog")).toContainText("The site stops being served");
-  await say(owner, "Delete");
+  await say(owner, "Remove");
   await expect.poll(() => draftOf(owner, W, `${ROOT}-site`)).toBe("removed");
 
   // The removals are deployed.
