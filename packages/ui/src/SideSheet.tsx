@@ -1,6 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { iconClassesOf } from "./Button.tsx";
 import { firstField } from "./Dialog.tsx";
 import { InOverlay } from "./overlay.ts";
 import { useOpening } from "./presence.tsx";
@@ -244,10 +245,7 @@ export function SideSheet({
                   ) : null}
                 </div>
               </div>
-              <Base.Close
-                aria-label="Close"
-                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
-              >
+              <Base.Close aria-label="Close" className={iconClassesOf("quiet", "medium")}>
                 <X aria-hidden="true" size={16} />
               </Base.Close>
             </div>

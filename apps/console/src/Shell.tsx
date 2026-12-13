@@ -1373,9 +1373,7 @@ export function Shell({
                   aria-expanded={assistantShown}
                   aria-keyshortcuts={isMac() ? "Meta+J" : "Control+J"}
                   data-assistant-button=""
-                  className={`relative flex size-8 border border-line-control shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
-                    assistantShown ? "bg-surface text-ink" : "text-ink-muted"
-                  }`}
+                  className={iconClassesOf("quiet", "own", "relative size-8 md:size-7")}
                 >
                   <Sparkles aria-hidden="true" size={16} />
                   {replyDot ? (
