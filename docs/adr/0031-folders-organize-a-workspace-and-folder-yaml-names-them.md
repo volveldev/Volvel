@@ -1,6 +1,6 @@
 # Decision 0031: folders organize a workspace, and `folder.yaml` names them
 
-Status: **proposed**. The owner decided open decisions 1, 2, 3, 4 and 6 on 2026-12-12 (see the end). Decision 5 is taken as recommended, and it is the owner's to change.
+Status: **accepted**, 2026-12-12, by the owner, with the answers to its open decisions at the end. For 0.13.0 (#770).
 Date: 2026-12-12.
 Prompted by: the owner's decisions of 2026-12-12 for 0.13.0 (milestone "v0.13.0: workspace folders").
 Amends: decision 0027 (a pipeline is a folder of models and an optional `pipeline.yaml`), all of it but point 4. Decision 0028 (pipeline views are fixed layouts), section 3. The rule that the console does not rename a resource defined in the repository's code (`cannotRename`, `apps/console/src/screens/ResourceIdentity.tsx:31-40`), for a move of a folder.
