@@ -372,7 +372,7 @@ function InputSummary(props: ScriptSettingsProps) {
             aria-expanded={shown}
             onClick={() => setShown(!shown)}
           >
-            {shown ? "Hide schema" : "See schema"}
+            {shown ? "Hide schema" : "Show schema"}
           </Button>
         ) : null}
       </div>
