@@ -1,22 +1,27 @@
 import {
   Button,
-  CheckboxField,
   CodeField,
+  checkValue,
   EmptyState,
+  type JsonSchema,
+  Kbd,
   MultiSelectField,
   Notice,
   Panel,
+  SchemaForm,
   SelectField,
+  type TabItem,
   Tabs,
   TextField,
 } from "@volvel/ui";
-import { useEffect, useRef, useState } from "react";
+import { Play } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
-import { CodeEditor, type Marker } from "../editor/CodeEditor.tsx";
+import { CodeEditor, type CodeEditorHandle, type Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
-import { InputForm, withoutMasked } from "../InputDialog.tsx";
+import { inputErrors, withoutMasked } from "../InputDialog.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
@@ -25,8 +30,9 @@ import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { ago } from "../kit/format.ts";
-import { formatCombo, useShortcut } from "../kit/keys.ts";
+import { keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
+import { useWide } from "../kit/layout.tsx";
 import { ProductionNotice } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
@@ -45,8 +51,18 @@ import { STEP_ICONS } from "./builder/widgetIcons.ts";
 import { LimitsFields, NO_USES, type Uses, useCodeChoices } from "./CodeSettings.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
 import { RepositorySource } from "./RepositorySource.tsx";
-import { ResourceIdentity } from "./ResourceIdentity.tsx";
-import { ScriptRunPanel } from "./Runs.tsx";
+import {
+  CodeBar,
+  type DraftsChoice,
+  EditorMenu,
+  EditorState,
+  KeptInputs,
+  PathTitle,
+  RunDraft,
+  startTestRun,
+  TestResult,
+} from "./ScriptEditorParts.tsx";
+import { draftChanges, draftWords } from "./scriptEditor.ts";
 import { SCRIPT_STARTERS, untouchedStarter } from "./starters.ts";
 
 const STARTER = `import { type ScriptContext, z } from "@volvel/sdk";
@@ -254,6 +270,8 @@ interface DraftDetail {
   change: "create" | "update" | "delete" | "take_over";
   deleted: boolean;
   body: ScriptBody;
+  /** When it was last saved. */
+  updatedAt?: string;
 }
 interface DraftRow extends Omit<DraftDetail, "body"> {
   updatedAt: string;
@@ -336,6 +354,7 @@ export function ScriptEditor({
         setBody(saved.body);
       }
       setState("draft");
+      setSavedAt(saved.updatedAt ?? new Date().toISOString());
       setReadingFailed(undefined);
       setReading(saved.schemaTaskId);
       clearRecovery(recoveryKey);
@@ -348,23 +367,39 @@ export function ScriptEditor({
       const refused = takenText(error);
       if (refused) setPathTaken(refused);
       else setProblem(failureText(error));
-      setFields((error as ApiError).fields ?? []);
-      setBuildIssues(buildIssuesOf(error));
+      const placed = (error as ApiError).fields ?? [];
+      setFields(placed);
+      const issues = buildIssuesOf(error);
+      setBuildIssues(issues);
+      // A setting that was refused is shown where it is set, and code that does not build in Problems.
+      if (placed.some((field) => field.path.startsWith("/body/"))) setPaneTab("settings");
+      else if (issues.length > 0) setPaneTab("problems");
     },
   });
   const { dirty } = draft;
-  // The last input it was tried with, kept while the editor is open.
+  // The input in the test tab, kept while the editor is open, and what was wrong with it.
   const [testInput, setTestInput] = useState<unknown>({});
-  const [testAll, setTestAll] = useState(false);
+  const [inputProblems, setInputProblems] = useState<Record<string, string>>({});
+  const [testProblem, setTestProblem] = useState<string>();
+  const [drafts, setDrafts] = useState<DraftsChoice>("own");
   const [testRun, setTestRun] = useState<string>();
-  // The test pane holds the input form above the result: a new run brings its result into view.
+  // The test tab holds the input above the result: a new run brings its result into view.
   const resultTop = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (testRun) resultTop.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    if (testRun) resultTop.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [testRun]);
-  // The test pane's tab, and the run's own tab, stay as chosen from one run to the next.
-  const [paneTab, setPaneTab] = useKeptChoice("editor.pane", "result");
-  const [runTab, setRunTab] = useKeptChoice("editor.run", "logs");
+  // The right panel's tab, and what the result shows, stay as chosen from one run to the next.
+  const [keptTab, setPaneTab] = useKeptChoice("editor.pane", "test");
+  const [resultView, setResultView] = useKeptChoice("editor.result", "returned");
+  const [wrap, setWrap] = usePreference<boolean>("editor.wrap", false);
+  const codeHandle = useRef<CodeEditorHandle | null>(null);
+  // When the draft was last saved, for "Saved 2m ago" in the header.
+  const [savedAt, setSavedAt] = useState<string>();
+  // What is deployed at this path, to say the draft's changes: null when nothing is.
+  const [deployed, setDeployed] = useState<{ version: number; body: ScriptBody } | null>();
+  const [deploys, setDeploys] = useState(0);
+  // Beside the code the right panel fills the height and its tab scrolls; under it, the page does.
+  const wide = useWide(1024);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [buildIssues, setBuildIssues] = useState<{ file: string; line: number; message: string }[]>(
     [],
@@ -435,7 +470,10 @@ export function ScriptEditor({
           // saved from here, so a removal decided earlier is never undone by an autosave.
           const resource = await api.get<{ body: ScriptBody }>(`${root}/resources/${opened}`);
           open(resource.body, "removed", found.revision);
-        } else open(found.body, "draft", found.revision);
+        } else {
+          open(found.body, "draft", found.revision);
+          if (current) setSavedAt(found.updatedAt);
+        }
       } catch (error) {
         if ((error as ApiError).status !== 404) throw error;
         const resource = await api.get<{ ownership: string; body: ScriptBody }>(
@@ -449,13 +487,48 @@ export function ScriptEditor({
     };
   }, [root, opened, about, draft.reset, again]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again after a deploy or a reload
+  useEffect(() => {
+    if (!opened) {
+      setDeployed(null);
+      return;
+    }
+    let live = true;
+    api.get<{ version: number; body: ScriptBody }>(`${root}/resources/${opened}`).then(
+      (found) =>
+        live &&
+        setDeployed(
+          typeof found?.version === "number" ? { version: found.version, body: found.body } : null,
+        ),
+      (error) => live && setDeployed((error as ApiError).status === 404 ? null : undefined),
+    );
+    return () => {
+      live = false;
+    };
+  }, [root, opened, again, deploys]);
+  // The draft's changes to what is deployed, counted as the person sees them.
+  const changes = useMemo(
+    () => (body && deployed ? draftChanges(deployed.body, body) : undefined),
+    [body, deployed],
+  );
+  // The runs of this script, for the Runs tab and its count.
+  const runsUrl =
+    kind === "script" && opened
+      ? `${root}/runs?${new URLSearchParams({ script: opened, limit: "20" })}`
+      : null;
+  const runs = useLoad<{ items: ScriptRunRow[]; nextCursor: string | null }>(runsUrl);
+  const reloadRuns = runs.reload;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new test run is a new row
+  useEffect(() => {
+    if (testRun) void reloadRuns();
+  }, [testRun]);
+
   // ⌘S or Ctrl+S saves the draft, from anywhere on the page. It saves what was typed a moment
   // ago too: the text is read from the hook, not from the last render.
   const saveShortcut = useRef<() => void>(() => {});
   useShortcut("save", () => saveShortcut.current());
   // ⌘↵ or Ctrl+Enter runs the draft, from anywhere in the editor.
   const runShortcut = useRef<() => void>(() => {});
-  const inputPane = useRef<HTMLDivElement>(null);
   useShortcut("run", () => runShortcut.current(), { enabled: kind === "script" });
 
   // Changes not saved are not lost by a click elsewhere, Back, or closing the tab.
@@ -631,43 +704,6 @@ export function ScriptEditor({
   saveShortcut.current =
     readOnly || busy || (!draft.isDirty() && state !== "new") ? () => {} : () => void save();
 
-  /** Runs the draft with this input. What the server refuses is thrown, for the form to place. */
-  const test = async (input: unknown) => {
-    setTestInput(input);
-    if ((dirty || state === "new") && !(await save())) return;
-    setBusy(true);
-    try {
-      const started = await api.post<{ runId: string }>(`${root}/test-runs`, {
-        script: path,
-        input,
-        ...(testAll ? { withAllDrafts: true } : {}),
-      });
-      setBuildIssues([]);
-      setTestRun(started.runId);
-      setPaneTab("result");
-    } catch (error) {
-      const issues = buildIssuesOf(error);
-      if (issues.length > 0) {
-        setBuildIssues(issues);
-        setPaneTab("problems");
-      }
-      throw error;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // The shortcut is the Run button: one path, with what the test pane holds now, validated and
-  // saved first as the button does. Where the form is not drawn there is nothing to press, and the
-  // last input is used.
-  runShortcut.current = readOnly
-    ? () => {}
-    : () => {
-        const press = inputPane.current?.querySelector<HTMLButtonElement>('button[type="submit"]');
-        if (press) press.click();
-        else void test(testInput).catch((error) => setProblem(failureText(error)));
-      };
-
   /** The schema the input form is drawn from: the one read from the code, or the one written. */
   const inputSchema = (() => {
     if (body.schemaSource === "code") return body.input as Record<string, unknown> | undefined;
@@ -677,6 +713,58 @@ export function ScriptEditor({
       return undefined;
     }
   })();
+  const drawnSchema: JsonSchema =
+    inputSchema && Object.keys(inputSchema).length > 0 ? (inputSchema as JsonSchema) : {};
+
+  /**
+   * Runs the draft with the input in the test tab: checked against the schema first, and the draft
+   * saved first. The header's Run draft, the test tab's and ⌘↵ all come here.
+   */
+  const runDraft = async () => {
+    if (readOnly || kind !== "script" || busy) return;
+    setTestProblem(undefined);
+    setInputProblems({});
+    let input = testInput;
+    if (!isPlainValue(input)) {
+      setPaneTab("test");
+      setTestProblem("The input is not valid JSON.");
+      return;
+    }
+    if (input === undefined && (drawnSchema.type === "object" || !inputSchema)) input = {};
+    const wrong = Object.keys(drawnSchema).length > 0 ? checkValue(drawnSchema, input) : {};
+    if (Object.keys(wrong).length > 0) {
+      setInputProblems(wrong);
+      setPaneTab("test");
+      setTestProblem("Some of the input is not what it takes. See the fields.");
+      return;
+    }
+    if ((dirty || state === "new") && !(await save())) return;
+    setBusy(true);
+    try {
+      const started = await startTestRun(root, draft.value()?.path ?? path, input, drafts);
+      setBuildIssues([]);
+      setTestRun(started.runId);
+      setPaneTab("test");
+    } catch (error) {
+      const issues = buildIssuesOf(error);
+      if (issues.length > 0) {
+        setBuildIssues(issues);
+        setPaneTab("problems");
+      } else {
+        const placed = inputErrors(error);
+        setInputProblems(placed);
+        setTestProblem(
+          Object.keys(placed).length > 0
+            ? "Some of the input is not what it takes. See the fields."
+            : failureText(error),
+        );
+        setPaneTab("test");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  runShortcut.current = readOnly ? () => {} : () => void runDraft();
 
   const settings = (
     <div className="flex flex-col gap-3">
@@ -849,37 +937,74 @@ export function ScriptEditor({
     </div>
   );
 
-  const trying = (
-    <div className="flex flex-col gap-3">
+  const testTab = (
+    <div className="flex flex-col gap-4">
       {readOnly ? (
         <p className="m-0 text-ink-muted">
           This script is not run from here. Run it from{" "}
           <Link to={`${link}/scripts/${path}`}>its page</Link>, or edit it in the dev workspace.
         </p>
       ) : (
-        <div ref={inputPane} className="flex flex-col gap-3">
-          <InputForm
-            // Drawn again when the schema changes, starting from the last input.
-            key={`${JSON.stringify(inputSchema ?? null)}:${formKey}`}
-            schema={inputSchema}
-            initial={testInput}
-            action={dirty || state === "new" ? "Save and run" : "Run the draft"}
-            onSubmit={test}
+        <>
+          <section aria-label="Input" className="flex flex-col gap-2">
+            <h3 className="m-0 text-label text-ink-subtle uppercase">Input</h3>
+            {testProblem ? <Notice tone="danger">{testProblem}</Notice> : null}
+            {/* The Fields / JSON switch is as wide as its words, not the panel. */}
+            <div className="min-w-0 [&>div>fieldset]:self-start">
+              <SchemaForm
+                // Drawn again when the schema changes, or an input is put in it, from the last input.
+                key={`${JSON.stringify(inputSchema ?? null)}:${formKey}`}
+                schema={drawnSchema}
+                value={testInput}
+                errors={inputProblems}
+                onChange={(next) => {
+                  setTestInput(next);
+                  setInputProblems({});
+                }}
+              />
+            </div>
+            <span className="flex flex-wrap items-center gap-x-1 text-meta text-ink-muted">
+              {body.schemaSource === "code"
+                ? "The fields come from the input the code exports."
+                : Object.keys(drawnSchema).length > 0
+                  ? "The fields come from the input schema in Settings."
+                  : "The code says nothing of its input, so it is given as JSON."}
+              <KeptInputs
+                root={root}
+                path={path || "new"}
+                current={() => (isPlainValue(testInput) ? (testInput ?? {}) : {})}
+                onChoose={(input) => {
+                  setTestInput(input);
+                  setInputProblems({});
+                  setFormKey((n) => n + 1);
+                }}
+              />
+            </span>
+          </section>
+          <RunDraft
+            busy={working}
+            drafts={drafts}
+            onDrafts={setDrafts}
+            onRun={() => void runDraft()}
           />
-          <CheckboxField
-            name="with-all-drafts"
-            label="Build with all drafts"
-            checked={testAll}
-            onChange={setTestAll}
-            hint="Off: this script's draft and the drafts it names. On: every draft of the workspace, so another draft that does not build stops the test."
-          />
-          <p className="m-0 text-body-sm text-ink-muted">
-            Runs the script as its draft has it, on a worker, without deploying anything.{" "}
-            <kbd className="rounded-inner border border-line px-1 font-mono text-tag">
-              {formatCombo("Mod+Enter")}
-            </kbd>
-          </p>
-        </div>
+          <div ref={resultTop} className="scroll-mt-2 border-line border-t pt-3">
+            {testRun ? (
+              <TestResult
+                key={testRun}
+                root={root}
+                link={link}
+                runId={testRun}
+                view={resultView === "log" ? "log" : "returned"}
+                onView={setResultView}
+                onLocation={(at) => setReveal({ line: at.line, column: at.column, at: Date.now() })}
+              />
+            ) : (
+              <p className="m-0 text-meta text-ink-muted">
+                Run the draft to see what it returns, and its log, here.
+              </p>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
@@ -888,11 +1013,12 @@ export function ScriptEditor({
   const ownIssues = buildIssues.filter((issue) => issue.file === `${path}.${kind}.ts`);
   const problemCount =
     markers.filter((marker) => marker.severity === "error").length + ownIssues.length;
-  const codeArea = (height: string) =>
-    fromRepository ? (
-      <RepositorySource root={root} path={path} />
-    ) : (
-      <div className="relative h-full">
+  const codeArea = fromRepository ? (
+    <RepositorySource root={root} path={path} />
+  ) : (
+    <div className="flex h-[60dvh] min-h-[20rem] flex-col overflow-hidden rounded-control border border-line lg:h-full lg:min-h-0">
+      <CodeBar wrap={wrap} onWrap={setWrap} onFind={() => codeHandle.current?.find()} />
+      <div className="relative min-h-0 flex-1 [&_[data-well]]:rounded-none [&_[data-well]]:border-0">
         <ApplyingNotice applying={applying} />
         <CodeEditor
           label={`Source of ${path || `the new ${about.noun}`}`}
@@ -901,7 +1027,9 @@ export function ScriptEditor({
           declarations={declarations}
           value={body.source?.code ?? ""}
           readOnly={readOnly}
-          height={height}
+          height="100%"
+          wrap={wrap}
+          handle={codeHandle}
           onRun={kind === "script" ? () => runShortcut.current() : undefined}
           onSave={readOnly ? undefined : () => saveShortcut.current()}
           onMarkers={setMarkers}
@@ -912,10 +1040,64 @@ export function ScriptEditor({
           }}
         />
       </div>
-    );
+    </div>
+  );
+
+  const tabs: TabItem[] = [
+    ...(kind === "script" ? [{ id: "test", label: "Test", content: testTab }] : []),
+    { id: "settings", label: "Settings", content: settings },
+    ...(fromRepository
+      ? []
+      : [
+          {
+            id: "problems",
+            label: "Problems",
+            ...(problemCount > 0 ? { count: problemCount } : {}),
+            content: (
+              <CodeProblemList
+                markers={markers}
+                build={ownIssues}
+                onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
+              />
+            ),
+          },
+        ]),
+    ...(kind === "script"
+      ? [
+          {
+            id: "runs",
+            label: "Runs",
+            // A list that goes on past its first page says so: never fewer runs than there are.
+            ...(runs.data
+              ? runs.data.nextCursor
+                ? { note: `${runs.data.items.length}+` }
+                : { count: runs.data.items.length }
+              : {}),
+            content: opened ? (
+              <RecentRuns root={root} link={link} path={opened} />
+            ) : (
+              <p className="m-0 text-ink-muted">A script that is saved lists its runs here.</p>
+            ),
+          },
+        ]
+      : []),
+  ];
+  const paneTab = tabs.some((tab) => tab.id === keptTab)
+    ? keptTab
+    : keptTab === "result" && kind === "script"
+      ? "test"
+      : (tabs[0]?.id as string);
+
+  const deployedVersion = deployed ? deployed.version : undefined;
+  const draftSaid =
+    state === "draft" || state === "new"
+      ? state === "new"
+        ? undefined
+        : { ...draftWords(changes), never: deployed === null }
+      : undefined;
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-3">
       {backTo ? (
         <Link
           to={`${link}/flows/edit/${backTo}${backStep ? `?step=${encodeURIComponent(backStep)}` : ""}`}
@@ -927,18 +1109,28 @@ export function ScriptEditor({
       <PageHeader
         compact
         mono={Boolean(opened)}
-        title={opened ? path : `New ${about.noun}`}
+        title={opened ? <PathTitle path={path} /> : `New ${about.noun}`}
         state={
-          <>
-            {removed ? <DraftMark draft="removed" /> : <StatePill state={state} />}
-            {dirty ? <StatePill state="unsaved" /> : null}
-            <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
-          </>
+          removed ? (
+            <DraftMark draft="removed" />
+          ) : state === "repository" ? (
+            <StatePill state="repository" />
+          ) : (
+            <EditorState
+              deployed={Boolean(deployed)}
+              draft={draftSaid}
+              saving={draft.saving}
+              dirty={dirty && editable}
+              savedAt={state === "draft" ? savedAt : undefined}
+            >
+              <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
+            </EditorState>
+          )
         }
         actions={
           <>
-            {/* Something deployed can be given to an agent; a draft cannot, until it is. */}
-            {kind === "script" && opened ? (
+            {/* Read only, something deployed can still be given to an agent. */}
+            {readOnly && kind === "script" && opened ? (
               <OfferButton
                 root={root}
                 kind="script"
@@ -960,48 +1152,59 @@ export function ScriptEditor({
             {readOnly ? null : (
               <div className="flex items-center gap-2">
                 {opened && state !== "new" ? (
-                  <ResourceIdentity
+                  <EditorMenu
                     root={root}
                     link={link}
-                    label="Name and path"
-                    row={{ path: opened, kind, ownership: state === "repository" ? "code" : "ui" }}
-                    unsaved={dirty}
-                    onDone={(next) => {
+                    kind={kind}
+                    noun={about.noun}
+                    path={opened}
+                    state={
+                      state === "repository"
+                        ? "repository"
+                        : state === "draft"
+                          ? "draft"
+                          : "deployed"
+                    }
+                    deployedVersion={deployedVersion}
+                    dirty={dirty}
+                    busy={working}
+                    onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
                       else setState("draft");
                     }}
-                  />
-                ) : null}
-                {opened && state !== "new" ? (
-                  <RemoveDraftButton
-                    root={root}
-                    kind={kind}
-                    path={opened}
-                    noun={about.noun}
-                    state={state}
-                    disabled={working}
-                    onDone={(did) =>
+                    onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)
                     }
                   />
                 ) : null}
-                <Button
-                  variant="primary"
-                  loading={working}
-                  disabled={!dirty && state !== "new"}
-                  onClick={save}
-                >
-                  Save draft
-                </Button>
-                {state === "draft" && !dirty && opened ? (
+                {kind === "script" ? (
+                  <Button
+                    loading={working}
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    tooltip={`Run draft (${keysOf("run")})`}
+                    onClick={() => void runDraft()}
+                  >
+                    <Play aria-hidden="true" size={14} /> Run draft{" "}
+                    <span aria-hidden="true" className="hidden md:inline">
+                      <Kbd>{keysOf("run")}</Kbd>
+                    </span>
+                  </Button>
+                ) : null}
+                {state === "new" ? (
+                  <Button variant="primary" loading={working} onClick={save}>
+                    Save draft
+                  </Button>
+                ) : state === "draft" && opened ? (
                   <DeployMenu
                     root={root}
                     link={link}
                     path={opened}
-                    disabled={working}
+                    primary
+                    disabled={working || dirty}
                     onDeployed={() => {
                       setState("deployed");
                       draft.know(undefined);
+                      setDeploys((n) => n + 1);
                     }}
                   />
                 ) : null}
@@ -1146,113 +1349,44 @@ export function ScriptEditor({
           <Link to={`${link}/release`}>See what would change</Link>
         </Notice>
       ) : null}
-      {/* panel-allowed: a disclosure, drawn as a panel. */}
-      <details
-        className="rounded-panel border border-line bg-surface"
-        // A script's settings wait (its code is what is written first, and it was below the fold at
-        // 1440x900); they open for what is not a script, and for a schema that was refused.
-        open={kind !== "script" || fieldError("/body/input") !== undefined}
-      >
-        <summary className="cursor-pointer px-4 py-2 font-medium">
-          Settings
-          <span className="ml-2 font-normal text-meta text-ink-muted">
-            {kind === "script"
-              ? "What it does, its limits, what it uses, its input and whether flows can pick it"
-              : ""}
-          </span>
-        </summary>
-        <div className="border-line border-t p-4">{settings}</div>
-      </details>
-      {kind === "script" && !fromRepository ? (
-        <SplitPane
-          id="script-editor"
-          label="Resize the code and the test pane"
-          initial={70}
-          className="h-[calc(100dvh-13rem)] min-h-[30rem]"
-          first={codeArea("100%")}
-          second={
-            <Panel
-              aria-label="Test pane"
-              className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto  p-4"
-            >
-              {trying}
-              <div ref={resultTop} className="scroll-mt-2">
-                <Tabs
-                  label="What the test run gave"
-                  value={paneTab}
-                  onChange={setPaneTab}
-                  tabs={[
-                    {
-                      id: "result",
-                      label: "Result",
-                      content: testRun ? (
-                        <div className="flex flex-col gap-4">
-                          <ScriptRunPanel
-                            key={testRun}
-                            root={root}
-                            link={link}
-                            runId={testRun}
-                            tab={runTab}
-                            onTab={setRunTab}
-                            onLocation={(at) =>
-                              setReveal({ line: at.line, column: at.column, at: Date.now() })
-                            }
-                          />
-                          <PublishedEvents root={root} runId={testRun} />
-                        </div>
-                      ) : (
-                        <p className="m-0 text-ink-muted">
-                          Run the draft to see what it returns, and its log, here.
-                        </p>
-                      ),
-                    },
-                    {
-                      id: "problems",
-                      label: problemCount > 0 ? `Problems (${problemCount})` : "Problems",
-                      content: (
-                        <CodeProblemList
-                          markers={markers}
-                          build={ownIssues}
-                          onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
-                        />
-                      ),
-                    },
-                    {
-                      id: "runs",
-                      label: "Runs",
-                      content: opened ? (
-                        <RecentRuns root={root} link={link} path={opened} />
-                      ) : (
-                        <p className="m-0 text-ink-muted">
-                          A script that is saved lists its runs here.
-                        </p>
-                      ),
-                    },
-                  ]}
-                />
-              </div>
-            </Panel>
-          }
-        />
-      ) : (
-        <>
-          {codeArea("34rem")}
-          {fromRepository ? null : (
-            <section aria-label="Problems" className="flex flex-col gap-2">
-              <h2 className="m-0 text-label text-ink-subtle uppercase">
-                {problemCount > 0 ? `Problems (${problemCount})` : "Problems"}
-              </h2>
-              <CodeProblemList
-                markers={markers}
-                build={ownIssues}
-                onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
-              />
-            </section>
-          )}
-        </>
-      )}
+      <SplitPane
+        id="script-editor"
+        label="Resize the code and the right panel"
+        initial={62}
+        minFirst={320}
+        minSecond={340}
+        className="lg:h-[calc(100dvh-8.5rem)] lg:min-h-[30rem]"
+        first={codeArea}
+        second={
+          <Panel
+            aria-label={kind === "script" ? "Test pane" : "Settings and problems"}
+            className={`flex min-w-0 flex-col p-0 [&_[role=tablist]]:px-2 ${wide ? "min-h-0 flex-1" : ""}`}
+          >
+            <Tabs
+              label={`What to do with this ${about.noun}`}
+              value={paneTab}
+              onChange={setPaneTab}
+              fill={wide}
+              tabs={tabs.map((tab) => ({
+                ...tab,
+                content: <div className="p-4">{tab.content}</div>,
+              }))}
+            />
+          </Panel>
+        }
+      />
     </section>
   );
+}
+
+/**
+ * Whether a value from the input form can be sent: the form gives back something else for JSON
+ * that does not read.
+ */
+function isPlainValue(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return true;
+  const kind = Object.getPrototypeOf(value);
+  return kind === Object.prototype || kind === null;
 }
 
 /** A choice kept with the member's settings, such as which tab of the test pane was last open. */
@@ -1475,35 +1609,5 @@ export function Extensions({
         <Loading />
       )}
     </Page>
-  );
-}
-
-/** What one test run published, as it publishes it. */
-function PublishedEvents({ root, runId }: { root: string; runId: string }) {
-  const [tick, setTick] = useState(0);
-  const events = useLoad<{ items: { id: string; name: string; occurredAt: string }[] }>(
-    `${root}/events?run=${runId}&limit=20&tick=${tick}`,
-  );
-  useEffect(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), 3000);
-    const stop = setTimeout(() => clearInterval(timer), 60_000);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(stop);
-    };
-  }, []);
-  return (
-    <div className="flex flex-col gap-2">
-      <span className="text-label text-ink-subtle uppercase">Events it published</span>
-      {(events.data?.items ?? []).length === 0 ? (
-        <span className="text-meta text-ink-subtle">None.</span>
-      ) : (
-        events.data?.items.map((event) => (
-          <span key={event.id} className="font-mono text-code">
-            {event.name}
-          </span>
-        ))
-      )}
-    </div>
   );
 }

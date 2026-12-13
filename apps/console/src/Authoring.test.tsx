@@ -112,21 +112,18 @@ test("a new script's first save and run keeps the editor, and shows the run it s
   // Typing a path renames the code area. It is the same one, not a new editor.
   expect(screen.getByLabelText("Source of hello/greet")).toBe(code);
 
-  // The code and the test pane are side by side; running needs no tab.
+  // The code and the test pane are side by side; the Test tab is open first.
   const pane = screen.getByRole("region", { name: "Test pane" });
   const brought = vi.fn();
   Element.prototype.scrollIntoView = brought;
-  fireEvent.click(within(pane).getByRole("button", { name: "Save and run" }));
+  fireEvent.click(within(pane).getByRole("button", { name: /^Run draft/ }));
 
-  // The result shows in the pane, beside the code.
-  expect(await within(pane).findByRole("tablist", { name: "About this run" })).toBeTruthy();
+  // The result shows in the pane, beside the code: its state, then what it returned.
+  const result = await within(pane).findByRole("region", { name: "The test run's result" });
+  expect(await within(result).findByText("Succeeded")).toBeTruthy();
   // Round 4: the form sits above the result, so a run brings the result into view.
   await waitFor(() => expect(brought).toHaveBeenCalled());
-  expect(brought.mock.contexts[0]).toBe(
-    within(pane)
-      .getByRole("tablist", { name: "What the test run gave" })
-      .closest("div[class*='scroll-mt']"),
-  );
+  expect(brought.mock.contexts[0]).toBe(result.closest("div[class*='scroll-mt']"));
   expect(location.pathname).toBe("/t/t1/workspaces/w1/scripts/edit/hello/greet");
   // The editor that saved it is still there, and did not read back what it just saved.
   expect(screen.getByLabelText("Source of hello/greet")).toBe(code);
@@ -146,7 +143,8 @@ test("a script written in the console can be given a place among the flow's step
   show(<AtAddress />);
   const code = await screen.findByLabelText("Source of the new script");
   fireEvent.change(screen.getByLabelText("Path"), { target: { value: "hello/greet" } });
-  // Nothing to choose until the script is given a name as a step.
+  // Settings is a tab of the right panel. Nothing to set until the script is given a name as a step.
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
   expect(screen.queryByLabelText("Group")).toBeNull();
   fireEvent.change(screen.getByLabelText("Step name"), { target: { value: "Greet someone" } });
   fireEvent.change(await screen.findByLabelText("Group"), { target: { value: "Greetings" } });
@@ -245,21 +243,54 @@ function openSaved() {
   show(<AtAddress />);
 }
 
-test("the run's tab stays as chosen from one run to the next", async () => {
+test("what the result shows, returned or log, stays as chosen from one run to the next", async () => {
   localStorage.clear();
   let next = 0;
   routes[`POST ${base}/test-runs`] = () => ({ runId: ["r1", "r2"][next++] });
   openSaved();
   const pane = await screen.findByRole("region", { name: "Test pane" });
-  fireEvent.click(await within(pane).findByRole("button", { name: "Run the draft" }));
-  fireEvent.click(await within(pane).findByRole("tab", { name: "Input and output" }));
-  fireEvent.click(within(pane).getByRole("button", { name: "Run the draft" }));
+  fireEvent.click(await within(pane).findByRole("button", { name: /^Run draft/ }));
+  fireEvent.click(await within(pane).findByRole("radio", { name: "Log" }));
+  fireEvent.click(within(pane).getByRole("button", { name: /^Run draft/ }));
   await waitFor(() => expect(next).toBe(2));
   await waitFor(() =>
-    expect(
-      within(pane).getByRole("tab", { name: "Input and output" }).getAttribute("aria-selected"),
-    ).toBe("true"),
+    expect((within(pane).getByRole("radio", { name: "Log" }) as HTMLInputElement).checked).toBe(
+      true,
+    ),
   );
+});
+
+test("the header says where the draft stands, and the ⋯ menu holds rename, offer, and both deletions", async () => {
+  routes[`GET ${base}/resources/hello/greet`] = () => ({
+    ownership: "ui",
+    version: 4,
+    body: draftOf("export default async () => ({});\n").body,
+  });
+  routes[`GET ${base}/references`] = () => ({
+    items: [
+      { target: { kind: "script", name: "hello/greet" }, by: { kind: "flow", path: "a" }, how: "" },
+      { target: { kind: "script", name: "hello/greet" }, by: { kind: "flow", path: "b" }, how: "" },
+    ],
+  });
+  routes[`GET ${base}/drafts/hello/greet`] = () => ({
+    ...draftOf("export default async () => ({ changed: true });\n"),
+    updatedAt: new Date().toISOString(),
+  });
+  history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
+  show(<AtAddress />);
+  expect(await screen.findByText("Draft · 1 change")).toBeTruthy();
+  expect(screen.getByText("Deployed")).toBeTruthy();
+  expect(screen.getByText(/^Saved /)).toBeTruthy();
+  // The draft saves itself: there is no Save draft button on one that is saved.
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More for hello/greet" }));
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Rename or move…hello/greet",
+    expect.stringMatching(/^Offer to an agent…/),
+    "Delete draftBack to what is deployed, v4",
+    "Delete…Asks first. 2 flows use it.",
+  ]);
 });
 
 test("Ctrl+Enter runs with what the test pane holds now, as its Run button does (P31)", async () => {
@@ -316,7 +347,7 @@ test("⌘S saves the draft, and code that does not build lists where, each line 
   fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(calls.some((one) => one.method === "PUT")).toBe(true));
   const pane = screen.getByRole("region", { name: "Test pane" });
-  fireEvent.click(await within(pane).findByRole("tab", { name: "Problems (1)" }));
+  fireEvent.click(await within(pane).findByRole("tab", { name: /^Problems.*1/ }));
   const problem = within(pane).getByRole("button", { name: /2:1\s*Unexpected ";"/ });
   fireEvent.click(problem);
   // The text box, standing in for the editor, selects line 2.
@@ -328,18 +359,18 @@ test("the divider between code and tests moves by keyboard, and stays where it w
   localStorage.clear();
   openSaved();
   const divider = await screen.findByRole("separator", {
-    name: "Resize the code and the test pane",
+    name: "Resize the code and the right panel",
   });
-  expect(divider.getAttribute("aria-valuenow")).toBe("70");
+  expect(divider.getAttribute("aria-valuenow")).toBe("62");
   fireEvent.keyDown(divider, { key: "ArrowLeft", shiftKey: true });
-  expect(divider.getAttribute("aria-valuenow")).toBe("60");
+  expect(divider.getAttribute("aria-valuenow")).toBe("52");
   cleanup();
   openSaved();
   expect(
     (
-      await screen.findByRole("separator", { name: "Resize the code and the test pane" })
+      await screen.findByRole("separator", { name: "Resize the code and the right panel" })
     ).getAttribute("aria-valuenow"),
-  ).toBe("60");
+  ).toBe("52");
 });
 
 test("opened from a failed run elsewhere, the editor carries its input and says what is edited", async () => {
@@ -364,7 +395,8 @@ test("opened from a failed run elsewhere, the editor carries its input and says 
 test("a draft of a script is discarded, after saying what that does", async () => {
   routes[`DELETE ${base}/drafts/hello/greet`] = () => ({});
   openSaved();
-  fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More for hello/greet" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete draft/ }));
   expect(await answer("Delete draft")).toContain("goes back to its deployed version");
   await waitFor(() =>
     expect(
@@ -381,11 +413,13 @@ test("a deployed script is removed as a draft that removes it, and the Changes s
   };
   routes[`GET ${base}/resources/hello/greet`] = () => ({
     ownership: "ui",
+    version: 2,
     body: draftOf("export default async () => ({});\n").body,
   });
   history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
   show(<AtAddress />);
-  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More for hello/greet" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete…/ }));
   expect(await answer("Delete")).toContain("Nothing changes until that draft is deployed");
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({ kind: "script", schemaVersion: 1, body: {}, deleted: true });
@@ -428,6 +462,7 @@ test("a new script gets the SDK's wait between tries and backoff, and both can b
   history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/new");
   show(<AtAddress />);
   await screen.findByLabelText("Source of the new script");
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
   expect((screen.getByLabelText("Give up after (seconds)") as HTMLInputElement).value).toBe("60");
   expect((screen.getByLabelText("Wait between tries (seconds)") as HTMLInputElement).value).toBe(
     "30",
@@ -486,6 +521,8 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
     return { path: "hello/greet", revision: 2, body: (body as { body: object }).body };
   };
   openSaved();
+  const code = await screen.findByLabelText("Source of hello/greet");
+  fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
   fireEvent.input(await screen.findByLabelText("Memory (MB)"), { target: { value: "1024" } });
   fireEvent.input(screen.getByLabelText("Runs at once"), { target: { value: "4" } });
   fireEvent.input(screen.getByLabelText("One lane for each value of"), {
@@ -498,7 +535,7 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
   fireEvent.change(screen.getByLabelText("and send a summary through"), {
     target: { value: "chat" },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
+  fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(saved).toBeTruthy());
   expect(saved?.body).toMatchObject({
     memoryMb: 1024,
@@ -512,12 +549,17 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
   expect(screen.getByText("Connection groups it picks from")).toBeTruthy();
 });
 
-test("a new script opens with its settings folded, so the code is in view, and a refused schema opens them", async () => {
+test("a new script opens on its Test tab, with the code at full height beside it", async () => {
+  localStorage.clear();
   history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/new");
   show(<AtAddress />);
-  const summary = await screen.findByText("Settings");
-  const fold = summary.closest("details") as HTMLDetailsElement;
-  expect(fold.open).toBe(false);
+  await screen.findByLabelText("Source of the new script");
+  expect(screen.getByRole("tab", { name: "Test" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByLabelText("What it does")).toBeNull();
+  expect(screen.getByText("TypeScript · Node 26")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Wrap long lines" }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
 });
 
 test("#269: a proposal for an open script is applied in its editor and saved by autosave, refused when the part changed", async () => {

@@ -124,7 +124,8 @@ test("EXT-MP4: an extension's code that does not build lists where, in a Problem
   });
   fireEvent.change(code, { target: { value: "export default {\n  x: (;\n};\n" } });
   fireEvent.keyDown(code, { key: "s", metaKey: true });
-  const problems = await screen.findByRole("region", { name: "Problems" });
+  // Code that does not build opens the Problems tab beside the code.
+  const problems = await screen.findByRole("tabpanel", { name: /^Problems/ });
   const line = await within(problems).findByRole("button", { name: /2:1\s*Unexpected ";"/ });
   fireEvent.click(line);
   const box = code as HTMLTextAreaElement;

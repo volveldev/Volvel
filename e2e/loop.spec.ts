@@ -202,7 +202,7 @@ test("the runs list, a failed flow run, and a production failure fixed in ten pr
   await page.keyboard.insertText(FIXED);
   // 2: saved.
   await press(() => page.keyboard.press("Control+s"));
-  await expect(page.getByText("Draft", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/^Draft · \d+ changes?$/).first()).toBeVisible();
   // 3 and 4: this change, deployed from the editor.
   await press(() => page.getByRole("button", { name: "Deploy" }).click());
   await press(() => page.getByRole("menuitem", { name: "This change only" }).click());

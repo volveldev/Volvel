@@ -1,4 +1,4 @@
-import { Menu } from "@volvel/ui";
+import { classesOf, Menu } from "@volvel/ui";
 import { ChevronDown, Rocket } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -40,6 +40,7 @@ export function DeployMenu({
   link,
   path,
   disabled = false,
+  primary = false,
   onDeployed,
   onRefused,
 }: {
@@ -47,6 +48,8 @@ export function DeployMenu({
   link: string;
   path: string;
   disabled?: boolean;
+  /** Drawn as the screen's main action, filled: where Deploy is the one main action of an editor. */
+  primary?: boolean;
   onDeployed: () => void;
   /**
    * An editor that lists a flow's problems takes the refusal's entries about flows (a type error
@@ -129,9 +132,11 @@ export function DeployMenu({
       }
       ariaLabel="Deploy"
       align="end"
-      triggerClassName={`flex h-8 items-center rounded-control border border-line-control px-3 text-meta hover:bg-surface ${
-        disabled || busy ? "pointer-events-none opacity-50" : ""
-      }`}
+      triggerClassName={`${
+        primary
+          ? classesOf("primary", "regular")
+          : "flex h-8 items-center rounded-control border border-line-control px-3 text-meta hover:bg-surface"
+      } ${disabled || busy ? "pointer-events-none opacity-50" : ""}`}
       items={[
         { label: "This change only", onSelect: () => void deployThis() },
         {

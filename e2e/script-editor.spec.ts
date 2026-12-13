@@ -90,8 +90,8 @@ test("a new script has no errors, keeps its undo history, and runs with ⌘↵ f
   // run also saves the draft).
   const run = page.getByRole("region", { name: "Test pane" });
   await run.getByLabel("Name").fill("Ada");
-  await run.getByRole("button", { name: "Save and run" }).click();
-  await run.getByRole("tablist", { name: "About this run" }).waitFor();
+  await run.getByRole("button", { name: /^Run draft/ }).click();
+  await run.getByRole("region", { name: "The test run's result" }).waitFor();
   await expect(run.getByText("Succeeded").first()).toBeVisible({ timeout: 60_000 });
   // ⌘↵ with the code focused saves the draft and runs it, and the run shows beside the code.
   await editor.locator(".view-lines").click();

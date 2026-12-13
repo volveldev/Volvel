@@ -131,28 +131,8 @@ export function ResourceIdentity({
   pencil?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  // A rename is told to the screen once the dialog has gone, so the screen it opens does not
-  // take the dialog away mid-motion (found by the phase 23 walk, on Queries).
-  const renamed = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | null>(null);
-  const told = useRef(onDone);
-  told.current = onDone;
-  // The list a screen draws this from can change at once on a rename, and take the screen's own
-  // button away before the dialog has gone: a rename that was saved is still told.
-  useEffect(
-    () => () => {
-      const path = renamed.current;
-      renamed.current = undefined;
-      if (path !== undefined) told.current(path);
-    },
-    [],
-  );
-  const why =
-    cannotRename(row) ??
-    (removing
-      ? `The ${row.kind.replaceAll("_", " ")} is removed in your drafts. Keep it to give it another name.`
-      : undefined) ??
-    (unsaved ? "Save the draft first." : undefined);
+  const why = renameRefusal(row, { removing, unsaved });
   return (
     <>
       <Button
@@ -169,35 +149,98 @@ export function ResourceIdentity({
       >
         {pencil ? <Pencil aria-hidden="true" size={14} className="text-ink-muted" /> : label}
       </Button>
-      <Dialog
+      <IdentityDialog
+        root={root}
+        link={link}
+        row={row}
         open={open}
         onClose={() => setOpen(false)}
-        onClosed={() => {
-          const path = renamed.current;
-          renamed.current = undefined;
-          if (path !== undefined) {
-            // The screen may draw itself again at the new path: the keyboard stays where it was.
-            const settle = keepPlace(opener.current);
-            onDone(path);
-            settle();
-          }
-        }}
-        title={`Name and path of ${row.path}`}
-        description={`It stays the same ${row.kind.replaceAll("_", " ")}: its history, its data and what is bound to it come along, and ${row.path} keeps answering for 90 days. Nothing changes until the draft is deployed.`}
-      >
-        {open ? (
-          <IdentityForm
-            root={root}
-            link={link}
-            row={row}
-            onClose={() => setOpen(false)}
-            onDone={(path) => {
-              renamed.current = path;
-            }}
-          />
-        ) : null}
-      </Dialog>
+        opener={opener}
+        onDone={onDone}
+      />
     </>
+  );
+}
+
+/** Why a resource cannot be given another name or path now, or nothing when it can. */
+export function renameRefusal(
+  row: { ownership: string; path: string; kind: string; key?: string | undefined },
+  { removing = false, unsaved = false }: { removing?: boolean; unsaved?: boolean } = {},
+): string | undefined {
+  return (
+    cannotRename(row) ??
+    (removing
+      ? `The ${row.kind.replaceAll("_", " ")} is removed in your drafts. Keep it to give it another name.`
+      : undefined) ??
+    (unsaved ? "Save the draft first." : undefined)
+  );
+}
+
+/**
+ * The dialog that renames or moves a resource, opened by `ResourceIdentity`'s button or by an
+ * item of a ⋯ menu. `opener` is where the keyboard goes back to once it has closed.
+ */
+export function IdentityDialog({
+  root,
+  link,
+  row,
+  open,
+  onClose,
+  opener,
+  onDone,
+}: {
+  root: string;
+  link: string;
+  row: Pick<NamedResource, "path" | "kind" | "ownership"> & { key?: string };
+  open: boolean;
+  onClose: () => void;
+  opener: { current: HTMLElement | null };
+  onDone: (path: string) => void;
+}) {
+  // A rename is told to the screen once the dialog has gone, so the screen it opens does not
+  // take the dialog away mid-motion (found by the phase 23 walk, on Queries).
+  const renamed = useRef<string | undefined>(undefined);
+  const told = useRef(onDone);
+  told.current = onDone;
+  // The list a screen draws this from can change at once on a rename, and take the screen's own
+  // button away before the dialog has gone: a rename that was saved is still told.
+  useEffect(
+    () => () => {
+      const path = renamed.current;
+      renamed.current = undefined;
+      if (path !== undefined) told.current(path);
+    },
+    [],
+  );
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      onClosed={() => {
+        const path = renamed.current;
+        renamed.current = undefined;
+        if (path !== undefined) {
+          // The screen may draw itself again at the new path: the keyboard stays where it was.
+          const settle = keepPlace(opener.current);
+          onDone(path);
+          settle();
+        }
+      }}
+      title={`Name and path of ${row.path}`}
+      description={`It stays the same ${row.kind.replaceAll("_", " ")}: its history, its data and what is bound to it come along, and ${row.path} keeps answering for 90 days. Nothing changes until the draft is deployed.`}
+    >
+      {open ? (
+        <IdentityForm
+          root={root}
+          link={link}
+          row={row}
+          onClose={onClose}
+          onDone={(path) => {
+            renamed.current = path;
+          }}
+        />
+      ) : null}
+    </Dialog>
   );
 }
 

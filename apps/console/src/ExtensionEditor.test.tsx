@@ -79,8 +79,8 @@ test("EXT-12: a connector that does not build lists where, each line a way to it
   });
   history.replaceState(null, "", "/t/t1/workspaces/w1/extensions/connector/edit/billing/stripe");
   show(<AtAddress />);
-  await screen.findByRole("button", { name: "Delete draft" });
-  await screen.findByLabelText("Source of billing/stripe");
+  await screen.findByRole("button", { name: "More for billing/stripe" });
+  const code = await screen.findByLabelText("Source of billing/stripe");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const path = address.replace("/api/v1", "").split("?")[0] as string;
@@ -102,8 +102,9 @@ test("EXT-12: a connector that does not build lists where, each line a way to it
     });
   });
   // The description makes the draft unsaved without typing into the code editor.
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
   fireEvent.change(screen.getByLabelText(/What it does/), { target: { value: "Charges" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(calls.some((one) => one.method === "PUT")).toBe(true), {
     timeout: 9000,
   });

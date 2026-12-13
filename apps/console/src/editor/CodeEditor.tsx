@@ -134,6 +134,8 @@ export interface CodeEditorHandle {
    */
   apply(next: string, select?: { start: number; end: number }): void;
   focus(): void;
+  /** Opens the editor's own search, with the selection in it. Does nothing where only the text box is drawn. */
+  find(): void;
 }
 
 /** Who the problems given from outside belong to, among the document's markers. */
@@ -207,6 +209,7 @@ export function CodeEditor({
     control,
     onBlur,
     onBeautify,
+    wrap,
   });
   latest.current = {
     value,
@@ -223,6 +226,7 @@ export function CodeEditor({
     control,
     onBlur,
     onBeautify,
+    wrap,
   };
   /** Sets the hint beside a folded top. Set once the editor is there. */
   const hintTop = useRef<() => void>(() => {});
@@ -310,7 +314,7 @@ export function CodeEditor({
           fontSize: size,
           scrollBeyondLastLine: false,
           tabSize: 2,
-          wordWrap: wrap ? "on" : "off",
+          wordWrap: latest.current.wrap ? "on" : "off",
           ariaLabel: latest.current.label,
           padding: { top: PAD, bottom: padBottom },
           ...field,
@@ -438,6 +442,10 @@ export function CodeEditor({
               if (!otherFieldHasFocus(host.current)) created.focus();
             },
             focus: () => created.focus(),
+            find: () => {
+              created.focus();
+              created.trigger("toolbar", "actions.find", null);
+            },
           };
         }
         const cursor = created.onDidChangeCursorPosition((moved) =>
@@ -586,7 +594,12 @@ export function CodeEditor({
       cleanup();
     };
     // The label is not here: it changes as a path is typed, and a new editor would lose the undo history.
-  }, [path, language, readOnly, runs, saves, wrap, handle, fits, beautifies, padBottom]);
+  }, [path, language, readOnly, runs, saves, handle, fits, beautifies, padBottom]);
+
+  // Wrapping is changed on the editor there is, so that turning it on or off keeps the undo history.
+  useEffect(() => {
+    editor.current?.updateOptions({ wordWrap: wrap ? "on" : "off" });
+  }, [wrap]);
 
   // Problems given from outside are marked once the editor is there, and each time they change.
   useEffect(() => {
@@ -675,6 +688,7 @@ export function CodeEditor({
         wanted.current = at;
       },
       focus: () => box()?.focus(),
+      find: () => box()?.focus(),
     };
   }, [handle, state]);
 
@@ -755,6 +769,7 @@ export function CodeEditor({
           onBlur={() => onBlur?.()}
           readOnly={readOnly || state === "loading"}
           spellCheck={false}
+          wrap={wrap ? "soft" : "off"}
           onChange={(event) => {
             past.current.push(value);
             ahead.current = [];
