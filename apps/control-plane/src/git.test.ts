@@ -1199,6 +1199,33 @@ describe("safety", () => {
     expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
   });
 
+  test("a pipeline.yaml on the branch is pulled as the folder's file, and the next push makes it folder.yaml in one commit (decision 0031)", async () => {
+    const folderFile = "# What the shelves hold.\nschemaVersion: 1\nbody:\n  description: Stock.\n";
+    commitOnBranch(
+      {
+        "platform/stock/limit.variable.yaml": 'schemaVersion: 1\nbody:\n  default: "5"\n',
+        "platform/stock/pipeline.yaml": folderFile,
+      },
+      "A folder with a pipeline.yaml",
+    );
+    const pulled = await alice.post(`${ws()}/git/pull`, {});
+    expect(pulled.body, JSON.stringify(pulled.body)).toMatchObject({ status: "done" });
+    expect((await alice.get(`${ws()}/resources/stock/folder`)).body).toMatchObject({
+      kind: "folder",
+      body: { description: "Stock." },
+    });
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body, JSON.stringify(pushed.body)).toMatchObject({ status: "done" });
+    expect(
+      sh(["diff", "--name-status", "vx/dev~1", "vx/dev"], bare())
+        .split("\n")
+        .filter((line) => line.includes("platform/stock/")),
+    ).toEqual(["R100\tplatform/stock/pipeline.yaml\tplatform/stock/folder.yaml"]);
+    // The text is the author's, comments and all.
+    expect(sh(["show", "vx/dev:platform/stock/folder.yaml"], bare())).toBe(folderFile.trimEnd());
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("nothing");
+  });
+
   test("disconnecting leaves the repository as it is", async () => {
     const before = sh(["rev-parse", "vx/dev"], bare());
     expect((await alice.delete(`/tenants/${tenant}/git-repository`)).status).toBe(204);

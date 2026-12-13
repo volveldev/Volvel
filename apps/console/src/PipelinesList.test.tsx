@@ -168,7 +168,7 @@ test("a model last deployed from the repository is kept there; one made in the c
   expect(rows[0]?.places).toEqual({ console: 1, repository: 1 });
 });
 
-test("where a pipeline lives counts its pipeline.yaml as well as its models (#668's walk)", () => {
+test("where a pipeline lives counts its folder.yaml as well as its models (#668's walk)", () => {
   const rows = pipelineRows(
     {
       models: [model("vetbase/visits")],
@@ -184,7 +184,7 @@ test("where a pipeline lives counts its pipeline.yaml as well as its models (#66
   expect(one[0]?.livesIn).toBe("repository");
 });
 
-test("a pipeline says what its pipeline.yaml says it is for; the models in none and a folder with no file say nothing (#668)", () => {
+test("a pipeline says what its folder.yaml says it is for; the models in none and a folder with no file say nothing (#668)", () => {
   const rows = pipelineRows(
     {
       models: [model("vetbase/visits"), model("lab/results"), model("loose")],
@@ -430,7 +430,7 @@ test("without the permission to read model runs, no status is shown, rather than
   expect(screen.queryByRole("radio", { name: /Needs attention/ })).toBeNull();
 });
 
-test("New pipeline saves the draft of its pipeline.yaml and opens it in place, with its first model to add", async () => {
+test("New pipeline saves the draft of its folder.yaml and opens it in place, with its first model to add", async () => {
   show(<Pipelines root={root} link={link} editable />);
   fireEvent.click(await screen.findByRole("button", { name: "New pipeline" }));
   const dialog = await screen.findByRole("dialog");
@@ -454,9 +454,9 @@ test("New pipeline saves the draft of its pipeline.yaml and opens it in place, w
   fireEvent.click(within(dialog).getByRole("button", { name: "Create draft and open" }));
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
-    address: `${api}/drafts/lab`,
+    address: `${api}/drafts/lab/folder`,
     body: {
-      kind: "pipeline",
+      kind: "folder",
       schemaVersion: 1,
       body: { description: "Lab results by clinic" },
       create: true,

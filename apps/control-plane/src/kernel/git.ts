@@ -949,9 +949,14 @@ async function sidesOf(
     if (theirs) {
       const said = renderRepositoryFiles([theirs], platformKinds, options);
       if (JSON.stringify(said) === JSON.stringify(files)) {
+        // A file that moves as it is read, a pipeline.yaml that is a folder.yaml now (decision
+        // 0031), keeps its author's text in its new place.
+        const found = parsed.files.get(keyOf(manifest));
         files = files.map((file) => ({
           path: file.path,
-          content: remote.get(file.path) as string,
+          content: (remote.get(file.path) ??
+            (found !== undefined ? remote.get(found) : undefined) ??
+            file.content) as string,
         }));
       } else {
         // It says something else here. That is written into the file as its author wrote

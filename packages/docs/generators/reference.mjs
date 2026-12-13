@@ -82,6 +82,8 @@ const article = (word) => (/^[aeiou]/i.test(word) ? "an" : "a");
 
 /** The file each kind is written to, from the names the manifest package writes with. */
 function fileNameOf(kind) {
+  // A folder's file is named for the folder it is in: its path is `<folder>/folder`.
+  if (kind.kind === "folder") return resourceFileName(kind.kind, "<folder>/folder");
   if (kind.scope === "workspace") return resourceFileName(kind.kind, "<path>");
   const definition = TENANT_KINDS.find((one) => one.kind === kind.kind);
   return tenantFileName(definition, "<key>");
@@ -148,7 +150,7 @@ function kinds(list) {
         "",
         "## The file",
         "",
-        "A resource is kept as one file, named for its kind: `<path>.<kind>.yaml` for a workspace, where `<path>` is the resource's path, and `<folder>/<key>.<kind>.yaml` for a tenant's access, where the folder is the kind's own. There are two exceptions. A page of documentation is a Markdown file, `docs/<path>.md`. A pipeline's file is named for what it is, `<path>/pipeline.yaml`, in the folder of its models, whose path is the pipeline's. A script, a connector or a trigger source keeps its code in a `.ts` file beside its own.",
+        "A resource is kept as one file, named for its kind: `<path>.<kind>.yaml` for a workspace, where `<path>` is the resource's path, and `<folder>/<key>.<kind>.yaml` for a tenant's access, where the folder is the kind's own. There are two exceptions. A page of documentation is a Markdown file, `docs/<path>.md`. A folder's file is named for what it is, `<folder>/folder.yaml`, in the folder it names. Its path is `<folder>/folder`, so no other resource's path ends in `folder`. A script, a connector or a trigger source keeps its code in a `.ts` file beside its own.",
         "",
         "What a resource says is its body. Around the body a file may say these things, the same for every kind.",
         "",
@@ -177,6 +179,8 @@ function kinds(list) {
         {
           title: titled(kind.kind),
           description: `What ${article(words)} ${words} may say.`,
+          // A folder's file replaced a pipeline's in 0.13 (decision 0031): its page did too.
+          ...(kind.kind === "folder" ? { moved_from: ["develop/reference/kinds/pipeline"] } : {}),
         },
         [
           `A resource of kind \`${kind.kind}\`, in ${article(kind.scope)} ${kind.scope}. Its file is named \`${fileNameOf(kind)}\`, written for version ${kind.schemaVersion} of the kind. What a file says around its body is on the [kinds page](index).${code ? ` Its code is in the \`.ts\` file beside it.` : ""}`,

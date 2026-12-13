@@ -24,7 +24,7 @@ import type { SourceFindingMark } from "./model.ts";
 
 /** `GET …/models/graph` (#398): each model, what it reads, the edges between models, the run order. */
 export interface ModelGraphAnswer {
-  /** What each pipeline's `pipeline.yaml` says (decision 0027). */
+  /** What each pipeline's `folder.yaml` says (decision 0027). */
   pipelines?: { path: string; description: string | null; file: boolean; draft: boolean }[];
   models: {
     path: string;
@@ -132,7 +132,7 @@ export interface ModelStatusList {
   /** Each folder paused as a whole, with who paused it and when (#676). */
   pipelinePauses?: { path: string; at: string; byName: string | null; reason: string }[];
   models: ModelStatusAnswer[];
-  /** Each pipeline whose `pipeline.yaml` is deployed, and every folder with models (#668). */
+  /** Each pipeline whose `folder.yaml` is deployed, and every folder with models (#668). */
   pipelines?: { path: string; file: boolean }[];
 }
 

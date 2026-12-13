@@ -1,6 +1,7 @@
 import { newId } from "@volvel/db";
 import { checkWorkspaceDocs } from "@volvel/docs-engine";
 import {
+  asFolderFile,
   Bundle,
   type BundleManifest,
   bundleDigest,
@@ -10,6 +11,7 @@ import {
   checkFlowTypes,
   flowTypeProblemText,
   MODEL_KIND,
+  PIPELINE_KIND,
   upgradeFlowBody,
   validateJson,
 } from "@volvel/manifest";
@@ -29,15 +31,21 @@ export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
 
 /**
  * A bundle as the engine reads it: each flow's body upgraded to the shape of today (an approval's
- * outcomes, decision 0009). The stored bundle is not touched, since its digest is of what was
- * uploaded; it is upgraded each time it is read. Pure, and a flow already upgraded is the same.
+ * outcomes, decision 0009), and a pipeline's file from before 0.13 read as the folder file it is
+ * now (decision 0031). The stored bundle is not touched, since its digest is of what was
+ * uploaded; it is upgraded each time it is read. Pure, and a bundle already upgraded is the same.
  */
 export function upgradeBundle(bundle: Bundle): Bundle {
+  // A bundle from a CLI before 0.13, or one rolled back to or promoted from then, names a
+  // pipeline's file as the kind `pipeline` at the folder's path. Kept for three minor releases.
+  const folders = bundle.manifests.some((manifest) => manifest.kind === PIPELINE_KIND)
+    ? { ...bundle, manifests: bundle.manifests.map((manifest) => asFolderFile(manifest)) }
+    : bundle;
   // From format 5 on, a flow is written with its approval's outcomes and is never upgraded: an
   // approval with only an error edge there means what it says.
-  if (bundle.formatVersion >= 5) return bundle;
+  if (folders.formatVersion >= 5) return folders;
   let changed = false;
-  const manifests = bundle.manifests.map((manifest) => {
+  const manifests = folders.manifests.map((manifest) => {
     if (manifest.kind !== "flow") return manifest;
     const body = upgradeFlowBody(manifest.body as { nodes?: unknown; edges?: unknown });
     if (body === manifest.body) return manifest;
@@ -45,7 +53,7 @@ export function upgradeBundle(bundle: Bundle): Bundle {
     return { ...manifest, body: body as typeof manifest.body };
   });
   // What was changed says what only format 5 can say, so the bundle read is one.
-  return changed ? { ...bundle, formatVersion: 5, manifests } : bundle;
+  return changed ? { ...folders, formatVersion: 5, manifests } : folders;
 }
 
 const loaded = new Map<string, Bundle>();

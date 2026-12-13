@@ -1,7 +1,7 @@
 /**
  * Build › Pipelines (#405, #675): the workspace's pipelines, one row each, and each pipeline's
  * models in the order they run, shown under its row when it is opened. A pipeline is the models
- * in one folder, and its optional `pipeline.yaml` (decision 0027). What the list shows is worked
+ * in one folder, and its folder's optional `folder.yaml` (decisions 0027 and 0031). What the list shows is worked
  * out here from what the server answers, so the screen draws plain rows and the rules are tested
  * without one.
  *
@@ -42,9 +42,11 @@ export interface GraphModel {
   draft: boolean;
 }
 
-/** A pipeline in `GET …/models/graph` (decision 0027): what its optional `pipeline.yaml` says. */
+/** A pipeline in `GET …/models/graph` (decision 0027): what its folder's optional `folder.yaml` says. */
 export interface GraphPipeline {
   path: string;
+  /** The title its `folder.yaml` gives it (decision 0031). Not sent by an instance before 0.13. */
+  title?: string | null;
   description: string | null;
   file: boolean;
   keptIn: OwnedIn | null;
@@ -119,11 +121,11 @@ export type LivesIn = OwnedIn | "both";
 export interface PipelineRow {
   /** The pipeline's path, its folder's. Empty for the models in no pipeline. */
   folder: string;
-  /** What its `pipeline.yaml` says it is for. Empty when it has none, or it says nothing. */
+  /** What its `folder.yaml` says it is for. Empty when it has none, or it says nothing. */
   description: string;
   /** Its models in the order they run, each after what it reads. */
   models: PipelineModel[];
-  /** Whether it has a `pipeline.yaml`. */
+  /** Whether it has a `folder.yaml`. */
   file: boolean;
   /** `new`: only a draft has its file; `changed`: a draft changes it. */
   fileDraft: "new" | "changed" | null;
@@ -241,7 +243,7 @@ export function modelStartWords(
 /**
  * The list's rows: the workspace's models put in their pipelines, in the order they run, with
  * what the drafts change, where each is kept, and its status. Pipelines are in the order of their
- * names, the models in no pipeline first. A `pipeline.yaml` with no models yet is a pipeline too.
+ * names, the models in no pipeline first. A `folder.yaml` with no models yet is a pipeline too.
  */
 export function pipelineRows(
   graph: ListGraph,

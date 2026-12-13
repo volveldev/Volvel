@@ -16,7 +16,7 @@ import { type GraphPipeline, scheduleWords } from "./pipelineRows.ts";
 export interface Lane {
   /** The pipeline's path: its folder. Empty for the models in no pipeline. */
   path: string;
-  /** What its `pipeline.yaml` says it is for, or empty. */
+  /** What its `folder.yaml` says it is for, or empty. */
   description: string;
   /** Its models, in the order they run. */
   models: PipelineNode[];
@@ -24,7 +24,7 @@ export interface Lane {
   status: { status: ModelStatus; count: number } | undefined;
   /** Whether the pipeline is paused (its folder's pause, decision 0027 §7). */
   paused: boolean;
-  /** Whether a draft adds, changes or removes one of its models, or its `pipeline.yaml`. */
+  /** Whether a draft adds, changes or removes one of its models, or its `folder.yaml`. */
   draft: boolean;
   /** The tables and data sources outside every pipeline that its models read, by id. */
   feeds: string[];

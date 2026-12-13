@@ -18,7 +18,7 @@ By the end the pipeline `revenue` has a sentence that says what it is for, kept 
 
 ## Write the file
 
-The file is named `pipeline.yaml`, and its folder is the pipeline: `platform/revenue/pipeline.yaml` describes the pipeline `revenue`. It has one key, `description`: plain text, at most 500 characters. The pipeline kind's own page, [the pipeline kind](../../reference/kinds/pipeline), lists it.
+The file is named `pipeline.yaml`, and its folder is the pipeline: `platform/revenue/pipeline.yaml` describes the pipeline `revenue`. It has one key, `description`: plain text, at most 500 characters. Its kind's own page, [the folder kind](../../reference/kinds/folder), lists it.
 
 :::steps
 1. Make the file `platform/revenue/pipeline.yaml`:

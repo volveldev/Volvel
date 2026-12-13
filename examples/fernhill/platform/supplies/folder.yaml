@@ -1,3 +1,4 @@
+title: Supplies
 schemaVersion: 1
 body:
   description: Lands VetSupply's orders from its API, then flattens them into one row per order line.

@@ -131,22 +131,31 @@ export const FindingMarkSchema = Type.Object(
   },
 );
 
-/** A pipeline, with what its optional file says (decision 0027). */
+/** A pipeline, with what its folder's optional file says (decisions 0027 and 0031). */
 export const PipelineSchema = Type.Object(
   {
     path: Type.String({ description: "Its folder, which is its path." }),
+    title: Type.Union([Type.String(), Type.Null()], {
+      description:
+        "The title its folder's `folder.yaml` gives it. Null when it has no file, or the file gives none.",
+    }),
     description: Type.Union([Type.String(), Type.Null()], {
       description:
-        "What its `pipeline.yaml` says it is for. Null when it has no file, or the file says nothing.",
+        "What its folder's `folder.yaml` says it is for. Null when it has no file, or the file says nothing.",
     }),
-    file: Type.Boolean({ description: "Whether it has a `pipeline.yaml`." }),
+    file: Type.Boolean({
+      description:
+        "Whether its folder has a `folder.yaml`, the resource `<path>/folder`. Before 0.13 this was its `pipeline.yaml`.",
+    }),
     keptIn: Type.Union([Type.Literal("console"), Type.Literal("repository"), Type.Null()], {
       description:
         "Where its file is kept: `repository` when it was last deployed from the repository's files, `console` otherwise. Null when it has no file. Its models each say their own.",
     }),
     draft: Type.Boolean({ description: "Whether a draft changes its file. Only with `drafts`." }),
   },
-  { description: "A pipeline: the models in one folder, and its optional `pipeline.yaml`." },
+  {
+    description: "A pipeline: the models in one folder, and the folder's optional `folder.yaml`.",
+  },
 );
 
 export const ModelGraphSchema = Type.Object({
@@ -199,7 +208,7 @@ export const ModelGraphSchema = Type.Object({
   }),
   pipelines: Type.Array(PipelineSchema, {
     description:
-      "Each pipeline: every folder with models, and every `pipeline.yaml`, by path. The models at the top are in none.",
+      "Each pipeline: every folder with models, by path, with what its `folder.yaml` says. The models at the top are in none.",
   }),
 });
 
@@ -220,7 +229,7 @@ export const modelRoutes =
           summary: "What the workspace's models read, and the order they run in",
           description:
             "Each model with the folder it is in, the tables its SQL reads, and an edge for each " +
-            "model that reads another's derived table, and each pipeline with what its `pipeline.yaml` " +
+            "model that reads another's derived table, and each pipeline with what its `folder.yaml` " +
             "says. With `drafts`, the graph as it will be " +
             "when the workspace's drafts are deployed, with what only a draft changes marked.",
           tags: ["pipelines"],

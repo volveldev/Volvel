@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { sql } from "@volvel/db";
 import {
   type Bundle,
   type BundleManifest,
@@ -8,13 +10,16 @@ import {
   renderResourceFiles,
 } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { contentHash } from "./kernel/execution/basis.js";
+import { convertPipelineFiles } from "./kernel/folder-files.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 /**
- * A pipeline's optional file, `pipeline.yaml` in the folder of its models (#668, decision 0027):
- * deployed from the repository and from the console, said by the graph and the status answers,
- * pulled as the same bytes as one written by hand, and carried by a rollback, a clone, an export
- * and a rename of its folder.
+ * A folder's optional file, `folder.yaml` in the folder it names (#760, decision 0031), as a
+ * pipeline's file (#668, decision 0027): deployed from the repository and from the console, said
+ * by the graph and the status answers, pulled as the same bytes as one written by hand, and
+ * carried by a rollback, a clone, an export and a rename of its folder. A pipeline's file from
+ * before 0.13 (kind `pipeline`, `pipeline.yaml`) is read as the folder's file.
  */
 
 const PASSWORD = "a-good-long-password";
@@ -43,7 +48,15 @@ const model = (path: string): BundleManifest => ({
   ownership: "ui",
   body: { sql: "select clinic, count(*) as visits from visits group by clinic\n" },
 });
-const pipeline = (description: string, path = "vetbase"): BundleManifest => ({
+const pipeline = (description: string, folder = "vetbase"): BundleManifest => ({
+  kind: "folder",
+  schemaVersion: 1,
+  path: `${folder}/folder`,
+  ownership: "ui",
+  body: { description },
+});
+/** A pipeline's file as a CLI before 0.13 put it in a bundle. */
+const oldPipeline = (description: string, path = "vetbase"): BundleManifest => ({
   kind: "pipeline",
   schemaVersion: 1,
   path,
@@ -52,7 +65,7 @@ const pipeline = (description: string, path = "vetbase"): BundleManifest => ({
 });
 /** The file a person writes by hand, as the CLI would write it. */
 const HAND_WRITTEN =
-  "schemaVersion: 1\nbody:\n  description: Copies VetBase visits each night, then counts them per clinic.\n";
+  "title: VetBase\nschemaVersion: 1\nbody:\n  description: Copies VetBase visits each night, then counts them per clinic.\n";
 
 function bundleOf(manifests: BundleManifest[]): Bundle {
   const unsigned = {
@@ -119,18 +132,19 @@ afterAll(async () => {
   await t?.stop();
 });
 
-describe("a repository with vetbase/pipeline.yaml", () => {
-  test("deploys, and the graph and the status say each pipeline's description and where its file is kept", async () => {
+describe("a repository with vetbase/folder.yaml", () => {
+  test("deploys, and the graph and the status say each pipeline's title, description and where its file is kept", async () => {
     const id = await workspace();
-    const files = fromFiles([{ path: "vetbase/pipeline.yaml", content: HAND_WRITTEN }]);
+    const files = fromFiles([{ path: "vetbase/folder.yaml", content: HAND_WRITTEN }]);
     const done = await deploy(id, [...STARTING, ...files]);
     expect(done.status, JSON.stringify(done.body)).toBe(201);
 
     const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
     expect(graph.pipelines).toEqual([
-      { path: "lab", description: null, file: false, keptIn: null, draft: false },
+      { path: "lab", title: null, description: null, file: false, keptIn: null, draft: false },
       {
         path: "vetbase",
+        title: "VetBase",
         description: "Copies VetBase visits each night, then counts them per clinic.",
         file: true,
         keptIn: "repository",
@@ -142,13 +156,13 @@ describe("a repository with vetbase/pipeline.yaml", () => {
     const one = (await alice.get(`${ws(id)}/models/status?model=vetbase/daily_visits`)).body as Any;
     expect(one.pipelines.map((entry: Any) => entry.path)).toEqual(["vetbase"]);
 
-    const listed = (await alice.get(`${ws(id)}/resources?kind=pipeline`)).body.items as Any[];
+    const listed = (await alice.get(`${ws(id)}/resources?kind=folder`)).body.items as Any[];
     expect(listed.map((entry) => [entry.path, entry.ownership, entry.keptIn])).toEqual([
-      ["vetbase", "ui", "repository"],
+      ["vetbase/folder", "ui", "repository"],
     ]);
   });
 
-  test("a folder with no pipeline.yaml deploys and lists as before", async () => {
+  test("a folder with no folder.yaml deploys and lists as before", async () => {
     const id = await workspace();
     const done = await deploy(id, STARTING);
     expect(done.status, JSON.stringify(done.body)).toBe(201);
@@ -163,12 +177,12 @@ describe("a repository with vetbase/pipeline.yaml", () => {
     ]);
   });
 
-  test("a pipeline.yaml with no models, or with a key it does not have, is refused in the CLI's words", async () => {
+  test("a folder.yaml with nothing in its folder, or with a key it does not have, is refused in the CLI's words", async () => {
     const id = await workspace();
     const lone = await deploy(id, [...STARTING, pipeline("Supplies.", "supplies")]);
     expect(lone.status, JSON.stringify(lone.body)).toBe(400);
     expect(JSON.stringify(lone.body)).toContain(
-      "supplies has a pipeline.yaml and no models. Add a model, or remove the file.",
+      "supplies has a folder.yaml and nothing in it. Add something to the folder, or remove the file.",
     );
     const extra = await deploy(id, [
       ...STARTING,
@@ -177,8 +191,283 @@ describe("a repository with vetbase/pipeline.yaml", () => {
     expect(extra.status, JSON.stringify(extra.body)).toBe(400);
     // The refusal names the resource as its path, and says the rest as its message.
     expect((extra.body.errors as Any[]).map((one) => `${one.path}: ${one.message}`)).toContain(
-      "vetbase (pipeline): /body must NOT have additional properties (schedule)",
+      "vetbase/folder (folder): /body must NOT have additional properties (schedule)",
     );
+    // Another kind at a folder file's path is refused, saying why.
+    const named = await deploy(id, [...STARTING, model("vetbase/folder")]);
+    expect(named.status, JSON.stringify(named.body)).toBe(400);
+    expect((named.body.errors as Any[]).map((one) => `${one.path}: ${one.message}`)).toContain(
+      "vetbase/folder (model): vetbase/folder is the path of a folder's file. Give the model another name.",
+    );
+  });
+
+  test("a folder file over a folder of other kinds is no pipeline", async () => {
+    const id = await workspace();
+    const flowless: BundleManifest = { ...visits, path: "inventory/stock" };
+    const done = await deploy(id, [...STARTING, flowless, pipeline("Stock.", "inventory")]);
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.map((one: Any) => one.path)).toEqual(["lab", "vetbase"]);
+  });
+});
+
+describe("a pipeline's file from before 0.13 (decision 0031)", () => {
+  test("a 0.12 bundle deploys it as the folder's file, and a rollback to it does too", async () => {
+    const id = await workspace();
+    const done = await deploy(id, [...STARTING, oldPipeline("Visits.")]);
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    const read = await alice.get(`${ws(id)}/resources/vetbase/folder`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toMatchObject({
+      kind: "folder",
+      key: "vetbase/folder",
+      body: { description: "Visits." },
+    });
+    expect((await alice.get(`${ws(id)}/resources/vetbase`)).status).toBe(404);
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.find((one: Any) => one.path === "vetbase")).toMatchObject({
+      description: "Visits.",
+      file: true,
+    });
+    const pulled = (await alice.get(`${ws(id)}/resource-files`)).body as Any;
+    expect(pulled.files.map((one: Any) => one.path)).toContain("vetbase/folder.yaml");
+    expect(pulled.files.map((one: Any) => one.path)).not.toContain("vetbase/pipeline.yaml");
+  });
+
+  test("one deployed before the upgrade is read as the folder's file, and the next deploy replaces it", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
+    // What the instance held before 0.13: the kind `pipeline` at the folder's path.
+    await t.db
+      .updateTable("resource")
+      .set({ kind: "pipeline", path: "vetbase", key: "vetbase" })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "vetbase/folder")
+      .execute();
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.find((one: Any) => one.path === "vetbase")).toMatchObject({
+      description: "Visits.",
+      file: true,
+    });
+    const pulled = (await alice.get(`${ws(id)}/resource-files`)).body as Any;
+    expect(pulled.files.map((one: Any) => one.path)).toContain("vetbase/folder.yaml");
+
+    const again = await deploy(id, [...STARTING, oldPipeline("Visits, counted.")]);
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    const kinds = await t.db
+      .selectFrom("resource")
+      .select(["kind", "path"])
+      .where("workspace_id", "=", id)
+      .where("kind", "in", ["pipeline", "folder"])
+      .execute();
+    expect(kinds).toEqual([{ kind: "folder", path: "vetbase/folder" }]);
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).body.body).toEqual({
+      description: "Visits, counted.",
+    });
+  });
+
+  test("an instance upgraded from 0.12.2 makes its deployed pipeline files folder files at start, before any deploy", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
+    // What 0.12.2 left: the kind `pipeline` at the folder's path, its history the same, and a
+    // basis in step with what the repository had (a repository deploy, so a take-over can tell).
+    const was = { path: "vetbase", key: "vetbase", title: null, body: { description: "Visits." } };
+    const [row] = await t.db
+      .updateTable("resource")
+      .set({ kind: "pipeline", path: "vetbase", key: "vetbase", basis_hash: contentHash(was) })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "vetbase/folder")
+      .returning("id")
+      .execute();
+    await t.db
+      .updateTable("resource_version")
+      .set({ kind: "pipeline", path: "vetbase", key: "vetbase" })
+      .where("resource_id", "=", row?.id as string)
+      .execute();
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).status).toBe(404);
+
+    // The instance starts: the step after the migrations.
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 1, left: 0 });
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 0, left: 0 });
+    const found = await alice.get(`${ws(id)}/resources/vetbase/folder`);
+    expect(found.status, JSON.stringify(found.body)).toBe(200);
+    expect(found.body).toMatchObject({ kind: "folder", body: { description: "Visits." } });
+    const stored = await t.db
+      .selectFrom("resource")
+      .select(["id", "key", "basis_hash"])
+      .where("workspace_id", "=", id)
+      .where("path", "=", "vetbase/folder")
+      .executeTakeFirstOrThrow();
+    // The same resource, still in step with the repository.
+    expect(stored.id).toBe(row?.id);
+    expect(stored.key).toBe("vetbase/folder");
+    expect(stored.basis_hash).toBe(
+      contentHash({ ...was, path: "vetbase/folder", key: "vetbase/folder" }),
+    );
+    const history = await t.db
+      .selectFrom("resource_version")
+      .select(["kind", "path"])
+      .where("resource_id", "=", stored.id)
+      .execute();
+    expect(history.every((one) => one.kind === "folder" && one.path === "vetbase/folder")).toBe(
+      true,
+    );
+    // A deploy of the same repository is not refused as a console change.
+    const same = await deploy(id, [...STARTING, oldPipeline("Visits.")]);
+    expect(same.status, JSON.stringify(same.body)).toBe(201);
+
+    // Rename, as the console sends it: the file at its new path, read first by that path.
+    const moved = await alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [
+        {
+          kind: "model",
+          path: "vetbase/daily_visits",
+          to: "clinics/daily_visits",
+          body: model("x").body,
+        },
+        { kind: "folder", path: "vetbase/folder", to: "clinics/folder", body: found.body.body },
+      ],
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const done = await alice.post(`${ws(id)}/changes/deploy`, {
+      paths: ["clinics/daily_visits", "clinics/folder"],
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.map((one: Any) => [one.path, one.description])).toEqual([
+      ["clinics", "Visits."],
+      ["lab", null],
+    ]);
+    // Remove, as the console sends it.
+    const removed = await alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [{ kind: "folder", path: "clinics/folder", deleted: true }],
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(
+      (await alice.post(`${ws(id)}/changes/deploy`, { paths: ["clinics/folder"] })).status,
+    ).toBe(201);
+    expect((await alice.get(`${ws(id)}/resources/clinics/folder`)).status).toBe(404);
+  });
+
+  test("a pipeline file whose new path another resource has is left as it was, and still read as the folder's file", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Lab.", "lab")])).status).toBe(201);
+    await t.db
+      .updateTable("resource")
+      .set({ kind: "pipeline", path: "lab", key: "lab" })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "lab/folder")
+      .execute();
+    // 0.12 let a variable be called folder.
+    await t.db
+      .updateTable("resource")
+      .set({ path: "lab/folder", key: "lab/folder" })
+      .where("workspace_id", "=", id)
+      .where("path", "=", "visits")
+      .execute();
+    expect(await convertPipelineFiles(t.db)).toEqual({ converted: 0, left: 1 });
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.find((one: Any) => one.path === "lab")).toMatchObject({
+      description: "Lab.",
+    });
+    // Cleared, so that no other test's start finds it.
+    await t.db
+      .deleteFrom("resource")
+      .where("workspace_id", "=", id)
+      .where("kind", "=", "pipeline")
+      .execute();
+  });
+
+  test("migration 0143 makes its drafts, and their history, drafts of the folder's file", async () => {
+    const id = await workspace();
+    expect((await deploy(id, STARTING)).status).toBe(201);
+    const saved = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      body: { description: "Visits." },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const again = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      body: { description: "Visits, counted." },
+      revision: saved.body.revision,
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    // As 0.12 kept them.
+    for (const table of ["resource_draft", "resource_draft_history"] as const) {
+      await t.db
+        .updateTable(table)
+        .set({ kind: "pipeline", path: "vetbase", key: "vetbase" })
+        .where("workspace_id", "=", id)
+        .where("path", "=", "vetbase/folder")
+        .execute();
+    }
+    const text = await readFile(
+      new URL("../../../packages/db/migrations/0143_folder_files.sql", import.meta.url),
+      "utf8",
+    );
+    await sql.raw(text.slice(0, text.indexOf("-- The palette"))).execute(t.db);
+    const drafts = await t.db
+      .selectFrom("resource_draft")
+      .select(["kind", "path", "key"])
+      .where("workspace_id", "=", id)
+      .execute();
+    expect(drafts).toEqual([{ kind: "folder", path: "vetbase/folder", key: "vetbase/folder" }]);
+    const kept = await t.db
+      .selectFrom("resource_draft_history")
+      .select(["kind", "path", "key"])
+      .where("workspace_id", "=", id)
+      .execute();
+    expect(kept).toEqual([{ kind: "folder", path: "vetbase/folder", key: "vetbase/folder" }]);
+    const deployed = await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase/folder"] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).body.body).toEqual({
+      description: "Visits, counted.",
+    });
+  });
+});
+
+describe("a folder's file in the console", () => {
+  test("a draft over an empty folder saves, and its deploy check names it on its own row", async () => {
+    const id = await workspace();
+    expect((await deploy(id, STARTING)).status).toBe(201);
+    const saved = await alice.put(`${ws(id)}/drafts/stock/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      title: "Stock",
+      body: { description: "What each clinic holds." },
+      create: true,
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const preview = (await alice.get(`${ws(id)}/changes/preview`)).body as Any;
+    expect(preview.possible, JSON.stringify(preview)).toBe(false);
+    expect(JSON.stringify(preview)).toContain(
+      "stock has a folder.yaml and nothing in it. Add something to the folder, or remove the file.",
+    );
+  });
+
+  test("a draft at a folder file's path is refused for another kind, and one of a folder's file elsewhere", async () => {
+    const id = await workspace();
+    expect((await deploy(id, STARTING)).status).toBe(201);
+    const other = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: model("x").body,
+      create: true,
+    });
+    expect(other.status).toBe(400);
+    expect(JSON.stringify(other.body)).toContain(
+      "vetbase/folder is the path of a folder's file. Give the model another name.",
+    );
+    const top = await alice.put(`${ws(id)}/drafts/vetbase`, {
+      kind: "folder",
+      schemaVersion: 1,
+      body: {},
+      create: true,
+    });
+    expect(top.status).toBe(400);
+    expect(JSON.stringify(top.body)).toContain("a folder's file is at <folder>/folder");
   });
 });
 
@@ -186,15 +475,17 @@ describe("a description written in the console", () => {
   test("is a draft the graph shows, the deploy review lists, and a pull gives as the hand-written file's bytes", async () => {
     const id = await workspace();
     expect((await deploy(id, STARTING)).status).toBe(201);
-    const saved = await alice.put(`${ws(id)}/drafts/vetbase`, {
-      kind: "pipeline",
+    const saved = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "folder",
       schemaVersion: 1,
+      title: "VetBase",
       body: { description: "Copies VetBase visits each night, then counts them per clinic." },
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
 
     const drafted = (await alice.get(`${ws(id)}/models/graph?drafts=true`)).body as Any;
     expect(drafted.pipelines.find((one: Any) => one.path === "vetbase")).toMatchObject({
+      title: "VetBase",
       description: "Copies VetBase visits each night, then counts them per clinic.",
       file: true,
       keptIn: "console",
@@ -206,21 +497,21 @@ describe("a description written in the console", () => {
     const preview = (await alice.get(`${ws(id)}/changes/preview`)).body as Any;
     expect(preview.possible, JSON.stringify(preview)).toBe(true);
     expect(preview.summary.changes).toContainEqual(
-      expect.objectContaining({ kind: "pipeline", path: "vetbase" }),
+      expect.objectContaining({ kind: "folder", path: "vetbase/folder" }),
     );
 
     const pulled = (await alice.get(`${ws(id)}/resource-files`)).body as Any;
-    const file = pulled.files.find((one: Any) => one.path === "vetbase/pipeline.yaml");
+    const file = pulled.files.find((one: Any) => one.path === "vetbase/folder.yaml");
     expect(file?.content).toBe(HAND_WRITTEN);
     // The CLI writes the same bytes for the same resource.
     expect(
       renderResourceFiles(
-        fromFiles([{ path: "vetbase/pipeline.yaml", content: HAND_WRITTEN }]),
+        fromFiles([{ path: "vetbase/folder.yaml", content: HAND_WRITTEN }]),
         platformKinds,
       ),
-    ).toEqual([{ path: "vetbase/pipeline.yaml", content: file.content }]);
+    ).toEqual([{ path: "vetbase/folder.yaml", content: file.content }]);
 
-    const done = await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase"] });
+    const done = await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase/folder"] });
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
     expect(graph.pipelines.find((one: Any) => one.path === "vetbase")).toMatchObject({
@@ -232,28 +523,30 @@ describe("a description written in the console", () => {
   test("taking over a repository's file takes over that file alone, and the next repository deploy is refused until a pull", async () => {
     const id = await workspace();
     expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
-    const seen = await alice.get(`${ws(id)}/drafts/vetbase`);
-    const saved = await alice.put(`${ws(id)}/drafts/vetbase`, {
-      kind: "pipeline",
+    const seen = await alice.get(`${ws(id)}/drafts/vetbase/folder`);
+    const saved = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "folder",
       schemaVersion: 1,
       body: { description: "Visits, counted." },
       ...(seen.status === 200 ? { revision: seen.body.revision } : {}),
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    expect((await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase"] })).status).toBe(201);
+    expect(
+      (await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase/folder"] })).status,
+    ).toBe(201);
     const kept = async (path: string) =>
       ((await alice.get(`${ws(id)}/resources/${path}`)).body as Any).keptIn as string;
-    expect(await kept("vetbase")).toBe("console");
+    expect(await kept("vetbase/folder")).toBe("console");
     expect(await kept("vetbase/daily_visits")).toBe("repository");
 
     const refused = await deploy(id, [...STARTING, pipeline("Visits.")]);
     expect(refused.status, JSON.stringify(refused.body)).toBe(409);
     expect(refused.body.code).toBe("console_changed");
-    expect((refused.body.errors as Any[]).map((one) => one.path)).toEqual(["vetbase"]);
+    expect((refused.body.errors as Any[]).map((one) => one.path)).toEqual(["vetbase/folder"]);
   });
 });
 
-describe("what carries a pipeline's file", () => {
+describe("what carries a folder's file", () => {
   test("a rollback restores the description it had", async () => {
     const id = await workspace();
     const first = await deploy(id, [...STARTING, pipeline("Visits.")]);
@@ -262,7 +555,7 @@ describe("what carries a pipeline's file", () => {
     expect((await deploy(id, [...STARTING, pipeline("Visits, counted.")])).status).toBe(201);
     const back = await alice.post(`${ws(id)}/deployments`, { bundleId: firstBundle });
     expect(back.status, JSON.stringify(back.body)).toBe(201);
-    expect((await alice.get(`${ws(id)}/resources/vetbase`)).body.body).toEqual({
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).body.body).toEqual({
       description: "Visits.",
     });
   });
@@ -305,7 +598,7 @@ describe("what carries a pipeline's file", () => {
         .select(["resource.body"])
         .where("resource.tenant_id", "=", back)
         .where("workspace.slug", "=", "pipes-1")
-        .where("resource.kind", "=", "pipeline")
+        .where("resource.kind", "=", "folder")
         .executeTakeFirstOrThrow();
       expect(row.body).toEqual({
         description: "Copies VetBase visits each night, then counts them per clinic.",
@@ -330,17 +623,22 @@ describe("what carries a pipeline's file", () => {
           to: "clinics/daily_visits",
           body: model("x").body,
         },
-        { kind: "pipeline", path: "vetbase", to: "clinics", body: { description: "Visits." } },
+        {
+          kind: "folder",
+          path: "vetbase/folder",
+          to: "clinics/folder",
+          body: { description: "Visits." },
+        },
       ],
     });
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-    expect(moved.body.paths).toEqual(["clinics/daily_visits", "clinics"]);
+    expect(moved.body.paths).toEqual(["clinics/daily_visits", "clinics/folder"]);
     const pulled = (await alice.get(`${ws(id)}/resource-files`)).body as Any;
-    expect(pulled.files.map((one: Any) => one.path)).toContain("clinics/pipeline.yaml");
-    expect(pulled.files.map((one: Any) => one.path)).not.toContain("vetbase/pipeline.yaml");
+    expect(pulled.files.map((one: Any) => one.path)).toContain("clinics/folder.yaml");
+    expect(pulled.files.map((one: Any) => one.path)).not.toContain("vetbase/folder.yaml");
 
     const done = await alice.post(`${ws(id)}/changes/deploy`, {
-      paths: ["clinics/daily_visits", "clinics"],
+      paths: ["clinics/daily_visits", "clinics/folder"],
     });
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;

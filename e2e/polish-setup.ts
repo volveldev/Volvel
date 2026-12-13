@@ -314,8 +314,8 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
       sql: 'select name, visits from "clinic/visit_counts" where visits > 2',
     },
   });
-  await call(page, "PUT", `${W}/drafts/clinic`, {
-    kind: "pipeline",
+  await call(page, "PUT", `${W}/drafts/clinic/folder`, {
+    kind: "folder",
     schemaVersion: 1,
     create: true,
     body: { description: "Counts each patient's visits each morning, then picks the busiest." },

@@ -10,6 +10,7 @@ import {
   Database,
   FileCode2,
   FileSearch,
+  Folder,
   Keyboard,
   KeyRound,
   type LucideIcon,
@@ -104,6 +105,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
   // A model and the derived table it builds are one thing (decision 0013): found as the table.
   model: Table2,
   pipeline: Network,
+  // A folder's file (decision 0031).
+  folder: Folder,
   trigger: Zap,
   schedule: Zap,
   connection: Plug,
@@ -128,6 +131,7 @@ const KIND_LABEL: Record<string, string> = {
   table: "Table",
   model: "Derived table",
   pipeline: "Pipeline",
+  folder: "Folder",
   trigger: "Trigger",
   schedule: "Schedule",
   connection: "Connection",
@@ -203,6 +207,7 @@ export function pageOf(tenantId: string, found: Found): string {
     case "event":
     case "model":
     case "pipeline":
+    case "folder":
       return objectHref(ws, found.kind, found.ref);
     case "pipeline_run":
       return `${ws}/pipeline-runs/${found.id}`;

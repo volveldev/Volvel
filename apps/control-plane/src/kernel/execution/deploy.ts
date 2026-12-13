@@ -4,6 +4,7 @@ import {
   type BundleManifest,
   bundleCompatibility,
   type FlowBody,
+  FOLDER_KIND,
   flowGrants,
   keyOf,
   MODEL_KIND,
@@ -535,12 +536,15 @@ export async function deployBundle(
       );
     }
   }
-  // Resources the bundle no longer has go first, so a path can be reused by another.
+  // Resources the bundle no longer has go first, so a path can be reused by another. A
+  // pipeline's file from before 0.13 goes too: every bundle is read with it as a folder file now
+  // (`upgradeBundle`, decision 0031), so none carries it, and it holds only a description.
   const removed = existing
     .filter(
       (row) =>
         (row.ownership === "code" ||
           carried.has(row.id) ||
+          row.kind === PIPELINE_KIND ||
           (row.ownership === "ui" && options.remove?.includes(row.key))) &&
         !kept.has(row.id),
     )
@@ -587,7 +591,7 @@ export async function deployBundle(
     // A removal asked for by name, or by a pull that took the resource's deletion, is not a surprise.
     const asked = new Set(options.settle?.map((one) => one.path));
     for (const row of removed) {
-      if (row.ownership !== "ui") continue;
+      if (row.ownership !== "ui" || row.kind === PIPELINE_KIND) continue;
       if (options.allowDelete === "all" || options.allowDelete?.includes(row.path)) continue;
       if (asked.has(row.path)) continue;
       if (row.basis_hash === null) found.push({ path: row.path, change: "made" });
@@ -1366,10 +1370,10 @@ export async function settleDrafts(
 }
 
 /**
- * The kinds that say where they were last deployed from (#485): a model, and a pipeline's file
- * (decision 0027), which the console and the repository both edit.
+ * The kinds that say where they were last deployed from (#485): a model, and a folder's file
+ * (decisions 0027 and 0031), which the console and the repository both edit.
  */
-const KEPT_KINDS: string[] = [MODEL_KIND, PIPELINE_KIND];
+const KEPT_KINDS: string[] = [MODEL_KIND, FOLDER_KIND];
 
 const KIND_ORDER = [
   "role",
@@ -1381,8 +1385,8 @@ const KIND_ORDER = [
   "query",
   // After the tables it reads. Among models, the order is the graph's (`modelRanks`).
   "model",
-  // Beside its models: it refers to nothing.
-  "pipeline",
+  // Beside what is in it: it refers to nothing.
+  "folder",
   "data_source",
   "event",
   "script",

@@ -140,5 +140,6 @@
   "0139_model_run_reads.sql": "7482942f42bc7fb38e5264f51a818252183e28450769f16270590a7e25336d8a",
   "0140_pipeline_run_upstream.sql": "bd6e8486fec4bd52512235d5986facd55df57abaae30b0e2c2e1d98fd7875f82",
   "0141_assistant_turns_kept.sql": "ab3f76fb79e451f22ca6f03bae9627d337f9629efc8ccc9d620bee0a0648b28c",
-  "0142_end_user_preferences.sql": "976bafb1e946a8daee858e52706211ff891e6e87425101d5abe93ea824a76a40"
+  "0142_end_user_preferences.sql": "976bafb1e946a8daee858e52706211ff891e6e87425101d5abe93ea824a76a40",
+  "0143_folder_files.sql": "300adf291e026fa1a59e2a95eab4dd41bba6da6fa819701cc108481f05b89fdf"
 }
