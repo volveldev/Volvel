@@ -1092,20 +1092,24 @@ function PlanBox({
   });
 
   const by = node.incremental?.by ? <Code>{node.incremental.by}</Code> : "its column";
-  const what = stored ? (
-    <>
-      Each {grain} is rewritten whole; other {many(grain)} aren't touched.
-    </>
-  ) : node.writeMode === "history" ? (
-    <>Each slice writes its days as history, oldest first.</>
-  ) : node.writeMode === "merge" ? (
-    <>
-      Each slice reads the rows whose {by} is in its days and merges them on{" "}
-      {listOf(node.mergeKey ?? [])}; other rows aren't touched.
-    </>
-  ) : (
-    <>Each slice rewrites the rows whose {by} is in its days; other rows aren't touched.</>
-  );
+  // A pipeline's models each write as their own write mode says: said for all, not for the first.
+  const what =
+    of !== undefined ? (
+      <>Each slice rewrites only its days in each model, as the model's write mode says.</>
+    ) : stored ? (
+      <>
+        Each {grain} is rewritten whole; other {many(grain)} aren't touched.
+      </>
+    ) : node.writeMode === "history" ? (
+      <>Each slice writes its days as history, oldest first.</>
+    ) : node.writeMode === "merge" ? (
+      <>
+        Each slice reads the rows whose {by} is in its days and merges them on{" "}
+        {listOf(node.mergeKey ?? [])}; other rows aren't touched.
+      </>
+    ) : (
+      <>Each slice rewrites the rows whose {by} is in its days; other rows aren't touched.</>
+    );
   // A pipeline's models, grouped by pipeline and sub-pipeline as a run's confirmation groups
   // them (#763): the same in each of its backfills, so said once.
   const first = plans?.[0];
