@@ -114,6 +114,107 @@ describe("the larger view of a picture", () => {
     expect(modal()?.open).toBe(true);
   });
 
+  /** Motions as the browser gives them: each can be ended, and says when it has finished. */
+  const motions = () => {
+    const runs: {
+      canceled: boolean;
+      fill: string | undefined;
+      onfinish: (() => void) | null;
+      oncancel: (() => void) | null;
+    }[] = [];
+    (HTMLElement.prototype as unknown as { animate: unknown }).animate = (
+      _frames: unknown,
+      options: { fill?: string },
+    ) => {
+      const one = {
+        canceled: false,
+        fill: options.fill,
+        onfinish: null as (() => void) | null,
+        oncancel: null as (() => void) | null,
+        cancel() {
+          one.canceled = true;
+        },
+      };
+      runs.push(one);
+      return one;
+    };
+    return runs;
+  };
+
+  test("opened and closed ten times, no motion is left on it, and the page is held only while it is open (#792)", () => {
+    const runs = motions();
+    run(false);
+    const root = document.documentElement;
+    root.style.overflow = "auto";
+    for (let time = 0; time < 10; time++) {
+      const opener = document.getElementById(time % 2 ? "pair" : "one") as HTMLElement;
+      opener.focus();
+      opener.click();
+      const box = modal() as HTMLDialogElement;
+      expect(box.open).toBe(true);
+      expect(root.style.overflow).toBe("hidden");
+      const shown = runs.length;
+      box.dispatchEvent(new Event("cancel", { cancelable: true }));
+      // The page can scroll again as soon as the close begins.
+      expect(root.style.overflow).toBe("auto");
+      // The open's motions are ended before the close measures the picture.
+      expect(runs.slice(0, shown).every((one) => one.canceled)).toBe(true);
+      const close = runs.slice(shown);
+      expect(close.length).toBeGreaterThan(0);
+      close[0]?.onfinish?.();
+      expect(box.open).toBe(false);
+      // The close's motions held their last frame only until the dialog was hidden.
+      expect(close.every((one) => one.canceled)).toBe(true);
+      expect(document.activeElement).toBe(opener);
+    }
+  });
+
+  test("another picture pressed while one closes opens whole, and the old close does not end it (#792)", () => {
+    const runs = motions();
+    vi.useFakeTimers();
+    try {
+      run(false);
+      (document.getElementById("one") as HTMLElement).click();
+      const box = modal() as HTMLDialogElement;
+      const shown = runs.length;
+      (box.querySelector(".vd-lightbox-close") as HTMLElement).click();
+      const close = runs.slice(shown);
+      (document.getElementById("pair") as HTMLElement).click();
+      expect(box.open).toBe(true);
+      expect(box.querySelector("img")?.getAttribute("src")).toBe("/d.png");
+      expect(close.every((one) => one.canceled)).toBe(true);
+      expect(document.activeElement).toBe(box.querySelector(".vd-lightbox-close"));
+      // The first close's timer runs out: it is that close's, and does not end this open.
+      vi.advanceTimersByTime(1000);
+      expect(box.open).toBe(true);
+      expect(document.documentElement.style.overflow).toBe("hidden");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("with less motion it opens and closes many times and stays right", () => {
+    const animate = vi.fn();
+    (HTMLElement.prototype as unknown as { animate: unknown }).animate = animate;
+    run(true);
+    const root = document.documentElement;
+    root.style.overflow = "";
+    for (let time = 0; time < 10; time++) {
+      const opener = document.getElementById("one") as HTMLElement;
+      opener.focus();
+      opener.click();
+      const box = modal() as HTMLDialogElement;
+      expect(box.open).toBe(true);
+      expect(root.style.overflow).toBe("hidden");
+      expect(document.activeElement).toBe(box.querySelector(".vd-lightbox-close"));
+      (box.querySelector(".vd-lightbox-close") as HTMLElement).click();
+      expect(box.open).toBe(false);
+      expect(root.style.overflow).toBe("");
+      expect(document.activeElement).toBe(opener);
+    }
+    expect(animate).not.toHaveBeenCalled();
+  });
+
   test("does not move for a reader who asked for less", () => {
     const animate = vi.fn();
     (HTMLElement.prototype as unknown as { animate: unknown }).animate = animate;

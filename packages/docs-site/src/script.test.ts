@@ -132,6 +132,58 @@ describe("the search dialog", () => {
     return input;
   };
 
+  test("asked for again while it closes, it stays open, and no motion is left once it has closed (#792)", () => {
+    vi.stubGlobal("fetch", async () => answer({ pages: [] }));
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    // Each motion as the browser gives it: it can be ended, and says when it has finished.
+    const runs: { canceled: boolean; fill: string | undefined; onfinish: (() => void) | null }[] =
+      [];
+    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
+    const before = proto.animate;
+    proto.animate = (_frames: unknown, options: { fill?: string }) => {
+      const run = {
+        canceled: false,
+        fill: options.fill,
+        onfinish: null as (() => void) | null,
+        oncancel: null,
+        cancel() {
+          run.canceled = true;
+        },
+      };
+      runs.push(run);
+      return run;
+    };
+    vi.useFakeTimers();
+    try {
+      run();
+      const trigger = document.querySelector("[data-search]") as HTMLElement;
+      trigger.click();
+      const dialog = document.querySelector("dialog.finder") as HTMLDialogElement;
+      expect(dialog.open).toBe(true);
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      const closing = runs.at(-2);
+      // The close has begun; the search is asked for again before it ends.
+      trigger.click();
+      // The first close's motion ends, and its timer runs out: neither closes the dialog.
+      closing?.onfinish?.();
+      vi.advanceTimersByTime(1000);
+      expect(dialog.open).toBe(true);
+      // Every motion of the close that was stopped is ended, not left on the dialog.
+      expect(runs.filter((one) => one.fill === "forwards").every((one) => one.canceled)).toBe(true);
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      runs.at(-2)?.onfinish?.();
+      expect(dialog.open).toBe(false);
+      expect(runs.filter((one) => one.fill === "forwards").every((one) => one.canceled)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      proto.animate = before;
+    }
+  });
+
   test("a search that fails says so, offers the full results and clears what was there", async () => {
     vi.stubGlobal("fetch", async () => answer({}, false));
     run();
