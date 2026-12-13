@@ -354,8 +354,8 @@ export function RunDraft({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Outlined, as in the header: Deploy is the page's one filled button (§5). */}
         <Button
-          variant="primary"
           loading={busy}
           disabled={disabled !== undefined}
           {...(disabled ? { tooltip: disabled } : {})}
