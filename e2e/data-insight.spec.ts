@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { readEveryList } from "./visual.ts";
 
 /**
@@ -240,7 +240,7 @@ test("a question is asked of two tables in SQL, with the editor offering what th
   await page.getByRole("treeitem", { name: /^loans/ }).click();
   await expect(page.getByText("→ devices")).toBeVisible();
 
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.click();
   // After FROM the editor offers the workspace's tables.
   await page.keyboard.type("select d.name, sum(l.fee) as fees from ", { delay: 15 });
@@ -286,7 +286,7 @@ test("a question is asked of two tables in SQL, with the editor offering what th
 
 test("a query that is not allowed says why and where, and runs nothing @data", async () => {
   await page.goto(`${link}/queries`);
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.click();
   await page.keyboard.type("select * from loans where pg_sleep(1) is null", { delay: 15 });
   // The list of what could come next is put away, so the keys go to the editor.

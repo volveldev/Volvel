@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { Button } from "./Button.tsx";
+import { CodeField } from "./CodeField.tsx";
 import {
   CheckboxField,
   DateField,
@@ -60,7 +61,8 @@ class Unparsed {
   constructor(readonly text: string) {}
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** A name, an at sign, and a domain of two or more dotted parts. Each part excludes the dot, so it reads in one pass. */
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 /** Up to this many choices are shown side by side. */
 const FEW = 4;
 /**
@@ -835,13 +837,14 @@ function JsonNode({
   const hint =
     typeof schema.description === "string" ? `${schema.description} As JSON.` : "As JSON.";
   return (
-    <TextAreaField
+    <CodeField
       name={pointer || "/"}
       label={label}
       hint={hint}
       error={errors[pointer]}
       required={required}
       disabled={disabled}
+      language="json"
       rows={4}
       value={text}
       onChange={(next) => {
@@ -1013,9 +1016,10 @@ export function SchemaForm({
           disabled={off}
         />
       ) : (
-        <TextAreaField
+        <CodeField
           name="json"
           label="As JSON"
+          language="json"
           rows={10}
           value={text}
           disabled={off}

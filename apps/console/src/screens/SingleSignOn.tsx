@@ -1,6 +1,7 @@
 import {
   Button,
   CheckboxField,
+  CodeField,
   ComboboxField,
   EmptyState,
   Facts,
@@ -284,9 +285,10 @@ function ConnectDialog({
               hint="Where the provider publishes its metadata. Or paste the metadata below."
               onChange={setMetadataUrl}
             />
-            <TextAreaField
+            <CodeField
               label="Metadata"
               name="metadataXml"
+              language="xml"
               value={metadataXml}
               rows={4}
               hint="The provider's metadata file, pasted. Used instead of the address when filled in."
@@ -899,9 +901,10 @@ function Settings({
             hint="Where the provider publishes its metadata."
             onChange={setMetadataUrl}
           />
-          <TextAreaField
+          <CodeField
             label="Or paste the metadata"
             name="readMetadataXml"
+            language="xml"
             value={metadataXml}
             rows={4}
             hint="The provider's metadata file. Used instead of the address when filled in."
@@ -1043,9 +1046,10 @@ function Settings({
               required
               onChange={(idpIssuer) => set({ idpIssuer })}
             />
-            <TextAreaField
+            <CodeField
               label="Signing certificates"
               name="certificates"
+              language="pem"
               error={fieldError("config/certificates")}
               value={certificates}
               rows={5}

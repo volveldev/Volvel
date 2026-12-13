@@ -7,19 +7,18 @@ import {
 import {
   Button,
   CheckboxField,
+  CodeField,
   ComboboxField,
   Notice,
   type Option,
   Panel,
   SelectField,
-  TextAreaField,
   TextField,
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
-import { BeautifyJson } from "../kit/Beautify.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
@@ -47,6 +46,7 @@ import {
 } from "./FlowSteps.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { ScheduleFields } from "./ScheduleForm.tsx";
+import { VariableValueField } from "./VariableSheet.tsx";
 
 export { EDITED_KINDS, type EditedKind, isEditedKind };
 
@@ -466,18 +466,17 @@ export function ResourceEditor({
     const onChange = (value: string) =>
       edit({ json: { ...(draft.value()?.json ?? json), [name]: value } });
     return (
-      <BeautifyJson value={json[name] ?? ""} onChange={onChange} disabled={readOnly}>
-        <TextAreaField
-          name={name}
-          label={label}
-          rows={rows}
-          value={json[name] ?? ""}
-          required={false}
-          disabled={readOnly}
-          hint={hint}
-          onChange={onChange}
-        />
-      </BeautifyJson>
+      <CodeField
+        name={name}
+        label={label}
+        language="json"
+        rows={rows}
+        value={json[name] ?? ""}
+        required={false}
+        disabled={readOnly}
+        hint={hint}
+        onChange={onChange}
+      />
     );
   };
   const description = (
@@ -725,7 +724,7 @@ export function ResourceEditor({
         {kind === "variable" ? (
           <>
             {description}
-            <TextAreaField
+            <VariableValueField
               name="default"
               label="Value when a workspace sets none (optional)"
               rows={2}

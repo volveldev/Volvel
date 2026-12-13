@@ -1,7 +1,7 @@
-import { type Beautified, beautifyJson } from "@volvel/manifest";
+import type { Beautified } from "@volvel/manifest";
 import { Button } from "@volvel/ui";
 import { WandSparkles } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import type { KeyboardEvent } from "react";
 import { keysOf } from "./keys.ts";
 
 /** Shift+Alt+F, as Monaco has it, read by the key's place so a Mac's Option does not change it. */
@@ -47,66 +47,5 @@ export function BeautifyButton({
       <WandSparkles aria-hidden="true" size={14} />
       Beautify
     </Button>
-  );
-}
-
-/**
- * Writes `text` over all of a text box as if typed, so that the browser's undo takes it back in
- * one step. Where the browser cannot, `fallback` is given the text instead.
- */
-function typeOver(area: HTMLTextAreaElement, text: string, fallback: (text: string) => void) {
-  area.focus();
-  area.select();
-  let typed = false;
-  try {
-    typed = document.execCommand("insertText", false, text);
-  } catch {
-    typed = false;
-  }
-  if (!typed || area.value !== text) fallback(text);
-}
-
-/**
- * A JSON text box (the `TextAreaField` given as `children`) with "Beautify" under it, and
- * Shift+Alt+F in it. Undo takes the beautifying back.
- */
-export function BeautifyJson({
-  value,
-  onChange,
-  disabled = false,
-  children,
-}: {
-  value: string;
-  onChange: (text: string) => void;
-  disabled?: boolean | undefined;
-  children: ReactNode;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const result = beautifyJson(value);
-  const refusal = beautifyRefusal(value, result, "JSON");
-  const beautify = () => {
-    if (disabled || !result.ok || refusal) return;
-    const area = host.current?.querySelector("textarea");
-    if (area) typeOver(area, result.text, onChange);
-    else onChange(result.text);
-  };
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: Shift+Alt+F is the text box's, caught as it bubbles
-    <div
-      ref={host}
-      className="flex min-w-0 flex-col gap-1"
-      onKeyDown={(event) => {
-        if (!isBeautifyKey(event) || !(event.target instanceof HTMLTextAreaElement)) return;
-        event.preventDefault();
-        beautify();
-      }}
-    >
-      {children}
-      {disabled ? null : (
-        <div className="flex justify-end">
-          <BeautifyButton refusal={refusal} onBeautify={beautify} />
-        </div>
-      )}
-    </div>
   );
 }

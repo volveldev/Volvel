@@ -13,7 +13,7 @@ import {
   segment,
   setKey,
 } from "./model-editor.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 
 /**
  * The release's "done when" (#412, #410): Fernhill's revenue pipeline, written once in the
@@ -120,7 +120,7 @@ async function waitFor(id: string) {
 
 /** Puts SQL in the editor in place of what is there, as pasting it would: as it is, lines and all. */
 async function pasteSql(text: string) {
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.evaluate((text) => navigator.clipboard.writeText(text), text);
