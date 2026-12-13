@@ -29,6 +29,7 @@ import {
   MIN_COLUMN,
   naturalWidth,
   overrun,
+  ResetWidths,
   ResizeHandle,
   useKeptWidths,
 } from "./columnWidths.tsx";
@@ -651,6 +652,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     const shownChecked = checking ? shown.filter((row) => kept?.has(rowKey(row))).length : 0;
     body = (
       <>
+        {/* In the toolbar's line when a wrapper offers one, else above the headings (#787). */}
+        {resizable ? (
+          <ResetWidths changed={sized.any} onReset={sized.reset} table={tableRef} />
+        ) : null}
         {anyChecked && batch ? (
           <div
             role="toolbar"
@@ -926,13 +931,6 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
           <div className="px-4 py-2 md:px-6">
             <Button size="small" variant="quiet" onClick={() => setAll(true)}>
               Show all {rows.length}
-            </Button>
-          </div>
-        ) : null}
-        {resizable && sized.any ? (
-          <div className="flex justify-end px-4 pt-2 md:px-6">
-            <Button size="small" variant="quiet" onClick={sized.reset}>
-              Reset widths
             </Button>
           </div>
         ) : null}

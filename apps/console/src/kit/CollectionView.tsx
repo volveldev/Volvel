@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { type Needs, useNeeds } from "./Can.tsx";
+import { ResetWidthsHost, ResetWidthsSlot } from "./columnWidths.tsx";
 import { type DataColumn, DataTable, type DataTableProps } from "./DataTable.tsx";
 import { MasterDetail } from "./layout.tsx";
 import { PageHeader } from "./PageHeader.tsx";
@@ -108,50 +109,69 @@ export function CollectionView<Row>({
           : column,
       );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-line border-b px-4 py-3 md:px-6">
-        <PageHeader
-          title={title}
-          description={description}
-          actions={offered}
-          toolbar={
-            line ? (
-              <div className="flex flex-col gap-3">
-                {line}
-                {toolbar}
-              </div>
-            ) : (
-              toolbar
-            )
-          }
-          helpKey={helpKey ?? keyOf(title)}
-          state={state}
-          oneRow
-        />
+    <ResetWidthsHost>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="border-line border-b px-4 py-3 md:px-6">
+          <PageHeader
+            title={title}
+            description={description}
+            actions={offered}
+            toolbar={
+              line ? (
+                <div className="flex flex-col gap-3">
+                  {line}
+                  {inLine(toolbar)}
+                </div>
+              ) : (
+                inLine(toolbar)
+              )
+            }
+            helpKey={helpKey ?? keyOf(title)}
+            state={state}
+            oneRow
+          />
+        </div>
+        <MasterDetail inspector={inspector} side={side}>
+          <DataTable
+            {...table}
+            beside={inspector !== undefined && inspector !== null}
+            label={label ?? title}
+            columns={shown}
+            rows={rows}
+            rowKey={rowKey}
+            selected={selected}
+            {...(onSelect ? { onOpen: onSelect } : {})}
+            // An empty list offers what the page offers: making the first one.
+            empty={{
+              ...(emptyAction || !offered
+                ? { ...empty, action: emptyAction }
+                : { ...empty, action: offered }),
+              // The sentence that was folded into help stays where a first list is made.
+              text: empty.text ?? description,
+            }}
+            error={error}
+            onRetry={onRetry}
+            loading={loading}
+          />
+        </MasterDetail>
       </div>
-      <MasterDetail inspector={inspector} side={side}>
-        <DataTable
-          {...table}
-          beside={inspector !== undefined && inspector !== null}
-          label={label ?? title}
-          columns={shown}
-          rows={rows}
-          rowKey={rowKey}
-          selected={selected}
-          {...(onSelect ? { onOpen: onSelect } : {})}
-          // An empty list offers what the page offers: making the first one.
-          empty={{
-            ...(emptyAction || !offered
-              ? { ...empty, action: emptyAction }
-              : { ...empty, action: offered }),
-            // The sentence that was folded into help stays where a first list is made.
-            text: empty.text ?? description,
-          }}
-          error={error}
-          onRetry={onRetry}
-          loading={loading}
-        />
-      </MasterDetail>
+    </ResetWidthsHost>
+  );
+}
+
+/**
+ * The toolbar's line, with the table's Reset widths first, on the left, once a width is changed
+ * (#787). The slot draws nothing until then, so the toolbar is as it was.
+ */
+function inLine(toolbar: ReactNode): ReactNode {
+  if (!toolbar) return toolbar;
+  return (
+    <div className="flex items-start gap-x-3">
+      {/* No box at all until it holds the button. */}
+      <div className="hidden items-center self-center has-[button]:flex">
+        <ResetWidthsSlot fallback />
+      </div>
+      <div className="min-w-0 flex-1">{toolbar}</div>
     </div>
   );
 }

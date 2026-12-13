@@ -17,6 +17,7 @@ import { useEffect, useId, useState } from "react";
 import { type ApiError, useLoad, withCode } from "./api.ts";
 import { ask, noteWaiting, notify } from "./ask.tsx";
 import { type Needs, useNeeds } from "./kit/Can.tsx";
+import { ResetWidthsHost, ResetWidthsSlot } from "./kit/columnWidths.tsx";
 import { type DataColumn, DataTable } from "./kit/DataTable.tsx";
 import { keepPlace } from "./kit/focus.ts";
 import { clock } from "./kit/format.ts";
@@ -518,108 +519,116 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
       description={props.description}
       action={createButton}
     >
-      {created ? <Notice tone="attention">{created}</Notice> : null}
-      {line}
-      {searchBy || chips ? (
-        <div className="flex flex-wrap items-center gap-3">
-          {searchBy ? (
-            <SearchBox
-              label={searchBy.label}
-              placeholder={searchBy.placeholder}
-              value={query}
-              onChange={setQuery}
-              {...(items && rows && !pagedSearch
-                ? { count: { shown: rows.length, of: items.length } }
-                : {})}
-            />
-          ) : null}
-          {chips && values.size > 1 ? (
-            <FilterChips
-              label={chips.label}
-              value={chip}
-              onChange={(value) => setChip(value === "all" ? undefined : value)}
-              options={[
-                { value: "all", label: "All", count: items?.length ?? 0 },
-                ...[...values]
-                  .map(([value, count]) => ({ value, label: chips.name?.(value) ?? value, count }))
-                  .sort((a, b) => a.label.localeCompare(b.label)),
-              ]}
-            />
-          ) : null}
-        </div>
-      ) : null}
-      {list.error ? (
-        <Notice tone="danger" action={<Button onClick={list.reload}>Try again</Button>}>
-          {list.error.message}
-        </Notice>
-      ) : rows ? (
-        <DataTable
-          variant="static"
-          framed
-          label={props.title}
-          columns={columns}
-          rows={rows}
-          rowKey={props.rowKey}
-          empty={
-            searching && (pagedSearch || (items?.length ?? 0) > 0) && searchBy ? (
-              (() => {
-                const said = noMatch(searchBy.noun, query, () => setQuery(undefined));
-                return (
-                  <EmptyState title={said.title} action={said.action}>
-                    {said.text}
-                  </EmptyState>
-                );
-              })()
-            ) : chips && chip !== "all" && (items?.length ?? 0) > 0 ? (
-              <EmptyState
-                title={`None of this ${chips.label.toLowerCase()}`}
-                action={
-                  <Button size="small" onClick={() => setChip(undefined)}>
-                    Show all
-                  </Button>
+      <ResetWidthsHost>
+        {created ? <Notice tone="attention">{created}</Notice> : null}
+        {line}
+        {searchBy || chips ? (
+          <div className="flex flex-wrap items-center gap-3">
+            {/* A table's Reset widths, once a width is changed (#787). */}
+            <ResetWidthsSlot />
+            {searchBy ? (
+              <SearchBox
+                label={searchBy.label}
+                placeholder={searchBy.placeholder}
+                value={query}
+                onChange={setQuery}
+                {...(items && rows && !pagedSearch
+                  ? { count: { shown: rows.length, of: items.length } }
+                  : {})}
+              />
+            ) : null}
+            {chips && values.size > 1 ? (
+              <FilterChips
+                label={chips.label}
+                value={chip}
+                onChange={(value) => setChip(value === "all" ? undefined : value)}
+                options={[
+                  { value: "all", label: "All", count: items?.length ?? 0 },
+                  ...[...values]
+                    .map(([value, count]) => ({
+                      value,
+                      label: chips.name?.(value) ?? value,
+                      count,
+                    }))
+                    .sort((a, b) => a.label.localeCompare(b.label)),
+                ]}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {list.error ? (
+          <Notice tone="danger" action={<Button onClick={list.reload}>Try again</Button>}>
+            {list.error.message}
+          </Notice>
+        ) : rows ? (
+          <DataTable
+            variant="static"
+            framed
+            label={props.title}
+            columns={columns}
+            rows={rows}
+            rowKey={props.rowKey}
+            empty={
+              searching && (pagedSearch || (items?.length ?? 0) > 0) && searchBy ? (
+                (() => {
+                  const said = noMatch(searchBy.noun, query, () => setQuery(undefined));
+                  return (
+                    <EmptyState title={said.title} action={said.action}>
+                      {said.text}
+                    </EmptyState>
+                  );
+                })()
+              ) : chips && chip !== "all" && (items?.length ?? 0) > 0 ? (
+                <EmptyState
+                  title={`None of this ${chips.label.toLowerCase()}`}
+                  action={
+                    <Button size="small" onClick={() => setChip(undefined)}>
+                      Show all
+                    </Button>
+                  }
+                >
+                  Choose another, or show all.
+                </EmptyState>
+              ) : (
+                <EmptyState title={props.empty.title} action={createButton}>
+                  {props.empty.text}
+                </EmptyState>
+              )
+            }
+            {...(pagedSearch
+              ? {
+                  footer: (
+                    <LoadMore
+                      shown={paged.items?.length ?? 0}
+                      hasMore={paged.hasMore}
+                      loading={paged.loadingMore}
+                      error={paged.moreError}
+                      noun={searchBy?.noun ?? props.title.toLowerCase()}
+                      onMore={paged.loadMore}
+                    />
+                  ),
                 }
-              >
-                Choose another, or show all.
-              </EmptyState>
-            ) : (
-              <EmptyState title={props.empty.title} action={createButton}>
-                {props.empty.text}
-              </EmptyState>
-            )
-          }
-          {...(pagedSearch
-            ? {
-                footer: (
-                  <LoadMore
-                    shown={paged.items?.length ?? 0}
-                    hasMore={paged.hasMore}
-                    loading={paged.loadingMore}
-                    error={paged.moreError}
-                    noun={searchBy?.noun ?? props.title.toLowerCase()}
-                    onMore={paged.loadMore}
-                  />
-                ),
-              }
-            : {})}
-        />
-      ) : (
-        <Loading />
-      )}
-      {create && can ? (
-        <CreateDialog
-          // A name given by the address starts the form again, with the name in.
-          key={filling ?? ""}
-          config={create}
-          open={creating}
-          {...(filling && setupField ? { initial: { [setupField]: filling } } : {})}
-          onClose={() => setCreating(false)}
-          onCreated={(result) => {
-            setCreating(false);
-            setCreated(create.afterCreate?.(result, () => setCreated(undefined)));
-            list.reload();
-          }}
-        />
-      ) : null}
+              : {})}
+          />
+        ) : (
+          <Loading />
+        )}
+        {create && can ? (
+          <CreateDialog
+            // A name given by the address starts the form again, with the name in.
+            key={filling ?? ""}
+            config={create}
+            open={creating}
+            {...(filling && setupField ? { initial: { [setupField]: filling } } : {})}
+            onClose={() => setCreating(false)}
+            onCreated={(result) => {
+              setCreating(false);
+              setCreated(create.afterCreate?.(result, () => setCreated(undefined)));
+              list.reload();
+            }}
+          />
+        ) : null}
+      </ResetWidthsHost>
     </ListFrame>
   );
 }

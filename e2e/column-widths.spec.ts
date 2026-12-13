@@ -4,8 +4,9 @@ import { expect, type Page, test } from "./test.ts";
 
 /**
  * A console table's columns are resized, and keep their widths for the person (#735): on
- * Members, by keyboard, through a reload, and back to the default with Reset widths. A widened
- * column scrolls the table sideways in its panel, never the page.
+ * Members, by keyboard, through a reload, and back to the default with Reset widths, which is in
+ * the list's toolbar line, on the left (#787). A widened column scrolls the table sideways
+ * in its panel, never the page.
  */
 const TENANT = fernhillTenant();
 
@@ -53,10 +54,34 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   await expect(handle).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => widthOf(page, "Email")).toBe(widened);
 
-  // Reset widths goes back to the default.
-  await reset.click();
+  // Reset widths is in the list's toolbar line, on the left (#787): above the table's heading row,
+  // its left edge at the first column's text.
+  await expect(reset).toBeVisible();
+  await expect(
+    page.locator("[data-header-filters]").getByRole("button", { name: "Reset widths" }),
+  ).toBeVisible();
+  const table = page.locator('table[aria-label="Members"]');
+  const at = await reset.boundingBox();
+  const heading = await table.locator("thead tr").boundingBox();
+  const first = await table
+    .locator("thead th")
+    .first()
+    .evaluate((cell) => {
+      const box = cell.getBoundingClientRect();
+      return box.left + Number.parseFloat(getComputedStyle(cell).paddingLeft);
+    });
+  expect(at && heading && at.y + at.height <= heading.y).toBe(true);
+  expect(Math.abs((at?.x ?? 0) - first)).toBeLessThanOrEqual(1);
+
+  // Reset widths goes back to the default, and leaves the focus on the first column's handle; the
+  // table does not move when the button goes.
+  const top = (await table.boundingBox())?.y;
+  await reset.focus();
+  await page.keyboard.press("Enter");
   await expect(reset).toHaveCount(0);
   await expect.poll(() => widthOf(page, "Email")).toBeLessThan(widened);
+  await expect(page.locator("thead [data-resize-handle]").first()).toBeFocused();
+  expect((await table.boundingBox())?.y).toBe(top);
 
   // On a phone's width there is no handle.
   await page.setViewportSize({ width: 390, height: 800 });

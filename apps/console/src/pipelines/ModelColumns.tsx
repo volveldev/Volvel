@@ -7,7 +7,7 @@
  *
  * `useColumnsTab` gives the tab's end ("4 of 5 described") and its content, as `useTestsTab` does.
  */
-import { Button, Menu, Panel, Popover, SelectField } from "@volvel/ui";
+import { Menu, Panel, Popover, SelectField } from "@volvel/ui";
 import { Check, ChevronDown, CircleDashed, CircleDot, KeyRound, Lock, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -15,6 +15,7 @@ import {
   MAX_COLUMN,
   MIN_COLUMN,
   naturalWidth,
+  ResetWidths,
   ResizeHandle,
   useKeptWidths,
 } from "../kit/columnWidths.tsx";
@@ -1018,6 +1019,14 @@ export function useColumnsTab(props: ColumnsTabProps): {
         </div>
       ) : (
         <>
+          {/* The table's first cells are inset by ps-3: the button lines up with them (#787). */}
+          <ResetWidths
+            changed={widths.any}
+            onReset={widths.reset}
+            table={tableRef}
+            inset="px-3"
+            own
+          />
           {/* Sideways, within the tab, when the widths set are wider than it: only then, as a
               box that scrolls would hold the sticky headings to itself. The box is always there,
               so the table, and the handle with the focus, is not drawn again. */}
@@ -1026,13 +1035,6 @@ export function useColumnsTab(props: ColumnsTabProps): {
           >
             {table}
           </div>
-          {widths.any ? (
-            <div className="flex justify-end px-3 pt-2">
-              <Button size="small" variant="quiet" onClick={widths.reset}>
-                Reset widths
-              </Button>
-            </div>
-          ) : null}
         </>
       )}
       {together.length > 0 ? (
