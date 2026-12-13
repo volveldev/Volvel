@@ -1,8 +1,9 @@
-import { DOCS_ICON_NAMES, icon as drawIcon } from "@volvel/docs-site/icons";
+import { DOCS_ICON_NAMES, iconParts } from "@volvel/docs-site/icons";
 import { rank } from "@volvel/markup/fuzzy";
 import { Button, Dialog, Notice } from "@volvel/ui";
 import { Ban, Search } from "lucide-react";
 import {
+  createElement,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -25,15 +26,25 @@ export function SiteIcon({
   size?: number;
   className?: string;
 }) {
-  const svg = drawIcon(name, size);
-  if (svg === "") return null;
+  const parts = iconParts(name);
+  if (parts.length === 0) return null;
+  // The same shapes the site writes as markup, built here as elements.
   return (
-    <span
+    <svg
+      className={`icon shrink-0 ${className}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
-      className={`inline-flex shrink-0 ${className}`}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: the site's own fixed shapes, chosen by a name from its list, never text a person wrote
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+      focusable="false"
+    >
+      {parts.map((part, index) => createElement(part.tag, { key: index, ...part.attributes }))}
+    </svg>
   );
 }
 
