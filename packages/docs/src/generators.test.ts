@@ -76,7 +76,8 @@ test("a field only one form of a union needs is needed under that form's table a
 
 test("every kind page names the file the manifest package writes (API-02, API-04)", () => {
   for (const kind of platformKinds) {
-    const name = resourceFileName(kind.kind, "<path>");
+    // A folder's file is named by its folder: its path is `<folder>/folder` (decision 0031).
+    const name = resourceFileName(kind.kind, kind.kind === "folder" ? "<folder>/folder" : "<path>");
     expect(text(`kinds/${kind.kind.replace(/_/g, "-")}.md`), kind.kind).toContain(`\`${name}\``);
   }
   expect(text("kinds/doc.md")).toContain("`docs/<path>.md`");
