@@ -743,7 +743,7 @@ function CascadeGraph({
       ),
     };
   }, [shape]);
-  const positions = usePipelineLayout(graph);
+  const positions = usePipelineLayout(graph, top);
   const statuses = useMemo(
     () => new Map(runs.map((one) => [one.path, { state: modelRunState(one.status) as State }])),
     [runs],

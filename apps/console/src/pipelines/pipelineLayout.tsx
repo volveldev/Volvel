@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Positions } from "../flowCanvas.ts";
 import { FIT, readableView } from "../screens/CanvasFrame.tsx";
 import type { CanvasNode } from "../screens/FlowCanvasParts.tsx";
-import { type DrawnGraph, drawnSize, LARGE, layOut, layoutKey } from "./graph.ts";
+import { type DrawnGraph, drawnSize, frameFolderOf, LARGE, layOut, layoutKey } from "./graph.ts";
 
 /**
  * A pipeline run's graph (#406) on the flow canvas: its layout and its fit. A pipeline's own page
@@ -19,19 +19,20 @@ const remember = (key: string, positions: Positions) => {
 
 /**
  * The positions of a drawn graph. Up to `LARGE` nodes as the page draws; above, in a Web Worker,
- * and undefined until it answers, so the screen does not stop (decision 0015, section 2).
+ * and undefined until it answers, so the screen does not stop (decision 0015, section 2). Both
+ * give each pipeline its frame (#810); `top` is the pipeline the run was asked for.
  */
-export function usePipelineLayout(graph: DrawnGraph): Positions | undefined {
-  const key = useMemo(() => layoutKey(graph), [graph]);
+export function usePipelineLayout(graph: DrawnGraph, top?: string): Positions | undefined {
+  const key = useMemo(() => layoutKey(graph, top), [graph, top]);
   const large = graph.nodes.length > LARGE && typeof Worker !== "undefined";
   const [answered, setAnswered] = useState<{ key: string; positions: Positions }>();
   const now = useMemo(() => {
     const kept = LAID_OUT.get(key);
     if (kept || large) return kept;
-    const positions = layOut(graph);
+    const positions = layOut(graph, top);
     remember(key, positions);
     return positions;
-  }, [key, large, graph]);
+  }, [key, large, graph, top]);
   useEffect(() => {
     if (!large || LAID_OUT.has(key)) return;
     const worker = new Worker(new URL("./layout.worker.ts", import.meta.url), { type: "module" });
@@ -42,11 +43,16 @@ export function usePipelineLayout(graph: DrawnGraph): Positions | undefined {
     };
     worker.postMessage({
       key,
-      sizes: Object.fromEntries(graph.nodes.map((node) => [node.id, drawnSize(node)])),
+      nodes: graph.nodes.map((node) => ({
+        id: node.id,
+        folder: frameFolderOf(node),
+        ...drawnSize(node),
+      })),
       edges: graph.edges.map((edge) => ({ from: edge.from, to: edge.to })),
+      top,
     });
     return () => worker.terminate();
-  }, [key, large, graph]);
+  }, [key, large, graph, top]);
   return now ?? (answered?.key === key ? answered.positions : undefined);
 }
 

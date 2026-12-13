@@ -13,6 +13,7 @@ import {
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
 import { timeWords } from "../screens/scheduleWords.ts";
+import { framedLayout } from "./frames.ts";
 import type { SourceFindingMark } from "./model.ts";
 
 /**
@@ -596,104 +597,34 @@ export const drawnSize = (node: DrawnNode) => cardSize({ type: node.type }, "hor
 /** Above this many nodes, the layout runs off the main thread. */
 export const LARGE = 200;
 
-/** Lays a drawn graph out in one pass (decision 0015, section 2). */
-export function layOut(graph: DrawnGraph): Positions {
-  return byFolder(
-    graph,
+/** The folder a drawn node is framed by on a run's Graph: a model's pipeline; a table is in none. */
+export const frameFolderOf = (node: DrawnNode): string =>
+  node.type === "model" ? node.node.folder : "";
+
+/**
+ * Lays a drawn graph out in one pass (decision 0015, section 2), then gives each pipeline of it
+ * a frame of its own (#810): `top` is the pipeline a run was asked for.
+ */
+export function layOut(graph: DrawnGraph, top?: string): Positions {
+  return framedLayout(
+    graph.nodes.map((node) => ({ id: node.id, folder: frameFolderOf(node), ...drawnSize(node) })),
     layOutOnce(
       Object.fromEntries(graph.nodes.map((node) => [node.id, drawnSize(node)])),
       graph.edges,
     ),
+    top,
   );
 }
 
-/** Room above and around a pipeline's models in a column, so two pipelines' models read apart. */
-export const FOLDER_PAD = { side: 16, top: 36, bottom: 16 } as const;
-
-/** The room between two cards in a column, and between two pipelines' models. */
-const GAP = { card: 28, group: FOLDER_PAD.top + FOLDER_PAD.bottom + 12 } as const;
-
 /**
- * One pass does not know pipelines (decision 0015 keeps dagre's compound graphs out). So each
- * column the pass made is put in order again, the models of a pipeline together, where the
- * pipeline sits on average. Only the order within a column changes: what runs after what stays
- * left to right. The run page's cascade is laid out by it (decision 0028).
+ * What a layout is kept by: the nodes, their pipelines and the edges, so a graph is laid out once
+ * until it changes.
  */
-export function byFolder(graph: DrawnGraph, at: Positions): Positions {
-  const groupOf = (node: DrawnNode) =>
-    node.type === "model" && node.node.folder ? `folder:${node.node.folder}` : `node:${node.id}`;
-  // A pipeline and its sub-pipelines are kept together, so the run page can frame each inside its
-  // parent's (#763): first by the folder at the top, then by the pipeline.
-  const rootOf = (node: DrawnNode) =>
-    node.type === "model" && node.node.folder
-      ? `folder:${node.node.folder.split("/")[0]}`
-      : `node:${node.id}`;
-  const sizeOf = new Map(graph.nodes.map((node) => [node.id, drawnSize(node)]));
-  // Where each group sits on average, across every column.
-  const sums = new Map<string, { y: number; n: number }>();
-  for (const node of graph.nodes) {
-    const point = at[node.id];
-    if (!point) continue;
-    for (const key of new Set([groupOf(node), rootOf(node)])) {
-      const sum = sums.get(key) ?? { y: 0, n: 0 };
-      sum.y += point.y + (sizeOf.get(node.id)?.height ?? 0) / 2;
-      sum.n += 1;
-      sums.set(key, sum);
-    }
-  }
-  const middle = (group: string) => {
-    const sum = sums.get(group);
-    return sum ? sum.y / sum.n : 0;
-  };
-  const columns = new Map<number, DrawnNode[]>();
-  for (const node of graph.nodes) {
-    const point = at[node.id];
-    if (point) columns.set(point.x, [...(columns.get(point.x) ?? []), node]);
-  }
-  const placed: Positions = {};
-  for (const [x, nodes] of columns) {
-    const ordered = [...nodes].sort(
-      (a, b) =>
-        middle(rootOf(a)) - middle(rootOf(b)) ||
-        rootOf(a).localeCompare(rootOf(b)) ||
-        middle(groupOf(a)) - middle(groupOf(b)) ||
-        groupOf(a).localeCompare(groupOf(b)) ||
-        (at[a.id]?.y ?? 0) - (at[b.id]?.y ?? 0),
-    );
-    // The column keeps its middle where the pass put it.
-    const heights = ordered.map((node) => sizeOf.get(node.id)?.height ?? 0);
-    const gaps = ordered.slice(1).map((node, index) => {
-      const before = ordered[index] as DrawnNode;
-      return groupOf(before) === groupOf(node) ? GAP.card : GAP.group;
-    });
-    const tall =
-      heights.reduce((sum, one) => sum + one, 0) + gaps.reduce((sum, one) => sum + one, 0);
-    const was = nodes.map((node) => at[node.id] as { y: number });
-    const top =
-      (Math.min(...was.map((one) => one.y)) +
-        Math.max(
-          ...nodes.map((node) => (at[node.id]?.y ?? 0) + (sizeOf.get(node.id)?.height ?? 0)),
-        )) /
-        2 -
-      tall / 2;
-    let cursor = top;
-    ordered.forEach((node, index) => {
-      placed[node.id] = { x, y: Math.round(cursor) };
-      cursor += (heights[index] ?? 0) + (gaps[index] ?? 0);
-    });
-  }
-  // The drawing starts at the top left, as the pass's did.
-  const least = Math.min(...Object.values(placed).map((one) => one.y));
-  const shift = 16 + FOLDER_PAD.top - least;
-  for (const one of Object.values(placed)) one.y += shift;
-  return placed;
-}
-
-/** What a layout is kept by: the nodes and the edges, so a graph is laid out once until it changes. */
-export function layoutKey(graph: DrawnGraph): string {
+export function layoutKey(graph: DrawnGraph, top?: string): string {
   return [
+    top ?? "",
     graph.nodes
-      .map((node) => `${node.type}:${node.id}`)
+      .map((node) => `${node.type}:${node.id}:${frameFolderOf(node)}`)
       .sort()
       .join(","),
     graph.edges.map(edgeKey).sort().join(","),

@@ -7,9 +7,13 @@
  */
 
 import { type ModelStatus, pipelineStatusOf } from "../kit/pipelines.tsx";
+import { FRAME, framedPipelines, parentOf, runPipelines, treeOrder } from "./frames.ts";
 import type { PipelineNode } from "./graph.ts";
 import type { OutsideCard, PageRow } from "./pipelinePage.ts";
 import type { PipelineRow } from "./pipelineRows.ts";
+
+// The run's tree is worked out with the layout, apart from React: the same in a Web Worker (#810).
+export { isUnder, parentOf, treeOrder } from "./frames.ts";
 
 /** A pipeline as the graph, the status and the run's check say it: its title and its parent. */
 export interface TitledPipeline {
@@ -17,14 +21,6 @@ export interface TitledPipeline {
   title?: string | null | undefined;
   parent?: string | null | undefined;
 }
-
-/** Whether `path` is `pipeline`, or a folder under it. */
-export const isUnder = (path: string, pipeline: string): boolean =>
-  path === pipeline || path.startsWith(`${pipeline}/`);
-
-/** The folder above a pipeline: its parent. Empty at the top. */
-export const parentOf = (path: string): string =>
-  path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 
 /** The sub-pipeline of `pipeline` that holds `folder`: the next part of its path. */
 export function childOf(folder: string, pipeline: string): string | undefined {
@@ -56,20 +52,6 @@ export function pipelineTrail(path: string, pipelines: readonly TitledPipeline[]
     names.push(title || (names.length === 0 ? here : (parts[at - 1] as string)));
   }
   return names.join(" › ");
-}
-
-/**
- * Paths in the order of the tree: part by part, so a folder comes just before what is in it
- * (`revenue`, `revenue/forecast`, `revenue-eu`), as the server sorts them.
- */
-export function treeOrder(a: string, b: string): number {
-  const left = a.split("/");
-  const right = b.split("/");
-  for (let at = 0; at < Math.min(left.length, right.length); at += 1) {
-    const order = (left[at] as string).localeCompare(right[at] as string);
-    if (order !== 0) return order;
-  }
-  return left.length - right.length;
 }
 
 // ----- A parent's page -----
@@ -232,15 +214,8 @@ export function runGroups<T>(
   /** The pipeline the run was asked for: its group holds its sub-pipelines', even when empty. */
   top?: string,
 ): RunGroup<T>[] {
-  const folders = new Set(items.map(pipelineOf));
-  if (top && [...folders].some((one) => isUnder(one, top))) folders.add(top);
   // A folder between two of the run's is a group too, so each sub-pipeline is under its parent.
-  const all = new Set(folders);
-  for (const folder of folders) {
-    for (let up = parentOf(folder); up; up = parentOf(up)) {
-      if ([...folders].some((other) => other && isUnder(up, other))) all.add(up);
-    }
-  }
+  const all = runPipelines(items.map(pipelineOf), top);
   const above = (path: string) => {
     for (let up = parentOf(path); up; up = parentOf(up)) if (all.has(up)) return up;
     return undefined;
@@ -280,14 +255,12 @@ export interface GroupBox {
   height: number;
 }
 
-/** The room a frame keeps around what it holds: its title sits in the room at its top. */
-const FRAME = { side: 12, top: 32, bottom: 12 } as const;
-
 /**
  * The frames of a run's canvas (#763): one for each pipeline of the run, around its models and
  * its sub-pipelines' frames, outermost first so each is drawn behind what it holds. A run of
  * models in one pipeline has none: a frame is drawn only when the run spans a pipeline and its
- * sub-pipelines, or more than one pipeline.
+ * sub-pipelines, or more than one pipeline. The layout (`framedLayout`) keeps each frame's room for
+ * its own cards (#810).
  */
 export function groupBoxes(
   cards: readonly {
@@ -302,7 +275,13 @@ export function groupBoxes(
   top?: string,
 ): GroupBox[] {
   // One pipeline, no sub-pipeline: nothing to tell apart.
-  if (new Set(cards.map((one) => one.folder)).size <= 1) return [];
+  if (
+    framedPipelines(
+      cards.map((one) => one.folder),
+      top,
+    ).size === 0
+  )
+    return [];
   const groups = runGroups(cards, (one) => one.folder, pipelines, top);
   const out: GroupBox[] = [];
   const box = (group: RunGroup<(typeof cards)[number]>): GroupBox | undefined => {
