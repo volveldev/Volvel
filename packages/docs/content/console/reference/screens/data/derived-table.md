@@ -99,7 +99,7 @@ A run that failed or was blocked never ran its tests, so the tab shows the last 
 | Failed, tests failing, blocked | **Status** says so, and **History** lists the run with its error. Readers see the rows of the last good run. |
 | Running | **Status** says **Running**; the rows change all at once when the run ends. |
 | No tests | **Tests** says "No tests", "The model *path* holds its rows to no test. A test can say a column is never empty, is unique, is one of a list, or is found in another table, or hold the rows to a rule written in SQL." with the link **Add a test to the model**. |
-| Retired | A retired table has no tabs. It shows the notice of a retired table, and **Delete for good**, but not **Bring back**. See [Tables](tables). |
+| Retired | A retired table has no tabs. It shows the notice of a retired table, and **Delete for good**, but not **Restore**. See [Tables](tables). |
 
 ## Permissions
 

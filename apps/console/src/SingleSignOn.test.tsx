@@ -543,7 +543,7 @@ test("settings and a group mapping left unsaved say so, and can be put back (GOV
   expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull();
   fireEvent.change(name, { target: { value: "Acme Login 2" } });
   const bar = await screen.findByRole("region", { name: "Unsaved changes" });
-  fireEvent.click(within(bar).getByRole("button", { name: "Discard" }));
+  fireEvent.click(within(bar).getByRole("button", { name: "Discard changes" }));
   expect(name.value).toBe("Acme Login");
   expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull();
 
@@ -553,7 +553,7 @@ test("settings and a group mapping left unsaved say so, and can be put back (GOV
   fireEvent.click(screen.getByRole("button", { name: "Add a mapping" }));
   const mapping = await screen.findByRole("region", { name: "Unsaved changes" });
   expect(mapping.textContent).toContain("group mapping");
-  fireEvent.click(within(mapping).getByRole("button", { name: "Discard" }));
+  fireEvent.click(within(mapping).getByRole("button", { name: "Discard changes" }));
   expect(screen.queryByLabelText("Group at the provider")).toBeNull();
 });
 

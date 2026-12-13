@@ -690,7 +690,7 @@ test("Retry what failed says when it cannot find the models, and looks again (#4
     /^Could not find which models run again: .+ The retry still runs every model of the run that failed/,
   );
   refused = false;
-  fireEvent.click(within(dialog).getByRole("button", { name: "Look again" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
   await within(dialog).findByText(/^Runs again: sales\/weekly\./);
   await answer("Cancel");
   expect(sent).toEqual([]);

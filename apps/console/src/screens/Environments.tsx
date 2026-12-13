@@ -1286,8 +1286,8 @@ function WaitingUploads({ onOpen }: { onOpen: (upload: Staged) => void }) {
                 </Button>
               ) : null}
               <RemoveButton
-                label="Throw away"
-                confirm={`Throw away ${one.fileName}? The file is removed from the instance. The export it came from is not touched.`}
+                label="Delete"
+                confirm={`${one.fileName} is deleted from the instance. The export it came from is not touched.`}
                 run={() => api.delete(`/instance/tenant-imports/staged/${one.id}`)}
                 onDone={loaded.reload}
               />

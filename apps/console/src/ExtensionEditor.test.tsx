@@ -79,7 +79,7 @@ test("EXT-12: a connector that does not build lists where, each line a way to it
   });
   history.replaceState(null, "", "/t/t1/workspaces/w1/extensions/connector/edit/billing/stripe");
   show(<AtAddress />);
-  await screen.findByRole("button", { name: "Discard draft" });
+  await screen.findByRole("button", { name: "Delete draft" });
   await screen.findByLabelText("Source of billing/stripe");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";

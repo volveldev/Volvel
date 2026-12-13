@@ -643,7 +643,7 @@ test("Help topic is a picklist over the documents: search, groups, a page with n
   await openBuilder("Second");
   const form = settings().getByRole("region", { name: "Page settings" });
   await expect(form.getByText("None: this page has no Help button.")).toBeVisible();
-  await form.getByRole("button", { name: /Choose a document/ }).click();
+  await form.getByRole("button", { name: /Select a document/ }).click();
   const dialog = owner.getByRole("dialog", { name: "Help topic" });
   await expect(dialog).toBeVisible();
   const search = dialog.getByRole("combobox", { name: "Search the documents" });

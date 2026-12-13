@@ -331,7 +331,7 @@ test("steps are duplicated, copied into another flow, and a renamed case keeps i
   await canvas.getByText("totals", { exact: true }).click();
   await canvas.getByText("check", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByRole("region", { name: "The chosen steps" })).toContainText(
-    "2 steps chosen",
+    "2 steps selected",
   );
   await page.keyboard.press("ControlOrMeta+d");
   await expect(canvas.getByText("check_2", { exact: true })).toBeVisible();
@@ -439,9 +439,9 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
   await expect(aside.getByText(/it has no "price"/)).toBeVisible();
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});
@@ -499,9 +499,9 @@ test("an approval's three outcomes are wired from its panel, drawn with their wo
   await expect(aside.getByText(/waits as long as it takes/).first()).toBeVisible();
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});
@@ -592,9 +592,9 @@ test("Fernhill's route: cases tried in order, a case editor by type, and one THE
     .toEqual(["large", "case_2"]);
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});
@@ -691,16 +691,16 @@ test("choosing Left to right tidies Fernhill's reorder flow for that way, and on
 
   // By pointer, and then by keyboard.
   await switched(() => horizontal.click());
-  await expect(page.getByRole("button", { name: "Discard draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete draft" })).toBeVisible();
   await switched(async () => {
     await horizontal.focus();
     await page.keyboard.press("Space");
   });
 
   // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page.getByRole("button", { name: "Delete draft" }).click();
   await page
-    .getByRole("button", { name: /Discard/ })
+    .getByRole("button", { name: "Delete draft" })
     .last()
     .click()
     .catch(() => {});

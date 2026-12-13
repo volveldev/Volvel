@@ -98,7 +98,7 @@ describe("the date box", () => {
   test("the calendar opens on the day, with today marked, and arrows move by day", async () => {
     render(<DateField label="Due" name="due" value="2026-03-09" onChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Open calendar" }));
-    const dialog = await screen.findByRole("dialog", { name: "Choose date" });
+    const dialog = await screen.findByRole("dialog", { name: "Select date" });
     const selected = dialog.querySelector("[data-date='2026-03-09']") as HTMLElement;
     expect(selected.getAttribute("aria-label")).toBe("Monday, March 9, 2026, selected");
     fireEvent.keyDown(selected, { key: "ArrowRight" });

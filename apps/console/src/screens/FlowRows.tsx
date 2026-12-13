@@ -192,7 +192,7 @@ export function NamedRows({
                     preview={value.preview ?? true}
                     meta={meta?.(row, at)}
                     value={row.value}
-                    placeholder={value.placeholder ?? "Choose what it gives"}
+                    placeholder={value.placeholder ?? "Select what it gives"}
                     onChange={(next) => put(at, { value: next })}
                   />
                   {row.value.trim() === "" ? (

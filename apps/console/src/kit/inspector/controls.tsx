@@ -681,7 +681,7 @@ function ColumnsControl({
           label="Add a column"
           value=""
           options={[
-            { value: "", label: "Choose a column" },
+            { value: "", label: "Select a column" },
             ...left.map((one) => ({ value: one.value, label: one.label })),
           ]}
           onChange={(next) => next && onChange([...rows, { column: next }])}

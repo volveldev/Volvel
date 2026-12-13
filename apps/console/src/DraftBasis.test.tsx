@@ -117,8 +117,8 @@ describe("Queries save on the draft they opened", () => {
     await waitFor(() => expect(box.value).toBe("select 99"));
     fireEvent.change(box, { target: { value: "select 99 -- typed since" } });
     fireEvent.click(await screen.findByRole("button", { name: "More for reports/fees" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Discard draft" }));
-    await answer("Discard");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete draft" }));
+    await answer("Delete draft");
     // The discarded text is gone from the editor: it shows the query as deployed again.
     await waitFor(() => expect(box.value).toBe("select 1"));
     fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
@@ -148,13 +148,13 @@ describe("the app list", () => {
       },
     ];
     show(<Interfaces root={root} link={link} editable />);
-    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
-    expect(await answer("Discard")).toContain("goes back to how it was last deployed");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+    expect(await answer("Delete draft")).toContain("goes back to its deployed version");
     await waitFor(() =>
       expect(sent("DELETE").map((call) => call.url)).toContain(`${api}/drafts/screens/shop`),
     );
     expect(sent("PUT")).toEqual([]);
-    fireEvent.click(await screen.findByRole("button", { name: "Make an app" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create app" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Other builders of this workspace see the draft/)).toBeTruthy();
   });

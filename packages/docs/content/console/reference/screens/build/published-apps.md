@@ -62,8 +62,8 @@ The inspector's footer:
 | Control | What it does |
 | --- | --- |
 | **Share** | Opens the [Share sheet](#the-share-sheet). Disabled, with a tooltip, without `binding:write`. |
-| **Remove** | Only for an app the repository does not define (made in the console). Asks "Remove this app?" and says "This saves a draft that removes it. Nothing changes until that draft is deployed. Its address stops serving once that draft is deployed." Disabled without `resource:write`; for an App Builder app `interface:write` is enough, and for a documentation app `doc:write`. |
-| "Managed in the repository: the app is removed there." | Shown in place of **Remove** for an app the repository defines. That includes an App Builder app whose interface a repository file defines, which keeps its **App Builder** tag in the list. |
+| **Delete** | Only for an app the repository does not define (made in the console). Asks "Delete this app?" and says "This saves a draft that deletes it. Nothing changes until that draft is deployed. Its address stops serving once that draft is deployed." Disabled without `resource:write`; for an App Builder app `interface:write` is enough, and for a documentation app `doc:write`. |
+| "Managed in the repository: the app is removed there." | Shown in place of **Delete** for an app the repository defines. That includes an App Builder app whose interface a repository file defines, which keeps its **App Builder** tag in the list. |
 | **Open the live app** | Opens the address in a new tab. Not shown for a documentation app that is switched off. |
 
 The screen has nothing to unpublish an app made in the console, to preview one, or to count files an app no longer names. Taking an app out of service is removing it. A documentation app has a draft preview at its address followed by `_draft/`. To try an app before you deploy it, use [`volvel dev`](../../../../develop/how-to/apps/run-an-app-while-you-write-it).

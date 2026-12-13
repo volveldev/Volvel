@@ -6,7 +6,7 @@ import { appointmentsWorkspace } from "./widgets.ts";
 const place = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 
 /**
- * An app as "Make an app" and a page started from "A list of Appointments" leave it: a search, a
+ * An app as "Create app" and a page started from "A list of Appointments" leave it: a search, a
  * Table whose row click opens a side sheet, a button that opens a modal with a form. Saved as
  * drafts, never published.
  */

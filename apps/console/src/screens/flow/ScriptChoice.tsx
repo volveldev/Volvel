@@ -46,7 +46,7 @@ export function ScriptChoice({
         label="Script"
         options={scripts}
         value={value || undefined}
-        placeholder="Choose a script"
+        placeholder="Select a script"
         empty={scripts.length === 0 ? "This workspace has no scripts yet." : "Nothing matches."}
         // With none, it is marked without words: they are said once, in the box under RUNS.
         {...(value ? {} : { error: "" })}

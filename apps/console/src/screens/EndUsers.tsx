@@ -92,7 +92,7 @@ function AddressDialog({
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary">
-            Make link
+            Create link
           </Button>
         </div>
       </form>

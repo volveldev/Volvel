@@ -18,7 +18,7 @@ By the end you will have a dashboard of your own with a number and a table on it
 
 :::steps
 1. Open **Data**, then **Dashboards**, and press **New dashboard**. The dialog says "It is yours alone until you choose to share it."
-2. Type a **Name**, up to 100 characters, and press **Make the dashboard**. The dashboard opens in the editor, saved, with "Nothing on this page yet".
+2. Type a **Name**, up to 100 characters, and press **Create dashboard**. The dashboard opens in the editor, saved, with "Nothing on this page yet".
 3. Press **Add to page**, or :kbd[A]. Choose **Stat**, then place it at the end of the page with :kbd[↵].
 4. In the inspector on the right, open the **Data** tab, press **Source** and choose a table in **Where it reads from**, for example `appointments`. The **Value** is **Count of rows** until you change it. The figure on the page follows at once.
 5. Add a **Table** the same way and choose its source. The list of sources in **Where it reads from** has the workspace's tables, then a data source's tables as "<table> in <source>" for a table or a list, then saved queries, then **SQL written here** when you hold `sql:read`.

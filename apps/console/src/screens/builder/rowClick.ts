@@ -45,7 +45,7 @@ export function rowClickOffer(
   }
   if (!table) return undefined;
   return {
-    label: `Make ${withArticle(oneOf(name))} detail`,
+    label: `Create ${withArticle(oneOf(name))} detail`,
     made: true,
     edit: detailEdit(context, widget, table),
   };

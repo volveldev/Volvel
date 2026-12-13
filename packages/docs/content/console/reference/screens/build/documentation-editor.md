@@ -61,7 +61,7 @@ The tab **Page details** is a form for the top of the page. It writes the page's
 | **Add a subject** | A short name, at most 80 characters, written lowercase with a `-` for a space. :kbd[Enter] or **Subject** adds it. At most five count: the field is disabled with "Five is the most a page uses. Remove one to add another." A sixth written in the source is struck through and the form says "Only the first 5 are used." Each chosen subject has a button **Remove <subject>**. Subjects other pages of the site use are offered as buttons **Add <subject>** under "On other pages of this site:". |
 | **Terms it defines** | A row per term: **Term**, **Id**, **Also written** (separated by commas, at most 10) and **What it means** (at most 500 characters), and **Remove <term>**. **Term** adds a row. At most 50. |
 | **What it is about** | A row per resource: **Kind** (table, script, flow, app, connection, query) and **Path**, with a remove button. **Resource** adds one. At most 50. |
-| **Notes on the product's help** | **Add this page's notes to** lists the topics of the product's help, "Choose a topic of the help…". Each chosen one shows by its title with a remove button. At most 20. |
+| **Notes on the product's help** | **Add this page's notes to** lists the topics of the product's help, "Select a topic of the help…". Each chosen one shows by its title with a remove button. At most 20. |
 
 Under the fields a line says "Place among the others.": a page's place is not a field, so drag it in the tree, or list it in `pages:` on its folder's own page. The top of the page also takes `key`, `since` and `moved_from`, written in the source only. See [what the top of a page says](../../../../develop/reference/docs/frontmatter).
 
@@ -76,7 +76,7 @@ Problems are the rules a deploy holds the page to: a link to a page, topic or he
 | Control | What it does |
 | --- | --- |
 | **Save draft** (:kbd[⌘S] or :kbd[Ctrl+S]) | Saves what is typed as the page's draft. It says "Saved as a draft. Deploy it from Documentation when it is ready." or, with errors, "Saved as a draft. It has problems to mend before it can be deployed." Disabled while nothing is changed or a save is under way. What is typed while a save is under way is saved after it. |
-| **Discard** | Puts back the text as it was last saved. |
+| **Discard changes** | Puts back the text as it was last saved. |
 | "Unsaved changes" | Shown beside them while the text differs from the saved one. |
 
 A draft is shared by everyone who may write the workspace. A save from a page someone else saved since you opened it is refused, and a banner says "Someone else saved this page after you opened it. Nothing of theirs was overwritten, and what you changed is still here, unsaved." with **Copy what I wrote** and **Load their version**. **Load their version** asks "Load their version?" ("What you changed since you opened the page is replaced by what they saved. Copy it first if you want to keep it.") and takes **Load theirs** or **Cancel**. See [Resolve a draft conflict](../../../how-to/docs/resolve-a-draft-conflict).

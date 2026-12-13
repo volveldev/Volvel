@@ -623,7 +623,7 @@ function FieldEditor(props: EditorProps) {
             label="Row of which table"
             value={row.table ?? ""}
             options={[
-              ...(row.table ? [] : [{ value: "", label: "Choose a table" }]),
+              ...(row.table ? [] : [{ value: "", label: "Select a table" }]),
               ...tables,
               ...(row.table && !tables.some((one) => one.value === row.table)
                 ? [{ value: row.table, label: `${row.table} (not in this workspace)` }]

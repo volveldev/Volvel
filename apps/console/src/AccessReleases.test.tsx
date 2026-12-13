@@ -138,7 +138,7 @@ test("from a tablet up the answers have a column wide enough for their buttons (
     removeEventListener: () => {},
   }));
   show(<AccessReleases base={base} />);
-  const button = await screen.findByRole("button", { name: "Go back to this" });
+  const button = await screen.findByRole("button", { name: "Roll back to this" });
   const cell = button.closest("td") as HTMLElement;
   const index = [...(cell.parentElement as HTMLElement).children].indexOf(cell);
   const header = screen.getAllByRole("columnheader")[index];
@@ -149,8 +149,8 @@ test("going back says it waits for a second person when it does, and that it app
   // The answer of a server that does not say `waiting` (ACC-14) is worded here.
   rollbackAnswer = { status: 201, body: { id: "r9", number: 9, status: "awaiting_approval" } };
   show(<AccessReleases base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Go back to this" }));
-  await answer("Go back");
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back to this" }));
+  await answer("Roll back to this");
   expect(
     await screen.findByText(
       /access change 9, and waits for a second person\. Nothing has changed yet\./,
@@ -160,15 +160,15 @@ test("going back says it waits for a second person when it does, and that it app
   approval = false;
   rollbackAnswer = { status: 201, body: { id: "r9", number: 9, status: "applied" } };
   show(<AccessReleases base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Go back to this" }));
-  await answer("Go back");
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back to this" }));
+  await answer("Roll back to this");
   expect(await screen.findByText("The tenant's access is what access change 1 left.")).toBeTruthy();
 });
 
 test("an applied release can be gone back to, and asking for a second person can be stopped", async () => {
   show(<AccessReleases base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Go back to this" }));
-  const sure = await answer("Go back");
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back to this" }));
+  const sure = await answer("Roll back to this");
   expect(sure).toContain("It waits for a second person.");
   expect(sure).toContain("groups an identity provider made are left alone");
   // ACC-37: a service account made again has no keys: they are not part of a release.
@@ -230,7 +230,7 @@ test("someone who may only read a release is offered nothing to answer it with",
   expect(await screen.findByText("You may read this, not answer it.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Go back to this" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Roll back to this" })).toBeNull();
 });
 
 test("a decline takes a comment and sends it", async () => {
@@ -248,7 +248,7 @@ test("a decline takes a comment and sends it", async () => {
 test("going back says when it removes nothing, and asks as a danger only when it removes", async () => {
   removes = [];
   show(<AccessReleases base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Go back to this" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back to this" }));
   const sure = await answer("Cancel");
   expect(sure).toContain("Nothing is removed.");
   expect(sure).not.toContain("These are removed:");
@@ -267,8 +267,8 @@ test("going back that waits is said to wait, not to be done (ACC-14)", async () 
     },
   };
   show(<AccessReleases base={base} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Go back to this" }));
-  await answer("Go back");
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back to this" }));
+  await answer("Roll back to this");
   const said = await screen.findByText(
     "Access change 9 waits for a second person. Nothing changed yet.",
   );

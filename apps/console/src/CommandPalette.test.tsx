@@ -403,7 +403,7 @@ test("with single keys off, the sheet marks only the shortcuts that turn off (SH
   await screen.findByText("Keyboard shortcuts");
   // Enter, Space and Shift+F10 still work, so they are not marked.
   expect(screen.getByText("Open the row")).toBeTruthy();
-  expect(screen.getByText("Check the row (single keys off)")).toBeTruthy();
+  expect(screen.getByText("Select the row (single keys off)")).toBeTruthy();
   expect(screen.getByText("The menu for a step, or for the canvas")).toBeTruthy();
   // These really are turned off.
   expect(screen.getByText("Search this list (off)")).toBeTruthy();
@@ -415,7 +415,7 @@ test("WLK-04: the shortcut sheet writes the space bar as Space, not as an empty 
   show(<ShortcutSheet />);
   act(() => openShortcuts());
   await screen.findByText("Keyboard shortcuts");
-  const row = screen.getByText("Check the row").previousElementSibling as HTMLElement;
+  const row = screen.getByText("Select the row").previousElementSibling as HTMLElement;
   expect(Array.from(row.children).map((cap) => cap.textContent)).toEqual(["x", "Space"]);
 });
 

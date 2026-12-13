@@ -110,7 +110,7 @@ test("at rest each chip says what it held, or its type when nothing ran", () => 
 test("by keyboard: the chips, then Pick, then the large view; a letter typed on the chips edits", () => {
   render(<Field start="trigger" expect="list" />);
   const chips = screen.getByRole("button", { name: /^Items/ });
-  const pick = screen.getByRole("button", { name: "Pick a list for Items" });
+  const pick = screen.getByRole("button", { name: "Select a list for Items" });
   const large = screen.getByRole("button", { name: "Open editor for Items" });
   // In the order they are on the page, which is the order of Tab.
   const order = [chips, pick, large].map((one) =>
@@ -133,7 +133,7 @@ test("by keyboard: the chips, then Pick, then the large view; a letter typed on 
 
 test("Pick lists what fits first, greys the rest with why, and choosing sets the field", async () => {
   render(<Field expect="list" />);
-  const pick = screen.getByRole("button", { name: "Pick a list for Items" });
+  const pick = screen.getByRole("button", { name: "Select a list for Items" });
   fireEvent.click(pick);
   const panel = picker();
   // The search has the focus.
@@ -157,14 +157,16 @@ test("Pick lists what fits first, greys the rest with why, and choosing sets the
   // Enter chooses the active one.
   fireEvent.keyDown(within(panel).getByRole("combobox"), { key: "Enter" });
   expect(valueNow()).toBe("quote.lines");
-  expect(screen.getByRole("button", { name: /^Pick/ }).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByRole("button", { name: /^Select/ }).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
   await frame();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Items/ }));
 });
 
 test("in the picker the arrows move, Escape closes and gives the focus back to Pick", async () => {
   render(<Field expect="string" />);
-  const pick = screen.getByRole("button", { name: "Pick text for Items" });
+  const pick = screen.getByRole("button", { name: "Select text for Items" });
   fireEvent.click(pick);
   const search = within(picker()).getByRole("combobox");
   const active = () => document.getElementById(search.getAttribute("aria-activedescendant") ?? "");
@@ -182,7 +184,7 @@ test("in the picker the arrows move, Escape closes and gives the focus back to P
 
 test("a text field offers to type a value, written as quoted text", () => {
   render(<Field expect="string" />);
-  fireEvent.click(screen.getByRole("button", { name: "Pick text for Items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select text for Items" }));
   const search = within(picker()).getByRole("combobox");
   fireEvent.change(search, { target: { value: "AMX 9" } });
   const typed = within(picker()).getByRole("option", { name: /as the text/ });
@@ -192,7 +194,7 @@ test("a text field offers to type a value, written as quoted text", () => {
 
 test("Write an expression instead opens the large editor", async () => {
   render(<Field expect="list" />);
-  fireEvent.click(screen.getByRole("button", { name: "Pick a list for Items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a list for Items" }));
   fireEvent.click(within(picker()).getByRole("button", { name: "Write an expression instead" }));
   await act(async () => {});
   expect(screen.getByText("Data you can use here")).toBeTruthy();
@@ -201,18 +203,18 @@ test("Write an expression instead opens the large editor", async () => {
 test("its states: types still being read, types that could not be, and nothing that fits", () => {
   contracts = "loading";
   render(<Field expect="list" />);
-  fireEvent.click(screen.getByRole("button", { name: "Pick a list for Items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a list for Items" }));
   expect(within(picker()).getByText("Reading what this step can use…")).toBeTruthy();
   cleanup();
   contracts = "failed";
   render(<Field expect="list" />);
-  fireEvent.click(screen.getByRole("button", { name: "Pick a list for Items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a list for Items" }));
   expect(within(picker()).getByText(/could not be read/)).toBeTruthy();
   cleanup();
   contracts = "ready";
   withSamples = false;
   render(<Field expect="bool" />);
-  fireEvent.click(screen.getByRole("button", { name: "Pick a yes/no value for Items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select a yes/no value for Items" }));
   expect(
     within(picker()).getByText("Nothing here is a yes/no value yet. Write an expression instead."),
   ).toBeTruthy();

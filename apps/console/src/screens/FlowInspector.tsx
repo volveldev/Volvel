@@ -346,7 +346,7 @@ export function ConnectionsBody({
               iconOf={iconOf}
               value=""
               autoFocus
-              options={[{ value: "", label: "Choose a step…" }, ...choices(now)]}
+              options={[{ value: "", label: "Select a step…" }, ...choices(now)]}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
                 event.preventDefault();

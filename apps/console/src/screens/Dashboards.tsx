@@ -156,7 +156,7 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
       title: "New dashboard",
       text: "It is yours alone until you choose to share it.",
       label: "Name",
-      action: "Make the dashboard",
+      action: "Create dashboard",
       maxLength: NAME_MAX,
       submit: async (value) => {
         if (value.trim().length > NAME_MAX) return NAME_TOO_LONG;

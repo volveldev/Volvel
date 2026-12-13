@@ -490,7 +490,7 @@ export function TestEditor({
         label={label}
         value={test.column}
         {...(leftOutHint ? { hint: leftOutHint } : {})}
-        options={[{ value: "", label: "Choose a column" }, ...columnOptions(test.column)]}
+        options={[{ value: "", label: "Select a column" }, ...columnOptions(test.column)]}
         error={shownProblem?.field === "column" ? shownProblem.words : undefined}
         onChange={(next) => change(pointed({ ...test, column: next }, toChosen))}
       />
@@ -703,7 +703,7 @@ export function TestEditor({
               label="Points to a row of"
               value={test.table}
               options={[
-                { value: "", label: "Choose a table" },
+                { value: "", label: "Select a table" },
                 ...tables.map((one) => ({ value: one.name, label: one.name })),
                 ...(test.table && !tables.some((one) => one.name === test.table)
                   ? [{ value: test.table, label: test.table }]

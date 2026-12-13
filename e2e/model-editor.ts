@@ -102,7 +102,7 @@ export async function newModelDialog(page: Page, address: string): Promise<Locat
 /** Puts the new model in a pipeline the workspace has. */
 export async function inPipeline(page: Page, dialog: Locator, name: string) {
   await dialog
-    .getByRole("button", { name: "Pick a pipeline" })
+    .getByRole("button", { name: "Select a pipeline" })
     .or(dialog.getByRole("button", { name: "Change the pipeline" }))
     .click();
   await page.getByRole("menuitem", { name, exact: true }).click();
@@ -112,7 +112,7 @@ export async function inPipeline(page: Page, dialog: Locator, name: string) {
 /** Puts the new model in a new pipeline, named in the dialog. */
 export async function inNewPipeline(page: Page, dialog: Locator, name: string) {
   await dialog
-    .getByRole("button", { name: "Pick a pipeline" })
+    .getByRole("button", { name: "Select a pipeline" })
     .or(dialog.getByRole("button", { name: "Change the pipeline" }))
     .click();
   await page.getByRole("menuitem", { name: "New pipeline…" }).click();

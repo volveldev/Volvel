@@ -20,7 +20,7 @@ By the end you will have a model, `revenue/paid_by_clinic`, deployed in Fernhill
 :::steps
 1. Open **Build**, then **Pipelines**, and press **Model**. (From a pipeline's page, **+ Model** starts the dialog in that pipeline. On the `invoices` table's page, **New model reading this** starts it with the SQL on that table.) The dialog **New model** opens over the page.
 2. Choose the kind. **SQL** is first and has the focus: "A SELECT over this workspace's tables." **Code** is "TypeScript that yields rows." **Copy a table** is "From a data source, so SQL can join it." Choose **SQL**.
-3. Under **Name**, type `paid_by_clinic`. At the foot, choose **Pick a pipeline**, then `revenue`. The dialog says "Builds the table revenue/paid_by_clinic." (To make a new pipeline instead, choose **New pipeline…** in the same menu and type its name. It writes no file: the pipeline exists once its first model does.)
+3. Under **Name**, type `paid_by_clinic`. At the foot, choose **Select a pipeline**, then `revenue`. The dialog says "Builds the table revenue/paid_by_clinic." (To make a new pipeline instead, choose **New pipeline…** in the same menu and type its name. It writes no file: the pipeline exists once its first model does.)
 4. Press **Create draft and open**. The console says "revenue/paid_by_clinic is made as a draft." and the editor opens. Its header says **Draft, never deployed**, and the SQL is `select * from`.
 :::
 

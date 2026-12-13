@@ -40,7 +40,7 @@ The work of making a workspace's tables match a definition is planned before it 
 
 Retiring is undone in two ways:
 
-- **Bring back.** A retired table that was managed as files shows **Bring back**, for a person with `resource:write`. It saves the definition the catalog kept: the active columns with their rules, defaults, references and values, who sees rows, what stands for a row and the indexes. Its rows are there again. Retired columns stay retired.
+- **Bring back.** A retired table that was managed as files shows **Restore**, for a person with `resource:write`. It saves the definition the catalog kept: the active columns with their rules, defaults, references and values, who sees rows, what stands for a row and the indexes. Its rows are there again. Retired columns stay retired.
 - **Deploying a definition with that name.** For a table managed as code, the retired table's page says "Deploying a definition with this name brings it back."
 
 The one way to destroy data is **Delete for good**, on a retired table or a retired column. You type its name to confirm, it needs the permission `table:write`, and it is written to the audit log as `table.purged`. Nothing a deploy does reaches it.

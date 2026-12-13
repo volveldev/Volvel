@@ -197,7 +197,7 @@ test("a new case is empty and says so, and 'otherwise' is drawn last", async () 
   expect(last(spy).at(-1)?.when).toBe("");
   // The new case's editor opens on its own, and its row says it has no condition yet.
   expect(await screen.findByRole("group", { name: "Case case_2" })).toBeTruthy();
-  expect(screen.getByText("Choose a value")).toBeTruthy();
+  expect(screen.getByText("Select a value")).toBeTruthy();
   expect(screen.getByText("No condition yet.")).toBeTruthy();
   expect(screen.getByText("when no case holds")).toBeTruthy();
 });

@@ -113,7 +113,7 @@ test("a takeover from code says what it does, and old drafts are pointed out unt
   expect(stale.textContent).toContain("screens/desk");
   expect(stale.textContent).not.toContain("orders/size");
   // Once the ones meant are chosen, nothing rides along, and nothing needs saying.
-  fireEvent.click(screen.getByLabelText("Choose orders/size"));
+  fireEvent.click(screen.getByLabelText("Select orders/size"));
   expect(screen.queryByText(/saved more than a day ago/)).toBeNull();
 });
 
@@ -422,8 +422,8 @@ test("deleting a new resource's draft says it is not created, and chosen drafts 
   expect(await answer("Cancel")).toContain(
     "orders/size has no deployed version, so it is not created. A copy of the draft stays in its history.",
   );
-  fireEvent.click(screen.getByLabelText("Choose orders/sync"));
-  fireEvent.click(screen.getByLabelText("Choose orders/size"));
+  fireEvent.click(screen.getByLabelText("Select orders/sync"));
+  fireEvent.click(screen.getByLabelText("Select orders/size"));
   fireEvent.click(screen.getByRole("button", { name: "Delete 2 drafts" }));
   const said = await answer("Delete 2 drafts");
   expect(said).toContain("Delete 2 drafts?");
@@ -449,27 +449,27 @@ test("one bar over the list chooses all drafts or none, and each kind's heading 
     },
   ];
   show(review());
-  const all = (await screen.findByRole("checkbox", { name: "Choose all 3" })) as HTMLInputElement;
+  const all = (await screen.findByRole("checkbox", { name: "Select all 3" })) as HTMLInputElement;
   const variables = screen.getByRole("checkbox", {
-    name: "Choose all variables",
+    name: "Select all variables",
   }) as HTMLInputElement;
-  const scripts = screen.getByRole("checkbox", { name: "Choose all scripts" }) as HTMLInputElement;
+  const scripts = screen.getByRole("checkbox", { name: "Select all scripts" }) as HTMLInputElement;
   // With none chosen, the bar holds only its box, and the panel says every draft is deployed.
   expect(all.checked).toBe(false);
   expect(screen.queryByRole("button", { name: /^Delete \d+ drafts?$/ })).toBeNull();
-  expect(screen.getByText(/With no draft chosen, this deploys all of them/)).toBeTruthy();
+  expect(screen.getByText(/With no draft selected, this deploys all of them/)).toBeTruthy();
 
   // One kind chosen: its heading is checked, the bar is mixed.
   fireEvent.click(variables);
   expect(variables.checked).toBe(true);
   expect(all.indeterminate).toBe(true);
   expect(all.getAttribute("aria-checked")).toBe("mixed");
-  expect(screen.getByText("2 chosen")).toBeTruthy();
+  expect(screen.getByText("2 selected")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Delete 2 drafts" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Deploy 2 chosen drafts" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Deploy 2 selected drafts" })).toBeTruthy();
 
   // One row of the kind taken back: the heading is mixed.
-  fireEvent.click(screen.getByLabelText("Choose orders/limit"));
+  fireEvent.click(screen.getByLabelText("Select orders/limit"));
   expect(variables.indeterminate).toBe(true);
   expect(variables.getAttribute("aria-checked")).toBe("mixed");
   // A mixed box chooses all of its own.
@@ -481,14 +481,14 @@ test("one bar over the list chooses all drafts or none, and each kind's heading 
   fireEvent.click(all);
   expect(all.checked).toBe(true);
   expect(scripts.checked).toBe(true);
-  expect(screen.getByText("3 chosen")).toBeTruthy();
+  expect(screen.getByText("3 selected")).toBeTruthy();
   fireEvent.click(all);
   expect(all.checked).toBe(false);
   expect(screen.queryByText(/\d chosen$/)).toBeNull();
 
   // Choose none clears the choice too.
   fireEvent.click(scripts);
-  fireEvent.click(screen.getByRole("button", { name: "Choose none" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(scripts.checked).toBe(false);
-  expect(screen.queryByRole("button", { name: "Choose none" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 });

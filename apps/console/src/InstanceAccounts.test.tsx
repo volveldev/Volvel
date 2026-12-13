@@ -91,7 +91,7 @@ test("a service account is made with a role chosen, and the confirmation leads t
     name: "monitor",
     role: "instance_reader",
   });
-  expect((await screen.findByRole("link", { name: "Make a key" })).getAttribute("href")).toBe(
+  expect((await screen.findByRole("link", { name: "Create API key" })).getAttribute("href")).toBe(
     "/instance/service-accounts/a1?tab=keys",
   );
 });
@@ -105,10 +105,10 @@ test("a key is shown once, with the token to copy", async () => {
     return undefined;
   });
   show(<InstanceAccounts path="/instance/service-accounts/a1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make a key" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "metrics host" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make a key" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
   expect(await screen.findByText("vx_secret_token")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Copy/ })).toBeTruthy();
   const made = calls.find((c) => c.method === "POST")?.body as { name: string; expiresAt?: string };

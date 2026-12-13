@@ -105,7 +105,7 @@ export function DocTopicPicker({
             aria-describedby={`${id}-label`}
             onClick={() => setOpen(true)}
           >
-            <Search aria-hidden="true" size={14} /> Choose a document
+            <Search aria-hidden="true" size={14} /> Select a document
           </Button>
           <p className="m-0 text-meta text-ink-muted">None: this page has no Help button.</p>
         </div>

@@ -20,7 +20,7 @@ By the end you will have declared a data source, connected it to a Postgres data
 :::steps
 1. Open **Data**, then **Data sources**, and press **Declare source**. The editor "New data source" opens.
 2. Type **Path of the new data source**, such as `library-loans`: lowercase letters, digits, hyphens and underscores. Type a line in **What it is for**.
-3. Press **Save draft**. The editor shows **Draft** and the buttons **Name and path**, **Discard draft**, **Save draft** and **Deploy**.
+3. Press **Save draft**. The editor shows **Draft** and the buttons **Name and path**, **Delete draft**, **Save draft** and **Deploy**.
 4. Press **Deploy**, then **This change only**. A source is declared by a deployed resource, so it appears under **Data sources** only after this step.
 :::
 

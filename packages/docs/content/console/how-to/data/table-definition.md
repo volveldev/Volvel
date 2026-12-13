@@ -88,7 +88,7 @@ When another table points to a row of this one, the row is named by the column y
 
 ## Take a change back
 
-Every change on this tab is saved to the table's draft as soon as you confirm it. **Who sees rows** waits for **Save who sees rows**; once saved, that is one step of undo too. **Undo** takes the last one back and **Redo** makes it again; each button says which change, for example "Undo the change to what stands for a row". The keys are :kbd[⌘Z] or :kbd[Ctrl+Z] for undo and :kbd[⇧⌘Z] or :kbd[Ctrl+Y] for redo, when the cursor is not in a field. Undo saves the earlier definition to the draft again; undoing back to what is deployed throws the draft away. It does not put back rows that were deleted or values that were changed. The list starts empty each time you open the page. The draft's **Earlier versions** keeps what each save replaced, and **Bring back** makes one the draft again.
+Every change on this tab is saved to the table's draft as soon as you confirm it. **Who sees rows** waits for **Save who sees rows**; once saved, that is one step of undo too. **Undo** takes the last one back and **Redo** makes it again; each button says which change, for example "Undo the change to what stands for a row". The keys are :kbd[⌘Z] or :kbd[Ctrl+Z] for undo and :kbd[⇧⌘Z] or :kbd[Ctrl+Y] for redo, when the cursor is not in a field. Undo saves the earlier definition to the draft again; undoing back to what is deployed throws the draft away. It does not put back rows that were deleted or values that were changed. The list starts empty each time you open the page. The draft's **History** keeps what each save replaced, and **Restore** makes one the draft again.
 
 If someone else changed the draft after you opened it, the page says "Someone else changed" the table "after you opened it. This page shows what is saved now, so undo and redo start again from there."
 
@@ -101,7 +101,7 @@ While a draft waits, the table's page shows it above the tabs: **Draft waiting**
 2. The console says "Deployed inventory as version 4." The notice goes, and the change is in the table and its rows.
 :::
 
-**Discard draft** throws the draft away: the table stays as it is deployed, and a table that was only a draft is gone. A production workspace takes no drafts: its tables change when a dev workspace is promoted to it.
+**Delete draft** throws the draft away: the table stays as it is deployed, and a table that was only a draft is gone. A production workspace takes no drafts: its tables change when a dev workspace is promoted to it.
 
 ## The result
 

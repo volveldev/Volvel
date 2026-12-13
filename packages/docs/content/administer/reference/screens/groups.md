@@ -26,7 +26,7 @@ The key is made from the name when the group is made and never changes. Code and
 
 ### Members
 
-**Members** opens "Who is in <group>". It says "Whatever the group is given, each member in it has from their next request." **Add a member** searches by email (**Search by email**); **Add** puts the chosen member in. A member already in the group is not offered. Each person in the group is listed with email and name and has **Take out**, which asks "Take <email> out of <group>?" ("They lose whatever <group> gives, from their next request. Anything given to them directly, or through other groups, stays.").
+**Members** opens "Who is in <group>". It says "Whatever the group is given, each member in it has from their next request." **Add a member** searches by email (**Search by email**); **Add** puts the chosen member in. A member already in the group is not offered. Each person in the group is listed with email and name and has **Remove from group**, which asks "Remove <email> from <group>?" ("They lose whatever <group> gives, from their next request. Anything given to them directly, or through other groups, stays.").
 
 The dialog says "Nobody is in this group yet" for an empty group. **Done** closes it. The open group is kept in the address (`?group=`).
 
@@ -57,7 +57,7 @@ The dialog says "Nobody is in this group yet" for an empty group. **Done** close
 | Action | Needs |
 | --- | --- |
 | See the list and who is in a group | `group:read` |
-| **Create group**, **Members** (add, **Take out**), **Rename**, **Describe**, **Sign-in values**, **Delete** | `group:write` |
+| **Create group**, **Members** (add, **Remove from group**), **Rename**, **Describe**, **Sign-in values**, **Delete** | `group:write` |
 
 ## Related
 

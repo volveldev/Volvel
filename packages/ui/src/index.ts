@@ -1,7 +1,6 @@
 export { Badge, type BadgeTone, readableOn, ValueChip } from "./Badge.tsx";
 export { Button, type ButtonProps } from "./Button.tsx";
 export { Chart, type ChartProps } from "./Chart.tsx";
-export { ChooseAll, type ChosenState, chosenState } from "./ChooseAll.tsx";
 export {
   CODE_FIELD_MAX_ROWS,
   CodeField,
@@ -123,6 +122,7 @@ export {
   SchemaRowField,
   startValue,
 } from "./SchemaForm.tsx";
+export { SelectAll, type SelectionState, selectionState } from "./SelectAll.tsx";
 export { SideSheet, type SideSheetProps } from "./SideSheet.tsx";
 export { Sparkline } from "./Sparkline.tsx";
 export {

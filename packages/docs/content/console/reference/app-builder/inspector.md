@@ -64,7 +64,7 @@ The **Actions** tab says what a widget does when something happens: a button is 
 | Step | What it does |
 | --- | --- |
 | **Update the record** | Sets fields of a record: this one, or the clicked one. Each field takes a value you type, today, now, who is pressing, a field of the record, or what was asked. A step changes the fields it names and nothing else. |
-| **Make a record** | Adds a row to a table. |
+| **Create a record** | Adds a row to a table. |
 | **Remove the record** | Removes a record for good. |
 | **Run a flow** | Starts a flow that can be run by hand, giving it what it needs. |
 | **Run a script** | Starts a script of the workspace. |
@@ -123,7 +123,7 @@ A preview on the right draws the form. Under it: "Required marks and checks come
 
 ## Text on the page
 
-A Text widget is written where it is: double-click it, or press **Edit on the page** in its settings. **Done** keeps what was written as one change to undo. **Cancel** or :kbd[Esc] leaves the text as it was. Leaving with changes asks **Keep writing** or **Discard**.
+A Text widget is written where it is: double-click it, or press **Edit on the page** in its settings. **Done** keeps what was written as one change to undo. **Cancel** or :kbd[Esc] leaves the text as it was. Leaving with changes asks **Keep writing** or **Discard changes**.
 
 ## Related
 

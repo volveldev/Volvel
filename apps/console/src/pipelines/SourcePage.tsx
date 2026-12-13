@@ -419,7 +419,7 @@ export function LastCopy({
           to={`${link}/pipelines/new?language=extract&source=${encodeURIComponent(source)}`}
           className="text-action underline"
         >
-          Make an extract
+          Create an extract
         </Link>
       </span>
     );
@@ -521,7 +521,7 @@ export function SourceExtracts({
       to={`${link}/pipelines/new?language=extract&source=${encodeURIComponent(source)}`}
       className="text-action underline"
     >
-      Make an extract
+      Create an extract
     </Link>
   );
   if (extracts.items.length === 0) {

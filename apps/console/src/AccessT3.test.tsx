@@ -113,8 +113,8 @@ test("ACC-34: taking someone out of a group asks first, and nothing is sent befo
   });
   show(<Groups base={base} />);
   fireEvent.click(await screen.findByRole("button", { name: "Members" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Take ada@acme.test out" }));
-  const said = await answer("Take out");
+  fireEvent.click(await screen.findByRole("button", { name: /^Remove ada@acme\.test from / }));
+  const said = await answer("Remove from group");
   expect(said).toContain("lose whatever Desk gives");
   await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
 });
@@ -128,7 +128,7 @@ test("ACC-34: not confirming sends nothing", async () => {
   });
   show(<Groups base={base} />);
   fireEvent.click(await screen.findByRole("button", { name: "Members" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Take ada@acme.test out" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Remove ada@acme\.test from / }));
   const sure = await screen.findByText(/lose whatever Desk gives/);
   expect(sure).toBeTruthy();
   expect(calls.some((c) => c.method === "DELETE")).toBe(false);
@@ -318,7 +318,7 @@ test("ACC-MP10, ACC-MP11: an end user is renamed, and a link is built on the add
     "portal.acme.test",
   ]);
   fireEvent.change(choices, { target: { value: "d1" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make link" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
   await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
   expect(calls.find((c) => c.method === "POST")?.body).toEqual({
     purpose: "reset",
@@ -513,7 +513,7 @@ test("ACC-MP5: anyone without signing in is offered only roles that give what an
   fireEvent.keyDown(who, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: /Anyone, without signing in/ }));
   const role = (await screen.findByLabelText("Role")) as HTMLSelectElement;
-  expect([...role.options].map((o) => o.text)).toEqual(["Choose…", "portal_reader"]);
+  expect([...role.options].map((o) => o.text)).toEqual(["Select…", "portal_reader"]);
   fireEvent.change(role, { target: { value: "r-portal" } });
   fireEvent.click(screen.getByRole("button", { name: "Give access" }));
   await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));

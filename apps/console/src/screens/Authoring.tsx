@@ -1125,7 +1125,7 @@ export function ScriptEditor({
                 Restore it
               </Button>
               <Button size="small" variant="quiet" onClick={drop}>
-                Discard
+                Discard changes
               </Button>
             </span>
           }

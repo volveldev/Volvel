@@ -66,6 +66,6 @@ A model defined in code in the repository, a `.model.ts` file, cannot be taken o
 ## If it does not work
 
 - **There is no Take over… button.** The workspace is a production workspace, you lack `resource:write`, or the model is defined in code: the bar says "Read-only. The repository owns this model; change it there."
-- **You took the model over, and you changed your mind.** In ⋯, press **Discard draft**. It asks "Discard this draft?" and says "The model goes back to how it was last deployed." Press **Discard**. The model stays **In the repository**.
+- **You took the model over, and you changed your mind.** In ⋯, press **Delete draft**. It asks "Delete this draft?" and says "The model goes back to how it was last deployed." Press **Delete draft**. The model stays **In the repository**.
 - **A deploy of the repository is refused.** The model, or another resource, was changed in the console after the repository last had it. Run `volvel pull`, review, commit, and deploy again, or deploy with `--force` to take the repository's version.
 - **The deploy review says "No change that matters to how it runs."** The change is to a description or another part that does not change how the model runs. It deploys all the same.

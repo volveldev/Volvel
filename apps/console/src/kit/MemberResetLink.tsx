@@ -31,9 +31,9 @@ export function MemberResetLink({
   const [made, setMade] = useState<Made>();
   const make = async () => {
     const sure = await ask.confirm({
-      title: `Make a password reset link for ${email}?`,
+      title: `Create a password reset link for ${email}?`,
       text: "Whoever opens the link chooses a new password for them, once, within two hours. Using it ends all their other sign-ins, and a link made before this one stops working. Nobody sees the password. Where this instance sends mail the link is emailed to them; where it does not, you are shown it once to pass on.",
-      action: "Make the link",
+      action: "Create a password reset link",
     });
     if (!sure) return;
     setBusy(true);
@@ -54,7 +54,7 @@ export function MemberResetLink({
         {...(may.reason ? { tooltip: may.reason } : {})}
         onClick={() => void make()}
       >
-        Make a password reset link
+        Create a password reset link
       </Button>
       <Dialog
         open={made !== undefined}

@@ -233,11 +233,11 @@ test("a value is changed in place, and a row is added and deleted", async () => 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   // Rows are checked, then deleted together.
-  fireEvent.click(await screen.findByLabelText("Check row r2"));
+  fireEvent.click(await screen.findByLabelText("Select row r2"));
   fireEvent.click(
-    within(screen.getByRole("toolbar", { name: "What to do with the checked rows" })).getByRole(
+    within(screen.getByRole("toolbar", { name: "What to do with the selected rows" })).getByRole(
       "button",
-      { name: "Delete" },
+      { name: "Delete the row" },
     ),
   );
   await answer("Delete the row");
@@ -304,7 +304,7 @@ test("a table made in the console is changed by saving its definition", async ()
   await answer("Retire");
   await waitFor(() => expect(Object.keys(saved().body.columns)).toEqual(["number", "owner_id"]));
 
-  fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
   await waitFor(() => expect(saved().body.columns.notes).toEqual({ type: "text" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Add column" }));
@@ -560,7 +560,7 @@ test("a source no extract copies says so and offers to make one, with the source
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
   expect(await screen.findByText("No extract copies it")).toBeTruthy();
   const about = screen.getByRole("region", { name: "About this source" });
-  expect(within(about).getByRole("link", { name: "Make an extract" }).getAttribute("href")).toBe(
+  expect(within(about).getByRole("link", { name: "Create an extract" }).getAttribute("href")).toBe(
     "/t/t1/workspaces/w1/pipelines/new?language=extract&source=erp",
   );
   history.replaceState(null, "", "/");
@@ -1769,29 +1769,29 @@ test("a removal that is not confirmed changes nothing", async () => {
 
 test("TAB-10: rows checked on one page are not checked, or deleted, on another", async () => {
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
-  fireEvent.click(await screen.findByLabelText("Check row r1"));
-  expect(screen.getByRole("toolbar", { name: "What to do with the checked rows" })).toBeTruthy();
+  fireEvent.click(await screen.findByLabelText("Select row r1"));
+  expect(screen.getByRole("toolbar", { name: "What to do with the selected rows" })).toBeTruthy();
   // Some rows checked: the heading's box is mixed (#752).
-  const some = screen.getByLabelText("Check every row on this page") as HTMLInputElement;
+  const some = screen.getByLabelText("Select every row on this page") as HTMLInputElement;
   expect(some.indeterminate).toBe(true);
   expect(some.getAttribute("aria-checked")).toBe("mixed");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(lastRows().get("cursor")).toBe("NTA"));
   await waitFor(() =>
-    expect(screen.queryByRole("toolbar", { name: "What to do with the checked rows" })).toBeNull(),
+    expect(screen.queryByRole("toolbar", { name: "What to do with the selected rows" })).toBeNull(),
   );
   // The heading's box follows the rows that are shown.
-  const all = screen.getByLabelText("Check every row on this page") as HTMLInputElement;
+  const all = screen.getByLabelText("Select every row on this page") as HTMLInputElement;
   expect(all.checked).toBe(false);
   fireEvent.click(all);
-  expect((screen.getByLabelText("Check every row on this page") as HTMLInputElement).checked).toBe(
+  expect((screen.getByLabelText("Select every row on this page") as HTMLInputElement).checked).toBe(
     true,
   );
   // Another filter leaves none of them checked either.
   fireEvent.change(screen.getByLabelText("Filter by number"), { target: { value: "A-1" } });
   await waitFor(() => expect(lastRows().get("filter")).toBeTruthy());
   await waitFor(() =>
-    expect(screen.queryByRole("toolbar", { name: "What to do with the checked rows" })).toBeNull(),
+    expect(screen.queryByRole("toolbar", { name: "What to do with the selected rows" })).toBeNull(),
   );
 });
 
@@ -1818,7 +1818,7 @@ test("TAB-06: a column is not renamed, added or brought back over one that has t
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   // Bring back: a live column has the name of the retired one.
-  fireEvent.click(await screen.findByRole("button", { name: "Bring back" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
   expect(await screen.findByText(/already a column called "notes"/)).toBeTruthy();
   expect(puts()).toHaveLength(0);
 });
@@ -2234,7 +2234,7 @@ test("WLK-09b: a retired table keeps its pill whole and says where it was manage
   await screen.findByText(/This table is retired/);
   expect(screen.queryByText(/\sManaged as/)).toBeNull();
   // A retired table that was made in the console can be brought back; one from the repository cannot.
-  expect(screen.queryByRole("button", { name: /Bring back/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Restore/ })).toBeNull();
   // Opened with its ID, the page asks for that table.
   expect(calls.some((call) => call.url.endsWith("/tables/orders?id=id-2"))).toBe(true);
   history.replaceState(null, "", "/");
@@ -2484,7 +2484,7 @@ test("TAB-P6: a retired table of the console is brought back from its own screen
   routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { version: 1 }];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   expect(await screen.findByText(/This table is retired/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
   await waitFor(() =>
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       kind: "table",
@@ -2504,7 +2504,7 @@ test("TAB-P6: a retired table of the console is brought back from its own screen
   expect(calls.find((call) => call.method === "PUT")?.url).toBe(`/api/v1${root}/drafts/orders`);
   expect(
     await screen.findByText(
-      "A draft brings orders back, with its rows. Deploy it to use the table again.",
+      "A draft restores orders, with its rows. Deploy it to use the table again.",
     ),
   ).toBeTruthy();
 });
@@ -2518,7 +2518,7 @@ test("TAB-P6: a retired table of the repository says a deploy brings it back, an
   expect(
     await screen.findByText(/Deploying a definition with this name brings it back/),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Bring back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
 });
 
 test("TAB-P7: a table's rules are seen as a group, of end users or of members, with the total that group would see", async () => {
@@ -3198,7 +3198,7 @@ test("m1fix: a file field with no file offers choosing one, and adding it asks n
   await screen.findByLabelText("New file for attachment");
   expect(screen.queryByRole("button", { name: "Replace" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Choose a file" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Select a file" })).toBeTruthy();
   const input = screen.getByLabelText("New file for attachment") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(["hi"], "new.txt")] } });
   await waitFor(() =>
@@ -3461,7 +3461,7 @@ test("#272: a table with a draft says so, what it changes and what deploying hid
   expect(await within(notice).findByText("Adds the column shelf.")).toBeTruthy();
   expect(within(notice).getByText("Adds the column shelf.")).toBeTruthy();
   expect(await within(notice).findByText(/holds a value in 2 rows/)).toBeTruthy();
-  expect(within(notice).getByRole("button", { name: "Discard draft" })).toBeTruthy();
+  expect(within(notice).getByRole("button", { name: "Delete draft" })).toBeTruthy();
   expect(
     calls.some((call) => call.url.startsWith(`/api/v1${root}/changes/preview?paths=orders`)),
   ).toBe(true);

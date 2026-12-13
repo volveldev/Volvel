@@ -714,7 +714,7 @@ function HeaderActions({
             onSelect: onRename,
           },
           {
-            label: "Remove…",
+            label: "Delete…",
             icon: <Trash2 aria-hidden="true" size={14} />,
             danger: true,
             onSelect: onRemove,
@@ -1892,7 +1892,7 @@ function RenamePipeline({
   );
 }
 
-/** Remove…: a draft that removes each model and the file, with what reads their tables first (F9, F13). */
+/** Delete…: a draft that deletes each model and the file, with what reads their tables first (F9, F13). */
 function RemovePipeline({
   open,
   root,
@@ -1947,19 +1947,19 @@ function RemovePipeline({
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Remove ${path}?`}
+      title={`Delete ${path}?`}
       description={
         models.length === 0
-          ? "A draft removes its pipeline.yaml. It has no model, so no table is dropped."
-          : `A draft removes its ${counted(models.length, "model")}${file ? " and its pipeline.yaml" : ""}. Once deployed, their tables are dropped.`
+          ? "A draft deletes its pipeline.yaml. It has no model, so no table is dropped."
+          : `A draft deletes its ${counted(models.length, "model")}${file ? " and its pipeline.yaml" : ""}. Once deployed, their tables are dropped.`
       }
       size="wide"
       footer={
         <span className="flex flex-wrap justify-end gap-2">
-          <Button onClick={onClose}>Keep it</Button>
+          <Button onClick={onClose}>Cancel</Button>
           <Button variant="danger" loading={busy} onClick={() => void go()}>
             <Trash2 size={14} aria-hidden />
-            Remove in a draft
+            Delete
           </Button>
         </span>
       }

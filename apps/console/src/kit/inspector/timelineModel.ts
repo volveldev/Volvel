@@ -38,7 +38,7 @@ export function stepSummary(
     }
     case "create": {
       const noun = singular(step.table);
-      return step.table ? `Make ${article(noun)} ${noun}` : "Make a record";
+      return step.table ? `Create ${article(noun)} ${noun}` : "Create a record";
     }
     case "delete":
       return `Remove ${refWords(ctx, step.record)}`;

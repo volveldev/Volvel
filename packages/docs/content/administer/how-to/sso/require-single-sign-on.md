@@ -20,7 +20,7 @@ A recovery code lets an owner sign in with their password when the provider is b
 
 :::steps
 1. Open **Account**. Find **Recovery codes**.
-2. Press **Make recovery codes**, or **Make new codes** if you have some. Making new codes asks "Make new recovery codes?" and says "The codes you have now stop working."
+2. Press **Create recovery codes**, or **Create new codes** if you have some. Making new codes asks "Create new recovery codes?" and says "The codes you have now stop working."
 3. Copy the ten codes now, or press **Copy all**. They look like `k3x9q-7mzt2`, and the screen says "Copy these codes now. They are not shown again." Keep them somewhere that does not depend on your organization's sign-in, then press **I have kept them**. **Codes left** and **Made** show what is held.
 :::
 

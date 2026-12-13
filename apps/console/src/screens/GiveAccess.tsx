@@ -270,7 +270,7 @@ export function GiveAccess({
           value={roleId ?? ""}
           required
           options={[
-            { value: "", label: "Choose…" },
+            { value: "", label: "Select…" },
             ...usable.map((role) => ({
               value: role.id,
               label: role.workspaceId ? `${role.name} (this workspace's)` : role.name,

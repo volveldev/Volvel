@@ -246,7 +246,7 @@ export function ColumnsMenu({
   const [spoken, setSpoken] = useState<HTMLElement | null>(null);
   return (
     <>
-      <Tooltip label="Choose and order the columns">
+      <Tooltip label="Select and order the columns">
         <button
           type="button"
           aria-label="Columns"

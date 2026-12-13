@@ -30,7 +30,7 @@ The title is the script's path, or "New script". Beside it are the state pills a
 | --- | --- | --- |
 | **Offer to an agent…** | Opens the [offer dialog](../../../how-to/scripts/offer-a-script). | When the state is **Deployed** or **From the repository**. |
 | **Name and path** | Opens "Name and path of {path}": the read-only **Key**, the **Path** and the **Title**. **Save as a draft** records a rename or a new title as a draft. | An existing script the editor can change. Not for repository code. |
-| **Discard draft** / **Remove** | **Discard draft** asks "Discard this draft?": the script goes back to how it was last deployed, and one never deployed is gone. **Remove** asks "Remove this script?" and saves a draft that removes it. For repository code the button is the text "Managed in the repository: the script is removed there." | An existing script the editor can change. |
+| **Delete draft** / **Delete** | **Delete draft** asks "Delete this draft?": the script goes back to how it was last deployed, and one never deployed is gone. **Delete** asks "Delete this script?" and saves a draft that removes it. For repository code the button is the text "Managed in the repository: the script is removed there." | An existing script the editor can change. |
 | **Save draft** | Saves the draft. Disabled while nothing has changed, except on a new script. | The editor can change the script. |
 | **Deploy** | A menu: **This change only** deploys this script's draft alone; **Review all drafts** opens the release screen. In production the screen is called **Versions**. A deploy shows "Deployed {path} as version N." with **Promote to {workspace}** when the workspace promotes to another. A deploy the other drafts forbid says "{path} cannot be deployed alone" and offers **Review all drafts**. | Only for a saved draft with nothing unsaved. |
 
@@ -45,7 +45,7 @@ A new script has a **Path** field and **Start from**.
 | **Path** | The script's name in the workspace: lowercase letters, digits, hyphens and underscores, in folders, such as `orders/sync`. It can be renamed later and stays the same resource. A path already in use is refused on the field: "Something already exists at this path…". |
 | **Start from** | **Greet someone**, **Total some numbers** and **A job on a schedule**. Each fills in code and input that run as they are, with nothing to bind. Once the code has been changed, the others are off: "The code has been changed, so starting again from another is off." |
 
-A new script waits for the first **Save draft**, so that a path half typed never becomes a draft. Until then a copy is kept in this browser, and the next time the editor opens on a new script it offers it: "A new script that was not saved is kept in this browser." with **Restore it** and **Discard**.
+A new script waits for the first **Save draft**, so that a path half typed never becomes a draft. Until then a copy is kept in this browser, and the next time the editor opens on a new script it offers it: "A new script that was not saved is kept in this browser." with **Restore it** and **Discard changes**.
 
 ## Settings
 

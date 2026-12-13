@@ -33,7 +33,7 @@ A person who may not read drafts sees dashboards as they are deployed.
 
 ### New dashboard
 
-**New dashboard** opens "New dashboard": "It is yours alone until you choose to share it." It asks for a **Name** of up to 100 characters and its button is **Make the dashboard**. A name that is too long says "Use at most 100 characters. This is N." on the field, and the button is off. It opens the new dashboard in the editor. A member may keep 20 dashboards in a workspace: at the limit it says "A member can keep 20 dashboards in a workspace. Delete one first."
+**New dashboard** opens "New dashboard": "It is yours alone until you choose to share it." It asks for a **Name** of up to 100 characters and its button is **Create dashboard**. A name that is too long says "Use at most 100 characters. This is N." on the field, and the button is off. It opens the new dashboard in the editor. A member may keep 20 dashboards in a workspace: at the limit it says "A member can keep 20 dashboards in a workspace. Delete one first."
 
 ### States of the list
 
@@ -56,7 +56,7 @@ A line under it gives its freshness: "Last refreshed <time>" (or "Refreshing" wh
 | **Share** | For your own dashboard. Opens "Share <title>". See below. |
 | **Edit** | Opens the editor on your own dashboard, or on a resource in a dev workspace. See [Building a dashboard](dashboard-builder). |
 | **Name and path** | For a resource in a dev workspace. Opens "Name and path of <path>": the **Key**, the **Path** and the **Title**, saved as a draft with **Save as a draft**. Not shown for a resource the repository defines, or one being removed. |
-| **Discard draft** / **Remove** / **Keep this dashboard** | For a resource in a dev workspace. **Discard draft** asks "Discard this draft?", **Remove** asks "Remove this dashboard?": "This saves a draft that removes it. Nothing changes until that draft is deployed.", and **Keep this dashboard** asks "Keep this dashboard?" and takes a removal back. A resource the repository defines shows "Managed in the repository: the dashboard is removed there." |
+| **Delete draft** / **Delete** / **Keep this dashboard** | For a resource in a dev workspace. **Delete draft** asks "Delete this draft?", **Delete** asks "Delete this dashboard?": "This saves a draft that deletes it. Nothing changes until that draft is deployed.", and **Keep this dashboard** asks "Keep this dashboard?" and takes a removal back. A resource the repository defines shows "Managed in the repository: the dashboard is removed there." |
 | State pill | **Draft, never deployed**, **Draft** or **Removing** for a resource. |
 | **⋯** menu | For your own: **Name and description…**, **Keep it as a resource of the workspace…** and **Delete…**. For a resource: **Description…** only. |
 | Download | On a widget. See below. |

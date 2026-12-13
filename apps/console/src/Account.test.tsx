@@ -97,7 +97,7 @@ test("an owner makes recovery codes, sees them once, and is asked before replaci
     return [201, { codes: ["aaaa-bbbb", "cccc-dddd"] }];
   };
   show(<Account />);
-  fireEvent.click(await screen.findByRole("button", { name: "Make recovery codes" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create recovery codes" }));
   const shown = await screen.findByRole("list", { name: "New recovery codes" });
   expect(
     within(shown)
@@ -108,7 +108,7 @@ test("an owner makes recovery codes, sees them once, and is asked before replaci
   expect(screen.queryByRole("list", { name: "New recovery codes" })).toBeNull();
   expect(screen.getByText("10")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Make new codes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create new codes" }));
   expect(await answer("Cancel")).toContain("stop working");
   expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
 });

@@ -150,7 +150,7 @@ test("POLISH-002: two sites turn page feedback on, and the workspace has one tab
   const first = await openFeedback(owner, "a");
   await expect(first).toContainText(had ? "already keeps the answers" : "A table, docs-feedback");
   await first
-    .getByRole("button", { name: had ? "Turn it on" : "Make the table and turn it on" })
+    .getByRole("button", { name: had ? "Turn it on" : "Create the table and turn it on" })
     .click();
   await expect
     .poll(async () => (await call(owner, "GET", `${W}/drafts/${ROOT}-a-site`)).body?.body?.feedback)

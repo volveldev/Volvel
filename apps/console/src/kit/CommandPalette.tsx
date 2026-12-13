@@ -153,7 +153,7 @@ const SECTIONS = [
   "People",
   "Screens",
   "Actions",
-  "Choose",
+  "Select",
 ];
 
 /** Items in their sections, each with its place in the whole list, for the arrow keys. */
@@ -396,7 +396,7 @@ export function CommandPalette({
         workspaces.map((one) => ({
           key: `pick-${one.id}`,
           label: one.name,
-          section: "Choose",
+          section: "Select",
           icon: Boxes,
           open: () => {
             close();
@@ -419,7 +419,7 @@ export function CommandPalette({
             key: `pick-${one.path}`,
             label: one.path,
             where: one.description,
-            section: "Choose",
+            section: "Select",
             icon: FileCode2,
             open: () => void start("script", one.path, workspaceId),
           }));
@@ -434,7 +434,7 @@ export function CommandPalette({
           .map((one) => ({
             key: `pick-${one.path}`,
             label: one.path,
-            section: "Choose",
+            section: "Select",
             icon: Workflow,
             open: () => void start("flow", one.path, workspaceId),
           }));
@@ -448,7 +448,7 @@ export function CommandPalette({
           key: `pick-${one.path}#${one.node}`,
           label: one.node ? `${one.path}#${one.node}` : one.path,
           where: one.type,
-          section: "Choose",
+          section: "Select",
           icon: Zap,
           open: () => void pause(one.path, one.node, picking === "pause"),
         }));
@@ -806,11 +806,11 @@ export function CommandPalette({
 
   const placeholder = picking
     ? {
-        script: "Choose the script to run",
-        flow: "Choose the flow to start",
-        pause: "Choose the trigger to pause",
-        resume: "Choose the trigger to resume",
-        workspace: "Choose a workspace",
+        script: "Select the script to run",
+        flow: "Select the flow to start",
+        pause: "Select the trigger to pause",
+        resume: "Select the trigger to resume",
+        workspace: "Select a workspace",
       }[picking]
     : "Find anything. > runs, # resources, / actions, @ people";
 

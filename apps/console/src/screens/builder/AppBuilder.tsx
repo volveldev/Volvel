@@ -633,11 +633,11 @@ export function AppBuilder({
                 onClick={async () => {
                   let made = false;
                   const address = await ask.prompt({
-                    title: "Make an app for it",
+                    title: "Create an app for it",
                     text: "The app's address ends with this. Lower-case letters, digits and dashes.",
                     label: "Address",
                     initial: slug(body.title),
-                    action: "Make the app",
+                    action: "Create an app for it",
                     submit: async (value) => {
                       try {
                         await api.put(`${root}/drafts/${slug(value)}`, {
@@ -658,7 +658,7 @@ export function AppBuilder({
                   drafts.reload();
                 }}
               >
-                Make an app for it
+                Create an app for it
               </Button>
             }
           >

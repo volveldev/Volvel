@@ -23,7 +23,7 @@ The title is the pipeline's name, with **Pipeline** and a **Draft** mark when a 
 | **Run ▾** | **Run the pipeline**, and **Backfill…** when every model reads only new rows and they are stored the same way. See [Run](#run). |
 | **⋯** | **Pause this pipeline** or **Resume this pipeline** (`trigger:write`, once a model is deployed), **Rename…** and **Remove…** (a dev workspace, `resource:write`, a pipeline the console keeps). |
 
-**Rename…** asks for the **New name**, says what reads the pipeline's tables first, and **Rename in a draft** moves each model, its table and the `pipeline.yaml` to the new name in one draft; the page then opens at the new name. A pipeline that a draft removes a model from is not renamed until that draft is deployed or discarded. **Remove…** says what reads its tables, then **Remove in a draft** removes each model and the `pipeline.yaml` ("Once deployed, their tables are dropped."); **Keep it** closes it. A pipeline that was only ever a draft is gone at once. Either way the list of pipelines opens.
+**Rename…** asks for the **New name**, says what reads the pipeline's tables first, and **Rename in a draft** moves each model, its table and the `pipeline.yaml` to the new name in one draft; the page then opens at the new name. A pipeline that a draft removes a model from is not renamed until that draft is deployed or discarded. **Remove…** says what reads its tables, then **Delete** removes each model and the `pipeline.yaml` ("Once deployed, their tables are dropped."); **Keep it** closes it. A pipeline that was only ever a draft is gone at once. Either way the list of pipelines opens.
 
 ## Models
 

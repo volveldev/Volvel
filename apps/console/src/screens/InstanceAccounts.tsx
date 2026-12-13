@@ -152,7 +152,10 @@ function InstanceAccountList() {
           api.post(BASE, { name, ...(description ? { description } : {}), role }),
         done: (made, values) => ({
           message: `${values.name} is made. Give it a key next.`,
-          link: { label: "Make a key", href: `${BASE}/${(made as { id: string }).id}?tab=keys` },
+          link: {
+            label: "Create API key",
+            href: `${BASE}/${(made as { id: string }).id}?tab=keys`,
+          },
         }),
       }}
     />
@@ -236,7 +239,7 @@ function InstanceAccountPage({ id }: { id: string }) {
               columns={keyColumns}
               empty={{ title: "No keys yet", text: "It cannot be used until it has a key." }}
               create={{
-                action: "Make a key",
+                action: "Create API key",
                 fields: [
                   { name: "name", label: "Name", placeholder: "Monitor on the metrics host" },
                   keyExpiryField,
@@ -321,7 +324,7 @@ function IdentityForm({ account, onSaved }: { account: InstanceAccount; onSaved:
         name="role"
         label="Role"
         value={role}
-        options={[...(account.role ? [] : [{ value: "", label: "Choose…" }]), ...roleOptions]}
+        options={[...(account.role ? [] : [{ value: "", label: "Select…" }]), ...roleOptions]}
         hint={
           role ? INSTANCE_ROLES[role as InstanceRole].text : "It can do nothing without a role."
         }

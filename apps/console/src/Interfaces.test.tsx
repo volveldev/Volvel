@@ -126,9 +126,7 @@ test("an app is made as an interface and the app that serves it, and is then bui
     { revision: 1, body: (saved as Any).body },
   ];
   show(<Interfaces root={root} link="/t/t1/workspaces/w1" editable />);
-  fireEvent.click(
-    (await screen.findAllByRole("button", { name: "Make an app" }))[0] as HTMLElement,
-  );
+  fireEvent.click((await screen.findAllByRole("button", { name: "Create app" }))[0] as HTMLElement);
   const dialog = await screen.findByRole("dialog");
   // The interface refuses a name past 100 characters, so the field stops there (BLD-06).
   expect((within(dialog).getByLabelText("Name") as HTMLInputElement).maxLength).toBe(-1);
@@ -138,7 +136,7 @@ test("an app is made as an interface and the app that serves it, and is then bui
   expect(within(dialog).getByText("10 of 100")).toBeTruthy();
   // The address is made from the name.
   expect((within(dialog).getByLabelText("Address") as HTMLInputElement).value).toBe("stock-room");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make the app" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create app" }));
   await waitFor(() =>
     expect(window.location.pathname).toBe("/t/t1/workspaces/w1/screens/screens/stock-room"),
   );
@@ -176,12 +174,10 @@ test("an app made at an address something holds is refused on the address, and k
   ];
   routes[`DELETE ${api}/drafts/screens/stock-room`] = () => [200, {}];
   show(<Interfaces root={root} link="/t/t1/workspaces/w1" editable />);
-  fireEvent.click(
-    (await screen.findAllByRole("button", { name: "Make an app" }))[0] as HTMLElement,
-  );
+  fireEvent.click((await screen.findAllByRole("button", { name: "Create app" }))[0] as HTMLElement);
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Stock room" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Make the app" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create app" }));
   expect(await within(dialog).findByText(/Something already exists at this path/)).toBeTruthy();
   expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("Stock room");
   expect((within(dialog).getByLabelText("Address") as HTMLInputElement).value).toBe("stock-room");
@@ -215,7 +211,7 @@ test("a workspace that is not a dev workspace lists its apps and builds none", a
     (await screen.findByRole("link", { name: /apps\/acme\/main\/sales/ })).getAttribute("href"),
   ).toBe("https://vx.example/apps/acme/main/sales/");
   expect(screen.getByText("Published")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Make an app" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create app" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Sales" })).toBeNull();
 });
 

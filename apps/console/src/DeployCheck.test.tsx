@@ -78,7 +78,7 @@ test("a slow check after the choice changes says Checking, dims the old refusal 
   expect(deployButton().disabled).toBe(true);
 
   // A new choice: its check is slow.
-  fireEvent.click(screen.getByLabelText("Choose orders/size"));
+  fireEvent.click(screen.getByLabelText("Select orders/size"));
   await waitFor(() => expect(asked("?paths=orders%2Fsize").length).toBe(1));
   // After a moment, it says so; the old refusal is kept only as the last check, dimmed and inert.
   await screen.findByText("Checking 1 change…", undefined, { timeout: 2000 });
@@ -96,7 +96,7 @@ test("a slow check after the choice changes says Checking, dims the old refusal 
   await screen.findByText(/Deploying creates 1, changes 0 and removes 0\./);
   expect(screen.queryByText(/These changes cannot be deployed yet\./)).toBeNull();
   expect(document.querySelector("[data-last-check]")).toBeNull();
-  await waitFor(() => expect(deployButton().textContent).toBe("Deploy 1 chosen draft"));
+  await waitFor(() => expect(deployButton().textContent).toBe("Deploy 1 selected draft"));
   expect(deployButton().disabled).toBe(false);
   // The live region heard the answer, in a few words.
   expect(document.body.textContent).toContain("Ready to deploy 1 change.");
@@ -109,9 +109,9 @@ test("a late answer to an earlier choice never replaces the answer to the newer 
   await screen.findByText(/Deploying creates 2, changes 0/);
 
   // First choice, then a second, before either is answered.
-  fireEvent.click(screen.getByLabelText("Choose orders/size"));
+  fireEvent.click(screen.getByLabelText("Select orders/size"));
   await waitFor(() => expect(asked("?paths=orders%2Fsize").length).toBe(1));
-  fireEvent.click(screen.getByLabelText("Choose orders/sync"));
+  fireEvent.click(screen.getByLabelText("Select orders/sync"));
   await waitFor(() => expect(asks.some((one) => one.url.includes("orders%2Fsync"))).toBe(true));
   const newer = asks.find((one) => one.url.includes("orders%2Fsync")) as (typeof asks)[number];
   // The newer answers first: it refuses.

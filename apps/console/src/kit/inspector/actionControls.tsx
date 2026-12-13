@@ -168,7 +168,7 @@ function ValuePicker({
         value={key}
         options={[
           ...(optional || key === ""
-            ? [{ value: "", label: optional ? "Nothing" : "Choose a value" }]
+            ? [{ value: "", label: optional ? "Nothing" : "Select a value" }]
             : []),
           ...(known ? [] : [{ value: key, label: heading(key.split(":").pop() ?? key) }]),
           ...options,
@@ -668,14 +668,14 @@ function stepParts({
       );
     case "create":
       return card(
-        "Make a record",
+        "Create a record",
         <>
           <SelectField
             name={`${id}-table`}
             label="Table"
             value={step.table}
             options={[
-              ...(step.table === "" ? [{ value: "", label: "Choose a table" }] : []),
+              ...(step.table === "" ? [{ value: "", label: "Select a table" }] : []),
               // Making a record writes a row: a derived table is its model's to write.
               ...writableTables(env.catalog.tables).map((table) => ({
                 value: table.name,
@@ -737,7 +737,7 @@ function stepParts({
             }
             value={step.path}
             options={[
-              { value: "", label: flow ? "Choose a flow" : "Choose a script" },
+              { value: "", label: flow ? "Select a flow" : "Select a script" },
               ...(step.path && !chosen ? [{ value: step.path, label: step.path }] : []),
               ...list.map((one) => ({
                 value: one.path,
@@ -775,7 +775,7 @@ function stepParts({
           label="Page"
           value={step.page}
           options={[
-            ...(step.page === "" ? [{ value: "", label: "Choose a page" }] : []),
+            ...(step.page === "" ? [{ value: "", label: "Select a page" }] : []),
             ...(step.page && !target ? [{ value: step.page, label: step.page }] : []),
             ...env.pages.map((page) => ({
               value: page.id,
@@ -879,7 +879,7 @@ function stepParts({
           }
           value={step.filter}
           options={[
-            { value: "", label: "Choose a filter" },
+            { value: "", label: "Select a filter" },
             ...env.filters.map((one) => ({
               value: one.name,
               label: one.label ?? heading(one.name),
@@ -894,7 +894,7 @@ function stepParts({
           label="To the value of"
           value={step.from}
           options={[
-            { value: "", label: "Choose what was clicked" },
+            { value: "", label: "Select what was clicked" },
             ...(step.from && !groups.includes(step.from)
               ? [{ value: step.from, label: heading(step.from) }]
               : []),

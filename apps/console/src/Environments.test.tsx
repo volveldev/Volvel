@@ -565,8 +565,8 @@ test("an upload that waits is listed after a reload, opened again, and thrown aw
   const list = await screen.findByRole("region", { name: "Uploads that wait" });
   expect(list.textContent).toContain("Globex");
   expect(list.textContent).toContain("Another replica keeps the file: upload it again");
-  fireEvent.click(within(list).getAllByRole("button", { name: "Throw away" })[1] as HTMLElement);
-  await answer("Throw away");
+  fireEvent.click(within(list).getAllByRole("button", { name: "Delete" })[1] as HTMLElement);
+  await answer("Delete");
   await waitFor(() =>
     expect(sent("DELETE")[0]?.url).toBe("/api/v1/instance/tenant-imports/staged/s8"),
   );

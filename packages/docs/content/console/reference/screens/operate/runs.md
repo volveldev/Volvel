@@ -61,7 +61,7 @@ When the list is narrowed to a script, flow or model, to a pipeline, to a derive
 | **Attempt** | "n/m", only for a script run on its second attempt or later. |
 | **Run ID** | The last 8 characters. |
 
-A page holds 100 runs. **Load more** adds older runs. Runs that arrive while you are down the list, or have rows checked, wait behind a button over the list, "N new runs" (or "1 new run"); pressing it brings them in and returns to the top. Where the live stream is not connected, the list asks again every 5 seconds while any run is in progress.
+A page holds 100 runs. **Load more** adds older runs. Runs that arrive while you are down the list, or have rows chosen, wait behind a button over the list, "N new runs" (or "1 new run"); pressing it brings them in and returns to the top. Where the live stream is not connected, the list asks again every 5 seconds while any run is in progress.
 
 ### Row menu
 
@@ -72,7 +72,7 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 | **Open** | always | The run's page. |
 | **Run again…** | a script run that has finished and was not started by a trigger source | Asks "Run *script* again?" and starts a new run with the same input on the version it ran. |
 | **Run again…** | a model run that has finished | Asks "Run *model* again?" ("The same request runs again. Each model reads its inputs again, on what is deployed now.") and starts a new model run, then says "Started again." with **Open it**. |
-| **Retry what failed…** | a model run that failed or was canceled | Asks "Retry what failed?" ("Each model reads its inputs again, on what is deployed now.") and runs again the models of the run that failed, failed their tests, were blocked or were canceled. While it asks, it finds them and names them as [the run's page](pipeline-run) does: "Runs again: *model*, *model*." Until it has, it says "Finding the models that run again…"; if it cannot, it says why, that the retry still runs every model of the run that failed, failed its tests, was blocked or was canceled, and offers **Look again**. Starts a new model run and says "Started again." with **Open it**. |
+| **Retry what failed…** | a model run that failed or was canceled | Asks "Retry what failed?" ("Each model reads its inputs again, on what is deployed now.") and runs again the models of the run that failed, failed their tests, were blocked or were canceled. While it asks, it finds them and names them as [the run's page](pipeline-run) does: "Runs again: *model*, *model*." Until it has, it says "Finding the models that run again…"; if it cannot, it says why, that the retry still runs every model of the run that failed, failed its tests, was blocked or was canceled, and offers **Try again**. Starts a new model run and says "Started again." with **Open it**. |
 | **Retry from the failed step…** | a failed flow run | Shows what runs again and what is kept, then retries. |
 | **Again from the start…** | a flow run that has finished | Runs every step again with the same input on the version it ran. |
 | **On another version…** | a flow run that has finished and was not started by a trigger source | Opens **Run *flow* on another version**. |
@@ -83,7 +83,7 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 
 ### Checked rows
 
-Check rows with the checkbox. A bar says "N selected" with **Cancel**, **Run again** and **Clear**; it is shown only to someone who holds `run:write`, `flow_run:write` or `model_run:write`.
+Choose rows with the checkbox. A bar says "N selected" with **Cancel**, **Run again** and **Clear**; it is shown only to someone who holds `run:write`, `flow_run:write` or `model_run:write`.
 
 - **Cancel** asks "Cancel N runs?" and leaves finished runs as they are. Model runs are canceled one at a time.
 - **Run again** asks "Run N runs again?": scripts run again with the same input on the version they ran, and flows retry from their failed step, or from the start if none failed, and models run again as asked, on what is deployed now. A trigger source's runs are left out, and the question says so.

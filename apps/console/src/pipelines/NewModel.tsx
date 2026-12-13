@@ -358,10 +358,10 @@ function PipelinePick({
         <Menu
           label={
             <span className="inline-flex items-center gap-1">
-              Pick a pipeline <ChevronDown aria-hidden="true" size={14} />
+              Select a pipeline <ChevronDown aria-hidden="true" size={14} />
             </span>
           }
-          ariaLabel="Pick a pipeline"
+          ariaLabel="Select a pipeline"
           triggerClassName="inline-flex h-7 items-center rounded-control border border-line-control px-2 text-ink hover:bg-hover"
           items={items}
         />
@@ -489,7 +489,7 @@ function NewModelDialog({
     newPipeline !== null
       ? pipelineProblem(newPipeline, pipelines, tried)
       : choice === undefined && tried
-        ? "Pick a pipeline, or Not in a pipeline."
+        ? "Select a pipeline, or Not in a pipeline."
         : undefined;
   const nameError =
     (failed?.on === "name" ? failed.text : undefined) ??
@@ -912,7 +912,7 @@ export function SaveAsModelDialog({
     value === "+new"
       ? pipelineProblem(newPipeline, pipelines, tried)
       : choice === undefined && tried
-        ? "Pick a pipeline, or Not in a pipeline."
+        ? "Select a pipeline, or Not in a pipeline."
         : undefined;
   const nameError =
     (failed?.on === "name" ? failed.text : undefined) ??
@@ -991,7 +991,7 @@ export function SaveAsModelDialog({
           value={value}
           {...(pipelineError && value !== "+new" ? { error: pipelineError } : {})}
           options={[
-            ...(value === "" ? [{ value: "", label: "Pick a pipeline" }] : []),
+            ...(value === "" ? [{ value: "", label: "Select a pipeline" }] : []),
             ...pipelines.map((one) => ({
               value: one,
               label: one === guessed ? `${one} · where the table it reads is built` : one,

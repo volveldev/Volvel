@@ -1,12 +1,12 @@
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Button,
-  ChooseAll,
-  chosenState,
   EmptyState,
   Menu,
   type MenuItem,
+  SelectAll,
   Skeleton,
+  selectionState,
 } from "@volvel/ui";
 import { MoreHorizontal, Rows3 } from "lucide-react";
 import {
@@ -693,9 +693,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                 if (cell.kind === "check")
                   return (
                     <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
-                      <ChooseAll
+                      <SelectAll
                         label="Select all shown"
-                        checked={chosenState(shownChecked, shown.length)}
+                        checked={selectionState(shownChecked, shown.length)}
                         tabIndex={-1}
                         onChange={(all) => toggle(shown.map(rowKey), all)}
                       />

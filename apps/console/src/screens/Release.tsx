@@ -1,4 +1,4 @@
-import { Button, ChooseAll, chosenState, Notice, TextField } from "@volvel/ui";
+import { Button, Notice, SelectAll, selectionState, TextField } from "@volvel/ui";
 import { ArrowRight, History, Rocket, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -124,7 +124,7 @@ const draftsWord = (n: number) => `${n} draft${n === 1 ? "" : "s"}`;
 /** The Deploy button's words, the same in the panel and in the page's actions (#751). */
 const deployWords = (count: number, chosen: boolean) =>
   chosen
-    ? `Deploy ${count} chosen ${count === 1 ? "draft" : "drafts"}`
+    ? `Deploy ${count} selected ${count === 1 ? "draft" : "drafts"}`
     : `Deploy ${count} ${count === 1 ? "change" : "changes"}`;
 
 /**
@@ -384,20 +384,20 @@ function ReviewStep({
               data-chosen-bar=""
               className="sticky top-0 layer-sticky m-0 -mx-1 flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-x-0 border-t-0 border-b border-line border-solid bg-canvas px-1 py-2"
             >
-              <legend className="sr-only">Chosen drafts</legend>
-              {/* biome-ignore lint/a11y/noLabelWithoutControl: ChooseAll is the checkbox, inside it */}
+              <legend className="sr-only">Selected drafts</legend>
+              {/* biome-ignore lint/a11y/noLabelWithoutControl: SelectAll is the checkbox, inside it */}
               <label className="flex cursor-pointer items-center gap-2 text-body-sm text-ink">
-                <ChooseAll
-                  label={`Choose all ${drafts.length}`}
-                  checked={chosenState(picked.length, drafts.length)}
+                <SelectAll
+                  label={`Select all ${drafts.length}`}
+                  checked={selectionState(picked.length, drafts.length)}
                   onChange={(all) =>
                     setChosen(all ? new Set(drafts.map((row) => row.path)) : new Set())
                   }
                 />
-                <span aria-hidden="true">Choose all {drafts.length}</span>
+                <span aria-hidden="true">Select all {drafts.length}</span>
               </label>
               <span aria-live="polite" className="text-meta font-medium text-ink-muted">
-                {picked.length > 0 ? `${picked.length} chosen` : ""}
+                {picked.length > 0 ? `${picked.length} selected` : ""}
               </span>
               {/* The buttons' line is there before the first draft is chosen, so the list does not
                   move: on a phone it is a line of its own, and says what choosing is for. */}
@@ -408,12 +408,12 @@ function ReviewStep({
                       Delete {draftsWord(picked.length)}
                     </Button>
                     <Button size="small" variant="quiet" onClick={() => setChosen(new Set())}>
-                      Choose none
+                      Clear
                     </Button>
                   </>
                 ) : (
                   <span className="text-meta text-ink-subtle">
-                    Choose drafts to deploy or delete only those.
+                    Select drafts to deploy or delete
                   </span>
                 )}
               </span>
@@ -434,9 +434,9 @@ function ReviewStep({
               return (
                 <section key={group} className="flex flex-col gap-2">
                   <span className="flex items-center gap-2">
-                    <ChooseAll
-                      label={`Choose all ${group.toLowerCase()}`}
-                      checked={chosenState(some, inGroup.length)}
+                    <SelectAll
+                      label={`Select all ${group.toLowerCase()}`}
+                      checked={selectionState(some, inGroup.length)}
                       onChange={(all) =>
                         choose(
                           inGroup.map((row) => row.path),
@@ -455,7 +455,7 @@ function ReviewStep({
                             <span className="flex min-w-0 items-center gap-2">
                               <input
                                 type="checkbox"
-                                aria-label={`Choose ${row.path}`}
+                                aria-label={`Select ${row.path}`}
                                 checked={chosen.has(row.path)}
                                 onChange={(event) => choose([row.path], event.target.checked)}
                                 className="size-4 accent-[var(--color-action)]"
@@ -487,7 +487,7 @@ function ReviewStep({
                                 variant="quiet"
                                 onClick={() => setHistory(row.path)}
                               >
-                                <History aria-hidden="true" size={14} /> Earlier
+                                <History aria-hidden="true" size={14} /> History
                               </Button>
                               <Button
                                 size="small"
@@ -615,8 +615,8 @@ function ReviewStep({
             </Button>
             <p className="m-0 text-meta text-ink-subtle">
               {picked.length > 0
-                ? `This deploys the ${draftsWord(picked.length)} you chose, to this dev workspace only.`
-                : "With no draft chosen, this deploys all of them, to this dev workspace only."}{" "}
+                ? `This deploys the ${draftsWord(picked.length)} you selected, to this dev workspace only.`
+                : "With no draft selected, this deploys all of them, to this dev workspace only."}{" "}
               Production is untouched.
             </p>
           </Panel>

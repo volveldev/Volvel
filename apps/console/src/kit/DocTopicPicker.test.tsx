@@ -82,7 +82,7 @@ test("a topic no page has is said to be a problem", async () => {
 test("the window searches, groups by folder, skips a page with no topic, and Enter chooses", async () => {
   const onChange = vi.fn();
   show(<Picker onChange={onChange} />);
-  fireEvent.click(screen.getByRole("button", { name: /Choose a document/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Select a document/ }));
   const search = await screen.findByRole("combobox", { name: "Search the documents" });
   await waitFor(() => expect(screen.getAllByRole("option").length).toBe(3));
   expect(screen.getByRole("group", { name: "billing" })).toBeTruthy();
@@ -105,7 +105,7 @@ test("the window searches, groups by folder, skips a page with no topic, and Ent
 
 test("nothing matches, none exist, and the read fails: each is said", async () => {
   show(<Picker onChange={() => undefined} />);
-  fireEvent.click(screen.getByRole("button", { name: /Choose a document/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Select a document/ }));
   const search = await screen.findByRole("combobox", { name: "Search the documents" });
   await waitFor(() => expect(screen.getAllByRole("option").length).toBe(3));
   fireEvent.change(search, { target: { value: "zzz" } });
@@ -113,7 +113,7 @@ test("nothing matches, none exist, and the read fails: each is said", async () =
   cleanup();
   reply = () => Response.json({ ...docs, pages: [] });
   show(<Picker onChange={() => undefined} />);
-  fireEvent.click(screen.getByRole("button", { name: /Choose a document/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Select a document/ }));
   expect(await screen.findByText(/no documentation yet/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "Write the first page" }).getAttribute("href")).toBe(
     "/t/t/w/w/docs",

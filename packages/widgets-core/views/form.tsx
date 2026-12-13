@@ -575,7 +575,7 @@ function FormBody({
         );
       case "enum": {
         const options = [
-          { value: "", label: required ? "Choose one" : "None" },
+          { value: "", label: required ? "Select one" : "None" },
           ...(column.values ?? []).map((one) => ({
             value: one.value,
             label: one.label ?? one.value,

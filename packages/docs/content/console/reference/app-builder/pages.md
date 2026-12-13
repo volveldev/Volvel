@@ -53,7 +53,7 @@ Choosing a page, and not a widget, shows its settings with a **Display** tab and
 | **Title in the app menu**, or **Title** for the other kinds | The page's title, required, 100 characters at most. The hint under **Title** reads "A record page, side sheet or modal is not in the menu." |
 | **Icon** | Only for a **Page**. **No icon**, or one of 22 icons: Banknote, Boxes, Calendar, Chart, Checklist, File, Document, Folder, Health, Home, Inbox, Mail, Package, Paw, Receipt, Settings, Cart, Stethoscope, Truck, People, Wallet and Tools. Drawn beside its title in the app's menu. |
 | **Size** | Only for a **Side sheet** or **Modal**. How big it opens: **Small** 480 px, **Medium** 720 px (the default), **Large** 960 px, **Extra large** 1200 px, **Full**. The edge of its frame on the canvas changes it too. |
-| **Help topic** | **Choose a document** opens a picker of the documentation pages of the workspace; **Change** and **Clear** replace and remove it. "None: this page has no Help button." The hint says: "A page of your documentation. Whoever uses the app, and may open that documentation, gets a Help button that shows it." |
+| **Help topic** | **Select a document** opens a picker of the documentation pages of the workspace; **Change** and **Clear** replace and remove it. "None: this page has no Help button." The hint says: "A page of your documentation. Whoever uses the app, and may open that documentation, gets a Help button that shows it." |
 
 A record page has no **Size**, because it fills the page.
 

@@ -108,10 +108,10 @@ test("R-last: Discard and Save give the focus back to where it was, not to the p
   const field = screen.getByLabelText("Issuer");
   field.focus();
   fireEvent.change(field, { target: { value: "x" } });
-  const discard = await screen.findByRole("button", { name: "Discard" });
+  const discard = await screen.findByRole("button", { name: "Discard changes" });
   discard.focus();
   fireEvent.click(discard);
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Discard" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull());
   expect(document.activeElement).toBe(field);
 });
 

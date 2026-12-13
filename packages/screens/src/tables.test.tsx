@@ -248,15 +248,15 @@ describe("selecting several rows", () => {
     const can = (at: string, row?: Readonly<Record<string, unknown>>) =>
       !(at === "config/rowActions/0/action" && row?.status === "paid");
     draw("core/table", { columns: [{ column: "number" }], rowActions, select: true }, { act, can });
-    expect(screen.queryByRole("region", { name: "Rows chosen" })).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9339" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9340" }));
-    const bar = screen.getByRole("region", { name: "Rows chosen" });
-    expect(within(bar).getByText("2 chosen")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Rows selected" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9339" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9340" }));
+    const bar = screen.getByRole("region", { name: "Rows selected" });
+    expect(within(bar).getByText("2 selected")).toBeTruthy();
     fireEvent.click(within(bar).getByRole("button", { name: "Mark paid" }));
     expect(act).toHaveBeenCalledWith("config/rowActions/0/action", { records: ["b", "c"] });
     // It clears once the action ran.
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Rows chosen" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Rows selected" })).toBeNull());
   });
 
   test("an action that one chosen row may not take is not offered", () => {
@@ -267,21 +267,21 @@ describe("selecting several rows", () => {
       { columns: [{ column: "number" }], rowActions, select: true },
       { act: async () => ({ ok: true }), can },
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9338" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9339" }));
-    const bar = screen.getByRole("region", { name: "Rows chosen" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9338" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9339" }));
+    const bar = screen.getByRole("region", { name: "Rows selected" });
     expect(within(bar).queryByRole("button", { name: "Mark paid" })).toBeNull();
     expect(within(bar).getByRole("button", { name: "Void" })).toBeTruthy();
   });
 
   test("the header checkbox chooses every row, and Clear lets go", () => {
     draw("core/table", { columns: [{ column: "number" }], rowActions, select: true });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose every row" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
     expect(
-      within(screen.getByRole("region", { name: "Rows chosen" })).getByText("3 chosen"),
+      within(screen.getByRole("region", { name: "Rows selected" })).getByText("3 selected"),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(screen.queryByRole("region", { name: "Rows chosen" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Rows selected" })).toBeNull();
   });
 
   test("an action the server refuses for several rows is not offered for several, and is for one (WID-25)", () => {
@@ -305,11 +305,11 @@ describe("selecting several rows", () => {
       { columns: [{ column: "number" }], rowActions: [peek, narrow, mark], select: true },
       { act: async () => ({ ok: true }), can: () => true },
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9338" }));
-    const one = screen.getByRole("region", { name: "Rows chosen" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9338" }));
+    const one = screen.getByRole("region", { name: "Rows selected" });
     expect(within(one).getByRole("button", { name: "Peek" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9339" }));
-    const two = screen.getByRole("region", { name: "Rows chosen" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9339" }));
+    const two = screen.getByRole("region", { name: "Rows selected" });
     expect(within(two).queryByRole("button", { name: "Peek" })).toBeNull();
     expect(within(two).queryByRole("button", { name: "Narrow" })).toBeNull();
     expect(within(two).getByRole("button", { name: "Mark paid" })).toBeTruthy();
@@ -329,14 +329,14 @@ describe("selecting several rows", () => {
       { act: async () => ({ ok: true }), can: () => true },
       many,
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose every row" }));
-    const bar = screen.getByRole("region", { name: "Rows chosen" });
-    expect(within(bar).getByText("200 chosen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select every row" }));
+    const bar = screen.getByRole("region", { name: "Rows selected" });
+    expect(within(bar).getByText("200 selected")).toBeTruthy();
     expect(within(bar).getByText(/200 at most/)).toBeTruthy();
     // A 201st by hand is not taken either.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-229" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-229" }));
     expect(
-      within(screen.getByRole("region", { name: "Rows chosen" })).getByText("200 chosen"),
+      within(screen.getByRole("region", { name: "Rows selected" })).getByText("200 selected"),
     ).toBeTruthy();
   });
 
@@ -347,7 +347,7 @@ describe("selecting several rows", () => {
       { columns: [{ column: "number" }], select: true },
       { emit, listens: () => true },
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9339" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9339" }));
     expect(emit).not.toHaveBeenCalled();
   });
 });
@@ -400,8 +400,8 @@ describe("a table on a phone", () => {
         can: () => true,
       },
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9338" }));
-    expect(screen.getByText("1 chosen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9338" }));
+    expect(screen.getByText("1 selected")).toBeTruthy();
   });
 });
 
@@ -550,10 +550,10 @@ describe("rows chosen, sent to the server", () => {
       act,
     } as unknown as PageDataClient;
     render(<Host client={client} widgets={[tableWidget({ select: true, rowActions })]} />);
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose INV-9338" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-9340" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select INV-9338" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-9340" }));
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Rows chosen" })).getByRole("button", {
+      within(screen.getByRole("region", { name: "Rows selected" })).getByRole("button", {
         name: "Void",
       }),
     );

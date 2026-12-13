@@ -149,7 +149,7 @@ function Rows({
       })}
       expressionOf={(_row, at) => ({
         field: `detail/${at}`,
-        placeholder: "Choose what it shows",
+        placeholder: "Select what it shows",
         preview: false,
       })}
       empty="No fields. The approver sees the title and nothing else. Add a field to show what is being approved."

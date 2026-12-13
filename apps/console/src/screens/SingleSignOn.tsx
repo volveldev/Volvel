@@ -607,7 +607,7 @@ function Groups({ base, root, audience }: { base: string; root: string; audience
       setProblem(
         `Row ${half + 1} is not complete. ${
           rows[half]?.value.trim()
-            ? "Choose the group here for it"
+            ? "Select the group here for it"
             : "Write the group at the provider for it"
         }, or remove the row.`,
       );

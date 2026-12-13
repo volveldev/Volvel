@@ -104,7 +104,7 @@ function UntilFields({ until, onChange }: { until: string; onChange: (until: str
     <div className="flex min-w-0 flex-col gap-3">
       <DateField
         name="until-date"
-        label="Pick a date and time"
+        label="Select a date and time"
         withTime
         timeZone="UTC"
         required={false}

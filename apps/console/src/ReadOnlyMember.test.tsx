@@ -141,7 +141,7 @@ test("a workspace's lists offer no new item to someone who may only read them (G
   cleanup();
   await readOnly(<Dashboards root={root} link={link} />, "New dashboard", "dashboard:write");
   cleanup();
-  await readOnly(<Interfaces root={root} link={link} editable />, "Make an app", "resource:write");
+  await readOnly(<Interfaces root={root} link={link} editable />, "Create app", "resource:write");
   cleanup();
   await readOnly(<Scripts root={root} link={link} editable />, "New script", "resource:write");
   cleanup();

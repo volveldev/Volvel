@@ -512,7 +512,7 @@ function RolePairs({
               name={`role-${index}`}
               label={index === 0 ? "Role" : `Role ${index + 1}`}
               options={[
-                { value: "", label: index === 0 ? "No access yet" : "Choose a role" },
+                { value: "", label: index === 0 ? "No access yet" : "Select a role" },
                 ...roles.map((role) => ({ value: role.id, label: role.name })),
               ]}
               value={row.roleId}

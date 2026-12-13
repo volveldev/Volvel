@@ -13,7 +13,7 @@ You will have a dashboard of your own with a figure, a chart and a table of appo
 - A browser at least as wide as a laptop screen.
 
 :::steps
-1. **Make the dashboard.** Sign in as Maya in the Sandbox. Press **Data**, then choose **Dashboards** in the menu beside it. The list is headed "Questions asked of this workspace's tables, and their answers drawn". Press **New dashboard**. In **Name** type `tut Visit mix` and press **Make the dashboard**. The editor opens with "Saved.", a **Refreshes** menu, **Share** and **Done**, and the page says "Nothing on this page yet".
+1. **Make the dashboard.** Sign in as Maya in the Sandbox. Press **Data**, then choose **Dashboards** in the menu beside it. The list is headed "Questions asked of this workspace's tables, and their answers drawn". Press **New dashboard**. In **Name** type `tut Visit mix` and press **Create dashboard**. The editor opens with "Saved.", a **Refreshes** menu, **Share** and **Done**, and the page says "Nothing on this page yet".
 
 2. **Add a figure.** Press **Add to page**, and under **UNDERSTAND DATA** press **Stat**. In the settings press **Source**, and in **Where it reads from** choose **Appointments**. The stat shows the number of rows, for example 3,708. Under **WHAT IT SHOWS** the **Value** is **Count of rows**.
 

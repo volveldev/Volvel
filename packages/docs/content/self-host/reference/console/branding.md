@@ -51,7 +51,7 @@ Production is always marked in the attention color. The screen says so: "Product
 
 ### The save bar
 
-When anything differs from what is saved, a save bar appears below with the usual **Save** and **Discard**. The name and the colors are saved together. When it works the console says "The console's branding is saved. Everyone sees it on their next page." The logo is not part of the bar. The change is audited as `instance.branding_updated`; the logo as `instance.logo_set` and `instance.logo_removed`.
+When anything differs from what is saved, a save bar appears below with the usual **Save** and **Discard changes**. The name and the colors are saved together. When it works the console says "The console's branding is saved. Everyone sees it on their next page." The logo is not part of the bar. The change is audited as `instance.branding_updated`; the logo as `instance.logo_set` and `instance.logo_removed`.
 
 ## States
 

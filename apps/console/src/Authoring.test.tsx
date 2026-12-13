@@ -364,8 +364,8 @@ test("opened from a failed run elsewhere, the editor carries its input and says 
 test("a draft of a script is discarded, after saying what that does", async () => {
   routes[`DELETE ${base}/drafts/hello/greet`] = () => ({});
   openSaved();
-  fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
-  expect(await answer("Discard")).toContain("goes back to how it was last deployed");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+  expect(await answer("Delete draft")).toContain("goes back to its deployed version");
   await waitFor(() =>
     expect(
       calls.some((one) => one.method === "DELETE" && one.url === `${base}/drafts/hello/greet`),
@@ -385,8 +385,8 @@ test("a deployed script is removed as a draft that removes it, and the Changes s
   });
   history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
   show(<AtAddress />);
-  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-  expect(await answer("Remove")).toContain("Nothing changes until that draft is deployed");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  expect(await answer("Delete")).toContain("Nothing changes until that draft is deployed");
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({ kind: "script", schemaVersion: 1, body: {}, deleted: true });
   await waitFor(() => expect(location.pathname).toBe("/t/t1/workspaces/w1/changes"));

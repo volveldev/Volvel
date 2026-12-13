@@ -37,7 +37,7 @@ An access change carries groups, groups of end users, service accounts, roles an
 | **Approve** | On a change that waits, for a member other than whoever asked. Asks "Approve access change N?", lists what it does ("It applies at once, and does all of this:"), then applies it. |
 | **Decline** | Asks "Decline access change N?" and lists what it would have done. The field "Why (kept with the access change, shown to whoever asked)" is optional and 1000 characters at most. |
 | **Withdraw** | For whoever asked. Asks "Withdraw access change N?". |
-| **Go back to this** | On an applied change. Asks "Go back to access change N?", lists what it removes under "These are removed:" (or "Nothing is removed."), and anything "Left out, because it no longer exists:". The tenant's groups, service accounts, roles and what they are given become what they were after that change. Who is in each group does not change, and groups an identity provider made are left alone. It is a danger confirmation when it removes something. |
+| **Roll back to this** | On an applied change. Asks "Roll back to access change N?", lists what it removes under "These are removed:" (or "Nothing is removed."), and anything "Left out, because it no longer exists:". The tenant's groups, service accounts, roles and what they are given become what they were after that change. Who is in each group does not change, and groups an identity provider made are left alone. It is a danger confirmation when it removes something. |
 
 Rows show these texts instead of buttons when they cannot be used: "You asked for this. Someone else approves it." (with **Withdraw**) for the one who asked, and "You may read this, not answer it." for someone without `access:write`.
 
@@ -70,7 +70,7 @@ Going back to a change that deleted a group or a service account makes it again,
 | Action | Needs |
 | --- | --- |
 | See the list and a change | `access:read` |
-| Turn approval on or off, **Approve**, **Decline**, **Go back to this** | `access:write` at the tenant |
+| Turn approval on or off, **Approve**, **Decline**, **Roll back to this** | `access:write` at the tenant |
 | **Withdraw** | Being the one who asked, or the member who made the key it was asked with. No access permission |
 
 A workspace admin does not hold `access:write`, so it cannot ask for an access change. See [How access works](../../explanation/access/how-access-works).

@@ -131,7 +131,7 @@ export function FlowPick({
       label={label}
       options={options}
       value={value || undefined}
-      placeholder="Choose a flow"
+      placeholder="Select a flow"
       empty="This workspace has no other flows yet."
       onChange={onChange}
     />

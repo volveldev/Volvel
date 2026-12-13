@@ -18,9 +18,9 @@ By the end you will have an app in the **App Builder** list with a page that lis
 
 :::steps
 1. Open **Build**, then **App Builder**. The list shows the apps made in the console.
-2. Press **Make an app**. If the button is grayed out, its tooltip says what you are missing.
+2. Press **Create app**. If the button is grayed out, its tooltip says what you are missing.
 3. In **Name**, type the app's name, for example "Front desk". **Address** fills itself from the name, here `front-desk`. Change it if you want another. The address is lower-case letters, digits and dashes, 40 characters at most, and it does not change when you rename the app later.
-4. Press **Make the app**. The workbench opens on the new app with one empty page that has the app's name. The header says "Saved. Not published yet." and the left pane lists **Pages** with that one page.
+4. Press **Create app**. The workbench opens on the new app with one empty page that has the app's name. The header says "Saved. Not published yet." and the left pane lists **Pages** with that one page.
 5. Press **Add a page** (the **+** beside **Pages**). Under **Start from** choose the **A list of** choice. A **Table** list appears under it: choose **Appointments**, and the choice now reads **A list of Appointments**.
 6. Leave **Name of the page** as it is, or change it, and press **Add the page**. A notice says what was made: "Appointments is added, with a search, a table, Appointment detail and a “New appointment” button." The page shows the first 25 rows, and **On this page** lists **Search and filter** and the table.
 7. The first page is still there and still empty. Choose it under **Pages**, press **⋯** at the top of its settings, then **Remove page**, and confirm with **Remove the page**.

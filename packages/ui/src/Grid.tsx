@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
-import { ChooseAll, chosenState } from "./ChooseAll.tsx";
+import { SelectAll, selectionState } from "./SelectAll.tsx";
 import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
 import { TermText, Toggletip, useGlossaryMatch } from "./Term.tsx";
 
@@ -565,7 +565,7 @@ function EditableCell<Row extends Record<string, unknown>>({
  * | Page Up, Page Down | Ten rows |
  * | Enter, F2 | Edit the cell; on a heading, sort by it; on a cell that cannot be edited, choose the row |
  * | Escape | Leave an edit and put back what was there |
- * | Space | Check or uncheck the row |
+ * | Space | Select the row, or clear it |
  */
 function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row>) {
   const { columns, rows, filters, onFilter, onEdit, checked, onCheck } = props;
@@ -684,12 +684,12 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
           <tr>
             {checking ? (
               <th scope="col" className={`${head} sticky left-0 w-8 py-1`} {...cellProps(0, 0)}>
-                <ChooseAll
+                <SelectAll
                   tabIndex={-1}
-                  label="Check every row on this page"
+                  label="Select every row on this page"
                   // Centred on the line, not set on its baseline: the heading row is as tall as its words, not as a box standing on their baseline.
                   className="align-middle"
-                  checked={chosenState(all.filter((key) => checked.has(key)).length, all.length)}
+                  checked={selectionState(all.filter((key) => checked.has(key)).length, all.length)}
                   onChange={(every) => onCheck(every ? new Set(all) : new Set())}
                 />
               </th>
@@ -781,7 +781,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                       <input
                         type="checkbox"
                         tabIndex={-1}
-                        aria-label={`Check row ${key}`}
+                        aria-label={`Select row ${key}`}
                         className="size-4 accent-(--vx-action)"
                         checked={ticked}
                         onChange={() => toggle(key)}
@@ -958,7 +958,7 @@ function PlainGrid<Row extends Record<string, unknown>>(props: GridProps<Row>) {
                       <input
                         type="radio"
                         name={group}
-                        aria-label="Choose this row"
+                        aria-label="Select this row"
                         checked={chosen}
                         onChange={() => props.onSelect?.(row)}
                       />

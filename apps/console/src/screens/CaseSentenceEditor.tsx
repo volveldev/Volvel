@@ -215,7 +215,7 @@ function PathPicker({
             {words.slice(root.length)}
           </span>
         ) : (
-          <span className="text-ink-subtle">Choose a value</span>
+          <span className="text-ink-subtle">Select a value</span>
         )}
       </button>
     );
@@ -446,7 +446,7 @@ function ValueControl({
           label={label}
           value={now}
           options={[
-            { value: "", label: "Choose a value" },
+            { value: "", label: "Select a value" },
             ...(now && !choices.includes(now) ? [{ value: now, label: now }] : []),
             ...choices.map((one) => ({ value: one, label: one })),
           ]}
@@ -648,7 +648,7 @@ function ConditionRow({
             options={[
               ...(ops.some((one) => one.op === condition.op)
                 ? []
-                : [{ value: "", label: "Choose how it compares" }]),
+                : [{ value: "", label: "Select how it compares" }]),
               ...ops.map((one) => ({ value: one.op, label: one.label })),
             ]}
             onChange={chooseOp}

@@ -190,7 +190,7 @@ export function ConditionsEditor({
             options={[
               ...(groups.some((group) => groupKey(group.path) === one.group)
                 ? []
-                : [{ value: one.group, label: one.group || "Choose a group" }]),
+                : [{ value: one.group, label: one.group || "Select a group" }]),
               ...groups.map((group) => ({ value: groupKey(group.path), label: group.name })),
             ]}
             onChange={(group) => set(at, { user: "in", group })}

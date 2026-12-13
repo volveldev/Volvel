@@ -51,7 +51,7 @@ describe("a Text widget written on the page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep writing" }));
     expect(screen.queryByText("Leave without keeping what you wrote?")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
   });

@@ -175,7 +175,7 @@ Whoever opens a dashboard gets the rows each table's rules give them.
 
 A file is **Files**: the console edits it and so do you, and a deploy that would replace what the console changed since is refused until `volvel pull`: see [Keep the console and the repository in step](../../how-to/cli/keep-in-step).
 
-A resource written with `defineQuery`, `defineDataSource` or `defineDashboard` is **Code**. In the console it can be looked at, and changing it saves a draft that takes it over: once deployed it is a file that the console and the repository both edit. Remove its definition from the code, or the next deploy from the repository takes it back. A query and a dashboard have this in the console; a draft that removes one of the repository's is refused, so **Remove** is not offered for it.
+A resource written with `defineQuery`, `defineDataSource` or `defineDashboard` is **Code**. In the console it can be looked at, and changing it saves a draft that takes it over: once deployed it is a file that the console and the repository both edit. Remove its definition from the code, or the next deploy from the repository takes it back. A query and a dashboard have this in the console; a draft that removes one of the repository's is refused, so **Delete** is not offered for it.
 
 ## Related
 
