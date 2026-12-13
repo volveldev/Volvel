@@ -59,10 +59,13 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   const table = page.locator('table[aria-label="Members"]');
   const at = await reset.boundingBox();
   const heading = await table.locator("thead tr").boundingBox();
-  const first = await table.locator("thead th").first().evaluate((cell) => {
-    const box = cell.getBoundingClientRect();
-    return box.left + Number.parseFloat(getComputedStyle(cell).paddingLeft);
-  });
+  const first = await table
+    .locator("thead th")
+    .first()
+    .evaluate((cell) => {
+      const box = cell.getBoundingClientRect();
+      return box.left + Number.parseFloat(getComputedStyle(cell).paddingLeft);
+    });
   expect(at && heading && at.y + at.height <= heading.y).toBe(true);
   expect(Math.abs((at?.x ?? 0) - first)).toBeLessThanOrEqual(1);
 
