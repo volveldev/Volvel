@@ -17,7 +17,7 @@ By the end a service account will be allowed to start one script, and you will h
 ## Offer it
 
 :::steps
-1. Open **Build**, then **Scripts**, and choose the script's row. Press **Offer to an agent…** in the inspector. In the editor the same button is in the header, for a script that is **Deployed**.
+1. Open **Build**, then **Scripts**, and choose the script's row. Press **Offer to an agent…** in the inspector. In the editor, press **⋯**, then **Offer to an agent…**. A script that is not deployed says "Deploy it first. An agent runs what is deployed."
 2. Read the dialog: "The account may run the script {path} and nothing else: it is given the Agent runner role here, at this script alone. An agent connecting with its key sees no other script, flow or run in the workspace."
 3. Choose the **Service account**.
 4. Press **Offer**. If that account already has the role on this script, the button says **Continue** instead, and the dialog says "It is offered to this account already. Continue to see where the agent connects."
@@ -25,7 +25,7 @@ By the end a service account will be allowed to start one script, and you will h
 6. Press **Done**. To see or make the account's keys, follow **Keys and tools of {account}**.
 :::
 
-::screenshot{name=console/scripts-offer-done alt="The Offer to an agent dialog after a service account was chosen and Offer pressed: a confirmation, the address for the agent with a Copy the address button, and a link to the account's keys and tools."}
+::screenshot{name=console/scripts-offer-done alt="The Offer to an agent dialog after a service account was selected and Offer pressed: a confirmation, the address for the agent with a Copy the address button, and a link to the account's keys and tools."}
 
 ## The result
 

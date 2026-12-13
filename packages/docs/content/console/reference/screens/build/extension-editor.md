@@ -7,26 +7,24 @@ moved_from:
   - build/extension-editor
 ---
 
-The extension editor is where a connector or a trigger source is written in the console. One screen serves both kinds. It holds the code, a **Settings** section, and a list of **Problems** under the code. Saving makes a draft. Nothing that runs changes until the draft is deployed.
+The extension editor is where a connector or a trigger source is written in the console. One screen serves both kinds. The code fills the height of the screen. Beside it is a panel with two tabs: **Settings** and **Problems**. On a narrow window the panel is under the code. Saving makes a draft. Nothing that runs changes until the draft is deployed.
 
 The editor has no test pane and no **Run** button for either kind. A trigger source is started by a webhook or a schedule, and a connector by a connection that uses it. To try one, deploy it and use it: see [Write a connector or a trigger source in the console](../../../how-to/extensions/write-an-extension).
 
 It is reached from **Build**, **Extensions**, by pressing **New connector**, **New trigger source** or a row's path. The address is `/extensions/connector/new` or `/extensions/trigger_source/new` for a new one, and `/extensions/connector/edit/<path>` or `/extensions/trigger_source/edit/<path>` for one that exists. F1 (**Help for this page**) opens the help topic `build-extensions-editor`.
 
-::screenshot{name=console/extensions-editor alt="The editor for a new connector: the title New connector with the pill Not saved and the Save draft button, the Path field, the Settings section with What it does and the connection schema, and the starter code with a Problems list under it."}
+::screenshot{name=console/extensions-editor alt="The editor for a new connector: the title New connector with the Save draft button, the Path field, the starter code on the left, and on the right the Settings tab with What it does and A connection's settings, beside the Problems tab."}
 
 ## Header and controls
 
-The title is **New connector** or **New trigger source**, and after the first save the extension's path. Beside it are state pills and the buttons below.
+The title is **New connector** or **New trigger source**, and after the first save the extension's path. Beside it is where the extension stands: **Deployed**, **Draft · N changes** or **Draft, never deployed**, and **Saving…**, **Unsaved changes** or **Saved 4m ago**.
 
 | Control | What it does |
 | --- | --- |
 | **Path** | Only before the first save. The extension's name in the workspace: "Its name in this workspace. It can be renamed later, and stays the same resource." The placeholder is `connectors/shop` for a connector and `sources/payments` for a trigger source. A path is lowercase letters, digits, hyphens and underscores, in folders. |
-| **Name and path** | After the first save. Opens a dialog titled "Name and path of" the path, with the **Key** (which never changes), a **Path** field and a **Title** field, and **Save as a draft**. The old path keeps answering for 90 days. Disabled with "Save the draft first." while there are unsaved changes, and for an extension from the repository. |
-| **Delete draft** | For an extension that has a draft. Asks "Delete this draft?" and, on **Delete draft**, takes it back to what was last deployed. One never deployed is gone. |
-| **Delete** | For a deployed extension with no draft. Asks "Delete this connector?" (or "trigger source") and, on **Delete**, saves a draft that removes it. Nothing changes until that draft is deployed. |
-| **Save draft** | The primary button. Disabled when nothing changed, except on a new extension. |
-| **Deploy** | A menu with **This change only** and **Review all drafts**. It appears when the extension has a draft with no unsaved changes. |
+| **⋯** | After the first save. **Rename or move…** opens the **Key** (which never changes), a **Path** field and a **Title** field, with **Save as a draft**. The old path keeps answering for 90 days. It is disabled with "Save the draft first." while there are unsaved changes, and for an extension from the repository. **Delete draft**, when there is a draft, asks "Delete this draft?" and, on **Delete draft**, takes it back to what was last deployed. One never deployed is gone. **Delete…**, for a deployed extension, asks "Delete this connector?" (or "trigger source") and, on **Delete**, saves a draft that removes it. Nothing changes until that draft is deployed. |
+| **Save draft** | Only on a new extension. After the first save the draft saves itself. |
+| **Deploy** | A menu with **This change only** and **Review all drafts**. It appears when the extension has a draft, and is disabled while something is not saved. |
 
 **This change only** checks what a deploy of this one extension would do. If it would be refused, a dialog titled "<path> cannot be deployed alone" lists each refusal, with **Review all drafts** and **Close**. If it goes ahead, a toast says "Deployed <path> as version N." and, when the workspace has a linked production workspace, offers **Promote to** that workspace. **Review all drafts** opens the release screen.
 
@@ -39,7 +37,7 @@ The title is **New connector** or **New trigger source**, and after the first sa
 
 ## Settings
 
-The **Settings** section is open when the editor opens. These fields are the same for both kinds.
+The **Settings** tab is open when the editor opens, unless you opened **Problems** last. The editor keeps the tab you opened last. These fields are the same for both kinds.
 
 | Field | What it holds |
 | --- | --- |
@@ -76,13 +74,13 @@ The code is TypeScript in a code editor labeled "Source of <path>". A new extens
 | Size | 256 KiB of source. |
 | Exports | A default export is required. A connector may also export `test`. |
 
-Under the code, **Problems** (or **Problems (n)**) lists what the editor found and what a build refused. Each line gives `line:column` and the message, and pressing it moves the cursor to the place. A line from a build carries a **Build** tag. A build error is shown only after a deploy, a preview or a connection's **Test** has built the code; saving a draft raises none. The list says "No problems found." when it is empty.
+The **Problems** tab (with a count, when there are problems) lists what the editor found and what a build refused. Each line gives `line:column` and the message, and pressing it moves the cursor to the place. A line from a build carries a **Build** tag. A build error is shown only after a deploy, a preview or a connection's **Test** has built the code; saving a draft raises none. The list says "No problems found." when it is empty.
 
 ## States
 
 | State | What the editor shows |
 | --- | --- |
-| New | **Not saved**. The **Path** field and a starter. |
+| New | No state yet. The **Path** field, a starter and **Save draft**. |
 | Draft | **Draft**, and **Unsaved changes** while something is not saved. |
 | Deployed | **Deployed**. Editing it and saving makes a draft. |
 | From the repository | **From the repository**. The source is shown read-only, with the notice "This connector is defined by the code in the tenant's repository, and is changed there. It cannot be turned into one the console edits: its code leans on the rest of the repository's, and one written here stands alone. Its source is shown read-only. To replace it, make a new connector here at the same path: deployed, that takes its place, with its history and what is bound to it." (the kind's name is in it). A **File** list chooses which of the repository's files to read, and "Defined at line N" says where the extension starts. A bundle built without its TypeScript shows "The source is in the repository" and says to deploy it again with a newer CLI. |

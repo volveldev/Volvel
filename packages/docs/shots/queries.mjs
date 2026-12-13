@@ -57,7 +57,7 @@ export default [
     setup: "queries-kept-dashboard",
     themes: THEMES,
     viewport: VIEW,
-    ready: [{ text: "Discard draft" }],
+    ready: [{ text: "Delete draft" }],
     steps: [],
     mask: TIMES,
   },

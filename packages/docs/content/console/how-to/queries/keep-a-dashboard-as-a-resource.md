@@ -24,7 +24,7 @@ By the end you will have a dashboard the workspace keeps: versioned, deployed an
 5. Open the **Deploy** screen of the workspace and deploy the dashboard. It is now a deployed resource, and its page opens at `dashboards/at/<path>`.
 :::
 
-::screenshot{name=console/dashboard-resource alt="A dashboard the workspace keeps, with a Draft pill and the buttons Edit, Name and path and Discard draft beside its title."}
+::screenshot{name=console/dashboard-resource alt="A dashboard the workspace keeps, with a Draft pill and the buttons Edit, Name and path and Delete draft beside its title."}
 
 ## Change it, rename it, take a removal back
 

@@ -42,7 +42,8 @@ export const INDEX = "index.json";
  *   viewport the browser's size.
  *   ready    what must be on the screen before it is taken: { role, name?, level?, text? }
  *            inside the region { within: { role, name } } or a { css } selector.
- *   steps    what a person does first: { press }, { focus: css }, { click: { role, name } } or
+ *   steps    what a person does first: { press }, { focus: css }, { click: { role, name } } (inside
+ *            `within`, when given) or
  *            { scroll: { role, name } }, which brings what it names into view,
  *            each followed by the `ready` that comes after it, if any.
  *   mask     what changes between runs, painted over and never shown: a selector, or

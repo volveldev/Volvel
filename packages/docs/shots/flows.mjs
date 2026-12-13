@@ -33,7 +33,7 @@ export default [
       { role: "heading", level: 1, name: "Flows" },
       { focus: "td[data-cell='3:0']" },
       { press: "Enter" },
-      { role: "button", name: "Remove" },
+      { role: "button", name: "Delete" },
     ],
   }),
   // The builder of 0.8 (#159): the flow drawn top to bottom, the branch chosen, its cases as sentences.

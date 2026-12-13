@@ -19,7 +19,7 @@ The screen is reached from **Build**, then **Scripts**, or with :kbd[g] then :kb
 
 The list has a description line ("Code this workspace runs. Each script declares what it reaches, so a run can reach only that."), a search box, the **Show** filter, and a table.
 
-::screenshot{name=console/scripts-list alt="The Scripts list with the Show chips All, Failing, Never run and Drafted above a table of scripts, and the inspector of the chosen script showing its timeout, retries and what it uses, with Open editor, Run and Offer to an agent buttons."}
+::screenshot{name=console/scripts-list alt="The Scripts list with a search box and the chips All, Failing, Never run and Drafted above a table of scripts, and the inspector of the selected script showing its timeout and retries, with the Open editor, Run, Add to a flow and Offer to an agent buttons."}
 
 ### Controls
 
@@ -114,15 +114,15 @@ The flows, schedules and other resources that name the script, one line each: th
 
 ### Settings
 
-::screenshot{name=console/script-settings-tab alt="A script's page on its Settings tab: a notice that the script has a draft, the list Stops after 90 seconds and Tries again 2 times, and a Change the settings button."}
+::screenshot{name=console/script-settings-tab alt="A script's page on its Settings tab: a notice that the script has a draft, then the sections What it does, Input, What it can reach, How it runs, If it fails and In flows, each a sentence with a pencil beside it."}
 
-The settings the script runs with, as a list. A row is shown only when the script sets it: **Stops after**, **Tries again**, **Memory**, **Runs at once**, **Worker pool**, **Connections**, **Secrets**, **Variables**, **Tables**, **Data sources**, **Events it may publish**, **Connection groups**, **Starts, when it fails for the last time** and **Sends a summary through, when it fails for the last time**. With none: "Nothing is set: it runs with the workspace's defaults and uses nothing it has not been given."
+The settings the script runs with, in six sections: **What it does**, **Input**, **What it can reach**, **How it runs**, **If it fails** and **In flows**. Each section reads as a sentence, such as "Gives up after 90 s, then tried again 2 times, 0 s apart". Its pencil opens it in place, and **Done** closes it. They are the same sections as the **Settings** tab of the [script editor](script-editor). Every field is in [Script settings](script-settings).
 
-When the script has a draft, the tab shows the draft's settings and says so, with **Open the draft**. A script that is only a draft says "This script is only a draft and is not deployed yet."
+When the script has a draft, the tab shows the draft's settings and says so, with **Open the draft**. A script that is only a draft says "This script is only a draft and is not deployed yet. These are the draft's settings."
 
-**Change the settings** opens the same fields as the editor's Settings, except **What it does**, **Use as a flow step** and the input schema, which are only in the editor. **Save as a draft** keeps the change as a draft; nothing that runs changes until the draft is deployed, and the tab then says "Saved as a draft. It runs this way once it is deployed." **Cancel** leaves the form. Every field is in [Script settings](script-settings).
+A change is saved to the draft a moment after you make it. The tab then says "Saved to the draft. It runs this way once it is deployed." Nothing that runs changes until the draft is deployed.
 
-**Change the settings** is not offered in a production workspace ("Settings change in a dev workspace and reach production by promotion."), nor for a script the repository holds ("The repository holds this script: change its settings there."). Without `resource:write` it is grayed out with the reason. A script the repository holds has its settings in `defineScript`: see [Scripts in code](../../../../develop/reference/scripts/define-script).
+The sections are read only in a production workspace ("Settings change in a dev workspace and reach production by promotion."), for a script the repository holds ("The repository holds this script: change its settings there."), and without `resource:write`, with the reason. A script the repository holds has its settings in `defineScript`: see [Scripts in code](../../../../develop/reference/scripts/define-script).
 
 ### Source
 
