@@ -16,3 +16,6 @@
   in its folders, opened. Clear the search to see the folders as they were.
 - **A folder's ⋯ menu has Open folder and New … here.** New … here starts a new item with the
   folder's path, such as **New script here**.
+- **Pipelines shows sub-pipelines inside their parents.** A sub-pipeline is a row inside its
+  parent's row, after the parent's models. Open the parent to see it. A pipeline with a title in
+  its `folder.yaml` shows the title, with its path beside it.

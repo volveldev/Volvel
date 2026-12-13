@@ -1,10 +1,11 @@
 import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
 import { Button, Dialog, EmptyState, SegmentedControl, TextAreaField, TextField } from "@volvel/ui";
 import { ChevronRight, Pencil, Plus, Table2, Workflow } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { useMay, useNeeds } from "../kit/Can.tsx";
+import { countWords, foldersAbove, phonePath } from "../kit/folderTree.ts";
 import { counted, fullTime, soonWords } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips } from "../kit/layout.tsx";
@@ -156,6 +157,34 @@ export function Pipelines({
     if (hits.length > 0 && inside) found.add(keyOf(row));
     return !words || pipelineMatches(row, words) || hits.length > 0;
   });
+  // The pipelines in the workspace's folders (#764): a sub-pipeline is a row under its parent's,
+  // which opens in place. What a search or a filter finds is shown with the pipelines above it,
+  // opened to it.
+  const known = new Set(all.map((row) => row.folder));
+  const narrowing = Boolean(words) || filter !== "all";
+  const shownRows = new Set(rows.map((row) => row.folder));
+  for (const row of rows) {
+    for (const above of foldersAbove(`${row.folder}/x`).slice(0, -1)) {
+      if (!known.has(above)) continue;
+      shownRows.add(above);
+      if (narrowing) found.add(above);
+    }
+  }
+  const nested = all.filter((row) => shownRows.has(row.folder));
+  /** The nearest pipeline above a pipeline, if any: its parent row. */
+  const parentRow = (folder: string) =>
+    folder === ""
+      ? undefined
+      : foldersAbove(`${folder}/x`)
+          .slice(0, -1)
+          .reverse()
+          .find((above) => known.has(above));
+  const childrenOf = (folder: string | undefined) =>
+    nested
+      .filter((row) => parentRow(row.folder) === folder)
+      // The models in no pipeline come last, as the items at the top of every kind's list do.
+      .sort((a, b) => (a.folder === "" ? 1 : 0) - (b.folder === "" ? 1 : 0));
+  const titles = new Map((graph.data?.pipelines ?? []).map((one) => [one.path, one.title ?? null]));
   const isOpen = (key: string) => opened.has(key) || (found.has(key) && !shut.has(key));
   const toggle = (key: string) => {
     if (isOpen(key)) {
@@ -358,19 +387,30 @@ export function Pipelines({
               <span />
             </div>
             <ul aria-label="Pipelines" className="m-0 list-none p-0">
-              {rows.map((row) => (
-                <PipelineRows
-                  key={keyOf(row)}
-                  row={row}
-                  link={link}
-                  editable={editable}
-                  writable={writable}
-                  unknown={unknown}
-                  open={isOpen(keyOf(row))}
-                  onToggle={() => toggle(keyOf(row))}
-                  marked={marked}
-                />
-              ))}
+              {(() => {
+                const draw = (row: PipelineRow, depth: number): ReactNode => {
+                  const subs = row.folder === "" ? [] : childrenOf(row.folder);
+                  return (
+                    <PipelineRows
+                      key={keyOf(row)}
+                      row={row}
+                      title={titles.get(row.folder) ?? null}
+                      depth={depth}
+                      link={link}
+                      editable={editable}
+                      writable={writable}
+                      unknown={unknown}
+                      open={isOpen(keyOf(row))}
+                      onToggle={() => toggle(keyOf(row))}
+                      marked={marked}
+                      subPipelines={subs.length}
+                    >
+                      {subs.map((one) => draw(one, depth + 1))}
+                    </PipelineRows>
+                  );
+                };
+                return childrenOf(undefined).map((row) => draw(row, 0));
+              })()}
             </ul>
           </div>
         )}
@@ -470,6 +510,10 @@ function StatusDots({ models, unknown }: { models: PipelineModel[]; unknown: boo
 /** A pipeline's row, and its models' rows under it, opened in place. */
 function PipelineRows({
   row,
+  title,
+  depth,
+  subPipelines,
+  children,
   link,
   editable,
   writable,
@@ -479,6 +523,13 @@ function PipelineRows({
   marked,
 }: {
   row: PipelineRow;
+  /** The title its `folder.yaml` gives it, shown with its path beside (decision 0031). */
+  title: string | null;
+  /** How many pipelines it is under: a sub-pipeline is indented under its parent (#764). */
+  depth: number;
+  /** How many sub-pipelines it has, which open in place after its own models. */
+  subPipelines: number;
+  children: ReactNode;
   link: string;
   editable: boolean;
   writable: boolean;
@@ -488,10 +539,10 @@ function PipelineRows({
   marked: ReadonlySet<string>;
 }) {
   const id = useId();
-  const name = folderName(row.folder);
+  const name = title || folderName(row.folder);
   const hasPage = row.folder !== "";
   return (
-    <li className="border-line border-b">
+    <li className={depth === 0 ? "border-line border-b" : "border-line border-t"}>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: the chevron's button is the row's keyboard path; a press elsewhere on the row is the mouse's shortcut to it */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the same: the button is what the keyboard and a screen reader use */}
       <div
@@ -506,7 +557,7 @@ function PipelineRows({
             type="button"
             aria-expanded={open}
             aria-controls={id}
-            aria-label={`${open ? "Hide" : "Show"} the models of ${name}`}
+            aria-label={`${open ? "Hide" : "Show"} the ${subPipelines > 0 ? "models and sub-pipelines" : "models"} of ${name}`}
             onClick={onToggle}
             className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
@@ -517,17 +568,38 @@ function PipelineRows({
             />
           </button>
         </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
+        <span
+          data-depth={depth}
+          style={{ "--depth": depth, "--phone-depth": Math.min(depth, 2) } as CSSProperties}
+          className="flex min-w-0 flex-col gap-0.5 ps-[calc(var(--phone-depth)*1rem)] sm:ps-[calc(var(--depth)*1.25rem)]"
+        >
           <span className="flex min-w-0 items-start gap-2">
             <Workflow aria-hidden="true" size={14} className="mt-[3px] shrink-0 text-action" />
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {hasPage ? (
-                <Link
-                  to={pipelineHref(link, row.folder)}
-                  className="min-w-0 font-mono text-code text-ink no-underline [overflow-wrap:anywhere] hover:underline"
-                >
-                  {name}
-                </Link>
+                <>
+                  <Link
+                    to={pipelineHref(link, row.folder)}
+                    className={`min-w-0 text-ink no-underline [overflow-wrap:anywhere] hover:underline ${title ? "font-medium" : "font-mono text-code"}`}
+                  >
+                    {name}
+                  </Link>
+                  {title ? (
+                    <>
+                      <span className="hidden min-w-0 font-mono text-code text-ink-subtle [overflow-wrap:anywhere] sm:inline">
+                        {row.folder}
+                      </span>
+                      <span className="min-w-0 font-mono text-code text-ink-subtle [overflow-wrap:anywhere] sm:hidden">
+                        {phonePath(row.folder, depth)}
+                      </span>
+                    </>
+                  ) : null}
+                  {subPipelines > 0 ? (
+                    <span className="text-meta text-ink-subtle">
+                      {countWords(subPipelines, ["sub-pipeline", "sub-pipelines"])}
+                    </span>
+                  ) : null}
+                </>
               ) : (
                 <span className="text-ink-muted">{name}</span>
               )}
@@ -609,7 +681,7 @@ function PipelineRows({
           aria-label={`The models of ${name}`}
           className="m-0 min-h-0 list-none overflow-hidden p-0"
         >
-          {row.models.length === 0 ? (
+          {row.models.length === 0 && subPipelines > 0 ? null : row.models.length === 0 ? (
             <li className={`${GRID} border-line border-t bg-sunken/40 py-3`}>
               <span />
               <span className="flex flex-wrap items-center gap-3 text-ink-muted @xl:col-span-4">
@@ -637,9 +709,12 @@ function PipelineRows({
                 writable={writable}
                 unknown={unknown}
                 marked={marked.has(one.path)}
+                depth={depth}
               />
             ))
           )}
+          {/* Its sub-pipelines, each a row that opens in place, under its models (#764). */}
+          {children}
         </ul>
       </div>
     </li>
@@ -681,8 +756,11 @@ function ModelRow({
   writable,
   unknown,
   marked,
+  depth,
 }: {
   model: PipelineModel;
+  /** How many pipelines its own is under: it is indented with its pipeline (#764). */
+  depth: number;
   folder: string;
   link: string;
   editable: boolean;
@@ -698,7 +776,10 @@ function ModelRow({
       className={`${GRID} items-start gap-y-1 border-line border-t py-2 text-body-sm @xl:items-center ${marked ? "bg-action-soft/60" : "bg-sunken/40"}`}
     >
       <span />
-      <span className="flex min-w-0 items-start gap-2 pl-2 @xl:pl-5">
+      <span
+        style={{ "--depth": depth, "--phone-depth": Math.min(depth, 2) } as CSSProperties}
+        className="ms-[calc(var(--phone-depth)*1rem)] flex min-w-0 items-start gap-2 pl-2 sm:ms-[calc(var(--depth)*1.25rem)] @xl:pl-5"
+      >
         <Table2 aria-hidden="true" size={14} className="mt-[3px] shrink-0 text-ink-subtle" />
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Link

@@ -42,7 +42,10 @@ describe("the folders of a kind's screen (#764)", () => {
       rows("reorder", "inventory/low", "inventory/check", "billing/invoices/send"),
       pathOf,
       // The server knows folders of other kinds too: a folder with none of the screen's is left out.
-      folderFacts([info("inventory"), info("billing"), info("billing/invoices"), info("people")], []),
+      folderFacts(
+        [info("inventory"), info("billing"), info("billing/invoices"), info("people")],
+        [],
+      ),
     );
     expect(shape(tree)).toEqual([
       "[billing] 1",
@@ -124,11 +127,9 @@ describe("the folders of a kind's screen (#764)", () => {
     const facts = folderFacts([info("inventory"), info("fresh")], [info("inventory")]);
     const tree = folderTree(rows("inventory/low", "fresh/one"), pathOf, facts);
     const shown = treeRows(tree, (path) => path !== "inventory");
-    expect(shown.map((row) => (row.type === "folder" ? `[${row.node.path}]` : row.row.path))).toEqual([
-      "[fresh]",
-      "fresh/one",
-      "[inventory]",
-    ]);
+    expect(
+      shown.map((row) => (row.type === "folder" ? `[${row.node.path}]` : row.row.path)),
+    ).toEqual(["[fresh]", "fresh/one", "[inventory]"]);
     const fresh = shown[0];
     expect(fresh?.type === "folder" && fresh.node.draft).toBe(true);
     const inventory = shown[2];

@@ -144,7 +144,9 @@ test("dashboards are listed with whose they are, and one the workspace keeps say
   show(<Dashboards root={root} link="/t/t1/workspaces/w1" />);
   const rows = await screen.findAllByRole("row");
   // The one the workspace keeps is in its folder (#764); a member's own are in none, after it.
-  expect(within(rows[1] as HTMLElement).getByRole("button", { name: /^boards, folder/ })).toBeTruthy();
+  expect(
+    within(rows[1] as HTMLElement).getByRole("button", { name: /^boards, folder/ }),
+  ).toBeTruthy();
   expect(within(rows[2] as HTMLElement).getByText("Resource")).toBeTruthy();
   expect(within(rows[2] as HTMLElement).getByText("The workspace's")).toBeTruthy();
   expect(within(rows[3] as HTMLElement).getByText("Yours")).toBeTruthy();

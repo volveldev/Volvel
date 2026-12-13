@@ -162,12 +162,23 @@ function FolderCell<Row>({
             ) : null}
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-ink-subtle">
-            <span className="hidden min-w-0 font-mono text-code [overflow-wrap:anywhere] sm:inline">
-              {node.path}
-            </span>
-            <span className="min-w-0 font-mono text-code [overflow-wrap:anywhere] sm:hidden">
-              {phonePath(node.path, depth)}
-            </span>
+            {/* The path beside the title; a folder named by its path says it once. */}
+            {node.title !== node.path ? (
+              <>
+                <span
+                  title={node.path}
+                  className="hidden min-w-0 max-w-full truncate font-mono text-code sm:inline"
+                >
+                  {node.path}
+                </span>
+                <span
+                  title={node.path}
+                  className="min-w-0 max-w-full truncate font-mono text-code sm:hidden"
+                >
+                  {phonePath(node.path, depth)}
+                </span>
+              </>
+            ) : null}
             <span className="shrink-0">{countWords(node.count, noun)}</span>
           </span>
         </span>
@@ -370,8 +381,9 @@ export function FolderTable<Row>({
     const cell = box.current?.querySelector<HTMLElement>(`[data-cell="${at}:${position}"]`);
     // A folder's own button, which says what it is and whether it is open; else as the table does.
     const inner = cell?.querySelectorAll<HTMLElement>("a,button,input");
-    (cell?.querySelector<HTMLElement>("[data-folder]") ??
-      (inner?.length === 1 ? inner[0] : cell))?.focus();
+    (
+      cell?.querySelector<HTMLElement>("[data-folder]") ?? (inner?.length === 1 ? inner[0] : cell)
+    )?.focus();
   };
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;

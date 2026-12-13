@@ -126,10 +126,11 @@ test("folders are rows that open in place, with their titles, paths and counts, 
   // The ⋯ of a folder: Open folder, then New … here.
   fireEvent.click(screen.getByRole("button", { name: "Actions for the folder inventory" }));
   const menu = await screen.findByRole("menu");
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-    "Open folder",
-    "New script here",
-  ]);
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Open folder", "New script here"]);
 });
 
 test("a folder closed is kept in the address, so a reload keeps the tree as it was", async () => {
