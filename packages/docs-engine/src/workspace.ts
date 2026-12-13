@@ -178,6 +178,8 @@ export interface WorkspaceOptions {
    * under the app's folder of pages. Left out, pictures are not checked.
    */
   asset?: ((app: string, file: string) => boolean) | undefined;
+  /** The icons a site can draw (`DOCS_ICON_NAMES` of `@volvel/docs-site`). Given, a folder's file that names another is warned of. */
+  icons?: Iterable<string> | undefined;
 }
 
 /** Reads a docs app's pages and builds its set. Each issue names its page by the page's path in the workspace. */
@@ -210,6 +212,7 @@ export function buildApp(
       ? { reservedTerms: options.product.terms, reservedTopics: options.product.topics }
       : {}),
     ...(options.knownTerms ? { knownTerms: options.knownTerms } : {}),
+    ...(options.icons ? { icons: options.icons } : {}),
     ...(has ? { asset: (file: string) => has(app.path, file) } : {}),
   });
   issues.push(...built.issues);

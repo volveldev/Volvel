@@ -1,4 +1,5 @@
 import { imageKind, linkKind, type Node, TERM_RESOURCES, topicOf, walk } from "@volvel/markup";
+import { fold, jaroWinkler } from "@volvel/markup/fuzzy";
 import { CHANGELOG_NAME, changelogDate, newestFirst } from "./changelog.js";
 import {
   DOC_TYPE_PLURALS,
@@ -115,6 +116,40 @@ export interface BuildOptions {
   folders?: ReadonlyMap<string, FolderInfo>;
   /** The folder the set's pages are under in the workspace, for the words of a warning: `handbook`. */
   root?: string;
+  /**
+   * The icons a site can draw, by name (`DOCS_ICON_NAMES` of `@volvel/docs-site`). Given, a
+   * folder's file that names another is warned of. Left out, icons are not checked.
+   */
+  icons?: Iterable<string>;
+}
+
+/** The warning said of a folder's file whose `icon` is not one a site can draw. */
+export const ICON_UNKNOWN = "icon_unknown";
+
+/** Of `names`, the one nearest to `name` as it is spelled, by Jaro-Winkler similarity. */
+export function nearestName(name: string, names: Iterable<string>): string | undefined {
+  const typed = fold(name);
+  let best: string | undefined;
+  let score = -1;
+  for (const one of names) {
+    const near = jaroWinkler(typed, fold(one));
+    if (near > score) {
+      best = one;
+      score = near;
+    }
+  }
+  return best;
+}
+
+/**
+ * What a folder's file that names an icon a site cannot draw is told. `file` is the file's path
+ * in the workspace, such as `handbook/front-desk/folder.yaml`.
+ */
+export function iconUnknownMessage(file: string, icon: string, icons: Iterable<string>): string {
+  const nearest = nearestName(icon, icons);
+  return `${file} says icon: ${icon}. A docs site has no icon of that name, so it does not draw it.${
+    nearest ? ` The nearest name is ${nearest}.` : ""
+  }`;
 }
 
 /** The warning said of a folder's own page that still says what its folder's file now says. */
@@ -332,6 +367,7 @@ export function buildDocSet(
   };
 
   const folderFiles = options.folders ?? new Map<string, FolderInfo>();
+  const icons = options.icons ? new Set(options.icons) : undefined;
   const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
   const pages = new Map<string, DocEntry>();
   for (const entry of entries) {
@@ -463,6 +499,17 @@ export function buildDocSet(
     };
     const icon = file?.icon ?? (legacy(path, "icon") as string | undefined);
     if (icon) made.icon = icon;
+    if (file?.icon && icons && !icons.has(file.icon)) {
+      issues.push({
+        path: `${path}/folder`,
+        line: 1,
+        column: 1,
+        code: ICON_UNKNOWN,
+        message: iconUnknownMessage(`${inWorkspace(path)}/folder.yaml`, file.icon, icons),
+        severity: "warning",
+        kind: "folder",
+      });
+    }
     const description = file?.description ?? own("description");
     if (description) made.description = description;
     if (index) made.index = refOf(index);

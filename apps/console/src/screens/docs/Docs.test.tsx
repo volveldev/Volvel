@@ -476,11 +476,17 @@ describe("the Documentation screen", () => {
     expect(changes.find((one) => one.path === "handbook/support/index")?.source).toBe("Words.\n");
   });
 
-  test("a folder's icon is edited from its menu, and saved in its file", async () => {
+  test("a folder's icon is selected from the site's icons from its menu, and saved in its file", async () => {
     docs();
     fireEvent.click(await screen.findByRole("button", { name: "More for Customer support" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Edit icon/ }));
-    expect(await answer("Save", "life-buoy")).toContain("folder.yaml");
+    const dialog = await screen.findByRole("dialog", { name: "Edit the icon of Customer support" });
+    const icons = within(dialog).getByRole("listbox", { name: "Icons" });
+    expect(
+      within(icons).getByRole("option", { name: "No icon" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(within(icons).getByRole("option", { name: "life-buoy" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(batches()).toHaveLength(1));
     expect(batches()[0]?.body?.changes).toEqual([
       {
@@ -492,6 +498,19 @@ describe("the Documentation screen", () => {
         revision: 2,
       },
     ]);
+  });
+
+  test("a folder whose file names an icon the site draws shows it in the tree", async () => {
+    routes[`GET /api/v1${root}/docs`] = () => {
+      const before = list();
+      before.folders = (before.folders ?? []).map((one) =>
+        one.path === "handbook/support" ? { ...one, icon: "headset" } : one,
+      );
+      return [200, before];
+    };
+    docs();
+    const support = await row("Customer support");
+    expect(support.querySelector("svg.icon")).toBeTruthy();
   });
 
   test("F2 renames the page that is open when focus is not in the tree", async () => {

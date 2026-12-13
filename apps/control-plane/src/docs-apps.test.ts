@@ -828,6 +828,21 @@ describe("a deploy with documentation that does not hold together", () => {
       await refused([page("notes/loose", "title: Loose", ":::alert\nnever closed\n")]),
     ).toEqual(['notes/loose (doc): line 5: "alert" is never closed.']);
   });
+
+  test("a folder's file that names an icon no site draws deploys, and the deploy says so with the nearest name", async () => {
+    const deployed = await deploy([
+      app,
+      page("handbook/index", "title: Home"),
+      page("handbook/desk/a", "title: Alpha"),
+      manifest("folder", "handbook/desk/folder", { icon: "lifebuoy" }, { title: "Front desk" }),
+    ]);
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect(deployed.body.summary.warnings).toContainEqual({
+      path: "handbook/desk/folder",
+      message:
+        "handbook/desk/folder.yaml says icon: lifebuoy. A docs site has no icon of that name, so it does not draw it. The nearest name is life-buoy.",
+    });
+  });
 });
 
 describe("someone who writes documentation in the console, and is not a developer", () => {

@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { Environment } from "@marcbachmann/cel-js";
 import { ComposeError, composeBundle, composeCode, coreNodesFor } from "@volvel/compose";
 import { checkWorkspaceDocs, workspaceDocsWarnings } from "@volvel/docs-engine";
+import { DOCS_ICON_NAMES } from "@volvel/docs-site";
 import {
   type Bundle,
   type BundleManifest,
@@ -390,7 +391,10 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
       bundle: { ...unsigned, digest: bundleDigest(unsigned) },
       files: built.files,
       notes: resolved.rewritten,
-      warnings: [...(parsed.warnings ?? []), ...workspaceDocsWarnings(manifests)],
+      warnings: [
+        ...(parsed.warnings ?? []),
+        ...workspaceDocsWarnings(manifests, { icons: DOCS_ICON_NAMES }),
+      ],
     };
   }
   // Console-managed code is compiled and joined on exactly as the control plane does it.
@@ -402,7 +406,10 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
       bundle: { ...rest, digest: bundleDigest(rest) },
       files: built.files,
       notes: resolved.rewritten,
-      warnings: [...(parsed.warnings ?? []), ...workspaceDocsWarnings(manifests)],
+      warnings: [
+        ...(parsed.warnings ?? []),
+        ...workspaceDocsWarnings(manifests, { icons: DOCS_ICON_NAMES }),
+      ],
     };
   } catch (error) {
     if (error instanceof ComposeError) {
