@@ -24,6 +24,16 @@ Four words carry the rest of this page.
 
 Fernhill's `revenue` pipeline has two models. `revenue/daily_by_clinic` reads `invoices` and `clinics`, and builds a row for each clinic and day. `revenue/clinic_summary` reads `revenue/daily_by_clinic`, and builds one row for each clinic. The second runs after the first. The [Pipelines screen](../../reference/screens/build/pipelines) lists the pipelines of a workspace, and [a pipeline's page](../../reference/screens/build/pipeline-page) shows one, its models in the order they run.
 
+## Sub-pipelines
+
+A folder of models inside a pipeline's folder is a **sub-pipeline**. For example, `revenue/forecast` is a sub-pipeline of `revenue`. The models directly in a pipeline's folder are its own models. A folder whose models are all in folders under it is a pipeline too. Sub-pipelines can be as deep as the folders are.
+
+A run of a pipeline runs its own models and the models of every sub-pipeline under it, in one run. The models run in the order they read each other, across all of them. A model of `revenue` that reads a model of `revenue/forecast` runs after that model. A model of `revenue/forecast` that reads a model of `revenue` runs after that model too. A model that fails blocks only the models that read it. A retry of a pipeline's run runs what the pipeline holds at the time of the retry, with its sub-pipelines.
+
+A pause of a pipeline holds its sub-pipelines too. A sub-pipeline can have a pause of its own. When you resume the parent, that pause stays.
+
+The run's plan lists the models by pipeline and sub-pipeline, with a count for each, and says which models a pause skips. The run's page groups the model runs in the same way. On the parent's page, each sub-pipeline is a group in the models' column, which opens in place.
+
 ## Where a model's rows come from
 
 A model's rows come from one of three places.
@@ -92,7 +102,7 @@ A run that a schedule or an inputs change starts also runs the models that read 
 
 Each model of the run waits for the models it reads. When one of them fails, or fails its tests, the models that read it are **Blocked**: they do not run, and their tables keep the rows they had. The other models of the run go on. The run ends as failed when any model of it did not succeed.
 
-A model with a pause on it, or in a paused pipeline, is skipped in a run that a schedule or an inputs change starts, and in a run by a person that did not name it. The models after it run on the rows it had. A person's run that names the model still runs it. A dev workspace starts with its triggers paused, so a schedule there does not fire until the triggers are resumed, and its models show **Paused**.
+A model with a pause on it, or in a paused pipeline or sub-pipeline, is skipped in a run that a schedule or an inputs change starts, and in a run by a person that did not name it. The models after it run on the rows it had. A person's run that names the model still runs it. A dev workspace starts with its triggers paused, so a schedule there does not fire until the triggers are resumed, and its models show **Paused**.
 
 A model runs once at a time. A second run of it waits behind the first. A schedule or an inputs change that finds a run of the same model already waiting to start does not make another, because the run that waits will read the newest rows.
 

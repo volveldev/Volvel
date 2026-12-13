@@ -517,3 +517,59 @@ test("a run that is not there says so, with the way to the runs of models", asyn
     `${link}/runs?kind=model`,
   );
 });
+
+test("a run of a parent groups its model runs by pipeline, a sub-pipeline under its parent, each with its title (#763)", async () => {
+  const runs = [
+    modelRun({ id: "r1", path: "revenue/daily", table: "revenue/daily" }),
+    modelRun({
+      id: "r2",
+      path: "revenue/forecast/next",
+      table: "revenue/forecast/next",
+      position: 1,
+      after: ["r1"],
+    }),
+    modelRun({
+      id: "r3",
+      path: "revenue/summary",
+      table: "revenue/summary",
+      position: 2,
+      after: ["r2"],
+    }),
+  ];
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: { ...pipelineRun, status: "succeeded", error: null, pipeline: "revenue" },
+      modelRuns: runs,
+    },
+  ];
+  routes[`GET ${root}/models/graph`] = () => [
+    200,
+    {
+      models: [],
+      edges: [],
+      order: [],
+      pipelines: [
+        { path: "revenue", title: "Revenue", parent: null, file: true, description: null },
+        {
+          path: "revenue/forecast",
+          title: "Forecast",
+          parent: "revenue",
+          file: true,
+          description: null,
+        },
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  const parent = await screen.findByRole("region", { name: "Pipeline Revenue" });
+  expect(within(parent).getByRole("heading", { level: 3, name: /Revenue/ }).textContent).toContain(
+    "3 models",
+  );
+  const own = within(parent).getByRole("grid", { name: "Model runs of Revenue, in run order" });
+  expect(within(own).getByText("revenue/daily")).toBeTruthy();
+  expect(within(own).getByText("revenue/summary")).toBeTruthy();
+  const sub = within(parent).getByRole("region", { name: "Sub-pipeline Forecast" });
+  expect(within(sub).getByText("revenue/forecast/next")).toBeTruthy();
+  expect(within(sub).getByRole("heading", { level: 3 }).textContent).toContain("1 model");
+});

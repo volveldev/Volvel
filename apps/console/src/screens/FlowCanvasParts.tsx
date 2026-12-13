@@ -666,9 +666,45 @@ export function pipelineCardName(card: PipelineCardData, status: State | undefin
     .join(", ");
 }
 
+/**
+ * A pipeline's models on a run's canvas, framed with its title (#763, decision 0031 §7): a run of
+ * a pipeline runs its sub-pipelines too, and each is framed inside its parent's. Drawn behind the
+ * cards; nothing in it is chosen or opened (decision 0028 §5: the run page has no group that opens).
+ */
+export function PipelineGroupNode({ data }: NodeProps<CanvasNode>) {
+  const group = data.node as unknown as {
+    name: string;
+    path: string;
+    count: number;
+    width: number;
+    height: number;
+  };
+  const titled = group.name !== group.path;
+  return (
+    <div
+      data-run-group={group.path}
+      className="pointer-events-none rounded-panel border border-line-strong border-dashed bg-surface/40"
+      style={{ width: group.width, height: group.height }}
+    >
+      <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2 text-meta">
+        <span className="min-w-0 truncate font-semibold text-ink" title={group.path}>
+          {group.name}
+        </span>
+        {titled ? (
+          <span className="min-w-0 truncate font-mono text-code-sm text-ink-subtle">
+            {group.path}
+          </span>
+        ) : null}
+        <span className="shrink-0 text-ink-muted">{counted(group.count, "model")}</span>
+      </div>
+    </div>
+  );
+}
+
 export const nodeTypes = {
   flow: FlowNodeCard,
   model: ModelNodeCard,
   input: InputNodeCard,
+  pipelineGroup: PipelineGroupNode,
 };
 export const edgeTypes = { flow: FlowEdge };

@@ -294,3 +294,179 @@ test("Pause this pipeline pauses its folder, and a paused workspace is said as t
   show(<PipelinePage root={root} link={link} path="sales" editable />);
   expect(await screen.findByText(/It waits now because this workspace is paused/)).toBeTruthy();
 });
+
+/** Revenue, with its own models and a sub-pipeline, Forecast, that reads it (#763). */
+const PARENT = {
+  models: [
+    { path: "revenue/daily", folder: "revenue", writeMode: "replace", inputs: [read("orders")] },
+    {
+      path: "revenue/forecast/next",
+      folder: "revenue/forecast",
+      writeMode: "replace",
+      inputs: [read("revenue/daily", "model")],
+    },
+    {
+      path: "revenue/forecast/base",
+      folder: "revenue/forecast",
+      writeMode: "replace",
+      inputs: [read("orders")],
+    },
+    {
+      path: "revenue/summary",
+      folder: "revenue",
+      writeMode: "replace",
+      inputs: [read("revenue/forecast/next", "model")],
+    },
+  ],
+  edges: [
+    { from: "revenue/daily", to: "revenue/forecast/next" },
+    { from: "revenue/forecast/next", to: "revenue/summary" },
+  ],
+  order: ["revenue/daily", "revenue/forecast/base", "revenue/forecast/next", "revenue/summary"],
+  pipelines: [
+    {
+      path: "revenue",
+      title: "Revenue",
+      description: null,
+      file: true,
+      keptIn: "console",
+      parent: null,
+      children: ["revenue/forecast"],
+    },
+    {
+      path: "revenue/forecast",
+      title: "Forecast",
+      description: null,
+      file: true,
+      keptIn: "console",
+      parent: "revenue",
+      children: [],
+    },
+  ],
+};
+
+test("a parent's page shows a sub-pipeline as a group at its first model's place, which opens in place and keeps it in the address", async () => {
+  wide = true;
+  graph = PARENT;
+  show(<PipelinePage root={root} link={link} path="revenue" editable={false} />);
+  await screen.findByRole("heading", { name: "Models, in run order" });
+  const cards = () =>
+    [...document.querySelectorAll("[data-model-card]")].map((one) =>
+      one.getAttribute("data-model-card"),
+    );
+  // Closed: its own models, and the sub-pipeline at the place of its first model in run order.
+  expect(cards()).toEqual(["revenue/daily", "group:revenue/forecast", "revenue/summary"]);
+  const group = screen.getByRole("article", { name: "Sub-pipeline Forecast" });
+  expect(group.textContent).toContain("Sub-pipeline · 2 models");
+  expect(group.textContent).toContain("revenue/forecast");
+  const open = within(group).getByRole("button", { expanded: false });
+  fireEvent.click(open);
+  await waitFor(() =>
+    expect(cards()).toEqual([
+      "revenue/daily",
+      "group:revenue/forecast",
+      "revenue/forecast/base",
+      "revenue/forecast/next",
+      "revenue/summary",
+    ]),
+  );
+  expect(location.search).toContain("open=revenue%2Fforecast");
+  expect(within(group).getByRole("button", { expanded: true })).toBeTruthy();
+});
+
+test("a parent's list view shows the same group as a row that opens", async () => {
+  graph = PARENT;
+  show(<PipelinePage root={root} link={link} path="revenue" editable={false} />);
+  const list = await screen.findByLabelText("Models, in run order");
+  expect(within(list).getByText("Forecast")).toBeTruthy();
+  // Its own two models and the closed group; opened, the group's two models under it.
+  const shown = () => within(list).getAllByRole("row").length;
+  const closed = shown();
+  expect(within(list).queryByText("revenue/forecast/base")).toBeNull();
+  fireEvent.click(within(list).getByText("Forecast"));
+  expect(await within(list).findByText("revenue/forecast/base")).toBeTruthy();
+  expect(shown()).toBe(closed + 2);
+});
+
+test("a parent's run confirmation groups what runs by pipeline and sub-pipeline, says what a pause skips, and names the count", async () => {
+  graph = PARENT;
+  const one = (path: string, pipeline: string, over: Record<string, unknown> = {}) => ({
+    path,
+    pipeline,
+    paused: false,
+    heldBy: null,
+    whole: true,
+    window: null,
+    running: null,
+    last: null,
+    ...over,
+  });
+  plan = {
+    running: false,
+    models: [
+      one("revenue/daily", "revenue"),
+      one("revenue/forecast/base", "revenue/forecast", {
+        paused: true,
+        heldBy: "revenue/forecast",
+      }),
+      one("revenue/forecast/next", "revenue/forecast", {
+        paused: true,
+        heldBy: "revenue/forecast",
+      }),
+      one("revenue/summary", "revenue"),
+    ],
+    pipelines: [
+      { path: "revenue", title: "Revenue", parent: null },
+      { path: "revenue/forecast", title: "Forecast", parent: "revenue" },
+    ],
+  };
+  show(<PipelinePage root={root} link={link} path="revenue" editable={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Run the pipeline revenue" }));
+  const item = await screen.findByRole("menuitem", { name: /Run the pipeline/ });
+  await waitFor(() =>
+    expect(item.textContent).toContain(
+      "4 models with 1 sub-pipeline, revenue/daily first · 2 paused and skipped",
+    ),
+  );
+  fireEvent.click(item);
+  const dialog = await screen.findByRole("dialog", { name: "Run the pipeline" });
+  const parent = await within(dialog).findByRole("region", { name: "Pipeline Revenue" });
+  expect(within(parent).getByRole("heading", { level: 3, name: /Revenue/ }).textContent).toContain(
+    "4 models · 2 skipped",
+  );
+  const sub = within(parent).getByRole("region", { name: "Sub-pipeline Forecast" });
+  expect(sub.textContent).toContain("2 models · 2 skipped");
+  expect(sub.textContent).toContain("Paused with revenue/forecast, so a run skips it");
+  expect(dialog.textContent).toContain("A pause holds 2 other models, so the run skips them.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Run 2 models" }));
+  await waitFor(() =>
+    expect(posted.at(-1)).toMatchObject({
+      path: `${api}/models/run`,
+      body: { pipeline: "revenue" },
+    }),
+  );
+});
+
+test("a sub-pipeline whose parent is paused says so, with a link to the parent, and its switch shows it", async () => {
+  graph = PARENT;
+  status = {
+    runsAtOnce: 4,
+    pausedFolders: ["revenue"],
+    pipelinePauses: [{ path: "revenue", at: "2026-12-12T10:00:00Z", byName: "Ana", reason: "" }],
+    models: [
+      fact("revenue/forecast/next", {
+        folder: "revenue/forecast",
+        pausedBy: "folder",
+        pausedByFolder: "revenue",
+      }),
+    ],
+  };
+  history.replaceState(null, "", "/?tab=settings");
+  show(<PipelinePage root={root} link={link} path="revenue/forecast" editable />);
+  const said = await screen.findAllByText(/Paused with its parent,/);
+  const parentLink = within(said[0] as HTMLElement).getByRole("link", { name: "Revenue" });
+  expect(parentLink.getAttribute("href")).toBe(`${link}/pipelines/p/revenue`);
+  const toggle = screen.getByRole("switch", { name: /Pause this pipeline/ }) as HTMLInputElement;
+  expect(toggle.getAttribute("aria-checked") ?? String(toggle.checked)).toBe("true");
+  expect(toggle.disabled || toggle.getAttribute("aria-disabled") === "true").toBe(true);
+});

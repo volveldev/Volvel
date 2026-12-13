@@ -17,6 +17,8 @@ export interface PipelineRun {
   models: string[];
   downstream: boolean;
   to: string[];
+  /** A run of a whole pipeline: its folder. It ran the sub-pipelines' models too (#763). */
+  pipeline?: string | null;
   trigger: string;
   triggerDetail?: Record<string, unknown>;
   from: string;

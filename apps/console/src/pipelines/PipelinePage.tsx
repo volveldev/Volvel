@@ -11,6 +11,7 @@ import {
   TextField,
 } from "@volvel/ui";
 import {
+  ChevronRight,
   CirclePlay,
   Clock,
   Code2,
@@ -49,6 +50,7 @@ import { count, counted, duration, hm, listOf, stamp } from "../kit/format.ts";
 import { InPlaceText } from "../kit/InPlaceText.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { EmptyCanvas, Inspector, MasterDetail, useWide, WIDE } from "../kit/layout.tsx";
+import { useGrowInPlace } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import {
@@ -101,6 +103,18 @@ import {
   pipelineRows,
   pipelinesHref,
 } from "./pipelineRows.ts";
+import {
+  anchorsOf,
+  groupCardId,
+  isUnder,
+  type ListEntry,
+  listEntries,
+  type PageEntry,
+  type PageGroup,
+  pageEntries,
+  pipelineName,
+  treeRow,
+} from "./subPipelines.ts";
 
 /**
  * A pipeline's page (#676, board 02; decision 0028): "What does this pipeline do, is it up to
@@ -148,6 +162,15 @@ export function PipelinePage({
   const view: View = viewParam ?? (tablet ? "graph" : "list");
   const [chosen, setChosen] = useUrlParam("model", undefined, { push: true });
   const [find, setFind] = useUrlParam("find", "");
+  // The sub-pipelines opened in place (#763), in the address so a reload keeps them (POLISH-006).
+  const [openParam, setOpenParam] = useUrlParam("open");
+  const opened = useMemo(() => new Set((openParam ?? "").split(",").filter(Boolean)), [openParam]);
+  const toggleOpen = (group: string) => {
+    const next = new Set(opened);
+    if (next.has(group)) next.delete(group);
+    else next.add(group);
+    setOpenParam(next.size === 0 ? undefined : [...next].sort().join(","));
+  };
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [backfill, setBackfill] = useState<{
@@ -210,20 +233,25 @@ export function PipelinePage({
   // pause. The page and the list say the same of it (POLISH-002).
   const row = useMemo(() => {
     if (!graphAnswer || !resources.data) return undefined;
-    return pipelineRows(
-      graphAnswer as unknown as ListGraph,
-      // The same answer the list reads: each resource has its version.
-      resources.data.items as unknown as ListResource[],
-      listFactsOf(runner.data),
-      {
-        pausedFolders: runner.data?.pausedFolders ?? [],
-        ...(runner.data?.pipelines
-          ? {
-              deployedFiles: runner.data.pipelines.filter((one) => one.file).map((one) => one.path),
-            }
-          : {}),
-      },
-    ).find((one) => one.folder === path);
+    return treeRow(
+      pipelineRows(
+        graphAnswer as unknown as ListGraph,
+        // The same answer the list reads: each resource has its version.
+        resources.data.items as unknown as ListResource[],
+        listFactsOf(runner.data),
+        {
+          pausedFolders: runner.data?.pausedFolders ?? [],
+          ...(runner.data?.pipelines
+            ? {
+                deployedFiles: runner.data.pipelines
+                  .filter((one) => one.file)
+                  .map((one) => one.path),
+              }
+            : {}),
+        },
+      ),
+      path,
+    );
   }, [graphAnswer, resources.data, runner.data, path]);
   const file = (graphAnswer as unknown as ListGraph | undefined)?.pipelines?.find(
     (one) => one.path === path,
@@ -233,13 +261,40 @@ export function PipelinePage({
     [pipeline, path, link, readers],
   );
   const models = useMemo(() => rows.map((one) => one.model), [rows]);
+  // Every pipeline with its title and its parent (decision 0031 §7).
+  const pipelines = useMemo(
+    () => (graphAnswer as unknown as ListGraph | undefined)?.pipelines ?? [],
+    [graphAnswer],
+  );
+  // Its own models, and each sub-pipeline as a group at its first model's place (#763).
+  const entries = useMemo(() => pageEntries(rows, path, pipelines), [rows, path, pipelines]);
+  const ownModels = useMemo(() => models.filter((one) => one.folder === path), [models, path]);
+  // The folder files of it and its sub-pipelines: a rename or a delete takes them with the models.
+  const files = useMemo(
+    () =>
+      pipelines
+        .filter((one) => isUnder(one.path, path) && (one.file || one.draft))
+        .map((one) => folderFilePath(one.path)),
+    [pipelines, path],
+  );
   const selected = chosen ? models.find((one) => one.id === chosen) : undefined;
   const pause = runner.data?.pipelinePauses?.find((one) => one.path === path);
   // Its own pause, which Pause and Resume change; `paused` is whether it waits, for whatever
   // reason: a paused workspace holds every pipeline in it (POLISH-001).
   const ownPause = Boolean(pause) || (runner.data?.pausedFolders ?? []).includes(path);
-  const paused = row?.paused === true || ownPause;
-  const held = runner.data?.models.find((one) => one.folder === path)?.pausedBy;
+  // A paused pipeline above it holds it (decision 0031 §7): the nearest one.
+  const parentPaused = (runner.data?.pausedFolders ?? [])
+    .filter((one) => one !== path && isUnder(path, one))
+    .sort((a, b) => b.length - a.length)[0];
+  const parentHold = parentPaused
+    ? {
+        path: parentPaused,
+        name: pipelineName(parentPaused, pipelines),
+        href: pipelineHref(link, parentPaused),
+      }
+    : undefined;
+  const paused = row?.paused === true || ownPause || parentHold !== undefined;
+  const held = runner.data?.models.find((one) => isUnder(one.folder, path))?.pausedBy;
   const heldBy = held === "workspace" || held === "instance" ? held : undefined;
   // Read only: a production workspace, no permission, or the repository keeps it (F10).
   const repositoryOwned = row?.livesIn === "repository";
@@ -336,6 +391,7 @@ export function PipelinePage({
                 row={row}
                 unknown={unknown}
                 paused={paused}
+                parent={ownPause ? undefined : parentHold}
                 last={runs.data?.items.find((one) => one.finishedAt)}
               />
             </>
@@ -353,7 +409,7 @@ export function PipelinePage({
               mayPause={mayPause}
               paused={ownPause}
               deployedModels={models.filter((one) => one.draft !== "new").length}
-              backfillable={pipelineBackfill(models)}
+              backfillable={pipelineBackfill(ownModels)}
               onPause={(next) => void setPaused(next)}
               onRename={() => setRenaming(true)}
               onRemove={() => setRemoving(true)}
@@ -475,6 +531,9 @@ export function PipelinePage({
             content: (
               <ModelsTab
                 rows={rows}
+                entries={entries}
+                opened={opened}
+                onToggle={toggleOpen}
                 pipeline={pipeline}
                 path={path}
                 view={view}
@@ -518,7 +577,8 @@ export function PipelinePage({
                 mayTakeOver={Boolean(file?.file) && writable}
                 onTakeOver={takeOver}
                 paused={ownPause}
-                heldBy={ownPause ? undefined : heldBy}
+                heldBy={ownPause || parentHold ? undefined : heldBy}
+                parent={parentHold}
                 pause={pause}
                 mayPause={mayPause}
                 onPause={(next) => void setPaused(next)}
@@ -537,7 +597,7 @@ export function PipelinePage({
             link={link}
             path={path}
             models={models}
-            file={Boolean(file?.file || file?.draft)}
+            files={files}
             impact={impactOf(
               pipeline,
               models.filter((one) => one.draft !== "new").map((one) => one.id),
@@ -555,7 +615,7 @@ export function PipelinePage({
             link={link}
             path={path}
             models={models}
-            file={Boolean(file?.file || file?.draft)}
+            files={files}
             fileDeployed={Boolean(
               runner.data?.pipelines?.some((one) => one.path === path && one.file),
             )}
@@ -616,11 +676,14 @@ function Facts({
   row,
   unknown,
   paused,
+  parent,
   last,
 }: {
   row: NonNullable<ReturnType<typeof pipelineRows>[number]>;
   unknown: boolean;
   paused: boolean;
+  /** The paused pipeline above it that holds it (#763). */
+  parent?: { name: string; href: string } | undefined;
   last: { startedAt: string | null; finishedAt: string | null } | undefined;
 }) {
   return (
@@ -633,6 +696,11 @@ function Facts({
             ? undefined
             : `${lookUp(row.health.status)[0]} · ${row.health.count} of ${row.models.length}`}
         </StatePill>
+      ) : null}
+      {parent ? (
+        <span className="text-ink-muted" data-paused-with="">
+          Paused with its parent, <Link to={parent.href}>{parent.name}</Link>
+        </span>
       ) : null}
       {row.models.length > 0 ? (
         <span className="inline-flex items-center gap-1.5 text-ink-muted">
@@ -774,6 +842,9 @@ function HeaderActions({
 /** The Models tab: find, Graph | List, and the columns or the list, with the panel beside. */
 function ModelsTab({
   rows,
+  entries,
+  opened,
+  onToggle,
   pipeline,
   path,
   view,
@@ -790,6 +861,11 @@ function ModelsTab({
   panel,
 }: {
   rows: PageRow[];
+  /** Its own models and its sub-pipelines' groups, in run order (#763). */
+  entries: PageEntry[];
+  /** The sub-pipelines opened in place. */
+  opened: ReadonlySet<string>;
+  onToggle: (group: string) => void;
   pipeline: Pipeline;
   path: string;
   view: View;
@@ -825,6 +901,28 @@ function ModelsTab({
   const matched = (row: PageRow) =>
     found(find, row.model.id, row.model.description, doesWords(row.model));
   const shown = rows.filter(matched);
+  // The list: each sub-pipeline a row that opens; what is found opens the groups that hold it.
+  const hits = new Set(shown.map((one) => one.model.id));
+  const listed = listEntries(
+    entries,
+    find
+      ? new Set([
+          ...opened,
+          ...rows
+            .filter((one) => hits.has(one.model.id))
+            .flatMap((one) => {
+              const parts = one.model.folder.split("/");
+              return parts.map((_, at) => parts.slice(0, at + 1).join("/"));
+            }),
+        ])
+      : opened,
+  ).filter((one) =>
+    !find
+      ? true
+      : one.kind === "model"
+        ? hits.has(one.row.model.id)
+        : one.group.models.some((model) => hits.has(model.id)),
+  );
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 pt-3">
       {unknown && runnerError ? <RunsUnknown error={runnerError} onRetry={onRetryRunner} /> : null}
@@ -904,6 +1002,9 @@ function ModelsTab({
           {view === "graph" ? (
             <Columns
               rows={rows}
+              entries={entries}
+              opened={opened}
+              onToggle={onToggle}
               pipeline={pipeline}
               find={find}
               chosen={chosen}
@@ -912,10 +1013,11 @@ function ModelsTab({
             />
           ) : (
             <ModelList
-              rows={shown}
+              rows={listed}
               pipeline={pipeline}
               chosen={chosen}
               onChoose={onChoose}
+              onToggle={onToggle}
               unknown={unknown}
               {...(find ? { onClear: () => onFind("") } : {})}
             />
@@ -932,6 +1034,9 @@ function ModelsTab({
  */
 function Columns({
   rows,
+  entries,
+  opened,
+  onToggle,
   pipeline,
   find,
   chosen,
@@ -939,6 +1044,9 @@ function Columns({
   tablet,
 }: {
   rows: PageRow[];
+  entries: PageEntry[];
+  opened: ReadonlySet<string>;
+  onToggle: (group: string) => void;
   pipeline: Pipeline;
   find: string;
   chosen: string | undefined;
@@ -948,7 +1056,9 @@ function Columns({
   const holder = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
-  const edges = useEdges(holder, rows, pipeline, zoom);
+  // Where each model is drawn: its card, or its closed sub-pipeline's (#763).
+  const anchors = useMemo(() => anchorsOf(entries, opened), [entries, opened]);
+  const edges = useEdges(holder, rows, pipeline, zoom, anchors);
   const fit = () => {
     const box = scroller.current;
     const inner = holder.current;
@@ -985,7 +1095,7 @@ function Columns({
         onKeyDown={keys}
         ref={holder}
         style={{ zoom }}
-        className={`relative grid w-max items-start gap-y-10 p-4 md:p-6 ${
+        className={`relative isolate grid w-max items-start gap-y-10 p-4 md:p-6 ${
           tablet
             ? "grid-cols-[11rem_2.5rem_16rem_2.5rem_11rem]"
             : "grid-cols-[minmax(0,1fr)] gap-y-4"
@@ -1000,21 +1110,16 @@ function Columns({
             <h2 className="m-0 text-label text-ink-subtle uppercase">Used by</h2>
           </>
         ) : null}
-        {rows.map((row) => {
-          const dimmed = !found(find, row.model.id, row.model.description, doesWords(row.model));
-          return (
-            <ColumnsRow
-              key={row.model.id}
-              row={row}
-              pipeline={pipeline}
-              tablet={tablet}
-              dimmed={dimmed}
-              find={find}
-              selected={row.model.id === chosen}
-              onChoose={() => onChoose(row.model.id)}
-            />
-          );
-        })}
+        <EntryRows
+          entries={entries}
+          opened={opened}
+          onToggle={onToggle}
+          pipeline={pipeline}
+          tablet={tablet}
+          find={find}
+          chosen={chosen}
+          onChoose={onChoose}
+        />
         {tablet ? (
           <svg
             aria-hidden
@@ -1068,6 +1173,240 @@ function Columns({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The models' column in run order: each model's row, and each sub-pipeline's group (#763). */
+function EntryRows({
+  entries,
+  opened,
+  onToggle,
+  pipeline,
+  tablet,
+  find,
+  chosen,
+  onChoose,
+}: {
+  entries: readonly PageEntry[];
+  opened: ReadonlySet<string>;
+  onToggle: (group: string) => void;
+  pipeline: Pipeline;
+  tablet: boolean;
+  find: string;
+  chosen: string | undefined;
+  onChoose: (id: string) => void;
+}) {
+  return (
+    <>
+      {entries.map((entry) => {
+        if (entry.kind === "group")
+          return (
+            <GroupRows
+              key={`group:${entry.path}`}
+              group={entry}
+              opened={opened}
+              onToggle={onToggle}
+              pipeline={pipeline}
+              tablet={tablet}
+              find={find}
+              chosen={chosen}
+              onChoose={onChoose}
+            />
+          );
+        const row = entry.row;
+        const dimmed = !found(find, row.model.id, row.model.description, doesWords(row.model));
+        return (
+          <ColumnsRow
+            key={row.model.id}
+            row={row}
+            pipeline={pipeline}
+            tablet={tablet}
+            dimmed={dimmed}
+            find={find}
+            selected={row.model.id === chosen}
+            onChoose={() => onChoose(row.model.id)}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * A sub-pipeline in its parent's models' column (decision 0031 §7): closed, one card with its
+ * name, its number of models and its worst status, with the cards outside it beside it and their
+ * lines merged; open, its models and its own sub-pipelines in run order, framed. It grows in place
+ * from its own top over 200 ms, so nothing above it moves (F8, POLISH-008); at once under reduced
+ * motion. At a tablet's width its rows share the page's three columns.
+ */
+function GroupRows({
+  group,
+  opened,
+  onToggle,
+  pipeline,
+  tablet,
+  find,
+  chosen,
+  onChoose,
+}: {
+  group: PageGroup;
+  opened: ReadonlySet<string>;
+  onToggle: (group: string) => void;
+  pipeline: Pipeline;
+  tablet: boolean;
+  find: string;
+  chosen: string | undefined;
+  onChoose: (id: string) => void;
+}) {
+  const open = opened.has(group.path);
+  const { ref, before } = useGrowInPlace<HTMLDivElement>();
+  const toggle = () => {
+    before();
+    onToggle(group.path);
+  };
+  const hits = find
+    ? group.models.filter((one) => found(find, one.id, one.description, doesWords(one))).length
+    : 0;
+  const card = (
+    <GroupCard
+      group={group}
+      open={open}
+      onToggle={toggle}
+      dimmed={Boolean(find) && hits === 0 && !found(find, group.path, group.name)}
+      marked={Boolean(find) && !open && hits > 0}
+      chosen={!open && group.models.some((one) => one.id === chosen)}
+    />
+  );
+  const inside = open ? (
+    <EntryRows
+      entries={group.entries}
+      opened={opened}
+      onToggle={onToggle}
+      pipeline={pipeline}
+      tablet={tablet}
+      find={find}
+      chosen={chosen}
+      onChoose={onChoose}
+    />
+  ) : null;
+  if (!tablet)
+    return (
+      <div
+        ref={ref}
+        data-sub-pipeline={group.path}
+        data-open={open ? "" : undefined}
+        className={`flex flex-col gap-4 ${open ? "rounded-panel border border-line-strong border-dashed p-3" : ""}`}
+      >
+        {!open && group.from.length > 0 ? (
+          <p className="m-0 text-meta text-ink-muted">
+            Reads <span className="font-mono">{group.from.map((one) => one.name).join(", ")}</span>
+          </p>
+        ) : null}
+        {card}
+        {inside}
+      </div>
+    );
+  const cards = (side: OutsideCard[], label: string) => (
+    <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={label}>
+      {open
+        ? null
+        : side.map((one) => (
+            <li key={one.key}>
+              <OutsideCardView
+                card={one}
+                dimmed={Boolean(find) && !found(find, one.name, one.about)}
+              />
+            </li>
+          ))}
+    </ul>
+  );
+  return (
+    <div
+      ref={ref}
+      data-sub-pipeline={group.path}
+      data-open={open ? "" : undefined}
+      // Its rows share the page's columns; its frame spans its rows in the models' column.
+      className="relative isolate col-span-full grid grid-cols-subgrid items-start gap-y-10"
+      style={{ gridTemplateRows: `repeat(${1 + (open ? group.entries.length : 0)}, auto)` }}
+    >
+      {open ? (
+        <span
+          aria-hidden
+          data-sub-pipeline-frame=""
+          className="pointer-events-none absolute -inset-x-4 -inset-y-3 -z-10 col-start-3 row-[1/-1] rounded-panel border border-line-strong border-dashed bg-surface/40"
+        />
+      ) : null}
+      {cards(group.from, `What ${group.name} reads from outside`)}
+      <span />
+      {card}
+      <span />
+      {cards(group.usedBy, `What reads ${group.name}`)}
+      {inside}
+    </div>
+  );
+}
+
+/** A sub-pipeline's card: a button that opens it in place, with its name, its count and its status. */
+function GroupCard({
+  group,
+  open,
+  onToggle,
+  dimmed,
+  marked,
+  chosen,
+}: {
+  group: PageGroup;
+  open: boolean;
+  onToggle: () => void;
+  dimmed: boolean;
+  marked: boolean;
+  /** The model chosen is in it, closed. */
+  chosen: boolean;
+}) {
+  const titled = group.name !== group.path;
+  const status = group.status;
+  return (
+    <article
+      data-model-card={groupCardId(group.path)}
+      aria-label={`Sub-pipeline ${group.name}`}
+      className={`relative flex w-64 shrink-0 flex-col gap-1.5 rounded-control border bg-raised p-3 text-meta ${
+        open ? "border-action/60" : "border-line-strong"
+      } ${marked || chosen ? "ring-2 ring-action" : ""} ${dimmed ? "opacity-40" : ""}`}
+    >
+      <span className="flex min-w-0 items-start gap-2">
+        <ChevronRight
+          size={16}
+          aria-hidden
+          className={`mt-px shrink-0 text-ink-subtle motion-base transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+        />
+        <Workflow size={16} aria-hidden className="mt-px shrink-0 text-action" />
+        <button
+          type="button"
+          data-card-button=""
+          aria-expanded={open}
+          onClick={onToggle}
+          className="min-w-0 text-start font-semibold text-body-sm text-ink after:absolute after:inset-0 after:rounded-control focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-focus [overflow-wrap:anywhere]"
+        >
+          {group.name}
+          <span className="sr-only">, sub-pipeline, {open ? "open" : "closed"}</span>
+        </button>
+      </span>
+      {titled ? (
+        <span className="ps-12 break-all font-mono text-code-sm text-ink-subtle">{group.path}</span>
+      ) : null}
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 ps-12">
+        <span className="text-ink-muted">
+          Sub-pipeline · {counted(group.models.length, "model")}
+        </span>
+        {status ? (
+          <StatePill state={status.status}>
+            {status.status === "fresh" || group.models.length === 1
+              ? undefined
+              : `${lookUp(status.status)[0]} · ${status.count} of ${group.models.length}`}
+          </StatePill>
+        ) : null}
+      </span>
+    </article>
   );
 }
 
@@ -1210,6 +1549,8 @@ function useEdges(
   rows: PageRow[],
   pipeline: Pipeline,
   zoom: number,
+  /** Where each model is drawn: its card, or its closed sub-pipeline's (#763). */
+  anchors: ReadonlyMap<string, string>,
 ): { key: string; d: string; draft: boolean }[] {
   const [edges, setEdges] = useState<{ key: string; d: string; draft: boolean }[]>([]);
   const measure = useCallback(() => {
@@ -1234,8 +1575,11 @@ function useEdges(
       const bend = (x2 - x1) / 2;
       return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
     };
-    const card = (id: string) => box(`[data-model-card="${CSS.escape(id)}"]`);
+    const anchor = (id: string) => anchors.get(id) ?? id;
+    const card = (id: string) => box(`[data-model-card="${CSS.escape(anchor(id))}"]`);
     const out: { key: string; d: string; draft: boolean }[] = [];
+    // A line into a closed sub-pipeline is drawn once, however many of its models it joins.
+    const drawn = new Set<string>();
     const draftEdge = (from: string, to: string) =>
       pipeline.edges.some((edge) => edge.from === from && edge.to === to && edge.draft);
     const ids = new Set(rows.map((row) => row.model.id));
@@ -1247,9 +1591,12 @@ function useEdges(
         for (const id of one.joins) {
           const to = card(id);
           if (!to) continue;
+          const key = `${one.key}>${anchor(id)}`;
+          if (drawn.has(key)) continue;
+          drawn.add(key);
           const nodeId = one.key.slice(one.key.indexOf(":") + 1);
           out.push({
-            key: `${one.key}>${id}`,
+            key,
             d: reads
               ? curve(at.right, at.middle, to.left, to.top + 24)
               : curve(to.right, to.top + 24, at.left, at.middle),
@@ -1270,13 +1617,22 @@ function useEdges(
       // A model read by a model of this pipeline: down the column, beside the cards.
       for (const reader of row.model.readBy) {
         if (!ids.has(reader)) continue;
+        // Inside one closed sub-pipeline, or already drawn between the same two cards.
+        const key = `${anchor(row.model.id)}>${anchor(reader)}`;
+        if (anchor(row.model.id) === anchor(reader) || drawn.has(key)) continue;
+        drawn.add(key);
         const from = card(row.model.id);
         const to = card(reader);
         if (!from || !to) continue;
         const x = from.center;
+        // A sub-pipeline sits at its first model's place, so a line into it may go up: it goes
+        // round the cards' right side, not through them.
+        const up = to.top < from.bottom;
         out.push({
-          key: `${row.model.id}>${reader}`,
-          d: `M ${x} ${from.bottom} L ${x} ${to.top}`,
+          key,
+          d: up
+            ? `M ${from.right} ${from.middle} C ${from.right + 32} ${from.middle}, ${to.right + 32} ${to.middle}, ${to.right} ${to.middle}`
+            : `M ${x} ${from.bottom} L ${x} ${to.top}`,
           draft: draftEdge(row.model.id, reader),
         });
       }
@@ -1287,7 +1643,7 @@ function useEdges(
         ? was
         : out,
     );
-  }, [holder, rows, pipeline]);
+  }, [holder, rows, pipeline, anchors]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the zoom changes
   useLayoutEffect(() => {
     measure();
@@ -1300,77 +1656,137 @@ function useEdges(
   return edges;
 }
 
-/** The same models as a table, in run order, with the same facts (§5: a list view for every graph). */
+/**
+ * The same models as a table, in run order, with the same facts (§5: a list view for every graph).
+ * Each sub-pipeline is a row that opens in place, its models under it (#763), as the columns
+ * group them (POLISH-002).
+ */
 function ModelList({
   rows,
   pipeline,
   chosen,
   onChoose,
+  onToggle,
   unknown,
   onClear,
 }: {
-  rows: PageRow[];
+  rows: ListEntry[];
   pipeline: Pipeline;
   chosen: string | undefined;
   onChoose: (id: string) => void;
+  onToggle: (group: string) => void;
   unknown: boolean;
   onClear?: () => void;
 }) {
+  const indent = (depth: number) => (depth > 0 ? { paddingInlineStart: `${depth * 1.25}rem` } : {});
   return (
-    <DataTable<PageRow>
+    <DataTable<ListEntry>
       label="Models, in run order"
       fill
       rows={rows}
-      rowKey={(row) => row.model.id}
+      rowKey={(row) => (row.kind === "model" ? row.row.model.id : groupCardId(row.group.path))}
       selected={chosen}
-      onOpen={(row) => onChoose(row.model.id)}
+      onOpen={(row) =>
+        row.kind === "model" ? onChoose(row.row.model.id) : onToggle(row.group.path)
+      }
       {...(onClear ? { filtered: { onClear } } : {})}
       empty={{ title: "No model matches", text: "Try another word." }}
       columns={[
         {
           header: "Model",
           wide: true,
-          cell: ({ model }) => (
-            <span className="flex min-w-0 flex-col gap-1">
-              <span className="font-mono text-code [overflow-wrap:anywhere]">{model.id}</span>
-              {model.writeMode ? (
-                <span className="text-meta text-ink-muted">{doesWords(model)}</span>
-              ) : null}
-              {model.dataSource?.setUp === false ? (
-                <span className="text-meta text-warning [overflow-wrap:anywhere]">
-                  Extract from {model.dataSource.path}, not set up here
+          cell: (row) => {
+            if (row.kind === "group") {
+              const { group } = row;
+              return (
+                <span
+                  className="flex min-w-0 items-start gap-2"
+                  style={indent(row.depth)}
+                  data-sub-pipeline-row={group.path}
+                  data-open={row.open ? "" : undefined}
+                >
+                  <ChevronRight
+                    size={16}
+                    aria-hidden
+                    className={`mt-0.5 shrink-0 text-ink-subtle motion-base transition-transform motion-reduce:transition-none ${row.open ? "rotate-90" : ""}`}
+                  />
+                  <Workflow size={16} aria-hidden className="mt-0.5 shrink-0 text-action" />
+                  <span className="flex min-w-0 flex-col gap-1">
+                    <span className="font-semibold [overflow-wrap:anywhere]">
+                      {group.name}
+                      <span className="sr-only">, {row.open ? "open" : "closed"}</span>
+                    </span>
+                    {group.name !== group.path ? (
+                      <span className="font-mono text-code-sm text-ink-subtle [overflow-wrap:anywhere]">
+                        {group.path}
+                      </span>
+                    ) : null}
+                    <span className="text-meta text-ink-muted">
+                      Sub-pipeline · {counted(group.models.length, "model")}
+                    </span>
+                  </span>
                 </span>
-              ) : null}
-              {model.finding ? (
-                <span className="text-meta text-danger [overflow-wrap:anywhere]">
-                  {model.finding.headline}
-                </span>
-              ) : null}
-              {model.draft ? <DraftMark draft={model.draft} /> : null}
-            </span>
-          ),
+              );
+            }
+            const { model } = row.row;
+            return (
+              <span className="flex min-w-0 flex-col gap-1" style={indent(row.depth)}>
+                <span className="font-mono text-code [overflow-wrap:anywhere]">{model.id}</span>
+                {model.writeMode ? (
+                  <span className="text-meta text-ink-muted">{doesWords(model)}</span>
+                ) : null}
+                {model.dataSource?.setUp === false ? (
+                  <span className="text-meta text-warning [overflow-wrap:anywhere]">
+                    Extract from {model.dataSource.path}, not set up here
+                  </span>
+                ) : null}
+                {model.finding ? (
+                  <span className="text-meta text-danger [overflow-wrap:anywhere]">
+                    {model.finding.headline}
+                  </span>
+                ) : null}
+                {model.draft ? <DraftMark draft={model.draft} /> : null}
+              </span>
+            );
+          },
         },
         {
           header: "Status",
           width: "w-[9rem]",
-          cell: ({ model }) =>
-            unknown || model.statusKnown === false ? (
+          cell: (row) => {
+            if (row.kind === "group") {
+              const status = row.group.status;
+              return unknown || !status ? (
+                <span className="text-ink-subtle">Not known</span>
+              ) : (
+                <StatePill state={status.status}>
+                  {status.status === "fresh" || row.group.models.length === 1
+                    ? undefined
+                    : `${lookUp(status.status)[0]} · ${status.count} of ${row.group.models.length}`}
+                </StatePill>
+              );
+            }
+            const { model } = row.row;
+            return unknown || model.statusKnown === false ? (
               <span className="text-ink-subtle">Not known</span>
             ) : (
               <ModelStatusPill
                 status={model.status ?? "never_built"}
                 built={model.built ?? false}
               />
-            ),
+            );
+          },
         },
         {
           header: "Rows",
           width: "w-[7rem]",
           priority: 2,
           align: "end",
-          cell: ({ model }) =>
-            typeof model.rows === "number" ? (
-              <span className="font-mono text-code-sm">{count(model.rows)}</span>
+          cell: (row) =>
+            row.kind === "group" ? (
+              ""
+            ) : typeof row.row.model.rows === "number" ? (
+              <span className="font-mono text-code-sm">{count(row.row.model.rows)}</span>
             ) : (
               <span className="text-ink-subtle">No table yet</span>
             ),
@@ -1379,23 +1795,34 @@ function ModelList({
           header: "Tests",
           width: "w-[8rem]",
           priority: 2,
-          cell: ({ model }) => <span className="text-ink-muted">{testsLine(model)}</span>,
+          cell: (row) =>
+            row.kind === "group" ? (
+              ""
+            ) : (
+              <span className="text-ink-muted">{testsLine(row.row.model)}</span>
+            ),
         },
         {
           header: "Runs",
           priority: 2,
-          cell: ({ model }) => (
-            <span className="text-ink-muted">{modelStartWords(model, pipeline)}</span>
-          ),
+          cell: (row) =>
+            row.kind === "group" ? (
+              ""
+            ) : (
+              <span className="text-ink-muted">{modelStartWords(row.row.model, pipeline)}</span>
+            ),
         },
         {
           header: "Reads",
           priority: 3,
-          cell: ({ model }) => (
-            <span className="font-mono text-code-sm text-ink-muted [overflow-wrap:anywhere]">
-              {model.reads.length === 0 ? "Nothing" : model.reads.join(", ")}
-            </span>
-          ),
+          cell: (row) =>
+            row.kind === "group" ? (
+              ""
+            ) : (
+              <span className="font-mono text-code-sm text-ink-muted [overflow-wrap:anywhere]">
+                {row.row.model.reads.length === 0 ? "Nothing" : row.row.model.reads.join(", ")}
+              </span>
+            ),
         },
       ]}
     />
@@ -1666,6 +2093,7 @@ function SettingsTab({
   mayPause,
   onPause,
   hasModels,
+  parent,
 }: {
   path: string;
   description: string;
@@ -1683,6 +2111,8 @@ function SettingsTab({
   mayPause: boolean;
   onPause: (paused: boolean) => void;
   hasModels: boolean;
+  /** The paused pipeline above it that holds it (#763). */
+  parent?: { name: string; href: string } | undefined;
 }) {
   return (
     <div className="h-full min-h-0 overflow-y-auto pt-4">
@@ -1721,7 +2151,13 @@ function SettingsTab({
         {hasModels ? (
           <SettingRow label="Pause">
             <span className="flex flex-col gap-1">
-              <PipelinePause path={path} paused={paused} mayPause={mayPause} onChange={onPause} />
+              <PipelinePause
+                path={path}
+                paused={paused}
+                mayPause={mayPause}
+                onChange={onPause}
+                parent={parent}
+              />
               {paused && pause ? (
                 <span className="text-meta text-ink-muted">
                   Paused {pause.byName ? `by ${pause.byName} ` : ""}on {stamp(pause.at)}
@@ -1824,7 +2260,7 @@ function RenamePipeline({
   link,
   path,
   models,
-  file,
+  files,
   impact,
   onClose,
 }: {
@@ -1833,11 +2269,13 @@ function RenamePipeline({
   link: string;
   path: string;
   models: PipelineNode[];
-  file: boolean;
+  /** Its folder.yaml and its sub-pipelines', which move with it (#763). */
+  files: string[];
   impact: ImpactTable[];
   onClose: () => void;
 }) {
   const [name, setName] = useState(path);
+  const subs = new Set(models.map((one) => one.folder).filter((one) => one !== path)).size;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const next = name.trim();
@@ -1855,7 +2293,7 @@ function RenamePipeline({
     try {
       const changes = await changesOf(root, [
         ...models.map((one) => ({ path: one.id, kind: "model" as const })),
-        ...(file ? [{ path: folderFilePath(path), kind: FOLDER_KIND } as const] : []),
+        ...files.map((one) => ({ path: one, kind: FOLDER_KIND as typeof FOLDER_KIND })),
       ]);
       await api.post(`${root}/drafts/batch`, {
         changes: changes.map((one) => ({
@@ -1880,7 +2318,9 @@ function RenamePipeline({
       description={
         models.length === 0
           ? "Its folder.yaml moves to the new name, as a draft you deploy."
-          : "Its models move with it, each table to the new name, as a draft you deploy."
+          : subs > 0
+            ? `Its models and its ${counted(subs, "sub-pipeline")} move with it, each table to the new name, as a draft you deploy.`
+            : "Its models move with it, each table to the new name, as a draft you deploy."
       }
       size="wide"
       footer={
@@ -1924,7 +2364,7 @@ function RemovePipeline({
   link,
   path,
   models,
-  file,
+  files,
   fileDeployed,
   impact,
   onClose,
@@ -1934,12 +2374,14 @@ function RemovePipeline({
   link: string;
   path: string;
   models: PipelineNode[];
-  file: boolean;
+  /** Its folder.yaml and its sub-pipelines', which are deleted with it (#763). */
+  files: string[];
   fileDeployed: boolean;
   impact: ImpactTable[];
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const subs = new Set(models.map((one) => one.folder).filter((one) => one !== path)).size;
   // What a deploy would still change: a pipeline that was only ever a draft is gone at once.
   const tables = models.some((one) => one.draft !== "new");
   const [failed, setFailed] = useState<string>();
@@ -1950,7 +2392,7 @@ function RemovePipeline({
       await api.post(`${root}/drafts/batch`, {
         changes: [
           ...models.map((one) => ({ path: one.id, kind: "model", deleted: true })),
-          ...(file ? [{ path: folderFilePath(path), kind: FOLDER_KIND, deleted: true }] : []),
+          ...files.map((one) => ({ path: one, kind: FOLDER_KIND, deleted: true })),
         ],
       });
       notify.success(
@@ -1976,7 +2418,7 @@ function RemovePipeline({
       description={
         models.length === 0
           ? "A draft deletes its folder.yaml. It has no model, so no table is dropped."
-          : `A draft deletes its ${counted(models.length, "model")}${file ? " and its folder.yaml" : ""}. Once deployed, their tables are dropped.`
+          : `A draft deletes its ${counted(models.length, "model")}${subs > 0 ? `, with those of its ${counted(subs, "sub-pipeline")}` : ""}${files.length === 0 ? "" : files.length === 1 ? ", and its folder.yaml" : `, and ${files.length} folder.yaml files`}. Once deployed, their tables are dropped.`
       }
       size="wide"
       footer={
