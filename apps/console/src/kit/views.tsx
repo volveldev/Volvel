@@ -184,11 +184,12 @@ export function ViewsMenu({
     <Menu
       ariaLabel="Saved views"
       align="end"
-      triggerClassName={`flex h-7 items-center gap-1.5 rounded-control text-meta hover:bg-sunken ${
+      // With a view showing, its name is a word: an outline. Without, it is an icon button (#788).
+      triggerClassName={
         showing
-          ? "border border-line-control bg-surface px-2"
-          : "w-7 justify-center border border-line-control text-ink-muted hover:text-ink"
-      }`}
+          ? "flex h-7 items-center gap-1.5 rounded-control border border-line-control bg-surface px-2 text-meta hover:bg-sunken"
+          : iconClassesOf("quiet", "small")
+      }
       label={
         <>
           <Bookmark aria-hidden="true" size={showing ? 14 : 16} />
