@@ -210,6 +210,7 @@ export function EditorMenu({
     path,
     noun,
     state: "deployed",
+    // biome-ignore lint/suspicious/noThenProperty: useRemoveDraft's own name for what follows its words
     then: uses.failed
       ? "What uses it could not be read, so it is not listed here."
       : named.length > 0
