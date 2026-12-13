@@ -413,6 +413,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       event.preventDefault();
       placeFocus(to, col);
     };
+    // From a column's resize handle in the heading, Down goes into the rows: to the row the table
+    // last had, the first one at the start, not the one after it (#781).
+    if (letter === "ArrowDown" && target.closest("thead")) return move(row);
     switch (letter) {
       case "ArrowDown":
       case "j":

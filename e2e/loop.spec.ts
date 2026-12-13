@@ -1,4 +1,4 @@
-import { signInAs } from "./as.ts";
+import { forgetColumnWidths, signInAs } from "./as.ts";
 import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -91,6 +91,9 @@ test("the runs list, a failed flow run, and a production failure fixed in ten pr
     void dialog.dismiss();
   });
   await signInAs(page, "operator");
+  // The runs list is measured below as the console draws it, whatever widths another spec kept
+  // (#781).
+  await forgetColumnWidths(page, "runs");
 
   const tenant = await call(page, "POST", "/tenants", { slug: `loop-${stamp}`, name: "Loop" });
   await call(page, "POST", `/tenants/${tenant.id}/access-grants`, {
