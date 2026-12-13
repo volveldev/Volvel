@@ -587,3 +587,50 @@ test("a run of a parent groups its model runs by pipeline, a sub-pipeline under 
   expect(within(sub).getByText("revenue/forecast/next")).toBeTruthy();
   expect(within(sub).getByRole("heading", { level: 3 }).textContent).toContain("1 model");
 });
+
+test("a run of a pipeline is titled by the pipeline's title, with its path, and leads to it (#812)", async () => {
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: {
+        ...pipelineRun,
+        status: "succeeded",
+        error: null,
+        // Its first model is a sub-pipeline's: it is not what names the run.
+        model: "sales/clinics/daily_by_clinic",
+        pipeline: "sales",
+        pipelineTitle: "Sales",
+      },
+      modelRuns: [modelRun({ id: "m1", path: "sales/clinics/daily_by_clinic" })],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  const title = await screen.findByRole("heading", { level: 1 });
+  expect(title.textContent).toBe("Sales sales");
+  expect(within(title).getByText("sales").className).toContain("text-code");
+  expect(within(title).getByRole("link").getAttribute("href")).toBe(`${link}/pipelines/p/sales`);
+  expect(screen.getByText(/Asked for the pipeline sales/)).toBeTruthy();
+});
+
+test("a run of a pipeline with no title is titled by its path; a run of one model by the model (#812)", async () => {
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: {
+        ...pipelineRun,
+        model: "sales/by-region",
+        pipeline: "sales",
+        pipelineTitle: null,
+      },
+      modelRuns,
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("sales");
+  cleanup();
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [200, { pipelineRun, modelRuns }];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  const title = await screen.findByRole("heading", { level: 1 });
+  expect(title.textContent).toBe("sales/by-region");
+  expect(within(title).getByRole("link").getAttribute("href")).toContain("sales/by-region");
+});

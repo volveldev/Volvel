@@ -81,7 +81,7 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    Succeeded.
    ```
 
-   `--pipeline` takes the pipeline's path, which is its folder's, in place of a model. Each deployed model of the pipeline and of its sub-pipelines, the folders under it, runs in one pipeline run, in the order they read each other. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped, and so is each model of a paused sub-pipeline. With `--from` and `--until`, it backfills the pipeline and its sub-pipelines over that range (see [Backfill a range of days](backfill-a-range#backfill-a-pipeline)). `--pipeline` does not go with a model's path, `--upstream` or `--to`.
+   `--pipeline` takes the pipeline's path, which is its folder's, in place of a model. Each deployed model of the pipeline and of its sub-pipelines, the folders under it, runs in one pipeline run, in the order they read each other. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped, and so is each model of a paused sub-pipeline. With `--from` and `--until`, it backfills the pipeline and its sub-pipelines over that range (see [Backfill a range of days](backfill-a-range#backfill-a-pipeline)). `--pipeline` does not go with a model's path, `--upstream` or `--to`. If the pipeline's `folder.yaml` gives a title, the first line names the pipeline by its title and its path, for example "the pipeline Revenue (revenue)".
 6. To see what a run would do before you start it, add `--check`:
 
    ```bash
@@ -122,7 +122,7 @@ Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows 
 
 ## See a run again
 
-`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", or "Pipeline run of the pipeline *path*: *status*" for a pipeline's run, then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
+`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", or "Pipeline run of the pipeline *title* (*path*): *status*" for a pipeline's run, or the path alone for a pipeline with no title, then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
 
 ## Exit codes
 

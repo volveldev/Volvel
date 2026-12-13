@@ -510,7 +510,7 @@ test("the bulk cancels count and are offered for what they cancel, never model r
 });
 
 /** The list holds one pipeline run, a model's, and the pipeline run's page answers. */
-function serveModelRun(state = "failed", range: unknown = null) {
+function serveModelRun(state = "failed", range: unknown = null, whole: object = {}) {
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     asked.push(address);
     const path = address.split("?")[0] as string;
@@ -532,6 +532,7 @@ function serveModelRun(state = "failed", range: unknown = null) {
       bundleVersion: 3,
       createdAt: new Date().toISOString(),
       finishedAt: new Date().toISOString(),
+      ...whole,
     };
     const value = path.endsWith("/pipeline-runs/pr1")
       ? {
@@ -573,6 +574,7 @@ function serveModelRun(state = "failed", range: unknown = null) {
                 startedAt: new Date().toISOString(),
                 finishedAt: state === "running" ? null : new Date().toISOString(),
                 range,
+                ...whole,
               },
             ],
             nextCursor: null,
@@ -594,6 +596,22 @@ test("a model's run is a row with the model icon, linked to its pipeline run, an
   fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "model" } });
   await waitFor(() => expect(lists().at(-1)).toContain("kind=model"));
   expect(location.search).toContain("kind=model");
+});
+
+test("a run of a whole pipeline is titled by the pipeline, with its path, and narrows to it (#812)", async () => {
+  serveModelRun("failed", null, { pipeline: "sales", pipelineTitle: "Sales" });
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  const link = await screen.findByRole("link", { name: "Sales sales" });
+  expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w1/pipeline-runs/pr1");
+  expect(screen.queryByRole("link", { name: "sales/daily" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  // Its runs are the pipeline's, not its first model's.
+  expect(
+    await screen.findByRole("menuitem", { name: "Only runs in the pipeline Sales" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /^Only runs of/ })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Run again…" }));
+  expect(await answer("Run again")).toContain("Run Sales (sales) again?");
 });
 
 test("a backfill is one row, with its range (#524)", async () => {

@@ -131,6 +131,7 @@ export function RunHeader({
   link,
   id,
   path,
+  named,
   pathLink,
   state,
   detail,
@@ -147,6 +148,11 @@ export function RunHeader({
   link: string;
   id: string;
   path: string;
+  /**
+   * The words a run is titled by, when not its path: a run of a whole pipeline's title (#812). The
+   * path is shown beside it, in the code face.
+   */
+  named?: string | null | undefined;
   pathLink: string;
   state: RunState;
   detail?: string | undefined;
@@ -165,7 +171,7 @@ export function RunHeader({
   /** A read failed and is being tried again: what is shown may be behind. */
   reconnecting?: boolean;
 }) {
-  useTitleObject(`Run of ${path}`);
+  useTitleObject(`Run of ${named || path}`);
   return (
     <div className="border-line border-b pb-4">
       <PageHeader
@@ -173,14 +179,21 @@ export function RunHeader({
         mono
         title={
           <Link to={pathLink} className="text-ink">
-            {path}
+            {named ? (
+              <>
+                <span className="font-sans">{named}</span>{" "}
+                <span className="font-normal text-code text-ink-muted">{path}</span>
+              </>
+            ) : (
+              path
+            )}
           </Link>
         }
         meta={
           <>
             <StatePill state={state} detail={detail} until={until} />
             {timing}
-            <StateAnnouncer state={state} label={`Run of ${path}`} />
+            <StateAnnouncer state={state} label={`Run of ${named || path}`} />
             <Reconnecting show={reconnecting} />
             {started ? <span className="text-ink-muted">{started}</span> : null}
             {version === null ? null : (

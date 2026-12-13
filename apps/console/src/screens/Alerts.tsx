@@ -8,6 +8,7 @@ import { ErrorState } from "../kit/LoadState.tsx";
 import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { folderOf, pipelineHref } from "../pipelines/pipelineRows.ts";
+import { RunName } from "../pipelines/RunName.tsx";
 import { Link } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
 
@@ -16,6 +17,9 @@ interface AlertRow {
   kind: "run" | "flow_run" | "pipeline_run" | "model_stale";
   id: string;
   name: string;
+  /** A pipeline run of a whole pipeline: the pipeline, which titles it (#812). */
+  pipeline?: string | null;
+  pipelineTitle?: string | null;
   at: string;
   error: string | null;
   notified: boolean | null;
@@ -254,9 +258,20 @@ export function Alerts({
                           ? pipelineHref(link, folderOf(one.name), one.name)
                           : `${link}/runs/${one.id}`
                     }
-                    className="font-mono text-code"
+                    className={one.pipeline ? "text-code" : "font-mono text-code"}
                   >
-                    {one.name}
+                    {one.kind === "pipeline_run" && one.pipeline ? (
+                      // A run of a whole pipeline is titled by the pipeline, with its path (#812).
+                      <RunName
+                        run={{
+                          model: one.name,
+                          pipeline: one.pipeline,
+                          pipelineTitle: one.pipelineTitle,
+                        }}
+                      />
+                    ) : (
+                      one.name
+                    )}
                   </Link>
                   {one.kind === "model_stale" ? <Badge>Stale</Badge> : null}
                   <span className="text-meta text-ink-muted">{ago(one.at)}</span>

@@ -39,6 +39,20 @@ beforeEach(() => {
             handlerError: null,
             repeats: 19,
           },
+          {
+            kind: "pipeline_run",
+            id: "p1",
+            name: "Sales (sales)",
+            pipeline: "sales",
+            pipelineTitle: "Sales",
+            at: new Date().toISOString(),
+            error: "A model failed.",
+            notified: true,
+            notifyError: null,
+            handlerRunId: null,
+            handlerError: null,
+            repeats: 0,
+          },
         ],
         nextBefore: null,
       });
@@ -201,4 +215,10 @@ test("a viewer reads the alert settings and is offered no Save or test (OPS-35)"
   show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
   expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Send a test alert" })).toBeTruthy();
+});
+
+test("a pipeline run's alert names the pipeline by its title, with its path (#812)", async () => {
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  const run = await screen.findByRole("link", { name: "Sales sales" });
+  expect(run.getAttribute("href")).toBe(`${link}/pipeline-runs/p1`);
 });

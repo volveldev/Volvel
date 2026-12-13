@@ -6,8 +6,15 @@
 import { MODEL_KIND } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
 import type { Needs } from "../assistant/may.js";
-import { type BackfillRange, backfillWords, SLICE_GRAINS, type SliceGrain } from "../backfill.js";
+import {
+  type BackfillRange,
+  backfillWords,
+  pipelineNamed,
+  SLICE_GRAINS,
+  type SliceGrain,
+} from "../backfill.js";
 import { HttpError } from "../errors.js";
+import { folderTitles } from "../folders.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { treeOrder, workspaceModelGraph } from "../models.js";
@@ -18,6 +25,7 @@ import {
   runModels,
   selection,
 } from "../pipelines.js";
+import { pipelineRunTitleText } from "../run-title.js";
 import type { Caller } from "./workspace-tools.js";
 
 /** A pipeline run that ended so: the card says it failed. */
@@ -100,19 +108,22 @@ export function runWords(
     downstream?: boolean;
     upstream?: boolean;
     to?: boolean;
+    /** The pipeline's title, which names it (#812). */
+    title?: string | null;
   },
 ): string {
   if (ask.pipeline !== undefined) {
     const pipeline = ask.pipeline;
+    const named = pipelineNamed(pipeline, ask.title);
     const outside = order.filter((one) => !one.startsWith(`${pipeline}/`));
     const mine = order.filter((one) => one.startsWith(`${pipeline}/`));
     const then = outside.length > 0 ? `, then what reads them: ${listed(outside)}` : "";
     // A run of a pipeline runs its sub-pipelines too (decision 0031 §7): the card says each.
     const grouped = byPipelineWords(pipeline, order);
     if (!grouped) {
-      return `Run the pipeline \`${pipeline}\`: each of its models, in run order, ${listed(mine)}${then}. Each writes its table again.`;
+      return `Run the pipeline ${named}: each of its models, in run order, ${listed(mine)}${then}. Each writes its table again.`;
     }
-    return `Run the pipeline \`${pipeline}\` and its ${grouped.subs === 1 ? "sub-pipeline" : `${grouped.subs} sub-pipelines`}, ${mine.length} models in run order, ${listed(mine)}${then}. ${grouped.words} Each writes its table again.`;
+    return `Run the pipeline ${named} and its ${grouped.subs === 1 ? "sub-pipeline" : `${grouped.subs} sub-pipelines`}, ${mine.length} models in run order, ${listed(mine)}${then}. ${grouped.words} Each writes its table again.`;
   }
   const path = ask.model as string;
   const at = order.indexOf(path);
@@ -158,6 +169,8 @@ const MODEL_ANSWER_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
     pipelineRunId: { type: "string" },
+    // A run of a whole pipeline: its title and path, "Sales (sales)". Else the model's path.
+    title: { type: "string" },
     status: { type: "string", enum: ["running", "succeeded", "failed", "cancelled"] },
     models: {
       type: "array",
@@ -266,6 +279,10 @@ export async function modelRunner(
       // What it runs, in order: refused here, before a card, for a model not deployed or one no
       // run from it reaches, in the route's words.
       const graph = plan ? undefined : await workspaceModelGraph(kernel.db, workspace.id);
+      // A pipeline is named by its title, with its path beside it, as the run will be (#812).
+      const title = whole
+        ? ((await folderTitles(kernel.db, workspace.id)).get(path) ?? null)
+        : null;
       const asked = whole && graph ? pipelineModels(graph, path) : [path];
       const order =
         plan?.order ??
@@ -292,14 +309,14 @@ export async function modelRunner(
           summary: plan
             ? whole
               ? [
-                  backfillWords(path, plan.range, { ...plan, pipeline: true }),
+                  backfillWords(path, plan.range, { ...plan, pipeline: true, title }),
                   byPipelineWords(path, plan.order)?.words,
                 ]
                   .filter(Boolean)
                   .join(" ")
               : backfillWords(path, plan.range, plan)
             : runWords(order, {
-                ...(whole ? { pipeline: path } : { model: path }),
+                ...(whole ? { pipeline: path, title } : { model: path }),
                 downstream,
                 upstream,
                 to: to !== undefined,
@@ -341,7 +358,7 @@ export async function modelRunner(
           const [run, runs] = await Promise.all([
             kernel.db
               .selectFrom("pipeline_run")
-              .select("status")
+              .select(["status", "model_path", "pipeline", "trigger_detail"])
               .where("id", "=", id)
               .executeTakeFirstOrThrow(),
             kernel.db
@@ -353,6 +370,8 @@ export async function modelRunner(
           ]);
           return {
             pipelineRunId: id,
+            // What the run is titled by, as every place titles it (#812).
+            title: pipelineRunTitleText(run),
             status: run.status,
             models: range
               ? byModel(runs)

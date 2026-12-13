@@ -26,6 +26,7 @@ import { plannedWindow, runModel, runReadsOf } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
+import { folderTitles } from "./folders.js";
 import type { Kernel } from "./kernel.js";
 import { unsetSourceAbove, unsetSourceBlock, workspaceModelGraph } from "./models.js";
 
@@ -544,6 +545,12 @@ export async function startPipelineRun(
   const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
     await planPipelineRun(kernel, trx, start);
   const id = newId();
+  // A run of a whole pipeline keeps the title its folder had when it started (#812): its title
+  // does not change when the folder or its title is renamed later, as its path does not.
+  const pipelineTitle =
+    start.pipeline !== undefined
+      ? ((await folderTitles(trx, start.workspaceId)).get(start.pipeline) ?? null)
+      : null;
   await trx
     .insertInto("pipeline_run")
     .values({
@@ -559,7 +566,10 @@ export async function startPipelineRun(
       upstream: start.upstream ?? false,
       pipeline: start.pipeline ?? null,
       trigger_type: start.trigger.type,
-      trigger_detail: JSON.stringify(start.trigger.detail ?? {}),
+      trigger_detail: JSON.stringify({
+        ...(start.trigger.detail ?? {}),
+        ...(pipelineTitle ? { pipelineTitle } : {}),
+      }),
       started_by_type: start.startedBy.type,
       started_by_id: start.startedBy.id,
       started_from: start.from,

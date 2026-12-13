@@ -298,6 +298,22 @@ test("a backfill's flags are checked before anything is sent", async () => {
   expect(await said(["--slice", "day"])).toContain("--slice is for a backfill");
 });
 
+test("runs <id> of a pipeline names it by its title and path, not its first model (#812)", async () => {
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({
+        status: "succeeded",
+        model: "sales/clinics/daily_by_clinic",
+        pipeline: "sales",
+        pipelineTitle: "Sales",
+      }),
+      modelRuns: [modelRun("m1", "sales/clinics/daily_by_clinic", "succeeded")],
+    },
+  ];
+  const result = await cli(["runs", "pr1"]);
+  expect(result.out.split("\n")[0]).toBe("Pipeline run of the pipeline Sales (sales): succeeded");
+});
+
 test("runs <id> of a backfill says its range", async () => {
   pipelineReads = [
     {
@@ -536,6 +552,8 @@ test("--pipeline with --from backfills the pipeline and its sub-pipelines, and n
         model: "revenue/daily",
         models: ["revenue/daily", "revenue/forecast/next"],
         pipeline: "revenue",
+        // Named by its title, with its path (#812).
+        pipelineTitle: "Revenue",
         range,
       }),
     },
@@ -567,7 +585,7 @@ test("--pipeline with --from backfills the pipeline and its sub-pipelines, and n
     range: { from: "2026-03-01", to: "2026-03-02" },
   });
   expect(result.out).toBe(
-    "Pipeline run pr1: a backfill of the pipeline revenue and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 models: revenue/daily, revenue/forecast/next, 4 runs.",
+    "Pipeline run pr1: a backfill of the pipeline Revenue (revenue) and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 models: revenue/daily, revenue/forecast/next, 4 runs.",
   );
 });
 
@@ -590,6 +608,10 @@ test("--pipeline with --check names the sub-pipelines the backfill covers (#797)
             last: null,
           },
         ],
+        pipelines: [
+          { path: "revenue", title: "Revenue" },
+          { path: "revenue/forecast", title: "Forecast" },
+        ],
       },
     },
   };
@@ -605,7 +627,7 @@ test("--pipeline with --check names the sub-pipelines the backfill covers (#797)
   ]);
   expect(result.code).toBe(0);
   expect(result.out.split("\n")[0]).toBe(
-    "Would backfill the pipeline revenue and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 slices (at most 366), 4 model runs. Nothing was started.",
+    "Would backfill the pipeline Revenue (revenue) and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 slices (at most 366), 4 model runs. Nothing was started.",
   );
   expect(result.out).toContain("revenue/forecast/next: 2 slices, paused, so skipped.");
 });

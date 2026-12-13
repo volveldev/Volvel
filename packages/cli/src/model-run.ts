@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { runTitleText } from "@volvel/manifest";
 import {
   type ApiReply,
   type Io,
@@ -97,6 +98,8 @@ interface PipelineRun {
   models: string[];
   /** A run of a whole pipeline: its folder (#673). Absent from an older instance. */
   pipeline?: string | null;
+  /** That pipeline's title when the run started (#812). Absent from an older instance. */
+  pipelineTitle?: string | null;
   upstream?: boolean;
   error: string | null;
 }
@@ -238,6 +241,8 @@ interface Plan {
     running?: { pipelineRunId: string; since: string } | null;
     last: { written: number; slice: { from: string; to: string } | null } | null;
   }[];
+  /** The pipelines the models are in, with their titles (#763). Absent from an older instance. */
+  pipelines?: { path: string; title: string | null }[];
 }
 
 /** What a run of a model now would rewrite, as a check says it (#673). */
@@ -253,10 +258,15 @@ function rewrites(one: Plan["models"][number]): string {
 }
 
 /**
- * A pipeline and the sub-pipelines the paths are in (decision 0031 §7): "the pipeline revenue and
- * its sub-pipeline revenue/forecast". A run or a backfill of a pipeline covers its sub-pipelines.
+ * A pipeline and the sub-pipelines the paths are in (decision 0031 §7): "the pipeline Revenue
+ * (revenue) and its sub-pipeline revenue/forecast". A run or a backfill of a pipeline covers its
+ * sub-pipelines. The pipeline is named by its title and path, as every place names its run (#812).
  */
-export function pipelineWords(pipeline: string, paths: readonly string[]): string {
+export function pipelineWords(
+  pipeline: string,
+  paths: readonly string[],
+  title?: string | null,
+): string {
   const subs = [
     ...new Set(
       paths
@@ -264,8 +274,9 @@ export function pipelineWords(pipeline: string, paths: readonly string[]): strin
         .filter((folder) => folder.startsWith(`${pipeline}/`)),
     ),
   ].sort();
-  if (subs.length === 0) return `the pipeline ${pipeline}`;
-  return `the pipeline ${pipeline} and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${subs.join(", ")}`;
+  const named = runTitleText({ model: pipeline, pipeline, pipelineTitle: title ?? null });
+  if (subs.length === 0) return `the pipeline ${named}`;
+  return `the pipeline ${named} and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${subs.join(", ")}`;
 }
 
 /** A check's answer, a line for the run and one for each model. */
@@ -275,6 +286,7 @@ export function planLines(plan: Plan, pipeline?: string): string[] {
     ? pipelineWords(
         pipeline,
         plan.models.map((one) => one.path),
+        plan.pipelines?.find((one) => one.path === pipeline)?.title,
       )
     : undefined;
   const head = plan.range
@@ -425,7 +437,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     const paths = [...new Set(runs.map((one) => one.path))];
     const models = `${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}`;
     // A pipeline's run or backfill names the sub-pipelines it covers (#763, #797).
-    const of = pipeline ? pipelineWords(pipeline, paths) : undefined;
+    const of = pipeline ? pipelineWords(pipeline, paths, first.pipelineTitle) : undefined;
     io.out(
       first.range
         ? `Pipeline run ${first.id}: a backfill${of ? ` of ${of}` : ""}, ${rangeLine(first.range)}: ${models}, ${runs.length === 1 ? "1 run" : `${runs.length} runs`}.`
@@ -534,7 +546,7 @@ export async function showPipelineRun(
       ? `, a backfill, ${rangeLine(pipelineRun.range)}`
       : "";
   io.out(
-    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${pipelineRun.pipeline}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${runTitleText(pipelineRun)}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
   );
   for (const one of modelRuns) {
     io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
