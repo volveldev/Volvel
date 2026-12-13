@@ -1,16 +1,4 @@
 ---
-title: Operate
-icon: sliders-horizontal
-description: What is running, what ran, and what changes next.
-pages:
-  - runs
-  - events
-  - triggers
-  - approvals
-  - releases
-  - git-sync
-  - run-page
-  - pipeline-run
 moved_from:
   - operate/index
 ---

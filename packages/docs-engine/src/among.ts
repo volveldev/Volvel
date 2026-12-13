@@ -1,9 +1,9 @@
 import { walk } from "@volvel/markup";
 import { diataxisIssues, effectiveType } from "./diataxis.js";
 import { type DocEntry, type DocIssue, readPage } from "./page.js";
-import type { AboutKind } from "./schema.js";
+import type { AboutKind, FolderInfo } from "./schema.js";
 import { ABOUT_KINDS } from "./schema.js";
-import { crossIssues } from "./set.js";
+import { crossIssues, FOLDER_IN_INDEX, folderInIndexMessage } from "./set.js";
 
 /**
  * What is known of a page without its text: enough to check another page's
@@ -36,6 +36,13 @@ export interface AmongOptions {
   knownTerms?: Iterable<string>;
   /** Whether a resource is there. Left out, or answering nothing, it is not checked: a deploy says it. */
   resource?: (kind: AboutKind, path: string, column?: string) => boolean | undefined;
+  /**
+   * The file of the folder the page is in, when it has one: an index page takes its title and
+   * description from it, and its order is checked against the names in the folder.
+   */
+  folder?: FolderInfo | undefined;
+  /** The folder the app's pages are under in the workspace, for the words of a warning: `handbook`. */
+  root?: string;
 }
 
 /**
@@ -50,7 +57,11 @@ export function checkPageAmong(
   others: readonly PageIndex[],
   options: AmongOptions = {},
 ): { entry: DocEntry; issues: DocIssue[] } {
-  const { entry, issues } = readPage(path, source);
+  const { entry, issues } = readPage(
+    path,
+    source,
+    options.folder ? { folder: options.folder } : {},
+  );
   const error = (code: string, message: string, line = 1) => {
     issues.push({ path, line, column: 1, code, message, severity: "error" });
   };
@@ -60,22 +71,36 @@ export function checkPageAmong(
   // Where it is among the folders.
   const parts = path.split("/");
   const name = parts.at(-1) as string;
-  if (name === "index" && entry.frontmatter.pages) {
+  if (name === "index") {
     const folder = parts.slice(0, -1).join("/");
+    const inWorkspace = [options.root ?? "", folder].filter((one) => one !== "").join("/");
+    for (const key of ["pages", "icon"] as const) {
+      if (entry.frontmatter[key] === undefined) continue;
+      issues.push({
+        path,
+        line: 1,
+        column: 1,
+        code: FOLDER_IN_INDEX,
+        message: folderInIndexMessage(inWorkspace, key),
+        severity: "warning",
+      });
+    }
+    // Before 0.13 the page said the folder's order. It still does while the folder has no file.
+    const listed = options.folder ? undefined : entry.frontmatter.pages;
     const prefix = folder === "" ? "" : `${folder}/`;
     const names = new Set(
       rest
         .filter((one) => one.path.startsWith(prefix))
         .map((one) => one.path.slice(prefix.length).split("/")[0] as string),
     );
-    for (const listed of entry.frontmatter.pages) {
-      if (listed !== "index" && !names.has(listed)) {
+    for (const one of listed ?? []) {
+      if (one !== "index" && !names.has(one)) {
         issues.push({
           path,
           line: 1,
           column: 1,
-          code: "pages_unknown",
-          message: `pages: lists "${listed}", and there is no page or folder of that name in ${folder === "" ? "this folder" : folder}.`,
+          code: "order_unknown",
+          message: `pages: lists "${one}", and there is no page or folder of that name in ${inWorkspace === "" ? "this folder" : inWorkspace}.`,
           severity: "warning",
         });
       }

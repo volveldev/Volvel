@@ -1,0 +1,9 @@
+title: Apps
+schemaVersion: 1
+body:
+  description: How to write an app as code, run it while you write it, and follow the runs it starts.
+  icon: app-window
+  order:
+    - write-an-app
+    - run-an-app-while-you-write-it
+    - follow-a-run-from-an-app

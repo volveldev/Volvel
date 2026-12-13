@@ -1,0 +1,9 @@
+title: Explanation
+schemaVersion: 1
+body:
+  description: Why things work the way they do.
+  order:
+    - access
+    - assistant
+    - configure
+    - sso

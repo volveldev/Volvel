@@ -1,4 +1,5 @@
 import { newId, type ResourceMeta, sql } from "@volvel/db";
+import { buildApp, docsApps, FOLDER_IN_INDEX, type ResourceLike } from "@volvel/docs-engine";
 import {
   addressedStarts,
   type BundleManifest,
@@ -983,6 +984,16 @@ export async function deployBundle(
             : `the step ${node} of ${manifest.path} asks the group "${named}" to approve, and this tenant has no such group. Until it has, nobody in it can decide the step.`,
         });
       }
+    }
+  }
+
+  // A folder's own page that still says its order or its icon, as before 0.13 (decision 0031):
+  // read for one minor release, and said, with what moves it.
+  const resources = content.manifests as unknown as ResourceLike[];
+  for (const app of docsApps(resources)) {
+    for (const issue of buildApp(app, resources).issues) {
+      if (issue.code !== FOLDER_IN_INDEX) continue;
+      summary.warnings.push({ path: issue.path, message: issue.message });
     }
   }
 

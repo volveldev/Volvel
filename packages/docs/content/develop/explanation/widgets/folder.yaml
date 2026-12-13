@@ -1,0 +1,7 @@
+title: Widgets
+schemaVersion: 1
+body:
+  description: How a widget a tenant wrote runs, and what it can and cannot do.
+  icon: puzzle
+  order:
+    - how-widgets-are-kept-safe

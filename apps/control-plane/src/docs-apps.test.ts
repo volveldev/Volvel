@@ -882,6 +882,7 @@ describe("someone who writes documentation in the console, and is not a develope
       apps: [],
       removedApps: [],
       pages: [],
+      folders: [],
       issues: [],
       tables: [],
     });
@@ -1272,6 +1273,45 @@ describe("someone who writes documentation in the console, and is not a develope
     expect((await batch(nell, [{ path: "notes/x", source: text("title: X") }])).status).toBe(403);
     // Nothing of these is left over for the deploys that follow.
     for (const path of ["notes/index", "notes/b/index", "notes/b/one"]) {
+      expect((await wren.delete(`${devWs()}/drafts/${path}`)).status).toBe(204);
+    }
+  });
+
+  test("they write a folder's file, folder.yaml, beside its pages, and no other folder's (decision 0031)", async () => {
+    const batch = (who: Client, changes: object[]) =>
+      who.post(`${devWs()}/drafts/batch`, { changes });
+    const file = (path: string, title: string, body: object = {}) => ({
+      path: `${path}/folder`,
+      kind: "folder",
+      schemaVersion: 1,
+      title,
+      body,
+    });
+    // A new folder: its file with its title, and its own page with nothing in it, at once.
+    const made = await batch(wren, [
+      file("crew", "Crew guide", { description: "For the crew.", order: ["rota"] }),
+      { path: "crew/index", source: "" },
+      { path: "crew/rota", source: text("title: Rota") },
+    ]);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const listed = (await wren.get(`${devWs()}/docs`)).body;
+    expect(listed.folders).toContainEqual(
+      expect.objectContaining({
+        path: "crew",
+        title: "Crew guide",
+        description: "For the crew.",
+        order: ["rota"],
+        state: "new",
+      }),
+    );
+    // The folder's own page takes its title from the file.
+    expect(listed.pages.find((one: Any) => one.path === "crew/index")).toMatchObject({
+      title: "Crew guide",
+    });
+    // A folder that holds no pages is not documentation's: its file is refused to them.
+    expect((await batch(wren, [file("limits", "Limits")])).status).toBe(403);
+    // The file goes first: once its folder holds no pages, it is no longer theirs.
+    for (const path of ["crew/folder", "crew/rota", "crew/index"]) {
       expect((await wren.delete(`${devWs()}/drafts/${path}`)).status).toBe(204);
     }
   });

@@ -1,0 +1,8 @@
+title: The basics
+schemaVersion: 1
+body:
+  description: How the console treats what you type, who may do what, and what dev and production workspaces are.
+  order:
+    - saving-and-leaving
+    - what-you-may-do
+    - dev-and-production

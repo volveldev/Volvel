@@ -1,13 +1,3 @@
----
-title: Apps
-icon: app-window
-description: How to write an app as code, run it while you write it, and follow the runs it starts.
-pages:
-  - write-an-app
-  - run-an-app-while-you-write-it
-  - follow-a-run-from-an-app
----
-
 Guides for apps written in a tenant's repository.
 
 - [Write an app as code](write-an-app): lay out the folder, call `defineApp`, deploy, and say who may open it.

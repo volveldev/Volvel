@@ -1,0 +1,7 @@
+title: Queries, data sources and dashboards
+schemaVersion: 1
+body:
+  description: The SQL a query may contain, and how queries, data sources and dashboards are written as code.
+  order:
+    - sql-reference
+    - data-as-code

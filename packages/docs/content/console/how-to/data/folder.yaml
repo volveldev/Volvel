@@ -1,0 +1,11 @@
+title: Data
+schemaVersion: 1
+body:
+  description: How to work with tables, their rows and their files.
+  icon: database
+  order:
+    - table-rows
+    - table-definition
+    - row-rules
+    - retired-data
+    - files

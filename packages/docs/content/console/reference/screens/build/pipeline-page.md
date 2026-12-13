@@ -37,9 +37,13 @@ A model's card shows its path, a **Draft** mark, how it updates, in the words ev
 
 Pressing a card's name chooses it and opens its panel; the arrow keys move between the cards in run order, and :kbd[Enter] chooses one. The canvas has **Zoom in**, **Zoom out**, **Fit in view** and **Actual size**.
 
+#### Sub-pipelines
+
+A sub-pipeline is a folder of models inside this pipeline's folder. See [How pipelines work](../../../explanation/pipelines/how-pipelines-work#sub-pipelines). Each sub-pipeline is a group in the **Models, in run order** column, at the place of its first model in run order. A closed group shows the sub-pipeline's title and path, "Sub-pipeline · *n* models" and the worst status of its models. The cards outside it are beside it, and a line into any of its models goes to the group. Press the group's name to open it. It grows down in place, and shows its models and its own sub-pipelines in run order, in a dashed frame. Nothing above it moves. The address keeps the groups that are open (`?open=`), so a reload shows them open.
+
 ### The list
 
-The list is in run order. Choosing a row opens the panel.
+The list is in run order. Choosing a row opens the panel. A sub-pipeline is a row with its title, its path and "Sub-pipeline · *n* models". Choosing it opens it, and its models are rows under it.
 
 | Column | What it shows |
 | --- | --- |
@@ -72,12 +76,14 @@ The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower
 
 | Choice | What it says it will do |
 | --- | --- |
-| **Run the pipeline** | "2 models, vetbase/visits first", and how many of them are paused and skipped. |
+| **Run the pipeline** | "2 models, vetbase/visits first", and how many of them are paused and skipped. A pipeline with sub-pipelines says how many: "4 models with 1 sub-pipeline, revenue/daily_by_clinic first". |
 | **Run this model** | What it rewrites: "Rewrites Dec 6 to now, about 40 rows", or that it replaces its table. |
 | **Run what it reads, then it** | "vetbase/visits first, then this one". |
 | **Run it and what reads it** | The models after it, or "No model reads it, so it runs alone". |
 | **Run a full refresh…** | For a model that reads only new rows: "Reads every row and replaces its table whole". |
 | **Backfill…** | On a model: "Rewrites the days you pick, in UTC"; on the heading: "Rewrites the days you pick, in UTC, then what reads them". It opens the backfill grid, as [the model editor](model-editor#backfill) and [the derived table](../data/derived-table) do: months, weeks or days, in UTC. On the heading it backfills the pipeline's first model and what reads it. |
+
+A run of the pipeline runs its sub-pipelines too. Its plan groups the models by pipeline and sub-pipeline, each with its title and its count ("2 models · 1 skipped"). A model that a pause holds says "Paused, so a run skips it", or "Paused with *folder*, so a run skips it" when a pipeline above it is paused. The button says how many models run: **Run 4 models**.
 
 A choice the instance would refuse is grayed out, with its reason. While a run is going it says "Running since 03:36 · Open the run", and opens that run. Choosing one shows the plan, each model with what its run rewrites, then **Run** or **Run N models** starts it and says "Started a run of N models." with **Open the run**. A run runs what is deployed: a draft says so. Without `model_run:write`, **Run** is disabled and says why.
 
@@ -91,7 +97,7 @@ The pipeline's runs, newest first: the [Runs](../operate/runs) list kept to this
 | --- | --- |
 | **Description** | What the pipeline is for, edited in place as on the heading, up to 500 characters. Its foot says "Writes pipeline.yaml · description". |
 | **Lives in** | **Repository**, **Console** or **Both**, with how many files are in each, and **Take over** for a pipeline the repository keeps. It takes the `pipeline.yaml` alone: each model is taken over in its editor. |
-| **Pause** | **Pause this pipeline**: "Its schedules and inputs-changed starts wait. Run still runs." Once paused it says who paused it and when. A pipeline held by a paused workspace says "It waits now because this workspace is paused. Resuming the workspace starts it again." |
+| **Pause** | **Pause this pipeline**: "Its schedules and inputs-changed starts wait. Run still runs." Once paused it says who paused it and when. A pipeline held by a paused workspace says "It waits now because this workspace is paused. Resuming the workspace starts it again." A sub-pipeline whose parent is paused has the switch on and grayed out, and says "Paused with its parent, *Revenue*", with a link to the parent. The heading says the same. |
 
 ## States
 

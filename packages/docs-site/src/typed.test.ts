@@ -20,7 +20,9 @@ const doc = (path: string, frontmatter: string, body: string) => ({
 });
 const steps = ":::steps\n1. Open it.\n2. Save it.\n:::\n";
 const resources = [
-  doc("shop/index", "title: Shop\npages: [orders]", "Welcome.\n"),
+  // Each folder's order is in its file, folder.yaml (decision 0031).
+  { kind: "folder", path: "shop/folder", title: "Shop", body: { order: ["orders"] } },
+  doc("shop/index", "title: Shop", "Welcome.\n"),
   doc(
     "shop/orders/index",
     "title: Orders\ndescription: Taking and refunding orders.",

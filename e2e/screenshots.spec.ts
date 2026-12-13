@@ -210,10 +210,7 @@ test("the pictures the documentation shows are taken @fernhill @docs @assistant"
   });
   const pages: Record<string, string> = {
     "handbook/index": source("title: Shop handbook", "Start with [refunds](support/refunds).\n"),
-    "handbook/support/index": source(
-      "title: Customer support\npages: [refunds, returns]",
-      "When a customer writes in.\n",
-    ),
+    "handbook/support/index": source("title: Customer support", "When a customer writes in.\n"),
     "handbook/support/refunds": source(
       "title: Refund an order\ndescription: Full and partial refunds.\nextends: [data-tables]\nabout:\n  - table: orders",
       "# Before you start\n\nCheck the order's :term[status]{table=orders column=status}.\n\n:::alert[Mind the limit]{type=warning}\nA refund over 500 needs a second person.\n:::\n\n:::steps\n1. Find the order.\n2. Refund it to the card it was paid with.\n:::\n",
@@ -227,6 +224,13 @@ test("the pictures the documentation shows are taken @fernhill @docs @assistant"
       body: { source: text },
     });
   }
+  // The folder's title and order, in its folder.yaml (decision 0031).
+  await call(page, "PUT", `${W}/drafts/handbook/support/folder`, {
+    kind: "folder",
+    schemaVersion: 1,
+    title: "Customer support",
+    body: { order: ["refunds", "returns"] },
+  });
   await call(page, "PUT", `${W}/drafts/help`, {
     kind: "app",
     schemaVersion: 1,

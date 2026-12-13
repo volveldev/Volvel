@@ -1,0 +1,9 @@
+title: Widgets
+schemaVersion: 1
+body:
+  description: Choose what a widget shows, bring in columns of another table, chart rows and run an action from a row.
+  order:
+    - choose-what-a-widget-shows
+    - show-columns-from-another-table
+    - chart-your-rows
+    - run-an-action-from-a-widget

@@ -1,0 +1,7 @@
+title: Instance screens
+schemaVersion: 1
+body:
+  description: What the instance's screens leave out, and where the way round is.
+  icon: server
+  order:
+    - what-is-not-there

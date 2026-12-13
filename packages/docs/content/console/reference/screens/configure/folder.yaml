@@ -1,0 +1,11 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: "The five Configure screens of a workspace: connections, variables, secrets, alerts and workspace settings."
+  icon: wrench
+  order:
+    - connections
+    - variables
+    - secrets
+    - alerts
+    - settings

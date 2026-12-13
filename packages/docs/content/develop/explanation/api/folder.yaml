@@ -1,0 +1,9 @@
+title: The API
+schemaVersion: 1
+body:
+  description: How the API tells who is calling, how it limits callers, how it changes, and how SCIM provisioning works.
+  order:
+    - how-the-api-knows-who-is-calling
+    - how-rate-limits-work
+    - how-the-api-changes
+    - how-scim-works

@@ -27,18 +27,33 @@ const doc = (path: string, frontmatter: string, body = "Words.\n") => ({
 });
 
 const resources = [
+  // Each folder's order is in its file, folder.yaml (decision 0031).
+  {
+    kind: "folder",
+    path: "handbook/folder",
+    title: "Handbook",
+    body: { order: ["guide", "support"] },
+  },
+  {
+    kind: "folder",
+    path: "handbook/guide/folder",
+    title: "Guide",
+    body: { order: ["components", "fresh"] },
+  },
+  {
+    kind: "folder",
+    path: "handbook/support/folder",
+    title: "Customer support",
+    body: { order: ["refunds"] },
+  },
   { kind: "table", path: "orders", body: { columns: { status: { type: "text" } } } },
   doc(
     "handbook/index",
-    "title: Handbook\ndescription: How the shop runs.\npages: [guide, support]",
+    "title: Handbook\ndescription: How the shop runs.",
     "Welcome. Start with [the guide](guide/components) or [refunds](support/refunds).\n",
   ),
   doc("handbook/glossary", "title: Glossary\ndescription: Words we use.", "::glossary\n"),
-  doc(
-    "handbook/guide/index",
-    "title: Guide\ndescription: Every component.\npages: [components, fresh]",
-    "::pages\n",
-  ),
+  doc("handbook/guide/index", "title: Guide\ndescription: Every component.", "::pages\n"),
   doc(
     "handbook/guide/components",
     [
@@ -122,10 +137,7 @@ const resources = [
     ].join("\n"),
   ),
   doc("handbook/guide/fresh", "title: Fresh page\ndescription: Brand new.", "# Hello\n\nNew.\n"),
-  doc(
-    "handbook/support/index",
-    "title: Customer support\ndescription: Refunds and returns.\npages: [refunds]",
-  ),
+  doc("handbook/support/index", "title: Customer support\ndescription: Refunds and returns."),
   doc(
     "handbook/support/refunds",
     "title: Refund an order\ndescription: Full and partial refunds.\ntopic: support-refunds",

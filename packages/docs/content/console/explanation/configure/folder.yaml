@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: Why code declares a name and each workspace sets the rest.
+  order:
+    - how-a-connection-gets-set-up

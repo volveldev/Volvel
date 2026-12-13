@@ -5,7 +5,12 @@ import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { runClone } from "../kernel/tenancy/clone.js";
-import { deleteTenant, deleteWorkspace, removeStored } from "../kernel/tenancy/remove.js";
+import {
+  deleteTenant,
+  deleteWorkspace,
+  deletingOnce,
+  removeStored,
+} from "../kernel/tenancy/remove.js";
 import { listOf } from "../pagination.js";
 import {
   AnyObject,
@@ -249,7 +254,8 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "Its resources, bindings, secrets, run history, custom tables and files are removed " +
             "for good. Send the workspace's slug as `confirm`. Refused while runs are in " +
-            "progress. A production workspace also needs `workspace_production:write`, which " +
+            "progress, and when its work writes at the same moment: then nothing is deleted, " +
+            "and the request can be sent again. A production workspace also needs `workspace_production:write`, which " +
             "no wildcard gives: a role has it only when it lists it by name.",
           tags: ["tenancy"],
           params: WorkspaceParams,
@@ -288,8 +294,10 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceId: params.w,
           });
         }
-        const keys = await ctx.mutate((trx, audit) =>
-          deleteWorkspace(kernel, trx, audit, workspace, { production }),
+        const keys = await deletingOnce("workspace", () =>
+          ctx.mutate((trx, audit) =>
+            deleteWorkspace(kernel, trx, audit, workspace, { production }),
+          ),
         );
         await removeStored(kernel, keys);
         return reply.code(204).send(null);
@@ -306,7 +314,9 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "For operators. Every workspace, resource, secret, custom table and file of the " +
             "tenant is removed for good. Export the tenant first if anything should be kept. " +
             "Its audit entries stay, and so do its members' accounts. Send the tenant's slug " +
-            "as `confirm`. Refused while runs are in progress. When the tenant's own database " +
+            "as `confirm`. Refused while runs are in progress, and when its work writes at the " +
+            "same moment: then nothing is deleted, and the request can be sent again. When " +
+            "the tenant's own database " +
             "cannot be reached the answer is 503 `data_location_unavailable`; send " +
             "`tablesLeftBehind: true` as a second confirmation to delete the tenant anyway, " +
             "leaving its tables in that database, which the entry names.",
@@ -329,10 +339,12 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (body.confirm !== tenant.slug) {
           throw badRequest("To delete this tenant, send its slug as confirm.");
         }
-        const keys = await ctx.mutate((trx, audit) =>
-          deleteTenant(kernel, trx, audit, params.t, {
-            ...(body.tablesLeftBehind ? { tablesLeftBehind: true } : {}),
-          }),
+        const keys = await deletingOnce("tenant", () =>
+          ctx.mutate((trx, audit) =>
+            deleteTenant(kernel, trx, audit, params.t, {
+              ...(body.tablesLeftBehind ? { tablesLeftBehind: true } : {}),
+            }),
+          ),
         );
         kernel.data.forgetTenant(params.t);
         await removeStored(kernel, keys);

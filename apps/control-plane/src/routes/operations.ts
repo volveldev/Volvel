@@ -280,7 +280,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             folder: Type.Optional(
               Type.String({
                 maxLength: 255,
-                description: "Only model runs that ran a model in this folder (a pipeline).",
+                description:
+                  "Only model runs that ran a model in this folder or a folder under it (a pipeline and its sub-pipelines).",
               }),
             ),
             table: Type.Optional(

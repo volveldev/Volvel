@@ -234,20 +234,28 @@ describe("upstream", () => {
 });
 
 describe("a pipeline", () => {
-  test("runs each model in its folder in run order, and nothing outside it", async () => {
+  test("runs each model in its folder and its sub-pipelines in run order, and nothing outside it", async () => {
     const asked = await start({ pipeline: "revenue" });
     expect(asked).toMatchObject({
       model: "revenue/daily_by_clinic",
-      models: ["revenue/daily_by_clinic", "revenue/clinic_summary"],
       pipeline: "revenue",
       upstream: false,
     });
+    // revenue/extra is a sub-pipeline of revenue: its model runs too (decision 0031 §7).
+    expect([...asked.models].sort()).toEqual([
+      "revenue/clinic_summary",
+      "revenue/daily_by_clinic",
+      "revenue/extra/top",
+    ]);
     await drain();
     const after = await pipelineRun(asked.id);
     expect(after.pipelineRun.status).toBe("succeeded");
-    expect(after.modelRuns.map((one) => one.path)).toEqual([
-      "revenue/daily_by_clinic",
+    const order = after.modelRuns.map((one) => one.path);
+    expect(order[0]).toBe("revenue/daily_by_clinic");
+    expect([...order].sort()).toEqual([
       "revenue/clinic_summary",
+      "revenue/daily_by_clinic",
+      "revenue/extra/top",
     ]);
   });
 
@@ -272,17 +280,21 @@ describe("a pipeline", () => {
     expect(paused.status, JSON.stringify(paused.body)).toBeLessThan(300);
     try {
       const plan = await check({ pipeline: "revenue" });
-      expect(plan.models.map((one: Any) => [one.path, one.paused])).toEqual([
-        ["revenue/daily_by_clinic", false],
-        ["revenue/clinic_summary", true],
-      ]);
+      const said = (models: Any[], key: string) =>
+        Object.fromEntries(models.map((one: Any) => [one.path, one[key]]));
+      expect(said(plan.models, "paused")).toEqual({
+        "revenue/daily_by_clinic": false,
+        "revenue/clinic_summary": true,
+        "revenue/extra/top": false,
+      });
       const asked = await start({ pipeline: "revenue" });
       await drain();
       const after = await pipelineRun(asked.id);
-      expect(after.modelRuns.map((one) => [one.path, one.status])).toEqual([
-        ["revenue/daily_by_clinic", "succeeded"],
-        ["revenue/clinic_summary", "skipped"],
-      ]);
+      expect(said(after.modelRuns, "status")).toEqual({
+        "revenue/daily_by_clinic": "succeeded",
+        "revenue/clinic_summary": "skipped",
+        "revenue/extra/top": "succeeded",
+      });
     } finally {
       await alice.delete(`${ws()}/models/pauses/revenue/clinic_summary`);
     }

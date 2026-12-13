@@ -20,6 +20,7 @@ import {
   cancelPipelineRun,
   checkPipelineRun,
   coveredBy,
+  heldBy,
   modelInputsChanged,
   retryPipelineRun,
   runModels,
@@ -115,7 +116,15 @@ const PlanSchema = Type.Object({
       slices: Type.Union([Type.Integer(), Type.Null()], {
         description: "How many of its slices run; null for a model that runs once, whole.",
       }),
+      pipeline: Type.String({
+        description:
+          "The pipeline it is in: its folder, empty at the top. A run of a pipeline runs its sub-pipelines' models too, so each says which it is in.",
+      }),
       paused: Type.Boolean({ description: "A pause holds it, so it would be skipped." }),
+      heldBy: Type.Union([Type.String(), Type.Null()], {
+        description:
+          "The pause that holds it: its own path, or the paused folder above it (a parent pipeline's pause holds its sub-pipelines). Null when none does.",
+      }),
       window: Type.Union(
         [
           Type.Object({
@@ -162,6 +171,21 @@ const PlanSchema = Type.Object({
   runningRun: Type.Union([Type.Object({ id: Id, since: Time }), Type.Null()], {
     description: "That run's pipeline run, and since when it has run.",
   }),
+  pipelines: Type.Array(
+    Type.Object({
+      path: Type.String({ description: "Its folder, which is its path." }),
+      title: Type.Union([Type.String(), Type.Null()], {
+        description: "The title its `folder.yaml` gives it, or null.",
+      }),
+      parent: Type.Union([Type.String(), Type.Null()], {
+        description: "The pipeline it is a sub-pipeline of, or null at the top.",
+      }),
+    }),
+    {
+      description:
+        "Each pipeline the run's models are in, and every pipeline above them, in the order of the tree: the console groups the models by them.",
+    },
+  ),
 });
 
 export const PipelineRunSchema = Type.Object({
@@ -180,7 +204,7 @@ export const PipelineRunSchema = Type.Object({
   }),
   pipeline: Type.Union([Type.String(), Type.Null()], {
     description:
-      "A run of a whole pipeline: the folder whose models it ran. A retry of it runs the models in that folder then. Null for a run of models.",
+      "A run of a whole pipeline: the folder whose models it ran, with the models of every folder under it (its sub-pipelines). A retry of it runs the models in that folder and under it then. Null for a run of models.",
   }),
   trigger: Type.Union([
     Type.Literal("manual"),
@@ -629,6 +653,18 @@ export const pipelineRoutes =
         from pipeline_run p left join bundle b on b.id = p.bundle_id
         where p.workspace_id = ${w}`;
 
+    /**
+     * The pipelines a check's models are in, and those above them, with their titles: the
+     * console's confirmation groups the models by them (decision 0031 §7).
+     */
+    const planPipelines = async (w: string, models: readonly { pipeline: string }[]) => {
+      const folders = [...new Set(models.map((one) => one.pipeline))];
+      const all = await workspacePipelines(db, w, folders);
+      return all
+        .filter((one) => folders.some((folder) => coveredBy(folder, one.path)))
+        .map((one) => ({ path: one.path, title: one.title, parent: one.parent }));
+    };
+
     const onePipelineRun = async (w: string, id: string) => {
       const found = await sql<PipelineRow>`${pipelineRows(w)} and p.id = ${id}`.execute(db);
       const row = found.rows[0];
@@ -650,10 +686,13 @@ export const pipelineRoutes =
             "they are); with both, the whole line through it. With `to`, only the models on a " +
             "path from it to those named; it goes with neither `downstream` nor `upstream`.\n\n" +
             "With `pipeline` (a folder's path) in place of `model`, every deployed model in that " +
-            "folder runs, in the order they read each other. A model of it that reads a model " +
-            "outside the folder does not run that one: it reads its table as it is. With " +
-            "`downstream`, the models outside it that read its models run after them. A paused " +
-            "model of the pipeline is skipped, and a check says so. A pipeline takes no " +
+            "folder and in every folder under it (its sub-pipelines) runs, in one pipeline run, " +
+            "in the order they read each other across all of them: a parent's model that reads " +
+            "a sub-pipeline's model runs after it, and the other way round. A model of it that " +
+            "reads a model outside the folder does not run that one: it reads its table as it " +
+            "is. With `downstream`, the models outside it that read its models run after them. " +
+            "A paused model of the pipeline, or a model of a paused sub-pipeline, is skipped, " +
+            "and a check says so, with the pause that holds it (`heldBy`). A pipeline takes no " +
             "`upstream`, `to` or `range`.\n\n" +
             "Each model runs once the models it reads in the same run have " +
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
@@ -676,7 +715,9 @@ export const pipelineRoutes =
             "the model's last comparable run wrote, as a guide. Each model says what a run of it " +
             "now would rewrite: its `window`, worked out as the run works it out, or `whole` for " +
             "a table replaced whole. A model with a run queued or running says so in `running`: " +
-            "one run of a model runs at a time, so a start waits for it.",
+            "one run of a model runs at a time, so a start waits for it. Each model says the " +
+            "pipeline it is in (`pipeline`), and `pipelines` lists those pipelines and the ones " +
+            "above them, with their titles, so a run of a pipeline is shown by sub-pipeline.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -692,7 +733,7 @@ export const pipelineRoutes =
                 pattern: PATH_PATTERN,
                 maxLength: 255,
                 description:
-                  "A pipeline to run whole, by its folder's path: each of its models, in run order. Not with `model`.",
+                  "A pipeline to run whole, by its folder's path: each of its models and its sub-pipelines' models, in run order. Not with `model`.",
               }),
             ),
             downstream: Type.Optional(
@@ -791,6 +832,7 @@ export const pipelineRoutes =
               runningRun: plan.runningRun
                 ? { id: plan.runningRun.id, since: iso(plan.runningRun.since) }
                 : null,
+              pipelines: await planPipelines(params.w, plan.models),
             },
           });
         }
@@ -984,21 +1026,21 @@ export const pipelineRoutes =
       },
       async ({ ctx, params }) => {
         await onePipelineRun(params.w, params.id);
-        await ctx.mutate(async (_trx, audit) => {
-          const cancelled = await cancelPipelineRun(kernel, params.id);
-          // One that had ended is left as it was: nothing changed.
-          if (!cancelled) {
-            ctx.mutated = true;
-            return;
-          }
-          await audit({
-            action: "pipeline_run.cancelled",
-            targetType: "pipeline_run",
-            targetId: params.id,
-            tenantId: params.t,
-            workspaceId: params.w,
-          });
-        });
+        // The cancel commits in its own transaction. One that had ended is left as it was:
+        // nothing changed and nothing is recorded. Inside the one write path, that was a change
+        // with no entry, refused with a 500 (#786).
+        const cancelled = await cancelPipelineRun(kernel, params.id);
+        if (!cancelled) ctx.mutated = true;
+        else
+          await ctx.mutate((_trx, audit) =>
+            audit({
+              action: "pipeline_run.cancelled",
+              targetType: "pipeline_run",
+              targetId: params.id,
+              tenantId: params.t,
+              workspaceId: params.w,
+            }),
+          );
         return { pipelineRun: await onePipelineRun(params.w, params.id) };
       },
     );
@@ -1146,6 +1188,10 @@ export const pipelineRoutes =
         ],
         { description: "What holds it, widest first." },
       ),
+      pausedByFolder: Type.Union([Type.String(), Type.Null()], {
+        description:
+          'With `pausedBy: "folder"`: the paused folder that holds it, the nearest above it. A pause of a pipeline holds its sub-pipelines, so this may be a parent\'s folder. Null otherwise.',
+      }),
       nextRunAt: {
         ...NullableTime,
         description:
@@ -1206,7 +1252,7 @@ export const pipelineRoutes =
               models: Type.Array(Facts),
               pipelines: Type.Array(PipelineSchema, {
                 description:
-                  "Each pipeline, with what its `folder.yaml` says. With `model`, the one it is in.",
+                  "Each pipeline, with what its `folder.yaml` says, its parent and its sub-pipelines. With `model`, the one it is in and those above it.",
               }),
             }),
           },
@@ -1259,9 +1305,9 @@ export const pipelineRoutes =
           pausedFolders: folderPauses,
           pipelinePauses,
           models: [],
-          // With `model`, the pipeline it is in; without, every one.
+          // With `model`, the pipeline it is in and those above it; without, every one.
           pipelines: query.model
-            ? pipelines.filter((one) => nodes.some((node) => node.folder === one.path))
+            ? pipelines.filter((one) => nodes.some((node) => coveredBy(node.folder, one.path)))
             : pipelines,
         };
         if (paths.length === 0) return empty;
@@ -1362,7 +1408,8 @@ export const pipelineRoutes =
             const good = succeeded.rows.find((one) => one.model_path === node.path)?.at ?? null;
             const within = body?.freshness?.withinSeconds ?? null;
             const own = pauses.some((one) => one.node_id === "" && one.path === node.path);
-            const folder = folderPauses.some((one) => coveredBy(node.path, one));
+            const holding = heldBy([node.path], folderPauses).get(node.path);
+            const folder = holding !== undefined;
             const pausedBy = instance
               ? ("instance" as const)
               : settings.triggers_paused
@@ -1452,6 +1499,7 @@ export const pipelineRoutes =
               // trigger has nothing held, though `pausedBy` says what would hold it.
               paused: pausedBy !== null && triggers.some((one) => one !== "manual"),
               pausedBy,
+              pausedByFolder: pausedBy === "folder" ? (holding ?? null) : null,
               nextRunAt: nextRuns[0] ? iso(nextRuns[0]) : null,
               nextRuns: nextRuns.map(iso),
               waitsForInputs: triggers.includes("inputs"),

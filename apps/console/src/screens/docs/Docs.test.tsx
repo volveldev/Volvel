@@ -31,11 +31,9 @@ const link = "/t/acme/workspaces/dev";
 const text = (frontmatter: string, body = "Words.\n") => `---\n${frontmatter}\n---\n\n${body}`;
 
 const sources: Record<string, string> = {
-  "handbook/index": text(
-    "title: Handbook\npages: [support]",
-    "Start with [refunds](support/refunds).\n",
-  ),
-  "handbook/support/index": text("title: Customer support\npages: [returns, refunds]"),
+  "handbook/index": text("title: Handbook", "Start with [refunds](support/refunds).\n"),
+  // A folder's own page that says nothing of itself: it takes its folder's title.
+  "handbook/support/index": "Words.\n",
   "handbook/support/refunds": text(
     "title: Refund an order\ntopic: support-refunds\nterms:\n  - id: rma\n    term: RMA\n    short: A return authorisation.",
     "Ask for the :term[RMA]{id=rma}, then see [returns](returns#by-post).\n\nThe :term[status]{table=orders column=status} column says where it is.\n",
@@ -60,6 +58,18 @@ const page = (path: string, title: string, more: object = {}) => ({
   ...more,
 });
 
+const folderFile = (path: string, title: string, order: string[], more: object = {}) => ({
+  path,
+  title,
+  description: null,
+  icon: null,
+  order,
+  state: "deployed" as const,
+  file: null,
+  revision: null,
+  ...more,
+});
+
 const list = (): DocsList => ({
   apps: [
     {
@@ -76,9 +86,9 @@ const list = (): DocsList => ({
     },
   ],
   pages: [
-    page("handbook/index", "Handbook", { pages: ["support"] }),
+    page("handbook/index", "Handbook"),
     page("handbook/faq", "Questions"),
-    page("handbook/support/index", "Customer support", { pages: ["returns", "refunds"] }),
+    page("handbook/support/index", "Customer support"),
     page("handbook/support/refunds", "Refund an order", {
       topic: "support-refunds",
       state: "changed",
@@ -90,6 +100,11 @@ const list = (): DocsList => ({
       file: "docs/handbook/support/returns.md",
     }),
     page("handbook/ops/closing/checklist", "Closing checklist", { state: "new", revision: 1 }),
+  ],
+  // Each folder's title and order are in its file, folder.yaml (decision 0031).
+  folders: [
+    folderFile("handbook", "Handbook", ["support"]),
+    folderFile("handbook/support", "Customer support", ["returns", "refunds"], { revision: 2 }),
   ],
   tables: [],
 });
@@ -355,10 +370,15 @@ describe("the Documentation screen", () => {
       ),
       revision: 3,
     });
-    // The folder it left no longer lists it, and a link to it follows it.
-    expect(changes.find((one) => one.path === "handbook/support/index")?.source).toBe(
-      text("title: Customer support\npages:\n  - returns"),
-    );
+    // The folder it left no longer lists it, in its file, and a link to it follows it.
+    expect(changes.find((one) => one.path === "handbook/support/folder")).toEqual({
+      path: "handbook/support/folder",
+      kind: "folder",
+      schemaVersion: 1,
+      title: "Customer support",
+      body: { order: ["returns"] },
+      revision: 2,
+    });
     expect(changes.find((one) => one.path === "handbook/index")?.source).toContain(
       "[refunds](ops/refunds)",
     );
@@ -391,9 +411,10 @@ describe("the Documentation screen", () => {
     await waitFor(() => expect(batches()).toHaveLength(1));
     const changes = batches()[0]?.body?.changes as { path: string; to?: string; source?: string }[];
     expect(changes.find((one) => one.path === "handbook/faq")?.to).toBe("handbook/support/faq");
-    expect(changes.find((one) => one.path === "handbook/support/index")?.source).toContain(
-      "pages:\n  - returns\n  - refunds\n  - faq",
-    );
+    expect(changes.find((one) => one.path === "handbook/support/folder")).toMatchObject({
+      kind: "folder",
+      body: { order: ["returns", "refunds", "faq"] },
+    });
   });
 
   test("a row is renamed in place, its title and its file's name together", async () => {
@@ -420,10 +441,57 @@ describe("the Documentation screen", () => {
     expect(changes.find((one) => one.path === "handbook/support/refunds")?.source).toContain(
       "title: Refund or exchange an order",
     );
-    // Its folder lists it by its new name.
-    expect(changes.find((one) => one.path === "handbook/support/index")?.source).toContain(
-      "  - refund-or-exchange",
-    );
+    // Its folder's file lists it by its new name.
+    expect(changes.find((one) => one.path === "handbook/support/folder")).toMatchObject({
+      body: { order: ["returns", "refund-or-exchange"] },
+    });
+  });
+
+  test("a folder whose own page still says pages: and icon: has them moved into its file at its next change of order, in one batch", async () => {
+    routes[`GET /api/v1${root}/docs`] = () => {
+      const before = list();
+      before.folders = (before.folders ?? []).filter((one) => one.path !== "handbook/support");
+      const legacy =
+        "---\ntitle: Customer support\nicon: headset\npages: [returns, refunds]\n---\n\nWords.\n";
+      before.pages = before.pages.map((one) =>
+        one.path === "handbook/support/index" ? { ...one, source: legacy } : one,
+      );
+      return [200, before];
+    };
+    docs();
+    const dragged = await row("Questions");
+    fireEvent.dragStart(dragged, { dataTransfer: dataTransfer() });
+    const onto = await row("Refund an order");
+    fireEvent.dragOver(onto, { dataTransfer: dataTransfer() });
+    fireEvent.drop(onto, { dataTransfer: dataTransfer() });
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    const changes = batches()[0]?.body?.changes as { path: string; source?: string }[];
+    expect(changes.find((one) => one.path === "handbook/support/folder")).toEqual({
+      path: "handbook/support/folder",
+      kind: "folder",
+      schemaVersion: 1,
+      title: "Customer support",
+      body: { icon: "headset", order: ["returns", "refunds", "faq"] },
+    });
+    expect(changes.find((one) => one.path === "handbook/support/index")?.source).toBe("Words.\n");
+  });
+
+  test("a folder's icon is edited from its menu, and saved in its file", async () => {
+    docs();
+    fireEvent.click(await screen.findByRole("button", { name: "More for Customer support" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Edit icon/ }));
+    expect(await answer("Save", "life-buoy")).toContain("folder.yaml");
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    expect(batches()[0]?.body?.changes).toEqual([
+      {
+        path: "handbook/support/folder",
+        kind: "folder",
+        schemaVersion: 1,
+        title: "Customer support",
+        body: { icon: "life-buoy", order: ["returns", "refunds"] },
+        revision: 2,
+      },
+    ]);
   });
 
   test("F2 renames the page that is open when focus is not in the tree", async () => {
@@ -444,7 +512,7 @@ describe("the Documentation screen", () => {
     expect(batches()).toHaveLength(0);
   });
 
-  test("a folder is made in place, as its own page with nothing written in it", async () => {
+  test("a folder is made in place, as its file with its title and its own page with nothing written in it", async () => {
     docs();
     fireEvent.click(await screen.findByRole("button", { name: "New folder" }));
     const title = await screen.findByLabelText("Folder title");
@@ -454,7 +522,16 @@ describe("the Documentation screen", () => {
     fireEvent.keyDown(title, { key: "Enter" });
     await waitFor(() => expect(batches()).toHaveLength(1));
     expect(batches()[0]?.body).toEqual({
-      changes: [{ path: "staff-guide/index", source: "---\ntitle: Staff guide\n---\n" }],
+      changes: [
+        {
+          path: "staff-guide/folder",
+          kind: "folder",
+          schemaVersion: 1,
+          title: "Staff guide",
+          body: {},
+        },
+        { path: "staff-guide/index", source: "" },
+      ],
     });
   });
 
@@ -474,7 +551,14 @@ describe("the Documentation screen", () => {
     fireEvent.keyDown(title, { key: "Enter" });
     await waitFor(() => expect(batches()).toHaveLength(1));
     expect(batches()[0]?.body?.changes).toEqual([
-      { path: "handbook/support/disputes/index", source: "---\ntitle: Disputes\n---\n" },
+      {
+        path: "handbook/support/disputes/folder",
+        kind: "folder",
+        schemaVersion: 1,
+        title: "Disputes",
+        body: {},
+      },
+      { path: "handbook/support/disputes/index", source: "" },
     ]);
 
     fireEvent.click(await screen.findByRole("button", { name: "More for Ops" }));

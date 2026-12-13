@@ -289,11 +289,16 @@ export interface WorkspacePipeline {
   keptIn: "console" | "repository" | null;
   /** Whether a draft changes its file. Only with `drafts`. */
   draft: boolean;
+  /** The pipeline it is a sub-pipeline of: the folder above it. Null at the top. */
+  parent: string | null;
+  /** Its sub-pipelines: the pipelines directly under it, in the order of their paths. */
+  children: string[];
 }
 
 /**
- * The workspace's pipelines: each folder that has models, with what its `folder.yaml` says
- * (decisions 0027 and 0031). The models at the top of the workspace are in no pipeline. With
+ * The workspace's pipelines: each folder with a model in it or in a folder under it, with what
+ * its `folder.yaml` says, its parent and its sub-pipelines (decisions 0027 and 0031), in the order
+ * of the tree. The models at the top of the workspace are in no pipeline. With
  * `drafts`, as they will be once the drafts are deployed, and `folders` are the graph's with
  * drafts; a folder file drafted over a folder with nothing in it yet is a new pipeline's, and is
  * one too (New pipeline).
@@ -376,20 +381,43 @@ export async function workspacePipelines(
       if (!held.some((row) => row.path.startsWith(`${one.folder}/`))) paths.add(one.folder);
     }
   }
-  return [...paths]
-    .sort((a, b) => a.localeCompare(b))
-    .map((path) => {
-      const file = files.get(path);
-      const description = file?.body.description;
-      return {
-        path,
-        title: file?.title?.trim() ? file.title : null,
-        description: description?.trim() ? description : null,
-        file: file !== undefined,
-        keptIn: file?.keptIn ?? null,
-        draft: file?.draft ?? false,
-      };
-    });
+  // A folder is a pipeline when a model is in it or in a folder under it (decision 0031 §7): each
+  // folder above a pipeline is one too, though it has no models of its own.
+  for (const path of [...paths]) {
+    for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+      paths.add(path.slice(0, at));
+    }
+  }
+  const parentOf = (path: string) =>
+    path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null;
+  return [...paths].sort(treeOrder).map((path) => {
+    const file = files.get(path);
+    const description = file?.body.description;
+    return {
+      path,
+      title: file?.title?.trim() ? file.title : null,
+      description: description?.trim() ? description : null,
+      file: file !== undefined,
+      keptIn: file?.keptIn ?? null,
+      draft: file?.draft ?? false,
+      parent: parentOf(path),
+      children: [...paths].filter((one) => parentOf(one) === path).sort(treeOrder),
+    };
+  });
+}
+
+/**
+ * Paths in the order of the tree: part by part, so a folder comes just before what is in it
+ * (`revenue`, `revenue/forecast`, `revenue-eu`).
+ */
+export function treeOrder(a: string, b: string): number {
+  const left = a.split("/");
+  const right = b.split("/");
+  for (let at = 0; at < Math.min(left.length, right.length); at += 1) {
+    const order = (left[at] as string).localeCompare(right[at] as string);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
 }
 
 /** A path as a `like` pattern matches it: its `%`, `_` and `\\` as themselves. */

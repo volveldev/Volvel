@@ -1,0 +1,18 @@
+title: People and access
+schemaVersion: 1
+body:
+  description: How to add members, give access, make roles and groups, ask for a second person, and manage end users, service accounts, agents and operator access.
+  icon: users
+  order:
+    - add-a-member
+    - give-access
+    - check-what-someone-can-do
+    - make-a-role
+    - manage-groups
+    - suspend-or-remove-a-member
+    - ask-for-a-second-person
+    - invite-end-users
+    - rule-rows-by-group-or-attribute
+    - make-a-service-account-and-key
+    - let-an-agent-run-a-script
+    - support-access-for-operators

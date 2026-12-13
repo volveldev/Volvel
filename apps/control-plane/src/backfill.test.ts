@@ -244,7 +244,9 @@ describe("what a backfill may be", () => {
         {
           path: "bf/daily",
           slices: 31,
+          pipeline: "bf",
           paused: false,
+          heldBy: null,
           window: null,
           whole: false,
           running: null,
@@ -253,6 +255,7 @@ describe("what a backfill may be", () => {
       ],
       running: false,
       runningRun: null,
+      pipelines: [{ path: "bf", title: null, parent: null }],
     });
     // Nothing was started by any of them.
     expect(

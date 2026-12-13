@@ -1,0 +1,7 @@
+title: Repositories
+schemaVersion: 1
+body:
+  description: Why a repository holds resources as code and as files, and how a rename keeps a resource's history.
+  order:
+    - code-or-files
+    - definitions-in-code

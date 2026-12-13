@@ -105,30 +105,67 @@ export const ENHANCE_SCRIPT = `(() => {
 
   // A picture pressed opens larger: the whole of it, fitted to the window, its words as the caption.
   // It grows from where it is and goes back there, unless the reader asked for less motion.
-  const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The same dialog is used for every picture, so no motion is left on it once it has played:
+  // an ended motion that stayed would put the last close back over the next open (#792).
+  const calm = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const EASE = "cubic-bezier(0.2, 0, 0, 1)";
-  let box = null, big = null, caption = null, closer = null, opener = null, closing = false;
+  let box = null, big = null, caption = null, closer = null, opener = null, closing = null;
+  let moving = [];
+  let overflow = null;
   const seen = (button) => {
     const pictures = [...button.querySelectorAll("img")];
     return pictures.find((one) => getComputedStyle(one).display !== "none") || pictures[0];
   };
   const play = (node, frames, options, pseudo) => {
-    if (still || typeof node.animate !== "function") return null;
-    try { return node.animate(frames, pseudo ? { ...options, pseudoElement: "::backdrop" } : options); } catch (_) { return null; }
+    if (calm() || typeof node.animate !== "function") return null;
+    try {
+      const run = node.animate(frames, pseudo ? { ...options, pseudoElement: "::backdrop" } : options);
+      moving.push(run);
+      return run;
+    } catch (_) { return null; }
+  };
+  // Ends every motion on the dialog, so what is measured next is where things are at rest.
+  const settle = () => {
+    const runs = moving;
+    moving = [];
+    for (const run of runs) { run.onfinish = null; run.oncancel = null; try { run.cancel(); } catch (_) {} }
+  };
+  // The page behind does not scroll while the picture is open. Where the page had a scroll bar,
+  // its room is kept, so the page behind does not move sideways.
+  const hold = () => {
+    if (overflow !== null) return;
+    const root = document.documentElement;
+    overflow = [root.style.overflow, root.style.scrollbarGutter];
+    if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = "stable";
+    root.style.overflow = "hidden";
+  };
+  const release = () => {
+    if (overflow === null) return;
+    const root = document.documentElement;
+    root.style.overflow = overflow[0];
+    root.style.scrollbarGutter = overflow[1];
+    overflow = null;
   };
   const fade = [{ opacity: 0 }, { opacity: 1 }];
   const hideBox = () => {
     if (!box || !box.open || closing) return;
-    closing = true;
+    settle();
+    // The page can scroll again, so the picture goes back to where its small one is now.
+    release();
     const back = opener ? seen(opener) : null;
+    let timer = 0;
     const finish = () => {
-      if (!closing) return;
-      closing = false;
+      if (closing !== finish) return;
+      closing = null;
+      clearTimeout(timer);
       box.close();
+      // The close's motions held their last frame until the dialog was hidden: they end now.
+      settle();
       const was = opener;
       opener = null;
       if (was && was.isConnected) was.focus();
     };
+    closing = finish;
     const to = back ? back.getBoundingClientRect() : null;
     const from = big.getBoundingClientRect();
     const inView = to && to.width > 0 && to.bottom > 0 && to.top < window.innerHeight && to.right > 0 && to.left < window.innerWidth;
@@ -139,7 +176,7 @@ export const ENHANCE_SCRIPT = `(() => {
     play(box, [...fade].reverse(), { duration: 200, easing: EASE, fill: "forwards" }, true);
     play(closer, [...fade].reverse(), { duration: 120, easing: EASE, fill: "forwards" });
     play(caption, [...fade].reverse(), { duration: 120, easing: EASE, fill: "forwards" });
-    if (run) { run.onfinish = finish; run.oncancel = finish; setTimeout(finish, 400); } else finish();
+    if (run) { run.onfinish = finish; run.oncancel = finish; timer = setTimeout(finish, 400); } else finish();
   };
   const buildBox = () => {
     big = document.createElement("img");
@@ -172,8 +209,11 @@ export const ENHANCE_SCRIPT = `(() => {
   };
   const zoomIn = (button) => {
     const picture = seen(button);
-    if (!picture || closing) return;
+    if (!picture) return;
     if (!box) buildBox();
+    // A close still moving is ended first, so the new open starts from a dialog at rest.
+    if (closing) closing();
+    settle();
     opener = button;
     const words = picture.getAttribute("alt") || [...button.querySelectorAll("img")].map((one) => one.getAttribute("alt")).find(Boolean) || "";
     big.setAttribute("src", picture.getAttribute("src"));
@@ -184,7 +224,8 @@ export const ENHANCE_SCRIPT = `(() => {
     caption.hidden = !words;
     box.setAttribute("aria-label", words || "Larger picture");
     (button.closest(".vd-doc") || document.body).append(box);
-    box.showModal();
+    if (!box.open) box.showModal();
+    hold();
     closer.focus();
     const from = picture.getBoundingClientRect();
     const to = big.getBoundingClientRect();

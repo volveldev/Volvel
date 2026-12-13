@@ -1,14 +1,3 @@
----
-title: Releases
-description: "Deploying drafts, promoting a version to production, rolling back, asking for a promotion and keeping a workspace in step with Git."
-pages:
-  - deploy-drafts
-  - promote-a-version
-  - roll-back-a-version
-  - ask-for-a-promotion
-  - sync-a-workspace-with-git
----
-
 Deploying drafts, promoting a version to production, rolling back, asking for a promotion and keeping a workspace in step with Git.
 
 - [Deploy drafts to a dev workspace](deploy-drafts): review what is waiting, choose, deploy, or delete drafts.

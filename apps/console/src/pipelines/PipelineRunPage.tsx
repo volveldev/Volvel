@@ -12,7 +12,7 @@
 import { Button, type LogLine, LogViewer, Menu, Notice, Tabs } from "@volvel/ui";
 import type { Edge } from "@xyflow/react";
 import { ChevronDown, CircleX, Copy, Network, RotateCcw } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, copyText, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
@@ -49,7 +49,8 @@ import { type PipelineRetry, pipelineAgain, pipelineAgainCurl } from "../screens
 import { useStreamConnected } from "../stream.ts";
 import { BackfillProgress } from "./BackfillProgress.tsx";
 import { rowsWritten, startedBy, TestResultItem, testsSaid } from "./DerivedTable.tsx";
-import type { DrawnGraph } from "./graph.ts";
+import type { DrawnGraph, ModelGraphAnswer } from "./graph.ts";
+import { drawnSize } from "./graph.ts";
 import { usePartitionRuns } from "./ModelBackfill.tsx";
 import { folderOf } from "./model.ts";
 import { PartitionGrid } from "./PartitionGrid.tsx";
@@ -70,6 +71,7 @@ import {
   retriedModels,
   sliceDays,
 } from "./runs.ts";
+import { groupBoxes, runGroups, type TitledPipeline } from "./subPipelines.ts";
 
 export function PipelineRunPage({
   root,
@@ -129,6 +131,12 @@ function PipelineRunView({
   );
   // A range of its cells is a backfill of it, in the backfill's sheet (#530).
   const runs = usePartitionRuns(root, link, grid?.rows[0]?.model);
+  // The pipelines' titles, to name each group when the run spans more than one (#763).
+  const spans =
+    found.data !== undefined &&
+    new Set(found.data.modelRuns.map((one) => folderOf(one.path))).size > 1;
+  const titles = useLoad<ModelGraphAnswer>(spans ? `${root}/models/graph` : null);
+  const pipelines: TitledPipeline[] = titles.data?.pipelines ?? [];
 
   if (found.error?.status === 404 && !found.data) {
     return <NotFound home={`${link}/runs?kind=model`} homeLabel="Go to the runs of models" />;
@@ -203,12 +211,14 @@ function PipelineRunView({
                 label: "List",
                 content: (
                   <div className="pt-3">
-                    <CascadeList
+                    <CascadeGroups
                       link={link}
                       id={id}
                       runs={modelRuns}
                       chosen={chosen?.id}
                       onPick={pick}
+                      pipelines={pipelines}
+                      top={run.pipeline ?? undefined}
                     />
                   </div>
                 ),
@@ -218,7 +228,13 @@ function PipelineRunView({
                 label: "Graph",
                 content: (
                   <div className="pt-3">
-                    <CascadeGraph runs={modelRuns} chosen={chosen?.path} onPick={pick} />
+                    <CascadeGraph
+                      runs={modelRuns}
+                      chosen={chosen?.path}
+                      onPick={pick}
+                      pipelines={pipelines}
+                      top={run.pipeline ?? undefined}
+                    />
                   </div>
                 ),
               },
@@ -470,23 +486,112 @@ const testWords = (one: ModelRun) =>
   one.tests && one.tests.length > 0 ? testsSaid(one.tests) : "No tests ran";
 
 /** The cascade as a table in run order: the keyboard's form of the graph, first at every width. */
-function CascadeList({
+/**
+ * The list of a run that spans a pipeline and its sub-pipelines, or more than one pipeline (#763):
+ * a section for each pipeline, nested, with its title and its count, each with its model runs in
+ * run order. The graph frames the same groups (POLISH-002). A run in one pipeline is one list.
+ */
+function CascadeGroups({
   link,
   id,
   runs,
   chosen,
   onPick,
+  pipelines,
+  top,
 }: {
   link: string;
   id: string;
   runs: ModelRun[];
   chosen: string | undefined;
   onPick: (one: ModelRun) => void;
+  pipelines: readonly TitledPipeline[];
+  top: string | undefined;
 }) {
-  const pathOf = new Map(runs.map((one) => [one.id, modelRunName(one)]));
+  const pathOf = useMemo(() => new Map(runs.map((one) => [one.id, modelRunName(one)])), [runs]);
+  const groups = useMemo(
+    () => runGroups(runs, (one) => folderOf(one.path), pipelines, top),
+    [runs, pipelines, top],
+  );
+  if (groups.length === 1 && groups[0]?.groups.length === 0) {
+    return (
+      <CascadeList
+        link={link}
+        id={id}
+        runs={runs}
+        chosen={chosen}
+        onPick={onPick}
+        pathOf={pathOf}
+      />
+    );
+  }
+  const section = (group: (typeof groups)[number]): ReactNode => {
+    const titled = group.path !== "" && group.name !== group.path;
+    return (
+      <section
+        key={group.path || "~"}
+        aria-label={`${group.depth > 0 ? "Sub-pipeline" : "Pipeline"} ${group.name}`}
+        data-run-list-group={group.path}
+        className={`flex min-w-0 flex-col gap-2 ${group.depth > 0 ? "border-line border-l-2 ps-3 md:ps-4" : ""}`}
+      >
+        <h3 className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-body-sm font-semibold text-ink">
+          <span className={titled ? "[overflow-wrap:anywhere]" : "break-all font-mono"}>
+            {group.name}
+          </span>
+          {titled ? (
+            <span className="break-all font-mono text-code-sm font-normal text-ink-subtle">
+              {group.path}
+            </span>
+          ) : null}
+          <span className="text-meta font-normal text-ink-muted">
+            {counted(new Set(collect(group).map((one) => one.path)).size, "model")}
+          </span>
+        </h3>
+        {group.items.length > 0 ? (
+          <CascadeList
+            link={link}
+            id={id}
+            runs={group.items}
+            chosen={chosen}
+            onPick={onPick}
+            pathOf={pathOf}
+            label={`Model runs of ${group.name}, in run order`}
+          />
+        ) : null}
+        {group.groups.map(section)}
+      </section>
+    );
+  };
+  return <div className="flex flex-col gap-4">{groups.map(section)}</div>;
+}
+
+/** Every item of a group and of the groups under it. */
+const collect = <T,>(group: { items: T[]; groups: { items: T[]; groups: unknown[] }[] }): T[] => [
+  ...group.items,
+  ...(group.groups as (typeof group)[]).flatMap((one) => collect(one)),
+];
+
+function CascadeList({
+  link,
+  id,
+  runs,
+  chosen,
+  onPick,
+  pathOf,
+  label = "Model runs in run order",
+}: {
+  link: string;
+  id: string;
+  runs: ModelRun[];
+  chosen: string | undefined;
+  onPick: (one: ModelRun) => void;
+  /** Each model run's model, by its ID, across the whole run. */
+  pathOf: ReadonlyMap<string, string>;
+  label?: string;
+}) {
   return (
     <DataTable<ModelRun>
-      label="Model runs in run order"
+      label={label}
       framed
       rows={runs}
       rowKey={(one) => one.id}
@@ -565,10 +670,14 @@ function CascadeGraph({
   runs: all,
   chosen,
   onPick,
+  pipelines,
+  top,
 }: {
   runs: ModelRun[];
   chosen: string | undefined;
   onPick: (one: ModelRun) => void;
+  pipelines: readonly TitledPipeline[];
+  top: string | undefined;
 }) {
   // A model is one card, however many slices of it a backfill runs.
   const models = useMemo(() => perModel(all), [all]);
@@ -641,30 +750,53 @@ function CascadeGraph({
   );
   const nodes = useMemo<CanvasNode[]>(() => {
     if (!positions) return [];
-    return runs.flatMap((one) => {
-      const at = positions[one.path];
-      if (!at) return [];
-      const card: PipelineCardData = {
-        type: "model",
-        name: one.path,
-        starts: [sliceWords.get(one.path) ?? timingWord(one)],
-        writeMode: one.writeMode,
-        built: true,
-        ran: { rows: wroteWords(one) || "Nothing written yet", tests: testWords(one) },
-      };
-      return [
-        {
-          id: one.path,
+    // Each pipeline of the run framed with its title, a sub-pipeline inside its parent (#763).
+    const frames: CanvasNode[] = groupBoxes(
+      graph.nodes.flatMap((node) => {
+        const at = positions[node.id];
+        return at ? [{ id: node.id, folder: node.node.folder, ...at, ...drawnSize(node) }] : [];
+      }),
+      pipelines,
+      top,
+    ).map((box) => ({
+      id: `group:${box.path}`,
+      type: "pipelineGroup",
+      position: { x: box.x, y: box.y },
+      data: { id: `group:${box.path}`, node: box as never },
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: -1 + box.depth,
+      style: { width: box.width, height: box.height },
+    }));
+    return [
+      ...frames,
+      ...runs.flatMap((one) => {
+        const at = positions[one.path];
+        if (!at) return [];
+        const card: PipelineCardData = {
           type: "model",
-          position: at,
-          data: { id: one.path, node: card as never },
-          selected: chosen === one.path,
-          draggable: false,
-          ariaLabel: pipelineCardName(card, statuses.get(one.path)?.state),
-        },
-      ];
-    });
-  }, [runs, positions, chosen, statuses, sliceWords]);
+          name: one.path,
+          starts: [sliceWords.get(one.path) ?? timingWord(one)],
+          writeMode: one.writeMode,
+          built: true,
+          ran: { rows: wroteWords(one) || "Nothing written yet", tests: testWords(one) },
+        };
+        return [
+          {
+            id: one.path,
+            type: "model",
+            position: at,
+            data: { id: one.path, node: card as never },
+            selected: chosen === one.path,
+            draggable: false,
+            ariaLabel: pipelineCardName(card, statuses.get(one.path)?.state),
+            zIndex: 10,
+          },
+        ];
+      }),
+    ];
+  }, [runs, positions, chosen, statuses, sliceWords, graph, pipelines, top]);
   const edges = useMemo<Edge[]>(
     () =>
       graph.edges.map((edge) => ({

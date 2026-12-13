@@ -1,0 +1,7 @@
+title: Home
+schemaVersion: 1
+body:
+  description: Where you start, and where a workspace opens.
+  order:
+    - tenants
+    - workspace-overview

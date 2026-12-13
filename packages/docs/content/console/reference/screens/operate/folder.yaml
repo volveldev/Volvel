@@ -1,0 +1,14 @@
+title: Operate
+schemaVersion: 1
+body:
+  description: What is running, what ran, and what changes next.
+  icon: sliders-horizontal
+  order:
+    - runs
+    - events
+    - triggers
+    - approvals
+    - releases
+    - git-sync
+    - run-page
+    - pipeline-run

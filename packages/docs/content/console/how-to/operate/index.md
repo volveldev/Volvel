@@ -1,15 +1,3 @@
----
-title: Operate
-description: "Finding and stopping runs, running again, publishing events, pausing triggers, deciding approvals and getting told of failures."
-pages:
-  - find-and-stop-runs
-  - run-again
-  - publish-an-event
-  - pause-triggers
-  - approve-and-reject
-  - set-failure-alerts
----
-
 Guides for what is running in a workspace.
 
 - [Find and stop runs](find-and-stop-runs): find a run by what it did and cancel one, several, the queued ones or those that never finish.

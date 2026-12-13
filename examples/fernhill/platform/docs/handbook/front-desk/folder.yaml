@@ -1,0 +1,9 @@
+title: Front desk
+schemaVersion: 1
+body:
+  description: Booking, checking in and billing.
+  icon: clipboard-list
+  order:
+    - booking
+    - checking-in
+    - invoices

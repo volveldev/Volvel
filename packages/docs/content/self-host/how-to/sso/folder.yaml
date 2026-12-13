@@ -1,0 +1,7 @@
+title: Workers and operators' sign-in
+schemaVersion: 1
+body:
+  description: How to run a worker outside the instance, and how to connect an identity provider for the people who run the instance.
+  order:
+    - run-a-standalone-worker
+    - connect-an-identity-provider-for-operators

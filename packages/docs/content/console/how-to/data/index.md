@@ -1,14 +1,5 @@
 ---
-title: Data
-icon: database
-description: How to work with tables, their rows and their files.
 type: how-to
-pages:
-  - table-rows
-  - table-definition
-  - row-rules
-  - retired-data
-  - files
 ---
 
 Guides for the tables of a workspace: finding and changing their rows, changing their columns, deciding who sees which rows, retiring what is no longer used, and keeping files.

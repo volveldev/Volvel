@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   type Change,
+  type DocTree,
   inverseOf,
   nameProblem,
   orderOf,
@@ -15,6 +16,7 @@ import {
   slugOf,
 } from "./ops.js";
 import { frontmatterOf } from "./page.js";
+import type { FolderInfo } from "./schema.js";
 import { buildSearchIndex, loadSearchIndex } from "./search.js";
 import { glossaryOf } from "./set.js";
 import { buildApp, checkWorkspaceDocs } from "./workspace.js";
@@ -51,7 +53,7 @@ const changes = (plan: ReturnType<typeof planMove>): Change[] => {
 /** The pages once a plan is made. */
 function apply(pages: readonly PageSource[], planned: readonly Change[]): PageSource[] {
   const out = new Map(pages.map((page) => [page.path, page.source]));
-  for (const change of planned) {
+  for (const change of planned.filter((one) => one.kind !== "folder")) {
     if (change.deleted) {
       out.delete(change.path);
       continue;
@@ -64,6 +66,47 @@ function apply(pages: readonly PageSource[], planned: readonly Change[]): PageSo
 
 const sourceAt = (pages: readonly PageSource[], path: string) =>
   pages.find((page) => page.path === path)?.source;
+
+/** Pages and the files of their folders. */
+type Tree = { pages: readonly PageSource[]; folders: ReadonlyMap<string, FolderInfo> };
+
+/** The pages and the folder files once a plan is made. */
+function applyTree(tree: DocTree, planned: readonly Change[]): Tree {
+  const folders = new Map(tree.folders ?? []);
+  const folderOf = (file: string) => file.slice(0, -"/folder".length);
+  for (const change of planned.filter((one) => one.kind === "folder")) {
+    if (change.deleted) {
+      folders.delete(folderOf(change.path));
+      continue;
+    }
+    if (change.to !== undefined) folders.delete(folderOf(change.path));
+    folders.set(folderOf(change.to ?? change.path), change.folder as FolderInfo);
+  }
+  return { pages: apply(tree.pages, planned), folders };
+}
+
+/** The same handbook, as it is from 0.13: each folder's title and order are in its file. */
+const filed: Tree = {
+  pages: handbook.map((page) =>
+    page.path === "handbook/support/index" ? { ...page, source: "Help with orders.\n" } : page,
+  ),
+  folders: new Map<string, FolderInfo>([
+    ["handbook/support", { title: "Customer support", order: ["refunds", "returns"] }],
+  ]),
+};
+
+/** What a deploy says of a tree's pages and folder files, served by one app. */
+const deployed = (tree: Tree) =>
+  checkWorkspaceDocs([
+    ...tree.pages.map((page) => ({ kind: "doc", path: page.path, body: { source: page.source } })),
+    ...[...tree.folders].map(([folder, info]) => ({
+      kind: "folder",
+      path: `${folder}/folder`,
+      title: info.title,
+      body: { ...(info.order ? { order: info.order } : {}) },
+    })),
+    { kind: "app", path: "handbook-app", body: { docs: "handbook" } },
+  ]);
 
 describe("names", () => {
   test("a name is made from a title", () => {
@@ -91,31 +134,58 @@ describe("order", () => {
     expect(orderOf(handbook, "handbook")).toEqual(["support", "ops", "questions"]);
   });
 
-  test("a page put before another writes its folder's list", () => {
+  test("a folder's file orders it, and the names it leaves out come after by title", () => {
+    expect(orderOf(filed, "handbook/support")).toEqual(["refunds", "returns", "disputes"]);
+  });
+
+  test("a page put before another writes its folder's file", () => {
+    const planned = changes(
+      planMove(filed, "handbook/support/disputes", {
+        folder: "handbook/support",
+        before: "refunds",
+      }),
+    );
+    expect(planned).toEqual([
+      {
+        path: "handbook/support/folder",
+        kind: "folder",
+        folder: { title: "Customer support", order: ["disputes", "refunds", "returns"] },
+      },
+    ]);
+  });
+
+  test("a change to the order of a folder whose own page still says pages: moves it into the folder's file, in one batch", () => {
     const planned = changes(
       planMove(handbook, "handbook/support/disputes", {
         folder: "handbook/support",
         before: "refunds",
       }),
     );
-    expect(planned.map((one) => one.path)).toEqual(["handbook/support/index"]);
-    const after = apply(handbook, planned);
-    expect(frontmatterOf(sourceAt(after, "handbook/support/index") as string)?.pages).toEqual([
-      "disputes",
-      "refunds",
-      "returns",
+    expect(planned.map((one) => one.path)).toEqual([
+      "handbook/support/folder",
+      "handbook/support/index",
     ]);
+    expect(planned[0]).toEqual({
+      path: "handbook/support/folder",
+      kind: "folder",
+      created: true,
+      folder: { title: "Customer support", order: ["disputes", "refunds", "returns"] },
+    });
+    // The page keeps nothing the folder's file says now: it takes its title from it.
+    expect(planned[1]?.source).toBe("");
+    expect(deployed(applyTree({ pages: handbook }, planned))).toEqual([]);
   });
 
-  test("a folder with no page of its own is given one to hold its order", () => {
+  test("a folder with no file is given one to hold its order", () => {
     const planned = changes(
       planMove(handbook, "handbook/questions", { folder: "handbook/ops", after: "till" }),
     );
-    const made = planned.find((one) => one.path === "handbook/ops/index");
-    expect(made).toMatchObject({ created: true });
-    expect(frontmatterOf(made?.source as string)).toEqual({
-      title: "Ops",
-      pages: ["till", "questions"],
+    expect(planned.find((one) => one.path === "handbook/ops/index")).toBeUndefined();
+    expect(planned.find((one) => one.path === "handbook/ops/folder")).toEqual({
+      path: "handbook/ops/folder",
+      kind: "folder",
+      created: true,
+      folder: { order: ["till", "questions"] },
     });
   });
 
@@ -137,21 +207,46 @@ describe("moving", () => {
     // A link to it from the page it was beside follows it.
     expect(sourceAt(after, "handbook/support/returns")).toContain("[refunds](disputes/refunds)");
     // The folder it left no longer lists it.
-    expect(frontmatterOf(sourceAt(after, "handbook/support/index") as string)?.pages).toEqual([
-      "returns",
-    ]);
+    const tree = applyTree({ pages: handbook }, planned);
+    expect(tree.folders.get("handbook/support")?.order).toEqual(["returns"]);
     // And it all still deploys.
-    const resources = after.map((page) => ({
-      kind: "doc",
-      path: page.path,
-      body: { source: page.source },
-    }));
-    expect(
-      checkWorkspaceDocs([
-        ...resources,
-        { kind: "app", path: "handbook-app", body: { docs: "handbook" } },
+    expect(deployed(tree)).toEqual([]);
+  });
+
+  test("a folder moves with its file, and the files of the folders in it", () => {
+    const tree: Tree = {
+      pages: filed.pages,
+      folders: new Map([
+        ...filed.folders,
+        ["handbook/support/disputes", { title: "Disputes" }],
+        ["handbook/ops", { title: "Operations", order: ["till"] }],
       ]),
-    ).toEqual([]);
+    };
+    const planned = changes(planMove(tree, "handbook/support", { folder: "handbook/ops" }));
+    expect(planned.filter((one) => one.kind === "folder")).toEqual(
+      [
+        {
+          path: "handbook/ops/folder",
+          kind: "folder",
+          folder: { title: "Operations", order: ["till"] },
+        },
+        {
+          path: "handbook/support/disputes/folder",
+          to: "handbook/ops/support/disputes/folder",
+          kind: "folder",
+          folder: { title: "Disputes" },
+        },
+        {
+          path: "handbook/support/folder",
+          to: "handbook/ops/support/folder",
+          kind: "folder",
+          folder: { title: "Customer support", order: ["refunds", "returns"] },
+        },
+      ].filter((one) => one.to !== undefined),
+    );
+    const after = applyTree(tree, planned);
+    expect(after.folders.get("handbook/ops/support")?.title).toBe("Customer support");
+    expect(deployed(after)).toEqual([]);
   });
 
   test("a folder moves with everything in it", () => {
@@ -201,21 +296,22 @@ describe("renaming", () => {
     expect(
       frontmatterOf(sourceAt(after, "handbook/support/refund-or-exchange") as string)?.title,
     ).toBe("Refund or exchange an order");
-    expect(frontmatterOf(sourceAt(after, "handbook/support/index") as string)?.pages).toEqual([
+    expect(applyTree({ pages: handbook }, planned).folders.get("handbook/support")?.order).toEqual([
       "refund-or-exchange",
       "returns",
     ]);
     expect(sourceAt(after, "handbook/support/returns")).toContain("[refunds](refund-or-exchange)");
   });
 
-  test("a folder's title is its own page's, which is made when it has none", () => {
+  test("a folder's title is its file's, which is made when it has none", () => {
     const planned = changes(
       planRename(handbook, "handbook/support/disputes", { title: "Disputes", name: "claims" }),
     );
     expect(planned).toEqual([
       {
-        path: "handbook/support/claims/index",
-        source: "---\ntitle: Disputes\n---\n",
+        path: "handbook/support/claims/folder",
+        kind: "folder",
+        folder: { title: "Disputes" },
         created: true,
       },
       {
@@ -224,6 +320,41 @@ describe("renaming", () => {
         source: md("title: Chargebacks"),
       },
     ]);
+  });
+
+  test("renaming a folder writes its file's title, and its own page that said the old one takes the new", () => {
+    const planned = changes(planRename(handbook, "handbook/support", { title: "Help desk" }));
+    const after = applyTree({ pages: handbook }, planned);
+    expect(after.folders.get("handbook/support")).toEqual({
+      title: "Help desk",
+      order: ["refunds", "returns"],
+    });
+    expect(sourceAt(after.pages, "handbook/support/index")).toBe("");
+    // A page that gives its own heading keeps it.
+    const own: PageSource[] = handbook.map((page) =>
+      page.path === "handbook/support/index"
+        ? { ...page, source: md("title: Welcome to support") }
+        : page,
+    );
+    const kept = applyTree(
+      { pages: own, folders: filed.folders },
+      changes(
+        planRename({ pages: own, folders: filed.folders }, "handbook/support", {
+          title: "Help desk",
+        }),
+      ),
+    );
+    expect(frontmatterOf(sourceAt(kept.pages, "handbook/support/index") as string)?.title).toBe(
+      "Welcome to support",
+    );
+    expect(kept.folders.get("handbook/support")?.title).toBe("Help desk");
+  });
+
+  test("a folder or a page cannot be named folder: that is a folder file's name", () => {
+    expect(planRename(handbook, "handbook/ops", { name: "folder" })).toHaveProperty("problem");
+    expect(
+      planNewPage(handbook, "handbook/ops", { title: "Folder", name: "folder" }),
+    ).toHaveProperty("problem");
   });
 
   test("index makes a page its folder's own, and a folder has one", () => {
@@ -237,11 +368,17 @@ describe("renaming", () => {
 });
 
 describe("making, copying and removing", () => {
-  test("a new folder is its own page, with nothing written in it", () => {
+  test("a new folder is its file, with its title, and its own page, with nothing written in it", () => {
     expect(
       changes(planNewFolder(handbook, "handbook/support", { title: "Disputes", name: "x" })),
     ).toEqual([
-      { path: "handbook/support/x/index", source: "---\ntitle: Disputes\n---\n", created: true },
+      {
+        path: "handbook/support/x/folder",
+        kind: "folder",
+        folder: { title: "Disputes" },
+        created: true,
+      },
+      { path: "handbook/support/x/index", source: "", created: true },
     ]);
     expect(
       planNewFolder(handbook, "handbook", { title: "Support", name: "support" }),
@@ -277,6 +414,25 @@ describe("making, copying and removing", () => {
     const planned = changes(planDelete(handbook, "handbook/support"));
     expect(planned.every((one) => one.deleted)).toBe(true);
     expect(planned).toHaveLength(4);
+    // Its file goes with it.
+    expect(changes(planDelete(filed, "handbook/support"))).toContainEqual({
+      path: "handbook/support/folder",
+      kind: "folder",
+      deleted: true,
+    });
+  });
+
+  test("a folder's copy takes its file, with a title that says it is a copy", () => {
+    const planned = changes(planDuplicate(filed, "handbook/support"));
+    expect(planned.find((one) => one.kind === "folder")).toEqual({
+      path: "handbook/support-copy/folder",
+      kind: "folder",
+      folder: { title: "Customer support (copy)", order: ["refunds", "returns"] },
+      created: true,
+    });
+    expect(planned.find((one) => one.path === "handbook/support-copy/index")?.source).toBe(
+      "Help with orders.\n",
+    );
   });
 
   test("a copy takes no topic or terms, and is named beside its original", () => {
@@ -297,6 +453,24 @@ describe("making, copying and removing", () => {
 });
 
 describe("undoing", () => {
+  test("the inverse of a plan puts every folder file back too", () => {
+    const planned = changes(
+      planMove(filed, "handbook/support/disputes", {
+        folder: "handbook/support",
+        before: "refunds",
+      }),
+    );
+    const after = applyTree(filed, planned);
+    const back = applyTree(after, inverseOf(filed, planned));
+    expect(back.folders).toEqual(filed.folders);
+    const made = changes(planNewFolder(filed, "handbook", { title: "New", name: "new" }));
+    const undone = applyTree(applyTree(filed, made), inverseOf(filed, made));
+    expect(undone.folders).toEqual(filed.folders);
+    expect(undone.pages.map((one) => one.path).sort()).toEqual(
+      filed.pages.map((one) => one.path).sort(),
+    );
+  });
+
   test("the inverse of a plan puts every page back", () => {
     const planned = changes(planMove(handbook, "handbook/support", { folder: "handbook/ops" }));
     const after = apply(handbook, planned);

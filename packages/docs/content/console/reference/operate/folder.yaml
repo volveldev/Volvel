@@ -1,0 +1,6 @@
+title: Operate
+schemaVersion: 1
+body:
+  description: What the run page says is wrong and what to do next.
+  order:
+    - diagnosis

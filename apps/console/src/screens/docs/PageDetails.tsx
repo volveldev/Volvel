@@ -7,6 +7,7 @@ import {
   FRONTMATTER_SCHEMA,
   frontmatterOf,
   isDocType,
+  LEGACY_FOLDER_KEYS,
   MAX_SUBJECTS,
   type Manifest,
   setFrontmatter,
@@ -58,7 +59,7 @@ export function PageDetails({
 }: {
   source: string;
   onChange: (source: string) => void;
-  /** Whether this is a folder's own page, which may name the folder's icon. */
+  /** Whether this is a folder's own page, which takes its folder's title when it gives none. */
   index: boolean;
   /** The product's help, for the topics a page can add its notes to. */
   product: Manifest | undefined;
@@ -126,7 +127,7 @@ export function PageDetails({
         <TextField
           name="title"
           label="Title"
-          required
+          required={!index}
           maxLength={120}
           value={text(now.title)}
           hint={SAYS.title.description}
@@ -152,14 +153,15 @@ export function PageDetails({
           onChange={(description) => set({ description })}
         />
         <div className="flex flex-col gap-4">
-          {index || now.icon !== undefined ? (
+          {now.icon !== undefined ? (
+            // Before 0.13 a folder's own page said its icon. Shown so that it can be cleared.
             <TextField
               name="icon"
               label="Icon"
               required={false}
               maxLength={40}
               value={text(now.icon)}
-              hint={SAYS.icon.description}
+              hint={LEGACY_FOLDER_KEYS.icon.description}
               onChange={(icon) => set({ icon })}
             />
           ) : null}
@@ -176,7 +178,7 @@ export function PageDetails({
       </div>
       <p className="m-0 text-meta text-ink-muted">
         <strong className="font-medium text-ink">Place among the others.</strong> Drag the page in
-        the tree, or list it in <code>pages:</code> on its folder's own page.
+        the tree, or list it in <code>order:</code> in its folder's <code>folder.yaml</code>.
       </p>
 
       <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">

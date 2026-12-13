@@ -1,0 +1,7 @@
+title: Extensions
+schemaVersion: 1
+body:
+  description: What a connector and a trigger source are, and why a workspace has them.
+  icon: shapes
+  order:
+    - what-an-extension-is

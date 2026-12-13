@@ -1,0 +1,7 @@
+title: Documentation
+schemaVersion: 1
+body:
+  description: What a workspace's pages, folders and docs sites are, and why a change waits as a draft until it is deployed.
+  icon: book-open
+  order:
+    - how-a-docs-app-works

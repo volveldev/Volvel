@@ -1,0 +1,17 @@
+title: Sign-in, branding, hostnames, workers and audit
+schemaVersion: 1
+body:
+  description: How to connect an identity provider, require single sign-on, provision people, brand the portal, serve an app on your own hostname, add a worker pool, read the audit log and export a tenant.
+  order:
+    - connect-an-oidc-provider
+    - connect-a-saml-provider
+    - replace-a-saml-certificate
+    - map-claims-and-groups
+    - prove-an-email-domain
+    - require-single-sign-on
+    - provision-people-with-scim
+    - brand-the-portal
+    - serve-an-app-on-your-own-hostname
+    - add-a-worker-pool
+    - find-an-audit-entry
+    - export-a-tenant

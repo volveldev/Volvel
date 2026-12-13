@@ -1,7 +1,9 @@
 import { linkKind, parse, topicOf, walk } from "@volvel/markup";
 import { CHANGELOG_NAME } from "./changelog.js";
 import { CHANGELOG_TEMPLATE, DOC_TEMPLATES, type DocType, folderType } from "./diataxis.js";
+import { FOLDER_PATH_NAME, moveFolderFrontmatter } from "./folder.js";
 import { frontmatterOf, setFrontmatter, splitFrontmatter, titleOf } from "./page.js";
+import type { FolderInfo } from "./schema.js";
 import { resolveLink } from "./set.js";
 
 /**
@@ -12,7 +14,8 @@ import { resolveLink } from "./set.js";
  * and undone. Nothing here saves anything.
  *
  * Paths are the workspace's: `handbook/support/refunds`. A folder is the
- * pages under it, and its own page is `<folder>/index`.
+ * pages under it, its own page is `<folder>/index`, and its file, which names
+ * it and orders what is in it, is `<folder>/folder` (decision 0031).
  */
 
 /** A page as it is now, drafts included. */
@@ -21,9 +24,29 @@ export interface PageSource {
   source: string;
 }
 
-/** One page's draft. */
+/** The pages, and the folder files of their folders by each folder's path, drafts included. */
+export interface DocTree {
+  pages: readonly PageSource[];
+  folders?: ReadonlyMap<string, FolderInfo> | undefined;
+}
+
+/** A tree with its folder files, as the operations work on it. */
+interface FullTree {
+  pages: readonly PageSource[];
+  folders: ReadonlyMap<string, FolderInfo>;
+}
+
+/** What a tree's operations are given: its pages alone, or its pages and its folder files. */
+export type TreeInput = readonly PageSource[] | DocTree;
+
+const treeOf = (input: TreeInput): FullTree =>
+  "pages" in input && !Array.isArray(input)
+    ? { pages: (input as DocTree).pages, folders: (input as DocTree).folders ?? new Map() }
+    : { pages: input as readonly PageSource[], folders: new Map() };
+
+/** One page's draft, or one folder file's. */
 export interface Change {
-  /** The page's path now, or the path of a page that is new. */
+  /** The page's path now, or the path of a page that is new. For a folder file, `<folder>/folder`. */
   path: string;
   /** Where it goes, when it moves. */
   to?: string;
@@ -32,7 +55,14 @@ export interface Change {
   deleted?: true;
   /** A page that was not there. */
   created?: true;
+  /** Set for a folder's file, which is a resource of its own kind. */
+  kind?: "folder";
+  /** For a folder's file: what it is to say. Given for every folder file that is not removed. */
+  folder?: FolderInfo;
 }
+
+/** A folder file's resource path: `handbook/support/folder` for the folder `handbook/support`. */
+export const folderFileOf = (folder: string) => `${folder}/${FOLDER_PATH_NAME}`;
 
 export type Plan = { changes: Change[] } | { problem: string };
 
@@ -63,6 +93,8 @@ export function nameProblem(name: string): string | undefined {
     const fixed = slugOf(name);
     return `Use lowercase letters, numbers, - and _.${fixed ? ` Use ${fixed}` : ""}`;
   }
+  // A folder's file has that name: `<folder>/folder` (decision 0031).
+  if (name === FOLDER_PATH_NAME) return "folder is the name of a folder's file. Use another name.";
   return undefined;
 }
 
@@ -71,17 +103,40 @@ const lastOf = (path: string) => path.split("/").at(-1) as string;
 const join = (folder: string, name: string) => (folder === "" ? name : `${folder}/${name}`);
 const indexOf = (folder: string) => join(folder, "index");
 
+/** A page's own title, as its frontmatter says it. */
+function ownTitle(source: string | undefined): string | undefined {
+  const said = source === undefined ? undefined : frontmatterOf(source)?.title;
+  return typeof said === "string" && said !== "" ? said : undefined;
+}
+
 /** A page's title, as its frontmatter says it or as its path makes it. */
 function titleIn(path: string, source: string): string {
-  const said = frontmatterOf(source)?.title;
-  return typeof said === "string" && said !== "" ? said : titleOf(path);
+  return ownTitle(source) ?? titleOf(path);
+}
+
+/** A folder's title: its file's, else its own page's, else its name made into words. */
+function folderTitle(folder: string, file: FolderInfo | undefined, index: string | undefined) {
+  return file?.title ?? ownTitle(index) ?? titleOf(folder);
+}
+
+/**
+ * The order a folder's file gives what is in it. Before 0.13 its own page gave it, as `pages:`,
+ * and that is still read while the folder has no file.
+ */
+function listedIn(file: FolderInfo | undefined, index: string | undefined): string[] | undefined {
+  if (file) return file.order;
+  const listed = index === undefined ? undefined : frontmatterOf(index)?.pages;
+  return Array.isArray(listed)
+    ? listed.filter((one): one is string => typeof one === "string")
+    : undefined;
 }
 
 /** What a folder holds: its pages and its folders, each by name. Its own page is not among them. */
 export function childrenOf(
-  pages: readonly PageSource[],
+  input: TreeInput,
   folder: string,
 ): { name: string; title: string; folder: boolean }[] {
+  const { pages, folders } = treeOf(input);
   const prefix = folder === "" ? "" : `${folder}/`;
   const byName = new Map<string, { name: string; title: string; folder: boolean }>();
   const sourceOf = new Map(pages.map((page) => [page.path, page.source]));
@@ -93,10 +148,10 @@ export function childrenOf(
       if (name !== "index")
         byName.set(name, { name, title: titleIn(page.path, page.source), folder: false });
     } else if (!byName.get(name)?.folder) {
-      const own = sourceOf.get(join(join(folder, name), "index"));
+      const at = join(folder, name);
       byName.set(name, {
         name,
-        title: own === undefined ? titleOf(name) : titleIn(join(folder, name), own),
+        title: folderTitle(at, folders.get(at), sourceOf.get(indexOf(at))),
         folder: true,
       });
     }
@@ -105,12 +160,13 @@ export function childrenOf(
 }
 
 /** The names of what a folder holds, in the order a reader meets them. */
-export function orderOf(pages: readonly PageSource[], folder: string): string[] {
-  const own = pages.find((page) => page.path === indexOf(folder));
-  const listed = own ? (frontmatterOf(own.source)?.pages as string[] | undefined) : undefined;
+export function orderOf(input: TreeInput, folder: string): string[] {
+  const tree = treeOf(input);
+  const own = tree.pages.find((page) => page.path === indexOf(folder));
+  const listed = listedIn(tree.folders.get(folder), own?.source);
   const at = new Map((listed ?? []).map((name, place) => [name, place] as const));
   const place = (name: string) => at.get(name) ?? Number.POSITIVE_INFINITY;
-  return childrenOf(pages, folder)
+  return childrenOf(tree, folder)
     .sort(
       (a, b) =>
         place(a.name) - place(b.name) ||
@@ -145,10 +201,11 @@ export function changelogEntryName(title: string, today: string): string {
  * page, so it says none.
  */
 export function planNewChangelogEntry(
-  pages: readonly PageSource[],
+  input: TreeInput,
   folder: string,
   next: { title: string; today: string; name?: string },
 ): Plan {
+  const { pages } = treeOf(input);
   if (next.title.trim() === "") return { problem: "A title is needed." };
   if (folder === "")
     return { problem: "A page goes in a folder. Top-level folders are the sites." };
@@ -168,33 +225,33 @@ export function planNewChangelogEntry(
 }
 
 /**
- * Collects changes by page, so that a page moved, re-listed and with links
- * rewritten is one draft.
+ * Things kept by path, with what is planned for them: written, moved, made or removed. Each is
+ * kept under the path it had, so that a thing moved and changed is one draft.
  */
-class Draft {
-  readonly sources: Map<string, string>;
+class Planned<Value> {
+  readonly values: Map<string, Value>;
   private readonly moves = new Map<string, string>();
   private readonly created = new Set<string>();
   private readonly removed = new Set<string>();
 
-  constructor(pages: readonly PageSource[]) {
-    this.sources = new Map(pages.map((page) => [page.path, page.source]));
+  constructor(entries: Iterable<readonly [string, Value]>) {
+    this.values = new Map(entries);
   }
 
-  /** The pages as they are with what is planned so far, by where they will be. */
-  now(): PageSource[] {
-    const out: PageSource[] = [];
-    for (const [path, source] of this.sources) {
+  /** Each thing as it is with what is planned so far, by where it will be. */
+  now(): [string, Value][] {
+    const out: [string, Value][] = [];
+    for (const [path, value] of this.values) {
       if (this.removed.has(path)) continue;
-      out.push({ path: this.moves.get(path) ?? path, source });
+      out.push([this.moves.get(path) ?? path, value]);
     }
     return out;
   }
 
-  /** The page's path now, from where it will be. */
+  /** The path a thing has now, from where it will be. */
   private from(at: string): string | undefined {
     for (const [from, to] of this.moves) if (to === at) return from;
-    if (this.sources.has(at) && !this.moves.has(at) && !this.removed.has(at)) return at;
+    if (this.values.has(at) && !this.moves.has(at) && !this.removed.has(at)) return at;
     return undefined;
   }
 
@@ -202,25 +259,25 @@ class Draft {
     return this.from(at) !== undefined;
   }
 
-  read(at: string): string | undefined {
+  read(at: string): Value | undefined {
     const from = this.from(at);
-    return from === undefined ? undefined : this.sources.get(from);
+    return from === undefined ? undefined : this.values.get(from);
   }
 
-  write(at: string, source: string): void {
+  write(at: string, value: Value): void {
     const from = this.from(at);
     if (from === undefined) {
-      this.sources.set(at, source);
+      this.values.set(at, value);
       this.created.add(at);
-    } else this.sources.set(from, source);
+    } else this.values.set(from, value);
   }
 
   move(from: string, to: string): void {
     if (this.created.has(from)) {
-      const source = this.sources.get(from) as string;
-      this.sources.delete(from);
+      const value = this.values.get(from) as Value;
+      this.values.delete(from);
       this.created.delete(from);
-      this.sources.set(to, source);
+      this.values.set(to, value);
       this.created.add(to);
       return;
     }
@@ -231,44 +288,167 @@ class Draft {
     const from = this.from(at);
     if (from === undefined) return;
     if (this.created.has(from)) {
-      this.sources.delete(from);
+      this.values.delete(from);
       this.created.delete(from);
     } else this.removed.add(from);
   }
 
-  changes(before: ReadonlyMap<string, string>): Change[] {
-    const out: Change[] = [];
-    for (const [path, source] of this.sources) {
+  /** The paths there will be, of things that were there or are made. */
+  paths(): string[] {
+    return this.now().map(([path]) => path);
+  }
+
+  changes(
+    before: ReadonlyMap<string, Value>,
+    same: (one: Value, other: Value | undefined) => boolean,
+  ): { path: string; to?: string; value?: Value; deleted?: true; created?: true }[] {
+    const out: { path: string; to?: string; value?: Value; deleted?: true; created?: true }[] = [];
+    for (const [path, value] of this.values) {
       if (this.removed.has(path)) {
         out.push({ path, deleted: true });
         continue;
       }
       const to = this.moves.get(path);
-      if (this.created.has(path)) {
-        out.push({ path, source, created: true });
-      } else if (to !== undefined && to !== path) {
-        out.push({ path, to, source });
-      } else if (before.get(path) !== source) {
-        out.push({ path, source });
-      }
+      if (this.created.has(path)) out.push({ path, value, created: true });
+      else if (to !== undefined && to !== path) out.push({ path, to, value });
+      else if (!same(value, before.get(path))) out.push({ path, value });
+    }
+    return out;
+  }
+}
+
+const sameFolder = (one: FolderInfo, other: FolderInfo | undefined) =>
+  other !== undefined && JSON.stringify(folderOrder(one)) === JSON.stringify(folderOrder(other));
+
+/** A folder file's keys in one order, to compare two. */
+const folderOrder = (info: FolderInfo): FolderInfo => ({
+  ...(info.title !== undefined ? { title: info.title } : {}),
+  ...(info.description !== undefined ? { description: info.description } : {}),
+  ...(info.icon !== undefined ? { icon: info.icon } : {}),
+  ...(info.order !== undefined ? { order: info.order } : {}),
+});
+
+/**
+ * Collects changes by page and by folder file, so that a page moved, re-listed and with links
+ * rewritten is one draft, and a folder's file moved and re-ordered is one too.
+ */
+class Draft {
+  private readonly pages: Planned<string>;
+  /** Folder files, by their folder's path. */
+  private readonly files: Planned<FolderInfo>;
+
+  constructor(tree: FullTree) {
+    this.pages = new Planned(tree.pages.map((page) => [page.path, page.source] as const));
+    this.files = new Planned(tree.folders);
+  }
+
+  /** The pages and folder files as they are with what is planned so far. */
+  now(): FullTree {
+    return {
+      pages: this.pages.now().map(([path, source]) => ({ path, source })),
+      folders: new Map(this.files.now()),
+    };
+  }
+
+  has(at: string): boolean {
+    return this.pages.has(at);
+  }
+
+  read(at: string): string | undefined {
+    return this.pages.read(at);
+  }
+
+  write(at: string, source: string): void {
+    this.pages.write(at, source);
+  }
+
+  move(from: string, to: string): void {
+    this.pages.move(from, to);
+  }
+
+  remove(at: string): void {
+    this.pages.remove(at);
+  }
+
+  /** The folders that have a file, under one (its own included). */
+  filesUnder(folder: string): string[] {
+    return this.files.paths().filter((one) => one === folder || one.startsWith(`${folder}/`));
+  }
+
+  readFile(folder: string): FolderInfo | undefined {
+    return this.files.read(folder);
+  }
+
+  /** Writes a folder's file. The top of the workspace is no folder, and has none. */
+  writeFile(folder: string, info: FolderInfo): void {
+    if (folder === "") return;
+    const there = this.files.read(folder);
+    if (there !== undefined && sameFolder(info, there)) return;
+    this.files.write(folder, info);
+  }
+
+  moveFile(from: string, to: string): void {
+    this.files.move(from, to);
+  }
+
+  removeFile(folder: string): void {
+    this.files.remove(folder);
+  }
+
+  changes(before: FullTree): Change[] {
+    const pages = new Map(before.pages.map((page) => [page.path, page.source]));
+    const out: Change[] = this.pages
+      .changes(pages, (one, other) => one === other)
+      .map(({ value, ...rest }) => ({
+        ...rest,
+        ...(value !== undefined ? { source: value } : {}),
+      }));
+    for (const { path, to, value, ...rest } of this.files.changes(before.folders, sameFolder)) {
+      out.push({
+        path: folderFileOf(path),
+        ...(to !== undefined ? { to: folderFileOf(to) } : {}),
+        ...rest,
+        kind: "folder",
+        ...(value !== undefined ? { folder: folderOrder(value) } : {}),
+      });
     }
     return out.sort((a, b) => a.path.localeCompare(b.path));
   }
 }
 
-/** Changes a folder's list of what it holds, giving the folder its own page when it has none. */
-function setListing(draft: Draft, folder: string, names: string[]): void {
-  const own = indexOf(folder);
-  const source = draft.read(own) ?? newPageSource(titleOf(folder === "" ? "index" : folder));
-  const next = setFrontmatter(source, { pages: names });
-  if (next !== undefined) draft.write(own, next);
+/**
+ * A folder's file as it is to be at its next change. What its own page still says of the folder
+ * (before 0.13: `pages:`, `icon:`, and its title and description) moves into the file in the same
+ * change, as `volvel upgrade` moves it (decision 0031).
+ */
+function fileFor(draft: Draft, folder: string): FolderInfo {
+  const file = draft.readFile(folder);
+  const own = draft.read(indexOf(folder));
+  if (own === undefined || folder === "") return file ?? {};
+  const moved = moveFolderFrontmatter(own, file ?? {});
+  if (!moved) return file ?? {};
+  if (moved.moved) draft.write(indexOf(folder), moved.index);
+  return moved.folder;
 }
+
+/** Changes a folder's file, giving the folder one when it has none. */
+function changeFile(draft: Draft, folder: string, change: (info: FolderInfo) => FolderInfo): void {
+  if (folder === "") return;
+  draft.writeFile(folder, change(fileFor(draft, folder)));
+}
+
+/** Changes a folder's list of what it holds, in its file. */
+function setListing(draft: Draft, folder: string, names: string[]): void {
+  changeFile(draft, folder, (info) => ({ ...info, order: names }));
+}
+
+/** What a folder's file lists now, or what its own page listed before 0.13. */
+const listedNow = (draft: Draft, folder: string) =>
+  listedIn(draft.readFile(folder), draft.read(indexOf(folder)));
 
 /** Takes a name out of its folder's list, when the folder lists it. */
 function unlist(draft: Draft, folder: string, name: string): void {
-  const own = draft.read(indexOf(folder));
-  if (own === undefined) return;
-  const listed = frontmatterOf(own)?.pages as string[] | undefined;
+  const listed = listedNow(draft, folder);
   if (!listed?.includes(name)) return;
   setListing(
     draft,
@@ -279,9 +459,7 @@ function unlist(draft: Draft, folder: string, name: string): void {
 
 /** Renames a name in its folder's list, when the folder lists it. */
 function relist(draft: Draft, folder: string, from: string, to: string): void {
-  const own = draft.read(indexOf(folder));
-  if (own === undefined) return;
-  const listed = frontmatterOf(own)?.pages as string[] | undefined;
+  const listed = listedNow(draft, folder);
   if (!listed?.includes(from)) return;
   setListing(
     draft,
@@ -362,27 +540,36 @@ function under(pages: readonly PageSource[], folder: string): PageSource[] {
 const isFolder = (pages: readonly PageSource[], path: string) =>
   pages.some((page) => page.path.startsWith(`${path}/`));
 
+/** Moves the files of a folder and of every folder in it, as the folder moves to `target`. */
+function moveFiles(draft: Draft, path: string, target: string): void {
+  for (const one of draft.filesUnder(path))
+    draft.moveFile(one, `${target}${one.slice(path.length)}`);
+}
+
 /** Puts a name at a place in a folder's order, and writes the order when it is a change. */
 function place(draft: Draft, where: Place, name: string): void {
   if (!("before" in where) && !("after" in where)) return;
+  // Top-level folders are listed by name: the top of the workspace has no file to order them.
+  if (where.folder === "") return;
   const names = orderOf(draft.now(), where.folder).filter((one) => one !== name);
   const beside = "before" in where ? where.before : where.after;
   let at = names.indexOf(beside);
   if (at === -1) at = names.length;
   else if ("after" in where) at += 1;
   names.splice(at, 0, name);
-  const own = draft.read(indexOf(where.folder));
-  const listed = own ? (frontmatterOf(own)?.pages as string[] | undefined) : undefined;
-  if (listed && listed.join("/") === names.join("/")) return;
+  const listed = listedNow(draft, where.folder);
+  if (listed && listed.join("/") === names.join("/") && draft.readFile(where.folder)) return;
   setListing(draft, where.folder, names);
 }
 
 /**
  * Moves a page or a folder to a folder, and among what is there when a place
- * beside another is given. Both folders' lists follow, and links to and from
- * what moved are rewritten.
+ * beside another is given. Both folders' lists follow, a folder's file goes
+ * with it, and links to and from what moved are rewritten.
  */
-export function planMove(pages: readonly PageSource[], path: string, where: Place): Plan {
+export function planMove(input: TreeInput, path: string, where: Place): Plan {
+  const tree = treeOf(input);
+  const { pages } = tree;
   const folder = isFolder(pages, path);
   const exists = folder || pages.some((page) => page.path === path);
   if (!exists) return { problem: `There is nothing at ${path}.` };
@@ -397,8 +584,7 @@ export function planMove(pages: readonly PageSource[], path: string, where: Plac
   if (where.folder === "" && !folder) {
     return { problem: "A page goes in a folder. Top-level folders are the sites." };
   }
-  const draft = new Draft(pages);
-  const before = new Map(pages.map((page) => [page.path, page.source]));
+  const draft = new Draft(tree);
   const target = join(where.folder, name);
   const moved = new Map<string, string>();
   if (target !== path) {
@@ -413,25 +599,27 @@ export function planMove(pages: readonly PageSource[], path: string, where: Plac
     } else moved.set(path, target);
     unlist(draft, from, name);
     for (const [one, to] of moved) draft.move(one, to);
+    if (folder) moveFiles(draft, path, target);
   }
   place(draft, where, name);
   rewriteLinks(draft, pages, moved);
-  return { changes: draft.changes(before) };
+  return { changes: draft.changes(tree) };
 }
 
-/** Renames a page or a folder: its title, its name, or both. */
+/** Renames a page or a folder: its title, its name, or both. A folder's title is its file's. */
 export function planRename(
-  pages: readonly PageSource[],
+  input: TreeInput,
   path: string,
   next: { title?: string; name?: string },
 ): Plan {
+  const tree = treeOf(input);
+  const { pages } = tree;
   const folder = isFolder(pages, path);
   const isPage = pages.some((page) => page.path === path);
   if (!folder && !isPage) return { problem: `There is nothing at ${path}.` };
   if (next.title !== undefined && next.title.trim() === "")
     return { problem: "A title is needed." };
-  const draft = new Draft(pages);
-  const before = new Map(pages.map((page) => [page.path, page.source]));
+  const draft = new Draft(tree);
   const name = lastOf(path);
   const parent = parentOf(path);
 
@@ -455,32 +643,47 @@ export function planRename(
         moved.set(page.path, `${target}${page.path.slice(path.length)}`);
     } else moved.set(path, target);
     for (const [one, to] of moved) draft.move(one, to);
+    if (folder) moveFiles(draft, path, target);
     if (next.name === "index") unlist(draft, parent, name);
     else relist(draft, parent, name, next.name);
   }
   const at = moved.size === 0 ? path : join(parent, next.name as string);
   if (next.title !== undefined) {
-    const own = folder ? indexOf(at) : at;
-    const source = draft.read(own) ?? newPageSource(next.title);
-    if (titleIn(own, source) !== next.title || !draft.has(own)) {
-      const written = setFrontmatter(source, { title: next.title.trim() });
-      if (written === undefined) {
-        return { problem: "The top of this page cannot be read. Mend it in the editor first." };
+    const title = next.title.trim();
+    if (folder) {
+      const now = folderTitle(at, draft.readFile(at), draft.read(indexOf(at)));
+      if (now !== title || !draft.readFile(at)) {
+        const own = draft.read(indexOf(at));
+        if (own !== undefined && frontmatterOf(own) === undefined) {
+          return {
+            problem: "The top of this folder's page cannot be read. Mend it in the editor first.",
+          };
+        }
+        changeFile(draft, at, (info) => ({ ...info, title }));
       }
-      draft.write(own, written);
+    } else {
+      const source = draft.read(at) ?? newPageSource(title);
+      if (titleIn(at, source) !== title || !draft.has(at)) {
+        const written = setFrontmatter(source, { title });
+        if (written === undefined) {
+          return { problem: "The top of this page cannot be read. Mend it in the editor first." };
+        }
+        draft.write(at, written);
+      }
     }
   }
 
   rewriteLinks(draft, pages, moved);
-  return { changes: draft.changes(before) };
+  return { changes: draft.changes(tree) };
 }
 
 /** A new page in a folder, with nothing under its title. */
 export function planNewPage(
-  pages: readonly PageSource[],
+  input: TreeInput,
   folder: string,
   next: { title: string; name: string; type?: DocType },
 ): Plan {
+  const { pages } = treeOf(input);
   if (next.title.trim() === "") return { problem: "A title is needed." };
   const problem = nameProblem(next.name);
   if (problem) return { problem };
@@ -505,14 +708,16 @@ export function planNewPage(
 }
 
 /**
- * A new folder. It is its own page, with nothing written in it, so that it
- * lists what is put in it until someone writes there.
+ * A new folder: its own page, with nothing written in it, so that it lists
+ * what is put in it until someone writes there, and its file, with its title.
+ * The page takes the folder's title.
  */
 export function planNewFolder(
-  pages: readonly PageSource[],
+  input: TreeInput,
   parent: string,
   next: { title: string; name: string },
 ): Plan {
+  const { pages, folders } = treeOf(input);
   if (next.title.trim() === "") return { problem: "A title is needed." };
   const problem = nameProblem(next.name);
   if (problem) return { problem };
@@ -521,29 +726,66 @@ export function planNewFolder(
   if (pages.some((page) => page.path === path || page.path.startsWith(`${path}/`))) {
     return { problem: `There is already something named ${next.name} here.` };
   }
+  // A folder file left with no pages beside it is the folder's still: the same name is taken.
+  const kept = folders.get(path);
   return {
-    changes: [{ path: indexOf(path), source: newPageSource(next.title.trim()), created: true }],
+    changes: [
+      {
+        path: folderFileOf(path),
+        kind: "folder",
+        folder: folderOrder({ ...kept, title: next.title.trim() }),
+        ...(kept ? {} : { created: true as const }),
+      },
+      { path: indexOf(path), source: "", created: true },
+    ],
   };
 }
 
-/** Removes a page, or a folder and everything in it. */
-export function planDelete(pages: readonly PageSource[], path: string): Plan {
+/**
+ * A folder's icon, written in its file, which it is given when it has none. An empty name takes
+ * the icon away. What its own page still said of the folder moves into the file with it.
+ */
+export function planFolderIcon(input: TreeInput, folder: string, icon: string): Plan {
+  const tree = treeOf(input);
+  if (folder === "" || !isFolder(tree.pages, folder)) {
+    return { problem: `There is no folder at ${folder || "the top level"}.` };
+  }
+  const name = icon.trim();
+  if (name !== "" && (!NAME_PATTERN.test(name) || name.length > 40)) {
+    return {
+      problem: "Write an icon's name in lowercase letters, numbers, - and _, such as book-open.",
+    };
+  }
+  const draft = new Draft(tree);
+  changeFile(draft, folder, ({ icon: _was, ...info }) =>
+    name === "" ? info : { ...info, icon: name },
+  );
+  return { changes: draft.changes(tree) };
+}
+
+/** Removes a page, or a folder with everything in it and its file. */
+export function planDelete(input: TreeInput, path: string): Plan {
+  const tree = treeOf(input);
+  const { pages } = tree;
   const folder = isFolder(pages, path);
   const gone = folder ? under(pages, path) : pages.filter((page) => page.path === path);
   if (gone.length === 0) return { problem: `There is nothing at ${path}.` };
-  const draft = new Draft(pages);
-  const before = new Map(pages.map((page) => [page.path, page.source]));
+  const draft = new Draft(tree);
   for (const page of gone) draft.remove(page.path);
+  if (folder) for (const one of draft.filesUnder(path)) draft.removeFile(one);
   const name = lastOf(path);
   if (name !== "index") unlist(draft, parentOf(path), name);
-  return { changes: draft.changes(before) };
+  return { changes: draft.changes(tree) };
 }
 
 /**
  * A copy of a page or a folder beside it. A copy takes no topic, terms or
- * key: those belong to one page.
+ * key: those belong to one page. A folder's copy takes its files too, and
+ * its title says it is a copy.
  */
-export function planDuplicate(pages: readonly PageSource[], path: string): Plan {
+export function planDuplicate(input: TreeInput, path: string): Plan {
+  const tree = treeOf(input);
+  const { pages } = tree;
   const folder = isFolder(pages, path);
   const copied = folder ? under(pages, path) : pages.filter((page) => page.path === path);
   if (copied.length === 0) return { problem: `There is nothing at ${path}.` };
@@ -557,27 +799,56 @@ export function planDuplicate(pages: readonly PageSource[], path: string): Plan 
   let copy = `${name}-copy`;
   for (let n = 2; taken(copy); n++) copy = `${name}-copy-${n}`;
   const target = join(parent, copy);
-  const changes: Change[] = [];
+  const draft = new Draft(tree);
   for (const page of copied) {
     const to = folder ? `${target}${page.path.slice(path.length)}` : target;
-    const own = page.path === path || page.path === indexOf(path);
-    const title = titleIn(page.path, page.source);
-    const source = setFrontmatter(page.source, {
-      topic: undefined,
-      terms: undefined,
-      key: undefined,
-      ...(own ? { title: `${title} (copy)` } : {}),
-    });
+    const own = page.path === path || (page.path === indexOf(path) && ownTitle(page.source));
+    const top = frontmatterOf(page.source);
+    const takes = own || ["topic", "terms", "key"].some((key) => top?.[key] !== undefined);
+    const source = takes
+      ? setFrontmatter(page.source, {
+          topic: undefined,
+          terms: undefined,
+          key: undefined,
+          ...(own ? { title: `${titleIn(page.path, page.source)} (copy)` } : {}),
+        })
+      : page.source;
     if (source === undefined) return { problem: `The top of ${page.path} cannot be read.` };
-    changes.push({ path: to, source, created: true });
+    draft.write(to, source);
   }
-  return { changes: changes.sort((a, b) => a.path.localeCompare(b.path)) };
+  if (folder) {
+    for (const one of draft.filesUnder(path)) {
+      draft.writeFile(`${target}${one.slice(path.length)}`, draft.readFile(one) as FolderInfo);
+    }
+    const title = folderTitle(path, tree.folders.get(path), draft.read(indexOf(path)));
+    const own = draft.read(indexOf(target));
+    // The copy's own page says the copy's title when it says one: else its file does.
+    if (!ownTitle(own)) {
+      draft.writeFile(target, { ...draft.readFile(target), title: `${title} (copy)` });
+    } else if (draft.readFile(target)?.title !== undefined) {
+      draft.writeFile(target, {
+        ...draft.readFile(target),
+        title: `${draft.readFile(target)?.title} (copy)`,
+      });
+    }
+  }
+  return { changes: draft.changes(tree) };
 }
 
-/** What a plan undoes: the changes that put the pages back as they were. */
-export function inverseOf(pages: readonly PageSource[], changes: readonly Change[]): Change[] {
+/** What a plan undoes: the changes that put the pages and the folder files back as they were. */
+export function inverseOf(input: TreeInput, changes: readonly Change[]): Change[] {
+  const { pages, folders } = treeOf(input);
   const before = new Map(pages.map((page) => [page.path, page.source]));
+  const folderOf = (file: string) => file.slice(0, -`/${FOLDER_PATH_NAME}`.length);
   return changes.map((change): Change => {
+    if (change.kind === "folder") {
+      if (change.created) return { path: change.path, kind: "folder", deleted: true };
+      const folder = folders.get(folderOf(change.path)) ?? {};
+      if (change.deleted) return { path: change.path, kind: "folder", folder, created: true };
+      if (change.to !== undefined)
+        return { path: change.to, to: change.path, kind: "folder", folder };
+      return { path: change.path, kind: "folder", folder };
+    }
     if (change.created) return { path: change.path, deleted: true };
     const source = before.get(change.path) as string;
     if (change.deleted) return { path: change.path, source, created: true };

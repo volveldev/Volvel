@@ -7,6 +7,7 @@ import {
   type DocType,
   FEEDBACK_COLUMNS,
   FEEDBACK_TABLE,
+  folderResourceOf,
   folderType,
   frontmatterOf,
   inverseOf,
@@ -16,6 +17,7 @@ import {
   type Plan,
   planDelete,
   planDuplicate,
+  planFolderIcon,
   planMove,
   planNewChangelogEntry,
   planNewFolder,
@@ -75,6 +77,7 @@ import { Code } from "../../kit/status.tsx";
 import { useTitleObject } from "../../kit/title.ts";
 import { navigate } from "../../router.tsx";
 import {
+  appFoldersOf,
   appFor,
   changelogFor,
   type DocPage,
@@ -85,6 +88,7 @@ import {
   filterRows,
   findRow,
   folderId,
+  folderOfPage,
   foldersOf,
   glossaryFor,
   inApp,
@@ -95,7 +99,7 @@ import {
   resolvers,
   rowsOf,
   setOf,
-  sourcesOf,
+  treeOf,
 } from "./model.ts";
 import { ServedAfter, ServedEyebrow } from "./Served.tsx";
 
@@ -261,7 +265,7 @@ export function Docs({
   };
 
   const move = (dragged: string, target: string, position: DropPosition) => {
-    const sources = sourcesOf(data);
+    const sources = treeOf(data);
     const from = pathOfId(dragged);
     const onto = pathOfId(target);
     const parent = onto.split("/").slice(0, -1).join("/");
@@ -434,9 +438,32 @@ export function Docs({
     if (kept) list.reload();
   };
 
+  /** A folder's icon, kept in its folder.yaml with its title and order. */
+  const editIcon = async (row: DocRow) => {
+    await ask.prompt({
+      title: `Edit the icon of ${row.title}`,
+      text: "The site shows the icon beside the folder. Save writes it in the folder's folder.yaml.",
+      label: "Icon",
+      hint: "Type the name of an icon, such as book-open. Leave it empty for no icon.",
+      placeholder: "book-open",
+      // Before 0.13 the icon was on the folder's own page: it moves into the file when saved.
+      initial: String(row.folder?.icon ?? frontmatterOf(row.page?.source ?? "")?.icon ?? ""),
+      required: false,
+      maxLength: 40,
+      action: "Save",
+      submit: (icon) =>
+        apply(
+          planFolderIcon(treeOf(data), row.path, icon),
+          icon.trim() === ""
+            ? `${row.title} has no icon now.`
+            : `${row.title} has the icon ${icon.trim()} now.`,
+        ),
+    });
+  };
+
   const duplicate = async (row: DocRow) => {
     report(
-      await apply(planDuplicate(sourcesOf(data), row.path), `Made a copy of ${row.title}.`, {
+      await apply(planDuplicate(treeOf(data), row.path), `Made a copy of ${row.title}.`, {
         undo: true,
       }),
     );
@@ -449,7 +476,7 @@ export function Docs({
     onRename: rename,
     onCancel: () => setEditing(undefined),
     commitRename: async (row, next) =>
-      apply(planRename(sourcesOf(data), row.path, next), `Renamed ${row.title}.`, {
+      apply(planRename(treeOf(data), row.path, next), `Renamed ${row.title}.`, {
         after: follow,
         follows: true,
       }),
@@ -461,14 +488,14 @@ export function Docs({
     commitNew: async (kind, parent, next) => {
       const plan =
         kind === "new-folder"
-          ? planNewFolder(sourcesOf(data), parent, next)
+          ? planNewFolder(treeOf(data), parent, next)
           : next.changelog
-            ? planNewChangelogEntry(sourcesOf(data), parent, {
+            ? planNewChangelogEntry(treeOf(data), parent, {
                 title: next.title,
                 name: next.name,
                 today: today(),
               })
-            : planNewPage(sourcesOf(data), parent, next);
+            : planNewPage(treeOf(data), parent, next);
       return apply(
         plan,
         kind === "new-folder" ? `Made the folder ${next.title}.` : `Made ${next.title}.`,
@@ -503,6 +530,9 @@ export function Docs({
       },
       { label: "Move to…", onSelect: () => setMoving(row) },
       { label: "Duplicate", onSelect: () => duplicate(row) },
+      ...(row.kind === "folder"
+        ? [{ label: "Edit icon…", onSelect: () => void editIcon(row) }]
+        : []),
       ...(row.kind === "folder" && !row.path.includes("/") && !row.site
         ? [
             {
@@ -721,7 +751,7 @@ export function Docs({
         onMove={async (folder) => {
           if (!moving) return undefined;
           const problem = await apply(
-            planMove(sourcesOf(data), moving.path, { folder }),
+            planMove(treeOf(data), moving.path, { folder }),
             `Moved ${moving.title} into ${findRow(rows, folderId(folder))?.title ?? folder}.`,
             { after: follow, follows: true },
           );
@@ -830,20 +860,47 @@ export function Docs({
  * as the workspace has them when it goes out, not as the list was last drawn: a second change
  * made before the list reloaded must not carry the revisions from before the first.
  */
+/**
+ * A plan's changes as the batch of drafts takes them, each with the revision of the draft it was
+ * planned over. A folder's file is a resource of its own kind: its title, and its body. The one
+ * place both the tree and the editor write a batch from.
+ */
+export function batchOf(
+  changes: readonly Change[],
+  revision: (path: string) => number | null | undefined,
+) {
+  return changes.map((change) => {
+    const at = revision(change.path);
+    const file = change.kind === "folder" ? folderResourceOf(change.folder ?? {}) : undefined;
+    return {
+      path: change.path,
+      ...(change.to !== undefined ? { to: change.to } : {}),
+      ...(file
+        ? {
+            kind: "folder",
+            schemaVersion: 1,
+            body: file.body,
+            ...(file.title !== undefined ? { title: file.title } : {}),
+          }
+        : {}),
+      ...(change.source !== undefined ? { source: change.source } : {}),
+      ...(change.deleted ? { deleted: true } : {}),
+      ...(at ? { revision: at } : {}),
+    };
+  });
+}
+
+/** The revision of each page's draft and each folder file's, by its path. */
+export const revisionsOf = (list: DocsList) =>
+  new Map([
+    ...list.pages.map((page) => [page.path, page.revision] as const),
+    ...(list.folders ?? []).map((folder) => [`${folder.path}/folder`, folder.revision] as const),
+  ]);
+
 async function send(root: string, changes: readonly Change[]) {
-  const list = await api.get<DocsList>(`${root}/docs`);
-  const revision = new Map(list.pages.map((page) => [page.path, page.revision]));
+  const revision = revisionsOf(await api.get<DocsList>(`${root}/docs`));
   await api.post(`${root}/drafts/batch`, {
-    changes: changes.map((change) => {
-      const at = revision.get(change.path);
-      return {
-        path: change.path,
-        ...(change.to !== undefined ? { to: change.to } : {}),
-        ...(change.source !== undefined ? { source: change.source } : {}),
-        ...(change.deleted ? { deleted: true } : {}),
-        ...(at ? { revision: at } : {}),
-      };
-    }),
+    changes: batchOf(changes, (path) => revision.get(path)),
   });
 }
 
@@ -871,7 +928,7 @@ export async function applyPlan(
 ): Promise<string | undefined> {
   if ("problem" in plan) return plan.problem;
   if (plan.changes.length === 0) return undefined;
-  const before = sourcesOf(data);
+  const before = treeOf(data);
   const queue = options.inOrder ?? (<T,>(task: () => Promise<T>) => task());
   try {
     await queue(() => send(root, plan.changes));
@@ -934,7 +991,7 @@ export async function deletePage(options: {
   return applyPlan(
     options.root,
     options.data,
-    planDelete(sourcesOf(options.data), options.path),
+    planDelete(treeOf(options.data), options.path),
     `${options.title} will be deleted when you deploy.`,
     { reload: options.reload, ...(options.after ? { after: options.after } : {}) },
   );
@@ -961,7 +1018,12 @@ export async function keepPage(root: string, page: Pick<DocPage, "path" | "title
 
 function everyMovable(row: DocRow): boolean {
   if (row.kind === "page") return movable(row.page);
-  return (row.page === undefined || movable(row.page)) && (row.children ?? []).every(everyMovable);
+  // A folder's file kept in the repository is changed there, as its pages are.
+  return (
+    (row.page === undefined || movable(row.page)) &&
+    (row.folder?.file ?? null) === null &&
+    (row.children ?? []).every(everyMovable)
+  );
 }
 
 function countPages(row: DocRow): number {
@@ -1019,7 +1081,10 @@ function toNodes(options: {
   };
   const one = (row: DocRow): TreeNode => {
     const folder = row.kind === "folder";
-    const state = row.page?.state;
+    // A folder is drafted when its own page is, or its file (decision 0031).
+    const state =
+      [row.page?.state, row.folder?.state].find((one) => one && one !== "deployed") ??
+      row.page?.state;
     const changeable =
       options.editable &&
       (folder ? row.page === undefined || movable(row.page) : movable(row.page));
@@ -1606,11 +1671,14 @@ function Reader({
   useTitleObject(page.title);
   const { resources } = useWorkspaceTerms(tenantId, workspaceId);
   const app = appFor(list.apps, page.path);
-  const read = useMemo(
-    () => readPage(inApp(app, page.path), page.source),
-    [app, page.path, page.source],
+  const read = useMemo(() => {
+    const folder = folderOfPage(list, page.path);
+    return readPage(inApp(app, page.path), page.source, folder ? { folder } : {});
+  }, [list, app, page.path, page.source]);
+  const site = useMemo(
+    () => setOf(entriesOf(list, app), read.entry, appFoldersOf(list, app)),
+    [list, app, read.entry],
   );
-  const site = useMemo(() => setOf(entriesOf(list, app), read.entry), [list, app, read.entry]);
   const here = inApp(app, page.path);
   const drawn = useMemo(
     () =>

@@ -10,7 +10,7 @@ import { type BackfillRange, backfillWords, SLICE_GRAINS, type SliceGrain } from
 import { HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
-import { workspaceModelGraph } from "../models.js";
+import { treeOrder, workspaceModelGraph } from "../models.js";
 import {
   type BackfillPlan,
   backfillPlan,
@@ -75,9 +75,27 @@ export function runWords(
   },
 ): string {
   if (ask.pipeline !== undefined) {
-    const outside = order.filter((one) => !one.startsWith(`${ask.pipeline}/`));
-    const mine = order.filter((one) => one.startsWith(`${ask.pipeline}/`));
-    return `Run the pipeline \`${ask.pipeline}\`: each of its models, in run order, ${listed(mine)}${outside.length > 0 ? `, then what reads them: ${listed(outside)}` : ""}. Each writes its table again.`;
+    const pipeline = ask.pipeline;
+    const outside = order.filter((one) => !one.startsWith(`${pipeline}/`));
+    const mine = order.filter((one) => one.startsWith(`${pipeline}/`));
+    const then = outside.length > 0 ? `, then what reads them: ${listed(outside)}` : "";
+    // A run of a pipeline runs its sub-pipelines too (decision 0031 §7): the card says each.
+    const byPipeline = new Map<string, string[]>();
+    for (const one of mine) {
+      const folder = one.slice(0, one.lastIndexOf("/"));
+      byPipeline.set(folder, [...(byPipeline.get(folder) ?? []), one]);
+    }
+    if (byPipeline.size <= 1 && (byPipeline.has(pipeline) || byPipeline.size === 0)) {
+      return `Run the pipeline \`${pipeline}\`: each of its models, in run order, ${listed(mine)}${then}. Each writes its table again.`;
+    }
+    const subs = [...byPipeline.keys()].filter((one) => one !== pipeline).sort(treeOrder);
+    const groups = [pipeline, ...subs]
+      .filter((one) => byPipeline.has(one))
+      .map((one) => {
+        const models = byPipeline.get(one) as string[];
+        return `${one === pipeline ? "its own" : `\`${one}\``}: ${listed(models)}`;
+      });
+    return `Run the pipeline \`${pipeline}\` and its ${subs.length === 1 ? "sub-pipeline" : `${subs.length} sub-pipelines`}, ${mine.length} models in run order, ${listed(mine)}${then}. By pipeline, ${groups.join("; ")}. Each writes its table again.`;
   }
   const path = ask.model as string;
   const at = order.indexOf(path);
@@ -333,7 +351,7 @@ export async function modelRunner(
           scripts
             ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
             : "Runs a model of this workspace by its path."
-        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model of the pipeline path.`,
+        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model of the pipeline path and of its sub-pipelines.`,
         inputSchema: {
           ...run.inputSchema,
           properties: {

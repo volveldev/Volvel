@@ -1,0 +1,6 @@
+title: Widgets
+schemaVersion: 1
+body:
+  description: How a widget's data is read, and as whom.
+  order:
+    - how-widgets-get-their-data

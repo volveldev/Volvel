@@ -45,16 +45,23 @@ export interface PageRow {
   unread: boolean;
 }
 
-/** The models of one pipeline, in run order. */
+/**
+ * The models of one pipeline, in run order: its own and its sub-pipelines', every model in its
+ * folder or under it (decision 0031 §7).
+ */
 export function modelsOf(pipeline: Pipeline, path: string): PipelineNode[] {
   return pipeline.order
     .map((id) => pipeline.nodes.get(id))
-    .filter((node): node is PipelineNode => node?.kind === "model" && node.folder === path);
+    .filter(
+      (node): node is PipelineNode =>
+        node?.kind === "model" && (node.folder === path || node.folder.startsWith(`${path}/`)),
+    );
 }
 
 /**
- * The page's rows: each model of the pipeline in run order, with the tables it is the first to
- * read beside it on the left, and the readers it is the first to be read by on the right.
+ * The page's rows: each model of the pipeline and its sub-pipelines in run order, with the tables
+ * it is the first to read beside it on the left, and the readers it is the first to be read by on
+ * the right. A sub-pipeline's model is inside: what joins it to its parent is no outside card.
  */
 export function pageRows(
   pipeline: Pipeline,

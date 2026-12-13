@@ -1,7 +1,7 @@
-import { type DocsApp, docsApps, type ResourceLike } from "@volvel/docs-engine";
+import { type DocsApp, docsApps, FOLDER_KIND, type ResourceLike } from "@volvel/docs-engine";
 import type { Db } from "../audit.js";
 
-/** A page or a docs app as its writers see it: a draft laid over what is deployed. */
+/** A page, a docs app or a folder's file as its writers see it: a draft laid over what is deployed. */
 export interface WorkingResource extends ResourceLike {
   /** `changed` has a draft over what is deployed, `new` is only a draft, `removed` is a draft that removes it. */
   state: "deployed" | "changed" | "new" | "removed";
@@ -21,6 +21,9 @@ export interface Working {
   removedApps: string[];
 }
 
+/** The kinds documentation is built from: its pages, its apps, and its folders' files (decision 0031). */
+const WORKING_KINDS = ["doc", "app", FOLDER_KIND];
+
 /**
  * A workspace's pages and docs apps with its drafts laid over them: what
  * would be there if every draft of documentation were deployed now. For the
@@ -32,13 +35,13 @@ export async function workingDocs(db: Db, workspaceId: string): Promise<Working>
       .selectFrom("resource")
       .select(["key", "kind", "path", "title", "body", "meta"])
       .where("workspace_id", "=", workspaceId)
-      .where("kind", "in", ["doc", "app"])
+      .where("kind", "in", WORKING_KINDS)
       .execute(),
     db
       .selectFrom("resource_draft")
       .select(["key", "kind", "path", "title", "body", "deleted", "revision"])
       .where("workspace_id", "=", workspaceId)
-      .where("kind", "in", ["doc", "app"])
+      .where("kind", "in", WORKING_KINDS)
       .execute(),
   ]);
   const drafted = new Map(drafts.map((draft) => [draft.key, draft]));

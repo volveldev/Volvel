@@ -1,0 +1,8 @@
+title: Widgets of your own
+schemaVersion: 1
+body:
+  description: The frame a tenant's widget runs in and the package its view is written with, and what a view is given.
+  icon: puzzle
+  order:
+    - the-widget-frame
+    - what-a-view-is-given

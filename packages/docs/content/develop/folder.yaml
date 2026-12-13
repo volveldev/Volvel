@@ -1,0 +1,10 @@
+title: Develop
+schemaVersion: 1
+body:
+  description: Writing widgets, and the kinds, API and command line drawn from the code itself.
+  icon: code
+  order:
+    - tutorials
+    - how-to
+    - reference
+    - explanation

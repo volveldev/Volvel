@@ -4,6 +4,7 @@ import {
   childrenOf,
   type DocEntry,
   type DocSet,
+  type FolderInfo,
   frontmatterOf,
   type Manifest,
   orderOf,
@@ -20,7 +21,7 @@ export interface DocPage {
   path: string;
   title: string;
   description: string | null;
-  /** For a folder's own page: the order of what is in the folder, by name. */
+  /** Before 0.13, on a folder's own page: the order of what is in the folder. Now in its folder's file. */
   pages: string[] | null;
   topic: string | null;
   /** The docs app that serves it, by the app's path. */
@@ -65,11 +66,28 @@ export interface DocsTable {
   state: DocPage["state"];
 }
 
+/** A folder's file, `folder.yaml`: what the folder is called, and the order of what is in it (decision 0031). */
+export interface DocFolder {
+  /** The folder's path. Its file's path is `<path>/folder`. */
+  path: string;
+  title: string | null;
+  description: string | null;
+  icon: string | null;
+  order: string[] | null;
+  state: DocPage["state"];
+  /** For a file kept in the repository: where it is. */
+  file: string | null;
+  /** The draft's revision, to send back with a save. Null while there is no draft. */
+  revision: number | null;
+}
+
 export interface DocsList {
   apps: DocsApp[];
   /** Deployed apps a draft removes: a deploy of the documentation carries the removal. */
   removedApps?: string[];
   pages: DocPage[];
+  /** The files of the folders that hold pages. An instance before 0.13 sends none. */
+  folders?: DocFolder[];
   /** Pages that take a term or a topic the product's own help has, as the server found them. */
   issues?: { app: string; path: string; code: string; message: string }[];
   /** The workspace's tables. To someone who may read only the documentation, the ones its apps name. */
@@ -83,6 +101,10 @@ export interface DocsList {
  */
 export function pendingOf(list: DocsList) {
   const pages = list.pages.filter((page) => page.state !== "deployed");
+  // A folder's file goes with its pages: its title and order are the documentation's.
+  const folders = (list.folders ?? [])
+    .filter((folder) => folder.state !== "deployed")
+    .map((folder) => ({ ...folder, path: `${folder.path}/folder` }));
   const apps = list.apps.filter((app) => !app.deployed || app.drafted);
   const named = new Set(list.apps.map((app) => app.feedback).filter(Boolean));
   const tables = list.tables.filter(
@@ -94,8 +116,9 @@ export function pendingOf(list: DocsList) {
     pages,
     apps,
     tables,
-    paths: [...pages, ...apps, ...tables].map((one) => one.path).concat(removed),
-    count: pages.length + apps.length + tables.length + removed.length,
+    folders,
+    paths: [...pages, ...folders, ...apps, ...tables].map((one) => one.path).concat(removed),
+    count: pages.length + folders.length + apps.length + tables.length + removed.length,
   };
 }
 
@@ -143,6 +166,38 @@ export function subjectsOf(index: readonly PageIndex[]): { subject: string; page
     .sort((a, b) => b.pages - a.pages || a.subject.localeCompare(b.subject));
 }
 
+/** Each folder's file that is not on its way out, by the folder's path in the workspace. */
+export function folderFilesOf(list: DocsList): Map<string, FolderInfo> {
+  return new Map(
+    (list.folders ?? [])
+      .filter((folder) => folder.state !== "removed")
+      .map((folder) => [
+        folder.path,
+        {
+          ...(folder.title ? { title: folder.title } : {}),
+          ...(folder.description ? { description: folder.description } : {}),
+          ...(folder.icon ? { icon: folder.icon } : {}),
+          ...(folder.order ? { order: folder.order } : {}),
+        },
+      ]),
+  );
+}
+
+/** The files of an app's folders, by each folder's path under the app's: `""` for its own. */
+export function appFoldersOf(list: DocsList, app: DocsApp | undefined): Map<string, FolderInfo> {
+  const out = new Map<string, FolderInfo>();
+  if (!app) return out;
+  for (const [path, info] of folderFilesOf(list)) {
+    if (path === app.docs) out.set("", info);
+    else if (path.startsWith(`${app.docs}/`)) out.set(inApp(app, path), info);
+  }
+  return out;
+}
+
+/** The file of the folder a page is in, by the page's path in the workspace. */
+export const folderOfPage = (list: DocsList, path: string): FolderInfo | undefined =>
+  folderFilesOf(list).get(path.split("/").slice(0, -1).join("/"));
+
 /**
  * An app's pages as the site will be: the navigation, the types and what is related. The pages
  * other than the one being written are read once for the list; the one being written is read
@@ -150,13 +205,23 @@ export function subjectsOf(index: readonly PageIndex[]): { subject: string; page
  */
 export function entriesOf(list: DocsList, app: DocsApp | undefined): DocEntry[] {
   if (!app) return [];
+  const folders = folderFilesOf(list);
   return list.pages
     .filter((page) => page.state !== "removed" && page.path.startsWith(`${app.docs}/`))
-    .map((page) => readPage(inApp(app, page.path), page.source).entry);
+    .map((page) => {
+      const folder = folders.get(page.path.split("/").slice(0, -1).join("/"));
+      return readPage(inApp(app, page.path), page.source, folder ? { folder } : {}).entry;
+    });
 }
 
-export function setOf(others: readonly DocEntry[], current: DocEntry): DocSet {
-  return buildDocSet([...others.filter((one) => one.path !== current.path), current]).set;
+export function setOf(
+  others: readonly DocEntry[],
+  current: DocEntry,
+  folders?: ReadonlyMap<string, FolderInfo>,
+): DocSet {
+  return buildDocSet([...others.filter((one) => one.path !== current.path), current], {
+    ...(folders ? { folders } : {}),
+  }).set;
 }
 
 /** Every term the workspace's pages define, whichever app they are in. */
@@ -176,6 +241,11 @@ export function sourcesOf(list: DocsList): PageSource[] {
     .map((page) => ({ path: page.path, source: page.source }));
 }
 
+/** The pages and their folders' files, as a tree's changes are planned over. */
+export function treeOf(list: DocsList): { pages: PageSource[]; folders: Map<string, FolderInfo> } {
+  return { pages: sourcesOf(list), folders: folderFilesOf(list) };
+}
+
 /** A row of the tree of pages: a folder, or a page. */
 export interface DocRow {
   /** A page's path, or `dir:` and a folder's path. */
@@ -186,6 +256,8 @@ export interface DocRow {
   title: string;
   /** For a page: itself. For a folder: its own page, when it has one. */
   page: DocPage | undefined;
+  /** For a folder: its file, when it has one. */
+  folder?: DocFolder | undefined;
   /** For a folder: the docs app that publishes it as a site, when it is a top-level one. */
   site: DocsApp | undefined;
   /** For a folder: what is in it, in order. */
@@ -198,12 +270,13 @@ export const pathOfId = (id: string) => (isFolderId(id) ? id.slice("dir:".length
 
 /**
  * The pages as their folders, from the top: each top-level folder, and in
- * each folder what its own page lists first, then the rest by title. A
- * folder is named by its own page's title when it has one, and from its name
- * when it has none.
+ * each folder what its file lists first, then the rest by title. A folder is
+ * named by its file's title (decision 0031), else by its own page's title,
+ * else from its name.
  */
 export function rowsOf(list: DocsList): DocRow[] {
-  const sources = sourcesOf(list);
+  const sources = treeOf(list);
+  const files = new Map((list.folders ?? []).map((one) => [one.path, one]));
   const byPath = new Map(list.pages.map((page) => [page.path, page]));
   const removed = list.pages.filter((page) => page.state === "removed");
   const join = (folder: string, name: string) => (folder === "" ? name : `${folder}/${name}`);
@@ -230,6 +303,7 @@ export function rowsOf(list: DocsList): DocRow[] {
         name,
         title: one.title,
         page: byPath.get(`${at}/index`),
+        folder: files.get(at),
         site: path === "" ? list.apps.find((app) => app.docs === at) : undefined,
         children: folder(at),
       };

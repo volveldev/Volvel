@@ -141,7 +141,16 @@ describe("a repository with vetbase/folder.yaml", () => {
 
     const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
     expect(graph.pipelines).toEqual([
-      { path: "lab", title: null, description: null, file: false, keptIn: null, draft: false },
+      {
+        path: "lab",
+        title: null,
+        description: null,
+        file: false,
+        keptIn: null,
+        draft: false,
+        parent: null,
+        children: [],
+      },
       {
         path: "vetbase",
         title: "VetBase",
@@ -149,6 +158,8 @@ describe("a repository with vetbase/folder.yaml", () => {
         file: true,
         keptIn: "repository",
         draft: false,
+        parent: null,
+        children: [],
       },
     ]);
     const status = (await alice.get(`${ws(id)}/models/status`)).body as Any;

@@ -1,0 +1,10 @@
+title: Queries, data sources and dashboards
+schemaVersion: 1
+body:
+  description: Reference for query parameters, visual queries, the rows of a data source, the kinds of data source and their types, and a source's schema history.
+  order:
+    - query-parameters
+    - visual-queries
+    - data-source-rows
+    - data-source-kinds-and-types
+    - data-source-schema-history

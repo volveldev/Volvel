@@ -1,0 +1,7 @@
+title: Extensions
+schemaVersion: 1
+body:
+  description: How to write a connector or a trigger source in the console and use it.
+  icon: shapes
+  order:
+    - write-an-extension

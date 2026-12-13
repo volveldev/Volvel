@@ -1,0 +1,7 @@
+title: Flows
+schemaVersion: 1
+body:
+  description: Why a flow's start has a key.
+  icon: route
+  order:
+    - webhook-address-and-key

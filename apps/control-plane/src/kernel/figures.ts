@@ -41,6 +41,9 @@ const MAX_HELD = 50_000;
 
 export const bucketOf = (at: number) => new Date(Math.floor(at / BUCKET_MS) * BUCKET_MS);
 
+const keyOf = (tenantId: string, workspaceId: string | null, bucket: Date, name: string) =>
+  `${tenantId}|${workspaceId ?? ""}|${bucket.getTime()}|${name}`;
+
 interface Held {
   tenantId: string;
   workspaceId: string | null;
@@ -65,7 +68,7 @@ export class Figures {
   add(tenantId: string, workspaceId: string | null, name: FigureName, value = 1, at = Date.now()) {
     if (!(name in FIGURES) || !Number.isFinite(value)) return;
     const bucket = bucketOf(at);
-    const key = `${tenantId}|${workspaceId ?? ""}|${bucket.getTime()}|${name}`;
+    const key = keyOf(tenantId, workspaceId, bucket, name);
     const known = this.#held.get(key);
     if (known) {
       known.value = name.endsWith(".max") ? Math.max(known.value, value) : known.value + value;
@@ -93,12 +96,42 @@ export class Figures {
   /**
    * Adds what was counted to the table, and forgets it once written. What could not be written is
    * kept for the next try; a tenant deleted meanwhile is dropped.
+   *
+   * A tenant or a workspace being deleted holds its row (`remove.ts`), and its figures are
+   * passed over, not waited for: kept for the next try, and dropped then if the deletion
+   * committed. One write holds the figures of every tenant. Waiting there, it kept the rows of
+   * the tenant it had already added to, which the deletion then waited for: a deadlock that
+   * failed the deletion (#786), and every other tenant's figures waited for it too.
    */
   flush(): Promise<void> {
     this.#flushing ??= this.#write().finally(() => {
       this.#flushing = undefined;
     });
     return this.#flushing;
+  }
+
+  /**
+   * Holds again the figures a write passed over whose tenant and workspace are still there: held
+   * by a deletion that has not committed. Read without a lock, so nothing here waits for it.
+   */
+  async #keepHeld(passed: Held[]) {
+    const tenants = [...new Set(passed.map((one) => one.tenantId))];
+    const workspaces = [
+      ...new Set(passed.flatMap((one) => (one.workspaceId ? [one.workspaceId] : []))),
+    ];
+    const there = new Set(
+      (
+        await sql<{ id: string }>`
+          select id from tenant where id = any(${tenants}::uuid[])
+          union all
+          select id from workspace where id = any(${workspaces}::uuid[])
+        `.execute(this.#db)
+      ).rows.map((row) => row.id),
+    );
+    for (const one of passed) {
+      if (!there.has(one.tenantId) || (one.workspaceId && !there.has(one.workspaceId))) continue;
+      this.add(one.tenantId, one.workspaceId, one.name, one.value, one.bucket.getTime());
+    }
   }
 
   async #write() {
@@ -109,7 +142,14 @@ export class Figures {
     try {
       for (let at = 0; at < rows.length; at += 500) {
         const part = rows.slice(at, at + 500);
-        await sql`
+        // The key share is the one the foreign keys take, taken here first: a row held for a
+        // deletion is skipped, where the foreign key would wait for it.
+        const written = await sql<{
+          tenant_id: string;
+          workspace_id: string | null;
+          bucket: Date;
+          name: string;
+        }>`
           insert into figure (tenant_id, workspace_id, bucket, name, value)
           select v.tenant_id, v.workspace_id, v.bucket, v.name, v.value
           from (values ${sql.join(
@@ -118,12 +158,23 @@ export class Figures {
                 sql`(${one.tenantId}::uuid, ${one.workspaceId}::uuid, ${one.bucket}::timestamptz, ${one.name}::text, ${one.value}::float8)`,
             ),
           )}) as v (tenant_id, workspace_id, bucket, name, value)
-          where exists (select 1 from tenant where tenant.id = v.tenant_id)
-            and (v.workspace_id is null or exists (select 1 from workspace where workspace.id = v.workspace_id))
+          where exists (select 1 from tenant where tenant.id = v.tenant_id for key share skip locked)
+            and (v.workspace_id is null or exists (
+              select 1 from workspace where workspace.id = v.workspace_id for key share skip locked))
           on conflict (tenant_id, coalesce(workspace_id, ${NO_WORKSPACE}::uuid), bucket, name)
           do update set value = case when figure.name like '%.max'
             then greatest(figure.value, excluded.value) else figure.value + excluded.value end
+          returning tenant_id, workspace_id, bucket, name
         `.execute(this.#db);
+        const done = new Set(
+          written.rows.map((row) =>
+            keyOf(row.tenant_id, row.workspace_id, new Date(row.bucket), row.name),
+          ),
+        );
+        const passed = part.filter(
+          (one) => !done.has(keyOf(one.tenantId, one.workspaceId, one.bucket, one.name)),
+        );
+        if (passed.length > 0) await this.#keepHeld(passed);
       }
     } catch (error) {
       // Kept for the next try, added to whatever was counted meanwhile.

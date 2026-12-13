@@ -22,3 +22,12 @@ Checked by: second agent, 2026-11-23. Every label, quoted message and limit in t
 | `/docs` answers apps, pages, issues, tables; an app also has `deployed` and `drafted`. | run: GET as a tenant admin | second agent, 2026-11-23 | corrected: the two fields were missing |
 | 404 for a missing page. | run: "The page at nope/none was not found." | second agent, 2026-11-23 | corrected |
 | Search: 200 characters, 400 beyond; spelling slip (`refnd`) matches; `/terms` answers terms, resources, extensions, attachments, topics. | run | second agent, 2026-11-23 | holds as written |
+
+
+## Folder files (#762), 2026-12-13
+
+Written by the builder of #762. Checked against the code on the branch feat/762-docs-folder-yaml and by its unit tests.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `/docs` answers `folders`: each folder file of a folder that holds pages, with `path`, `title`, `description`, `icon`, `order`, `state`, `file`, `revision`. `pages` is what an index still says in `pages:`, else null. | apps/control-plane/src/routes/docs.ts (`FolderFile`, `docFolders`); apps/control-plane/src/docs-apps.test.ts "they write a folder's file" | writer, 2026-12-13 | holds |

@@ -1,0 +1,10 @@
+title: Releases
+schemaVersion: 1
+body:
+  description: Deploying drafts, promoting a version to production, rolling back, asking for a promotion and keeping a workspace in step with Git.
+  order:
+    - deploy-drafts
+    - promote-a-version
+    - roll-back-a-version
+    - ask-for-a-promotion
+    - sync-a-workspace-with-git

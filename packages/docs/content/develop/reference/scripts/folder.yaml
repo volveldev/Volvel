@@ -1,0 +1,7 @@
+title: Scripts
+schemaVersion: 1
+body:
+  description: "What a script in code may declare and do: defineScript, its limits, and the context a run is given."
+  order:
+    - define-script
+    - script-context

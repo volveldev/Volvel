@@ -1,0 +1,9 @@
+title: Access
+schemaVersion: 1
+body:
+  description: How to keep a tenant's access in a repository, declare roles in code and call the access API.
+  icon: shield
+  order:
+    - keep-access-in-a-repository
+    - define-roles-and-bindings-in-code
+    - call-the-access-api

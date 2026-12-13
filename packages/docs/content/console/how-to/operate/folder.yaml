@@ -1,0 +1,11 @@
+title: Operate
+schemaVersion: 1
+body:
+  description: Finding and stopping runs, running again, publishing events, pausing triggers, deciding approvals and getting told of failures.
+  order:
+    - find-and-stop-runs
+    - run-again
+    - publish-an-event
+    - pause-triggers
+    - approve-and-reject
+    - set-failure-alerts

@@ -1,0 +1,6 @@
+title: Releases
+schemaVersion: 1
+body:
+  description: The refusals of a deploy, a promotion and a Git sync, one entry for each code.
+  order:
+    - refusals

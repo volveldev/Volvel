@@ -1,0 +1,10 @@
+title: Reference
+schemaVersion: 1
+body:
+  description: What each permission allows, and the screens of a tenant's administrators.
+  order:
+    - permissions
+    - screens
+    - configure
+    - sso
+    - queries

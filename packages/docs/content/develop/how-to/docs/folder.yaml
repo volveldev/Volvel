@@ -1,0 +1,10 @@
+title: Documentation
+schemaVersion: 1
+body:
+  description: Keep a workspace's documentation in the repository, draw it locally and add diagrams.
+  icon: book-open
+  order:
+    - keep-documentation-in-the-repository
+    - run-a-docs-app-locally
+    - draw-a-diagram
+    - keep-a-changelog-in-the-repository

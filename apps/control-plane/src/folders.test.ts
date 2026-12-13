@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { newId } from "@volvel/db";
+import { folderResourceOf, readFolderFile } from "@volvel/docs-engine";
 import { parseResourceFiles } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -140,6 +141,16 @@ function fernhillHandbook(): Row[] {
       if (entry.isDirectory()) walk(at);
       else if (entry.name.endsWith(".md")) {
         pages.push({ kind: "doc", path: relative(root, at).slice(0, -".md".length) });
+      } else if (entry.name === "folder.yaml") {
+        // Each docs folder's file, as #762 moved its title and order out of its index.md.
+        const info = readFolderFile(readFileSync(at, "utf8")) ?? {};
+        const { title, body } = folderResourceOf(info);
+        pages.push({
+          kind: "folder",
+          path: `${relative(root, dir)}/folder`,
+          title: title ?? null,
+          body,
+        });
       }
     }
   };
@@ -283,7 +294,7 @@ describe("the tree across kinds", () => {
   test("a folder of pages and a script at one path are one folder, and a kind keeps its folders and their parents", async () => {
     const all = await alice.get(`${ws(id)}/folders/handbook/front-desk`);
     expect(all.status, JSON.stringify(all.body)).toBe(200);
-    expect(all.body.parents).toEqual([{ path: "handbook", title: null }]);
+    expect(all.body.parents).toEqual([{ path: "handbook", title: "Fernhill handbook" }]);
     expect(all.body.folders.map((one: Any) => one.path)).toEqual([
       "handbook/front-desk/checking-in",
     ]);
@@ -325,7 +336,8 @@ describe("the tree across kinds", () => {
     };
     expect(place("inventory/reorder")).toEqual(["inventory", "Inventory"]);
     expect(place("inventory")).toEqual(["", null]);
-    expect(place("handbook/front-desk/booking")).toEqual(["handbook/front-desk", null]);
+    // A docs folder is named by its folder.yaml since #762.
+    expect(place("handbook/front-desk/booking")).toEqual(["handbook/front-desk", "Front desk"]);
     const one = (await alice.get(`${ws(id)}/resources/inventory/low`)).body;
     expect([one.folder, one.folderTitle]).toEqual(["inventory", "Inventory"]);
   });
@@ -421,10 +433,11 @@ describe("what a caller may read", () => {
   test("a writer of documentation sees the folders of pages, and counts only the pages", async () => {
     const dora = await member("dora", { workspaceId: id, roleId: roles.doc_writer });
     const tree = (await dora.get(`${ws(id)}/folders`)).body.items as Any[];
-    expect(tree.map((one) => one.path)).toEqual([
-      "handbook",
-      "handbook/front-desk",
-      "handbook/front-desk/checking-in",
+    // Each named by its folder.yaml, which a writer of documentation reads (#762).
+    expect(tree.map((one) => [one.path, one.title])).toEqual([
+      ["handbook", "Fernhill handbook"],
+      ["handbook/front-desk", "Front desk"],
+      ["handbook/front-desk/checking-in", "Checking in"],
     ]);
     expect(Object.keys(tree[0].kinds)).toEqual(["doc"]);
     const handbook = (await dora.get(`${ws(id)}/folders/handbook`)).body;

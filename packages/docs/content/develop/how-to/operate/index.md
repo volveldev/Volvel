@@ -1,8 +1,1 @@
----
-title: Operate
-description: "Check a signed webhook."
-pages:
-  - verify-a-webhook
----
-
 - [Verify a signed webhook](verify-a-webhook): make a webhook refuse requests that were not signed with a shared secret.

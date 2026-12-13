@@ -1,0 +1,9 @@
+title: The basics
+schemaVersion: 1
+body:
+  description: Sign in, find your way, search, work with lists and use the help.
+  order:
+    - sign-in
+    - find-and-jump
+    - work-with-lists
+    - use-the-help

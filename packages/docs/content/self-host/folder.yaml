@@ -1,0 +1,10 @@
+title: Self-host
+schemaVersion: 1
+body:
+  description: For whoever operates the installation.
+  icon: server
+  order:
+    - tutorials
+    - how-to
+    - reference
+    - explanation

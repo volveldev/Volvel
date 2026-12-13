@@ -1,0 +1,12 @@
+title: Queries, data sources and dashboards
+schemaVersion: 1
+body:
+  description: Guides for writing and keeping queries, connecting a database as a data source, and making and sharing dashboards.
+  order:
+    - write-and-run-a-query
+    - rename-or-remove-a-query
+    - connect-a-data-source
+    - connect-a-mysql-or-sql-server-database
+    - read-a-source-only-workers-reach
+    - make-and-share-a-dashboard
+    - keep-a-dashboard-as-a-resource

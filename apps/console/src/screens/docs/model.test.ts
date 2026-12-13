@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { changelogFor, type DocsList, pendingOf } from "./model.js";
+import { changelogFor, type DocsList, pendingOf, rowsOf } from "./model.js";
 
 test("an app a draft removes is a change a deploy carries, beside the pages removed with it", () => {
   const list = {
@@ -63,4 +63,35 @@ test("::changelog in the editor's preview lists the entries of the page's own si
   ).toEqual([["A", "stray/changelog/2026-11-25-a"]]);
   // A page at the top, in no folder, has none.
   expect(changelogFor(list, { path: "page" }, {}, (to) => to)).toEqual([]);
+});
+
+test("the tree names a folder by its file's title, orders it by the file's order, and a draft of the file goes with the documentation", () => {
+  const page = (path: string, source: string) => ({ path, state: "deployed", source });
+  const folder = (path: string, title: string, order: string[] | null, state = "deployed") => ({
+    path,
+    title,
+    description: null,
+    icon: null,
+    order,
+    state,
+    file: null,
+    revision: null,
+  });
+  const list = {
+    apps: [],
+    removedApps: [],
+    pages: [
+      page("handbook/index", "---\ntitle: Handbook\n---\n"),
+      page("handbook/desk/index", "---\ntitle: Welcome to the desk\n---\n"),
+      page("handbook/desk/a", "---\ntitle: Alpha\n---\n"),
+      page("handbook/desk/b", "---\ntitle: Beta\n---\n"),
+    ],
+    folders: [folder("handbook/desk", "Front desk", ["b", "a"], "changed")],
+    tables: [],
+  } as unknown as DocsList;
+  const [handbook] = rowsOf(list);
+  const desk = handbook?.children?.[0];
+  expect(desk).toMatchObject({ kind: "folder", title: "Front desk" });
+  expect(desk?.children?.map((one) => one.title)).toEqual(["Beta", "Alpha"]);
+  expect(pendingOf(list).paths).toEqual(["handbook/desk/folder"]);
 });

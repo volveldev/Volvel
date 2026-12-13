@@ -1,14 +1,4 @@
 ---
-title: Data
-icon: database
-description: Tables, the questions asked of them, and where the data lives.
-pages:
-  - tables
-  - derived-table
-  - queries
-  - data-sources
-  - dashboards
-  - dashboard-builder
 moved_from:
   - data/index
 ---

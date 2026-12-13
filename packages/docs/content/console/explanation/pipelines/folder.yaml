@@ -1,0 +1,8 @@
+title: Pipelines
+schemaVersion: 1
+body:
+  description: What a model, a derived table and a pipeline are, and how a model runs, is tested and is kept.
+  icon: network
+  order:
+    - how-pipelines-work
+    - where-pipeline-rows-are-kept

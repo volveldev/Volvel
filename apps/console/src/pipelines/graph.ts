@@ -24,8 +24,16 @@ import type { SourceFindingMark } from "./model.ts";
 
 /** `GET …/models/graph` (#398): each model, what it reads, the edges between models, the run order. */
 export interface ModelGraphAnswer {
-  /** What each pipeline's `folder.yaml` says (decision 0027). */
-  pipelines?: { path: string; description: string | null; file: boolean; draft: boolean }[];
+  /** What each pipeline's `folder.yaml` says (decision 0027), and its parent (decision 0031). */
+  pipelines?: {
+    path: string;
+    title?: string | null;
+    description: string | null;
+    file: boolean;
+    draft: boolean;
+    parent?: string | null;
+    children?: string[];
+  }[];
   models: {
     path: string;
     folder: string;
@@ -118,6 +126,8 @@ export interface ModelStatusAnswer {
   stale: boolean;
   paused: boolean;
   pausedBy: "model" | "folder" | "workspace" | "instance" | null;
+  /** With `pausedBy: "folder"`: the paused folder that holds it, perhaps a parent's (#763). */
+  pausedByFolder?: string | null;
   nextRunAt: string | null;
   /** Its next runs, in UTC, merged across its schedules (#671). */
   nextRuns?: string[];
@@ -132,8 +142,17 @@ export interface ModelStatusList {
   /** Each folder paused as a whole, with who paused it and when (#676). */
   pipelinePauses?: { path: string; at: string; byName: string | null; reason: string }[];
   models: ModelStatusAnswer[];
-  /** Each pipeline whose `folder.yaml` is deployed, and every folder with models (#668). */
-  pipelines?: { path: string; file: boolean }[];
+  /**
+   * Each pipeline whose `folder.yaml` is deployed, and every folder with a model in it or under
+   * it (#668, #763), with its title and its parent.
+   */
+  pipelines?: {
+    path: string;
+    file: boolean;
+    title?: string | null;
+    parent?: string | null;
+    children?: string[];
+  }[];
 }
 
 /** What the runner says of a model: the facts its status is worked out from, and what the drawer adds. */
@@ -603,16 +622,24 @@ const GAP = { card: 28, group: FOLDER_PAD.top + FOLDER_PAD.bottom + 12 } as cons
 export function byFolder(graph: DrawnGraph, at: Positions): Positions {
   const groupOf = (node: DrawnNode) =>
     node.type === "model" && node.node.folder ? `folder:${node.node.folder}` : `node:${node.id}`;
+  // A pipeline and its sub-pipelines are kept together, so the run page can frame each inside its
+  // parent's (#763): first by the folder at the top, then by the pipeline.
+  const rootOf = (node: DrawnNode) =>
+    node.type === "model" && node.node.folder
+      ? `folder:${node.node.folder.split("/")[0]}`
+      : `node:${node.id}`;
   const sizeOf = new Map(graph.nodes.map((node) => [node.id, drawnSize(node)]));
   // Where each group sits on average, across every column.
   const sums = new Map<string, { y: number; n: number }>();
   for (const node of graph.nodes) {
     const point = at[node.id];
     if (!point) continue;
-    const sum = sums.get(groupOf(node)) ?? { y: 0, n: 0 };
-    sum.y += point.y + (sizeOf.get(node.id)?.height ?? 0) / 2;
-    sum.n += 1;
-    sums.set(groupOf(node), sum);
+    for (const key of new Set([groupOf(node), rootOf(node)])) {
+      const sum = sums.get(key) ?? { y: 0, n: 0 };
+      sum.y += point.y + (sizeOf.get(node.id)?.height ?? 0) / 2;
+      sum.n += 1;
+      sums.set(key, sum);
+    }
   }
   const middle = (group: string) => {
     const sum = sums.get(group);
@@ -627,6 +654,8 @@ export function byFolder(graph: DrawnGraph, at: Positions): Positions {
   for (const [x, nodes] of columns) {
     const ordered = [...nodes].sort(
       (a, b) =>
+        middle(rootOf(a)) - middle(rootOf(b)) ||
+        rootOf(a).localeCompare(rootOf(b)) ||
         middle(groupOf(a)) - middle(groupOf(b)) ||
         groupOf(a).localeCompare(groupOf(b)) ||
         (at[a.id]?.y ?? 0) - (at[b.id]?.y ?? 0),
