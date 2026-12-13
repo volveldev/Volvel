@@ -272,6 +272,28 @@ test("what the result shows, returned or log, stays as chosen from one run to th
   );
 });
 
+test("a trigger source has its own section for what it is handed, and the others that apply", async () => {
+  history.replaceState(null, "", "/t/t1/workspaces/w1/extensions/trigger_source/new");
+  show(<AtAddress />);
+  fireEvent.click(await screen.findByRole("tab", { name: /^Settings/ }));
+  const titles = () =>
+    screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+  await waitFor(() =>
+    expect(titles()).toEqual([
+      "What it does",
+      "What it is handed",
+      "What it can reach",
+      "How it runs",
+    ]),
+  );
+  const handed = screen.getByRole("region", { name: "What it is handed" });
+  expect(handed.textContent).toContain("Handed each request to a webhook");
+  fireEvent.click(within(handed).getByRole("button", { name: "Change what it is handed" }));
+  expect(await screen.findByLabelText("It is handed")).toBeTruthy();
+  // How it runs no longer holds it.
+  expect(screen.getByRole("region", { name: "How it runs" }).textContent).not.toContain("Handed");
+});
+
 test("the header says where the draft stands, and the ⋯ menu holds rename, offer, and both deletions", async () => {
   routes[`GET ${base}/resources/hello/greet`] = () => ({
     ownership: "ui",

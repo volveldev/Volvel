@@ -1,6 +1,6 @@
 import { Button, Closing, JsonView, Notice } from "@volvel/ui";
 import { FileCode2, ListChecks } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { CodeEditor } from "../editor/CodeEditor.tsx";
@@ -21,13 +21,8 @@ import { Mono, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { RemoveButton, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK, useUrlParam } from "../router.tsx";
-import { RecentRuns } from "./Authoring.tsx";
-import {
-  type CodeChoices,
-  type LimitsBody,
-  LimitsFields,
-  useCodeChoices,
-} from "./CodeSettings.tsx";
+import { CODE_KINDS, RecentRuns, type ScriptBody } from "./Authoring.tsx";
+import { useCodeChoices } from "./CodeSettings.tsx";
 import { CONNECTOR_NAMES, type ConnectionRow, ConnectionWizard } from "./ConnectionWizard.tsx";
 import { ConnectionHealth, RunButton, TestConnection } from "./Execution.tsx";
 import { AddToFlow } from "./flow/AddToFlow.tsx";
@@ -35,6 +30,7 @@ import { NotFound } from "./NotFound.tsx";
 import { type Trigger, TriggerState, useTriggerPause } from "./Operate.tsx";
 import { PublishEventButton } from "./PublishEvent.tsx";
 import { NewScheduleSheet } from "./ScheduleForm.tsx";
+import { ScriptSettings } from "./ScriptSettings.tsx";
 import { VariableSheet } from "./VariableSheet.tsx";
 
 /**
@@ -795,7 +791,7 @@ export function ScriptPage({
                 id: "settings",
                 label: "Settings",
                 content: (
-                  <ScriptSettings
+                  <ScriptSettingsPanel
                     root={root}
                     link={link}
                     path={script.path}
@@ -816,22 +812,12 @@ export function ScriptPage({
   );
 }
 
-interface ScriptSettingsBody {
-  timeoutSeconds?: number;
-  memoryMb?: number;
-  concurrency?: number | { key: string; limit: number };
-  worker?: string;
-  onFailure?: { script?: string; notify?: string };
-  retries?: { limit: number; delaySeconds: number; backoff: boolean };
-  uses?: Record<string, string[] | undefined>;
-}
-
 /**
- * What a script runs with, as the editor's Settings set it: read here, and changed here too, with
- * the same fields. A change is saved as a draft, as in the editor: nothing that runs changes
- * until it is deployed.
+ * What a script runs with: the editor's six sections (`ScriptSettings`, POLISH-013), read here and
+ * changed here too. A change is saved to the draft as it is made, as in the editor: nothing that
+ * runs changes until it is deployed. Production and a script a repository holds are read only.
  */
-function ScriptSettings({
+function ScriptSettingsPanel({
   root,
   link,
   path,
@@ -842,7 +828,7 @@ function ScriptSettings({
   path: string;
   production?: boolean;
 }) {
-  const found = useLoad<{ kind: string; ownership?: string; body: ScriptSettingsBody }>(
+  const found = useLoad<{ kind: string; ownership?: string; body: ScriptBody }>(
     `${root}/resources/${path}`,
   );
   const may = useNeeds({
@@ -850,17 +836,16 @@ function ScriptSettings({
     permission: "resource:write",
     what: "this script's settings",
   });
-  const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
-  // The draft, when there is one: a script never deployed has only that, and a saved change is
-  // read back from it. Production takes no drafts.
-  const [draft, setDraft] = useState<{ body: ScriptSettingsBody; revision: number }>();
+  const choices = useCodeChoices(root);
+  // The draft, when there is one: a script never deployed has only that, and a change is added
+  // to it. Production takes no drafts.
+  const [draft, setDraft] = useState<{ body: ScriptBody; revision: number }>();
   const [looked, setLooked] = useState(production);
   const [draftError, setDraftError] = useState<unknown>();
   useEffect(() => {
-    if (production || editing) return;
+    if (production) return;
     let current = true;
-    readDraft<ScriptSettingsBody>(root, path)
+    readDraft<ScriptBody>(root, path)
       .then((one) => {
         if (!current) return;
         setDraft(one && !one.deleted ? { body: one.body, revision: one.revision } : undefined);
@@ -875,7 +860,26 @@ function ScriptSettings({
     return () => {
       current = false;
     };
-  }, [root, path, production, editing]);
+  }, [root, path, production]);
+  // What is shown and changed: the draft's settings, or what is deployed, with the changes made here.
+  const [changed, setChanged] = useState<ScriptBody>();
+  const [schemaText, setSchemaText] = useState<string>();
+  const [saving, setSaving] = useState<"saving" | "saved">();
+  const [problem, setProblem] = useState<string>();
+  const [fields, setFields] = useState<ApiError["fields"]>([]);
+  const revision = useRef<number | undefined>(undefined);
+  revision.current = draft?.revision ?? revision.current;
+  // A change waiting to be saved is saved at once if the page is left.
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pending = useRef<(() => void) | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      pending.current?.();
+    },
+    [],
+  );
+
   const notDeployed = found.error instanceof ApiError && found.error.status === 404;
   if (found.error && !(notDeployed && !looked) && !(notDeployed && draft)) {
     return (
@@ -892,69 +896,49 @@ function ScriptSettings({
     );
   }
   if (!looked || (!found.data && !draft)) return <Loading />;
-  const body: ScriptSettingsBody = draft?.body ?? found.data?.body ?? {};
-  const list = (names: string[] | undefined) =>
-    names && names.length > 0 ? names.join(", ") : undefined;
-  const concurrency =
-    typeof body.concurrency === "object"
-      ? `${body.concurrency.limit} for each value of ${body.concurrency.key}`
-      : body.concurrency !== undefined
-        ? String(body.concurrency)
-        : undefined;
-  const rows: { label: string; value: string | undefined; mono?: boolean }[] = [
-    {
-      label: "Stops after",
-      value: body.timeoutSeconds !== undefined ? `${body.timeoutSeconds} seconds` : undefined,
-    },
-    {
-      label: "Tries again",
-      value: body.retries
-        ? body.retries.limit === 0
-          ? "Never: a failed run is not tried again"
-          : `${body.retries.limit} time${body.retries.limit === 1 ? "" : "s"}, ${body.retries.delaySeconds} seconds apart${body.retries.backoff ? ", waiting longer each time" : ""}`
-        : undefined,
-    },
-    { label: "Memory", value: body.memoryMb !== undefined ? `${body.memoryMb} MB` : undefined },
-    { label: "Runs at once", value: concurrency },
-    { label: "Worker pool", value: body.worker },
-    { label: "Connections", value: list(body.uses?.connections) },
-    { label: "Secrets", value: list(body.uses?.secrets) },
-    { label: "Variables", value: list(body.uses?.variables) },
-    { label: "Tables", value: list(body.uses?.tables) },
-    { label: "Data sources", value: list(body.uses?.sources) },
-    { label: "Events it may publish", value: list(body.uses?.events) },
-    { label: "Connection groups", value: list(body.uses?.connectionGroups) },
-    { label: "Starts, when it fails for the last time", value: body.onFailure?.script },
-    {
-      label: "Sends a summary through, when it fails for the last time",
-      value: body.onFailure?.notify,
-    },
-  ];
-  const set = rows.filter((row) => row.value !== undefined);
+  const body: ScriptBody = changed ?? draft?.body ?? found.data?.body ?? ({} as ScriptBody);
   // Code that a repository holds is changed there, and production is changed by promotion.
-  const mayChange = !production && found.data?.ownership !== "code";
-  if (editing) {
-    return (
-      <ScriptSettingsForm
-        root={root}
-        link={link}
-        path={path}
-        deployed={body}
-        onClose={(didSave) => {
-          setEditing(false);
-          setSaved(didSave);
-        }}
-      />
-    );
-  }
+  const mayChange = !production && found.data?.ownership !== "code" && may.can;
+  const typed = schemaText ?? JSON.stringify(body.input ?? { type: "object" }, null, 2);
+
+  /** Saves the settings to the draft a moment after the last change. */
+  const save = (next: ScriptBody) => {
+    clearTimeout(timer.current);
+    setSaving("saving");
+    const now = async () => {
+      pending.current = undefined;
+      setProblem(undefined);
+      try {
+        // Fields left empty are not sent: the manifest wants them absent, not undefined.
+        const sent = Object.fromEntries(
+          Object.entries(next).filter(([, value]) => value !== undefined),
+        );
+        const saved = await putDraft(
+          root,
+          path,
+          { kind: "script", schemaVersion: 1, body: sent },
+          revision.current !== undefined ? { revision: revision.current } : { first: true },
+        );
+        revision.current = saved.revision;
+        setFields([]);
+        setSaving("saved");
+      } catch (error) {
+        setProblem(failureText(error));
+        setFields((error as ApiError).fields ?? []);
+        setSaving(undefined);
+      }
+    };
+    pending.current = () => void now();
+    timer.current = setTimeout(now, 600);
+  };
+  const change = (next: Partial<ScriptBody>) => {
+    const merged = { ...body, ...next } as ScriptBody;
+    setChanged(merged);
+    save(merged);
+  };
   return (
     <div className="flex max-w-2xl flex-col gap-3">
-      {saved ? (
-        <Notice tone="success">
-          Saved as a draft. It runs this way once it is deployed.{" "}
-          <Link to={`${link}/scripts/edit/${path}`}>Open the draft</Link>
-        </Notice>
-      ) : draft ? (
+      {draft || saving ? (
         <Notice tone="plain">
           {found.data
             ? "This script has a draft. These are the draft's settings: the deployed script keeps its own until the draft is deployed."
@@ -962,147 +946,61 @@ function ScriptSettings({
           <Link to={`${link}/scripts/edit/${path}`}>Open the draft</Link>
         </Notice>
       ) : null}
-      {set.length === 0 ? (
-        <p className="m-0 text-ink-muted">
-          Nothing is set: it runs with the workspace's defaults and uses nothing it has not been
-          given.
-        </p>
-      ) : (
-        <KeyValues rows={set.map((row) => ({ label: row.label, value: row.value }))} />
-      )}
+      {problem ? <Notice tone="danger">{problem}</Notice> : null}
+      <ScriptSettings
+        root={root}
+        kind="script"
+        noun="script"
+        path={path}
+        body={body}
+        schemaText={typed}
+        schema={CODE_KINDS.script.schema}
+        readOnly={!mayChange}
+        change={change}
+        changeFailure={(next) => {
+          const merged = { ...(body.onFailure ?? {}), ...next };
+          const kept = Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
+          change({ onFailure: Object.keys(kept).length > 0 ? kept : undefined });
+        }}
+        changeNode={(node) => {
+          const { node: _was, ...rest } = body;
+          const next = (node ? { ...rest, node } : rest) as ScriptBody;
+          setChanged(next);
+          save(next);
+        }}
+        changeSchema={(text) => {
+          setSchemaText(text);
+          try {
+            change({ input: JSON.parse(text) });
+          } catch {
+            // Kept as typed until it reads as JSON.
+          }
+        }}
+        fieldError={(pointer) => fields?.find((field) => field.path.startsWith(pointer))?.message}
+        choices={choices}
+        note={
+          saving === "saved" ? (
+            <p className="m-0 text-meta text-ink-muted" aria-live="polite">
+              Saved to the draft. It runs this way once it is deployed.{" "}
+              <Link to={`${link}/scripts/edit/${path}`}>Open the draft</Link>
+            </p>
+          ) : undefined
+        }
+      />
       {mayChange ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="secondary"
-            disabled={!may.can}
-            tooltip={may.reason}
-            onClick={() => {
-              setSaved(false);
-              setEditing(true);
-            }}
-          >
-            Change the settings
-          </Button>
-          <span className="text-meta text-ink-subtle">
-            A change is kept as a draft, as in the editor.{" "}
-            <Link to={`${link}/scripts/edit/${path}`}>Open the code</Link>
-          </span>
-        </div>
+        <span className="text-meta text-ink-subtle">
+          <Link to={`${link}/scripts/edit/${path}`}>Open the code</Link>
+        </span>
       ) : (
         <p className="m-0 text-meta text-ink-subtle">
           {production
             ? "Settings change in a dev workspace and reach production by promotion."
-            : "The repository holds this script: change its settings there."}{" "}
+            : found.data?.ownership === "code"
+              ? "The repository holds this script: change its settings there."
+              : (may.reason ?? "You cannot change these settings.")}{" "}
           <Link to={`${link}/scripts/edit/${path}`}>Open the code</Link>
         </p>
       )}
     </div>
-  );
-}
-
-/** The same fields as the editor's Settings, over what the draft holds, or what is deployed. */
-function ScriptSettingsForm({
-  root,
-  link,
-  path,
-  deployed,
-  onClose,
-}: {
-  root: string;
-  link: string;
-  path: string;
-  deployed: ScriptSettingsBody;
-  onClose: (saved: boolean) => void;
-}) {
-  const choices: CodeChoices = useCodeChoices(root);
-  const [base, setBase] = useState<{ body: Record<string, unknown>; revision?: number }>();
-  const [problem, setProblem] = useState<string>();
-  const [fields, setFields] = useState<ApiError["fields"]>([]);
-  const [saving, setSaving] = useState(false);
-  // What the draft holds when there is one, so that its other changes are kept.
-  useEffect(() => {
-    let current = true;
-    readDraft(root, path)
-      .then((draft) => {
-        if (!current) return;
-        if (draft && !draft.deleted) setBase({ body: draft.body, revision: draft.revision });
-        else setBase({ body: deployed as Record<string, unknown> });
-      })
-      .catch((error) => current && setProblem(failureText(error)));
-    return () => {
-      current = false;
-    };
-  }, [root, path, deployed]);
-  const [body, setBody] = useState<LimitsBody>();
-  useEffect(() => {
-    if (base && !body) setBody(base.body as LimitsBody);
-  }, [base, body]);
-  if (!base || !body) {
-    return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
-  }
-  const change = (next: Partial<LimitsBody>) => setBody((was) => ({ ...(was ?? {}), ...next }));
-  const changeFailure = (next: { script?: string | undefined; notify?: string | undefined }) =>
-    setBody((was) => {
-      const merged = { ...(was?.onFailure ?? {}), ...next };
-      const kept = Object.fromEntries(Object.entries(merged).filter(([, value]) => value));
-      return { ...(was ?? {}), onFailure: Object.keys(kept).length > 0 ? kept : undefined };
-    });
-  const save = async () => {
-    setSaving(true);
-    setProblem(undefined);
-    setFields([]);
-    try {
-      // Fields left empty are not sent: the manifest wants them absent, not undefined.
-      const sent = Object.fromEntries(
-        Object.entries(body).filter(([, value]) => value !== undefined),
-      );
-      await putDraft(
-        root,
-        path,
-        { kind: "script", schemaVersion: 1, body: sent },
-        base.revision !== undefined ? { revision: base.revision } : { first: true },
-      );
-      onClose(true);
-    } catch (error) {
-      setProblem(failureText(error));
-      setFields((error as ApiError).fields ?? []);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <form
-      className="flex max-w-2xl flex-col gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      {base.revision !== undefined ? (
-        <Notice tone="plain">
-          This script has a draft. Your changes are added to it.{" "}
-          <Link to={`${link}/scripts/edit/${path}`}>Open the draft</Link>
-        </Notice>
-      ) : null}
-      <LimitsFields
-        kind="script"
-        noun="script"
-        body={body}
-        change={change}
-        changeFailure={changeFailure}
-        readOnly={saving}
-        fieldError={(pointer) => fields?.find((field) => field.path.startsWith(pointer))?.message}
-        choices={choices}
-      />
-      {problem ? <Notice tone="danger">{problem}</Notice> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" loading={saving}>
-          Save as a draft
-        </Button>
-        <Button variant="quiet" disabled={saving} onClick={() => onClose(false)}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   );
 }

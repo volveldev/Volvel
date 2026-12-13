@@ -181,7 +181,7 @@ export interface ScriptBody {
   [more: string]: unknown;
 }
 
-const CODE_KINDS: Record<
+export const CODE_KINDS: Record<
   CodeKind,
   {
     noun: string;
@@ -801,6 +801,7 @@ export function ScriptEditor({
             <SelectField
               name="mode"
               label="It is handed"
+              labelHidden
               value={body.mode ?? "webhook"}
               disabled={readOnly}
               options={[

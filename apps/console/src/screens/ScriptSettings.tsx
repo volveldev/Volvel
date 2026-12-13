@@ -42,15 +42,17 @@ import {
 
 /**
  * The Settings tab of the script editor (#773): six sections, each a sentence until its pencil
- * opens it in place. A connector and a trigger source get the sections that apply to them. Every
+ * opens it in place. A connector and a trigger source get the sections that apply to them, and a
+ * trigger source one of its own, What it is handed. Every
  * change goes to the draft as it is made, as the other fields of the editor do.
  */
 
-type SectionId = "does" | "input" | "reach" | "runs" | "fails" | "flows";
+type SectionId = "does" | "handed" | "input" | "reach" | "runs" | "fails" | "flows";
 
 /** The pointers of the body each section sets: a refused one opens its section. */
 const POINTERS: Record<SectionId, string[]> = {
   does: ["/body/description"],
+  handed: ["/body/mode"],
   input: ["/body/input", "/body/configSchema"],
   reach: ["/body/uses"],
   runs: [
@@ -59,7 +61,6 @@ const POINTERS: Record<SectionId, string[]> = {
     "/body/memoryMb",
     "/body/concurrency",
     "/body/worker",
-    "/body/mode",
   ],
   fails: ["/body/onFailure"],
   flows: ["/body/node"],
@@ -67,6 +68,7 @@ const POINTERS: Record<SectionId, string[]> = {
 
 const TITLES: Record<SectionId, string> = {
   does: "What it does",
+  handed: "What it is handed",
   input: "Input",
   reach: "What it can reach",
   runs: "How it runs",
@@ -109,7 +111,7 @@ export function ScriptSettings(props: ScriptSettingsProps) {
       ? ["does", "input", "reach", "runs", "fails", "flows"]
       : kind === "connector"
         ? ["does", "input"]
-        : ["does", "reach", "runs"];
+        : ["does", "handed", "reach", "runs"];
   // A setting the server refused opens its section, so the error is in view on its field.
   const refused = sections.find((id) => POINTERS[id].some((pointer) => fieldError(pointer)));
   useEffect(() => {
@@ -134,6 +136,14 @@ export function ScriptSettings(props: ScriptSettingsProps) {
       {sections.map((id) => {
         if (id === "does")
           return section(id, <DoesSummary body={body} />, <DoesEditor {...props} />);
+        if (id === "handed")
+          return section(
+            id,
+            <Line icon={<Radio aria-hidden="true" size={14} />}>
+              {props.modeWords ?? "Not set yet."}
+            </Line>,
+            props.modeField,
+          );
         if (id === "input")
           return section(
             id,
@@ -801,7 +811,7 @@ function laneOf(body: ScriptBody): { limit: number | undefined; key: string } {
   return { limit: concurrency, key: "" };
 }
 
-function RunsSummary({ kind, body, modeWords }: ScriptSettingsProps) {
+function RunsSummary({ kind, body }: ScriptSettingsProps) {
   const timeout = body.timeoutSeconds ?? DEFAULT_TIMEOUT[kind];
   const retries = body.retries;
   const lane = laneOf(body);
@@ -816,7 +826,6 @@ function RunsSummary({ kind, body, modeWords }: ScriptSettingsProps) {
       : `${lane.limit} at a time${lane.key ? `, one per ${lane.key.replace(/^input\./, "")}` : ""}`;
   return (
     <>
-      {modeWords ? <Line icon={<Radio aria-hidden="true" size={14} />}>{modeWords}</Line> : null}
       <Line icon={<Clock aria-hidden="true" size={14} />}>
         Gives up after {timeout} s{tries}
       </Line>
@@ -827,15 +836,7 @@ function RunsSummary({ kind, body, modeWords }: ScriptSettingsProps) {
   );
 }
 
-function RunsEditor({
-  kind,
-  body,
-  change,
-  fieldError,
-  choices,
-  modeField,
-  schemaText,
-}: ScriptSettingsProps) {
+function RunsEditor({ kind, body, change, fieldError, choices, schemaText }: ScriptSettingsProps) {
   const timeoutDefault = DEFAULT_TIMEOUT[kind];
   const retries = body.retries;
   const lane = laneOf(body);
@@ -865,7 +866,6 @@ function RunsEditor({
     : undefined;
   return (
     <>
-      {modeField}
       <Words>
         Give up after
         <SmallNumber
