@@ -25,7 +25,7 @@ const me: Me = {
   tenants: [{ id: "t1", slug: "acme", name: "Acme" }],
 };
 let routes: Record<string, (body: unknown) => unknown>;
-let calls: { method: string; url: string }[];
+let calls: { method: string; url: string; address?: string }[];
 
 beforeEach(() => {
   calls = [];
@@ -42,7 +42,7 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     const path = address.replace("/api/v1", "").split("?")[0] as string;
-    calls.push({ method, url: path });
+    calls.push({ method, url: path, address });
     const answer = routes[`${method} ${path}`];
     if (!answer && method === "GET" && path.startsWith(`${base}/drafts/`)) {
       return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
@@ -292,6 +292,69 @@ test("a trigger source has its own section for what it is handed, and the others
   expect(await screen.findByLabelText("It is handed")).toBeTruthy();
   // How it runs no longer holds it.
   expect(screen.getByRole("region", { name: "How it runs" }).textContent).not.toContain("Handed");
+});
+
+test("#774: the Runs tab filters, counts and shows who started each run, and runs one again with its input", async () => {
+  const failed = finishedRun("r2", {
+    state: "failed",
+    status: "failed",
+    trigger: { type: "flow", flow: "intake/new" },
+    startedBy: { type: "flow", id: null },
+    scriptVersion: 4,
+    input: { name: "Grace" },
+  });
+  routes[`GET ${base}/runs`] = () => ({
+    items: [
+      { ...finishedRun("r1"), startedBy: { type: "member", id: "m1", name: "Ada" } },
+      failed,
+      finishedRun("r3", {
+        trigger: { type: "manual" },
+        startedBy: { type: "api_key", id: "k1" },
+        scriptVersion: 3,
+      }),
+    ],
+    nextCursor: null,
+  });
+  routes[`GET ${base}/runs/count`] = () => ({ runs: 3, failed: 1 });
+  routes["GET /me"] = () => me;
+  openSaved();
+  routes[`GET ${base}/runs/r2`] = () => failed;
+  fireEvent.click(await screen.findByRole("tab", { name: /^Runs/ }));
+  const table = await screen.findByRole("table", { name: "Runs of hello/greet" });
+  expect(await screen.findByText("3 runs · 1 failed")).toBeTruthy();
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(
+    rows.map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .slice(1, 3)
+        .map((c) => c.textContent),
+    ),
+  ).toEqual([
+    ["Draft", "You"],
+    ["v4", "Flow intake/new"],
+    ["v3", "The API"],
+  ]);
+  // The filter asks the server for a draft's test runs only.
+  fireEvent.click(screen.getByText("Drafts"));
+  await waitFor(() =>
+    expect(
+      calls.some((call) => call.address?.includes("/runs?") && call.address.includes("of=drafts")),
+    ).toBe(true),
+  );
+  fireEvent.click(screen.getByText("All"));
+  // A run selected shows its input; Run again with this input takes it to the Test tab.
+  const again = within(
+    await screen.findByRole("table", { name: "Runs of hello/greet" }),
+  ).getAllByRole("button")[1] as HTMLElement;
+  fireEvent.click(again);
+  const run = await screen.findByRole("region", { name: "The selected run" });
+  fireEvent.click(await within(run).findByRole("button", { name: "Run again with this input" }));
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: /^Test/ }).getAttribute("aria-selected")).toBe("true"),
+  );
+  const input = screen.getByRole("region", { name: "Input" });
+  await waitFor(() => expect(input.innerHTML).toContain("Grace"));
 });
 
 test("the header says where the draft stands, and the ⋯ menu holds rename, offer, and both deletions", async () => {

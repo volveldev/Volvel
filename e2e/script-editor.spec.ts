@@ -132,6 +132,21 @@ test("a new script has no errors, keeps its undo history, and runs with ⌘↵ f
     await page.evaluate(() => Boolean(document.activeElement?.closest(".monaco-editor"))),
   ).toBe(true);
 
+  // The Runs tab lists both test runs as the draft's, started by you, and one selected shows its
+  // input, which Run again with this input takes back to the Test tab (#774).
+  await page.getByRole("tab", { name: /^Runs/ }).click();
+  await expect(page.getByText("2 runs", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const runs = page.getByRole("table", { name: "Runs of hello/greet" });
+  await expect(runs.getByRole("row")).toHaveCount(3);
+  await expect(runs.getByRole("row").nth(1)).toContainText("Draft");
+  await expect(runs.getByRole("row").nth(1)).toContainText("You");
+  await runs.getByRole("row").nth(1).getByRole("button").click();
+  const selectedRun = page.getByRole("region", { name: "The selected run", exact: true });
+  await expect(selectedRun.getByText('"Ada"').first()).toBeVisible();
+  await selectedRun.getByRole("button", { name: "Run again with this input" }).click();
+  await expect(page.getByRole("tab", { name: /^Test/ })).toHaveAttribute("aria-selected", "true");
+  await expect(run.getByLabel("Name")).toHaveValue("Ada");
+
   // A change not yet saved holds the page: leaving asks first. Then the draft saves itself.
   await editor.locator(".view-lines").click();
   await page.keyboard.press("Control+End");

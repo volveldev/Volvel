@@ -14,7 +14,7 @@ import {
 } from "@volvel/ui";
 import { Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ApiError, api, useLoad } from "../api.ts";
+import { type ApiError, api, type Me, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
 import { CodeEditor, type CodeEditorHandle, type Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
@@ -26,8 +26,6 @@ import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
-import { Elapsed } from "../kit/Elapsed.tsx";
-import { ago } from "../kit/format.ts";
 import { keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
@@ -40,7 +38,7 @@ import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { SchemaReading } from "../kit/SchemaReading.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { DraftMark, type RunState, StatePill } from "../kit/status.tsx";
+import { DraftMark, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { usePreference } from "../prefs.ts";
 import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
@@ -59,6 +57,7 @@ import {
   startTestRun,
   TestResult,
 } from "./ScriptEditorParts.tsx";
+import { type ScriptRunRow, ScriptRuns, scriptRunColumns } from "./ScriptRuns.tsx";
 import { ScriptSettings } from "./ScriptSettings.tsx";
 import { draftChanges, draftWords } from "./scriptEditor.ts";
 import { SCRIPT_STARTERS, untouchedStarter } from "./starters.ts";
@@ -508,16 +507,16 @@ export function ScriptEditor({
     () => (body && deployed ? draftChanges(deployed.body, body) : undefined),
     [body, deployed],
   );
-  // The runs of this script, for the Runs tab and its count.
-  const runsUrl =
+  // How many runs this script has, for the Runs tab.
+  const runsCount = useLoad<{ runs: number; failed: number }>(
     kind === "script" && opened
-      ? `${root}/runs?${new URLSearchParams({ script: opened, limit: "20" })}`
-      : null;
-  const runs = useLoad<{ items: ScriptRunRow[]; nextCursor: string | null }>(runsUrl);
-  const reloadRuns = runs.reload;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new test run is a new row
+      ? `${root}/runs/count?${new URLSearchParams({ script: opened })}`
+      : null,
+  );
+  const reloadCount = runsCount.reload;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new test run is one more
   useEffect(() => {
-    if (testRun) void reloadRuns();
+    if (testRun) void reloadCount();
   }, [testRun]);
 
   // ⌘S or Ctrl+S saves the draft, from anywhere on the page. It saves what was typed a moment
@@ -638,6 +637,12 @@ export function ScriptEditor({
       state === "removed",
   });
 
+  // A script not saved yet has no runs: it opens on Test, whichever tab was kept, and stays there
+  // once it is saved.
+  const unsavedOnRuns = keptTab === "runs" && !opened && kind === "script";
+  useEffect(() => {
+    if (unsavedOnRuns) setPaneTab("test");
+  }, [unsavedOnRuns, setPaneTab]);
   if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
   if (!body) return <Loading />;
 
@@ -979,14 +984,23 @@ export function ScriptEditor({
           {
             id: "runs",
             label: "Runs",
-            // A list that goes on past its first page says so: never fewer runs than there are.
-            ...(runs.data
-              ? runs.data.nextCursor
-                ? { note: `${runs.data.items.length}+` }
-                : { count: runs.data.items.length }
-              : {}),
+            ...(runsCount.data ? { count: runsCount.data.runs } : {}),
             content: opened ? (
-              <RecentRuns root={root} link={link} path={opened} />
+              <ScriptRuns
+                root={root}
+                link={link}
+                path={opened}
+                again={testRun}
+                onRunAgain={(input) => {
+                  // Its input, in the Test tab's form, ready to run again.
+                  const { value } = withoutMasked(input);
+                  setTestInput(value);
+                  setInputProblems({});
+                  setFormKey((n) => n + 1);
+                  setPaneTab("test");
+                }}
+                onLocation={(at) => setReveal({ ...at, at: Date.now() })}
+              />
             ) : (
               <p className="m-0 text-ink-muted">A script that is saved lists its runs here.</p>
             ),
@@ -1317,20 +1331,12 @@ function buildIssuesOf(error: unknown): { file: string; line: number; message: s
   });
 }
 
-interface ScriptRunRow {
-  id: string;
-  state: RunState;
-  createdAt: string;
-  startedAt: string | null;
-  finishedAt: string | null;
-  trigger: { type: string; draft?: boolean };
-}
-
-/** The latest runs of this script, tests and real ones together. */
+/** The latest runs of this script, tests and real ones together: the script's own page. */
 export function RecentRuns({ root, link, path }: { root: string; link: string; path: string }) {
   const runs = useLoad<{ items: ScriptRunRow[] }>(
     `${root}/runs?${new URLSearchParams({ script: path, limit: "20" })}`,
   );
+  const me = useLoad<Me>("/me").data?.principal?.id;
   return (
     <DataTable<ScriptRunRow>
       variant="inset"
@@ -1342,25 +1348,7 @@ export function RecentRuns({ root, link, path }: { root: string; link: string; p
       onOpen={(run) => navigate(`${link}/runs/${run.id}`)}
       href={(run) => `${link}/runs/${run.id}`}
       empty={{ title: "No runs yet" }}
-      columns={[
-        { header: "State", cell: (run) => <StatePill state={run.state} /> },
-        {
-          header: "Started",
-          cell: (run) => (
-            <span className="text-ink-muted">
-              {ago(run.startedAt ?? run.createdAt)}
-              {run.trigger.draft ? " · test" : ""}
-            </span>
-          ),
-        },
-        {
-          header: "Took",
-          align: "end",
-          cell: (run) => (
-            <Elapsed from={run.startedAt} to={run.finishedAt} className="text-ink-muted" />
-          ),
-        },
-      ]}
+      columns={scriptRunColumns(me)}
     />
   );
 }
