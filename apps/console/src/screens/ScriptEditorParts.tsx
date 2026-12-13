@@ -466,6 +466,7 @@ export function TestResult({
   view,
   onView,
   onLocation,
+  label = "The test run's result",
 }: {
   root: string;
   link: string;
@@ -473,6 +474,8 @@ export function TestResult({
   view: "returned" | "log";
   onView: (view: "returned" | "log") => void;
   onLocation: (at: { line: number; column: number }) => void;
+  /** Names the section for screen readers. */
+  label?: string;
 }) {
   const { run, lines, earlier, error } = useLiveRun(root, runId);
   const insight = useLoad<{ location?: { file: string; line: number; column: number } }>(
@@ -485,7 +488,7 @@ export function TestResult({
   const location = insight.data?.location;
   const logCount = earlier + lines.length;
   return (
-    <section aria-label="The test run's result" className="flex flex-col gap-3">
+    <section aria-label={label} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <StatePill state={run.state} detail={runFacts(run)} />

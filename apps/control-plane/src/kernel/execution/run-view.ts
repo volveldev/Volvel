@@ -3,6 +3,7 @@
  * log, each checked and masked in one place (POLISH-013). The runs API (`routes/execution.ts`)
  * and the assistant's reading tools (#264) both come through here.
  */
+import { sql } from "@volvel/db";
 import { notFound } from "../errors.js";
 import { eventSchema } from "../flows/events.js";
 import { findWorkspace, type RequestContext } from "../http.js";
@@ -86,13 +87,16 @@ export async function findRun(kernel: Kernel, workspaceId: string, id: string) {
   return row;
 }
 
+/** Which runs of a script: its drafts' test runs, or the runs of what is deployed. */
+export type RunsOf = "drafts" | "deployed";
+
 /**
- * A workspace's runs, newest first: of one script (by the path it has now or had then), of one
- * status, since a time. Needs `run:read` at the workspace, or at the script when `script` names
- * it. With `orOwn`, someone without it is shown the runs they started themselves, as they may
- * read each of those (`readableRun`), and `own` says so.
+ * The runs a reader may list, of one script (by the path it has now or had then), of one status,
+ * since a time, of drafts or of what is deployed. Needs `run:read` at the workspace, or at the
+ * script when `script` names it. With `orOwn`, someone without it is given the runs they started
+ * themselves, as they may read each of those (`readableRun`), and `own` says so.
  */
-export async function listRuns(
+async function readableRuns(
   kernel: Kernel,
   reader: RunReader,
   params: RunPlace,
@@ -100,8 +104,7 @@ export async function listRuns(
     script?: string | undefined;
     status?: RunRow["status"] | undefined;
     since?: Date | undefined;
-    after?: string | undefined;
-    limit: number;
+    of?: RunsOf | undefined;
   },
   options: { orOwn?: boolean } = {},
 ) {
@@ -110,8 +113,6 @@ export async function listRuns(
   let select = db
     .selectFrom("run")
     .innerJoin("bundle", "bundle.id", "run.bundle_id")
-    .selectAll("run")
-    .select("bundle.version as bundle_version")
     .where("run.workspace_id", "=", params.w);
   const script = query.script
     ? (await resolveResource(db, params.w, query.script, { kind: "script" }))?.resource
@@ -139,12 +140,84 @@ export async function listRuns(
   }
   if (query.status) select = select.where("run.status", "=", query.status);
   if (query.since) select = select.where("run.created_at", ">=", query.since);
+  // A draft's test run says so in its trigger (`draft: true`); every other run ran what was deployed.
+  if (query.of) {
+    const drafts = sql<boolean>`coalesce(run.trigger_detail->>'draft', 'false') = 'true'`;
+    select = select.where(query.of === "drafts" ? drafts : sql<boolean>`not (${drafts})`);
+  }
+  return { select, own };
+}
+
+/**
+ * A workspace's runs, newest first, as `readableRuns` finds them. Each has the version of its
+ * script that was deployed when it started (`script_version`), when versions were kept then.
+ */
+export async function listRuns(
+  kernel: Kernel,
+  reader: RunReader,
+  params: RunPlace,
+  query: {
+    script?: string | undefined;
+    status?: RunRow["status"] | undefined;
+    since?: Date | undefined;
+    of?: RunsOf | undefined;
+    after?: string | undefined;
+    limit: number;
+  },
+  options: { orOwn?: boolean } = {},
+) {
+  const found = await readableRuns(kernel, reader, params, query, options);
+  let select = found.select
+    .selectAll("run")
+    .select("bundle.version as bundle_version")
+    .select((eb) =>
+      eb
+        .selectFrom("resource_version")
+        .select((inner) => inner.fn.max<number>("resource_version.version").as("version"))
+        .whereRef("resource_version.resource_id", "=", "run.resource_id")
+        .whereRef("resource_version.created_at", "<=", "run.created_at")
+        .as("script_version"),
+    )
+    // Who started it, by name: a person, or a service account.
+    .select((eb) =>
+      eb
+        .selectFrom("member")
+        .select("member.name")
+        .whereRef("member.id", "=", "run.started_by_id")
+        .where("run.started_by_type", "=", "member")
+        .as("started_by_member"),
+    )
+    .select((eb) =>
+      eb
+        .selectFrom("service_account")
+        .select("service_account.name")
+        .whereRef("service_account.id", "=", "run.started_by_id")
+        .where("run.started_by_type", "=", "service_account")
+        .as("started_by_account"),
+    );
   if (query.after) select = select.where("run.id", "<", query.after);
   const rows = await select
     .orderBy("run.id", "desc")
     .limit(query.limit + 1)
     .execute();
-  return { rows, own };
+  return { rows, own: found.own };
+}
+
+/** How many runs `readableRuns` finds, and how many of them failed. */
+export async function countRuns(
+  kernel: Kernel,
+  reader: RunReader,
+  params: RunPlace,
+  query: { script?: string | undefined; of?: RunsOf | undefined },
+) {
+  const { select } = await readableRuns(kernel, reader, params, query);
+  const counted = await select
+    .select((eb) => [
+      eb.fn.countAll<string>().as("runs"),
+      eb.fn.countAll<string>().filterWhere("run.status", "=", "failed").as("failed"),
+    ])
+    .executeTakeFirstOrThrow();
+  return { runs: Number(counted.runs), failed: Number(counted.failed) };
 }
 
 /**

@@ -47,6 +47,7 @@ import {
   promotionOf,
 } from "../kernel/execution/promote.js";
 import {
+  countRuns,
   findRun as findOneRun,
   listRuns,
   type RunRow,
@@ -314,6 +315,11 @@ const RunTrigger = Type.Unsafe<{
   required: ["type"],
 });
 
+/** Which runs of a script: its drafts' test runs, or the runs of what is deployed. */
+const RunsOfQuery = Type.Union([Type.Literal("drafts"), Type.Literal("deployed")], {
+  description: "`drafts`: only test runs of a draft. `deployed`: only runs of what is deployed.",
+});
+
 const Run = Type.Object({
   id: Id,
   script: Type.String(),
@@ -322,9 +328,24 @@ const Run = Type.Object({
   attempt: Type.Integer(),
   maxAttempts: Type.Integer(),
   trigger: RunTrigger,
-  startedBy: Type.Object({ type: Type.String(), id: NullableId }),
+  startedBy: Type.Object({
+    type: Type.String(),
+    id: NullableId,
+    name: Type.Optional(
+      Type.Union([Type.String(), Type.Null()], {
+        description:
+          "In the runs list: the name of the person or service account that started it. Null when it is gone, or for other kinds.",
+      }),
+    ),
+  }),
   bundleId: Id,
   bundleVersion: Type.Integer(),
+  scriptVersion: Type.Optional(
+    Type.Union([Type.Integer(), Type.Null()], {
+      description:
+        "In the runs list: the version of the script that was deployed when the run started. Null for a script that was never deployed then, or a run from before versions were kept. A draft's test run (`trigger.draft`) ran the draft, not this version.",
+    }),
+  ),
   error: Type.Union([Type.Object({ message: Type.String() }), Type.Null()]),
   errorSummary: NullableString,
   tags: Type.Array(Type.String()),
@@ -1399,6 +1420,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ...PageQuery.properties,
             script: Type.Optional(Type.String()),
             status: Type.Optional(RunStatus),
+            of: Type.Optional(RunsOfQuery),
           }),
           response: { 200: pageOf(Run) },
         },
@@ -1408,6 +1430,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { rows } = await listRuns(kernel, ctx, params, {
           script: query.script,
           status: query.status,
+          of: query.of,
           after: args.after,
           limit: args.limit,
         });
@@ -1415,9 +1438,49 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           rows,
           args,
           (row) => row.id,
-          (row) => toRun(row, row.bundle_version),
+          (row) => {
+            const run = toRun(row, row.bundle_version);
+            return {
+              ...run,
+              startedBy: {
+                ...run.startedBy,
+                name: row.started_by_member ?? row.started_by_account ?? null,
+              },
+              scriptVersion: row.script_version,
+            };
+          },
         );
       },
+    );
+
+    app.get(
+      `${base}/runs/count`,
+      {
+        config: {
+          access: access.custom(
+            "Needs `run:read` at the workspace, or at the script itself when `script` names it.",
+          ),
+        },
+        schema: {
+          summary: "How many runs a workspace or a script has",
+          description:
+            "The runs the list would show with the same `script` and `of`, counted, and how many of them failed.",
+          tags: ["runs"],
+          params: WorkspaceParams,
+          querystring: Type.Object({
+            script: Type.Optional(Type.String()),
+            of: Type.Optional(RunsOfQuery),
+          }),
+          response: {
+            200: Type.Object({
+              runs: Type.Integer({ minimum: 0 }),
+              failed: Type.Integer({ minimum: 0 }),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params, query }) =>
+        countRuns(kernel, ctx, params, { script: query.script, of: query.of }),
     );
 
     app.post(

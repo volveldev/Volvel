@@ -380,6 +380,23 @@ describe("trying a draft out", () => {
     expect(done.status, JSON.stringify(done.error)).toBe("succeeded");
     expect(done.output).toEqual({ hello: "ada" });
     expect(done.trigger).toMatchObject({ type: "manual", draft: true });
+    // The script's runs tell a draft's test runs from the runs of what is deployed, and count them.
+    const listed = async (of: string) =>
+      (await alice.get(`${ws()}/runs?script=orders/hello&of=${of}`)).body.items.map(
+        (run: { id: string; scriptVersion: number | null }) => [run.id, run.scriptVersion],
+      );
+    expect(await listed("drafts")).toEqual([[started.body.runId, null]]);
+    expect(await listed("deployed")).toEqual([]);
+    // And who started each, by name.
+    const [mine] = (await alice.get(`${ws()}/runs?script=orders/hello`)).body.items;
+    expect(mine.startedBy).toMatchObject({ type: "member", name: expect.any(String) });
+    const counted = await alice.get(`${ws()}/runs/count?script=orders/hello&of=drafts`);
+    expect(counted.status, JSON.stringify(counted.body)).toBe(200);
+    expect(counted.body).toEqual({ runs: 1, failed: 0 });
+    expect((await alice.get(`${ws()}/runs/count?script=orders/hello&of=deployed`)).body).toEqual({
+      runs: 0,
+      failed: 0,
+    });
     expect(Object.keys(await resources())).toEqual(["orders/size"]);
     expect((await alice.get(`${ws()}/drafts/orders/hello`)).status).toBe(200);
 
