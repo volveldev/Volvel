@@ -270,7 +270,7 @@ export function foundInCode(code: string): FoundUse[] {
     const line = code.slice(code.lastIndexOf("\n", at) + 1, at);
     const held = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?[\w$.]*$/.exec(line);
     if (!writes && held?.[1]) {
-      writes = new RegExp(`\\b${held[1].replace(/\$/g, "\\$")}\\s*${WRITES.source}`).test(code);
+      writes = new RegExp(`\\b${held[1].replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\s*${WRITES.source}`).test(code);
     }
     add({ kind: "tables", name, access: writes ? "reads and writes" : "reads" });
   }
