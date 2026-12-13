@@ -60,6 +60,34 @@ function rangeOfCall(path: string, call: Record<string, unknown>): BackfillRange
 }
 
 /**
+ * A pipeline's models by pipeline and sub-pipeline (decision 0031 §7): "By pipeline, its own:
+ * `revenue/daily`; `revenue/forecast`: `revenue/forecast/next`." The card of a run and of a
+ * backfill of a pipeline say it the same way (#763, #797). Undefined when every model of it is
+ * its own: no sub-pipeline to tell apart.
+ */
+export function byPipelineWords(
+  pipeline: string,
+  order: readonly string[],
+): { words: string; subs: number } | undefined {
+  const byPipeline = new Map<string, string[]>();
+  for (const one of order.filter((path) => path.startsWith(`${pipeline}/`))) {
+    const folder = one.slice(0, one.lastIndexOf("/"));
+    byPipeline.set(folder, [...(byPipeline.get(folder) ?? []), one]);
+  }
+  if (byPipeline.size <= 1 && (byPipeline.has(pipeline) || byPipeline.size === 0)) {
+    return undefined;
+  }
+  const subs = [...byPipeline.keys()].filter((one) => one !== pipeline).sort(treeOrder);
+  const groups = [pipeline, ...subs]
+    .filter((one) => byPipeline.has(one))
+    .map((one) => {
+      const models = byPipeline.get(one) as string[];
+      return `${one === pipeline ? "its own" : `\`${one}\``}: ${listed(models)}`;
+    });
+  return { words: `By pipeline, ${groups.join("; ")}.`, subs: subs.length };
+}
+
+/**
  * What a run will do, in the words of the console's Run menu (#673, #686): "Run what it reads, then
  * it" says what runs first, and "Run the pipeline" says its models in run order. The card says
  * the same, so a person reads one thing in both places (POLISH-002).
@@ -80,22 +108,11 @@ export function runWords(
     const mine = order.filter((one) => one.startsWith(`${pipeline}/`));
     const then = outside.length > 0 ? `, then what reads them: ${listed(outside)}` : "";
     // A run of a pipeline runs its sub-pipelines too (decision 0031 §7): the card says each.
-    const byPipeline = new Map<string, string[]>();
-    for (const one of mine) {
-      const folder = one.slice(0, one.lastIndexOf("/"));
-      byPipeline.set(folder, [...(byPipeline.get(folder) ?? []), one]);
-    }
-    if (byPipeline.size <= 1 && (byPipeline.has(pipeline) || byPipeline.size === 0)) {
+    const grouped = byPipelineWords(pipeline, order);
+    if (!grouped) {
       return `Run the pipeline \`${pipeline}\`: each of its models, in run order, ${listed(mine)}${then}. Each writes its table again.`;
     }
-    const subs = [...byPipeline.keys()].filter((one) => one !== pipeline).sort(treeOrder);
-    const groups = [pipeline, ...subs]
-      .filter((one) => byPipeline.has(one))
-      .map((one) => {
-        const models = byPipeline.get(one) as string[];
-        return `${one === pipeline ? "its own" : `\`${one}\``}: ${listed(models)}`;
-      });
-    return `Run the pipeline \`${pipeline}\` and its ${subs.length === 1 ? "sub-pipeline" : `${subs.length} sub-pipelines`}, ${mine.length} models in run order, ${listed(mine)}${then}. By pipeline, ${groups.join("; ")}. Each writes its table again.`;
+    return `Run the pipeline \`${pipeline}\` and its ${grouped.subs === 1 ? "sub-pipeline" : `${grouped.subs} sub-pipelines`}, ${mine.length} models in run order, ${listed(mine)}${then}. ${grouped.words} Each writes its table again.`;
   }
   const path = ask.model as string;
   const at = order.indexOf(path);
@@ -213,15 +230,13 @@ export async function modelRunner(
       const range = rangeOfCall(path, call);
       const to = Array.isArray(call.to) ? (call.to as string[]) : undefined;
       // Refused here, before a card, in the route's words.
-      if (whole && (upstream || to || range)) {
+      if (whole && (upstream || to)) {
         throw new HttpError(
           400,
           "validation_failed",
           upstream
             ? "A pipeline's run reads the tables its models read outside it as they are, so it takes no `upstream`. Run one of its models with `upstream` instead."
-            : to
-              ? "A pipeline runs whole, or with what reads it (`downstream`): it takes no `to`."
-              : "A pipeline is not backfilled whole: backfill one of its models with `range`, and `downstream` for what reads it.",
+            : "A pipeline runs whole, or with what reads it (`downstream`): it takes no `to`.",
         );
       }
       if (upstream && to) {
@@ -241,7 +256,12 @@ export async function modelRunner(
       // A backfill (#531): its slices and the models run in them, checked as a start checks them
       // and refused in the route's words, before a card.
       const plan: BackfillPlan | undefined = range
-        ? await backfillPlan(kernel, workspace, { models: [path], downstream, range })
+        ? await backfillPlan(kernel, workspace, {
+            // A pipeline's backfill covers its sub-pipelines, as its run does (#797).
+            ...(whole ? { models: [], pipeline: path } : { models: [path] }),
+            downstream,
+            range,
+          })
         : undefined;
       // What it runs, in order: refused here, before a card, for a model not deployed or one no
       // run from it reaches, in the route's words.
@@ -270,7 +290,14 @@ export async function modelRunner(
         permission: "model_run:write",
         describe: () => ({
           summary: plan
-            ? backfillWords(path, plan.range, plan)
+            ? whole
+              ? [
+                  backfillWords(path, plan.range, { ...plan, pipeline: true }),
+                  byPipelineWords(path, plan.order)?.words,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : backfillWords(path, plan.range, plan)
             : runWords(order, {
                 ...(whole ? { pipeline: path } : { model: path }),
                 downstream,
@@ -351,7 +378,7 @@ export async function modelRunner(
           scripts
             ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
             : "Runs a model of this workspace by its path."
-        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model of the pipeline path and of its sub-pipelines.`,
+        } A model runs in the background and writes its table. downstream adds the models that read it, upstream those it reads (first), to only those on the way to the models named. range backfills those days in slices. pipeline: true runs every model of the pipeline path and of its sub-pipelines; with range, it backfills them all.`,
         inputSchema: {
           ...run.inputSchema,
           properties: {

@@ -81,7 +81,7 @@ The panel opens beside the graph from 1280 px wide, and as a sheet on a narrower
 | **Run what it reads, then it** | "vetbase/visits first, then this one". |
 | **Run it and what reads it** | The models after it, or "No model reads it, so it runs alone". |
 | **Run a full refresh…** | For a model that reads only new rows: "Reads every row and replaces its table whole". |
-| **Backfill…** | On a model: "Rewrites the days you pick, in UTC"; on the heading: "Rewrites the days you pick, in UTC, then what reads them". It opens the backfill grid, as [the model editor](model-editor#backfill) and [the derived table](../data/derived-table) do: months, weeks or days, in UTC. On the heading it backfills the pipeline's first model and what reads it. |
+| **Backfill…** | On a model: "Rewrites the days you pick, in UTC"; on the heading: "Rewrites the days you pick, in UTC, in every model under it". It opens the backfill grid, as [the model editor](model-editor#backfill) and [the derived table](../data/derived-table) do: months, weeks or days, in UTC. On the heading it backfills the pipeline and its sub-pipelines, in one run: the sheet is **Backfill the pipeline *path***, and **What it will do** groups the models by pipeline and sub-pipeline, as a run's plan does. |
 
 A run of the pipeline runs its sub-pipelines too. Its plan groups the models by pipeline and sub-pipeline, each with its title and its count ("2 models · 1 skipped"). A model that a pause holds says "Paused, so a run skips it", or "Paused with *folder*, so a run skips it" when a pipeline above it is paused. The button says how many models run: **Run 4 models**.
 

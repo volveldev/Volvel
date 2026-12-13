@@ -30,6 +30,8 @@ A folder of models inside a pipeline's folder is a **sub-pipeline**. For example
 
 A run of a pipeline runs its own models and the models of every sub-pipeline under it, in one run. The models run in the order they read each other, across all of them. A model of `revenue` that reads a model of `revenue/forecast` runs after that model. A model of `revenue/forecast` that reads a model of `revenue` runs after that model too. A model that fails blocks only the models that read it. A retry of a pipeline's run runs what the pipeline holds at the time of the retry, with its sub-pipelines.
 
+A backfill of a pipeline covers its sub-pipelines in the same way, in one run sliced by the range. A model of a paused sub-pipeline is skipped.
+
 A pause of a pipeline holds its sub-pipelines too. A sub-pipeline can have a pause of its own. When you resume the parent, that pause stays.
 
 The run's plan lists the models by pipeline and sub-pipeline, with a count for each, and says which models a pause skips. The run's page groups the model runs in the same way. On the parent's page, each sub-pipeline is a group in the models' column, which opens in place.
