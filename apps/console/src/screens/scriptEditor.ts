@@ -131,3 +131,148 @@ export function inputName(input: unknown): string {
   const said = JSON.stringify(input) ?? "Empty input";
   return said.length > 48 ? `${said.slice(0, 47)}…` : said;
 }
+
+/** One thing the input takes, as the Settings tab says it: `reset_state` true/false, optional. */
+export interface InputPart {
+  name: string;
+  /** What it is: "true/false", "text", "a number", "a list", "one of a, b". */
+  is: string;
+  optional: boolean;
+}
+
+/** What a JSON Schema value is, in words. */
+function valueWords(schema: Record<string, unknown>): string {
+  if (Array.isArray(schema.enum)) {
+    const shown = schema.enum.slice(0, 4).map((value) => JSON.stringify(value));
+    return `one of ${shown.join(", ")}${schema.enum.length > 4 ? "…" : ""}`;
+  }
+  const type = Array.isArray(schema.type) ? schema.type.find((one) => one !== "null") : schema.type;
+  if (type === "boolean") return "true/false";
+  if (type === "integer") return "a whole number";
+  if (type === "number") return "a number";
+  if (type === "array") return "a list";
+  if (type === "object") return "an object";
+  if (type === "string") {
+    if (schema.format === "date") return "a date";
+    if (schema.format === "date-time") return "a time";
+    if (schema.format === "email") return "an email address";
+    if (schema.format === "uri") return "a web address";
+    return "text";
+  }
+  return "any value";
+}
+
+/**
+ * The input a schema takes, field by field, in the order the schema keeps. Nothing when the schema
+ * names no fields: it takes any object, or is not an object.
+ */
+export function inputParts(schema: unknown): InputPart[] {
+  if (!schema || typeof schema !== "object") return [];
+  const object = schema as Record<string, unknown>;
+  const properties = object.properties;
+  if (!properties || typeof properties !== "object") return [];
+  const required = new Set(Array.isArray(object.required) ? (object.required as string[]) : []);
+  const order = Array.isArray(object["x-order"])
+    ? (object["x-order"] as string[]).filter((name) => name in properties)
+    : [];
+  const names = [...new Set([...order, ...Object.keys(properties)])];
+  return names.map((name) => ({
+    name,
+    is: valueWords(
+      ((properties as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>,
+    ),
+    optional: !required.has(name),
+  }));
+}
+
+/** "0:30", "1:03:30": a number of seconds as a clock reads it. */
+export function clock(seconds: number): string {
+  const whole = Math.round(seconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const rest = String(whole % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
+}
+
+/**
+ * When the tries start, after the first one fails: each waits `delay` seconds, or twice as long as
+ * the one before when the wait grows. Nothing when there are none.
+ */
+export function retryWords(limit: number, delay: number, backoff: boolean): string | undefined {
+  if (limit <= 0) return undefined;
+  const at: number[] = [];
+  let total = 0;
+  for (let n = 0; n < limit; n++) {
+    total += backoff ? delay * 2 ** n : delay;
+    at.push(total);
+  }
+  const said = (at.length > 4 ? at.slice(0, 3) : at).map(clock);
+  const list =
+    said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
+  if (at.length <= 4) return `It tries again about ${list} after the first try fails.`;
+  return `It tries again about ${said.join(", ")} and ${at.length - 3} more times after the first try fails. The last try is about ${clock(at[at.length - 1] as number)} after it.`;
+}
+
+/** What a script reaches, by the list of its `uses` it is in. */
+export type ReachKind =
+  | "tables"
+  | "connections"
+  | "connectionGroups"
+  | "sources"
+  | "secrets"
+  | "variables"
+  | "events";
+
+/** One thing the code uses, found by reading it. */
+export interface FoundUse {
+  kind: ReachKind;
+  name: string;
+  /** "reads and writes" or "reads" for a table; the word for the others. */
+  access: string;
+}
+
+const WRITES = /\.(insert|insertMany|update|delete)\s*\(/;
+
+/**
+ * What the code reaches through its context, read from the text: `ctx.table("visits")`,
+ * `ctx.connection("sms")`, `ctx.secret("KEY")` and the like, with a name written out in quotes.
+ * A name built at run time is not found. A table is written to when its client, held in a constant
+ * or called at once, is given an insert, update or delete.
+ */
+export function foundInCode(code: string): FoundUse[] {
+  const found = new Map<string, FoundUse>();
+  const add = (use: FoundUse) => {
+    const key = `${use.kind}:${use.name}`;
+    const had = found.get(key);
+    if (!had || (had.access === "reads" && use.access === "reads and writes")) found.set(key, use);
+  };
+  const quoted = String.raw`\(\s*(["'\`])([^"'\`$]+)\1\s*[,)]`;
+  const calls: [RegExp, ReachKind, string][] = [
+    [new RegExp(String.raw`\.connection${quoted}`, "g"), "connections", "calls"],
+    [new RegExp(String.raw`\.connections${quoted}`, "g"), "connectionGroups", "calls"],
+    [new RegExp(String.raw`\.secret${quoted}`, "g"), "secrets", "reads"],
+    [new RegExp(String.raw`\.variable${quoted}`, "g"), "variables", "reads"],
+    [new RegExp(String.raw`\.source${quoted}`, "g"), "sources", "reads"],
+    [new RegExp(String.raw`\.events\s*\.publish${quoted}`, "g"), "events", "publishes"],
+  ];
+  for (const [pattern, kind, access] of calls) {
+    for (const match of code.matchAll(pattern)) add({ kind, name: match[2] as string, access });
+  }
+  // On the context, not on what a call gave: `ctx.source("lab").table("results")` is the source's.
+  const table = new RegExp(String.raw`(?<=[\w$])\.table${quoted}`, "g");
+  for (const match of code.matchAll(table)) {
+    const name = match[2] as string;
+    const at = match.index ?? 0;
+    const after = code.slice(at + match[0].length - 1, at + match[0].length + 80);
+    // Called at once: ctx.table("x").insert(…).
+    let writes = WRITES.test(after.split("\n")[0] ?? "");
+    // Held: const visits = ctx.table("x"); … visits.update(…).
+    const line = code.slice(code.lastIndexOf("\n", at) + 1, at);
+    const held = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?[\w$.]*$/.exec(line);
+    if (!writes && held?.[1]) {
+      writes = new RegExp(`\\b${held[1].replace(/\$/g, "\\$")}\\s*${WRITES.source}`).test(code);
+    }
+    add({ kind: "tables", name, access: writes ? "reads and writes" : "reads" });
+  }
+  return [...found.values()];
+}

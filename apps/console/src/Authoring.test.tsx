@@ -143,9 +143,13 @@ test("a script written in the console can be given a place among the flow's step
   show(<AtAddress />);
   const code = await screen.findByLabelText("Source of the new script");
   fireEvent.change(screen.getByLabelText("Path"), { target: { value: "hello/greet" } });
-  // Settings is a tab of the right panel. Nothing to set until the script is given a name as a step.
+  // Settings is a tab of the right panel. "In flows" says it is not a step, with Offer.
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(screen.getByText("Not offered as a step")).toBeTruthy();
   expect(screen.queryByLabelText("Group")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Offer" }));
+  // Offered, it is named from its path to start with.
+  expect((screen.getByLabelText("Step name") as HTMLInputElement).value).toBe("Greet");
   fireEvent.change(screen.getByLabelText("Step name"), { target: { value: "Greet someone" } });
   fireEvent.change(await screen.findByLabelText("Group"), { target: { value: "Greetings" } });
   fireEvent.change(screen.getByLabelText("Icon"), { target: { value: "mail" } });
@@ -156,11 +160,16 @@ test("a script written in the console can be given a place among the flow's step
     category: "Greetings",
     icon: "mail",
   });
-  // Emptied, the script is no longer a step: the draft carries no `node`.
-  fireEvent.change(screen.getByLabelText("Step name"), { target: { value: "" } });
+  // The first save gives the script its address; the editor stays.
+  await waitFor(() => expect(location.pathname).toMatch(/scripts\/edit\/hello\/greet$/));
+  // Switched off, the script is no longer a step: the draft carries no `node`.
+  // Pressed by its words, as a person does: the switch's label holds it.
+  fireEvent.click(await screen.findByText("Offer it as a step in the flow editor"));
+  await waitFor(() => expect(screen.queryByLabelText("Step name")).toBeNull());
   fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(puts.at(-1)?.body.node).toBeUndefined());
-  // Typed again, it has the icon and group it had.
+  // On again, it has the icon and group it had.
+  fireEvent.click(screen.getByText("Offer it as a step in the flow editor"));
   fireEvent.change(screen.getByLabelText("Step name"), { target: { value: "Greet them" } });
   fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() =>
@@ -225,8 +234,11 @@ const draftOf = (code: string) => ({
   },
 });
 
-function openSaved() {
-  routes[`GET ${base}/drafts/hello/greet`] = () => draftOf("export default async () => ({});\n");
+function openSaved(more: Record<string, unknown> = {}) {
+  routes[`GET ${base}/drafts/hello/greet`] = () => {
+    const draft = draftOf("export default async () => ({});\n");
+    return { ...draft, body: { ...draft.body, ...more } };
+  };
   routes[`GET ${base}/runs/r1`] = () => finishedRun("r1");
   routes[`GET ${base}/runs/r2`] = () => finishedRun("r2");
   for (const id of ["r1", "r2"]) {
@@ -463,17 +475,28 @@ test("a new script gets the SDK's wait between tries and backoff, and both can b
   show(<AtAddress />);
   await screen.findByLabelText("Source of the new script");
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(screen.getByText("Gives up after 60 s, and is not tried again")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change how it runs" }));
   expect((screen.getByLabelText("Give up after (seconds)") as HTMLInputElement).value).toBe("60");
+  // The wait and how it grows show only once it tries again.
+  expect(screen.queryByLabelText("Wait between tries (seconds)")).toBeNull();
+  fireEvent.input(screen.getByLabelText("Try again (times)"), { target: { value: "3" } });
   expect((screen.getByLabelText("Wait between tries (seconds)") as HTMLInputElement).value).toBe(
     "30",
   );
-  const backoff = screen.getByLabelText("Wait longer after each failed try") as HTMLInputElement;
+  expect(
+    screen.getByText("It tries again about 0:30, 1:30 and 3:30 after the first try fails."),
+  ).toBeTruthy();
+  const backoff = screen.getByRole("radio", { name: "longer each time" }) as HTMLInputElement;
   expect(backoff.checked).toBe(true);
-  fireEvent.click(backoff);
+  fireEvent.click(screen.getByRole("radio", { name: "the same" }));
+  expect(
+    screen.getByText("It tries again about 0:30, 1:00 and 1:30 after the first try fails."),
+  ).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Path"), { target: { value: "hello/greet" } });
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saved.length).toBeGreaterThan(0));
-  expect(saved[0]?.body.retries).toEqual({ limit: 0, delaySeconds: 30, backoff: false });
+  expect(saved[0]?.body.retries).toEqual({ limit: 3, delaySeconds: 30, backoff: false });
 });
 
 test("the list's inspector offers a script to an agent only when it is deployed (SCR-12)", async () => {
@@ -509,7 +532,7 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
       { id: "p1", name: "eu-office", description: "" },
     ],
   });
-  routes[`GET ${base}/tables`] = () => ({ items: [{ name: "orders" }] });
+  routes[`GET ${base}/tables`] = () => ({ items: [{ name: "orders", rowCount: 1204 }] });
   routes[`GET ${base}/data-source-bindings`] = () => ({ items: [{ path: "warehouse" }] });
   routes[`GET ${base}/connection-groups`] = () => ({ items: [{ path: "stores" }] });
   routes[`GET ${base}/resources`] = () => ({ items: [{ path: "order/placed", kind: "event" }] });
@@ -520,21 +543,31 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
     saved = body as { body: Record<string, unknown> };
     return { path: "hello/greet", revision: 2, body: (body as { body: object }).body };
   };
-  openSaved();
+  openSaved({ input: { type: "object", properties: { customer: { type: "string" } } } });
   const code = await screen.findByLabelText("Source of hello/greet");
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change how it runs" }));
   fireEvent.input(await screen.findByLabelText("Memory (MB)"), { target: { value: "1024" } });
+  // The lane is picked from the input's fields, and shows only with a number at a time.
+  expect(screen.queryByLabelText("One lane for each value of")).toBeNull();
   fireEvent.input(screen.getByLabelText("Runs at once"), { target: { value: "4" } });
-  fireEvent.input(screen.getByLabelText("One lane for each value of"), {
+  fireEvent.change(screen.getByLabelText("One lane for each value of"), {
     target: { value: "input.customer" },
   });
-  fireEvent.change(screen.getByLabelText("Worker pool"), { target: { value: "eu-office" } });
-  fireEvent.change(screen.getByLabelText("If it fails for the last time, start"), {
-    target: { value: "ops/alert" },
-  });
-  fireEvent.change(screen.getByLabelText("and send a summary through"), {
-    target: { value: "chat" },
-  });
+  fireEvent.change(screen.getByLabelText("Runs on"), { target: { value: "eu-office" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change if it fails" }));
+  fireEvent.change(screen.getByLabelText("Start"), { target: { value: "ops/alert" } });
+  fireEvent.change(screen.getByLabelText("and post a summary to"), { target: { value: "chat" } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  // What it can reach is one picker, with a search and the kinds.
+  fireEvent.click(screen.getByRole("button", { name: "Change what it can reach" }));
+  expect(screen.getByText("1,204 rows")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /^orders/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /^warehouse/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Events" }));
+  expect(screen.queryByRole("checkbox", { name: /^orders/ })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: /^order\/placed/ }));
   fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(saved).toBeTruthy());
   expect(saved?.body).toMatchObject({
@@ -542,11 +575,8 @@ test("SCR-08, EXT-MP3: a script's memory, concurrency, worker pool, the rest of 
     concurrency: { key: "input.customer", limit: 4 },
     worker: "eu-office",
     onFailure: { script: "ops/alert", notify: "chat" },
+    uses: { tables: ["orders"], sources: ["warehouse"], events: ["order/placed"] },
   });
-  expect(screen.getByText("Tables it reads and writes")).toBeTruthy();
-  expect(screen.getByText("Data sources it uses")).toBeTruthy();
-  expect(screen.getByText("Events it may publish")).toBeTruthy();
-  expect(screen.getByText("Connection groups it picks from")).toBeTruthy();
 });
 
 test("a new script opens on its Test tab, with the code at full height beside it", async () => {
