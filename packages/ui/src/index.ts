@@ -3,6 +3,14 @@ export { Button, type ButtonProps } from "./Button.tsx";
 export { Chart, type ChartProps } from "./Chart.tsx";
 export { ChooseAll, type ChosenState, chosenState } from "./ChooseAll.tsx";
 export {
+  CODE_FIELD_MAX_ROWS,
+  CodeField,
+  type CodeFieldProps,
+  CodeInputHost,
+  type CodeInputProps,
+  type CodeLanguage,
+} from "./CodeField.tsx";
+export {
   ComboboxField,
   type ComboboxFieldProps,
   MultiSelectField,

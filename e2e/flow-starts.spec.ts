@@ -194,7 +194,16 @@ test("a start says what each start sends, and the JSON keeps what the list does 
 
   // The JSON keeps what the list does not edit.
   await aside.getByRole("button", { name: "JSON Schema" }).click();
-  const schema = JSON.parse(await aside.getByLabel(/What it takes, as JSON Schema/).inputValue());
+  // The field is the code editor (#754), which draws only the lines in view: its whole text is
+  // copied out of it.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await aside
+    .locator("[data-field-root]", { hasText: "What it takes, as JSON Schema" })
+    .locator(".view-lines")
+    .click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+C");
+  const schema = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
   expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
   expect(schema.properties.line).toMatchObject({ format: "uuid", "x-row-of": "inventory" });
   expect(schema.properties.line.pattern).toBeTruthy();

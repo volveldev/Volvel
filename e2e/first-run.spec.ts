@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -81,7 +81,7 @@ test("a tenant made in the console, its first workspace's steps, and a first run
   await expect(page).toHaveURL(new RegExp(`${link}/scripts/new$`));
   await press(() => page.getByRole("button", { name: /Total some numbers/ }).click());
   await press(() => page.getByLabel("Path").fill("first/totals"));
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.getByText("z.object").first().waitFor();
   await press(() => editor.locator(".view-lines").click());
   // ⌘↵ saves the draft and runs it; the starter needs no input to succeed.

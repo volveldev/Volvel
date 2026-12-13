@@ -1,20 +1,19 @@
 import { MAX_START_TAGS } from "@volvel/manifest";
 import {
   Button,
+  CodeField,
   ComboboxField,
   MoveButtons,
   MultiSelectField,
   NumberField,
   type Option,
   SelectField,
-  TextAreaField,
   useFlip,
   useKeys,
 } from "@volvel/ui";
 import { Lock, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
-import { BeautifyJson } from "../kit/Beautify.tsx";
 import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
 import { CelField } from "./CelField.tsx";
 import {
@@ -816,18 +815,17 @@ function JsonBox({
   onBlur: () => void;
 }) {
   return (
-    <BeautifyJson value={text} onChange={onChange}>
-      <TextAreaField
-        name="input-schema"
-        label="What it takes, as JSON Schema (optional)"
-        rows={8}
-        value={text}
-        required={false}
-        hint="Input given when the flow is started by hand, from the API, by an agent or as a sub-flow must match it. It draws the Start form and the tool an agent is given. Without one, any object is accepted."
-        {...(problem ? { error: problem } : {})}
-        onChange={onChange}
-        onBlur={onBlur}
-      />
-    </BeautifyJson>
+    <CodeField
+      name="input-schema"
+      label="What it takes, as JSON Schema (optional)"
+      language="json"
+      rows={8}
+      value={text}
+      required={false}
+      hint="Input given when the flow is started by hand, from the API, by an agent or as a sub-flow must match it. It draws the Start form and the tool an agent is given. Without one, any object is accepted."
+      {...(problem ? { error: problem } : {})}
+      onChange={onChange}
+      onBlur={onBlur}
+    />
   );
 }

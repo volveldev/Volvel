@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, type Request, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, type Request, test } from "./test.ts";
 
 /**
  * One way for an editor to save (phase 22, M2), in a browser. ⌘S right after typing saves
@@ -89,7 +89,7 @@ test("in the docs editor, ⌘S right after typing saves what was typed, and typi
   });
   const puts = saves(page, "handbook/notes");
   await page.goto(`/t/${tenant}/workspaces/${dev}/docs/edit/handbook/notes`);
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await expect(editor).toBeVisible({ timeout: 30_000 });
 
   // Typed, and the key pressed at once: no pause for the screen to catch up.
@@ -130,7 +130,7 @@ test("in the script editor, ⌘S right after typing saves what was typed, and ty
   const W = `/tenants/${tenant}/workspaces/${dev}`;
   const puts = saves(page, "hello/saving");
   await page.goto(`/t/${tenant}/workspaces/${dev}/scripts/new`);
-  const editor = page.locator(".monaco-editor").first();
+  const editor = page.locator(CODE_EDITOR).first();
   await editor.getByText("z.object").first().waitFor();
   await page.getByLabel("Path").fill("hello/saving");
   // A new script is saved by its first ⌘S.

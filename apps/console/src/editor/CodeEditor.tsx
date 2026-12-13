@@ -1,5 +1,6 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openHelp } from "../help/store.ts";
+import { isBeautifyKey } from "../kit/Beautify.tsx";
 import { openPalette } from "../kit/keys.ts";
 import { completionKeys } from "./completionKeys.ts";
 import { plainEditorOnly } from "./plain.ts";
@@ -9,7 +10,7 @@ export interface CodeEditorProps {
   label: string;
   value: string;
   onChange?: (value: string) => void;
-  language: "typescript" | "json" | "yaml" | "plaintext" | "sql" | "markdown";
+  language: "typescript" | "json" | "yaml" | "xml" | "plaintext" | "sql" | "markdown";
   /** Identifies the document. Change it to open another one in the same editor. */
   path: string;
   readOnly?: boolean;
@@ -58,6 +59,60 @@ export interface CodeEditorProps {
    * says beside it what it holds. The top is still the text's, and opens again.
    */
   frontmatter?: { hint: string } | undefined;
+  /**
+   * For a field in a form: as tall as the code, from `rows` lines to `maxRows`, then it scrolls,
+   * and the page scrolls on past it. Line numbers show once it holds more than a few lines.
+   * Takes the place of `height`.
+   */
+  fit?: { rows: number; maxRows: number } | undefined;
+  /** For a field in a form: what ties the editor to its label, its hint and its error. */
+  control?:
+    | {
+        id: string;
+        name?: string | undefined;
+        describedBy?: string | undefined;
+        required?: boolean | undefined;
+        invalid?: boolean | undefined;
+      }
+    | undefined;
+  /** The focus left the code. */
+  onBlur?: (() => void) | undefined;
+  /** Called on Shift+Alt+F while the code has focus: "Beautify". */
+  onBeautify?: (() => void) | undefined;
+  /** Shown, and not taken into a form's tab order differently: read only, and dimmed. */
+  disabled?: boolean | undefined;
+}
+
+/** Up to this many lines, a field's code shows no line numbers. */
+const FEW_LINES = 3;
+
+/** The code's font size, in pixels: 13, times the person's text size. */
+function codeFontSize(): number {
+  return Math.round(
+    13 *
+      (Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--vx-type-scale"),
+      ) || 1),
+  );
+}
+
+/** The height of a line of code in a field, in pixels. The same in the editor and in the text box. */
+const fieldLine = (size: number) => Math.round(size * 1.5);
+
+/** The space above and below the code, in pixels. */
+const PAD = 10;
+
+/**
+ * The space below a field's code that can be changed, in pixels: room for the line that says how
+ * Tab works, so it never covers the last line.
+ */
+const HINT_ROOM = 28;
+
+/** The element of Monaco's that takes the keys: a text area, or an edit context where the browser has one. */
+function typingElement(host: HTMLElement | null): HTMLElement | null {
+  return (
+    host?.querySelector<HTMLElement>(".native-edit-context, textarea.inputarea, textarea") ?? null
+  );
 }
 
 /** Whether a text field outside the editor is being typed in. */
@@ -103,7 +158,7 @@ export function CodeEditor({
   onChange,
   language,
   path,
-  readOnly = false,
+  readOnly: readOnlyGiven = false,
   height = "28rem",
   declarations,
   revealLine,
@@ -118,9 +173,25 @@ export function CodeEditor({
   onHistory,
   onSlash,
   frontmatter,
+  fit,
+  control,
+  onBlur,
+  onBeautify,
+  disabled = false,
 }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "plain">("loading");
+  /** A field's height, in pixels, as tall as its code: measured by Monaco once it is there. */
+  const [fitted, setFitted] = useState<number>();
+  /** The same, measured in the text box while Monaco is on its way. */
+  const [plainHeight, setPlainHeight] = useState<number>();
+  const plainBox = useRef<HTMLTextAreaElement>(null);
+  const readOnly = readOnlyGiven || disabled;
+  const fits = fit !== undefined;
+  const fitRows = fit?.rows ?? 0;
+  const fitMax = fit?.maxRows ?? 0;
+  const beautifies = onBeautify !== undefined;
+  const padBottom = fits && !readOnly ? HINT_ROOM : PAD;
   const latest = useRef({
     value,
     onChange,
@@ -133,6 +204,9 @@ export function CodeEditor({
     onHistory,
     onSlash,
     frontmatter,
+    control,
+    onBlur,
+    onBeautify,
   });
   latest.current = {
     value,
@@ -146,6 +220,9 @@ export function CodeEditor({
     onHistory,
     onSlash,
     frontmatter,
+    control,
+    onBlur,
+    onBeautify,
   };
   /** Sets the hint beside a folded top. Set once the editor is there. */
   const hintTop = useRef<() => void>(() => {});
@@ -167,6 +244,8 @@ export function CodeEditor({
     updateOptions(options: object): void;
     dispose(): void;
   }>(null);
+  /** Ties the element that takes the keys to the field's label, hint and error. Set once the editor is there. */
+  const tieUp = useRef<() => void>(() => {});
   /** Replaces the text with what is given, as an undoable step. Set once the editor is there. */
   const replace = useRef<(next: string, select?: { start: number; end: number }) => void>(() => {});
 
@@ -197,25 +276,74 @@ export function CodeEditor({
           monaco.editor.createModel(latest.current.value, language, uri);
         if (model.getValue() !== latest.current.value) model.setValue(latest.current.value);
         const keys = completionKeys(language);
+        const size = codeFontSize();
+        // A field in a form: as tall as its code, numbered once it has more than a few lines,
+        // and the page scrolls on past it.
+        const numbered = () => model.getLineCount() > FEW_LINES;
+        const field = fits
+          ? {
+              lineHeight: fieldLine(size),
+              lineNumbers: numbered() ? "on" : "off",
+              folding: numbered(),
+              lineNumbersMinChars: 3,
+              lineDecorationsWidth: 8,
+              glyphMargin: false,
+              overviewRulerLanes: 0,
+              overviewRulerBorder: false,
+              hideCursorInOverviewRuler: true,
+              renderLineHighlightOnlyWhenFocus: true,
+              ariaRequired: latest.current.control?.required === true,
+              scrollbar: { alwaysConsumeMouseWheel: false },
+              // Plain text in a field is a certificate or a key: one long word a line, wrapped at the
+              // field's edge rather than after each slash or plus.
+              ...(language === "plaintext"
+                ? { wordWrapBreakAfterCharacters: "", wordWrapBreakBeforeCharacters: "" }
+                : {}),
+            }
+          : {};
         const created = monaco.editor.create(host.current, {
           ...keys.options,
           model,
           readOnly,
           automaticLayout: true,
           minimap: { enabled: false },
-          fontSize: Math.round(
-            13 *
-              (Number.parseFloat(
-                getComputedStyle(document.documentElement).getPropertyValue("--vx-type-scale"),
-              ) || 1),
-          ),
+          fontSize: size,
           scrollBeyondLastLine: false,
           tabSize: 2,
           wordWrap: wrap ? "on" : "off",
           ariaLabel: latest.current.label,
-          padding: { top: 10, bottom: 10 },
-        });
+          padding: { top: PAD, bottom: padBottom },
+          ...field,
+        } as Parameters<typeof monaco.editor.create>[1]);
         editor.current = created;
+        // The label, the hint and the error point at the element that takes the keys.
+        const tie = () => {
+          const typing = typingElement(host.current);
+          const given = latest.current.control;
+          if (!typing || !given) return;
+          typing.id = given.id;
+          if (given.describedBy) typing.setAttribute("aria-describedby", given.describedBy);
+          else typing.removeAttribute("aria-describedby");
+          if (given.invalid) typing.setAttribute("aria-invalid", "true");
+          else typing.removeAttribute("aria-invalid");
+        };
+        tieUp.current = tie;
+        tie();
+        const fitting = fits
+          ? created.onDidContentSizeChange(() => {
+              setFitted(created.getContentHeight());
+              const lines = numbered();
+              created.updateOptions({ lineNumbers: lines ? "on" : "off", folding: lines });
+            })
+          : undefined;
+        if (fits) setFitted(created.getContentHeight());
+        const leaving = created.onDidBlurEditorText(() => latest.current.onBlur?.());
+        if (beautifies) {
+          // Shift+Alt+F everywhere, as the console's shortcut list says: Monaco's own format key is another on Linux.
+          created.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () =>
+            latest.current.onBeautify?.(),
+          );
+        }
         const line = latest.current.revealLine;
         if (line && line <= model.getLineCount()) {
           created.revealLineInCenter(line);
@@ -428,6 +556,9 @@ export function CodeEditor({
         const watching = new MutationObserver(applyTheme);
         watching.observe(document.documentElement, { attributeFilter: ["data-theme"] });
         cleanup = () => {
+          fitting?.dispose();
+          leaving.dispose();
+          tieUp.current = () => {};
           cursor.dispose();
           tops.dispose();
           hint.clear();
@@ -455,7 +586,7 @@ export function CodeEditor({
       cleanup();
     };
     // The label is not here: it changes as a path is typed, and a new editor would lose the undo history.
-  }, [path, language, readOnly, runs, saves, wrap, handle]);
+  }, [path, language, readOnly, runs, saves, wrap, handle, fits, beautifies, padBottom]);
 
   // Problems given from outside are marked once the editor is there, and each time they change.
   useEffect(() => {
@@ -481,6 +612,12 @@ export function CodeEditor({
   useEffect(() => {
     editor.current?.updateOptions({ ariaLabel: label });
   }, [label]);
+
+  const tiedBy = control ? `${control.id} ${control.describedBy ?? ""} ${control.invalid}` : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the ids and the error are read from `latest` when they change.
+  useEffect(() => {
+    if (state === "ready") tieUp.current();
+  }, [tiedBy, state]);
 
   // Text set from outside, such as a draft that was reloaded, replaces what the editor shows.
   // Text the editor itself reported is not from outside, even when it arrives late: someone
@@ -551,18 +688,61 @@ export function CodeEditor({
     found?.setSelectionRange(at.start, at.end);
   });
 
+  // A field is as tall as its code. Until Monaco has measured it, the text box measures its own
+  // text, with the same font, line height and padding, so the page does not move when it arrives.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new text is the reason to measure again
+  useLayoutEffect(() => {
+    const box = plainBox.current;
+    if (!fits || state === "ready" || !box) return;
+    const was = box.style.height;
+    box.style.height = "0px";
+    const measured = box.scrollHeight;
+    box.style.height = was;
+    if (measured > 0) setPlainHeight(measured);
+  }, [fits, state, value]);
+  let boxHeight: string = height;
+  let lineHeight: number | undefined;
+  if (fit) {
+    const size = codeFontSize();
+    lineHeight = fieldLine(size);
+    const lines = Math.min(Math.max(value.split("\n").length, fitRows), fitMax);
+    const least = fitRows * lineHeight + PAD + padBottom;
+    const most = fitMax * lineHeight + PAD + padBottom;
+    const px =
+      state === "ready" && fitted !== undefined
+        ? Math.min(Math.max(fitted, least), most)
+        : Math.min(Math.max(plainHeight ?? lines * lineHeight + PAD + padBottom, least), most);
+    // The well's own border, above and below.
+    boxHeight = `${px + 2}px`;
+  }
+  const fieldLook = fit
+    ? `border-line-control focus-within:border-action focus-within:ring-2 focus-within:ring-ring ${control?.invalid ? "border-danger" : ""} ${disabled ? "opacity-60" : ""}`
+    : "border-line";
+
   return (
     // A recessed well (07 §7.5), as code is.
     <div
       data-well
-      className="group/well relative overflow-hidden rounded-control border border-line bg-sunken"
-      style={{ height }}
+      className={`group/well relative overflow-hidden rounded-control border bg-sunken ${fieldLook}`}
+      style={{ height: boxHeight }}
     >
       {state === "ready" ? null : (
         <textarea
+          ref={plainBox}
           aria-label={label}
+          id={control?.id}
+          name={control?.name}
+          aria-describedby={control?.describedBy}
+          aria-invalid={control?.invalid || undefined}
+          required={control?.required}
+          disabled={disabled}
           value={value}
           onKeyDown={(event) => {
+            if (onBeautify && isBeautifyKey(event)) {
+              event.preventDefault();
+              onBeautify();
+              return;
+            }
             if (!(event.metaKey || event.ctrlKey)) return;
             if (event.key === "s" && onSave) {
               event.preventDefault();
@@ -572,6 +752,7 @@ export function CodeEditor({
               onRun();
             }
           }}
+          onBlur={() => onBlur?.()}
           readOnly={readOnly || state === "loading"}
           spellCheck={false}
           onChange={(event) => {
@@ -585,7 +766,17 @@ export function CodeEditor({
             const before = box.value.slice(0, box.selectionStart).split("\n");
             onCursor?.({ line: before.length, column: (before.at(-1)?.length ?? 0) + 1 });
           }}
-          className="size-full resize-none bg-transparent p-3 font-mono text-code text-ink outline-none"
+          style={
+            lineHeight === undefined
+              ? undefined
+              : {
+                  lineHeight: `${lineHeight}px`,
+                  fontSize: codeFontSize(),
+                  paddingTop: PAD,
+                  paddingBottom: padBottom,
+                }
+          }
+          className={`size-full resize-none bg-transparent font-mono text-code text-ink outline-none ${fit ? "px-3" : "p-3"}`}
         />
       )}
       <div ref={host} className={state === "ready" ? "size-full" : "hidden"} />

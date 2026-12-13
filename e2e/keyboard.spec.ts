@@ -1,5 +1,5 @@
 import { ownMember, signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -181,7 +181,7 @@ test("⌘K opens the palette from inside the code editor; g r, / and the sheet w
   try {
     // Inside the editor, which keeps ⌘K for its own chords.
     await page.goto(`${base}/scripts/new`);
-    const editor = page.locator(".monaco-editor").first();
+    const editor = page.locator(CODE_EDITOR).first();
     await editor.locator(".view-lines").waitFor({ timeout: 30_000 });
     await editor.locator(".view-lines").click();
     await page.keyboard.press("Control+k");

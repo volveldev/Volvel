@@ -1,11 +1,10 @@
 // @vitest-environment happy-dom
 
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { TextAreaField } from "@volvel/ui";
+import { CodeField } from "@volvel/ui";
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { show } from "../testing.tsx";
-import { BeautifyJson } from "./Beautify.tsx";
 
 afterEach(cleanup);
 
@@ -16,9 +15,14 @@ function Box({ start, seen }: { start: string; seen: string[] }) {
     setText(next);
   };
   return (
-    <BeautifyJson value={text} onChange={change}>
-      <TextAreaField name="schema" label="Schema" value={text} onChange={change} />
-    </BeautifyJson>
+    <CodeField
+      name="schema"
+      label="Schema"
+      hint="As JSON Schema."
+      language="json"
+      value={text}
+      onChange={change}
+    />
   );
 }
 
@@ -47,4 +51,16 @@ test("Beautify indents the JSON, by the button and by Shift+Alt+F", () => {
 test("JSON that does not parse: Beautify is off", () => {
   show(<Box start='{"a": ' seen={[]} />);
   expect(screen.getByRole("button", { name: "Beautify" })).toHaveProperty("disabled", true);
+});
+
+test("the console's code field is tied to its label and its hint, and a disabled one offers no Beautify", () => {
+  show(<Box start="{}" seen={[]} />);
+  const box = screen.getByLabelText("Schema");
+  expect(box.getAttribute("name")).toBe("schema");
+  expect(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "As JSON Schema.",
+  );
+  cleanup();
+  show(<CodeField name="x" label="X" language="json" value="{}" disabled />);
+  expect(screen.queryByRole("button", { name: "Beautify" })).toBeNull();
 });

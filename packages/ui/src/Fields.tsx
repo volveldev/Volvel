@@ -119,8 +119,17 @@ export function FieldFrame({
   error,
   required,
   labelHidden = false,
+  ids,
   children,
-}: Common & { required?: boolean | undefined; children: ReactNode }) {
+}: Common & {
+  required?: boolean | undefined;
+  /**
+   * For a control that is not a form element of its own, such as a code editor: the ids to tie
+   * the label, the hint and the error to it, which it then names itself.
+   */
+  ids?: { control: string; hint: string; error: string } | undefined;
+  children: ReactNode;
+}) {
   const beside = useContext(Beside);
   const marks = useContext(Marks);
   // A label that says "(optional)" in its words is not marked again: the console showed both.
@@ -128,7 +137,9 @@ export function FieldFrame({
   return (
     <Field.Root invalid={error !== undefined} data-field-root="" className="flex flex-col gap-1">
       <div className={labelHidden ? "sr-only" : "flex items-baseline gap-1 text-body-sm"}>
-        <Field.Label className="font-medium text-ink">{label}</Field.Label>
+        <Field.Label className="font-medium text-ink" {...(ids ? { htmlFor: ids.control } : {})}>
+          {label}
+        </Field.Label>
         {beside && !labelHidden ? (
           // The help is for this field. A field inside this one gets none of it.
           <Beside.Provider value={null}>
@@ -148,12 +159,21 @@ export function FieldFrame({
       </div>
       {children}
       {hint ? (
-        <Field.Description data-help="" className="m-0 text-body-sm text-ink-muted">
+        <Field.Description
+          data-help=""
+          {...(ids ? { id: ids.hint } : {})}
+          className="m-0 text-body-sm text-ink-muted"
+        >
           <TermText>{hint}</TermText>
         </Field.Description>
       ) : null}
       {error ? (
-        <Field.Error match role="alert" className="m-0 text-body-sm text-danger">
+        <Field.Error
+          match
+          role="alert"
+          {...(ids ? { id: ids.error } : {})}
+          className="m-0 text-body-sm text-danger"
+        >
           {error}
         </Field.Error>
       ) : null}
@@ -390,7 +410,7 @@ export const TEXT_AREA_MAX_ROWS = 12;
  * lines. The handle in its corner still drags it to any height, and a field
  * its reader has dragged is left at the height they gave it.
  */
-function useGrowing(value: string | undefined, maxRows: number) {
+export function useGrowing(value: string | undefined, maxRows: number) {
   const area = useRef<HTMLTextAreaElement>(null);
   // The height last given here. Any other height is one the reader dragged it to.
   const given = useRef<number | undefined>(undefined);
