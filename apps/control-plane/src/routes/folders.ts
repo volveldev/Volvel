@@ -26,7 +26,7 @@ const WHAT_A_FOLDER_IS =
   "There is one tree for the workspace, across kinds, and a folder is there because something is " +
   "in it. The top of the workspace is not a folder. A folder's optional `folder.yaml` (the " +
   "resource `<folder>/folder`) gives it a title, a description, an icon and an order. The file " +
-  "names the folder, and it is not an item in it. The platform's `core/` nodes are not in the tree.";
+  "names the folder, and it is not an item in it. Volvel's own nodes under `core/` are not in the tree.";
 
 const ACCESS =
   "Needs a permission to read some kind of resource in the workspace, such as `resource:read`, " +
