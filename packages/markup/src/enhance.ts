@@ -1,3 +1,5 @@
+import { holdScroll } from "./hold.js";
+
 /**
  * The one script a served page of documentation carries. The page reads and
  * works without it: tabs are sections one under another, and a term shows
@@ -111,7 +113,7 @@ export const ENHANCE_SCRIPT = `(() => {
   const EASE = "cubic-bezier(0.2, 0, 0, 1)";
   let box = null, big = null, caption = null, closer = null, opener = null, closing = null;
   let moving = [];
-  let overflow = null;
+  let letGo = null;
   const seen = (button) => {
     const pictures = [...button.querySelectorAll("img")];
     return pictures.find((one) => getComputedStyle(one).display !== "none") || pictures[0];
@@ -130,21 +132,16 @@ export const ENHANCE_SCRIPT = `(() => {
     moving = [];
     for (const run of runs) { run.onfinish = null; run.oncancel = null; try { run.cancel(); } catch (_) {} }
   };
-  // The page behind does not scroll while the picture is open. Where the page had a scroll bar,
-  // its room is kept, so the page behind does not move sideways.
-  const hold = () => {
-    if (overflow !== null) return;
-    const root = document.documentElement;
-    overflow = [root.style.overflow, root.style.scrollbarGutter];
-    if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = "stable";
-    root.style.overflow = "hidden";
+  // The page behind does not scroll while the picture is open, and nothing moves sideways: the
+  // same lock as the console's DocZoom (packages/ui/src/DocZoom.tsx), from hold.ts (#804).
+  const holdScroll = (${holdScroll});
+  const hold = (button) => {
+    if (!letGo) letGo = holdScroll(button);
   };
   const release = () => {
-    if (overflow === null) return;
-    const root = document.documentElement;
-    root.style.overflow = overflow[0];
-    root.style.scrollbarGutter = overflow[1];
-    overflow = null;
+    const go = letGo;
+    letGo = null;
+    if (go) go();
   };
   const fade = [{ opacity: 0 }, { opacity: 1 }];
   const hideBox = () => {
@@ -225,7 +222,7 @@ export const ENHANCE_SCRIPT = `(() => {
     box.setAttribute("aria-label", words || "Larger picture");
     (button.closest(".vd-doc") || document.body).append(box);
     if (!box.open) box.showModal();
-    hold();
+    hold(button);
     closer.focus();
     const from = picture.getBoundingClientRect();
     const to = big.getBoundingClientRect();

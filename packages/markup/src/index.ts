@@ -2,6 +2,7 @@ export { splitCode } from "./code.js";
 export { type DirectiveMeta, readProps } from "./directive.js";
 export { ENHANCE_SCRIPT } from "./enhance.js";
 export { highlightCode } from "./highlight.js";
+export { holdScroll } from "./hold.js";
 export { escapeHtml, type HtmlOptions, renderHtml } from "./html.js";
 export { imageKind, isExternal, linkKind, safeHref, topicOf } from "./links.js";
 export { type ParseOptions, parse } from "./parse.js";

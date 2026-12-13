@@ -2,6 +2,7 @@
 /// <reference lib="dom" />
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ENHANCE_SCRIPT } from "./enhance.js";
+import { holdScroll } from "./hold.js";
 
 /** The page's script, run on a page of the shape the renderer draws: a picture pressed opens it larger. */
 const PAGE = `<div class="vd-doc">
@@ -213,6 +214,25 @@ describe("the larger view of a picture", () => {
       expect(document.activeElement).toBe(opener);
     }
     expect(animate).not.toHaveBeenCalled();
+  });
+
+  test("a box around the picture that scrolls is held too, with the page, by the console's own lock (#804)", () => {
+    // One rule for both copies: the served script carries the lock the console's DocZoom imports.
+    expect(ENHANCE_SCRIPT).toContain(String(holdScroll));
+    run();
+    const doc = document.querySelector(".vd-doc") as HTMLElement;
+    const wrap = document.createElement("div");
+    wrap.style.overflowY = "auto";
+    doc.before(wrap);
+    wrap.append(doc);
+    const opener = document.getElementById("one") as HTMLElement;
+    opener.click();
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(wrap.style.overflow).toBe("hidden");
+    (modal() as HTMLDialogElement).querySelector<HTMLElement>(".vd-lightbox-close")?.click();
+    expect(document.documentElement.style.overflow).toBe("");
+    expect(wrap.style.overflow).toBe("");
+    expect(wrap.style.overflowY).toBe("auto");
   });
 
   test("does not move for a reader who asked for less", () => {

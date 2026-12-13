@@ -697,6 +697,102 @@ test("a picture of a docs app opens centered and whole each time, and a scroll d
   await context.close();
 });
 
+test("a picture open in the help panel holds the panel still, and Escape closes only the picture (#804) @docs", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const page = await signedIn(browser);
+  // Pictures of the console are taken when a version is released, so a build for tests has none:
+  // the help is given one, as a release's build would have it.
+  const PICTURE = "e2e-804/dashboard-edit.png";
+  await page.route("**/help/manifest.json", async (route) => {
+    const manifest = await (await route.fetch()).json();
+    manifest.screenshotFiles = {
+      ...manifest.screenshotFiles,
+      "console/dashboard-edit": { light: PICTURE, dark: PICTURE },
+    };
+    await route.fulfill({ json: manifest });
+  });
+  await page.route(`**/help/assets/screenshots/${PICTURE}`, (route) =>
+    route.fulfill({ contentType: "image/png", body: picture(1600, 1000, [40, 90, 160]) }),
+  );
+  await page.goto(
+    `/t/${made.tenant}/workspaces/${made.dev}/runs?help=console/how-to/queries/make-and-share-a-dashboard`,
+  );
+  const help = page.getByRole("complementary", { name: "Help" });
+  const small = help.getByRole("button", { name: /^A dashboard in the editor/ });
+  await small.scrollIntoViewIfNeeded();
+  const scroller = help.locator("[data-slot-scroll=help]");
+  /** Where the panel is scrolled to, where the small picture is, and the lock's styles. */
+  const where = () =>
+    page.evaluate(() => {
+      const area = document.querySelector("[data-slot-scroll=help]") as HTMLElement;
+      const at = (
+        document.querySelector("[data-slot-scroll=help] .vd-zoom") as HTMLElement
+      ).getBoundingClientRect();
+      return {
+        top: area.scrollTop,
+        left: at.left,
+        width: at.width,
+        page: document.documentElement.style.overflow,
+        panel: area.style.overflow,
+      };
+    });
+  expect(await scroller.evaluate((one) => one.scrollHeight > one.clientHeight)).toBe(true);
+  const before = await where();
+  expect(before).toMatchObject({ page: "", panel: "" });
+  const dialog = page.getByRole("dialog", { name: /^A dashboard in the editor/ });
+
+  for (const how of ["Enter", "click", "Space"]) {
+    if (how === "click") await small.click();
+    else {
+      await small.focus();
+      await page.keyboard.press(how);
+    }
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    const held = await where();
+    expect(held).toMatchObject({ page: "hidden", panel: "hidden" });
+    // Nothing moved sideways when the lock came on.
+    expect([held.left, held.width]).toEqual([before.left, before.width]);
+    // The wheel and the keys move neither the panel nor the page.
+    const box = await scroller.boundingBox();
+    if (!box) throw new Error("the help panel's page has no box");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 800);
+    await page.keyboard.press("PageDown");
+    await page.keyboard.press("End");
+    await page.waitForTimeout(300);
+    expect((await where()).top).toBe(before.top);
+    await expect(dialog).toBeVisible();
+    if (how === "Enter") await page.keyboard.press("Escape");
+    else if (how === "Space") await dialog.getByRole("button", { name: "Close" }).press("Enter");
+    else await page.mouse.click(4, box.y + box.height - 4);
+    await expect(dialog).toBeHidden();
+    // Escape closed the picture, not the help around it; focus is back on the small picture.
+    await expect(help).toBeVisible();
+    await expect(small).toBeFocused();
+    expect(await where()).toEqual(before);
+  }
+
+  // With less motion it holds and lets go the same.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await small.click();
+  await expect(dialog).toBeVisible();
+  expect(await where()).toMatchObject({ page: "hidden", panel: "hidden" });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await where()).toEqual(before);
+
+  // The help closed while the picture is open (F1) lets the page go too.
+  await small.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("F1");
+  await expect(help).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe("");
+  await page.context().close();
+});
+
 test("a page of an app names its help, and the app shows that page of the handbook @docs", async ({
   browser,
 }) => {
