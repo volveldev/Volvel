@@ -177,6 +177,15 @@ describe("a console table's column widths", () => {
     expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
   });
 
+  test("Down on a handle goes to the first row, not the second (#781)", async () => {
+    render(table());
+    const path = handle("Path");
+    path.focus();
+    fireEvent.keyDown(path, { key: "ArrowDown" });
+    await act(() => new Promise((done) => requestAnimationFrame(() => done(undefined))));
+    expect(document.activeElement?.closest("tr")?.getAttribute("data-row")).toBe("a");
+  });
+
   test("a double click on a handle still fits the column", () => {
     render(table());
     fireEvent.doubleClick(handle("Path"));
