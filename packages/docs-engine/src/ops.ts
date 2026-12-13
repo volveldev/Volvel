@@ -76,14 +76,18 @@ export const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** A name made from a title, as a file would be named: `Customer Support!` is `customer-support`. */
 export function slugOf(title: string): string {
-  return title
+  const slug = title
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "")
-    .slice(0, 80);
+    .replace(/-{2,}/g, "-");
+  // Trimmed by hand: a pattern anchored at the end is slow on a long run of dashes.
+  let start = 0;
+  let end = slug.length;
+  while (start < end && (slug[start] === "-" || slug[start] === "_")) start += 1;
+  while (end > start && (slug[end - 1] === "-" || slug[end - 1] === "_")) end -= 1;
+  return slug.slice(start, end).slice(0, 80);
 }
 
 /** What is wrong with a name, or nothing. */
