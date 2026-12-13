@@ -103,7 +103,10 @@ test("EXT-12: a connector that does not build lists where, each line a way to it
   });
   // The description makes the draft unsaved without typing into the code editor.
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  fireEvent.change(screen.getByLabelText(/What it does/), { target: { value: "Charges" } });
+  fireEvent.click(screen.getByRole("button", { name: "Change what it does" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "What it does" }), {
+    target: { value: "Charges" },
+  });
   fireEvent.keyDown(code, { key: "s", metaKey: true });
   await waitFor(() => expect(calls.some((one) => one.method === "PUT")).toBe(true), {
     timeout: 9000,
