@@ -290,7 +290,11 @@ export function RunMenu({
             </p>
           ) : null}
           {grouped ? (
-            <PlanGroups groups={grouped} line={line} total={plan?.models.length ?? 0} runs={runs} />
+            <PlanGroups
+              groups={grouped}
+              line={line}
+              summary={runSummary(plan?.models.length ?? 0, runs)}
+            />
           ) : plan ? (
             <ol aria-label="What it runs, in order" className="m-0 flex flex-col gap-2 ps-5">
               {plan.models.map(line)}
@@ -302,31 +306,26 @@ export function RunMenu({
   );
 }
 
+/** A model as a plan's groups list it: what a pause skips is counted on its group. */
+type GroupedModel = { path: string; paused: boolean };
+
 /**
- * A run of a pipeline in its confirmation (#763): its models grouped by pipeline and sub-pipeline,
- * each group with its count, and what a pause skips said on each model it holds.
+ * A run of a pipeline in its confirmation (#763), and a backfill of one in its sheet (#797): its
+ * models grouped by pipeline and sub-pipeline, each group with its count, and what a pause skips
+ * said on each model it holds. `summary` says what it runs, above the groups.
  */
-function PlanGroups({
+export function PlanGroups<T extends GroupedModel>({
   groups,
   line,
-  total,
-  runs,
+  summary,
 }: {
-  groups: RunGroup<PlanModel>[];
-  line: (one: PlanModel) => ReactNode;
-  total: number;
-  runs: number;
+  groups: RunGroup<T>[];
+  line: (one: T) => ReactNode;
+  summary: ReactNode;
 }) {
-  const skipped = total - runs;
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-ink-muted">
-        {runs === 0
-          ? `Nothing runs: a pause holds all ${counted(total, "model")}. Resume the pipeline, or the models, to run ${total === 1 ? "it" : "them"}.`
-          : total === runs
-            ? `It runs ${counted(runs, "model")}, each after the models it reads.`
-            : `It runs ${counted(runs, "model")}, each after the models it reads. A pause holds ${counted(skipped, "other model")}, so the run skips ${skipped === 1 ? "it" : "them"}.`}
-      </p>
+      <p className="m-0 text-ink-muted">{summary}</p>
       {groups.map((group) => (
         <PlanGroup key={group.path || "~"} group={group} line={line} />
       ))}
@@ -334,14 +333,24 @@ function PlanGroups({
   );
 }
 
-function PlanGroup({
+/** What a run of a pipeline runs, above its groups: the models, and what a pause skips. */
+const runSummary = (total: number, runs: number) => {
+  const skipped = total - runs;
+  return runs === 0
+    ? `Nothing runs: a pause holds all ${counted(total, "model")}. Resume the pipeline, or the models, to run ${total === 1 ? "it" : "them"}.`
+    : total === runs
+      ? `It runs ${counted(runs, "model")}, each after the models it reads.`
+      : `It runs ${counted(runs, "model")}, each after the models it reads. A pause holds ${counted(skipped, "other model")}, so the run skips ${skipped === 1 ? "it" : "them"}.`;
+};
+
+function PlanGroup<T extends GroupedModel>({
   group,
   line,
 }: {
-  group: RunGroup<PlanModel>;
-  line: (one: PlanModel) => ReactNode;
+  group: RunGroup<T>;
+  line: (one: T) => ReactNode;
 }) {
-  const all = (one: RunGroup<PlanModel>): PlanModel[] => [...one.items, ...one.groups.flatMap(all)];
+  const all = (one: RunGroup<T>): T[] => [...one.items, ...one.groups.flatMap(all)];
   const skipped = all(group).filter((one) => one.paused).length;
   const titled = group.path !== "" && group.name !== group.path;
   return (

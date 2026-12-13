@@ -39,8 +39,10 @@ import {
   weekRows,
 } from "./backfillPicks.ts";
 import type { Pipeline, PipelineNode } from "./graph.ts";
+import { PlanGroups } from "./ModelRun.tsx";
 import type { ModelPartitionsAnswer } from "./partitions.ts";
 import { MONTHS, type PipelineRun } from "./runs.ts";
+import { isUnder, runGroups, type TitledPipeline } from "./subPipelines.ts";
 
 /**
  * The backfill sheet (#685, #530, decision 0019 §6): "Which part of this table do I want rebuilt,
@@ -57,6 +59,11 @@ import { MONTHS, type PipelineRun } from "./runs.ts";
  *
  * One sheet for every place a backfill starts (POLISH-013): the model editor's Backfill…, the
  * pipeline's Run menu, a derived table's page and its partition grid, and a backfill's run page.
+ *
+ * From a pipeline's Run menu it backfills the pipeline (#797, decision 0031 §7): every deployed
+ * model in it and in its sub-pipelines, in one run sliced by the range, as `volvel run --pipeline
+ * <path> --from --until`. The grid is its first model's; the plan groups the models by pipeline
+ * and sub-pipeline, as a run's confirmation does (#763).
  */
 
 export type SliceGrain = Grain;
@@ -81,7 +88,11 @@ export interface BackfillPlan {
   models: {
     path: string;
     slices: number | null;
+    /** The pipeline it is in: its folder (#763). */
+    pipeline?: string | undefined;
     paused: boolean;
+    /** The pause that holds it: its own path, or a paused folder above it (#763). */
+    heldBy?: string | null | undefined;
     last: {
       written: number;
       given: number;
@@ -92,6 +103,8 @@ export interface BackfillPlan {
   }[];
   /** A run of the model asked for that is queued or running now (#673). */
   runningRun?: { id: string; since: string } | null;
+  /** The pipelines its models are in and those above them, with their titles (#763). */
+  pipelines?: TitledPipeline[] | undefined;
 }
 
 export const MAY_NOT_RUN_BACKFILL = `Starting a backfill takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
@@ -118,6 +131,11 @@ export function BackfillSheet({
   mayRun: boolean;
   /** The cells to open on, and whether what reads it runs too. Left out, nothing is picked. */
   initial?: BackfillStart | undefined;
+  /**
+   * A backfill of this pipeline, by its folder's path (#797): every model in it and in its
+   * sub-pipelines. `model` is then its first model, whose grid is picked from.
+   */
+  of?: string | undefined;
 }) {
   const node = model ? rest.pipeline.nodes.get(model) : undefined;
   if (!node) return null;
@@ -144,6 +162,7 @@ function BackfillBody({
   drafts,
   mayRun,
   initial,
+  of,
   onClose,
 }: {
   root: string;
@@ -154,6 +173,7 @@ function BackfillBody({
   drafts: boolean;
   mayRun: boolean;
   initial?: BackfillStart | undefined;
+  of?: string | undefined;
   onClose: () => void;
 }) {
   const today = todayOf();
@@ -162,7 +182,20 @@ function BackfillBody({
   const grain: Grain = stored ?? "day";
   const [slice, setSlice] = useState<Grain>("day");
   const canBackfill = node.kind === "model" && Boolean(node.incremental) && !node.code;
-  const readers = node.readBy.filter((path) => pipeline.nodes.get(path)?.kind === "model");
+  // A pipeline's backfill covers its models and its sub-pipelines' (#797): what reads it is
+  // what reads them from outside it.
+  const covered = of !== undefined ? coveredModels(pipeline, of) : [node];
+  const readers = [
+    ...new Set(
+      covered.flatMap((one) =>
+        one.readBy.filter(
+          (path) =>
+            pipeline.nodes.get(path)?.kind === "model" && !covered.some((mine) => mine.id === path),
+        ),
+      ),
+    ),
+  ];
+  const subject = of !== undefined ? `the pipeline ${of}` : node.id;
   const thisYear = Number(today.slice(0, 4));
 
   // The page shown: every year of months at once; a year of weeks, or a month of days, at a time.
@@ -240,7 +273,7 @@ function BackfillBody({
 
   const runs = runsOf(picked, grain);
   const requests = runs.map((run) => ({
-    model: node.id,
+    ...(of !== undefined ? { pipeline: of } : { model: node.id }),
     range: { from: run.from, to: run.to },
     ...(stored ? {} : { slice }),
     ...(downstream ? { downstream: true } : {}),
@@ -259,7 +292,10 @@ function BackfillBody({
     setChecked(requests.length === 0 ? { state: "idle" } : { state: "checking" });
     const timer = setTimeout(
       () => {
-        const asks = requests.length > 0 ? requests : [{ model: node.id }];
+        const asks =
+          requests.length > 0
+            ? requests
+            : [of !== undefined ? { pipeline: of } : { model: node.id }];
         Promise.all(
           asks.map((one) =>
             api
@@ -314,8 +350,8 @@ function BackfillBody({
       const last = started[started.length - 1] as string;
       notify.success(
         started.length === 1
-          ? `Started a backfill of ${node.id}, ${counted(total, unit)}.`
-          : `Started ${count(started.length)} backfills of ${node.id}, ${counted(total, unit)}. Each waits for the one before.`,
+          ? `Started a backfill of ${subject}, ${counted(total, unit)}.`
+          : `Started ${count(started.length)} backfills of ${subject}, ${counted(total, unit)}. Each waits for the one before.`,
         started.length > 1
           ? { link: { label: "Open the last", href: `${link}/pipeline-runs/${last}` } }
           : undefined,
@@ -362,7 +398,7 @@ function BackfillBody({
       ) : null}
       {running ? (
         <p className="m-0 text-meta text-ink-muted" data-backfill-running="">
-          <Code>{node.id}</Code> is running ·{" "}
+          {of !== undefined ? "A model of the pipeline" : <Code>{node.id}</Code>} is running ·{" "}
           <Link to={`${link}/pipeline-runs/${running.id}`}>Open the run</Link>
         </p>
       ) : null}
@@ -489,8 +525,12 @@ function BackfillBody({
     <SideSheet
       open={open}
       onClose={onClose}
-      title={`Backfill ${node.id}`}
-      description={`Runs the model again over ${many(grain)} you pick, oldest first.`}
+      title={of !== undefined ? `Backfill the pipeline ${of}` : `Backfill ${node.id}`}
+      description={
+        of !== undefined
+          ? `Runs each model of the pipeline${covered.some((one) => one.folder !== of) ? " and its sub-pipelines" : ""} again over ${many(grain)} you pick, oldest first. You pick from ${node.id}.`
+          : `Runs the model again over ${many(grain)} you pick, oldest first.`
+      }
       width={480}
       footer={footer}
     >
@@ -592,13 +632,22 @@ function BackfillBody({
               <div className="flex flex-wrap items-center gap-x-2">
                 <CheckboxField
                   name="downstream"
-                  label="Rebuild what reads it, after"
+                  label={
+                    of !== undefined
+                      ? "Rebuild what reads them, after"
+                      : "Rebuild what reads it, after"
+                  }
                   checked={downstream}
                   disabled={readers.length === 0}
                   onChange={setDownstream}
                 />
                 <span className="min-w-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
-                  · {readers.length === 0 ? "nothing reads it" : listOf(readers)}
+                  ·{" "}
+                  {readers.length === 0
+                    ? of !== undefined
+                      ? "nothing outside it reads them"
+                      : "nothing reads it"
+                    : listOf(readers)}
                 </span>
               </div>
             </section>
@@ -607,6 +656,7 @@ function BackfillBody({
         {canBackfill ? (
           <PlanBox
             node={node}
+            of={of}
             grain={grain}
             stored={Boolean(stored)}
             slice={slice}
@@ -969,6 +1019,7 @@ interface PlanLine {
  */
 function PlanBox({
   node,
+  of,
   grain,
   stored,
   slice,
@@ -980,6 +1031,8 @@ function PlanBox({
   onRetry,
 }: {
   node: PipelineNode;
+  /** A backfill of this pipeline and its sub-pipelines (#797). */
+  of?: string | undefined;
   grain: Grain;
   stored: boolean;
   slice: Grain;
@@ -1003,7 +1056,9 @@ function PlanBox({
     const guide = !stored && last?.slice && last.grain === slice ? last.written : undefined;
     const own: PlanLine[] = slices.map((one) => {
       const fact = facts.get(one.from);
-      const rows = stored ? (fact ? (fact.rows ?? 0) : undefined) : guide;
+      // A pipeline's slice runs many models: one model's rows are no guide to it.
+      const rows =
+        of !== undefined ? undefined : stored ? (fact ? (fact.rows ?? 0) : undefined) : guide;
       const current = one.from <= today && today <= one.to;
       return {
         key: one.from,
@@ -1017,7 +1072,7 @@ function PlanBox({
       };
     });
     const after: PlanLine[] =
-      downstream && plan
+      downstream && plan && of === undefined
         ? plan.models
             .filter((one) => one.path !== node.id)
             .map((one) => ({
@@ -1037,20 +1092,31 @@ function PlanBox({
   });
 
   const by = node.incremental?.by ? <Code>{node.incremental.by}</Code> : "its column";
-  const what = stored ? (
-    <>
-      Each {grain} is rewritten whole; other {many(grain)} aren't touched.
-    </>
-  ) : node.writeMode === "history" ? (
-    <>Each slice writes its days as history, oldest first.</>
-  ) : node.writeMode === "merge" ? (
-    <>
-      Each slice reads the rows whose {by} is in its days and merges them on{" "}
-      {listOf(node.mergeKey ?? [])}; other rows aren't touched.
-    </>
-  ) : (
-    <>Each slice rewrites the rows whose {by} is in its days; other rows aren't touched.</>
-  );
+  // A pipeline's models each write as their own write mode says: said for all, not for the first.
+  const what =
+    of !== undefined ? (
+      <>Each slice rewrites only its days in each model, as the model's write mode says.</>
+    ) : stored ? (
+      <>
+        Each {grain} is rewritten whole; other {many(grain)} aren't touched.
+      </>
+    ) : node.writeMode === "history" ? (
+      <>Each slice writes its days as history, oldest first.</>
+    ) : node.writeMode === "merge" ? (
+      <>
+        Each slice reads the rows whose {by} is in its days and merges them on{" "}
+        {listOf(node.mergeKey ?? [])}; other rows aren't touched.
+      </>
+    ) : (
+      <>Each slice rewrites the rows whose {by} is in its days; other rows aren't touched.</>
+    );
+  // A pipeline's models, grouped by pipeline and sub-pipeline as a run's confirmation groups
+  // them (#763): the same in each of its backfills, so said once.
+  const first = plans?.[0];
+  const grouped =
+    of !== undefined && first
+      ? runGroups(first.models, (one) => one.pipeline ?? "", first.pipelines ?? [], of)
+      : undefined;
   let number = 0;
   return (
     <section
@@ -1113,6 +1179,15 @@ function PlanBox({
               </ol>
             </div>
           ))}
+          {grouped && plans ? (
+            <div className="border-line border-t pt-2" data-backfill-models="">
+              <PlanGroups
+                groups={grouped}
+                line={(one) => backfillLine(one, unit)}
+                summary={backfillSummary(plans)}
+              />
+            </div>
+          ) : null}
           {checked.state === "checking" ? (
             <span className="text-meta text-ink-muted" aria-busy="true">
               Checking…
@@ -1128,4 +1203,61 @@ function PlanBox({
       )}
     </section>
   );
+}
+
+/**
+ * The deployed models a pipeline's backfill covers (#797, decision 0031 §7): each in its folder
+ * and in the folders under it, its sub-pipelines, in run order.
+ */
+export function coveredModels(pipeline: Pipeline, path: string): PipelineNode[] {
+  return pipeline.order
+    .map((id) => pipeline.nodes.get(id))
+    .filter(
+      (one): one is PipelineNode =>
+        one?.kind === "model" && one.draft !== "new" && isUnder(one.folder, path),
+    );
+}
+
+/** A model of a pipeline's backfill: how often it runs, or the pause that skips it. */
+function backfillLine(one: BackfillPlan["models"][number], unit: Grain): ReactNode {
+  const words = one.paused
+    ? one.heldBy && one.heldBy !== one.path
+      ? `Paused with ${one.heldBy}, so the backfill skips it`
+      : "Paused, so the backfill skips it"
+    : one.slices === null
+      ? "Once, after the last slice of what it reads"
+      : `Each ${unit}, ${counted(one.slices, "run")}`;
+  return (
+    <li key={one.path} data-backfill-model={one.path}>
+      <Code>{one.path}</Code> <span className="text-ink-muted">{words}.</span>
+    </li>
+  );
+}
+
+/**
+ * What a pipeline's backfill runs, in all its backfills: the models, their runs, what a pause
+ * skips, and the row limit, which holds for each model's slice.
+ */
+function backfillSummary(plans: readonly BackfillPlan[]): string {
+  const models = plans[0]?.models ?? [];
+  const skipped = models.filter((one) => one.paused).length;
+  const running = models.length - skipped;
+  const runs = plans.reduce(
+    (sum, plan) =>
+      sum +
+      plan.models.filter((one) => !one.paused).reduce((all, one) => all + (one.slices ?? 1), 0),
+    0,
+  );
+  if (running === 0) {
+    return `Nothing runs: a pause holds all ${counted(models.length, "model")}. Resume the pipeline, or the models, to backfill ${models.length === 1 ? "it" : "them"}.`;
+  }
+  return [
+    `It backfills ${counted(running, "model")} in ${counted(runs, "model run")}. Each runs after the models it reads.`,
+    skipped > 0
+      ? `A pause holds ${counted(skipped, "other model")}, so the backfill skips ${skipped === 1 ? "it" : "them"}.`
+      : "",
+    "The row limit of one run holds for each model in each slice.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

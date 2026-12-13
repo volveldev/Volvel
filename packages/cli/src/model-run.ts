@@ -229,6 +229,8 @@ interface Plan {
   models: {
     path: string;
     slices: number | null;
+    /** The pipeline it is in: its folder (#763). Absent from an older instance. */
+    pipeline?: string;
     paused: boolean;
     /** What a run of it now would read, and so rewrite (#673). Absent from an older instance. */
     window?: { by: string; from: string; to: string | null } | null;
@@ -250,12 +252,34 @@ function rewrites(one: Plan["models"][number]): string {
   return one.window === null && one.slices === null ? " Reads every row." : "";
 }
 
+/**
+ * A pipeline and the sub-pipelines the paths are in (decision 0031 §7): "the pipeline revenue and
+ * its sub-pipeline revenue/forecast". A run or a backfill of a pipeline covers its sub-pipelines.
+ */
+export function pipelineWords(pipeline: string, paths: readonly string[]): string {
+  const subs = [
+    ...new Set(
+      paths
+        .map((one) => (one.includes("/") ? one.slice(0, one.lastIndexOf("/")) : ""))
+        .filter((folder) => folder.startsWith(`${pipeline}/`)),
+    ),
+  ].sort();
+  if (subs.length === 0) return `the pipeline ${pipeline}`;
+  return `the pipeline ${pipeline} and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${subs.join(", ")}`;
+}
+
 /** A check's answer, a line for the run and one for each model. */
-export function planLines(plan: Plan): string[] {
+export function planLines(plan: Plan, pipeline?: string): string[] {
   const runs = plan.modelRuns === 1 ? "1 model run" : `${plan.modelRuns} model runs`;
+  const of = pipeline
+    ? pipelineWords(
+        pipeline,
+        plan.models.map((one) => one.path),
+      )
+    : undefined;
   const head = plan.range
-    ? `Would backfill ${rangeLine(plan.range)}: ${plan.slices === 1 ? "1 slice" : `${plan.slices} slices`} (at most ${plan.most}), ${runs}. Nothing was started.`
-    : `Would run ${runs}. Nothing was started.`;
+    ? `Would backfill${of ? ` ${of},` : ""} ${rangeLine(plan.range)}: ${plan.slices === 1 ? "1 slice" : `${plan.slices} slices`} (at most ${plan.most}), ${runs}. Nothing was started.`
+    : `Would run${of ? ` ${of}:` : ""} ${runs}. Nothing was started.`;
   return [
     head,
     ...plan.models.map((one) => {
@@ -351,13 +375,12 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       "--upstream and --from cannot be used together. A backfill runs this model, and with --downstream what reads it, over its range: run what it reads first, then backfill it.",
     );
   }
-  if (pipeline && (values.upstream || to.length > 0 || range)) {
+  // With --from and --until, a pipeline is backfilled whole, its sub-pipelines too (#797).
+  if (pipeline && (values.upstream || to.length > 0)) {
     throw new CliError(
       values.upstream
         ? "--pipeline and --upstream cannot be used together. A pipeline's run reads the tables its models read outside it as they are; run one of its models with --upstream instead."
-        : to.length > 0
-          ? "--pipeline and --to cannot be used together. A pipeline runs whole, or with --downstream what reads it."
-          : "--pipeline and --from cannot be used together. A pipeline is not backfilled whole: backfill one of its models.",
+        : "--pipeline and --to cannot be used together. A pipeline runs whole, or with --downstream what reads it.",
     );
   }
   const settings = await loadSettings(io.env);
@@ -388,7 +411,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   if (values.check) {
     const plan = started.body.plan as Plan;
     if (values.json) io.out(JSON.stringify({ plan }));
-    else for (const line of planLines(plan)) io.out(line);
+    else for (const line of planLines(plan, pipeline)) io.out(line);
     return 0;
   }
   const first = started.body.pipelineRun as PipelineRun;
@@ -401,11 +424,13 @@ export async function runModel(args: string[], io: Io): Promise<number> {
         : first.models.map((path) => ({ path }) as ModelRun);
     const paths = [...new Set(runs.map((one) => one.path))];
     const models = `${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}`;
+    // A pipeline's run or backfill names the sub-pipelines it covers (#763, #797).
+    const of = pipeline ? pipelineWords(pipeline, paths) : undefined;
     io.out(
       first.range
-        ? `Pipeline run ${first.id}: a backfill, ${rangeLine(first.range)}: ${models}, ${runs.length === 1 ? "1 run" : `${runs.length} runs`}.`
-        : pipeline
-          ? `Pipeline run ${first.id}: the pipeline ${pipeline}, ${models}.`
+        ? `Pipeline run ${first.id}: a backfill${of ? ` of ${of}` : ""}, ${rangeLine(first.range)}: ${models}, ${runs.length === 1 ? "1 run" : `${runs.length} runs`}.`
+        : of
+          ? `Pipeline run ${first.id}: ${of}, ${models}.`
           : `Pipeline run ${first.id}: ${models}.`,
     );
   }

@@ -300,7 +300,7 @@ describe("a pipeline", () => {
     }
   });
 
-  test("is refused, in words: with a model, with no deployed models, and with upstream, to or a range", async () => {
+  test("is refused, in words: with a model, with no deployed models, and with upstream or to, and a range with no model that reads by a day", async () => {
     expect(await refused({ model: "revenue/clinic_summary", pipeline: "revenue" })).toContain(
       "give `model` or `pipeline`, not both",
     );
@@ -316,7 +316,7 @@ describe("a pipeline", () => {
     );
     expect(
       await refused({ pipeline: "revenue", range: { from: "2026-01-01", to: "2026-01-31" } }),
-    ).toContain("A pipeline is not backfilled whole");
+    ).toContain('No model of the pipeline "revenue" or of its sub-pipelines reads new rows');
   });
 });
 

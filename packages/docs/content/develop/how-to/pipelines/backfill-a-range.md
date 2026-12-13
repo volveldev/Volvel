@@ -48,15 +48,25 @@ By the end you have rebuilt three months of Fernhill's `vetbase/daily_visits`, M
    An incremental model that reads the one backfilled runs the same slices, on its own column. Any other model that reads it runs once, after the last slice.
 :::
 
+## Backfill a pipeline
+
+A sub-pipeline is a folder of models inside a pipeline's folder. A backfill of a pipeline covers its sub-pipelines too, as a run of it does. Give `--pipeline` and the pipeline's path in place of a model:
+
+```bash
+volvel run --pipeline revenue --from 2026-03-01 --until 2026-03-31 --tenant fernhill --workspace sandbox
+```
+
+The output names the sub-pipelines. For example, it says "a backfill of the pipeline revenue and its sub-pipeline revenue/forecast". The backfill is one pipeline run. Each model that reads by a timestamp or a date runs the slices of the range. Each other model runs once, after the last slice of what it reads. The models run in the order they read each other, across the pipeline and its sub-pipelines. A slice that fails blocks only the slices that read it. A model of a paused sub-pipeline is skipped, and `--check` says so. The row limit of one run (`MODEL_ROWS_MOST`) holds for each model in each slice. A pipeline with no model that reads by a timestamp or a date is refused.
+
 :::tabs
 ::::tab{label=Console}
 **Backfill…**, beside the model's other actions, opens the backfill grid: in the model editor, on a pipeline's page (in **Run ▾**, for a model or for the whole pipeline), and on the derived table's page. A range of cells chosen in a table's **Partitions** tab opens it too. See [In the console](#in-the-console).
 ::::
 ::::tab{label=CLI}
-`volvel run <model> --from <day> --until <day> [--slice day|week|month] [--downstream]`. `--until`, not `--to`: `--to` names the models to run to.
+`volvel run <model> --from <day> --until <day> [--slice day|week|month] [--downstream]`. For a pipeline and its sub-pipelines: `volvel run --pipeline <path> --from <day> --until <day>`. `--until`, not `--to`: `--to` names the models to run to.
 ::::
 ::::tab{label=API}
-`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`; with `"check": true` it answers what it would run and starts nothing. Add `"slice": "week"` (or `day`, `month`) beside `range`, not inside it, for another slice. Needs `model_run:write`.
+`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`; with `"check": true` it answers what it would run and starts nothing. Add `"slice": "week"` (or `day`, `month`) beside `range`, not inside it, for another slice. Give `"pipeline": "revenue"` in place of `model` to backfill a pipeline and its sub-pipelines. Needs `model_run:write`.
 ::::
 :::
 
