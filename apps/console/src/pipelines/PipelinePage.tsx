@@ -406,6 +406,8 @@ export function PipelinePage({
               path={path}
               tablet={tablet}
               writable={writable && !repositoryOwned}
+              // A folder's move takes the repository's models too, and keeps them its own (0031 §9).
+              movable={writable}
               mayRun={mayRun}
               mayPause={mayPause}
               paused={ownPause}
@@ -737,6 +739,7 @@ function HeaderActions({
   deployedModels,
   backfillable,
   onPause,
+  movable,
   onRename,
   onMove,
   onRemove,
@@ -753,6 +756,8 @@ function HeaderActions({
   deployedModels: number;
   backfillable: string | undefined;
   onPause: (paused: boolean) => void;
+  /** Rename and Move: the console may move a folder whose models the repository defines. */
+  movable: boolean;
   onRename: () => void;
   onMove: () => void;
   onRemove: () => void;
@@ -781,7 +786,7 @@ function HeaderActions({
           },
         ]
       : []),
-    ...(writable
+    ...(movable
       ? [
           {
             label: "Rename…",
@@ -794,7 +799,12 @@ function HeaderActions({
             icon: <FolderInput aria-hidden="true" size={14} />,
             onSelect: onMove,
           },
+        ]
+      : []),
+    ...(writable
+      ? [
           {
+            separated: !movable,
             label: "Delete…",
             icon: <Trash2 aria-hidden="true" size={14} />,
             danger: true,

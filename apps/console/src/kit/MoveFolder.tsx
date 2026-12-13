@@ -1,6 +1,6 @@
 import { Button, Dialog, Notice, SelectField, TextField } from "@volvel/ui";
 import { FolderInput } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
@@ -143,15 +143,13 @@ export function MoveFolder({
   const [name, setName] = useState(nameOf(start));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
-  // Another folder to move starts where it is.
-  const was = useRef(from);
-  useEffect(() => {
-    if (was.current === from) return;
-    was.current = from;
-    setParent(parentOf(from));
-    setName(nameOf(from));
+  // Another folder to move starts where it is: set at once, so nothing typed after is undone.
+  const pick = (path: string) => {
+    setPicked(path);
+    setParent(parentOf(path));
+    setName(nameOf(path));
     setFailed(undefined);
-  }, [from]);
+  };
 
   const to = parent === "" ? name.trim() : `${parent}/${name.trim()}`;
   useEffect(() => {
@@ -162,6 +160,8 @@ export function MoveFolder({
   const close = () => {
     keep(undefined);
     keepFrom(undefined);
+    // Opened again, it asks which folder again.
+    if (given === undefined) pick("");
     onClose();
   };
   const problem = from === "" ? undefined : pathProblem(from, to);
@@ -255,7 +255,7 @@ export function MoveFolder({
                 label: one.title ? `${one.title} (${one.path})` : one.path,
               })),
             ]}
-            onChange={setPicked}
+            onChange={pick}
           />
         ) : null}
         {from !== "" ? (

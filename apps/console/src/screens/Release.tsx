@@ -292,7 +292,12 @@ function ReviewStep({
       );
       setMessage("");
       setChosen(new Set());
-      onDeployed(`Deployed as version ${result.bundleVersion}: ${result.applied.join(", ")}.`);
+      // A folder's move deploys many at once: the toast names a few, and counts the rest.
+      const named =
+        result.applied.length > 6
+          ? `${result.applied.slice(0, 5).join(", ")} and ${result.applied.length - 5} more`
+          : result.applied.join(", ");
+      onDeployed(`Deployed as version ${result.bundleVersion}: ${named}.`);
     } catch (caught) {
       notify.error(caught);
       void preview.retry();

@@ -1,5 +1,6 @@
 import { newId } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { pageNames } from "./kernel/folder-move.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -161,4 +162,31 @@ test("deleting one draft of a move deletes the whole move", async () => {
   const gone = await alice.delete(`${ws(id)}/drafts/rooms/b`);
   expect(gone.status, JSON.stringify(gone.body)).toBeLessThan(300);
   expect((await alice.get(`${ws(id)}/drafts`)).body.items).toEqual([]);
+});
+
+test("a page's front matter and directives name the new paths; its prose is left as it is", () => {
+  const moved = new Map([
+    ["billing/chase", "accounts/chase"],
+    ["billing/chase-unpaid", "accounts/chase-unpaid"],
+  ]);
+  const source = [
+    "---",
+    "about:",
+    "  - table: invoices",
+    "  - flow: billing/chase-unpaid",
+    "---",
+    "Run :run[it]{flow=billing/chase} when billing/chase is late.",
+  ].join("\n");
+  const named = pageNames(source, moved);
+  expect(named.source).toBe(
+    [
+      "---",
+      "about:",
+      "  - table: invoices",
+      "  - flow: accounts/chase-unpaid",
+      "---",
+      "Run :run[it]{flow=accounts/chase} when billing/chase is late.",
+    ].join("\n"),
+  );
+  expect(named.places).toHaveLength(2);
 });

@@ -328,6 +328,31 @@ function movedPages(
   return out;
 }
 
+/**
+ * A page's names of what moved, rewritten: what its front matter is `about` (`- flow: billing/chase`)
+ * and a directive's attributes (`{flow=billing/chase}`). Only a whole value is changed, after
+ * `name:` or `name=`: prose that says a path is left as it is.
+ */
+export function pageNames(
+  source: string,
+  moved: ReadonlyMap<string, string>,
+): { source: string; places: MovePlace[] } {
+  const places: MovePlace[] = [];
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let out = source;
+  for (const [was, now] of moved) {
+    const pattern = new RegExp(
+      `(?<=(?:^|[\\s{,\\[-])[a-z][a-z_-]*(?::[ \\t]*|=)["']?)${escaped(was)}(?=["']?(?:[\\s},\\]]|$))`,
+      "gm",
+    );
+    out = out.replace(pattern, () => {
+      places.push({ where: "the page", from: was, to: now });
+      return now;
+    });
+  }
+  return { source: out, places };
+}
+
 /** Finds each line of TypeScript that says a moved path in quotes. */
 function linesNaming(
   files: readonly { path: string; content: string }[],
@@ -487,6 +512,13 @@ async function planOf(
     if (page !== undefined) {
       body = { ...body, source: page };
       places.push({ where: "a link", from, to });
+    }
+    if (entity.kind === DOC_KIND && typeof body.source === "string") {
+      const named = pageNames(body.source, moved);
+      if (named.places.length > 0) {
+        body = { ...body, source: named.source };
+        places.push(...named.places);
+      }
     }
     if (!moves && places.length === 0) continue;
 
