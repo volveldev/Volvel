@@ -169,7 +169,7 @@ const KIND_ORDER = [
   "table",
   "query",
   "model",
-  "pipeline",
+  "folder",
   "data_source",
   "event",
   "script",
@@ -390,7 +390,7 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
       bundle: { ...unsigned, digest: bundleDigest(unsigned) },
       files: built.files,
       notes: resolved.rewritten,
-      warnings: workspaceDocsWarnings(manifests),
+      warnings: [...(parsed.warnings ?? []), ...workspaceDocsWarnings(manifests)],
     };
   }
   // Console-managed code is compiled and joined on exactly as the control plane does it.
@@ -402,7 +402,7 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
       bundle: { ...rest, digest: bundleDigest(rest) },
       files: built.files,
       notes: resolved.rewritten,
-      warnings: workspaceDocsWarnings(manifests),
+      warnings: [...(parsed.warnings ?? []), ...workspaceDocsWarnings(manifests)],
     };
   } catch (error) {
     if (error instanceof ComposeError) {

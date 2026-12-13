@@ -147,8 +147,10 @@ describe("the graph", () => {
       ],
       edges: [{ from: "sales/daily", to: "sales/weekly", draft: false }],
       order: ["sales/daily", "sales/weekly"],
-      // Its folder is a pipeline, with no pipeline.yaml (decision 0027).
-      pipelines: [{ path: "sales", description: null, file: false, keptIn: null, draft: false }],
+      // Its folder is a pipeline, with no folder.yaml (decisions 0027 and 0031).
+      pipelines: [
+        { path: "sales", title: null, description: null, file: false, keptIn: null, draft: false },
+      ],
     });
   });
 

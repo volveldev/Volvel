@@ -165,7 +165,7 @@ test("each pipeline is one row with what starts it, its runs and where it lives;
   await page.context().close();
 });
 
-test("New pipeline saves a draft of its pipeline.yaml, and opens it in place to add its first model @pipelines", async ({
+test("New pipeline saves a draft of its folder.yaml, and opens it in place to add its first model @pipelines", async ({
   browser,
 }) => {
   const page = await signedIn(browser, 1440, 900);
@@ -186,7 +186,7 @@ test("New pipeline saves a draft of its pipeline.yaml, and opens it in place to 
   expect(page.url()).toBe(before);
   await page.keyboard.press("Escape");
   const W = made.list.replace(/^\/t\//, "/tenants/").replace(/\/pipelines$/, "");
-  await call(page, "DELETE", `${W}/drafts/billing`);
+  await call(page, "DELETE", `${W}/drafts/billing/folder`);
   await page.context().close();
 });
 

@@ -63,9 +63,12 @@ export function objectHref(link: string, kind: string, path: string): string {
     // A model opens in its editor: the model and the table it builds are one thing.
     case "model":
       return `${link}/pipelines/edit/${at}`;
-    // A pipeline's file (decision 0027) is the pipeline's: it opens its page (decision 0028).
+    // A pipeline opens its page (decision 0028). So does its file from before 0.13.
     case "pipeline":
       return `${link}/pipelines/p/${at}`;
+    // A folder's file (decision 0031) is found among the resources until folders have a page.
+    case "folder":
+      return `${link}/resources`;
     case "doc":
       return `${link}/docs/${at}`;
     // A dashboard the workspace keeps opens by its path, as its draft has no ID.

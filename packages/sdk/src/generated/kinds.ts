@@ -806,6 +806,16 @@ export type FlowBody = {
   };
 };
 
+/** The body of a folder resource's file, version 1. */
+export type FolderBody = {
+  /** What the folder holds, in a sentence a person reads beside its title: "Stock levels at each clinic, and the orders that refill them." Plain text. */
+  description?: string;
+  /** The name of the icon shown beside the folder, as a folder of pages names one: `package`, `book-open`. */
+  icon?: string;
+  /** The order of what is in the folder, by name: a sub-folder by its name, and anything else by the last part of its path. What the list leaves out comes after it, by title, then by name. Without the list, the order is by title. */
+  order?: string[];
+};
+
 /** The body of a group resource's file, version 1. */
 export type GroupBody = {
   /** What people read. It can change: nothing refers to it. */
@@ -1468,12 +1478,6 @@ export type ModelBody = {
       [name: string]: string;
     };
   };
-};
-
-/** The body of a pipeline resource's file, version 1. */
-export type PipelineBody = {
-  /** What the pipeline is for, in a sentence a person reads beside its name: "Copies VetBase visits each night, then counts them per clinic and day." Plain text. */
-  description?: string;
 };
 
 /** The body of a query resource's file, version 1. */

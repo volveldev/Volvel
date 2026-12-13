@@ -1799,8 +1799,8 @@ const sourceName = { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_$]*$", maxLe
  * written into the table it builds, its derived table (decisions 0012 and
  * 0013). The model and its derived table are one resource at one path:
  * `sales/daily.model.yaml` builds the table `sales/daily`. The models in one
- * folder are a pipeline, which may have a `pipeline.yaml` of its own
- * (`pipelineKind`, decision 0027).
+ * folder are a pipeline, which may have a `folder.yaml` of its own
+ * (`folderKind`, decisions 0027 and 0031).
  *
  * The derived table's columns are not written here: they are the columns the
  * SELECT gives, described by Postgres when the model is deployed. What this
@@ -2283,24 +2283,42 @@ export const modelKind: KindDefinition = {
 };
 
 /**
- * A pipeline: the models in one folder, and this, its optional file (decision 0027). It is kept
- * in the folder as `pipeline.yaml`: `vetbase/pipeline.yaml` is the pipeline `vetbase`, the
- * folder of the models `vetbase/visits` and `vetbase/daily_visits`. A folder of models with no
- * file is a pipeline still, with nothing said of it. The file says what the pipeline is for, and
- * nothing else yet: what may be added later, and how, is in the decision.
+ * A folder's own file (decision 0031). A folder is a part of a path: the resource
+ * `inventory/reorder` is in the folder `inventory`, and the folder is there because something is
+ * in it. Its file is optional. It gives the folder a title, a description, an icon and an order,
+ * for people to read in place of the path. It is kept in the folder as `folder.yaml`, and its
+ * resource path is `<folder>/folder`: `inventory/folder.yaml` is the resource `inventory/folder`,
+ * since the folder's own path is often another resource's (the table `inventory`). A folder of
+ * pages keeps it beside them, under the docs root. A folder file over an empty folder is refused
+ * at deploy. It replaces a pipeline's `pipeline.yaml` (decision 0027): a folder of models is a
+ * pipeline, and its folder file says what the pipeline is.
  */
-export const pipelineKind: KindDefinition = {
-  kind: "pipeline",
+export const folderKind: KindDefinition = {
+  kind: "folder",
   schemaVersion: 1,
   body: {
     type: "object",
     description:
-      "What a pipeline is for: the models in one folder are a pipeline, and its optional file, `pipeline.yaml` in that folder, says what they do together. The pipeline's path is its folder's: `vetbase/pipeline.yaml` is the pipeline `vetbase`. A folder of models with no `pipeline.yaml` is a pipeline still, and a `pipeline.yaml` in a folder with no models is refused.",
+      "What a folder is called and holds. A folder is a part of a path: `inventory/reorder` is in the folder `inventory`. Its optional file, `folder.yaml` in that folder, gives it a title (the file's `title`), a description, an icon and an order. The file's path is `<folder>/folder`, so no other resource's path can end in `folder`. A `folder.yaml` in a folder with nothing in it is refused, and so is one at the top of the workspace, which is not a folder. A folder of models is a pipeline, and its `folder.yaml` says what the pipeline is.",
     properties: {
       description: {
         ...aboutIt,
         description:
-          'What the pipeline is for, in a sentence a person reads beside its name: "Copies VetBase visits each night, then counts them per clinic and day." Plain text.',
+          'What the folder holds, in a sentence a person reads beside its title: "Stock levels at each clinic, and the orders that refill them." Plain text.',
+      },
+      icon: {
+        type: "string",
+        pattern: "^[a-z0-9][a-z0-9_-]*$",
+        maxLength: 40,
+        description:
+          "The name of the icon shown beside the folder, as a folder of pages names one: `package`, `book-open`.",
+      },
+      order: {
+        type: "array",
+        maxItems: 500,
+        items: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]*$", maxLength: 255 },
+        description:
+          "The order of what is in the folder, by name: a sub-folder by its name, and anything else by the last part of its path. What the list leaves out comes after it, by title, then by name. Without the list, the order is by title.",
       },
     },
     additionalProperties: false,
@@ -2878,8 +2896,8 @@ export const platformKinds: KindDefinition[] = [
   tableKind,
   // After the tables a model reads, and before the queries that may read the table it builds.
   modelKind,
-  // Beside its models: nothing refers to it, and it refers to nothing.
-  pipelineKind,
+  // Beside what is in it: nothing refers to it, and it refers to nothing.
+  folderKind,
   queryKind,
   dataSourceKind,
   eventKind,

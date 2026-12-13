@@ -10,7 +10,7 @@ import {
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
-import { PIPELINE_FILE, PIPELINE_KIND } from "./files.js";
+import { FOLDER_FILE, FOLDER_KIND, folderOfFilePath, folderPathProblem } from "./files.js";
 import { checkFlow, type FlowBody, flowExpressions, flowGrants, flowReferences } from "./flow.js";
 import { RESERVED_STEP_NAMES, scopeAtPath } from "./flow-scope.js";
 import { checkForm, type FormTrigger } from "./form.js";
@@ -261,6 +261,9 @@ export function checkBundleManifests(
         `${manifest.path} (${manifest.kind}): paths under ${CORE_PREFIX} are kept for Volvel's own nodes.`,
       );
     }
+    // A folder's file is at `<folder>/folder`, and no other path ends there (decision 0031).
+    const placed = folderPathProblem(manifest.kind, manifest.path);
+    if (placed) problems.push(`${manifest.path} (${manifest.kind}): ${placed}`);
     // `default` is what the queue of scripts that name no pool is shown as. A pool cannot be
     // made with that name, so a script naming it would wait where no pool is.
     if (
@@ -639,17 +642,17 @@ export function checkBundleManifests(
     }
   }
 
-  // A pipeline is the models in one folder (decision 0027): its file says what they are for, and
-  // a file with no models beside it says that of nothing.
-  const folders = new Set(
-    manifests
-      .filter((manifest) => manifest.kind === "model")
-      .map((manifest) => manifest.path.slice(0, Math.max(0, manifest.path.lastIndexOf("/")))),
-  );
-  for (const pipeline of manifests.filter((manifest) => manifest.kind === PIPELINE_KIND)) {
-    if (!folders.has(pipeline.path)) {
+  // A folder is there because something is in it (decision 0031): its file over an empty folder
+  // says what an empty folder is called. Empty is nothing but folders' files, at any depth.
+  for (const file of manifests.filter((manifest) => manifest.kind === FOLDER_KIND)) {
+    const folder = folderOfFilePath(file.path);
+    if (folder === undefined) continue;
+    const holds = manifests.some(
+      (manifest) => manifest.kind !== FOLDER_KIND && manifest.path.startsWith(`${folder}/`),
+    );
+    if (!holds) {
       problems.push(
-        `${pipeline.path} has a ${PIPELINE_FILE} and no models. Add a model, or remove the file.`,
+        `${folder} has a ${FOLDER_FILE} and nothing in it. Add something to the folder, or remove the file.`,
       );
     }
   }

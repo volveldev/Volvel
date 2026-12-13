@@ -678,32 +678,112 @@ describe("models", () => {
     ]);
   });
 
-  test("a pipeline's file builds beside its models, and the same refusals as the deploy's (decision 0027)", async () => {
-    const pipeline = "schemaVersion: 1\nbody:\n  description: What each region sold.\n";
-    const { bundle, problems } = await build({ "platform/sales/pipeline.yaml": pipeline });
+  test("a folder's file builds beside its models, and the same refusals as the deploy's (decision 0031)", async () => {
+    const folder = "title: Sales\nschemaVersion: 1\nbody:\n  description: What each region sold.\n";
+    const { bundle, problems } = await build({ "platform/sales/folder.yaml": folder });
     expect(problems).toEqual([]);
     expect(bundle?.manifests.map((m) => `${m.kind} ${m.path} ${m.ownership}`)).toEqual([
       "table orders code",
       "model sales/by-region code",
-      "pipeline sales ui",
+      "folder sales/folder ui",
     ]);
-    expect(bundle?.manifests.at(-1)?.body).toEqual({ description: "What each region sold." });
-    // A folder with no models: refused, saying what to do.
-    expect((await build({ "platform/lab/pipeline.yaml": pipeline })).problems).toEqual([
-      "lab has a pipeline.yaml and no models. Add a model, or remove the file.",
+    expect(bundle?.manifests.at(-1)).toMatchObject({
+      title: "Sales",
+      body: { description: "What each region sold." },
+    });
+    // A folder with nothing in it: refused, saying what to do.
+    expect((await build({ "platform/lab/folder.yaml": folder })).problems).toEqual([
+      "lab has a folder.yaml and nothing in it. Add something to the folder, or remove the file.",
     ]);
-    // Anything but a description: refused, in the words of the kind's schema.
+    // Anything but a description, an icon and an order: refused, in the words of the kind's schema.
     expect(
       (
         await build({
-          "platform/sales/pipeline.yaml": `${pipeline}  schedule: daily\n`,
+          "platform/sales/folder.yaml": `${folder}  schedule: daily\n`,
         })
       ).problems,
-    ).toEqual(["sales (pipeline): /body must NOT have additional properties (schedule)"]);
+    ).toEqual(["sales/folder (folder): /body must NOT have additional properties (schedule)"]);
     // Named as other kinds are: refused, naming the file it is to be.
-    expect((await build({ "platform/sales.pipeline.yaml": pipeline })).problems).toEqual([
-      "platform/sales.pipeline.yaml: a pipeline's file is platform/sales/pipeline.yaml, in the folder of its models.",
+    expect((await build({ "platform/sales.folder.yaml": folder })).problems).toEqual([
+      "platform/sales.folder.yaml: a folder's file is platform/sales/folder.yaml, in the folder it names.",
     ]);
+    // Another kind at a folder file's path: refused, saying why.
+    expect(
+      (
+        await build({
+          "platform/sales/folder.model.yaml":
+            'schemaVersion: 1\nbody:\n  sql: |\n    select region from "sales/by-region"\n',
+        })
+      ).problems,
+    ).toEqual([
+      "sales/folder (model): sales/folder is the path of a folder's file. Give the model another name.",
+    ]);
+  });
+
+  test("a pipeline.yaml builds as the folder's file for one minor release, with a warning (decision 0031)", async () => {
+    const pipeline = "schemaVersion: 1\nbody:\n  description: What each region sold.\n";
+    const dir = await repository(source);
+    await mkdir(join(dir, "platform/sales"), { recursive: true });
+    await writeFile(join(dir, "platform/sales/pipeline.yaml"), pipeline);
+    const built = await buildRepository({ directory: dir });
+    expect(built.bundle.manifests.at(-1)).toMatchObject({
+      kind: "folder",
+      path: "sales/folder",
+      body: { description: "What each region sold." },
+    });
+    expect(built.warnings).toContain(
+      "platform/sales/pipeline.yaml is now platform/sales/folder.yaml. Run volvel upgrade to rename it.",
+    );
+    // Both files in one folder: refused.
+    await writeFile(join(dir, "platform/sales/folder.yaml"), pipeline);
+    await expect(buildRepository({ directory: dir })).rejects.toMatchObject({
+      problems: [
+        "platform/sales/pipeline.yaml: platform/sales has a folder.yaml too. Keep folder.yaml, which replaces pipeline.yaml, and remove pipeline.yaml.",
+      ],
+    });
+  });
+
+  test("upgrade renames each pipeline.yaml to folder.yaml and says how many; --dry-run lists them (decision 0031)", async () => {
+    const pipeline = "# Ours\nschemaVersion: 1\nbody:\n  description: What each region sold.\n";
+    const dir = await repository(source);
+    for (const name of [
+      "platform/sales/pipeline.yaml",
+      "ci/pipeline.yaml",
+      "platform/pipeline.yaml",
+    ]) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), pipeline);
+    }
+    const said = async (args: string[]) => {
+      const out: string[] = [];
+      const io = { out: (line: string) => out.push(line), err: () => {}, env: {} };
+      expect(await run(["upgrade", ...args, "--dir", dir], io as never)).toBe(0);
+      return out.join("\n");
+    };
+    const dry = await said(["--dry-run"]);
+    expect(dry).toContain(
+      "1 pipeline.yaml file would be renamed to folder.yaml (nothing was changed):",
+    );
+    expect(dry).toContain("  platform/sales/pipeline.yaml");
+    // Outside every root, or at the top of one, it is not a folder's file: left alone.
+    expect(dry).not.toContain("ci/pipeline.yaml");
+    expect(readFileSync(join(dir, "platform/sales/pipeline.yaml"), "utf8")).toBe(pipeline);
+
+    expect(await said([])).toContain("Renamed 1 pipeline.yaml file to folder.yaml:");
+    expect(readFileSync(join(dir, "platform/sales/folder.yaml"), "utf8")).toBe(pipeline);
+    expect(readFileSync(join(dir, "ci/pipeline.yaml"), "utf8")).toBe(pipeline);
+    await rm(join(dir, "platform/pipeline.yaml"));
+    const built = await buildRepository({ directory: dir });
+    expect(built.warnings.filter((one) => one.includes("pipeline.yaml"))).toEqual([]);
+    expect(built.bundle.manifests.at(-1)).toMatchObject({ kind: "folder", path: "sales/folder" });
+
+    // With a folder.yaml beside it already, it is listed and left as it is.
+    await writeFile(join(dir, "platform/sales/pipeline.yaml"), pipeline);
+    const both = await said([]);
+    expect(both).toContain(
+      "1 pipeline.yaml file not renamed, because a folder.yaml is beside each.",
+    );
+    expect(readFileSync(join(dir, "platform/sales/pipeline.yaml"), "utf8")).toBe(pipeline);
   });
 
   test("a problem in a model's file is said on its line, and one in code on its SQL's line", async () => {

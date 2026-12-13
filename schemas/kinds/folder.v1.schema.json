@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kinds/folder.v1.schema.json",
+  "title": "folder body, version 1",
+  "type": "object",
+  "description": "What a folder is called and holds. A folder is a part of a path: `inventory/reorder` is in the folder `inventory`. Its optional file, `folder.yaml` in that folder, gives it a title (the file's `title`), a description, an icon and an order. The file's path is `<folder>/folder`, so no other resource's path can end in `folder`. A `folder.yaml` in a folder with nothing in it is refused, and so is one at the top of the workspace, which is not a folder. A folder of models is a pipeline, and its `folder.yaml` says what the pipeline is.",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "What the folder holds, in a sentence a person reads beside its title: \"Stock levels at each clinic, and the orders that refill them.\" Plain text."
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "maxLength": 40,
+      "description": "The name of the icon shown beside the folder, as a folder of pages names one: `package`, `book-open`."
+    },
+    "order": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "maxLength": 255
+      },
+      "description": "The order of what is in the folder, by name: a sub-folder by its name, and anything else by the last part of its path. What the list leaves out comes after it, by title, then by name. Without the list, the order is by title."
+    }
+  },
+  "additionalProperties": false
+}

@@ -103,7 +103,7 @@ export const COMMANDS = [
     "upgrade",
     REPOSITORY,
     "upgrade [--dry-run] [--dir <path>]",
-    "Bring the repository's flow files to the shape 0.8 reads: an edge out of an approval says which outcome it is, `approved`, `refused` or `timed_out`. An edge that said nothing becomes `approved`, and an `error` edge becomes a `refused` edge and a `timed_out` edge to the same step. Comments and the order of the file are kept. A flow written in TypeScript with `defineFlow` is not rewritten: each edge is listed, by file and line, with what to write. --dry-run lists what would change and writes nothing.",
+    "Bring the repository's flow files to the shape 0.8 reads: an edge out of an approval says which outcome it is, `approved`, `refused` or `timed_out`. An edge that said nothing becomes `approved`, and an `error` edge becomes a `refused` edge and a `timed_out` edge to the same step. Comments and the order of the file are kept. A flow written in TypeScript with `defineFlow` is not rewritten: each edge is listed, by file and line, with what to write. It also renames each pipeline's `pipeline.yaml` to `folder.yaml`, with the same text (0.13). It says how many it renamed. A `pipeline.yaml` with a `folder.yaml` beside it is listed and left as it is. --dry-run lists what would change and writes nothing.",
   ),
   entry("run", REPOSITORY, "run <script> [--input <json>]", "Run one script on this machine."),
   entry(

@@ -1206,7 +1206,7 @@ export const pipelineRoutes =
               models: Type.Array(Facts),
               pipelines: Type.Array(PipelineSchema, {
                 description:
-                  "Each pipeline, with what its `pipeline.yaml` says. With `model`, the one it is in.",
+                  "Each pipeline, with what its `folder.yaml` says. With `model`, the one it is in.",
               }),
             }),
           },

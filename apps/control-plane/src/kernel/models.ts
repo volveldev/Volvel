@@ -1,4 +1,7 @@
 import {
+  asFolderFile,
+  FOLDER_KIND,
+  folderOfFilePath,
   isExtractModel,
   MODEL_KIND,
   type ModelBody,
@@ -272,13 +275,15 @@ export async function workspaceModelGraph(
   };
 }
 
-/** A pipeline as the graph and the status answers carry it (decision 0027). */
+/** A pipeline as the graph and the status answers carry it (decisions 0027 and 0031). */
 export interface WorkspacePipeline {
   /** Its folder, which is its path. */
   path: string;
-  /** What its `pipeline.yaml` says it is for. Null when it has no file, or the file says nothing. */
+  /** The title its `folder.yaml` gives it. Null when it has no file, or the file gives none. */
+  title: string | null;
+  /** What its `folder.yaml` says it is for. Null when it has no file, or the file says nothing. */
   description: string | null;
-  /** Whether it has a `pipeline.yaml`. */
+  /** Whether it has a `folder.yaml`. */
   file: boolean;
   /** Where its file is kept, as a model's place is said (#485). Null when it has no file. */
   keptIn: "console" | "repository" | null;
@@ -287,9 +292,11 @@ export interface WorkspacePipeline {
 }
 
 /**
- * The workspace's pipelines: each folder that has models, and each `pipeline.yaml`, with what the
- * file says (decision 0027). The models at the top of the workspace are in no pipeline. With
- * `drafts`, as they will be once the drafts are deployed, and `folders` are the graph's with drafts.
+ * The workspace's pipelines: each folder that has models, with what its `folder.yaml` says
+ * (decisions 0027 and 0031). The models at the top of the workspace are in no pipeline. With
+ * `drafts`, as they will be once the drafts are deployed, and `folders` are the graph's with
+ * drafts; a folder file drafted over a folder with nothing in it yet is a new pipeline's, and is
+ * one too (New pipeline).
  */
 export async function workspacePipelines(
   db: Db | Trx,
@@ -299,44 +306,76 @@ export async function workspacePipelines(
 ): Promise<WorkspacePipeline[]> {
   const rows = await db
     .selectFrom("resource")
-    .select(["key", "path", "body", "ownership", "meta"])
+    .select(["key", "path", "kind", "title", "body", "ownership", "meta"])
     .where("workspace_id", "=", workspaceId)
-    .where("kind", "=", PIPELINE_KIND)
+    .where("kind", "in", [FOLDER_KIND, PIPELINE_KIND])
     .execute();
-  type File = Pick<WorkspacePipeline, "path" | "draft"> & {
+  type File = Pick<WorkspacePipeline, "draft"> & {
+    /** The folder it names. */
+    folder: string;
+    title: string | null;
     body: { description?: string };
     keptIn: "console" | "repository";
   };
-  const byKey = new Map<string, File>(
-    rows.map((row) => [
-      row.key,
-      {
-        path: row.path,
-        body: row.body as { description?: string },
-        keptIn: keptInOf({ ownership: row.ownership, meta: row.meta }),
-        draft: false,
-      },
-    ]),
-  );
+  const byKey = new Map<string, File>();
+  for (const row of rows) {
+    // A pipeline's file deployed before 0.13 is read as the folder file it is now.
+    const file = asFolderFile({
+      kind: row.kind,
+      schemaVersion: 1,
+      path: row.path,
+      key: row.key,
+      ownership: row.ownership,
+      body: {},
+    });
+    const folder = folderOfFilePath(file.path);
+    if (folder === undefined) continue;
+    byKey.set(file.key ?? file.path, {
+      folder,
+      title: row.title,
+      body: row.body as { description?: string },
+      keptIn: keptInOf({ ownership: row.ownership, meta: row.meta }),
+      draft: false,
+    });
+  }
   if (options.drafts) {
     const held = await db
       .selectFrom("resource_draft")
-      .select(["key", "path", "body", "deleted"])
+      .select(["key", "path", "title", "body", "deleted"])
       .where("workspace_id", "=", workspaceId)
-      .where("kind", "=", PIPELINE_KIND)
+      .where("kind", "=", FOLDER_KIND)
       .execute();
     for (const draft of held) {
-      if (draft.deleted) byKey.delete(draft.key);
+      const folder = folderOfFilePath(draft.path);
+      if (draft.deleted || folder === undefined) byKey.delete(draft.key);
       else {
         // A file a draft changes is the console's once it is deployed.
         const body = draft.body as { description?: string };
-        byKey.set(draft.key, { path: draft.path, body, keptIn: "console", draft: true });
+        const title = draft.title ?? byKey.get(draft.key)?.title ?? null;
+        byKey.set(draft.key, { folder, title, body, keptIn: "console", draft: true });
       }
     }
   }
-  const files = new Map([...byKey.values()].map((one) => [one.path, one]));
+  const files = new Map([...byKey.values()].map((one) => [one.folder, one]));
   const paths = new Set([...folders].filter((folder) => folder !== ""));
-  for (const path of files.keys()) paths.add(path);
+  // A folder file whose folder has no models is a pipeline's only while nothing is in it yet.
+  const empty = [...files.values()].filter((one) => one.draft && !paths.has(one.folder));
+  if (empty.length > 0) {
+    const inside = (table: "resource" | "resource_draft") =>
+      db
+        .selectFrom(table)
+        .select("path")
+        .where("workspace_id", "=", workspaceId)
+        .where("kind", "not in", [FOLDER_KIND, PIPELINE_KIND])
+        .where((eb) =>
+          eb.or(empty.map((one) => eb("path", "like", `${likeEscaped(one.folder)}/%`))),
+        )
+        .execute();
+    const held = [...(await inside("resource")), ...(await inside("resource_draft"))];
+    for (const one of empty) {
+      if (!held.some((row) => row.path.startsWith(`${one.folder}/`))) paths.add(one.folder);
+    }
+  }
   return [...paths]
     .sort((a, b) => a.localeCompare(b))
     .map((path) => {
@@ -344,6 +383,7 @@ export async function workspacePipelines(
       const description = file?.body.description;
       return {
         path,
+        title: file?.title?.trim() ? file.title : null,
         description: description?.trim() ? description : null,
         file: file !== undefined,
         keptIn: file?.keptIn ?? null,
@@ -351,6 +391,9 @@ export async function workspacePipelines(
       };
     });
 }
+
+/** A path as a `like` pattern matches it: its `%`, `_` and `\\` as themselves. */
+const likeEscaped = (text: string) => text.replace(/[\\%_]/g, (one) => `\\${one}`);
 
 /**
  * What is wrong with one model, put among the workspace's tables and models with its drafts in

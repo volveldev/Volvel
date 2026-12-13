@@ -27,7 +27,7 @@ import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
  * typed into the editor, what it holds under its name, how it updates and when it runs in their
  * popovers, its columns, tests and who sees its rows on their tabs, and the pipeline's
  * description on its page; saved, then deployed and run with what reads it from the pipeline's
- * page. Every key the console wrote is the repository's, and so is its pipeline.yaml (#686). Then
+ * page. Every key the console wrote is the repository's, and so is its folder.yaml (#686, #760). Then
  * each is checked as a person on its Access tab. The repository's is read back from the
  * workspace, as it was deployed from the files.
  */
@@ -210,11 +210,11 @@ test.afterAll(async () => {
   if (added.clinic) await runToEnd(`${REPO}/${DAILY}`).catch(() => undefined);
   // The console's pipeline is removed: its tables are retired with their rows, as a removed
   // model's are.
-  const paths = [`${FOLDER}/${SUMMARY}`, `${FOLDER}/${DAILY}`, FOLDER];
+  const paths = [`${FOLDER}/${SUMMARY}`, `${FOLDER}/${DAILY}`, `${FOLDER}/folder`];
   for (const path of paths) {
     await call(page, "DELETE", `${W}/drafts/${path}`).catch(() => undefined);
     await call(page, "PUT", `${W}/drafts/${path}`, {
-      kind: path === FOLDER ? "pipeline" : "model",
+      kind: path === `${FOLDER}/folder` ? "folder" : "model",
       schemaVersion: 1,
       body: {},
       deleted: true,
@@ -332,8 +332,8 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByText(`${FOLDER}/${SUMMARY} is saved as a draft.`)).toBeVisible();
 
-  // The pipeline's description, on its page: a draft of its pipeline.yaml (#668, #676).
-  const described = (await call(page, "GET", `${W}/resources/${REPO}`)).body;
+  // The pipeline's description, on its page: a draft of its folder's folder.yaml (#668, #676, #760).
+  const described = (await call(page, "GET", `${W}/resources/${REPO}/folder`)).body;
   await page.goto(`${L}/pipelines/p/${FOLDER}`);
   await page
     .getByRole("button", { name: "The pipeline's description: Say what this pipeline is for" })
@@ -349,7 +349,7 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   const drafted = {
     daily: (await call(page, "GET", `${W}/drafts/${FOLDER}/${DAILY}`)).body,
     summary: (await call(page, "GET", `${W}/drafts/${FOLDER}/${SUMMARY}`)).body,
-    pipeline: (await call(page, "GET", `${W}/drafts/${FOLDER}`)).body,
+    pipeline: (await call(page, "GET", `${W}/drafts/${FOLDER}/folder`)).body,
   };
   const same = (body: Row) => ({
     description: body.description,
@@ -371,7 +371,7 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
   expect(drafted.pipeline).toEqual(described);
 
   await call(page, "POST", `${W}/changes/deploy`, {
-    paths: [`${FOLDER}/${DAILY}`, `${FOLDER}/${SUMMARY}`, FOLDER],
+    paths: [`${FOLDER}/${DAILY}`, `${FOLDER}/${SUMMARY}`, `${FOLDER}/folder`],
     message: "The revenue pipeline, written in the console",
   });
 

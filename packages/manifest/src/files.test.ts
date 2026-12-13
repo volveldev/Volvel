@@ -3,8 +3,11 @@ import type { BundleManifest } from "./bundle.js";
 import { checkBundleManifests } from "./bundle-check.js";
 import { renderSchemas } from "./emit.js";
 import {
+  asFolderFile,
   docsRoots,
   entryFor,
+  fileOf,
+  folderPathProblem,
   ignoredFolder,
   isResourceFile,
   movedFile,
@@ -707,9 +710,10 @@ describe("volvel.yaml's entry and resources stay inside the repository (D65)", (
   });
 });
 
-describe("a pipeline's file (decision 0027)", () => {
+describe("a folder's file (decision 0031)", () => {
   const kinds = new Set(platformKinds.map((kind) => kind.kind));
-  const pipeline = "schemaVersion: 1\nbody:\n  description: Copies VetBase visits each night.\n";
+  const folder =
+    "title: VetBase\nschemaVersion: 1\nbody:\n  description: Copies VetBase visits each night.\n";
   const model = (path: string): BundleManifest => ({
     kind: "model",
     schemaVersion: 1,
@@ -717,150 +721,295 @@ describe("a pipeline's file (decision 0027)", () => {
     ownership: "ui",
     body: { sql: "select 1 as one" },
   });
+  const of = (path: string, body: Record<string, unknown> = {}): BundleManifest => ({
+    kind: "folder",
+    schemaVersion: 1,
+    path,
+    ownership: "ui",
+    body,
+  });
 
-  test("is <folder>/pipeline.yaml, and its path is the folder's", () => {
-    expect(resourceFileName("pipeline", "vetbase")).toBe("vetbase/pipeline.yaml");
-    expect(resourceFileName("pipeline", "clinics/vetbase")).toBe("clinics/vetbase/pipeline.yaml");
-    expect(resourceOfFile("vetbase/pipeline.yaml")).toBe("vetbase");
-    expect(resourceOfFile("clinics/vetbase/pipeline.yaml")).toBe("clinics/vetbase");
+  test("is <folder>/folder.yaml, and its path is <folder>/folder, in all four naming functions", () => {
+    expect(resourceFileName("folder", "vetbase/folder")).toBe("vetbase/folder.yaml");
+    expect(resourceFileName("folder", "clinics/vetbase/folder")).toBe(
+      "clinics/vetbase/folder.yaml",
+    );
+    expect(resourceOfFile("vetbase/folder.yaml")).toBe("vetbase/folder");
+    expect(resourceOfFile("clinics/vetbase/folder.yaml")).toBe("clinics/vetbase/folder");
+    // A folder of pages keeps its file beside them.
+    expect(resourceOfFile("docs/handbook/folder.yaml")).toBe("handbook/folder");
+    // A pipeline.yaml is read as the folder's file.
+    expect(resourceOfFile("vetbase/pipeline.yaml")).toBe("vetbase/folder");
     // A model named pipeline is a model.
     expect(resourceOfFile("vetbase/pipeline.model.yaml")).toBe("vetbase/pipeline");
+    expect(fileOf(of("vetbase/folder"), "platform")).toBe("platform/vetbase/folder.yaml");
+    expect(
+      fileOf(
+        { ...of("lab/folder"), source: { file: "src/lab/folder.yaml", generated: false } },
+        "platform",
+      ),
+    ).toBe("src/lab/folder.yaml");
+    // A pipeline.yaml found is written as the folder.yaml beside it.
+    expect(
+      fileOf(
+        { ...of("lab/folder"), source: { file: "src/lab/pipeline.yaml", generated: false } },
+        "platform",
+      ),
+    ).toBe("src/lab/folder.yaml");
+    expect(isResourceFile("platform/vetbase/folder.yaml", kinds)).toBe(true);
     expect(isResourceFile("platform/vetbase/pipeline.yaml", kinds)).toBe(true);
-    expect(isResourceFile("platform/vetbase/pipeline.yaml", new Set(["model"]))).toBe(false);
+    expect(isResourceFile("platform/vetbase/folder.yaml", new Set(["model"]))).toBe(false);
   });
 
   test("is read from the folder the console writes to, and written back as the same bytes", () => {
     const read = parseResourceFiles([
-      { path: "vetbase/pipeline.yaml", content: pipeline },
+      { path: "vetbase/folder.yaml", content: folder },
       {
         path: "vetbase/visits.model.yaml",
         content: "schemaVersion: 1\nbody:\n  sql: |\n    select 1 as one\n",
       },
     ]);
     expect(read.problems).toEqual([]);
-    const found = read.manifests.find((one) => one.kind === "pipeline");
+    expect(read.warnings).toEqual([]);
+    const found = read.manifests.find((one) => one.kind === "folder");
     expect(found).toMatchObject({
-      kind: "pipeline",
-      path: "vetbase",
+      kind: "folder",
+      path: "vetbase/folder",
+      title: "VetBase",
       body: { description: "Copies VetBase visits each night." },
     });
     expect(renderResourceFiles([found as BundleManifest], platformKinds)).toEqual([
-      { path: "vetbase/pipeline.yaml", content: pipeline },
+      { path: "vetbase/folder.yaml", content: folder },
     ]);
   });
 
-  test("the same description made as a manifest gives the same file as one written by hand", () => {
+  test("the same folder made as a manifest gives the same file as one written by hand", () => {
     const made: BundleManifest = {
-      kind: "pipeline",
-      schemaVersion: 1,
-      path: "vetbase",
-      ownership: "ui",
-      body: { description: "Copies VetBase visits each night." },
+      ...of("vetbase/folder", { description: "Copies VetBase visits each night." }),
+      title: "VetBase",
     };
-    expect(renderResourceFiles([made], platformKinds)[0]?.content).toBe(pipeline);
+    expect(renderResourceFiles([made], platformKinds)[0]?.content).toBe(folder);
+  });
+
+  test("a pipeline.yaml is read as the folder's file, with a warning, and both at once are refused", () => {
+    const read = parseRepositoryFiles(
+      [{ path: "platform/vetbase/pipeline.yaml", content: folder }],
+      { folder: "platform", roots: [], kinds },
+    );
+    expect(read.problems).toEqual([]);
+    expect(read.warnings).toEqual([
+      "platform/vetbase/pipeline.yaml is now platform/vetbase/folder.yaml. Run volvel upgrade to rename it.",
+    ]);
+    expect(read.manifests).toMatchObject([{ kind: "folder", path: "vetbase/folder" }]);
+    // Where the console writes, it is written back as the folder.yaml it becomes.
+    expect(read.manifests[0]?.source).toBeUndefined();
+    expect(
+      renderRepositoryFiles(read.manifests, platformKinds, { folder: "platform", roots: [] }).map(
+        (one) => one.path,
+      ),
+    ).toEqual(["platform/vetbase/folder.yaml"]);
+    const both = parseRepositoryFiles(
+      [
+        { path: "platform/vetbase/pipeline.yaml", content: folder },
+        { path: "platform/vetbase/folder.yaml", content: folder },
+      ],
+      { folder: "platform", roots: [], kinds },
+    );
+    expect(both.problems).toEqual([
+      "platform/vetbase/pipeline.yaml: platform/vetbase has a folder.yaml too. Keep folder.yaml, which replaces pipeline.yaml, and remove pipeline.yaml.",
+    ]);
   });
 
   test("a file named as other kinds are is refused, naming the file it is to be", () => {
+    expect(parseResourceFiles([{ path: "vetbase.folder.yaml", content: folder }]).problems).toEqual(
+      ["vetbase.folder.yaml: a folder's file is vetbase/folder.yaml, in the folder it names."],
+    );
     expect(
-      parseResourceFiles([{ path: "vetbase.pipeline.yaml", content: pipeline }]).problems,
+      parseResourceFiles([{ path: "vetbase.pipeline.yaml", content: folder }]).problems,
     ).toEqual([
-      "vetbase.pipeline.yaml: a pipeline's file is vetbase/pipeline.yaml, in the folder of its models.",
+      "vetbase.pipeline.yaml: a folder's file is vetbase/folder.yaml, in the folder it names.",
     ]);
     const repository = parseRepositoryFiles(
-      [{ path: "platform/vetbase.pipeline.yaml", content: pipeline }],
+      [{ path: "platform/vetbase.folder.yaml", content: folder }],
       { folder: "platform", roots: [], kinds },
     );
     expect(repository.problems).toEqual([
-      "platform/vetbase.pipeline.yaml: a pipeline's file is platform/vetbase/pipeline.yaml, in the folder of its models.",
+      "platform/vetbase.folder.yaml: a folder's file is platform/vetbase/folder.yaml, in the folder it names.",
     ]);
   });
 
-  test("one at the top of a folder of resources is refused, and one outside every root is nobody's", () => {
-    expect(parseResourceFiles([{ path: "pipeline.yaml", content: pipeline }]).problems).toEqual([
-      "pipeline.yaml: a pipeline.yaml is kept in the folder of its models, as <folder>/pipeline.yaml. The models at the top are in no pipeline.",
+  test("one at the top of a folder of resources or of pages is refused, and one outside every root is nobody's", () => {
+    expect(parseResourceFiles([{ path: "folder.yaml", content: folder }]).problems).toEqual([
+      "folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.",
+    ]);
+    expect(parseResourceFiles([{ path: "docs/folder.yaml", content: folder }]).problems).toEqual([
+      "docs/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.",
     ]);
     const read = parseRepositoryFiles(
       [
-        { path: "platform/pipeline.yaml", content: pipeline },
-        // A CI system's file of the same name.
+        { path: "platform/folder.yaml", content: folder },
+        { path: "platform/docs/folder.yaml", content: folder },
+        // A CI system's files of the same names.
         { path: "ci/pipeline.yaml", content: "jobs: []\n" },
         { path: "pipeline.yaml", content: "jobs: []\n" },
+        { path: "ci/folder.yaml", content: "jobs: []\n" },
       ],
       { folder: "platform", roots: [], kinds },
     );
     expect(read.problems).toEqual([
-      "platform/pipeline.yaml: a pipeline.yaml is kept in the folder of its models, as <folder>/pipeline.yaml. The models at the top are in no pipeline.",
+      "platform/docs/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.",
+      "platform/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.",
     ]);
     expect(read.manifests).toEqual([]);
   });
 
-  test("its path comes from its place under a root, and it is written back where it was found", () => {
+  test("its path comes from its place under a root or a docs root, and it is written back where it was found", () => {
     const files = [
-      { path: "platform/vetbase/pipeline.yaml", content: pipeline },
-      { path: "src/lab/pipeline.yaml", content: "# Ours\nschemaVersion: 1\nbody: {}\n" },
+      { path: "platform/vetbase/folder.yaml", content: folder },
+      { path: "src/lab/folder.yaml", content: "# Ours\nschemaVersion: 1\nbody: {}\n" },
+      { path: "platform/docs/handbook/folder.yaml", content: "schemaVersion: 1\nbody: {}\n" },
+      { path: "guides/billing/folder.yaml", content: "schemaVersion: 1\nbody: {}\n" },
     ];
     const options = { folder: "platform", roots: ["src"] };
-    const read = parseRepositoryFiles(files, { ...options, kinds });
+    const read = parseRepositoryFiles(files, {
+      ...options,
+      kinds,
+      docs: ["platform/docs", "guides"],
+    });
     expect(read.problems).toEqual([]);
     expect(read.manifests.map((one) => [one.kind, one.path, one.source?.file])).toEqual([
-      ["pipeline", "vetbase", undefined],
-      ["pipeline", "lab", "src/lab/pipeline.yaml"],
+      ["folder", "billing/folder", "guides/billing/folder.yaml"],
+      ["folder", "handbook/folder", "platform/docs/handbook/folder.yaml"],
+      ["folder", "vetbase/folder", undefined],
+      ["folder", "lab/folder", "src/lab/folder.yaml"],
     ]);
-    expect(
-      renderRepositoryFiles(read.manifests, platformKinds, options).map((one) => one.path),
-    ).toEqual(["platform/vetbase/pipeline.yaml", "src/lab/pipeline.yaml"]);
+    const written = renderRepositoryFiles(read.manifests, platformKinds, options);
+    expect(written.map((one) => one.path)).toEqual([
+      "guides/billing/folder.yaml",
+      "platform/docs/handbook/folder.yaml",
+      "platform/vetbase/folder.yaml",
+      "src/lab/folder.yaml",
+    ]);
+    // None of them says its path: its place says it.
+    expect(written.some((one) => one.content.includes("path:"))).toBe(false);
+  });
+
+  test("a docs folder's file beside its pages and in the resource folder at once is refused", () => {
+    const read = parseRepositoryFiles(
+      [
+        { path: "platform/docs/handbook/folder.yaml", content: folder },
+        { path: "platform/handbook/folder.yaml", content: folder },
+      ],
+      { folder: "platform", roots: [], kinds },
+    );
+    expect(read.problems).toEqual([
+      "platform/handbook/folder.yaml: the path handbook/folder is already used by platform/docs/handbook/folder.yaml.",
+    ]);
   });
 
   test("its file says no path but its folder's", () => {
     const read = parseResourceFiles([
-      { path: "vetbase/pipeline.yaml", content: `path: lab\n${pipeline}` },
+      { path: "vetbase/folder.yaml", content: `path: lab/folder\n${folder}` },
     ]);
     expect(read.problems).toEqual([
-      "vetbase/pipeline.yaml: a pipeline's path is its folder's, and its file says no other. Move the file to lab/pipeline.yaml.",
+      "vetbase/folder.yaml: a folder's file is named by the folder it is in, and says no path of its own. Move the file to lab/folder.yaml.",
     ]);
   });
 
-  test("moves with its folder", () => {
-    expect(movedFile("platform/vetbase/pipeline.yaml", "pipeline", "vetbase", "clinics")).toBe(
-      "platform/clinics/pipeline.yaml",
-    );
-    expect(movedFile("vetbase/pipeline.yaml", "pipeline", "vetbase", "clinics/vetbase")).toBe(
-      "clinics/vetbase/pipeline.yaml",
-    );
+  test("moves with its folder, and a pipeline.yaml moves as a folder.yaml", () => {
+    expect(
+      movedFile("platform/vetbase/folder.yaml", "folder", "vetbase/folder", "clinics/folder"),
+    ).toBe("platform/clinics/folder.yaml");
+    expect(
+      movedFile("vetbase/folder.yaml", "folder", "vetbase/folder", "clinics/vetbase/folder"),
+    ).toBe("clinics/vetbase/folder.yaml");
+    expect(
+      movedFile("platform/vetbase/pipeline.yaml", "folder", "vetbase/folder", "clinics/folder"),
+    ).toBe("platform/clinics/folder.yaml");
+    expect(
+      movedFile("platform/docs/handbook/folder.yaml", "folder", "handbook/folder", "guide/folder"),
+    ).toBe("platform/docs/guide/folder.yaml");
   });
 
-  test("holds a description and nothing else, as the deploy checks it", () => {
-    const of = (body: Record<string, unknown>): BundleManifest => ({
-      kind: "pipeline",
-      schemaVersion: 1,
-      path: "vetbase",
-      ownership: "ui",
-      body,
-    });
-    expect(checkBundleManifests([model("vetbase/visits"), of({ description: "Visits." })])).toEqual(
-      [],
-    );
+  test("holds a description, an icon and an order and nothing else, as the deploy checks it", () => {
+    expect(
+      checkBundleManifests([
+        model("vetbase/visits"),
+        of("vetbase/folder", { description: "Visits.", icon: "package", order: ["visits"] }),
+      ]),
+    ).toEqual([]);
     // A folder of models with no file is a pipeline still.
     expect(checkBundleManifests([model("vetbase/visits")])).toEqual([]);
     expect(
-      checkBundleManifests([model("vetbase/visits"), of({ description: "Visits.", owner: "me" })]),
-    ).toEqual(["vetbase (pipeline): /body must NOT have additional properties (owner)"]);
+      checkBundleManifests([
+        model("vetbase/visits"),
+        of("vetbase/folder", { description: "Visits.", owner: "me" }),
+      ]),
+    ).toEqual(["vetbase/folder (folder): /body must NOT have additional properties (owner)"]);
     expect(
-      checkBundleManifests([model("vetbase/visits"), of({ description: "x".repeat(501) })]),
+      checkBundleManifests([
+        model("vetbase/visits"),
+        of("vetbase/folder", { description: "x".repeat(501) }),
+      ]),
+    ).toHaveLength(1);
+    expect(
+      checkBundleManifests([model("vetbase/visits"), of("vetbase/folder", { icon: "Big Box" })]),
     ).toHaveLength(1);
   });
 
-  test("with no models in its folder is refused", () => {
-    const lone: BundleManifest = {
+  test("over an empty folder is refused, and anything at any depth fills it", () => {
+    const words = [
+      "vetbase has a folder.yaml and nothing in it. Add something to the folder, or remove the file.",
+    ];
+    expect(checkBundleManifests([of("vetbase/folder")])).toEqual(words);
+    // Another folder's file is not something in it.
+    expect(checkBundleManifests([of("vetbase/folder"), of("vetbase/old/folder")])).toEqual([
+      ...words,
+      "vetbase/old has a folder.yaml and nothing in it. Add something to the folder, or remove the file.",
+    ]);
+    expect(checkBundleManifests([of("vetbase/folder"), model("vetbase/old/visits")])).toEqual([]);
+    // What is beside the folder is not in it.
+    expect(checkBundleManifests([of("vetbase/folder"), model("vetbase_old/visits")])).toEqual(
+      words,
+    );
+  });
+
+  test("is at <folder>/folder, and no other kind's path ends in folder", () => {
+    expect(checkBundleManifests([of("folder")])).toContain(
+      "folder (folder): a folder's file is at <folder>/folder, kept as <folder>/folder.yaml. The top of the workspace is not a folder, so it has no file.",
+    );
+    expect(checkBundleManifests([of("vetbase"), model("vetbase/visits")])).toEqual([
+      "vetbase (folder): a folder's file is at <folder>/folder, kept as <folder>/folder.yaml. The top of the workspace is not a folder, so it has no file.",
+    ]);
+    expect(checkBundleManifests([model("reports/folder")])).toEqual([
+      "reports/folder (model): reports/folder is the path of a folder's file. Give the model another name.",
+    ]);
+    expect(folderPathProblem("data_source", "folder")).toBe(
+      "folder is the path of a folder's file. Give the data source another name.",
+    );
+    expect(folderPathProblem("model", "reports/folders")).toBeUndefined();
+  });
+
+  test("a pipeline's file from before 0.13 is read as the folder's file", () => {
+    const old: BundleManifest = {
       kind: "pipeline",
       schemaVersion: 1,
       path: "vetbase",
       ownership: "ui",
       body: { description: "Visits." },
     };
-    const words = ["vetbase has a pipeline.yaml and no models. Add a model, or remove the file."];
-    expect(checkBundleManifests([lone])).toEqual(words);
-    // A model in a folder inside it is that folder's pipeline's, not this one's.
-    expect(checkBundleManifests([lone, model("vetbase/old/visits")])).toEqual(words);
+    expect(asFolderFile(old)).toEqual({ ...old, kind: "folder", path: "vetbase/folder" });
+    expect(asFolderFile({ ...old, key: "vetbase" })).toEqual({
+      ...old,
+      kind: "folder",
+      path: "vetbase/folder",
+    });
+    // A key that was not its path stays its key.
+    expect(asFolderFile({ ...old, key: "lab" })).toMatchObject({
+      key: "lab",
+      path: "vetbase/folder",
+    });
+    const table = model("vetbase/visits");
+    expect(asFolderFile(table)).toBe(table);
   });
 });

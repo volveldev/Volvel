@@ -265,7 +265,7 @@ body:
 
 A pipeline's file takes its folder's path, and a path belongs to one resource of any kind in a workspace. A `pipeline.yaml` whose folder's path is another resource's is refused: `platform/lab/pipeline.yaml: the path lab is already used by platform/lab.data_source.yaml.` That is why Fernhill's `lab` and `vetsupply` pipelines have no `pipeline.yaml`: a data source of each name holds the path.
 
-The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the pipeline's, `PUT …/models/pauses/{folder}`, with the pipeline's path as `{folder}`, and is not in the file. The fields are on [the pipeline kind](../kinds/pipeline).
+The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the pipeline's, `PUT …/models/pauses/{folder}`, with the pipeline's path as `{folder}`, and is not in the file. The fields are on [the folder kind](../kinds/folder).
 
 In the console the file's one key, `description`, is written in place under the pipeline's name on [a pipeline's page](../../../console/reference/screens/build/pipeline-page), and in its **Settings** tab, as a draft of the file. **New pipeline** on the Pipelines screen saves such a draft, with the description it asks for; a draft of a `pipeline.yaml` with no model in it is refused when it is deployed, as the build refuses it. **New pipeline…** in the New model dialog writes no file: the pipeline is made by its first model. See [Describe a pipeline in pipeline.yaml](../../how-to/pipelines/describe-a-pipeline).
 
@@ -347,7 +347,7 @@ Every write to the rows of a derived table, by a person, the API, a script, a pa
 ## Related
 
 - [The model kind](../kinds/model)
-- [The pipeline kind](../kinds/pipeline)
+- [The folder kind](../kinds/folder)
 - [The pipelines API](../api/pipelines)
 - [Run models from the command line](../../how-to/pipelines/run-models-from-the-cli)
 - [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository)

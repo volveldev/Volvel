@@ -1,4 +1,5 @@
 import { sql } from "@volvel/db";
+import { FOLDER_KIND, folderOfFilePath } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
 import { conflict } from "./errors.js";
 
@@ -149,6 +150,38 @@ export async function renamePathState(
           `${to} already had its own ${state.what} in this workspace, which is kept. The one ${was} had is still there under ${was}.`,
         );
       }
+    }
+  }
+
+  // A folder's file names its folder (decision 0031): a pipeline renamed in the console moves its
+  // file, and the folder's pause goes with it, as it did when the file was at the folder's path.
+  // In the middle of a swap it is carried once, from where it was to where it goes.
+  const folderFrom =
+    resource.kind === FOLDER_KIND ? folderOfFilePath(isSwap(from) ? was : from) : undefined;
+  const folderTo = resource.kind === FOLDER_KIND && !isSwap(to) ? folderOfFilePath(to) : undefined;
+  if (folderFrom !== undefined && folderTo !== undefined && folderFrom !== folderTo) {
+    const taken = await trx
+      .selectFrom("trigger_pause")
+      .select("path")
+      .where("workspace_id", "=", workspaceId)
+      .where("path", "=", folderTo)
+      .where("node_id", "=", "")
+      .executeTakeFirst();
+    if (taken) {
+      await trx
+        .deleteFrom("trigger_pause")
+        .where("workspace_id", "=", workspaceId)
+        .where("path", "=", folderFrom)
+        .where("node_id", "=", "")
+        .execute();
+    } else {
+      await trx
+        .updateTable("trigger_pause")
+        .set({ path: folderTo })
+        .where("workspace_id", "=", workspaceId)
+        .where("path", "=", folderFrom)
+        .where("node_id", "=", "")
+        .execute();
     }
   }
 

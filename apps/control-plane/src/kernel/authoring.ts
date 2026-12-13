@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ComposeError, composeBundle, SOURCE_KINDS, type UnsignedBundle } from "@volvel/compose";
 import { newId, sql } from "@volvel/db";
 import {
+  asFolderFile,
   type Bundle,
   type BundleManifest,
   CORE_PREFIX,
@@ -11,6 +12,7 @@ import {
   entryFor,
   enumValues,
   type FlowBody,
+  folderPathProblem,
   keyOf,
   movedFile,
   PLATFORM_EVENTS,
@@ -476,6 +478,11 @@ export function checkedDraftBody(
   key: string,
 ): Record<string, unknown> {
   const path = input.path;
+  // A folder's file is at `<folder>/folder`, and no other kind's path ends there (decision 0031).
+  const placed = folderPathProblem(input.kind, path);
+  if (placed && !input.deleted) {
+    throw badRequest("The manifest is not valid.", [{ path: "/path", message: placed }]);
+  }
   // Code is named in the bundle by the key, so that a rename leaves it as it is.
   const body = isCodeKind(input.kind, input.body)
     ? { ...input.body, entry: entryFor(input.kind, key) }
@@ -1030,7 +1037,9 @@ export function resourceManifest(
   >,
   ownership: "ui" | "code",
 ): BundleManifest {
-  return {
+  // A pipeline's file deployed before 0.13 is read as the folder file it is now (decision 0031),
+  // until the next deploy replaces it with one.
+  return asFolderFile({
     kind: row.kind,
     schemaVersion: row.schema_version,
     path: row.path,
@@ -1044,7 +1053,7 @@ export function resourceManifest(
     ...(row.meta.source && !row.meta.inCode ? { source: row.meta.source } : {}),
     ownership,
     body: row.body,
-  };
+  });
 }
 
 /**

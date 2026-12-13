@@ -1006,12 +1006,12 @@ for (const [where, status] of await Promise.all(
 }
 
 // The sandbox's supplies pipeline is then taken over in the console, as Maya would with Take
-// over…: each of its models and its pipeline.yaml is drafted as it was deployed, and the drafts
+// over…: each of its models and its folder file (folder.yaml) is drafted as it was deployed, and the drafts
 // are deployed. It is kept in the console from then on, so the Pipelines list says "Console" for
 // it and "Repository" for the others. Nothing in it changes, so a later deploy of the repository
 // to the sandbox is not refused: it takes the pipeline back.
 step("Maya takes the supplies pipeline over in the sandbox");
-const takenOver = ["supplies/vetsupply_orders", "supplies/order_lines", "supplies"];
+const takenOver = ["supplies/vetsupply_orders", "supplies/order_lines", "supplies/folder"];
 for (const path of takenOver) {
   const { kind, schemaVersion, body } = await maya.get(`${D}/resources/${path}`);
   await maya.put(`${D}/drafts/${path}`, { kind, schemaVersion, body });

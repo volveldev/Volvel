@@ -1,4 +1,4 @@
-import { PATH_PATTERN } from "@volvel/manifest";
+import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
 import { Button, Dialog, EmptyState, SegmentedControl, TextAreaField, TextField } from "@volvel/ui";
 import { ChevronRight, Pencil, Plus, Table2, Workflow } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
@@ -662,7 +662,7 @@ export function LivesIn({ row }: { row: PipelineRow }) {
   const { console: here, repository } = row.places;
   const said =
     row.livesIn === "both"
-      ? `${counted(repository, "file")} in the repository, ${counted(here, "file")} in the console${row.file ? ", its pipeline.yaml among them" : ""}`
+      ? `${counted(repository, "file")} in the repository, ${counted(here, "file")} in the console${row.file ? ", its folder.yaml among them" : ""}`
       : undefined;
   return (
     <span title={said} className="inline-flex">
@@ -783,8 +783,8 @@ function Tests({ model, unknown }: { model: PipelineModel; unknown: boolean }) {
 }
 
 /**
- * New pipeline (#675): a name and what it is for, saved as the draft of its `pipeline.yaml`
- * (#668). It is opened in the list, empty, with the way to add its first model.
+ * New pipeline (#675): a name and what it is for, saved as the draft of its folder's
+ * `folder.yaml` (decision 0031). It is opened in the list, empty, with the way to add its first model.
  */
 function NewPipeline({
   open,
@@ -829,8 +829,8 @@ function NewPipeline({
     setBusy(true);
     setFailed(undefined);
     try {
-      await api.put(`${root}/drafts/${path}`, {
-        kind: "pipeline",
+      await api.put(`${root}/drafts/${folderFilePath(path)}`, {
+        kind: FOLDER_KIND,
         schemaVersion: 1,
         body: description.trim() ? { description: description.trim() } : {},
         create: true,
@@ -847,7 +847,7 @@ function NewPipeline({
       open={open}
       onClose={onClose}
       title="New pipeline"
-      description="Its models build tables from other tables, in order. It is saved as a draft of its pipeline.yaml."
+      description="Its models build tables from other tables, in order. It is saved as a draft of its folder.yaml."
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>

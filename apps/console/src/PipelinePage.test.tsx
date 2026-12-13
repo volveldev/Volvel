@@ -269,7 +269,7 @@ test("Rename moves each model and the file to the new name in one draft", async 
     expect.arrayContaining([
       ["sales/daily", "revenue/daily", "model"],
       ["sales/weekly", "revenue/weekly", "model"],
-      ["sales", "revenue", "pipeline"],
+      ["sales/folder", "revenue/folder", "folder"],
     ]),
   );
   await waitFor(() => expect(location.pathname).toBe(`${link}/pipelines/p/revenue`));

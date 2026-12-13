@@ -1,4 +1,4 @@
-import { PATH_PATTERN } from "@volvel/manifest";
+import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
 import {
   Button,
   Closing,
@@ -264,14 +264,20 @@ export function PipelinePage({
   };
   const describe = async (description: string) => {
     try {
-      const draft = await readDraft(root, path);
-      await api.put(`${root}/drafts/${path}`, {
-        kind: "pipeline",
+      const at = folderFilePath(path);
+      const draft = await readDraft(root, at);
+      // What else the file says is kept: the description is the one thing changed here.
+      const { description: _was, ...kept } = (draft?.body ?? {}) as Record<string, unknown>;
+      await api.put(`${root}/drafts/${at}`, {
+        kind: FOLDER_KIND,
         schemaVersion: 1,
-        body: description ? { description } : {},
+        body: {
+          ...(draft ? kept : await deployedBody(root, at, file)),
+          ...(description ? { description } : {}),
+        },
         ...(draft ? { revision: draft.revision } : file?.file ? {} : { create: true }),
       });
-      notify.success("Saved the description as a draft of its pipeline.yaml.");
+      notify.success("Saved the description as a draft of its folder.yaml.");
       drafted.reload();
       deployed.reload();
     } catch (caught) {
@@ -280,14 +286,15 @@ export function PipelinePage({
   };
   const takeOver = async () => {
     try {
-      const draft = await readDraft(root, path);
+      const at = folderFilePath(path);
+      const draft = await readDraft(root, at);
       if (!draft)
-        await api.put(`${root}/drafts/${path}`, {
-          kind: "pipeline",
+        await api.put(`${root}/drafts/${at}`, {
+          kind: FOLDER_KIND,
           schemaVersion: 1,
-          body: file?.description ? { description: file.description } : {},
+          body: await deployedBody(root, at, file ? { ...file, file: true } : undefined),
         });
-      notify.success(`Took over ${path}'s pipeline.yaml: it is a draft until you deploy.`);
+      notify.success(`Took over ${path}'s folder.yaml: it is a draft until you deploy.`);
       drafted.reload();
     } catch (caught) {
       notify.error(caught);
@@ -369,7 +376,7 @@ export function PipelinePage({
             name={path}
             how="kept"
             onTakeOver={file?.file && may("resource:write") ? takeOver : undefined}
-            more="Taking it over takes its pipeline.yaml alone. Each model is taken over in its editor."
+            more="Taking it over takes its folder.yaml alone. Each model is taken over in its editor."
           />
         </div>
       ) : null}
@@ -1680,7 +1687,7 @@ function SettingsTab({
   return (
     <div className="h-full min-h-0 overflow-y-auto pt-4">
       <div className="flex max-w-[48rem] flex-col">
-        <SettingRow label="Description" keys="pipeline.yaml · description">
+        <SettingRow label="Description" keys="folder.yaml · description">
           <InPlaceText
             value={description}
             label="The pipeline's description"
@@ -1701,7 +1708,7 @@ function SettingsTab({
                 name={path}
                 how="kept"
                 onTakeOver={mayTakeOver ? onTakeOver : undefined}
-                more="Taking it over takes its pipeline.yaml alone. Each model is taken over in its editor."
+                more="Taking it over takes its folder.yaml alone. Each model is taken over in its editor."
               />
             ) : row?.livesIn === "both" ? (
               <span className="text-meta text-ink-muted">
@@ -1757,13 +1764,31 @@ function SettingRow({
   );
 }
 
+/**
+ * What the deployed folder file says, to start a draft of it from: its description is not all it
+ * says (decision 0031). Empty when there is none.
+ */
+async function deployedBody(
+  root: string,
+  at: string,
+  file: { file: boolean; description: string | null } | undefined,
+): Promise<Record<string, unknown>> {
+  if (!file?.file) return {};
+  try {
+    return (await api.get<{ body: Record<string, unknown> }>(`${root}/resources/${at}`)).body;
+  } catch {
+    // Deployed before 0.13 as a pipeline's file: the next deploy makes it a folder's file.
+    return file.description ? { description: file.description } : {};
+  }
+}
+
 /** A pipeline's new name: lowercase parts with `/` between, as New pipeline asks. */
 const PIPELINE_PATH = new RegExp(PATH_PATTERN);
 
 /** The bodies of a pipeline's models and file, as a draft of each would hold them now. */
 async function changesOf(
   root: string,
-  paths: readonly { path: string; kind: "model" | "pipeline" }[],
+  paths: readonly { path: string; kind: "model" | typeof FOLDER_KIND }[],
 ): Promise<
   {
     path: string;
@@ -1830,12 +1855,12 @@ function RenamePipeline({
     try {
       const changes = await changesOf(root, [
         ...models.map((one) => ({ path: one.id, kind: "model" as const })),
-        ...(file ? [{ path, kind: "pipeline" as const }] : []),
+        ...(file ? [{ path: folderFilePath(path), kind: FOLDER_KIND } as const] : []),
       ]);
       await api.post(`${root}/drafts/batch`, {
         changes: changes.map((one) => ({
           ...one,
-          to: one.kind === "pipeline" ? next : `${next}/${one.path.slice(path.length + 1)}`,
+          to: `${next}/${one.path.slice(path.length + 1)}`,
         })),
       });
       notify.success(`Renamed ${path} to ${next} in a draft. Deploy it to move its tables.`);
@@ -1854,7 +1879,7 @@ function RenamePipeline({
       title={`Rename ${path}`}
       description={
         models.length === 0
-          ? "Its pipeline.yaml moves to the new name, as a draft you deploy."
+          ? "Its folder.yaml moves to the new name, as a draft you deploy."
           : "Its models move with it, each table to the new name, as a draft you deploy."
       }
       size="wide"
@@ -1925,14 +1950,14 @@ function RemovePipeline({
       await api.post(`${root}/drafts/batch`, {
         changes: [
           ...models.map((one) => ({ path: one.id, kind: "model", deleted: true })),
-          ...(file ? [{ path, kind: "pipeline", deleted: true }] : []),
+          ...(file ? [{ path: folderFilePath(path), kind: FOLDER_KIND, deleted: true }] : []),
         ],
       });
       notify.success(
         tables
           ? `Removed ${path} in a draft. Deploy it to drop its tables.`
           : fileDeployed
-            ? `Removed ${path} in a draft. Deploy it to remove its pipeline.yaml.`
+            ? `Removed ${path} in a draft. Deploy it to remove its folder.yaml.`
             : `Removed ${path}. It was only a draft, so nothing is left to deploy.`,
       );
       onClose();
@@ -1950,8 +1975,8 @@ function RemovePipeline({
       title={`Delete ${path}?`}
       description={
         models.length === 0
-          ? "A draft deletes its pipeline.yaml. It has no model, so no table is dropped."
-          : `A draft deletes its ${counted(models.length, "model")}${file ? " and its pipeline.yaml" : ""}. Once deployed, their tables are dropped.`
+          ? "A draft deletes its folder.yaml. It has no model, so no table is dropped."
+          : `A draft deletes its ${counted(models.length, "model")}${file ? " and its folder.yaml" : ""}. Once deployed, their tables are dropped.`
       }
       size="wide"
       footer={

@@ -152,8 +152,8 @@ describe("a pull of pages and of a folder with files of its own", () => {
   });
 });
 
-describe("a pull of a pipeline's file (decision 0027)", () => {
-  const own = mkdtempSync(join(tmpdir(), "vx-pull-pipeline-"));
+describe("a pull of a folder's file (decision 0031)", () => {
+  const own = mkdtempSync(join(tmpdir(), "vx-pull-folder-"));
   afterAll(() => rmSync(own, { recursive: true, force: true }));
   const folder = join(own, "platform");
   const go = (
@@ -162,24 +162,41 @@ describe("a pull of a pipeline's file (decision 0027)", () => {
   ) => pullInto(folder, pulledFile(own), "ws-1", files, false, drafts);
   const file = (description: string) => `schemaVersion: 1\nbody:\n  description: ${description}\n`;
 
-  test("is written in the folder of its models, and its draft is taken by the pipeline's path", async () => {
+  test("is written in the folder it names, and its draft is taken by the file's path", async () => {
     const first = await go(
-      [{ path: "vetbase/pipeline.yaml", content: file("Visits, counted each night.") }],
-      [{ path: "vetbase", revision: 2 }],
+      [{ path: "vetbase/folder.yaml", content: file("Visits, counted each night.") }],
+      [{ path: "vetbase/folder", revision: 2 }],
     );
-    expect(first.written).toEqual([{ path: "vetbase/pipeline.yaml", how: "new" }]);
-    expect(readFileSync(join(folder, "vetbase/pipeline.yaml"), "utf8")).toBe(
+    expect(first.written).toEqual([{ path: "vetbase/folder.yaml", how: "new" }]);
+    expect(readFileSync(join(folder, "vetbase/folder.yaml"), "utf8")).toBe(
       file("Visits, counted each night."),
     );
-    expect(JSON.parse(readFileSync(pulledFile(own), "utf8")).drafts).toEqual({ vetbase: 2 });
+    expect(JSON.parse(readFileSync(pulledFile(own), "utf8")).drafts).toEqual({
+      "vetbase/folder": 2,
+    });
 
-    // Changed here since: kept, and the draft at the pipeline's path is not taken.
-    writeFileSync(join(folder, "vetbase/pipeline.yaml"), file("Mine."));
+    // Changed here since: kept, and the draft of the folder's file is not taken.
+    writeFileSync(join(folder, "vetbase/folder.yaml"), file("Mine."));
     const kept = await go(
-      [{ path: "vetbase/pipeline.yaml", content: file("The console's.") }],
-      [{ path: "vetbase", revision: 3 }],
+      [{ path: "vetbase/folder.yaml", content: file("The console's.") }],
+      [{ path: "vetbase/folder", revision: 3 }],
     );
-    expect(kept.kept.map((one) => one.path)).toEqual(["vetbase/pipeline.yaml"]);
+    expect(kept.kept.map((one) => one.path)).toEqual(["vetbase/folder.yaml"]);
     expect(JSON.parse(readFileSync(pulledFile(own), "utf8")).drafts).toEqual({});
+  });
+
+  test("replaces a pipeline.yaml an earlier pull wrote", async () => {
+    const other = mkdtempSync(join(tmpdir(), "vx-pull-pipeline-"));
+    const into = join(other, "platform");
+    const pull = (files: { path: string; content: string }[]) =>
+      pullInto(into, pulledFile(other), "ws-1", files, false, []);
+    try {
+      await pull([{ path: "vetbase/pipeline.yaml", content: file("Visits.") }]);
+      const next = await pull([{ path: "vetbase/folder.yaml", content: file("Visits.") }]);
+      expect(next.written).toEqual([{ path: "vetbase/folder.yaml", how: "new" }]);
+      expect(next.removed).toEqual(["vetbase/pipeline.yaml"]);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 });
