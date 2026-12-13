@@ -1,0 +1,5 @@
+title: Payments
+schemaVersion: 1
+body:
+  description: PayFern's signed webhook, which says that a payment went through.
+  icon: banknote

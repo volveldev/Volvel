@@ -1,0 +1,9 @@
+title: Inventory
+schemaVersion: 1
+body:
+  description: Stock levels at each clinic, and the orders that refill them.
+  icon: package
+  order:
+    - reorder
+    - low
+    - half-hourly

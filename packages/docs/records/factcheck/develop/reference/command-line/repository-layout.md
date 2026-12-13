@@ -52,3 +52,15 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The models in a folder are a pipeline; an optional `<folder>/pipeline.yaml` says what it is for; `<path>.pipeline.yaml` is refused; a folder with only that file is refused | `packages/manifest/src/files.ts:55-59`; `packages/manifest/src/bundle-check.ts:652` | writer (#686), 2026-12-10 | holds; ran `volvel build` |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A folder of models in a pipeline's folder is a sub-pipeline | `apps/control-plane/src/kernel/pipelines.ts:314-331` (`pipelineModels`); `apps/control-plane/src/sub-pipelines.test.ts`; decision 0031 §7 | writer (#768), 2026-12-13 | holds |
+| A folder's file is `<folder>/folder.yaml`, path `<folder>/folder`, for a folder of any kind; `<path>.folder.yaml` is refused; a folder with only that file is refused; one at the top of `platform/` is refused | `packages/manifest/src/files.ts:78-83,141,146`; `packages/manifest/src/bundle-check.ts:655` | writer (#768), 2026-12-13 | holds; ran `volvel build` |
+| A folder of pages has its `folder.yaml` beside its pages | `examples/fernhill/platform/docs/handbook/folder.yaml`; decision 0031 §3 | writer (#768), 2026-12-13 | holds |
+| The link `models-in-detail#a-pipelines-folder-file` names the renamed heading | `packages/docs/content/develop/reference/pipelines/models-in-detail.md` ("A pipeline's folder file") | writer (#768), 2026-12-13 | holds; `pnpm docs:check` |

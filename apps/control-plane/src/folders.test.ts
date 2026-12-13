@@ -101,13 +101,19 @@ async function draft(workspaceId: string, rows: (Row & { deleted?: boolean })[])
     .execute();
 }
 
-/** Fernhill's inventory: its YAML files, the six scripts its TypeScript defines, and the table beside it. */
+/**
+ * Fernhill's inventory: its YAML files, the six scripts its TypeScript defines, and the table beside
+ * it. Its folder file is left out: the tests put `INVENTORY_FILE`, which says what it says, with
+ * where it was deployed from.
+ */
 function fernhillInventory(): Row[] {
   const dir = join(FERNHILL, "platform/inventory");
-  const files = readdirSync(dir).map((name) => ({
-    path: `inventory/${name}`,
-    content: readFileSync(join(dir, name), "utf8"),
-  }));
+  const files = readdirSync(dir)
+    .filter((name) => name !== "folder.yaml")
+    .map((name) => ({
+      path: `inventory/${name}`,
+      content: readFileSync(join(dir, name), "utf8"),
+    }));
   files.push({
     path: "inventory.table.yaml",
     content: readFileSync(join(FERNHILL, "platform/inventory.table.yaml"), "utf8"),
@@ -169,6 +175,23 @@ const INVENTORY_FILE: Row = {
   },
   meta: { keptIn: "repository" },
 };
+
+test("Fernhill's inventory/folder.yaml says what INVENTORY_FILE says", () => {
+  const read = parseResourceFiles([
+    {
+      path: "inventory/folder.yaml",
+      content: readFileSync(join(FERNHILL, "platform/inventory/folder.yaml"), "utf8"),
+    },
+  ]);
+  expect(read.problems).toEqual([]);
+  const [file] = read.manifests;
+  expect({ kind: file?.kind, path: file?.path, title: file?.title, body: file?.body }).toEqual({
+    kind: INVENTORY_FILE.kind,
+    path: INVENTORY_FILE.path,
+    title: INVENTORY_FILE.title,
+    body: INVENTORY_FILE.body,
+  });
+});
 
 async function member(name: string, binding: Record<string, unknown>): Promise<Client> {
   const email = `${name}@folders.example`;

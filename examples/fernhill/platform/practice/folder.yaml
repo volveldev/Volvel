@@ -2,3 +2,4 @@ title: Practice
 schemaVersion: 1
 body:
   description: Keeps every version of each clinic's opening hours, checked every hour.
+  icon: house

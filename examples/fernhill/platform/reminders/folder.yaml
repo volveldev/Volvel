@@ -1,0 +1,8 @@
+title: Reminders
+schemaVersion: 1
+body:
+  description: The texts that remind owners of a visit, and how long before it they go out.
+  icon: calendar
+  order:
+    - hourly
+    - lead-hours

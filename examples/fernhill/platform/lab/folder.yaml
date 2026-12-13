@@ -1,0 +1,8 @@
+title: Lab
+schemaVersion: 1
+body:
+  description: Riverside's lab results, copied from the analyser in the clinic and set beside each pet.
+  icon: heart-pulse
+  order:
+    - results
+    - pet_results

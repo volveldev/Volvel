@@ -1,0 +1,29 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's billing to date beside what the forecast says it will bill next month, in cents. It reads the forecast sub-pipeline, so a run of revenue runs it last."
+  sql: |
+    select s.clinic,
+        s.billed_cents as billed_to_date_cents,
+        s.paid_cents as paid_to_date_cents,
+        f.month as next_month,
+        f.billed_cents as next_month_cents
+      from "revenue/clinic_summary" s
+      left join "revenue/forecast/next_month" f on f.clinic = s.clinic
+  columns:
+    next_month:
+      description: The first day of the month the forecast is for.
+    next_month_cents:
+      description: What the forecast says the clinic will bill next month, in cents.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: clinic
+    - type: unique
+      columns:
+        - clinic

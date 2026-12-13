@@ -1,0 +1,5 @@
+title: Invoices
+schemaVersion: 1
+body:
+  description: What happens when an invoice is paid.
+  icon: wallet

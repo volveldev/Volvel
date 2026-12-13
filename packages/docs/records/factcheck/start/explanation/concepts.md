@@ -51,3 +51,15 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The glossary term `volvel-pipeline`: the models of one repository folder, with an optional `pipeline.yaml` that says what they do together; each model runs after the models whose tables it reads | `packages/manifest/src/kinds.ts:2298`; `packages/sql/src/models.ts:96` | writer (#686), 2026-12-10 | holds |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The term `volvel-folder` (added): a part of a resource's path, `inventory/reorder` is in `inventory`; an optional folder.yaml gives a title, a description, an icon and an order | `packages/manifest/src/kinds.ts:2302`; decision 0031 §1, §3 | writer (#768), 2026-12-13 | holds. The id is new, and not in `names.lock` |
+| The term `volvel-pipeline` (changed): a folder that holds models, directly or in a folder under it; a folder of models inside it is a sub-pipeline, run with it | `apps/control-plane/src/kernel/pipelines.ts:314-331` (`pipelineModels`); `apps/control-plane/src/sub-pipelines.test.ts`; decision 0031 §7 | writer (#768), 2026-12-13 | holds; ran (the seed's run of `revenue` ran 4 models) |
+| One folder holds resources of every kind | `apps/control-plane/src/folders.test.ts` (Fernhill's inventory: a flow, an event, a schedule, a variable and six scripts) | writer (#768), 2026-12-13 | holds; walked (`GET …/folders` on 8768) |
+| A pipeline's `folder.yaml` says what the models do together | `pipelines/PipelinePage.tsx:2127`; `apps/control-plane/src/routes/pipelines.ts` (`pipelines[].description`) | writer (#768), 2026-12-13 | holds; walked |

@@ -2,7 +2,7 @@
 type: how-to
 ---
 
-Guides for models: a SELECT, code or a data source's table kept as a table, and the pipelines they make, with a file that says what each is for.
+Guides for models: a SELECT, code or a data source's table kept as a table, and the pipelines they make.
 
 - [Write a model in the repository](write-a-model-in-the-repository): write two models as files, check them with `volvel build`, deploy them and run them.
 - [Run models from the command line](run-models-from-the-cli): run one model, what reads it, or the models on the way to others, follow the run and read its exit code.
@@ -13,4 +13,4 @@ Guides for models: a SELECT, code or a data source's table kept as a table, and 
 - [Backfill a range of days](backfill-a-range): rebuild a range a slice at a time, with what reads the model.
 - [Partition a model's table by day, week or month](partition-a-models-table): rewrite whole partitions, record each one's last run, and keep only recent ones.
 - [Hold a model's rows to a rule](test-a-models-rows): write a SQL test of the rows that break a rule, so that a run whose rows break it keeps nothing.
-- [Describe a pipeline in pipeline.yaml](describe-a-pipeline): say in a sentence what a pipeline is for, and see it on the list and the pipeline's page.
+- To say what a pipeline is for, see [Describe a folder in folder.yaml](../folders/describe-a-folder).

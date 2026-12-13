@@ -2,3 +2,4 @@ title: VetBase
 schemaVersion: 1
 body:
   description: Copies VetBase visits from the old-records database each night, then counts them per clinic and day.
+  icon: stethoscope

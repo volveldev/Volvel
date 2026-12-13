@@ -1,0 +1,5 @@
+title: Forecast
+schemaVersion: 1
+body:
+  description: What each clinic will bill next month, at the pace of its last 28 days.
+  icon: chart-column

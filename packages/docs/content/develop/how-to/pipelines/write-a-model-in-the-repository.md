@@ -19,7 +19,7 @@ By the end you have two models in a pipeline, `revenue`, that build two derived 
 
 ## Write the first model
 
-A model is one SELECT and how its rows are written into a table. The file is named `<path>.model.yaml`, and its path is also the path of the table it builds. The models in a folder are a pipeline: the two files here make the pipeline `revenue`. A `pipeline.yaml` beside them can say what the pipeline is for: see [Describe a pipeline in pipeline.yaml](describe-a-pipeline).
+A model is one SELECT and how its rows are written into a table. The file is named `<path>.model.yaml`, and its path is also the path of the table it builds. A folder that holds models is a pipeline: the two files here make the pipeline `revenue`. A `folder.yaml` beside them can give the pipeline a title and say what it is for: see [Describe a folder in folder.yaml](../folders/describe-a-folder).
 
 :::steps
 1. Make the file `platform/revenue/daily_by_clinic.model.yaml`. If your repository keeps its console files in another folder, put it there; see [Repository layout](../../reference/command-line/repository-layout).

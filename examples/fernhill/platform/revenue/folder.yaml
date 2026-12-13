@@ -2,3 +2,9 @@ title: Revenue
 schemaVersion: 1
 body:
   description: Adds up each clinic's invoices by day, every hour and each weekday morning, then each clinic's days to date.
+  icon: banknote
+  order:
+    - daily_by_clinic
+    - clinic_summary
+    - outlook
+    - forecast

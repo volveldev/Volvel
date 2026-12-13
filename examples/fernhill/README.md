@@ -18,7 +18,7 @@ Fernhill runs three clinics in Portland, Oregon: Northside, Riverside and Hillto
 | **Shared code for scripts and apps**: lists, visit lengths, status words, dollars, and Pacific clock time | `src/constants.ts`, `src/time.ts` (no imports, so apps can use them) | Both |
 | **Flows**: invoice and thank-you text after a visit; reorder with a manager's approval; weekly chasing of unpaid invoices; public registration form | `platform/**/*.flow.yaml`, `*.schedule.yaml`, `*.trigger.yaml`; their scripts in `src/scripts.ts` | Event, schedule, webhook and form triggers |
 | **Phone assistant**: an AI agent connected over MCP with a service account's key | `platform/access/agent-*.binding.yaml`, `setup/agent.mjs` | The `phone-assistant` service account |
-| **Revenue pipeline**: two models that keep the money current. `revenue/daily_by_clinic` merges each clinic's invoices for each day (on `day` and `clinic`), on the hour, with tests that its clinics are the three; `revenue/clinic_summary` reads it and gives each clinic's totals to date | `platform/revenue/*.model.yaml` | Practice managers. The rows keep the invoices' rule: someone in a clinic's group sees only that clinic's |
+| **Revenue pipeline**, with a sub-pipeline: models that keep the money current. `revenue/daily_by_clinic` merges each clinic's invoices for each day (on `day` and `clinic`), on the hour, with tests that its clinics are the three; `revenue/clinic_summary` reads it and gives each clinic's totals to date. Its sub-pipeline `revenue/forecast` (a folder of models inside the pipeline's folder) holds `revenue/forecast/next_month`, which reads the parent's daily figures and says what each clinic will bill next month at the pace of its last 28 days. The parent's `revenue/outlook` reads the forecast back, beside the totals. A run of `revenue` runs all four, each after what it reads: across parent and child, both ways | `platform/revenue/*.model.yaml`, `platform/revenue/forecast/` | Practice managers. The rows keep the invoices' rule: someone in a clinic's group sees only that clinic's |
 | **VetBase pipeline**: the old records' visits, copied on a worker and counted by day. `vetbase/visits` is an extract of VetBase's `visit` table: it reads only the visits changed since the last copy (`incremental` by `updated_at`, renamed `changed_at`, looking back a day), merges them on `visit_no`, and reads VetBase's times as Los Angeles time (`zones`), nightly at 2:00. `vetbase/daily_visits` counts each clinic's visits a day and what they were billed, in cents; it reads only recent days (`incremental` by `day`) and is partitioned by month, so a run rewrites whole months, and a month is rebuilt with a backfill. A SQL test, `completed_not_over_visits`, holds each run to a rule: a day's completed visits are never more than its visits | `platform/vetbase/*.model.yaml` | Practice managers. The daily counts keep the revenue pipeline's rule: someone in a clinic's group sees only that clinic's |
 | **Clinic hours, kept as history**: `practice/clinic_hours` keeps every version of each clinic's opening hours (`writeMode: history` on the clinic's code, tracking `opens`, `closes` and `saturday_closes`), so the hours on any day can be looked up: `valid_from`, `valid_to` and `is_current` say when each held | `platform/practice/clinic_hours.model.yaml` | Anyone who reads `clinics` |
 | **VetSupply pipeline**: VetSupply's catalog and prices, copied from its MySQL, and set beside each clinic's stock. `vetsupply/products` and `vetsupply/prices` are extracts of its `product` and `price_change` tables: each reads only the rows changed since the last copy (`incremental` by `updated_at`, renamed `changed_at`), merges them on VetSupply's key, and reads VetSupply's times, a `datetime` without a zone, as Chicago time (`zones`), nightly at 3:00. MySQL's `decimal(9,2)` becomes a number and its `tinyint(1)` `in_stock` true or false. `vetsupply/stock_prices` sets each clinic's stock lines beside the catalog: what Fernhill paid, what VetSupply asks now and asked first, and whether it has the line; a SQL test, `list_price_within_reason`, holds each run to VetSupply never asking more than twice what Fernhill paid | `platform/vetsupply/*.model.yaml` | Practice managers. A clinic's group sees only its own lines, as with `inventory` |
@@ -37,7 +37,7 @@ Who sees what is decided by the tables' rules, not by the apps. Front-desk staff
 
 ## What is YAML, and what is code
 
-Fernhill is YAML first. Of its 110 resources, 78 are files under `platform/` (tables, events, variables, connections, three data sources, roles, bindings, schedules, triggers, flows, a query, twelve models (four extracts, a history, and one in TypeScript beside its YAML among them), the theme, the console's apps) and 25 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
+Fernhill is YAML first. Of its 136 resources, 111 are files under `platform/` (tables, events, variables, connections, three data sources, roles, bindings, schedules, triggers, flows, a query, fourteen models (four extracts, a history, and one in TypeScript beside its YAML among them), 24 folder files, the handbook's pages, the theme, the console's apps) and 25 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
 
 What stays code, and why:
 
@@ -48,6 +48,38 @@ What stays code, and why:
 Where YAML could not share a value, it is written out where it is used: the `front-desk` group and `phone-assistant` account in the bindings, and the clinic codes in the reorder flow and the registration form, which `src/constants.ts` shares with the scripts and apps.
 
 The suppliers tables, the query and dashboard, and the docs sites that `setup/setup.mjs` makes in the sandbox are the console's own, as before. A deploy of this repository to that workspace leaves them alone.
+
+## The folders
+
+A folder is a part of a path: `inventory/reorder` is in the folder `inventory`. One folder holds resources of every kind, so `inventory/` holds a flow, an event, a schedule, a variable and six scripts. Each folder has a `folder.yaml` that gives it a title, a description and an icon, and some give an `order:` for what is in them. The console shows the titles. The path stays the resource's identity.
+
+| Folder | Title | What is in it |
+| --- | --- | --- |
+| `access/` | Access | Bindings: who holds which role, and on what |
+| `agent/` | Phone assistant | Scripts only, from `src/scripts.ts` |
+| `alerts/` | Alerts | A script only, from `src/scripts.ts` |
+| `appointments/` | Appointments | A flow and two events, and scripts from `src/scripts.ts` |
+| `billing/` | Billing | A flow and a variable, and scripts from `src/scripts.ts` and `src/operations.ts` |
+| `docs/handbook/` | Fernhill handbook | The handbook's pages, with `front-desk/` (Front desk) and `front-desk/checking-in/` (Checking in) under it. A docs folder's file is beside its pages |
+| `inventory/` | Inventory | A flow, an event, a schedule and a variable, and six scripts from `src/scripts.ts` |
+| `invoices/` | Invoices | An event |
+| `lab/` | Lab | The lab pipeline |
+| `messaging/` | Messaging | A script only, from `src/scripts.ts` |
+| `payments/` | Payments | A trigger |
+| `practice/` | Practice | The clinic hours' history |
+| `registrations/` | Registrations | A flow and an event |
+| `reminders/` | Reminders | A schedule and a variable, and a script from `src/scripts.ts` |
+| `reports/` | Reports | A query |
+| `revenue/` | Revenue | The revenue pipeline, with `forecast/` (Forecast), its sub-pipeline |
+| `roles/` | Roles | Roles |
+| `screens/` | Screens | The interfaces, from `src/apps.ts` and `src/operations.ts` |
+| `supplies/` | Supplies | The supplies pipeline |
+| `vetbase/` | VetBase | The VetBase pipeline |
+| `vetsupply/` | VetSupply | The VetSupply pipeline |
+
+The tables, the data sources, the connections, the apps and the theme are at the top of the workspace, in no folder. The table `inventory` is beside the folder `inventory/`, not in it.
+
+Some folders hold resources that TypeScript defines. `src/scripts.ts` defines its scripts in the folders `agent/` (`agent/clinic-day`, `agent/find-client`, `agent/low-stock`), `alerts/`, `appointments/`, `billing/`, `inventory/`, `messaging/` and `reminders/`. `src/seed.ts` defines `setup/seed-demo`, and `setup/` has no folder file. A folder with only code in it, such as `agent/`, has its `folder.yaml` in `platform/agent/`. When such a folder moves in the console, its scripts move too. Then `volvel pull` lists each line of `src/scripts.ts` that still says the old path, with what to write.
 
 ## Run it
 
@@ -75,7 +107,7 @@ VOLVEL_URL=http://localhost:8080 node setup/setup.mjs          # --reset to star
    - today's first visits are checked in, seen and invoiced
    - PayFern sends two good payments, one for the wrong amount, and one with a bad signature
    - unpaid invoices are chased
-   Then Maya runs the revenue pipeline in both workspaces, with what reads it, so its two derived tables hold the morning's invoices, and the supplies pipeline, so VetSupply's orders are landed and their lines flattened. The supplies pipeline's code model runs on a worker: with none running, its run waits for one. Where `old-records` is bound, Maya copies VetBase's visits and counts them by day (the first run of each reads every row), then backfills May 2023, which rebuilds that month's partition of the daily counts. Where `vetsupply` is bound, she copies VetSupply's prices and products, with what reads them; where `lab` is, Riverside's lab results through the clinic's worker, then backfills last month. Last, she runs the clinic hours' history, which opens a version for each clinic.
+   Then Maya runs the revenue pipeline in both workspaces, with its forecast sub-pipeline, so its four derived tables hold the morning's invoices (the setup says whether each model ran after what it reads), and the supplies pipeline, so VetSupply's orders are landed and their lines flattened. The supplies pipeline's code model runs on a worker: with none running, its run waits for one. Where `old-records` is bound, Maya copies VetBase's visits and counts them by day (the first run of each reads every row), then backfills May 2023, which rebuilds that month's partition of the daily counts. Where `vetsupply` is bound, she copies VetSupply's prices and products, with what reads them; where `lab` is, Riverside's lab results through the clinic's worker, then backfills last month. Last, she runs the clinic hours' history, which opens a version for each clinic.
 7. In the sandbox, makes two tables of the console's own: `suppliers` (220 rows, shown by their `name`, so the picker has more than the first 50 to search) and `supplier_contacts`, whose `supplier` column refers to it. Adds Sam Reyes, a doc writer in the sandbox.
    Also made by Maya in the sandbox: a query `reports/visits-by-clinic`, the dashboard `boards/clinic-visits` over it, and two docs sites, `rota` and `supplies` ("Fernhill rota guide", "Fernhill supplies guide"), with feedback off.
 8. Registers `fernhill.localhost` to serve the portal and every app, uploads the logo, and ends operator access.

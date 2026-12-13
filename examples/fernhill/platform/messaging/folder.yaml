@@ -1,0 +1,5 @@
+title: Messaging
+schemaVersion: 1
+body:
+  description: Texts to pet owners, sent through TextLine.
+  icon: mail

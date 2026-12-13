@@ -1,0 +1,34 @@
+schemaVersion: 1
+body:
+  description: "What each clinic will bill next month, in cents, if it bills at the pace of its last 28 days. It reads the parent pipeline's daily figures, so a run of revenue runs it after revenue/daily_by_clinic."
+  sql: |
+    select clinic,
+        (date_trunc('month', current_date) + interval '1 month')::date as month,
+        sum(billed_cents) as last_28_days_cents,
+        round(
+          sum(billed_cents) / 28.0
+            * extract(day from date_trunc('month', current_date) + interval '2 months' - interval '1 day')
+        )::bigint as billed_cents
+      from "revenue/daily_by_clinic"
+      where day > current_date - 28
+      group by clinic
+  columns:
+    month:
+      description: The first day of next month.
+    last_28_days_cents:
+      description: What the clinic billed in the last 28 days, in cents.
+    billed_cents:
+      description: What the clinic will bill next month at that pace, in cents.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: clinic
+    - type: unique
+      columns:
+        - clinic

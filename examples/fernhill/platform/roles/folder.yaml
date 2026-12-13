@@ -1,0 +1,5 @@
+title: Roles
+schemaVersion: 1
+body:
+  description: "What each role lets a person do: read data, run a script, start a flow, open an app or decide an approval."
+  icon: settings

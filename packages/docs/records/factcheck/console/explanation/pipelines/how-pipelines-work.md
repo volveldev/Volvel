@@ -102,3 +102,14 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | `daily_by_clinic` runs at the top of every hour and at 06:30 on weekdays, both in America/Los_Angeles | `examples/fernhill/platform/revenue/daily_by_clinic.model.yaml` (`triggers`) | writer (#686), 2026-12-10 | holds; walked ("Every hour at :00 and weekdays at 06:30, Pacific") |
 | A tenant admin lists models and pipelines the assistant may run in Auto | `screens/AssistantSettings.tsx:86,108,786` | writer (#686), 2026-12-10 | holds |
 | A paused pipeline skips its models in a run a schedule starts | `apps/control-plane/src/routes/pipelines.ts` (`pipelinePauses`); `pipelines/PipelinePage.tsx:1717-1730` | writer (#686), 2026-12-10 | holds |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline is a folder that holds models (`platform/revenue/`); its optional `folder.yaml` gives a title and a sentence; the screens list it by its path; models at the top are **Not in a pipeline** | `pipelines/pipelineRows.ts`; `packages/manifest/src/kinds.ts:2302` | writer (#768), 2026-12-13 | holds; walked (the Pipelines list on 8768) |
+| Fernhill's `revenue` has three models of its own and the sub-pipeline `revenue/forecast` | `examples/fernhill/platform/revenue/` | writer (#768), 2026-12-13 | holds; walked (the page says Models 4, with the group Forecast) |
+| Fernhill's `revenue/forecast/next_month` reads `revenue/daily_by_clinic`, and `revenue/outlook` reads `revenue/forecast/next_month` and `revenue/clinic_summary`; a run of `revenue` runs the daily figures first, then the summary and the forecast side by side, then the outlook | `examples/fernhill/platform/revenue/forecast/next_month.model.yaml`; `examples/fernhill/platform/revenue/outlook.model.yaml`; `packages/cli/src/examples.test.ts` | writer (#768), 2026-12-13 | holds; ran (model runs: daily_by_clinic 08.575-08.605, clinic_summary 10.571, next_month 10.573, outlook 14.574) |

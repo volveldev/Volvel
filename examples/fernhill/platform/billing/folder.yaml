@@ -1,0 +1,8 @@
+title: Billing
+schemaVersion: 1
+body:
+  description: Invoices, the exam fee, and the weekly text about invoices still unpaid.
+  icon: receipt
+  order:
+    - chase-unpaid
+    - exam-fee

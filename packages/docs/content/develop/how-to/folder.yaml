@@ -10,6 +10,7 @@ body:
     - access
     - scripts
     - pipelines
+    - folders
     - apps
     - docs
     - cli

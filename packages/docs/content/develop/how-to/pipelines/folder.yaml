@@ -12,4 +12,3 @@ body:
     - backfill-a-range
     - partition-a-models-table
     - test-a-models-rows
-    - describe-a-pipeline

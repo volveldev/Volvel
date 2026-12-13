@@ -47,3 +47,12 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | --- | --- | --- | --- |
 | The file `platform/revenue/daily_by_clinic.model.yaml` on the page is the example's file as it is now: `display: clinic`, two schedules, `freshness`, the rules, four tests and the SQL test `paid_not_over_billed` | `examples/fernhill/platform/revenue/daily_by_clinic.model.yaml` | writer (#686), 2026-12-10 | holds; the block was copied from the file and compared |
 | `volvel build` on a repository with the two models builds them | ran, in a scratch repository | writer (#686), 2026-12-10 | holds; ran |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A folder that holds models is a pipeline; a `folder.yaml` beside them gives a title and a sentence | `packages/manifest/src/kinds.ts:2302` | writer (#768), 2026-12-13 | holds |
