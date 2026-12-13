@@ -15,7 +15,7 @@ import { useMay } from "../kit/Can.tsx";
 import { counted } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { EmptyCanvas, useWide, WIDE } from "../kit/layout.tsx";
-import { reducedMotion } from "../kit/motion.ts";
+import { useGrowInPlace } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { pipelineStatusOf, RunsUnknown } from "../kit/pipelines.tsx";
@@ -57,10 +57,6 @@ import { newPipelineHref, pipelineHref } from "./pipelineRows.ts";
  * laid out by a pass that could move what was clicked: the lanes and the column are plain DOM,
  * and the edges are drawn over them from where the cards are.
  */
-
-/** How long a lane takes to grow or shrink: the board's 200 ms. */
-const GROW_MS = 200;
-const EASE = "cubic-bezier(0.2, 0, 0, 1)";
 
 export function Lineage({
   root,
@@ -582,31 +578,14 @@ function LaneBox({
 }) {
   const key = lane.path || "~";
   const name = lane.path || "Not in a pipeline";
-  const body = useRef<HTMLDivElement>(null);
-  const before = useRef<number | undefined>(undefined);
+  // Its title, after its parents' for a sub-pipeline (#763), with its path beside it.
+  const titled = lane.path !== "" && lane.name !== lane.path;
   // The lane grows from its own top: its height moves from what it was to what it is now, and the
   // lanes below are carried down by it. Its top never moves (F8).
-  useLayoutEffect(() => {
-    const node = body.current;
-    const from = before.current;
-    before.current = undefined;
-    if (!node || from === undefined || reducedMotion()) return;
-    const to = node.offsetHeight;
-    if (Math.abs(to - from) < 1) return;
-    node.style.overflow = "hidden";
-    const played = node.animate?.([{ height: `${from}px` }, { height: `${to}px` }], {
-      duration: GROW_MS,
-      easing: EASE,
-    });
-    const done = () => {
-      node.style.overflow = "";
-    };
-    if (played) played.finished.then(done, done);
-    else done();
-  });
+  const { ref: body, before } = useGrowInPlace<HTMLDivElement>();
   const marked = marks?.has(`lane:${lane.path}`);
   const toggle = () => {
-    before.current = body.current?.offsetHeight;
+    before();
     onToggle();
   };
   const reads = wide
@@ -642,10 +621,15 @@ function LaneBox({
           />
           <Workflow size={16} aria-hidden className="shrink-0 text-action" />
           <span
-            className={`min-w-0 break-all font-semibold ${lane.path ? "font-mono text-code" : ""}`}
+            className={`min-w-0 font-semibold ${titled ? "[overflow-wrap:anywhere]" : lane.path ? "break-all font-mono text-code" : ""}`}
           >
-            {name}
+            {titled ? lane.name : name}
           </span>
+          {titled ? (
+            <span className="min-w-0 break-all font-mono text-code-sm text-ink-subtle">
+              {lane.path}
+            </span>
+          ) : null}
           <span className="sr-only">{open ? ", open" : ", closed"}</span>
         </button>
         <span className="text-meta text-ink-subtle">{counted(lane.models.length, "model")}</span>

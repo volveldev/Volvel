@@ -4,6 +4,7 @@ import { listOf } from "../kit/format.ts";
 import { type ModelStatus, pipelineStatusOf } from "../kit/pipelines.tsx";
 import type { Pipeline, PipelineNode } from "./graph.ts";
 import { type GraphPipeline, scheduleWords } from "./pipelineRows.ts";
+import { isUnder, pipelineTrail, treeOrder } from "./subPipelines.ts";
 
 /**
  * Workspace lineage (#677, decision 0028): every pipeline as a lane in a fixed place, with the
@@ -16,13 +17,18 @@ import { type GraphPipeline, scheduleWords } from "./pipelineRows.ts";
 export interface Lane {
   /** The pipeline's path: its folder. Empty for the models in no pipeline. */
   path: string;
+  /**
+   * Its name: its title, after its parents' for a sub-pipeline ("Revenue › Forecast", #763), or
+   * its path when no `folder.yaml` gives one.
+   */
+  name: string;
   /** What its `folder.yaml` says it is for, or empty. */
   description: string;
   /** Its models, in the order they run. */
   models: PipelineNode[];
   /** The worst of its models' statuses, and how many have it; undefined when none is known. */
   status: { status: ModelStatus; count: number } | undefined;
-  /** Whether the pipeline is paused (its folder's pause, decision 0027 §7). */
+  /** Whether the pipeline is paused: its folder's pause, or a parent's (decision 0031 §7). */
   paused: boolean;
   /** Whether a draft adds, changes or removes one of its models, or its `folder.yaml`. */
   draft: boolean;
@@ -65,8 +71,9 @@ const laneOf = (node: PipelineNode) => node.folder;
 
 /**
  * The lanes and the column of tables, from the graph (`buildPipeline`), what the pipelines'
- * files say, and the folders that are paused. Lanes are in the order of their names, the models
- * in no pipeline last; a lane's models in the order they run.
+ * files say, and the folders that are paused. A lane is a pipeline with models of its own. Lanes
+ * are in the order of the tree, a sub-pipeline's under its parent's (#763), the models in no
+ * pipeline last; a lane's models in the order they run.
  */
 export function lineageOf(
   pipeline: Pipeline,
@@ -88,9 +95,7 @@ export function lineageOf(
     if (node?.kind !== "model") continue;
     byLane.set(laneOf(node), [...(byLane.get(laneOf(node)) ?? []), node]);
   }
-  const paths = [...byLane.keys()].sort((a, b) =>
-    a === "" ? 1 : b === "" ? -1 : a.localeCompare(b),
-  );
+  const paths = [...byLane.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : treeOrder(a, b)));
 
   const lanes: Lane[] = paths.map((path) => {
     const models = byLane.get(path) ?? [];
@@ -108,12 +113,14 @@ export function lineageOf(
     const file = described.get(path);
     return {
       path,
+      name: path ? pipelineTrail(path, pipelines ?? []) : "",
       description: (path && file?.description) || "",
       models,
       status: statusKnown
         ? pipelineStatusOf((live.length > 0 ? live : models).map((one) => one.status ?? "fresh"))
         : undefined,
-      paused: path !== "" && pausedSet.has(path),
+      // A pause of a pipeline holds its sub-pipelines (decision 0031 §7).
+      paused: path !== "" && [...pausedSet].some((one) => isUnder(path, one)),
       draft: models.some((one) => one.draft !== null) || Boolean(file?.draft),
       feeds: [...feeds].sort(),
       readsLanes: [...readsLanes].sort(),
@@ -166,7 +173,9 @@ export function searchMarks(lineage: Lineage, search: string): Set<string> | und
   const has = (text: string) => fuzzy.matches(words, text);
   const marked = new Set<string>();
   for (const lane of lineage.lanes) {
-    if (lane.path && (has(lane.path) || has(lane.description))) marked.add(`lane:${lane.path}`);
+    if (lane.path && (has(lane.path) || has(lane.name) || has(lane.description))) {
+      marked.add(`lane:${lane.path}`);
+    }
     for (const model of lane.models) if (has(model.id)) marked.add(model.id);
   }
   for (const feed of lineage.feeds) {

@@ -149,6 +149,12 @@ test("what a run asked for, in words", () => {
   expect(askedFor({ ...run, to: ["c"] })).toBe("a, to c");
   expect(askedFor({ ...run, models: ["a", "b"] })).toBe("a and b");
   expect(askedFor({ ...run, fullRefresh: true })).toBe("a, as a full refresh");
+  // A run of a whole pipeline names it, and its sub-pipelines when it ran them (#763).
+  const whole = { ...run, model: "revenue/a", pipeline: "revenue" };
+  expect(askedFor({ ...whole, models: ["revenue/a", "revenue/b"] })).toBe("the pipeline revenue");
+  expect(askedFor({ ...whole, models: ["revenue/a", "revenue/forecast/b"] })).toBe(
+    "the pipeline revenue and its sub-pipelines",
+  );
   // A backfill says its range as the run log does (decision 0019 §7).
   expect(askedFor({ ...run, range: { from: "2026-03-01", to: "2026-03-31", slice: "day" } })).toBe(
     "a, as a backfill, 1 to 31 March 2026, by day",
@@ -516,4 +522,60 @@ test("a run that is not there says so, with the way to the runs of models", asyn
   expect(screen.getByRole("link", { name: "Go to the runs of models" }).getAttribute("href")).toBe(
     `${link}/runs?kind=model`,
   );
+});
+
+test("a run of a parent groups its model runs by pipeline, a sub-pipeline under its parent, each with its title (#763)", async () => {
+  const runs = [
+    modelRun({ id: "r1", path: "revenue/daily", table: "revenue/daily" }),
+    modelRun({
+      id: "r2",
+      path: "revenue/forecast/next",
+      table: "revenue/forecast/next",
+      position: 1,
+      after: ["r1"],
+    }),
+    modelRun({
+      id: "r3",
+      path: "revenue/summary",
+      table: "revenue/summary",
+      position: 2,
+      after: ["r2"],
+    }),
+  ];
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: { ...pipelineRun, status: "succeeded", error: null, pipeline: "revenue" },
+      modelRuns: runs,
+    },
+  ];
+  routes[`GET ${root}/models/graph`] = () => [
+    200,
+    {
+      models: [],
+      edges: [],
+      order: [],
+      pipelines: [
+        { path: "revenue", title: "Revenue", parent: null, file: true, description: null },
+        {
+          path: "revenue/forecast",
+          title: "Forecast",
+          parent: "revenue",
+          file: true,
+          description: null,
+        },
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  const parent = await screen.findByRole("region", { name: "Pipeline Revenue" });
+  expect(within(parent).getByRole("heading", { level: 3, name: /Revenue/ }).textContent).toContain(
+    "3 models",
+  );
+  const own = within(parent).getByRole("grid", { name: "Model runs of Revenue, in run order" });
+  expect(within(own).getByText("revenue/daily")).toBeTruthy();
+  expect(within(own).getByText("revenue/summary")).toBeTruthy();
+  const sub = within(parent).getByRole("region", { name: "Sub-pipeline Forecast" });
+  expect(within(sub).getByText("revenue/forecast/next")).toBeTruthy();
+  expect(within(sub).getByRole("heading", { level: 3 }).textContent).toContain("1 model");
 });

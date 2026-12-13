@@ -81,7 +81,7 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    Succeeded.
    ```
 
-   `--pipeline` takes the pipeline's path, which is its folder's, in place of a model. Each deployed model of the pipeline runs, in the order they read each other; a model in a pipeline inside it is not one of them. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped. `--pipeline` does not go with a model's path, `--upstream`, `--to` or `--from`.
+   `--pipeline` takes the pipeline's path, which is its folder's, in place of a model. Each deployed model of the pipeline and of its sub-pipelines, the folders under it, runs in one pipeline run, in the order they read each other. A model of the pipeline that reads a model outside it does not run that one: it reads its table as it is. With `--downstream`, the models outside the pipeline that read its models run after them. A paused model of the pipeline is skipped, and so is each model of a paused sub-pipeline. `--pipeline` does not go with a model's path, `--upstream`, `--to` or `--from`.
 6. To see what a run would do before you start it, add `--check`:
 
    ```bash

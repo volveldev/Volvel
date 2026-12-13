@@ -152,9 +152,18 @@ export const PipelineSchema = Type.Object(
         "Where its file is kept: `repository` when it was last deployed from the repository's files, `console` otherwise. Null when it has no file. Its models each say their own.",
     }),
     draft: Type.Boolean({ description: "Whether a draft changes its file. Only with `drafts`." }),
+    parent: Type.Union([Type.String(), Type.Null()], {
+      description:
+        "The pipeline it is a sub-pipeline of: the folder above it. Null for a pipeline at the top.",
+    }),
+    children: Type.Array(Type.String(), {
+      description:
+        "Its sub-pipelines: the pipelines directly under it, by path. A run or a pause of it runs or holds them too.",
+    }),
   },
   {
-    description: "A pipeline: the models in one folder, and the folder's optional `folder.yaml`.",
+    description:
+      "A pipeline: a folder with a model in it or in a folder under it, and the folder's optional `folder.yaml`. Its own models are the models directly in its folder; its sub-pipelines are the pipelines directly under it.",
   },
 );
 
@@ -208,7 +217,7 @@ export const ModelGraphSchema = Type.Object({
   }),
   pipelines: Type.Array(PipelineSchema, {
     description:
-      "Each pipeline: every folder with models, by path, with what its `folder.yaml` says. The models at the top are in none.",
+      "Each pipeline: every folder with a model in it or under it, by path, in the order of the tree, with what its `folder.yaml` says, its parent and its sub-pipelines. The models at the top are in none.",
   }),
 });
 

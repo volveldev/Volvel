@@ -8,7 +8,7 @@
  */
 import { Button, Dialog, Menu, type MenuItem, Notice } from "@volvel/ui";
 import { ChevronDown, Play } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { counted } from "../kit/format.ts";
@@ -16,6 +16,7 @@ import { Code } from "../kit/status.tsx";
 import { Link, navigate } from "../router.tsx";
 import {
   downstreamWords,
+  type PlanModel,
   pipelineRunWords,
   type RunPlan,
   rewritesWords,
@@ -23,6 +24,7 @@ import {
   runningWords,
   upstreamWords,
 } from "./runWords.ts";
+import { type RunGroup, runGroups } from "./subPipelines.ts";
 
 type RunWay = "alone" | "upstream" | "downstream" | "full" | "pipeline";
 
@@ -42,7 +44,7 @@ function wayWords(way: RunWay, plan: RunPlan, path: string): string {
   const self = plan.models.find((one) => one.path === path);
   switch (way) {
     case "pipeline":
-      return pipelineRunWords(plan);
+      return pipelineRunWords(plan, path);
     case "upstream":
       return upstreamWords(plan, path);
     case "downstream":
@@ -149,9 +151,10 @@ export function RunMenu({
         request(asked),
       );
       const plan = planOf(checks[asked]);
+      const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
       setAsked(undefined);
       notify.success(
-        `Started a run of ${plan && plan.models.length > 1 ? counted(plan.models.length, "model") : path}.`,
+        `Started a run of ${plan && (runs > 1 || asked === "pipeline") ? counted(runs, "model") : path}.`,
         { link: { label: "Open the run", href: `${link}/pipeline-runs/${pipelineRun.id}` } },
       );
     } catch (error) {
@@ -189,6 +192,28 @@ export function RunMenu({
     ...extra,
   ];
   const plan = planOf(asked ? checks[asked] : undefined);
+  // What runs: a model a pause holds is skipped, so the button counts the rest.
+  const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+  const grouped =
+    plan && asked === "pipeline"
+      ? runGroups(plan.models, (one) => one.pipeline ?? "", plan.pipelines ?? [], path)
+      : undefined;
+  const line = (one: PlanModel) => (
+    <li key={one.path}>
+      <Code>{one.path}</Code>{" "}
+      <span className="text-ink-muted">
+        {asked === "full" ? "Reads every row and replaces its table" : rewritesWords(one)}.
+        {one.running ? (
+          <>
+            {" "}
+            It waits for{" "}
+            <Link to={`${link}/pipeline-runs/${one.running.pipelineRunId}`}>the run going now</Link>
+            .
+          </>
+        ) : null}
+      </span>
+    </li>
+  );
   const trigger =
     size === "regular"
       ? "inline-flex h-8 shrink-0 items-center gap-2 rounded-control border border-line-control bg-surface px-3 text-body-sm font-medium text-ink hover:bg-hover pointer-coarse:h-10"
@@ -238,14 +263,14 @@ export function RunMenu({
             <Button
               variant="primary"
               loading={starting}
-              disabled={!plan || plan.models.length === 0}
+              disabled={!plan || plan.models.length === 0 || (asked === "pipeline" && runs === 0)}
               onClick={() => void start()}
             >
               <Play aria-hidden="true" size={14} />{" "}
               {asked === "full"
                 ? "Run a full refresh"
-                : plan && plan.models.length > 1
-                  ? `Run ${counted(plan.models.length, "model")}`
+                : plan && (runs > 1 || asked === "pipeline")
+                  ? `Run ${counted(runs, "model")}`
                   : "Run"}
             </Button>
           </span>
@@ -264,34 +289,90 @@ export function RunMenu({
               A full refresh reads every row and replaces the table whole, whatever its write mode.
             </p>
           ) : null}
-          {plan ? (
+          {grouped ? (
+            <PlanGroups groups={grouped} line={line} total={plan?.models.length ?? 0} runs={runs} />
+          ) : plan ? (
             <ol aria-label="What it runs, in order" className="m-0 flex flex-col gap-2 ps-5">
-              {plan.models.map((one) => (
-                <li key={one.path}>
-                  <Code>{one.path}</Code>{" "}
-                  <span className="text-ink-muted">
-                    {asked === "full"
-                      ? "Reads every row and replaces its table"
-                      : rewritesWords(one)}
-                    .
-                    {one.running ? (
-                      <>
-                        {" "}
-                        It waits for{" "}
-                        <Link to={`${link}/pipeline-runs/${one.running.pipelineRunId}`}>
-                          the run going now
-                        </Link>
-                        .
-                      </>
-                    ) : null}
-                  </span>
-                </li>
-              ))}
+              {plan.models.map(line)}
             </ol>
           ) : null}
         </div>
       </Dialog>
     </>
+  );
+}
+
+/**
+ * A run of a pipeline in its confirmation (#763): its models grouped by pipeline and sub-pipeline,
+ * each group with its count, and what a pause skips said on each model it holds.
+ */
+function PlanGroups({
+  groups,
+  line,
+  total,
+  runs,
+}: {
+  groups: RunGroup<PlanModel>[];
+  line: (one: PlanModel) => ReactNode;
+  total: number;
+  runs: number;
+}) {
+  const skipped = total - runs;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-ink-muted">
+        {runs === 0
+          ? `Nothing runs: a pause holds all ${counted(total, "model")}. Resume the pipeline, or the models, to run ${total === 1 ? "it" : "them"}.`
+          : total === runs
+            ? `It runs ${counted(runs, "model")}, each after the models it reads.`
+            : `It runs ${counted(runs, "model")}, each after the models it reads. A pause holds ${counted(skipped, "other model")}, so the run skips ${skipped === 1 ? "it" : "them"}.`}
+      </p>
+      {groups.map((group) => (
+        <PlanGroup key={group.path || "~"} group={group} line={line} />
+      ))}
+    </div>
+  );
+}
+
+function PlanGroup({
+  group,
+  line,
+}: {
+  group: RunGroup<PlanModel>;
+  line: (one: PlanModel) => ReactNode;
+}) {
+  const all = (one: RunGroup<PlanModel>): PlanModel[] => [...one.items, ...one.groups.flatMap(all)];
+  const skipped = all(group).filter((one) => one.paused).length;
+  const titled = group.path !== "" && group.name !== group.path;
+  return (
+    <section
+      aria-label={`${group.depth > 0 ? "Sub-pipeline" : "Pipeline"} ${group.name}`}
+      data-plan-group={group.path}
+      className={`flex min-w-0 flex-col gap-2 ${group.depth > 0 ? "border-line border-l-2 ps-3" : ""}`}
+    >
+      <h3 className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-body-sm font-semibold text-ink">
+        <span className={titled ? "[overflow-wrap:anywhere]" : "break-all font-mono"}>
+          {group.name}
+        </span>
+        {titled ? (
+          <span className="break-all font-mono text-code-sm font-normal text-ink-subtle">
+            {group.path}
+          </span>
+        ) : null}
+        <span className="text-meta font-normal text-ink-muted">
+          {counted(group.count, "model")}
+          {skipped > 0 ? ` · ${skipped} skipped` : ""}
+        </span>
+      </h3>
+      {group.items.length > 0 ? (
+        <ol aria-label={`${group.name}, in run order`} className="m-0 flex flex-col gap-2 ps-5">
+          {group.items.map(line)}
+        </ol>
+      ) : null}
+      {group.groups.map((one) => (
+        <PlanGroup key={one.path} group={one} line={line} />
+      ))}
+    </section>
   );
 }
 
