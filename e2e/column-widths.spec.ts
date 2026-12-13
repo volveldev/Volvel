@@ -4,8 +4,8 @@ import { expect, type Page, test } from "./test.ts";
 
 /**
  * A console table's columns are resized, and keep their widths for the person (#735): on
- * Members, by keyboard, through a reload, and back to the default with Reset widths, which is above
- * the table at the left with the first column (#787). A widened column scrolls the table sideways
+ * Members, by keyboard, through a reload, and back to the default with Reset widths, which is in
+ * the list's toolbar line, on the left (#787). A widened column scrolls the table sideways
  * in its panel, never the page.
  */
 const TENANT = fernhillTenant();
@@ -54,8 +54,12 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   await expect(handle).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => widthOf(page, "Email")).toBe(widened);
 
-  // Reset widths is above the table's heading row, its left edge at the first column's text.
+  // Reset widths is in the list's toolbar line, on the left (#787): above the table's heading row,
+  // its left edge at the first column's text.
   await expect(reset).toBeVisible();
+  await expect(
+    page.locator("[data-header-filters]").getByRole("button", { name: "Reset widths" }),
+  ).toBeVisible();
   const table = page.locator('table[aria-label="Members"]');
   const at = await reset.boundingBox();
   const heading = await table.locator("thead tr").boundingBox();

@@ -15,7 +15,7 @@ import {
   MAX_COLUMN,
   MIN_COLUMN,
   naturalWidth,
-  ResetWidthsLine,
+  ResetWidths,
   ResizeHandle,
   useKeptWidths,
 } from "../kit/columnWidths.tsx";
@@ -1020,11 +1020,12 @@ export function useColumnsTab(props: ColumnsTabProps): {
       ) : (
         <>
           {/* The table's first cells are inset by ps-3: the button lines up with them (#787). */}
-          <ResetWidthsLine
+          <ResetWidths
             changed={widths.any}
             onReset={widths.reset}
             table={tableRef}
             inset="px-3"
+            own
           />
           {/* Sideways, within the tab, when the widths set are wider than it: only then, as a
               box that scrolls would hold the sticky headings to itself. The box is always there,

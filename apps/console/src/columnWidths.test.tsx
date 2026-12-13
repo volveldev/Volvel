@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { BIG_STEP, MIN_COLUMN, STEP } from "./kit/columnWidths.tsx";
+import {
+  BIG_STEP,
+  MIN_COLUMN,
+  ResetWidthsHost,
+  ResetWidthsSlot,
+  STEP,
+} from "./kit/columnWidths.tsx";
 import { classWidth, contentWidths, type DataColumn, DataTable } from "./kit/DataTable.tsx";
 import { dropWaitingPreferences, readPreference, resetPreferences } from "./prefs.ts";
 
@@ -129,29 +135,56 @@ describe("a console table's column widths", () => {
     expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
   });
 
-  test("Reset widths is above the table, its line keeps its height, and pressing it leaves the focus on the first handle (#787)", async () => {
+  test("with no toolbar, Reset widths has a line of its own above the table only while it shows, and pressing it leaves the focus on the first handle (#787)", async () => {
     const { container } = render(table());
-    const line = container.querySelector("[data-reset-widths]") as HTMLElement;
-    const grid = screen.getByRole("grid");
-    // The line is there before a width is changed, empty, so the table does not move.
-    expect(line).toBeTruthy();
-    expect(line.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(line.className).toContain("h-9");
-    expect(line.className).toContain("md:px-6");
-    expect(line.textContent).toBe("");
+    // Nothing is drawn above the table while no width is changed.
+    expect(container.querySelector("[data-reset-widths]")).toBeNull();
     fireEvent.keyDown(handle("Key"), { key: "ArrowRight" });
+    const line = container.querySelector("[data-reset-widths]") as HTMLElement;
     const reset = screen.getByRole("button", { name: "Reset widths" });
     expect(line.contains(reset)).toBe(true);
-    // Before the table in the tab order.
+    expect(line.className).toContain("md:px-6");
+    // Above the table, and before the handles in the tab order.
     expect(
-      reset.compareDocumentPosition(handle("Path")) & Node.DOCUMENT_POSITION_FOLLOWING,
+      line.compareDocumentPosition(screen.getByRole("grid")) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     reset.focus();
     await act(async () => {
       fireEvent.click(reset);
     });
     expect(widths()).toBeUndefined();
-    expect(container.querySelector("[data-reset-widths]")).toBe(line);
+    expect(container.querySelector("[data-reset-widths]")).toBeNull();
+    expect(document.activeElement).toBe(handle("Path"));
+  });
+
+  test("a wrapper's toolbar takes Reset widths, first in its line; the toolbar is the same until a width is changed (#787)", async () => {
+    const { container } = render(
+      <ResetWidthsHost>
+        <div data-toolbar="">
+          <ResetWidthsSlot />
+          <input aria-label="Find" />
+        </div>
+        {table()}
+      </ResetWidthsHost>,
+    );
+    const toolbar = container.querySelector("[data-toolbar]") as HTMLElement;
+    const before = toolbar.textContent;
+    expect(container.querySelector("[data-reset-widths]")).toBeNull();
+    fireEvent.keyDown(handle("Key"), { key: "ArrowRight" });
+    const reset = screen.getByRole("button", { name: "Reset widths" });
+    // In the toolbar, before its other controls, and not on a line above the table.
+    expect(toolbar.contains(reset)).toBe(true);
+    expect(
+      reset.compareDocumentPosition(screen.getByLabelText("Find")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelectorAll("[data-reset-widths]")).toHaveLength(1);
+    reset.focus();
+    await act(async () => {
+      fireEvent.click(reset);
+    });
+    expect(widths()).toBeUndefined();
+    expect(toolbar.textContent).toBe(before);
     expect(document.activeElement).toBe(handle("Path"));
   });
 

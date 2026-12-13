@@ -29,7 +29,7 @@ import {
   MIN_COLUMN,
   naturalWidth,
   overrun,
-  ResetWidthsLine,
+  ResetWidths,
   ResizeHandle,
   useKeptWidths,
 } from "./columnWidths.tsx";
@@ -652,9 +652,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     const shownChecked = checking ? shown.filter((row) => kept?.has(rowKey(row))).length : 0;
     body = (
       <>
-        {/* Above the heading, at the left with the first column; no handles, no line (#787). */}
+        {/* In the toolbar's line when a wrapper offers one, else above the headings (#787). */}
         {resizable ? (
-          <ResetWidthsLine changed={sized.any} onReset={sized.reset} table={tableRef} />
+          <ResetWidths changed={sized.any} onReset={sized.reset} table={tableRef} />
         ) : null}
         {anyChecked && batch ? (
           <div
