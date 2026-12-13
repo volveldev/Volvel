@@ -1,6 +1,6 @@
 # Decision 0031: folders organize a workspace, and `folder.yaml` names them
 
-Status: **proposed**. The owner decided open decisions 1, 2 and 3 on 2026-12-12 (see the end). Decisions 4, 5 and 6 are taken as recommended, and each is the owner's to change.
+Status: **proposed**. The owner decided open decisions 1, 2, 3, 4 and 6 on 2026-12-12 (see the end). Decision 5 is taken as recommended, and it is the owner's to change.
 Date: 2026-12-12.
 Prompted by: the owner's decisions of 2026-12-12 for 0.13.0 (milestone "v0.13.0: workspace folders").
 Amends: decision 0027 (a pipeline is a folder of models and an optional `pipeline.yaml`), all of it but point 4. Decision 0028 (pipeline views are fixed layouts), section 3. The rule that the console does not rename a resource defined in the repository's code (`cannotRename`, `apps/console/src/screens/ResourceIdentity.tsx:31-40`), for a move of a folder.
@@ -229,8 +229,10 @@ What stays:
 3. **A repository deploy that moves a code-defined resource back to the path it had before a console move is refused.** The message names the resource, the TypeScript file, and the `path:` and `key:` to write. `--allow-move <path>` lets it through, as `--allow-delete <path>` does for the delete guard. The other choice is to let it move back and say so in the deploy summary. Then a folder splits in two at the next repository deploy, with no stop. Recommendation: refuse.
    **Owner, 2026-12-12: refuse, and name the fix.**
 4. **An `index.md` keeps its own `title` and `description`.** The move copies them into `folder.yaml` and does not remove them, because a page needs a title (`schema.ts:178`). The folder file's title is the one shown for the folder. The other choice is that an `index.md` without a title takes its folder's title, which makes the title optional for one kind of page. Recommendation: copy and keep.
+   **Owner, 2026-12-12: neither. An `index.md` takes its folder's title and description from `folder.yaml`, unless it sets its own.** The title is written once, in `folder.yaml`. An index page that sets a title keeps it as its own heading, which can differ from the folder's name in the navigation. The docs engine gains one rule: `title` is optional on an index page, and falls back to its folder file's `title` (`schema.ts:178`). The codemod moves the title and the description into `folder.yaml` and removes them from `index.md`, unless the two differ, in which case `index.md` keeps its own.
 5. **A docs folder's file is kept beside its pages**, under the docs root (`platform/docs/handbook/folder.yaml`). A file found in the other place stays there. The other choice is one place for every folder file, in the resource folder. That takes a docs folder's file away from its pages, and away from the layout of Volvel's own docs. Recommendation: beside the pages.
 6. **A run of a pipeline offers no "only its own models".** The owner decided that a run cascades. A sub-pipeline runs alone from its own page, and a model runs alone from its editor. Recommendation: no such option in 0.13.
+   **Owner, 2026-12-12: no such option.**
 
 ### Also decided by the owner, 2026-12-12
 
