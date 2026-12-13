@@ -770,10 +770,12 @@ describe("Delete on a pipeline that is only a rename draft (#780)", () => {
       create: true,
     });
     expect(fresh.status, JSON.stringify(fresh.body)).toBe(200);
+    // A path whose draft went earlier in the same step (here, given twice) is not refused.
     const removed = await alice.post(`${ws(id)}/drafts/batch`, {
       changes: [
         { kind: "model", path: "clinics/daily_visits", deleted: true },
         { kind: "model", path: "clinics/weekly_visits", deleted: true },
+        { kind: "folder", path: "clinics/folder", deleted: true },
         { kind: "folder", path: "clinics/folder", deleted: true },
       ],
     });

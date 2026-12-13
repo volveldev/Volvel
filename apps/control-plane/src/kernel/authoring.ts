@@ -778,6 +778,17 @@ export async function deleteAt(
       await discardDraft(trx, audit, workspace, input.path, { revision: input.revision });
       return { deleted: "draft", path: input.path };
     }
+    // Its draft went with another deleted in this same step (a rename of a folder is deleted
+    // whole): it is in the history, kept at this transaction's time.
+    const gone = await trx
+      .selectFrom("resource_draft_history")
+      .select("id")
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", input.path)
+      .where("reason", "=", "set_aside")
+      .where("kept_at", "=", sql<Date>`now()`)
+      .executeTakeFirst();
+    if (gone) return { deleted: "draft", path: input.path };
   }
   const saved = await saveDraft(kernel, trx, audit, workspace, principal, {
     ...input,
