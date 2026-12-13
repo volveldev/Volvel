@@ -404,6 +404,11 @@ describe("one at a time, and the workspace's limit", () => {
     const run = await pipelineRun(asked.id);
     expect(run.pipelineRun.status).toBe("cancelled");
     expect(new Set(run.modelRuns.map((one) => one.status))).toEqual(new Set(["cancelled"]));
+    // Cancelled again once it has ended, as a reset that listed it a moment before does: it is
+    // answered as it is, not with a 500 error (#786).
+    const again = await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.pipelineRun.status).toBe("cancelled");
   });
 });
 

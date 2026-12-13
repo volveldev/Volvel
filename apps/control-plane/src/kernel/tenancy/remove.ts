@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "@volvel/db";
 import { changingAccess } from "../access-lock.js";
 import type { Audit, Trx } from "../audit.js";
@@ -7,6 +8,64 @@ import { conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { stripIfNoMembership } from "../sign-ins.js";
 import { deleteOwned, storedKeys } from "./tables.js";
+
+/**
+ * How a deletion takes its locks (#786). A deletion is one transaction, and on a tenant with a
+ * long history it holds them for many seconds. It takes them in this order:
+ *
+ * 1. the access lock of the tenant, alone (`changingAccess`): no change to access and no write
+ *    that is asked again comes between;
+ * 2. the row of the tenant, or of the workspace (`for update`): from here, a new row that refers
+ *    to it waits for the deletion, because its foreign key takes a key share of that row. A new
+ *    run, event, file, worker, task or figure waits, so a run cannot start or be claimed;
+ * 3. the custom tables of its workspaces, in the order of their names (`dropTables`): from here,
+ *    a worker's write to them, and a model's write, waits;
+ * 4. the rows it deletes, as it deletes them.
+ *
+ * From 2 on, no lock is waited for longer than `DELETION_LOCK_WAIT_MS`. A write that holds what
+ * the deletion asks for may itself be waiting for the deletion, at its foreign key: neither would
+ * end. Postgres stops one of the two after its `deadlock_timeout` (1 s unless set), and it was the
+ * deletion that answered 500. Waiting less than that, the deletion gives up first, and the route
+ * tries it once more, then refuses it (`deletingOnce`).
+ */
+export const DELETION_LOCK_WAIT_MS = 500;
+
+/** How long the route waits before it tries a deletion that met a write once more. */
+const AGAIN_AFTER_MS = 1000;
+
+/** Waits no longer than `DELETION_LOCK_WAIT_MS` for any lock, until the transaction ends. */
+async function waitBriefly(db: Trx) {
+  await sql`select set_config('lock_timeout', ${`${DELETION_LOCK_WAIT_MS}ms`}, true)`.execute(db);
+}
+
+/**
+ * Errors of a deletion that met a write of the same tenant: a lock not had in time, a deadlock,
+ * or a serialization failure. Its transaction rolled back, so nothing was deleted.
+ */
+const MET_A_WRITE = new Set(["55P03", "40P01", "40001"]);
+const metAWrite = (error: unknown) =>
+  MET_A_WRITE.has(String((error as { code?: unknown } | null)?.code ?? ""));
+
+/**
+ * Runs a deletion, and once more if it met a write of the same tenant. A second time, the person
+ * is told to try again: never a 500 error (#786).
+ */
+export async function deletingOnce<T>(what: "tenant" | "workspace", remove: () => Promise<T>) {
+  try {
+    return await remove();
+  } catch (error) {
+    if (!metAWrite(error)) throw error;
+  }
+  await sleep(AGAIN_AFTER_MS);
+  try {
+    return await remove();
+  } catch (error) {
+    if (!metAWrite(error)) throw error;
+    throw conflict(
+      `Work in this ${what} was still writing, so nothing was deleted. Try again in a minute.`,
+    );
+  }
+}
 
 /** Work still going on. Deleting underneath it would leave a worker holding a run that no longer exists. */
 async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspaceId: string }) {
@@ -41,10 +100,25 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
   }
 }
 
-/** Drops the custom tables of some workspaces, wherever the tenant keeps them. */
+/**
+ * Drops the custom tables of some workspaces, wherever the tenant keeps them. It locks them all
+ * first, in the order of their names, so it does not wait for a write part way through.
+ */
 async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceIds: string[]) {
   if (workspaceIds.length === 0) return 0;
   const { db } = await kernel.data.within(trx, tenantId);
+  // A dedicated database is a transaction of its own: it waits as briefly.
+  if (db !== trx) await waitBriefly(db);
+  const schemas = workspaceIds.flatMap((id) => [workspaceSchema(id), querySchema(id)]);
+  const tables = await sql<{ schema: string; name: string }>`
+    select n.nspname as schema, c.relname as name
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = any(${schemas}::text[]) and c.relkind in ('r', 'p')
+    order by n.nspname, c.relname
+  `.execute(db);
+  for (const table of tables.rows) {
+    await sql`lock table ${sql.id(table.schema, table.name)} in access exclusive mode`.execute(db);
+  }
   for (const id of workspaceIds) {
     // The query views first: they read the tables, and the schema they are in goes with them.
     await sql`drop schema if exists ${sql.id(querySchema(id))} cascade`.execute(db);
@@ -95,6 +169,7 @@ export async function deleteWorkspace(
     .where("id", "=", workspace.id)
     .forUpdate()
     .executeTakeFirstOrThrow();
+  await waitBriefly(trx);
   if (row.type !== "dev" && !options.production) {
     throw conflict(
       "A production workspace is deleted only by someone given the permission to delete production.",
@@ -158,6 +233,7 @@ export async function deleteTenant(
     .where("id", "=", tenantId)
     .forUpdate()
     .executeTakeFirstOrThrow();
+  await waitBriefly(trx);
   await refuseWhileBusy(trx, { tenantId });
   const keys = await storedKeys(trx, { tenantId });
   const workspaces = await trx

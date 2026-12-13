@@ -184,6 +184,12 @@ if (existing) {
         await admin.post(`${W}/runs/${one.id}/cancel`, {}, { allow: [404, 409] });
       }
     }
+    // A model's run that a schedule started is work in progress too.
+    for (const one of (
+      await admin.get(`${W}/pipeline-runs?status=running&limit=200`, { allow: [400, 404] })
+    )?.items ?? []) {
+      await admin.post(`${W}/pipeline-runs/${one.id}/cancel`, {}, { allow: [404, 409] });
+    }
   }
   await admin.delete(`${old}/access-grants/${opened.id}`);
   for (let tries = 0; ; tries += 1) {
