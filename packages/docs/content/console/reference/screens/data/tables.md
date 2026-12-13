@@ -31,6 +31,12 @@ The list has a description line, a **Create table** button and a table with thes
 
 Two retired tables can have had one name. The list opens the one you chose by its ID.
 
+### Folders
+
+The list shows the tables in the workspace's folders. A folder is a part of a path: the table `vetbase/visits` is in the folder `vetbase`. Each folder is a row with its icon, its title, its path and the number of tables in it. A folder without a title shows the last part of its path. A folder that holds no tables is not in the list. The tables that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the tables that match in their folders, and it finds a table by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **Create table here**, which opens **Create table** with the folder's path in **Name**.
+
 ### Create table
 
 **Create table** opens a dialog. A table made here is managed as files, which the console and the repository both edit. It needs `resource:write`; without it the button is disabled and its tooltip says what is needed.

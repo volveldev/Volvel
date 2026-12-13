@@ -8,8 +8,10 @@ import { ask, failureText, noteWaiting } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import type { SortState } from "../kit/DataTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { bytes, count } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
+import { consoleLink } from "../kit/objects.tsx";
 import { ownedInWord } from "../kit/ownership.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
@@ -516,11 +518,12 @@ function AppList({
   const [built, setBuilt] = useState<"all" | "builder" | "code" | "docs">("all");
   const [sort, setSort] = useState<SortState>();
   const items = list.data?.items ?? [];
+  const folders = useFolders(root, "app", true);
   const shown = items
     .filter(
       (row) =>
         (built === "all" || (row.builtWith ?? "code") === built) &&
-        fuzzy.matches(search, row.title, row.path),
+        fuzzy.matches(search, row.title, row.path, folders.wordsOf(row.path)),
     )
     .sort((a, b) => {
       if (!sort) return 0;
@@ -531,6 +534,14 @@ function AppList({
   return (
     <CollectionView<AppSummary>
       title="Apps"
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        all: list.data?.items,
+        noun: ["app", "apps"],
+        link: consoleLink(root),
+      }}
+      narrowed={shown.length !== items.length || search.trim() !== ""}
       description="What end users and staff can open: apps built in the repository, and apps made in the App Builder. Each has an address here, and can have hostnames of the tenant's own under Domains."
       toolbar={
         <div className="flex flex-wrap items-center gap-3">

@@ -43,3 +43,7 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build, `pnpm docs:check` passes. Second agent, 2026-11-24. Read against `apps/console/src/screens/Execution.tsx` and `Dashboards.tsx` for **Draft, never deployed**; the variable file validates and builds (quickstart run). Holds.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Execution.tsx (Variables, `folders=`); screens/ResourceEditor.tsx (`startPathIn`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

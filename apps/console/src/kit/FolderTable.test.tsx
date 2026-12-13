@@ -1,0 +1,213 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { show } from "../testing.tsx";
+import { FolderTable, useFolders } from "./FolderTable.tsx";
+import { foldersAbove } from "./folderTree.ts";
+
+const root = "/tenants/t1/workspaces/w1";
+const api = `/api/v1${root}`;
+const link = "/t/t1/workspaces/w1";
+
+interface Row {
+  path: string;
+}
+const all: Row[] = [
+  { path: "inventory/low" },
+  { path: "inventory/check" },
+  { path: "inventory/orders/place" },
+  { path: "billing/send" },
+  { path: "reorder" },
+];
+
+const folder = (path: string, title: string | null, more: object = {}) => ({
+  path,
+  name: path.slice(path.lastIndexOf("/") + 1),
+  parent: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
+  title,
+  description: null,
+  icon: null,
+  order: null,
+  key: null,
+  keptIn: null,
+  draft: false,
+  kinds: {},
+  ...more,
+});
+
+let asked: string[] = [];
+beforeEach(() => {
+  asked = [];
+  history.replaceState(null, "", "/");
+  vi.stubGlobal("fetch", async (address: string) => {
+    asked.push(address);
+    const [path, query = ""] = address.split("?");
+    if (path === `${api}/folders`) {
+      const items = [
+        folder("inventory", "Inventory", { order: ["orders"] }),
+        folder("inventory/orders", "Orders"),
+        folder("billing", "Billing"),
+      ];
+      // Without drafts, billing is not there yet: only a draft holds it.
+      return Response.json({
+        items: query.includes("drafts=true")
+          ? items
+          : items.filter((one) => one.path !== "billing"),
+        top: { kinds: {} },
+      });
+    }
+    return Response.json({ items: [] });
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function Harness({ rows = all, narrowed = false }: { rows?: Row[]; narrowed?: boolean }) {
+  const folders = useFolders(root, "script", true);
+  return (
+    <FolderTable<Row>
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        all,
+        noun: ["script", "scripts"],
+        link,
+        newHere: { label: "New script here", start: () => undefined },
+      }}
+      narrowed={narrowed}
+      label="Scripts"
+      rowKey={(row) => row.path}
+      rows={rows}
+      empty={{ title: "No scripts yet" }}
+      columns={[
+        { header: "Script", cell: (row) => <span>{row.path}</span> },
+        { header: "Uses", cell: () => "Nothing outside" },
+      ]}
+    />
+  );
+}
+
+const lines = () =>
+  screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => {
+      const button = row.querySelector<HTMLElement>("[data-folder]");
+      return button ? `[${button.getAttribute("aria-label")}]` : (row.textContent ?? "");
+    });
+
+test("the screen asks for its kind's folders, with drafts and without (#761)", async () => {
+  show(<Harness />);
+  await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  expect(asked).toContain(`${api}/folders?kind=script&drafts=true`);
+  expect(asked).toContain(`${api}/folders?kind=script`);
+});
+
+test("folders are rows that open in place, with their titles, paths and counts, the top last", async () => {
+  show(<Harness />);
+  await screen.findByRole("button", { name: "Billing, folder, 1 script, draft" });
+  await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  expect(lines()).toEqual([
+    "[Billing, folder, 1 script, draft]",
+    "billing/sendNothing outside",
+    "[Inventory, folder, 3 scripts]",
+    "[Orders, folder, 1 script]",
+    "inventory/orders/placeNothing outside",
+    "inventory/lowNothing outside",
+    "inventory/checkNothing outside",
+    "reorderNothing outside",
+  ]);
+  // The path beside the title, in the code face; on a phone a deep one is its last part.
+  const orders = screen.getByRole("button", { name: /^Orders, folder/ });
+  expect(orders.textContent).toContain("inventory/orders");
+  expect(orders.querySelector(".font-mono")).not.toBeNull();
+  // The ⋯ of a folder: Open folder, then New … here.
+  fireEvent.click(screen.getByRole("button", { name: "Actions for the folder inventory" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Open folder",
+    "New script here",
+  ]);
+});
+
+test("a folder closed is kept in the address, so a reload keeps the tree as it was", async () => {
+  show(<Harness />);
+  const inventory = await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  expect(inventory.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(inventory);
+  await waitFor(() => expect(location.search).toBe("?closed=inventory"));
+  expect(screen.queryByText("inventory/low")).toBeNull();
+  // A reload: the same address draws the same tree.
+  cleanup();
+  show(<Harness />);
+  const again = await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  expect(again.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("inventory/low")).toBeNull();
+  expect(screen.getByText("billing/send")).toBeTruthy();
+});
+
+test("by keyboard: Left closes a folder, Right opens it, Left on an item goes to its folder", async () => {
+  show(<Harness />);
+  const inventory = await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  inventory.focus();
+  fireEvent.keyDown(inventory, { key: "ArrowLeft" });
+  await waitFor(() => expect(inventory.getAttribute("aria-expanded")).toBe("false"));
+  fireEvent.keyDown(inventory, { key: "ArrowRight" });
+  await waitFor(() => expect(inventory.getAttribute("aria-expanded")).toBe("true"));
+  // Right on an open folder steps into it: to its first sub-folder.
+  fireEvent.keyDown(inventory, { key: "ArrowRight" });
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Orders, folder, 1 script"),
+  );
+  // Left from an item's first cell goes to its folder.
+  const low = screen.getByText("inventory/low").closest("td") as HTMLElement;
+  low.focus();
+  fireEvent.keyDown(low, { key: "ArrowLeft" });
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Inventory, folder, 3 scripts"),
+  );
+  // Enter on a folder opens and closes it, as a click does.
+  fireEvent.click(inventory);
+  await waitFor(() => expect(inventory.getAttribute("aria-expanded")).toBe("false"));
+});
+
+test("a search shows what it finds in its folders, opened; clearing it returns the tree as it was", async () => {
+  history.replaceState(null, "", "/?closed=inventory");
+  const { rerender } = show(<Harness />);
+  await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  expect(screen.queryByText("inventory/low")).toBeNull();
+  rerender(<Harness rows={[{ path: "inventory/low" }]} narrowed />);
+  expect(await screen.findByText("inventory/low")).toBeTruthy();
+  expect(lines()).toEqual(["[Inventory, folder, 3 scripts]", "inventory/lowNothing outside"]);
+  rerender(<Harness />);
+  await waitFor(() => expect(screen.queryByText("inventory/low")).toBeNull());
+  expect(location.search).toBe("?closed=inventory");
+});
+
+test("on a phone, rows are indented by two steps at most", async () => {
+  const deep = [{ path: "a/b/c/d/e" }];
+  function Deep() {
+    const folders = useFolders(root, "script", false);
+    return (
+      <FolderTable<Row>
+        folders={{ folders, pathOf: (row) => row.path, noun: ["script", "scripts"], link }}
+        label="Scripts"
+        rowKey={(row) => row.path}
+        rows={deep}
+        empty={{ title: "None" }}
+        columns={[{ header: "Script", cell: (row) => row.path }]}
+      />
+    );
+  }
+  show(<Deep />);
+  const d = await screen.findByRole("button", { name: "d, folder, 1 script" });
+  const indent = d.closest("[data-depth]") as HTMLElement;
+  expect(indent.dataset.depth).toBe("3");
+  expect(indent.style.getPropertyValue("--phone-depth")).toBe("2");
+  // The phone's path: its last part after "…".
+  expect(d.textContent).toContain("…/d");
+  expect(d.textContent).toContain("a/b/c/d");
+  expect(foldersAbove("a/b/c/d/e")).toHaveLength(4);
+});

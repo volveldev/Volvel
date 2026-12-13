@@ -74,3 +74,7 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build, `pnpm docs:check` passes. Second agent, 2026-11-24. The quoted group text is in `apps/console/src/screens/Execution.tsx`; the file name `<path>.connection_group.yaml` is the one the schema `connection_group.v1` and a built example use (see connections-in-scripts). Holds.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Execution.tsx (Connections, `folders=`); screens/ConnectionWizard.tsx (`startIn`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

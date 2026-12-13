@@ -143,11 +143,13 @@ test("dashboards are listed with whose they are, and one the workspace keeps say
   routes[`POST ${api}/dashboards`] = () => [201, { ...mine, id: "d9", title: "Returns" }];
   show(<Dashboards root={root} link="/t/t1/workspaces/w1" />);
   const rows = await screen.findAllByRole("row");
-  expect(within(rows[1] as HTMLElement).getByText("Resource")).toBeTruthy();
-  expect(within(rows[1] as HTMLElement).getByText("The workspace's")).toBeTruthy();
-  expect(within(rows[2] as HTMLElement).getByText("Yours")).toBeTruthy();
-  expect(within(rows[2] as HTMLElement).getByText("Only you")).toBeTruthy();
-  expect(within(rows[3] as HTMLElement).getByText("Alice")).toBeTruthy();
+  // The one the workspace keeps is in its folder (#764); a member's own are in none, after it.
+  expect(within(rows[1] as HTMLElement).getByRole("button", { name: /^boards, folder/ })).toBeTruthy();
+  expect(within(rows[2] as HTMLElement).getByText("Resource")).toBeTruthy();
+  expect(within(rows[2] as HTMLElement).getByText("The workspace's")).toBeTruthy();
+  expect(within(rows[3] as HTMLElement).getByText("Yours")).toBeTruthy();
+  expect(within(rows[3] as HTMLElement).getByText("Only you")).toBeTruthy();
+  expect(within(rows[4] as HTMLElement).getByText("Alice")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
   await answer("Create dashboard", "Returns");
   // A new one opens ready to be added to.

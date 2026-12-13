@@ -18,6 +18,7 @@ import { useMay } from "../kit/Can.tsx";
 import { type CollectionColumn, CollectionView } from "../kit/CollectionView.tsx";
 import { Current } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { ago, stamp } from "../kit/format.ts";
 import { FilterChips, HeadNote, Inspector, KeyValues, NextStep } from "../kit/layout.tsx";
 import { triggerKey } from "../kit/objects.tsx";
@@ -262,8 +263,11 @@ export function TriggersWorkbench({
   const [chosen, choose] = useQueryValue("trigger");
   const items = list.data?.items ?? [];
   const types = [...new Set(items.map((one) => one.type))];
+  // A flow's own trigger is in its flow's folder.
+  const folders = useFolders(root, "trigger,schedule,flow", !production);
   // Found by name, by what it runs and by its kind, in the list's own order (#734).
   const search = useListSearch(items, [
+    (one) => folders.wordsOf(one.path),
     "path",
     "node",
     "script",
@@ -443,6 +447,23 @@ export function TriggersWorkbench({
         )}
       </Closing>
       <CollectionView
+        folders={{
+          folders,
+          pathOf: (row) => row.path,
+          all: list.data?.items,
+          noun: ["trigger", "triggers"],
+          link,
+          ...(production
+            ? {}
+            : {
+                newHere: {
+                  label: "New trigger here",
+                  start: (folder: string) =>
+                    navigate(`${link}/resources/new/trigger?in=${encodeURIComponent(folder)}`),
+                },
+              }),
+        }}
+        narrowed={rows.length !== items.length || search.searching}
         actions={newTrigger}
         needs={{ base: root, permission: "resource:write", what: "the triggers" }}
         title="Triggers"

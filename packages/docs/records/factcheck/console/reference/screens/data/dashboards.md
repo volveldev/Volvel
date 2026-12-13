@@ -33,3 +33,7 @@ Labels, quoted messages and limits of the page were swept against the console an
 - fault fixed (fc): the names are kept as written, confirmed in the code; the page no longer says lower case.
 - Kept as a resource, removed ("Removing" and the notice), kept again, renamed (Name and path, page moved to the new address with "A draft renames … to …"), and a draft clash in the editor ("Not saved: someone else saved this dashboard"; **Copy what I wrote** and **Load their version** are offered in the dashboard editor).
 - Walked at 390 and dark: list, dashboard, Share and editor have no horizontal overflow.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Dashboards.tsx (`FolderTable`, `pathOf` gives "" for a member's own) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

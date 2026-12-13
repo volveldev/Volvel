@@ -26,6 +26,12 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Secret** | What the source keeps sealed for how it signs in: **Password stored**, **Client secret stored** or **Certificate stored**; **None** when it is connected without one; **None needed** for the worker's Azure identity; empty when it is not connected. The secret itself is never shown. |
 | **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. A source reached by workers only shows **Not checked** while no worker of its pool is online ("No worker of the "<pool>" pool online since <time>", or "…has ever connected"), or when no worker took its last check: not checked is not failing. A failure found before is said under it, as "Failing before: <reason>". |
 
+### Folders
+
+The list shows the data sources in the workspace's folders. A folder is a part of a path: the data source `lab/results` is in the folder `lab`. Each folder is a row with its icon, its title, its path and the number of data sources in it. A folder without a title shows the last part of its path. A folder that holds no data sources is not in the list. The data sources that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the data sources that match in their folders, and it finds a data source by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **Declare source here**.
+
 ### Row actions
 
 | Action | Shown for | What it does |

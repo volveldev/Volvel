@@ -61,6 +61,7 @@ import { type Needs, useMay, useNeeds } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { count, counted } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
@@ -1892,9 +1893,17 @@ interface TableSummary extends MaybeDerived {
 }
 
 export function Tables({ root, link }: { root: string; link: string }) {
+  const folders = useFolders(root, "table", true);
   return (
     <ListScreen<TableSummary>
       title="Tables"
+      folders={{
+        folders,
+        pathOf: (row) => row.name,
+        noun: ["table", "tables"],
+        link,
+        newField: "name",
+      }}
       search={{
         label: "Find a table",
         placeholder: "Find by name or description",
@@ -4138,9 +4147,25 @@ export function Sources({ root, link }: { root: string; link: string }) {
     permission: "resource:write",
     what: "this workspace's data sources",
   });
+  const folders = useFolders(root, "data_source", true);
   return (
     <ListScreen<SourceBinding>
       title="Data sources"
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        noun: ["data source", "data sources"],
+        link,
+        ...(declare.can
+          ? {
+              newHere: {
+                label: "Declare source here",
+                start: (folder) =>
+                  navigate(`${link}/resources/new/data_source?in=${encodeURIComponent(folder)}`),
+              },
+            }
+          : {}),
+      }}
       search={{
         label: "Find a data source",
         placeholder: "Find by path or description",
