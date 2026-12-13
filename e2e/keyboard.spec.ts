@@ -1,4 +1,4 @@
-import { ownMember, signInAs } from "./as.ts";
+import { forgetColumnWidths, ownMember, signInAs } from "./as.ts";
 import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -56,6 +56,8 @@ test("a failed run is opened from the runs list, and access is given, from the k
     await browser.newContext({ viewport: { width: 1440, height: 900 } })
   ).newPage();
   await signInAs(page, "operator");
+  // The runs list as the console draws it, whatever widths another spec kept (#781).
+  await forgetColumnWidths(page, "runs");
   const tenant = await call(page, "POST", "/tenants", { slug: `keys-${stamp}`, name: "Keys" });
   await call(page, "POST", `/tenants/${tenant.id}/access-grants`, {
     reason: "The keyboard e2e test",
@@ -94,7 +96,12 @@ test("a failed run is opened from the runs list, and access is given, from the k
   const grid = page.getByRole("grid", { name: "Runs" });
   await expect(grid.getByRole("row").nth(1)).toBeVisible({ timeout: 30_000 });
   await tabTo(page, () => grid.evaluate((element) => element.contains(document.activeElement)));
+  // Tab may stop on a column's resize handle in the heading: Down goes on to the rows. The grid
+  // moves the focus a frame later, so Enter waits for it to be on the row.
   await page.keyboard.press("ArrowDown");
+  await expect
+    .poll(() => grid.evaluate(() => Boolean(document.activeElement?.closest("tr[data-row]"))))
+    .toBe(true);
   await page.keyboard.press("Enter");
   // Enter opens the run beside the list, in the address, with why it failed.
   await expect(page).toHaveURL(new RegExp(`[?&]run=${run}`));

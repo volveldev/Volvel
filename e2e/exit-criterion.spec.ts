@@ -500,7 +500,12 @@ test("she publishes an app over a table, and two groups of end users see it diff
 
   // Shared with every end user, from the apps screen.
   await ada.goto(`${link}/apps`);
-  await ada.getByRole("row", { name: /Bills desk/ }).click();
+  // The app's name, not the middle of its row: there, the published app's address can be under
+  // the pointer, and a click on it opens the app rather than the row (#781).
+  await ada
+    .getByRole("row", { name: /Bills desk/ })
+    .getByText("Bills desk", { exact: true })
+    .click();
   await ada
     .getByRole("complementary", { name: "The chosen app" })
     .getByRole("button", { name: "Share" })

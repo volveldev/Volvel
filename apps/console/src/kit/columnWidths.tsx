@@ -137,8 +137,10 @@ export function headingMinimum(heading: Element): number {
 
 /**
  * The handle on a heading's right edge, inside the heading so it draws past nothing (#735): a thin
- * line shown on hover and focus. Dragged, it sets the column's width; by keyboard, Left and Right move it 16 px (Shift: 64); a double click,
- * or Enter, fits the column to its widest cell. It sits in a heading that is `relative`.
+ * line shown on hover and focus. Dragged, it sets the column's width; by keyboard, Left and Right
+ * move it 16 px (Shift: 64), and Home makes it as narrow as its heading allows. A double click fits
+ * the column to its widest cell. Enter does nothing, and Up and Down go on to the table's rows. It
+ * sits in a heading that is `relative`.
  */
 export function ResizeHandle({
   heading,
@@ -204,10 +206,11 @@ export function ResizeHandle({
           : event.key === "Home"
             ? 0
             : undefined;
+    // Enter does nothing here (#781): a person tabbing to a row passes the handles, and Enter on
+    // the way would change a column and keep the width. A double click fits the column.
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      onFit();
       return;
     }
     if (to === undefined) return;

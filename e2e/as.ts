@@ -116,6 +116,26 @@ export async function signInAs(page: Page, who: string, password?: string) {
   await page.goto("/");
 }
 
+/**
+ * Forgets the column widths the signed-in person kept for the console's tables (#781): every
+ * table's, or one table's (`runs`). Widths are kept per person, so a width one spec keeps would
+ * be on the screens of the next spec signed in as the same person. `page` is on the console.
+ */
+export async function forgetColumnWidths(page: Page, table?: string) {
+  await page.evaluate(async (only) => {
+    const kept = await fetch("/api/v1/me/preferences");
+    if (!kept.ok) throw new Error(`GET /me/preferences: ${kept.status}`);
+    const { items } = (await kept.json()) as { items: { key: string }[] };
+    for (const { key } of items) {
+      if (only ? key !== `columns:console/${only}` : !key.startsWith("columns:console/")) continue;
+      const gone = await fetch(`/api/v1/me/preferences/${encodeURIComponent(key)}`, {
+        method: "DELETE",
+      });
+      if (!gone.ok) throw new Error(`DELETE /me/preferences/${key}: ${gone.status}`);
+    }
+  }, table);
+}
+
 const TENANT_ADMIN = "00000000-0000-7000-8000-000000000002";
 
 /**
