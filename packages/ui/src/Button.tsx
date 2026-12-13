@@ -22,6 +22,8 @@ import { Tooltip } from "./Tooltip.tsx";
  * `IconButton`, or `iconClassesOf` for a trigger the kit draws itself. Its icon alone says it is a
  * button, and a strip of outlined squares (the ⋯ menus, ✕, the toolbars) is noise beside the
  * buttons with words. It shows its edge when it is pointed at, open or pressed.
+ * The one exception (owner, 2026-12-13): the flow canvas's round + on an edge ("Add a step
+ * between …") keeps its ring, as it sits on a line, not a surface, and the ring makes it a control.
  */
 const styles = {
   primary:
