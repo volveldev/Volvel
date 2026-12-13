@@ -331,7 +331,7 @@ test("steps are duplicated, copied into another flow, and a renamed case keeps i
   await canvas.getByText("totals", { exact: true }).click();
   await canvas.getByText("check", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByRole("region", { name: "The chosen steps" })).toContainText(
-    "2 steps chosen",
+    "2 steps selected",
   );
   await page.keyboard.press("ControlOrMeta+d");
   await expect(canvas.getByText("check_2", { exact: true })).toBeVisible();
