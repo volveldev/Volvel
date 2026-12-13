@@ -129,6 +129,32 @@ describe("a console table's column widths", () => {
     expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
   });
 
+  test("Reset widths is above the table, its line keeps its height, and pressing it leaves the focus on the first handle (#787)", async () => {
+    const { container } = render(table());
+    const line = container.querySelector("[data-reset-widths]") as HTMLElement;
+    const grid = screen.getByRole("grid");
+    // The line is there before a width is changed, empty, so the table does not move.
+    expect(line).toBeTruthy();
+    expect(line.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.className).toContain("h-9");
+    expect(line.className).toContain("md:px-6");
+    expect(line.textContent).toBe("");
+    fireEvent.keyDown(handle("Key"), { key: "ArrowRight" });
+    const reset = screen.getByRole("button", { name: "Reset widths" });
+    expect(line.contains(reset)).toBe(true);
+    // Before the table in the tab order.
+    expect(
+      reset.compareDocumentPosition(handle("Path")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    reset.focus();
+    await act(async () => {
+      fireEvent.click(reset);
+    });
+    expect(widths()).toBeUndefined();
+    expect(container.querySelector("[data-reset-widths]")).toBe(line);
+    expect(document.activeElement).toBe(handle("Path"));
+  });
+
   test("a column added later takes its default width", () => {
     render(table());
     const from = Number(handle("Path").getAttribute("aria-valuenow"));

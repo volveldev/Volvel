@@ -1,7 +1,9 @@
+import { Button } from "@volvel/ui";
 import { columnsKey, type KeptColumns } from "@volvel/widgets";
 import {
   type KeyboardEvent,
   type PointerEvent,
+  type RefObject,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -247,6 +249,45 @@ export function ResizeHandle({
         aria-hidden="true"
         className="my-1 w-px bg-line-strong opacity-0 transition-opacity motion-fast group-hover/handle:w-0.5 group-hover/handle:bg-action group-hover/handle:opacity-100 group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus group-focus-visible/handle:opacity-100 [th:hover_&]:opacity-100"
       />
+    </div>
+  );
+}
+
+/**
+ * The line above a table whose columns a person can resize (#787): **Reset widths**, at the left
+ * with the first column, once a width was changed. The line keeps its height when the button is
+ * not there, so the table does not move when it shows or goes. Pressed, the focus goes to the first
+ * column's handle, which stays, and not to the top of the page. Every resizable table draws it
+ * the same way: `DataTable` and a model's columns. Under 640 px there are no handles, and no line.
+ */
+export function ResetWidthsLine({
+  changed,
+  onReset,
+  table,
+  inset = "px-4 md:px-6",
+}: {
+  /** A width was changed: the button shows. */
+  changed: boolean;
+  onReset: () => void;
+  /** The table, for its first handle. */
+  table: RefObject<HTMLElement | null>;
+  /** The left padding of the table's first cells, so the button lines up with their text. */
+  inset?: string;
+}) {
+  return (
+    <div data-reset-widths="" className={`flex h-9 items-center max-sm:hidden ${inset}`}>
+      {changed ? (
+        <Button
+          size="small"
+          variant="quiet"
+          onClick={() => {
+            table.current?.querySelector<HTMLElement>("[data-resize-handle]")?.focus();
+            onReset();
+          }}
+        >
+          Reset widths
+        </Button>
+      ) : null}
     </div>
   );
 }
