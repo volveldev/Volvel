@@ -408,12 +408,12 @@ function ReviewStep({
                       Delete {draftsWord(picked.length)}
                     </Button>
                     <Button size="small" variant="quiet" onClick={() => setChosen(new Set())}>
-                      Select none
+                      Clear
                     </Button>
                   </>
                 ) : (
                   <span className="text-meta text-ink-subtle">
-                    Select drafts to deploy or delete only those.
+                    Select drafts to deploy or delete
                   </span>
                 )}
               </span>
@@ -487,7 +487,7 @@ function ReviewStep({
                                 variant="quiet"
                                 onClick={() => setHistory(row.path)}
                               >
-                                <History aria-hidden="true" size={14} /> Earlier
+                                <History aria-hidden="true" size={14} /> History
                               </Button>
                               <Button
                                 size="small"

@@ -155,7 +155,7 @@ export function TableDraftNotice({
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <Button size="small" variant="quiet" onClick={() => setHistory(true)}>
-            <History aria-hidden="true" size={14} /> Earlier versions
+            <History aria-hidden="true" size={14} /> History
           </Button>
           <RemoveDraftButton
             root={root}

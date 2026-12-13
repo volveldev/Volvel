@@ -488,7 +488,7 @@ test("one bar over the list chooses all drafts or none, and each kind's heading 
 
   // Choose none clears the choice too.
   fireEvent.click(scripts);
-  fireEvent.click(screen.getByRole("button", { name: "Select none" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(scripts.checked).toBe(false);
-  expect(screen.queryByRole("button", { name: "Select none" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 });

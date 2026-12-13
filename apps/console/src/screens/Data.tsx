@@ -759,7 +759,7 @@ function RowsBrowser(
             {checked.size === 1 ? "Delete the row" : `Delete ${checked.size} rows`}
           </Button>
           <Button size="small" variant="quiet" onClick={() => setChecked(new Set())}>
-            Select none
+            Clear
           </Button>
         </div>
       ) : null}

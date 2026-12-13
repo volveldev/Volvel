@@ -39,7 +39,7 @@ A bar sits at the top of the list, under the stepper. It stays in view while the
 | Check box **Select all N** | Selects every draft. When some drafts are selected, the box shows a dash (mixed), and a click selects all of them. When all are selected, a click selects none. |
 | "N selected" | How many drafts are selected. Not shown when none is selected. |
 | **Delete N drafts** | With some drafts selected. Asks "Delete N drafts?" and deletes them, 100 at a time. Then it says "N drafts deleted." |
-| **Select none** | With some drafts selected. Clears the selection. |
+| **Clear** | With some drafts selected. Clears the selection. |
 
 The choice clears after a deploy or a delete, and after a reload.
 
@@ -53,7 +53,7 @@ Drafts are grouped under a heading for their kind. Each heading has a check box,
 | The path | A link to the draft's editor. A kind with no editor of its own opens its screen, or the Resources list. A removed resource has no link. |
 | A tag | **New**, **Changed**, **Removed**, **Takes over from code** or **Renamed**. A renamed draft also says "from" and the path it had. |
 | "saved … ago" | When the draft was last saved. |
-| **Earlier** | Opens the sheet of earlier saves of this draft. |
+| **History** | Opens the sheet of earlier saves of this draft. |
 | **Delete draft** | Asks "Delete the draft of *path*?" and says what happens: "*path* goes back to its deployed version. A copy of the draft stays in its history." For a new resource it says "*path* has no deployed version, so it is not created." **Delete draft** in the confirmation deletes the draft. |
 | Lines of text | What the change does, in plain words: "A new variable.", "Changes who sees which rows." A renamed resource is described against what runs, not as new. |
 
@@ -75,7 +75,7 @@ When it works, the screen moves to **Deploy to dev**, and a message says "Deploy
 
 ### Earlier saves of a draft
 
-**Earlier** opens the sheet "Earlier versions of *path*": "Each save keeps what it replaced. Restoring one makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Restore**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
+**History** opens the sheet "History of *path*": "Each save keeps what it replaced. Restoring one makes it the draft again." Each row says "Revision N", with a **Deleted** tag for a draft that was deleted, when it was saved, and **Restore**. A draft with no earlier save says "No earlier versions yet." The newest 30 saves of each resource are kept.
 
 ### States of the step
 

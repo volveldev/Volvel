@@ -1056,6 +1056,8 @@ test("no button says a word the verb list replaced (#753)", () => {
       /^Choose\b(?! a new password)|\bChoose (?!a new password)(all|none|every|the|a|an|one|row)\b|\d chosen$|\} chosen\b/,
       "Select",
     ],
+    [/^(Select|Choose) none$/, "Clear"],
+    [/^Earlier( versions)?$/, "History"],
     [/\bCheck (every row|the row|row \$\{)|\bUncheck all\b|\brows? checked\b/, "Select"],
     [/^Pick$|\bPick (a|an|one of) /, "Select"],
     [/^Make (a|an|the|new|recovery|link)\b/, "Create"],

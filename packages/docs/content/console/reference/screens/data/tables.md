@@ -110,7 +110,7 @@ The **Keys** popover lists the main keys. Beyond them: Home and End go to the fi
 
 ### The checked rows bar
 
-When rows are selected, a bar says "N rows selected" and offers **Delete N rows** (**Delete the row** for one) and **Select none**. It asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
+When rows are selected, a bar says "N rows selected" and offers **Delete N rows** (**Delete the row** for one) and **Clear**. It asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
 
 ### The Row inspector
 

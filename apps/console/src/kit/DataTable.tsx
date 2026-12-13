@@ -657,7 +657,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             <span className="text-meta font-medium">{kept?.size} selected</span>
             {batch(new Set(kept))}
             <Button size="small" variant="quiet" onClick={() => onCheck?.(new Set())}>
-              Select none
+              Clear
             </Button>
           </div>
         ) : null}

@@ -43,7 +43,8 @@ These rules are for a button, a menu item, a row action, a command in the comman
    | **Cancel** | Closes a dialog or a form, and nothing changes. | |
    | **Close** | Closes a panel or a sheet. Nothing is lost. | |
    | **Select** | Picks one thing, or many, in a list or with a check box. A box that picks every row says **Select all**, or **Select all** and the category: **Select all models**. A row's box says **Select** and the row: "Select reports/visits". The count says "3 selected". | Choose, Check, Pick |
-   | **Select none** | Clears the selection. | Clear (for a selection), Choose none |
+   | **Clear** | Clears the selection. Use it only for a selection. | Select none, Choose none |
+   | **History** | Opens the earlier versions of a draft. | Earlier |
    | **Open** | Shows a thing on its own screen. | View, See |
    | **Edit** | Opens a thing to change it. | |
    | **Try again** | Asks again for what could not be loaded, found or sent. | Look again |
