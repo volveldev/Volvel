@@ -786,6 +786,69 @@ describe("models", () => {
     expect(readFileSync(join(dir, "platform/sales/pipeline.yaml"), "utf8")).toBe(pipeline);
   });
 
+  test("upgrade moves each docs folder's index.md frontmatter into its folder.yaml and says how many; the build warns until it has (decision 0031)", async () => {
+    const dir = await repository(source);
+    const files: Record<string, string> = {
+      "platform/handbook.app.yaml":
+        "schemaVersion: 1\nbody:\n  title: Handbook\n  docs: handbook\n",
+      "platform/docs/handbook/index.md":
+        "---\ntitle: Handbook\ndescription: How we work.\npages:\n  - desk\n---\n\nStart here.\n",
+      "platform/docs/handbook/desk/index.md":
+        "---\ntitle: Welcome to the desk\nicon: clipboard-list\ntype: how-to\npages: [b, a]\n---\n\nThe desk.\n",
+      "platform/docs/handbook/desk/folder.yaml":
+        "# Ours\ntitle: Front desk\nschemaVersion: 1\nbody: {}\n",
+      "platform/docs/handbook/desk/a.md": "---\ntitle: Alpha\n---\n\nA.\n",
+      "platform/docs/handbook/desk/b.md": "---\ntitle: Beta\n---\n\nB.\n",
+    };
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), text);
+    }
+    const before = await buildRepository({ directory: dir });
+    expect(before.warnings).toContain(
+      "handbook/index (doc): handbook/index.md says pages:. Folder order is now in handbook/folder.yaml. Run volvel upgrade to move it.",
+    );
+    expect(before.warnings).toContain(
+      "handbook/desk/index (doc): handbook/desk/index.md says icon:. A folder's icon is now in handbook/desk/folder.yaml. Run volvel upgrade to move it.",
+    );
+    const said = async (args: string[]) => {
+      const out: string[] = [];
+      const io = { out: (line: string) => out.push(line), err: () => {}, env: {} };
+      expect(await run(["upgrade", ...args, "--dir", dir], io as never)).toBe(0);
+      return out.join("\n");
+    };
+    const dry = await said(["--dry-run"]);
+    expect(dry).toContain(
+      "The title, description, icon and order of 2 docs folders would move from index.md into folder.yaml (nothing was changed):",
+    );
+    expect(readFileSync(join(dir, "platform/docs/handbook/index.md"), "utf8")).toBe(
+      files["platform/docs/handbook/index.md"],
+    );
+    expect(await said([])).toContain(
+      "Moved the title, description, icon and order of 2 docs folders from index.md into folder.yaml:",
+    );
+    expect(readFileSync(join(dir, "platform/docs/handbook/folder.yaml"), "utf8")).toBe(
+      "title: Handbook\nschemaVersion: 1\nbody:\n  description: How we work.\n  order:\n    - desk\n",
+    );
+    expect(readFileSync(join(dir, "platform/docs/handbook/index.md"), "utf8")).toBe(
+      "Start here.\n",
+    );
+    // A folder.yaml that was there keeps what it said, and its comment. The page keeps its own
+    // title, which is not the folder's.
+    expect(readFileSync(join(dir, "platform/docs/handbook/desk/folder.yaml"), "utf8")).toBe(
+      "# Ours\ntitle: Front desk\nschemaVersion: 1\nbody:\n  icon: clipboard-list\n  order:\n    - b\n    - a\n",
+    );
+    expect(readFileSync(join(dir, "platform/docs/handbook/desk/index.md"), "utf8")).toBe(
+      "---\ntitle: Welcome to the desk\ntype: how-to\n---\n\nThe desk.\n",
+    );
+    const after = await buildRepository({ directory: dir });
+    expect(after.warnings.filter((one) => one.includes("index.md says"))).toEqual([]);
+    expect(
+      after.bundle.manifests.filter((one) => one.kind === "folder").map((one) => one.path),
+    ).toEqual(expect.arrayContaining(["handbook/folder", "handbook/desk/folder"]));
+    expect(await said([])).toContain("Nothing to upgrade");
+  });
+
   test("a problem in a model's file is said on its line, and one in code on its SQL's line", async () => {
     const { problems } = await build(
       {

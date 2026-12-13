@@ -1,0 +1,7 @@
+title: Access
+schemaVersion: 1
+body:
+  description: How to get an operator back into an instance.
+  icon: shield
+  order:
+    - recover-an-operator

@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: Setting up a workspace's connections.
+  order:
+    - set-up-a-connection

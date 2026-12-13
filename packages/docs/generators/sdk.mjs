@@ -139,7 +139,7 @@ export function sdkFiles() {
     page(
       {
         title: "The SDK",
-        pages: entries.map((entry) => slugOf(entry.specifier)),
+        order: entries.map((entry) => slugOf(entry.specifier)),
         description:
           "Every export of the packages a repository and a widget pack are written against.",
       },

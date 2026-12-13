@@ -1,0 +1,8 @@
+title: People and access
+schemaVersion: 1
+body:
+  description: How roles, bindings and scopes decide what someone may do, and what waits for a second person.
+  icon: users
+  order:
+    - how-access-works
+    - second-person-approval

@@ -1,0 +1,9 @@
+title: Tutorials
+schemaVersion: 1
+body:
+  description: Learn Volvel by building something small, from start to a result you can see.
+  order:
+    - your-first-table
+    - your-first-script
+    - your-first-approval-flow
+    - your-first-app

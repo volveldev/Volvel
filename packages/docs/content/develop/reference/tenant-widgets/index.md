@@ -1,12 +1,3 @@
----
-title: Widgets of your own
-icon: puzzle
-description: The frame a tenant's widget runs in and the package its view is written with, and what a view is given.
-pages:
-  - the-widget-frame
-  - what-a-view-is-given
----
-
 What a widget written for a tenant is made of. The fields of its definition are on [the widget kind](../kinds/widget); the widgets Volvel ships are under [Widgets](../widgets/index).
 
 - [The widget frame](the-widget-frame): `@volvel/widget-frame`, the messages between frame and page, the theme variables and the limits.

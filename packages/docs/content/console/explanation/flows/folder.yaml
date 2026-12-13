@@ -1,0 +1,8 @@
+title: Flows
+schemaVersion: 1
+body:
+  description: How a flow runs, and why it behaves as it does.
+  icon: route
+  order:
+    - how-a-flow-runs
+    - how-the-editor-checks-a-flow

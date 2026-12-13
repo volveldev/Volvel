@@ -1,0 +1,6 @@
+title: Fernhill handbook
+schemaVersion: 1
+body:
+  description: How the front desk books, checks in and bills, at every clinic.
+  order:
+    - front-desk

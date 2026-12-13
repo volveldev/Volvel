@@ -1,0 +1,15 @@
+title: Explanation
+schemaVersion: 1
+body:
+  description: Why the console's parts work the way they do.
+  order:
+    - how-tables-work
+    - flows
+    - pipelines
+    - docs
+    - app-builder
+    - operate
+    - configure
+    - widgets
+    - releases
+    - queries

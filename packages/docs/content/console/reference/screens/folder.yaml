@@ -1,0 +1,11 @@
+title: Screens
+schemaVersion: 1
+body:
+  description: What each screen of the console shows and does, by area.
+  order:
+    - home
+    - account
+    - build
+    - operate
+    - data
+    - configure

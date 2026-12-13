@@ -1,0 +1,7 @@
+title: Assistant
+schemaVersion: 1
+body:
+  description: How to ask the AI assistant a question, let it read or change things for you, and confirm or decline what it proposes.
+  icon: sparkles
+  order:
+    - ask-the-assistant

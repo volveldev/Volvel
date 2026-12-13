@@ -1,0 +1,10 @@
+title: Console
+schemaVersion: 1
+body:
+  description: What each screen of the console shows and does.
+  icon: layout-dashboard
+  order:
+    - tutorials
+    - how-to
+    - reference
+    - explanation

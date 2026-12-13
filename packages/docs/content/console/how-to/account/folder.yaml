@@ -1,0 +1,8 @@
+title: Account
+schemaVersion: 1
+body:
+  description: How to change your password, end sessions and make an API key.
+  icon: user
+  order:
+    - change-password-and-end-sessions
+    - make-an-api-key

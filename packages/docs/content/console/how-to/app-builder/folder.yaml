@@ -1,0 +1,10 @@
+title: App Builder
+schemaVersion: 1
+body:
+  description: How to make an app in the console, lay out its pages, set the phone layout, publish it and take over one the repository manages.
+  order:
+    - make-an-app
+    - lay-out-a-page
+    - set-the-phone-layout
+    - publish-an-app
+    - take-over-a-repository-app

@@ -1,0 +1,10 @@
+title: Start here
+schemaVersion: 1
+body:
+  description: The ideas the rest of the help uses.
+  icon: compass
+  order:
+    - tutorials
+    - how-to
+    - reference
+    - explanation

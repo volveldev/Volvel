@@ -1,0 +1,26 @@
+title: Tenant
+schemaVersion: 1
+body:
+  description: People, access, and how a tenant's work is delivered.
+  icon: building-2
+  order:
+    - overview
+    - workspaces
+    - approvals
+    - members
+    - end-users
+    - service-accounts
+    - operator-access
+    - single-sign-on
+    - branding
+    - domains
+    - repository
+    - workers
+    - audit-log
+    - retention
+    - assistant
+    - export
+    - groups
+    - roles
+    - access
+    - access-changes

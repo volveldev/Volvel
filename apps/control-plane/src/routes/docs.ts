@@ -4,6 +4,9 @@ import {
   buildSearchIndex,
   type DocsApp,
   FEEDBACK_TABLE,
+  FOLDER_KIND,
+  type FolderInfo,
+  folderInfoOf,
   loadSearchIndex,
   readPage,
   urlOf,
@@ -25,7 +28,8 @@ const PageSummary = Type.Object({
   title: Type.String(),
   description: NullableString,
   pages: Type.Union([Type.Array(Type.String()), Type.Null()], {
-    description: "For a folder's own page: the order of what is in the folder, by name.",
+    description:
+      "Before 0.13, a folder's own page could say the order of what is in the folder, by name. It is now `order` in the folder's file (`folders`). Null when the page says none.",
   }),
   topic: NullableString,
   app: Type.Union([Type.String(), Type.Null()], {
@@ -68,6 +72,32 @@ const PageSummary = Type.Object({
       short: Type.String(),
     }),
   ),
+});
+
+const State = Type.Union(
+  [Type.Literal("deployed"), Type.Literal("changed"), Type.Literal("new"), Type.Literal("removed")],
+  { description: "As a page's: whether a draft makes it, changes it or removes it." },
+);
+
+const FolderFile = Type.Object({
+  path: Type.String({
+    description:
+      "The folder's path: `handbook/support`. Its file's resource path is `<path>/folder`.",
+  }),
+  title: NullableString,
+  description: NullableString,
+  icon: NullableString,
+  order: Type.Union([Type.Array(Type.String()), Type.Null()], {
+    description: "The order of what is in the folder, by name. Null when the file says none.",
+  }),
+  state: State,
+  file: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "For a file kept in the repository: where it is. It is the repository's to change.",
+  }),
+  revision: Type.Union([Type.Integer(), Type.Null()], {
+    description: "The draft's revision, to send back with a save. Null while there is no draft.",
+  }),
 });
 
 const Table = Type.Object({
@@ -129,11 +159,25 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     const working = (workspaceId: string) => workingDocs(db, workspaceId);
 
-    function summary(one: WorkingResource, apps: readonly DocsApp[]): Static<typeof PageSummary> {
+    /** Each folder's file that is not being removed, by the folder's path. */
+    const filesOf = (resources: readonly WorkingResource[]) =>
+      new Map(
+        resources
+          .filter((one) => one.kind === FOLDER_KIND && one.state !== "removed")
+          .map((one) => [one.path.slice(0, -"/folder".length), folderInfoOf(one)] as const),
+      );
+
+    function summary(
+      one: WorkingResource,
+      apps: readonly DocsApp[],
+      folders: ReadonlyMap<string, FolderInfo>,
+    ): Static<typeof PageSummary> {
       const source = String((one.body as { source?: unknown }).source ?? "");
       const home = appOf(apps, one.path);
       const inApp = home ? one.path.slice(home.docs.length + 1) : one.path;
-      const { entry } = readPage(inApp, source);
+      // A folder's own page that gives no title takes its folder's.
+      const folder = folders.get(one.path.split("/").slice(0, -1).join("/"));
+      const { entry } = readPage(inApp, source, folder ? { folder } : {});
       const headings: string[] = [];
       for (const { node } of walk(entry.tree)) if (node.type === "heading") headings.push(node.id);
       return {
@@ -180,6 +224,10 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "The paths of deployed apps that a draft removes. A deploy of the documentation carries them, with the pages that go with them.",
               }),
               pages: Type.Array(PageSummary),
+              folders: Type.Array(FolderFile, {
+                description:
+                  "The files of the folders that hold pages (decision 0031): each folder's title, description, icon and order.",
+              }),
               issues: Type.Array(
                 Type.Object({
                   app: Type.String(),
@@ -254,6 +302,14 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .map((one) => [one.path, one.body as Record<string, unknown>]),
         );
         const live = resources.filter((one) => one.state !== "removed");
+        const files = filesOf(resources);
+        // The folders that hold a page, at any depth, and the folders the docs apps serve.
+        const docFolders = new Set<string>(apps.map((one) => one.docs));
+        for (const one of resources) {
+          if (one.kind !== "doc") continue;
+          const parts = one.path.split("/");
+          for (let n = 1; n < parts.length; n++) docFolders.add(parts.slice(0, n).join("/"));
+        }
         const issues = apps.flatMap((one) =>
           buildDocs(kernel.config, one, live)
             .issues.filter((issue) => PRODUCT_CLASHES.includes(issue.code))
@@ -285,7 +341,28 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }),
           pages: resources
             .filter((one) => one.kind === "doc")
-            .map((one) => summary(one, apps))
+            .map((one) => summary(one, apps, files))
+            .sort((a, b) => a.path.localeCompare(b.path)),
+          folders: resources
+            .filter((one) => one.kind === FOLDER_KIND)
+            .flatMap((one) => {
+              const path = one.path.slice(0, -"/folder".length);
+              // Only the files of folders of pages: another folder's title is not the documentation's.
+              if (!docFolders.has(path)) return [];
+              const info = folderInfoOf(one);
+              return [
+                {
+                  path,
+                  title: info.title ?? null,
+                  description: info.description ?? null,
+                  icon: info.icon ?? null,
+                  order: info.order ?? null,
+                  state: one.state,
+                  file: one.file,
+                  revision: one.revision,
+                },
+              ];
+            })
             .sort((a, b) => a.path.localeCompare(b.path)),
           tables: seen.sort((a, b) => a.path.localeCompare(b.path)),
         };
@@ -325,7 +402,7 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const found = resources.find((one) => one.kind === "doc" && one.path === path);
         if (!found) throw notFound(`The page at ${path}`);
         return {
-          page: summary(found, apps),
+          page: summary(found, apps, filesOf(resources)),
           source: String((found.body as { source?: unknown }).source ?? ""),
           revision: found.revision,
           deployedSource: found.deployed

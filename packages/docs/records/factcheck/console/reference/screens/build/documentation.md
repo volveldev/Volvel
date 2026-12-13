@@ -69,3 +69,14 @@ Checked by: second agent, 2026-11-24. Run on 8097 (Sandbox, 1440 light and 390 d
 | The page goes in the `changelog/` folder of the top-level folder, or in the `changelog` folder the chosen folder is inside. | ops.ts:147-153; run for both | second agent, 2026-11-24 | holds |
 | "There is already an entry named <name>. Change its title or its name." | ops.ts:163; run | second agent, 2026-11-24 | holds |
 | The page beside the tree draws `::changelog` with the page's own site's entries. | Docs.tsx:1755; model.ts:377-393 | second agent, 2026-11-24 | holds |
+
+
+## Folder files (#762), 2026-12-13
+
+Written by the builder of #762. Checked against the code on the branch feat/762-docs-folder-yaml and by its unit tests.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Edit icon…** on a folder asks for an icon name and saves it in the folder's `folder.yaml`; empty means no icon. | Docs.tsx (`editIcon`); packages/docs-engine/src/ops.ts (`planFolderIcon`); Docs.test.tsx "a folder's icon is edited from its menu" | writer, 2026-12-13 | holds |
+| A new folder is two drafts in one batch: its `folder.yaml` with the title and an empty `index.md`. | ops.ts (`planNewFolder`); Docs.test.tsx "a folder is made in place" | writer, 2026-12-13 | holds |
+| The tree names a folder by its file's title; a change of order writes the folder's file and moves a legacy `pages:` and `icon:` off its own page in the same batch. | apps/console/src/screens/docs/model.ts (`rowsOf`, `treeOf`); ops.ts (`fileFor`, `changeFile`); Docs.test.tsx "a folder whose own page still says pages: and icon:" | writer, 2026-12-13 | holds |

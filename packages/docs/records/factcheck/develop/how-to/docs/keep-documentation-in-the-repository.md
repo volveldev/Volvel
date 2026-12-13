@@ -38,3 +38,12 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build (a7 merged), throwaway instance http://localhost:8722 (database a7r34, Fernhill seeded), lane CLI `packages/cli/dist/bin.js`. `pnpm docs:check` passes. The app and binding files validate against their schemas. The build of the app file alone is refused until a `handbook` folder has a page, as the page says.
+
+
+## Folder files (#762), 2026-12-13
+
+Written by the builder of #762. Checked against the code on the branch feat/762-docs-folder-yaml and by its unit tests.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A folder's title, description, icon and order go in `folder.yaml` beside its pages, with the order under `order:`. | packages/docs-engine/src/folder.ts; packages/docs-engine/src/set.ts (`buildDocSet` folders); packages/cli/src/build.test.ts "upgrade moves each docs folder's index.md" | writer, 2026-12-13 | holds |

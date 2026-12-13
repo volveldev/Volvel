@@ -1,13 +1,4 @@
 ---
-title: Configure
-icon: wrench
-description: "The five Configure screens of a workspace: connections, variables, secrets, alerts and workspace settings."
-pages:
-  - connections
-  - variables
-  - secrets
-  - alerts
-  - settings
 moved_from:
   - configure/index
 ---

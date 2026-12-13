@@ -25,7 +25,7 @@ import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
 import {
   enterDrafts,
-  fitsHeld,
+  fitsHeldAt,
   type Held,
   mayWriteCode as mayWriteCodeAs,
   previewDrafts,
@@ -236,7 +236,6 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     /** Writing code needs its own permission, and the tenant's switch to be on. */
     const mayWriteCode = (ctx: RequestContext, workspace: WorkspaceRef) =>
       mayWriteCodeAs(kernel, ctx, workspace);
-    const fits = fitsHeld;
 
     /**
      * Enters a workspace for someone who holds `needs`, or who holds only one
@@ -742,7 +741,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "is: a revision that is not the draft's now refuses them all. Each is audited as the " +
             "save it is. A page is given whole, as `source`; `to` moves it, `deleted` removes it, " +
             "and a page that was only ever a draft then has its draft deleted. Another kind of resource, " +
-            "such as the app that publishes a folder as a site, is given as `kind` and `body`. " +
+            "such as the app that publishes a folder as a site, is given as `kind` and `body`, " +
+            "and a folder's file (`<folder>/folder`) with `title` too. " +
             "Needs what saving each needs: `resource:write`, or `doc:write` for pages and apps " +
             "that serve them.",
           tags: ["authoring"],
@@ -755,6 +755,14 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 kind: Type.Optional(Type.String({ description: "`doc` when left out." })),
                 schemaVersion: Type.Optional(Type.Integer({ minimum: 1 })),
                 body: Type.Optional(AnyObject),
+                title: Type.Optional(
+                  Type.String({
+                    minLength: 1,
+                    maxLength: 200,
+                    description:
+                      "What people read, for a kind that is not a page: a folder's file (`<folder>/folder`) gives the folder's title here.",
+                  }),
+                ),
                 source: Type.Optional(Type.String()),
                 deleted: Type.Optional(Type.Boolean()),
                 revision: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -776,6 +784,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }) => {
         const { workspace, full, held } = await enter(ctx, params, "resource:write");
+        // The pages the batch saves: a folder's file is documentation's when its folder holds one.
+        const made = body.changes
+          .filter((change) => (change.kind ?? "doc") === "doc" && !change.deleted)
+          .map((change) => change.to ?? change.path);
         for (const change of body.changes) {
           for (const path of [change.path, change.to].filter((one) => one !== undefined)) {
             movedPath(path);
@@ -795,7 +807,13 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (
             !full &&
             !change.deleted &&
-            !fits(held, kind, change.body ?? {}, change.to ?? change.path)
+            !(await fitsHeldAt(
+              kernel,
+              workspace,
+              held,
+              { kind, body: change.body ?? {}, path: change.to ?? change.path },
+              made,
+            ))
           ) {
             throw forbidden("resource:write");
           }
@@ -843,7 +861,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             const title =
               kind === "doc"
                 ? frontmatterOf(source)?.title
-                : (change.body as { title?: unknown } | undefined)?.title;
+                : (change.title ?? (change.body as { title?: unknown } | undefined)?.title);
             const saved = await saveDraft(kernel, trx, audit, workspace, ctx.principal, {
               kind,
               schemaVersion: change.schemaVersion ?? 1,

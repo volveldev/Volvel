@@ -279,17 +279,21 @@ function errors() {
 
 function docsSyntax() {
   const frontmatter = [...fieldsOf(FRONTMATTER_SCHEMA).values()];
+  // A folder's file is a resource of the folder kind: its body is what a docs folder says of itself.
+  const folderFields = [
+    ...fieldsOf(platformKinds.find((kind) => kind.kind === "folder").body, "body").values(),
+  ].filter((field) => !field.path.includes("*"));
   const files = new Map();
   files.set(
     "docs/index.md",
     page(
       {
         title: "Writing documentation",
-        pages: ["frontmatter", "components"],
+        order: ["frontmatter", "components"],
         description: "What a page of documentation is made of.",
       },
       [
-        "A page is a Markdown file with a few lines about itself at its top. Folders give pages their place, to any depth. A folder's own page, `index.md`, may list the order of what is in it with `pages:`, and what it does not list comes after, by title.",
+        "A page is a Markdown file with a few lines about itself at its top. Folders give pages their place, to any depth. A folder's title, description, icon and the order of what is in it are in its `folder.yaml`, beside its pages: see [A folder's file](frontmatter#a-folders-file). What `order` does not list comes after, by title. A folder's own page, `index.md`, is its landing page.",
         "",
         "- [What the top of a page says](frontmatter)",
         "- [Components](components), for what Markdown alone cannot say",
@@ -314,6 +318,33 @@ function docsSyntax() {
         "```",
         "",
         fieldTable(frontmatter),
+        "",
+        "## A folder's file",
+        "",
+        "A folder's title, description, icon and order are not written on a page. They are in the folder's own file, `folder.yaml`, beside its pages. Every folder of a workspace has the same file.",
+        "",
+        "```yaml",
+        "title: Front desk",
+        "schemaVersion: 1",
+        "body:",
+        "  description: Checking clients in and out.",
+        "  icon: book-open",
+        "  order:",
+        "    - checking-in",
+        "    - payments",
+        "```",
+        "",
+        "The folder's own page, `index.md`, can leave out its `title` and its `description`. It then takes them from `folder.yaml`. When it gives its own title, that title is the page's heading, and the navigation still shows the folder's title.",
+        "",
+        "| Field | Holds | What it is |",
+        "| --- | --- | --- |",
+        "| `title` | text | The folder's name in the navigation, the tree and the breadcrumbs. |",
+        ...folderFields.map(
+          (field) =>
+            `| \`${field.path}\` | ${cell(field.type)} | ${cell(`${field.description} ${field.limits ?? ""}`.trim())} |`,
+        ),
+        "",
+        "Before 0.13, a folder's `index.md` said `pages:` and `icon:`. They are now `order` and `icon` in `folder.yaml`. Run `volvel upgrade` to move them.",
       ].join("\n"),
     ),
   );
@@ -417,7 +448,7 @@ export function referenceIndex(more = [], morePages = []) {
       title: "Reference",
       icon: "book-open",
       type: "reference",
-      pages: ["kinds", "cli", "errors", "docs", "api", ...morePages],
+      order: ["kinds", "cli", "errors", "docs", "api", ...morePages],
       description: "Lists drawn from the code itself: what it checks, reads and answers with.",
     },
     [

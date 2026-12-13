@@ -11,6 +11,12 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  FOLDER_FILE_NAME,
+  frontmatterOf,
+  setFrontmatter,
+  writeFolderFile,
+} from "@volvel/docs-engine";
 import { apiFiles } from "./generators/api.mjs";
 import { CHANGELOG_FOLDER, changelogFiles } from "./generators/changelog.mjs";
 import { LIST_LINKS, LIST_PAGES, listFiles } from "./generators/lists.mjs";
@@ -79,6 +85,34 @@ function withMoved(name, text) {
   return text.replace(front[0], `---\n${lines.join("\n")}\n---\n`);
 }
 
+/** What a folder's file says, as a generator writes it on the folder's own page: `order` for its order. */
+const FOLDER_KEYS = ["title", "description", "icon", "order"];
+
+/**
+ * A generated folder's own page says its folder's title, description, icon and order. They are
+ * written into the folder.yaml beside it, as every folder's are (decision 0031), and the page
+ * takes its title and description from there.
+ */
+function withFolderFile(name, text) {
+  const top = frontmatterOf(text) ?? {};
+  const info = Object.fromEntries(
+    FOLDER_KEYS.filter((key) => top[key] !== undefined).map((key) => [key, top[key]]),
+  );
+  if (Object.keys(info).length === 0) return [[name, text]];
+  const written = setFrontmatter(
+    text,
+    Object.fromEntries(FOLDER_KEYS.map((key) => [key, undefined])),
+  );
+  const index = written.startsWith("---\n---\n")
+    ? written.slice("---\n---\n".length).replace(/^\n/, "")
+    : written;
+  const folder = name.slice(0, -"index.md".length);
+  return [
+    [name, index],
+    [`${folder}${FOLDER_FILE_NAME}`, writeFolderFile(info)],
+  ];
+}
+
 /** Every file that should be in generated/, as text, by the path it is written to. */
 export async function expected() {
   const made = generate();
@@ -97,7 +131,12 @@ export async function expected() {
   for (const [name, text] of made) {
     // A changelog entry was never at `reference/…`: nothing moved from there.
     const moved = name.endsWith(".md") && !name.startsWith(`${CHANGELOG_FOLDER}/`);
-    files.set(placeOf(name), moved ? withMoved(name, text) : text);
+    const placed = placeOf(name);
+    const written = moved ? withMoved(name, text) : text;
+    const own = placed === "index.md" || placed.endsWith("/index.md");
+    for (const [one, out] of own ? withFolderFile(placed, written) : [[placed, written]]) {
+      files.set(one, out);
+    }
   }
   return files;
 }

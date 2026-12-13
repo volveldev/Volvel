@@ -1,0 +1,10 @@
+title: Single sign-on, branding, hostnames, workers and audit
+schemaVersion: 1
+body:
+  description: Look-up pages for single sign-on and SCIM, the theme tokens, tenant export and the refusals a sign-in can give.
+  order:
+    - permissions
+    - refusals
+    - scim
+    - theme-tokens
+    - export-format

@@ -1,0 +1,7 @@
+title: Checking in
+schemaVersion: 1
+body:
+  description: From the door to the waiting room. Nothing is written here, so this page lists what is in the folder.
+  order:
+    - arrivals
+    - late-arrivals

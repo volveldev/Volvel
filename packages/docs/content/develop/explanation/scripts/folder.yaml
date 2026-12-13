@@ -1,0 +1,6 @@
+title: Scripts
+schemaVersion: 1
+body:
+  description: How the code a workspace runs is run.
+  order:
+    - how-scripts-run

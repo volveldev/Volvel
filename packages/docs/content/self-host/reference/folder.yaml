@@ -1,0 +1,8 @@
+title: Reference
+schemaVersion: 1
+body:
+  description: Every setting, and the screens of the instance.
+  order:
+    - settings
+    - console
+    - running

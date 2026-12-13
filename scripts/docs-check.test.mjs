@@ -18,14 +18,14 @@ test("docs:check asks whether the generated pages are old before anything rewrit
   expect(asks).toBeLessThan(writes);
 });
 
-test("a page its folder's pages: does not list fails the check, and so does a folder its parent does not list", () => {
+test("a page its folder's order (in folder.yaml) does not list fails the check, and so does a folder its parent does not list", () => {
   const stray = join(DOCS, "content/start/explanation/stray.md");
   try {
     writeFileSync(stray, "---\ntitle: Stray\n---\n\nNothing lists this page.\n");
     const left = run();
     expect(left.status).toBe(1);
     expect(left.stderr).toContain(
-      'start/explanation/index.md  does not list the page "stray" in pages:',
+      'start/explanation/folder.yaml  does not list the page "stray" in its order.',
     );
   } finally {
     rmSync(stray, { force: true });
@@ -40,7 +40,7 @@ test("a page its folder's pages: does not list fails the check, and so does a fo
     const left = run();
     expect(left.status).toBe(1);
     expect(left.stderr).toContain(
-      'start/index.md  does not list the folder "stray-folder" in pages:',
+      'start/folder.yaml  does not list the folder "stray-folder" in its order.',
     );
   } finally {
     rmSync(folder, { force: true, recursive: true });

@@ -1,0 +1,6 @@
+title: The Fernhill example
+schemaVersion: 1
+body:
+  description: Make the example tenant that the tutorials and how-to guides run on.
+  order:
+    - set-up-the-fernhill-example

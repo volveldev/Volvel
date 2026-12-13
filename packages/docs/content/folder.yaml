@@ -1,0 +1,10 @@
+title: Help
+schemaVersion: 1
+body:
+  description: How to build, run and look after what lives in a workspace.
+  order:
+    - start
+    - console
+    - develop
+    - administer
+    - self-host

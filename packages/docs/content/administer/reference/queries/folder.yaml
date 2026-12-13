@@ -1,0 +1,6 @@
+title: Queries, data sources and dashboards
+schemaVersion: 1
+body:
+  description: Which permission each action on queries, SQL, data sources and dashboards needs.
+  order:
+    - sql-and-source-permissions

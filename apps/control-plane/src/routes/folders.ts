@@ -7,6 +7,7 @@ import {
   buildFolderTree,
   type FolderEntry,
   type FolderTree,
+  folderOf,
   folderRows,
   foldersHolding,
   READ_PERMISSION,
@@ -177,11 +178,27 @@ async function visibilityFor(
     (await Promise.all([...new Set(Object.values(READ_PERMISSION))].map(may))).some(Boolean);
   // The words and the status every other route uses for someone who may read nothing here.
   if (!anything) await ctx.authorize("resource:read", at);
+  // A folder's file is documentation's when its folder holds pages (#762), as `fitsHeldAt` says
+  // for drafts: someone who reads documentation alone reads the file of a folder of pages.
+  const docFolders = new Set<string>();
+  if (!full && held.doc) {
+    const pages = [
+      ...rows.resources.filter((row) => row.kind === "doc").map((row) => row.path),
+      ...rows.drafts.filter((row) => row.kind === "doc" && !row.deleted).map((row) => row.path),
+    ];
+    for (const page of pages) {
+      const parts = page.split("/");
+      for (let end = 1; end < parts.length; end += 1) docFolders.add(parts.slice(0, end).join("/"));
+    }
+  }
+  const docsFile = (row: { kind: string; path: string }) =>
+    row.kind === "folder" && docFolders.has(folderOf(row.path));
   return {
-    resource: (row) => readable.get(row.kind) === true || bound.has(row.id),
+    resource: (row) => readable.get(row.kind) === true || bound.has(row.id) || docsFile(row),
     draft: (row) =>
-      readable.get(row.kind) === true &&
-      (full || (row.kind !== "folder" && fitsHeld(held, row.kind, row.body, row.path))),
+      (readable.get(row.kind) === true &&
+        (full || (row.kind !== "folder" && fitsHeld(held, row.kind, row.body, row.path)))) ||
+      docsFile(row),
   };
 }
 

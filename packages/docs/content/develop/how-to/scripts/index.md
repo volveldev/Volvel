@@ -1,9 +1,5 @@
 ---
-title: Scripts
-description: Guides for scripts written in a tenant's repository.
 type: how-to
-pages:
-  - test-scripts-in-code
 ---
 
 Guides for scripts in code.

@@ -36,7 +36,7 @@ By the end your pages are files in the repository, a docs app serves them, `volv
    Ask for the RMA first.
    ```
 
-   The fields are listed in [the top of a page](../../reference/docs/frontmatter). A folder's own page is `index.md` and lists the order of what is in the folder with `pages:`.
+   The fields are listed in [the top of a page](../../reference/docs/frontmatter). A folder's own page is `index.md`. The folder's title, description, icon and the order of what is in it go in a `folder.yaml` beside its pages, with the order under `order:`. See [a folder's file](../../reference/docs/frontmatter#a-folders-file).
 4. Serve the top-level folder with an app and let people open it. Write the app and the binding as two files in the console's folder:
 
    ```yaml title=platform/handbook.app.yaml

@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: Setting up a workspace from code.
+  order:
+    - set-up-from-a-script

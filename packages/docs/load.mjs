@@ -2,7 +2,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildDocSet, frontmatterOf, pagePath, readPage, redirectMap } from "@volvel/docs-engine";
+import {
+  buildDocSet,
+  FOLDER_FILE_NAME,
+  frontmatterOf,
+  pagePath,
+  readFolderFile,
+  readPage,
+  redirectMap,
+} from "@volvel/docs-engine";
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const VERSION = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
@@ -25,11 +33,41 @@ function filesUnder(folder) {
     });
 }
 
+/** The folder a `folder.yaml` names, by its name under the docs root: `""` for the root's own. */
+const folderOfFile = (name) =>
+  name === FOLDER_FILE_NAME ? "" : name.slice(0, -`/${FOLDER_FILE_NAME}`.length);
+
 /** Every page, read, with what is wrong with any of them. */
 export function loadDocs() {
   const issues = [];
   const entries = [];
   const assets = new Set();
+  // Each folder's file, `folder.yaml`: its title, description, icon and order (decision 0031).
+  const folders = new Map();
+  for (const { folder, under } of ROOTS) {
+    for (const file of filesUnder(folder)) {
+      const name = join(under, relative(folder, file)).split("\\").join("/");
+      if (name !== FOLDER_FILE_NAME && !name.endsWith(`/${FOLDER_FILE_NAME}`)) continue;
+      const at = folderOfFile(name);
+      const read = readFolderFile(readFileSync(file, "utf8"));
+      if (read === undefined || folders.has(at)) {
+        issues.push({
+          path: at === "" ? "folder" : `${at}/folder`,
+          kind: "folder",
+          line: 1,
+          column: 1,
+          code: read === undefined ? "folder_unreadable" : "path_twice",
+          message:
+            read === undefined
+              ? `${name} cannot be read. It is YAML: title, schemaVersion: 1, and a body.`
+              : `${name} is both in content and in generated. Generated files are never written by hand: take the one you wrote out.`,
+          severity: "error",
+        });
+        continue;
+      }
+      folders.set(at, read);
+    }
+  }
   // Each page as written, for "Copy as Markdown" on /docs.
   const sources = new Map();
   // Where pages were, read from the frontmatter as written, so that a page that moved is
@@ -43,6 +81,7 @@ export function loadDocs() {
       // The API's description is kept beside its page for the website. Every instance
       // serves its own, so the console carries no copy.
       if (name.endsWith("openapi.json")) continue;
+      if (name === FOLDER_FILE_NAME || name.endsWith(`/${FOLDER_FILE_NAME}`)) continue;
       if (!name.endsWith(".md")) {
         assets.add(name);
         continue;
@@ -78,12 +117,16 @@ export function loadDocs() {
       seen.add(named.path);
       if (folder === join(HERE, "content")) written.add(named.path);
       sources.set(named.path, text);
-      const read = readPage(named.path, text, { profile: "product" });
+      const parent = named.path.split("/").slice(0, -1).join("/");
+      const read = readPage(named.path, text, {
+        profile: "product",
+        folder: folders.get(parent),
+      });
       entries.push(read.entry);
       issues.push(...read.issues);
     }
   }
-  const built = buildDocSet(entries, { asset: (path) => assets.has(path) });
+  const built = buildDocSet(entries, { folders, asset: (path) => assets.has(path) });
   issues.push(...built.issues);
   // Pages that were deleted are said in a file: old path to the page that answers for it.
   const file = join(HERE, "redirects.json");
@@ -99,11 +142,12 @@ export function loadDocs() {
       severity: "error",
     });
   }
-  return { set: built.set, issues, assets, redirects, sources, written };
+  return { set: built.set, issues, assets, redirects, sources, written, folders };
 }
 
 export function report(issues) {
   for (const issue of issues) {
-    console.error(`${issue.path}.md:${issue.line}:${issue.column}  ${issue.message}`);
+    const file = issue.kind === "folder" ? `${issue.path}.yaml` : `${issue.path}.md`;
+    console.error(`${file}:${issue.line}:${issue.column}  ${issue.message}`);
   }
 }

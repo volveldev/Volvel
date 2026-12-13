@@ -1,5 +1,6 @@
+import { folderInfoOf } from "./folder.js";
 import { type DocEntry, type DocIssue, readPage } from "./page.js";
-import { ABOUT_KINDS, type AboutKind } from "./schema.js";
+import { ABOUT_KINDS, type AboutKind, type FolderInfo } from "./schema.js";
 import { type BuildOptions, buildDocSet, type DocSet, PRODUCT_PREFIX } from "./set.js";
 import { clashes } from "./stack.js";
 
@@ -121,6 +122,29 @@ export function pagesOf(
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/**
+ * The folder files of a docs app's folders, by each folder's path under the app's: `""` for the
+ * app's own folder (`handbook/folder`), `front-desk` for `handbook/front-desk/folder`.
+ */
+export function foldersOf(
+  app: Pick<DocsApp, "docs">,
+  resources: readonly ResourceLike[],
+): Map<string, FolderInfo> {
+  const out = new Map<string, FolderInfo>();
+  for (const one of resources) {
+    if (one.kind !== FOLDER_KIND || !one.path.endsWith("/folder")) continue;
+    const folder = one.path.slice(0, -"/folder".length);
+    if (folder === app.docs) out.set("", folderInfoOf(one));
+    else if (folder.startsWith(`${app.docs}/`)) {
+      out.set(folder.slice(app.docs.length + 1), folderInfoOf(one));
+    }
+  }
+  return out;
+}
+
+/** The kind of a folder's file, `folder.yaml` (decision 0031). */
+export const FOLDER_KIND = "folder";
+
 /** The docs app a page belongs to, if any: the one whose folder holds it. */
 export function appOf(apps: readonly DocsApp[], docPath: string): DocsApp | undefined {
   return apps.find((app) => docPath.startsWith(`${app.docs}/`));
@@ -165,14 +189,21 @@ export function buildApp(
   const has = options.asset;
   const issues: DocIssue[] = [];
   const entries: DocEntry[] = [];
+  const folders = foldersOf(app, resources);
   for (const { path, resource } of pagesOf(app, resources)) {
     const updated =
       resource.updated instanceof Date ? resource.updated.toISOString() : resource.updated;
-    const read = readPage(path, sourceOf(resource), updated ? { updated } : {});
+    const folder = folders.get(path.split("/").slice(0, -1).join("/"));
+    const read = readPage(path, sourceOf(resource), {
+      ...(updated ? { updated } : {}),
+      ...(folder ? { folder } : {}),
+    });
     entries.push(read.entry);
     issues.push(...read.issues);
   }
   const built = buildDocSet(entries, {
+    folders,
+    root: app.docs,
     resource: resourceChecker(resources),
     reservedPrefix: PRODUCT_PREFIX,
     ...(options.product
@@ -204,7 +235,7 @@ function definedTerms(resources: readonly ResourceLike[]): Set<string> {
 }
 
 const said = (issue: DocIssue) =>
-  `${issue.path} (doc): ${issue.line > 1 ? `line ${issue.line}: ` : ""}${issue.message.replace(/\n/g, " ")}`;
+  `${issue.path} (${issue.kind ?? "doc"}): ${issue.line > 1 ? `line ${issue.line}: ` : ""}${issue.message.replace(/\n/g, " ")}`;
 
 /**
  * Everything wrong with a workspace's documentation, each as one line that

@@ -43,28 +43,16 @@ export const FRONTMATTER_SCHEMA = {
   properties: {
     title: {
       type: "string",
-      description: "The page's title, as shown at its top, in navigation and in search.",
+      description:
+        "The page's title, as shown at its top, in navigation and in search. Every page needs one, except a folder's index page: without one, it takes the title of its folder from the folder's folder.yaml.",
       minLength: 1,
       maxLength: 120,
     },
     description: {
       type: "string",
       description:
-        "One or two sentences on what the page is for. Shown in navigation, search and link previews.",
+        "One or two sentences on what the page is for. Shown in navigation, search and link previews. A folder's index page without one takes the description of its folder from folder.yaml.",
       maxLength: 500,
-    },
-    pages: {
-      type: "array",
-      description:
-        "For a folder's index page: the order of what is in the folder, by name. A page is named by its file name without .md, and a folder by its own name. What the list leaves out comes after it, by title.",
-      items: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]*$", maxLength: 255 },
-      maxItems: 500,
-    },
-    icon: {
-      type: "string",
-      description: "For a folder's index page: the name of the icon shown beside the folder.",
-      pattern: ID_PATTERN,
-      maxLength: 40,
     },
     key: {
       type: "string",
@@ -175,9 +163,51 @@ export const FRONTMATTER_SCHEMA = {
       pattern: "^\\d+\\.\\d+(\\.\\d+)?$",
     },
   },
-  required: ["title"],
   additionalProperties: false,
 } as const satisfies Schema;
+
+/**
+ * What a folder's index page said of its folder before 0.13, when a folder's title, icon and
+ * order moved into its `folder.yaml` (decision 0031). They are still read, for one minor release,
+ * from an index page whose folder has no folder file, with a warning. From 0.14 they are refused.
+ * They are not in `FRONTMATTER_SCHEMA`, so the reference and the console no longer offer them.
+ */
+export const LEGACY_FOLDER_KEYS = {
+  pages: {
+    type: "array",
+    description:
+      "Before 0.13, on a folder's index page: the order of what is in the folder. It is now `order:` in the folder's folder.yaml.",
+    items: { type: "string", pattern: ID_PATTERN, maxLength: 255 },
+    maxItems: 500,
+  },
+  icon: {
+    type: "string",
+    description:
+      "Before 0.13, on a folder's index page: the icon shown beside the folder. It is now `icon:` in the folder's folder.yaml.",
+    pattern: ID_PATTERN,
+    maxLength: 40,
+  },
+} as const satisfies Record<string, Schema>;
+
+/** What a page's top is checked against when it is read: the schema, and the keys of before 0.13. */
+export const READ_SCHEMA = {
+  ...FRONTMATTER_SCHEMA,
+  properties: { ...FRONTMATTER_SCHEMA.properties, ...LEGACY_FOLDER_KEYS },
+} as const satisfies Schema;
+
+/**
+ * What a folder's file says of a folder of pages: `folder.yaml` beside them (decision 0031). Its
+ * `title` is the folder's name in the navigation, the tree and the breadcrumbs, and the title of
+ * its index page when that page gives none. `order` lists what is in the folder by name: a page by
+ * its file name without .md, and a folder by its own name. What the list leaves out comes after
+ * it, by title.
+ */
+export interface FolderInfo {
+  title?: string;
+  description?: string;
+  icon?: string;
+  order?: string[];
+}
 
 export interface TermDefinition {
   id: string;
@@ -192,7 +222,9 @@ export interface Frontmatter {
   title: string;
   key?: string;
   description?: string;
+  /** @deprecated Before 0.13 only: `order` in the folder's folder.yaml now. */
   pages?: string[];
+  /** @deprecated Before 0.13 only: `icon` in the folder's folder.yaml now. */
   icon?: string;
   topic?: string;
   terms?: TermDefinition[];

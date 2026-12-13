@@ -1,0 +1,10 @@
+title: Administer
+schemaVersion: 1
+body:
+  description: People, access, and how a tenant's work is delivered.
+  icon: building-2
+  order:
+    - tutorials
+    - how-to
+    - reference
+    - explanation

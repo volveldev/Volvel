@@ -1,0 +1,8 @@
+title: Documentation as files
+schemaVersion: 1
+body:
+  description: Where a page is kept in a repository, how links and pictures resolve, how a moved page is found, and what the API answers.
+  icon: book-open
+  order:
+    - links-pictures-and-moved-pages
+    - documentation-api

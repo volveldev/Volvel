@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: Who can change what in a workspace's Configure screens.
+  order:
+    - who-can-change-what

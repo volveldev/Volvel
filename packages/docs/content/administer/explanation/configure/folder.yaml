@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: How secrets and credentials are kept.
+  order:
+    - how-secrets-are-kept

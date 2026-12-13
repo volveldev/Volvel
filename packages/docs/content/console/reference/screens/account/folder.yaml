@@ -1,0 +1,7 @@
+title: Account
+schemaVersion: 1
+body:
+  description: Your own keys and sign-in, and the sign-in screen.
+  order:
+    - account
+    - sign-in
