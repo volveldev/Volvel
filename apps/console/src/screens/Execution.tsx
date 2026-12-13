@@ -496,6 +496,8 @@ export type LiveRun = Run & {
   /** Set when the script limits its runs per value of a key in their input. */
   concurrency?: { key: string; value: string; limit: number } | null;
   reruns?: { id: string; state: RunState; createdAt: string }[];
+  /** The most memory its worker process was seen to use, in MB, when a worker said. */
+  peakMemoryMb?: number | null;
 };
 
 /** Log lines read at once: the most the route gives. */

@@ -205,8 +205,8 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   // A script, in the editor.
   await ada.goto(`${link}/scripts/new`);
   await ada.getByLabel("Path").fill("orders/greet");
-  // A script's settings wait folded, its code is written first.
-  await ada.locator("summary", { hasText: "Settings" }).click();
+  // A script's settings are a tab beside the code, which keeps the height.
+  await ada.getByRole("tab", { name: "Settings" }).click();
   await ada.getByLabel("What it does").fill("Greets someone by name.");
   await ada
     .getByRole("region", { name: /Source of/ })
@@ -214,7 +214,7 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
     .first()
     .waitFor({ timeout: 30_000 });
   await ada.getByRole("button", { name: "Save draft" }).click();
-  await expect(ada.getByText("Draft", { exact: true })).toBeVisible();
+  await expect(ada.getByText("Draft, never deployed")).toBeVisible();
 
   // What the flows work on, made as the Resources screen makes it.
   const draft = (path: string, kind: string, body: unknown) =>

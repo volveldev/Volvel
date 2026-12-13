@@ -270,7 +270,9 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
 
   // A script: removed from its editor, the draft dropped, removed again.
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
-  await owner.getByRole("button", { name: "Delete", exact: true }).click();
+  // Delete is in the editor's ⋯ menu (#772, F9).
+  await owner.getByRole("button", { name: /^More for / }).click();
+  await owner.getByRole("menuitem", { name: /^Delete script…/ }).click();
   await expect(owner.getByRole("dialog")).toContainText(
     "Nothing changes until that draft is deployed",
   );
@@ -280,7 +282,9 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
   await ok(owner, "DELETE", `${W}/drafts/${ROOT}/script`);
   await expect.poll(() => draftOf(owner, W, `${ROOT}/script`)).toBe("none");
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
-  await owner.getByRole("button", { name: "Delete", exact: true }).click();
+  // Delete is in the editor's ⋯ menu (#772, F9).
+  await owner.getByRole("button", { name: /^More for / }).click();
+  await owner.getByRole("menuitem", { name: /^Delete script…/ }).click();
   await say(owner, "Delete");
   await expect(owner).toHaveURL(/\/changes$/);
 
@@ -334,7 +338,7 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
     .click();
   await owner.getByRole("menuitem", { name: /Remove the site's app/ }).click();
   await expect(owner.getByRole("dialog")).toContainText("The site stops being served");
-  await say(owner, "Remove");
+  await say(owner, "Delete");
   await expect.poll(() => draftOf(owner, W, `${ROOT}-site`)).toBe("removed");
 
   // The removals are deployed.

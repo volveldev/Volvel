@@ -212,6 +212,11 @@ test("what a script held is kept with its run, and found again after a restart",
     .where("id", "=", first.run.id)
     .executeTakeFirstOrThrow();
   expect(kept.peak_memory_mb).toBe(320);
+  // The run's page and the script editor's test result say it.
+  const shown = await t.admin.get(
+    `/tenants/${one.tenant}/workspaces/${one.workspace}/runs/${first.run.id}`,
+  );
+  expect(shown.body.peakMemoryMb).toBe(320);
 
   // A restart forgets what was in memory. The next claim of the script reads it from its runs.
   forgetPeaks();

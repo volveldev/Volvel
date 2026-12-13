@@ -371,6 +371,10 @@ const RunDetail = Type.Object({
   output: Type.Unknown(),
   alert: Type.Union([AnyObject, Type.Null()]),
   idempotencyKey: Type.String(),
+  peakMemoryMb: Type.Union([Type.Integer(), Type.Null()], {
+    description:
+      "The most memory the run's worker process was seen to use, in MB. Null when no worker reported it.",
+  }),
 });
 const WorkerCredential = Type.Object({
   id: Id,
@@ -1692,6 +1696,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           output: shown.output,
           alert: row.alert,
           idempotencyKey: row.idempotency_key,
+          peakMemoryMb: row.peak_memory_mb ?? null,
           reruns: (
             await db
               .selectFrom("run")

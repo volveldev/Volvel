@@ -96,7 +96,9 @@ test("a script, a flow, a query and a docs site are removed, taken back, removed
 
   // A script: removed from its editor, taken back from the Changes screen's draft, removed, deployed.
   await page.goto(`${L}/scripts/edit/life/script`);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  // Delete is in the editor's ⋯ menu (#772, F9).
+  await page.getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: /^Delete script…/ }).click();
   await expect(page.getByRole("dialog")).toContainText(
     "Nothing changes until that draft is deployed",
   );
@@ -106,7 +108,9 @@ test("a script, a flow, a query and a docs site are removed, taken back, removed
   await call(page, "DELETE", `${W}/drafts/life/script`);
   expect(await draftOf(page, W, "life/script")).toBe("none");
   await page.goto(`${L}/scripts/edit/life/script`);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  // Delete is in the editor's ⋯ menu (#772, F9).
+  await page.getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: /^Delete script…/ }).click();
   await say(page, "Delete");
   await expect(page).toHaveURL(/\/changes$/);
 
@@ -157,7 +161,7 @@ test("a script, a flow, a query and a docs site are removed, taken back, removed
   await page.getByRole("button", { name: "More for Handbook" }).click();
   await page.getByRole("menuitem", { name: /Remove the site's app/ }).click();
   await expect(page.getByRole("dialog")).toContainText("The site stops being served");
-  await say(page, "Remove");
+  await say(page, "Delete");
   // The save reads the draft it is based on first, so it lands a moment after the click.
   await expect.poll(() => draftOf(page, W, "handbook-site")).toBe("removed");
   await expect(page.getByText("Words.").first()).toBeVisible();
