@@ -1,5 +1,13 @@
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import { Button, EmptyState, Menu, type MenuItem, Skeleton } from "@volvel/ui";
+import {
+  Button,
+  ChooseAll,
+  chosenState,
+  EmptyState,
+  Menu,
+  type MenuItem,
+  Skeleton,
+} from "@volvel/ui";
 import { MoreHorizontal, Rows3 } from "lucide-react";
 import {
   type CSSProperties,
@@ -636,7 +644,8 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       ? virtualizer.getTotalSize() - ((items.at(-1)?.start ?? 0) + (items.at(-1)?.size ?? 0))
       : 0;
     const anyChecked = checking && (kept?.size ?? 0) > 0;
-    const allChecked = checking && shown.length > 0 && shown.every((row) => kept?.has(rowKey(row)));
+    // All shown, none, or some: the heading's box says which (#752).
+    const shownChecked = checking ? shown.filter((row) => kept?.has(rowKey(row))).length : 0;
     body = (
       <>
         {anyChecked && batch ? (
@@ -684,13 +693,11 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                 if (cell.kind === "check")
                   return (
                     <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
-                      <input
-                        type="checkbox"
-                        aria-label="Select all shown"
-                        checked={allChecked}
+                      <ChooseAll
+                        label="Select all shown"
+                        checked={chosenState(shownChecked, shown.length)}
                         tabIndex={-1}
-                        onChange={(event) => toggle(shown.map(rowKey), event.target.checked)}
-                        className="size-4 accent-[var(--color-action)]"
+                        onChange={(all) => toggle(shown.map(rowKey), all)}
                       />
                     </th>
                   );

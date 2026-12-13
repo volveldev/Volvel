@@ -96,7 +96,7 @@ test("a slow check after the choice changes says Checking, dims the old refusal 
   await screen.findByText(/Deploying creates 1, changes 0 and removes 0\./);
   expect(screen.queryByText(/These changes cannot be deployed yet\./)).toBeNull();
   expect(document.querySelector("[data-last-check]")).toBeNull();
-  await waitFor(() => expect(deployButton().textContent).toBe("Deploy the 1 chosen"));
+  await waitFor(() => expect(deployButton().textContent).toBe("Deploy 1 chosen draft"));
   expect(deployButton().disabled).toBe(false);
   // The live region heard the answer, in a few words.
   expect(document.body.textContent).toContain("Ready to deploy 1 change.");

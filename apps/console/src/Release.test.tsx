@@ -435,3 +435,60 @@ test("deleting a new resource's draft says it is not created, and chosen drafts 
     paths: ["orders/sync", "orders/size"],
   });
 });
+
+test("one bar over the list chooses all drafts or none, and each kind's heading chooses its own, with a mixed state (#751, #752)", async () => {
+  drafts = [
+    ...drafts,
+    {
+      path: "orders/limit",
+      kind: "variable",
+      change: "update",
+      deleted: false,
+      revision: 2,
+      updatedAt: "2026-11-13T01:00:00Z",
+    },
+  ];
+  show(review());
+  const all = (await screen.findByRole("checkbox", { name: "Choose all 3" })) as HTMLInputElement;
+  const variables = screen.getByRole("checkbox", {
+    name: "Choose all variables",
+  }) as HTMLInputElement;
+  const scripts = screen.getByRole("checkbox", { name: "Choose all scripts" }) as HTMLInputElement;
+  // With none chosen, the bar holds only its box, and the panel says every draft is deployed.
+  expect(all.checked).toBe(false);
+  expect(screen.queryByRole("button", { name: /^Delete \d+ drafts?$/ })).toBeNull();
+  expect(screen.getByText(/With no draft chosen, this deploys all of them/)).toBeTruthy();
+
+  // One kind chosen: its heading is checked, the bar is mixed.
+  fireEvent.click(variables);
+  expect(variables.checked).toBe(true);
+  expect(all.indeterminate).toBe(true);
+  expect(all.getAttribute("aria-checked")).toBe("mixed");
+  expect(screen.getByText("2 chosen")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Delete 2 drafts" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Deploy 2 chosen drafts" })).toBeTruthy();
+
+  // One row of the kind taken back: the heading is mixed.
+  fireEvent.click(screen.getByLabelText("Choose orders/limit"));
+  expect(variables.indeterminate).toBe(true);
+  expect(variables.getAttribute("aria-checked")).toBe("mixed");
+  // A mixed box chooses all of its own.
+  fireEvent.click(variables);
+  expect(variables.checked).toBe(true);
+  expect(variables.indeterminate).toBe(false);
+
+  // A mixed bar chooses all; a full one chooses none.
+  fireEvent.click(all);
+  expect(all.checked).toBe(true);
+  expect(scripts.checked).toBe(true);
+  expect(screen.getByText("3 chosen")).toBeTruthy();
+  fireEvent.click(all);
+  expect(all.checked).toBe(false);
+  expect(screen.queryByText(/\d chosen$/)).toBeNull();
+
+  // Choose none clears the choice too.
+  fireEvent.click(scripts);
+  fireEvent.click(screen.getByRole("button", { name: "Choose none" }));
+  expect(scripts.checked).toBe(false);
+  expect(screen.queryByRole("button", { name: "Choose none" })).toBeNull();
+});
