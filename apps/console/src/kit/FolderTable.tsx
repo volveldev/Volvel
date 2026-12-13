@@ -154,9 +154,12 @@ function FolderCell<Row>({
         <Icon aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-ink-muted" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            {/* The name is folderLabel: "Inventory, folder, 6 scripts, draft". It starts with the
+                title, and the rest of what shows is hidden from it (aria-hidden), so the visible
+                words are always part of the name (axe: label-content-name-mismatch). */}
             <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.title}</span>
             {node.draft ? (
-              <span className="shrink-0">
+              <span aria-hidden="true" className="shrink-0">
                 <DraftMark draft="new" />
               </span>
             ) : null}
@@ -164,7 +167,7 @@ function FolderCell<Row>({
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-ink-subtle">
             {/* The path beside the title; a folder named by its path says it once. */}
             {node.title !== node.path ? (
-              <>
+              <span aria-hidden="true" className="contents">
                 <span
                   title={node.path}
                   className="hidden min-w-0 max-w-full truncate font-mono text-code sm:inline"
@@ -177,9 +180,11 @@ function FolderCell<Row>({
                 >
                   {phonePath(node.path, depth)}
                 </span>
-              </>
+              </span>
             ) : null}
-            <span className="shrink-0">{countWords(node.count, noun)}</span>
+            <span aria-hidden="true" className="shrink-0">
+              {countWords(node.count, noun)}
+            </span>
           </span>
         </span>
       </button>
