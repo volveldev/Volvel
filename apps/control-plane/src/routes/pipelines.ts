@@ -984,21 +984,21 @@ export const pipelineRoutes =
       },
       async ({ ctx, params }) => {
         await onePipelineRun(params.w, params.id);
-        await ctx.mutate(async (_trx, audit) => {
-          const cancelled = await cancelPipelineRun(kernel, params.id);
-          // One that had ended is left as it was: nothing changed.
-          if (!cancelled) {
-            ctx.mutated = true;
-            return;
-          }
-          await audit({
-            action: "pipeline_run.cancelled",
-            targetType: "pipeline_run",
-            targetId: params.id,
-            tenantId: params.t,
-            workspaceId: params.w,
-          });
-        });
+        // The cancel commits in its own transaction. One that had ended is left as it was:
+        // nothing changed and nothing is recorded. Inside the one write path, that was a change
+        // with no entry, refused with a 500 (#786).
+        const cancelled = await cancelPipelineRun(kernel, params.id);
+        if (!cancelled) ctx.mutated = true;
+        else
+          await ctx.mutate((_trx, audit) =>
+            audit({
+              action: "pipeline_run.cancelled",
+              targetType: "pipeline_run",
+              targetId: params.id,
+              tenantId: params.t,
+              workspaceId: params.w,
+            }),
+          );
         return { pipelineRun: await onePipelineRun(params.w, params.id) };
       },
     );
