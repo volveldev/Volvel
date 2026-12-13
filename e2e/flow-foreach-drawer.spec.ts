@@ -104,7 +104,7 @@ test("For each: the gaps are said, a list is picked, and the Options are set @fe
   await expect(drawer.locator("[data-sentence] [data-gap]")).toHaveText("no script yet");
   const runs = drawer.getByRole("group", { name: "What it runs for each item" });
   await expect(runs.getByRole("radio", { name: "A script" })).toBeChecked();
-  await expect(drawer.getByPlaceholder("Choose a script")).toHaveAttribute("aria-invalid", "true");
+  await expect(drawer.getByPlaceholder("Select a script")).toHaveAttribute("aria-invalid", "true");
   await expect(
     drawer.getByText("each needs a script or a flow to run for each item."),
   ).toBeVisible();
@@ -123,7 +123,7 @@ test("For each: the gaps are said, a list is picked, and the Options are set @fe
   await expect(runs.getByRole("radio", { name: "A script" })).toBeChecked();
 
   // Pick on Items offers the lists; choosing one sets it, and its problem goes.
-  await drawer.getByRole("button", { name: "Choose a list for Items" }).click();
+  await drawer.getByRole("button", { name: "Select a list for Items" }).click();
   const picker = page.getByRole("region", { name: "Items: pick a list" });
   const fits = picker.getByRole("group", { name: "Lists you can use here" });
   await expect(fits.getByRole("option").first()).toHaveAttribute("data-path", "stock.lines", {
@@ -204,7 +204,7 @@ test("a Script step with no script says the gap in red, marks its box, and says 
   await drawer.waitFor();
   await expect(drawer.locator("[data-sentence]")).toContainText(/^Runs no script yet\./);
   await expect(drawer.locator("[data-sentence] [data-gap]")).toHaveText("no script yet");
-  await expect(drawer.getByPlaceholder("Choose a script")).toHaveAttribute("aria-invalid", "true");
+  await expect(drawer.getByPlaceholder("Select a script")).toHaveAttribute("aria-invalid", "true");
   await expect(drawer.getByText("stock has no script chosen.")).toHaveCount(1);
   await expect(drawer.locator("[data-problem] button")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -218,7 +218,7 @@ test("on a phone the For each drawer is a sheet and the list picker one too @fer
   const drawer = aside.locator("[data-step-drawer=foreach]");
   await drawer.waitFor();
   await expect(drawer.locator("[data-sentence] [data-gap]")).toHaveText("no script yet");
-  await drawer.getByRole("button", { name: "Choose a list for Items" }).click();
+  await drawer.getByRole("button", { name: "Select a list for Items" }).click();
   const picker = page.getByRole("region", { name: "Items: pick a list" });
   await picker.getByRole("option").first().waitFor({ timeout: 15_000 });
   const viewport = page.viewportSize();

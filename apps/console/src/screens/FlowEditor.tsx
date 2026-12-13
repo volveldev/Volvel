@@ -1444,7 +1444,7 @@ export function FlowEditor({
         },
       },
       {
-        label: "Choose every step",
+        label: "Select every step",
         onSelect: () => setNodes((before) => before.map((node) => ({ ...node, selected: true }))),
       },
       { label: "Fit the flow in view", onSelect: () => fitFlow(glide(200)) },
@@ -2435,7 +2435,7 @@ export function FlowEditor({
           >
             {chosenIds().length > 1 ? (
               <section aria-label="The chosen steps" className="flex flex-col gap-3">
-                <h2 className="m-0 text-title">{plural(chosenIds().length)} chosen</h2>
+                <h2 className="m-0 text-title">{plural(chosenIds().length)} selected</h2>
                 <p className="m-0 font-mono text-code text-ink-muted">{chosenIds().join(", ")}</p>
                 <p className="m-0 text-meta text-ink-muted">
                   Drag one to move them all. Copy them with {formatCombo("Mod+C")} to paste here or
@@ -2937,7 +2937,7 @@ export function FlowEditor({
         label="The step's settings"
         title={
           chosenIds().length > 1 ? (
-            `${plural(chosenIds().length)} chosen`
+            `${plural(chosenIds().length)} selected`
           ) : chosen ? (
             <span className="font-mono">{chosen.id}</span>
           ) : sheetHoldsTest ? (

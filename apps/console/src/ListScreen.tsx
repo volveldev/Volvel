@@ -105,7 +105,7 @@ function ChoiceField({
             : field.hint
       }
       error={error}
-      placeholder={list.loading ? "Loading…" : (field.placeholder ?? "Choose")}
+      placeholder={list.loading ? "Loading…" : (field.placeholder ?? "Select")}
       empty={list.loading ? "Loading…" : "Nothing to choose from."}
       onChange={onChange}
       {...(choose.search ? { onSearch: setTyped } : {})}
@@ -401,7 +401,7 @@ export function CreateDialog({
             name={field.name}
             label={field.label}
             options={
-              field.pick ? [{ value: "", label: "Choose…" }, ...field.options] : field.options
+              field.pick ? [{ value: "", label: "Select…" }, ...field.options] : field.options
             }
             value={values[field.name] ?? (field.pick ? "" : (field.options[0]?.value ?? ""))}
             {...(() => {

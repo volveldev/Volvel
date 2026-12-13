@@ -31,7 +31,7 @@ An ID older than the window is found only under **Everything kept** or **Between
 
 :::steps
 1. To cancel one run, open its **Actions** menu in the list and choose **Cancel**, or press **Cancel run** on the run's page. The console asks "Cancel this run of *path*?" Press **Cancel the run**.
-2. To cancel several, check their boxes. A bar says "N chosen". Press **Cancel**, read "Cancel N runs?" and press **Cancel N runs**. Runs that have finished are left as they are.
+2. To cancel several, check their boxes. A bar says "N selected". Press **Cancel**, read "Cancel N runs?" and press **Cancel N runs**. Runs that have finished are left as they are.
 3. To cancel every queued script run that fits the list, set the status chip to **All** or **Queued** and press **Cancel N queued**. Press **Cancel queued runs**. This cancels runs the page has not loaded too. Runs already going carry on.
 4. To cancel what has been going too long, press **Cancel by age…**. Choose **Which runs**: **Flow runs that are going** or **Script runs, queued and going**. Under **Started more than this long ago** give an amount and a unit. Press **Continue**, read the warning and press **Cancel runs older than** the length you gave.
 :::

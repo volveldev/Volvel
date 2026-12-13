@@ -816,7 +816,7 @@ describe("the inspector of a flow's steps", () => {
       (within(runs).getByRole("radio", { name: "A script" }) as HTMLInputElement).checked,
     ).toBe(true);
     expect(within(runs).queryByRole("radio", { name: /Chosen by the data/ })).toBeNull();
-    expect(screen.getByPlaceholderText("Choose a script").getAttribute("aria-invalid")).toBe(
+    expect(screen.getByPlaceholderText("Select a script").getAttribute("aria-invalid")).toBe(
       "true",
     );
     expect(
@@ -844,7 +844,7 @@ describe("the inspector of a flow's steps", () => {
     expect(gap.className).toContain("text-danger");
     expect(drawer.querySelector("[data-sentence]")?.textContent).toMatch(/^Runs no script yet\./);
     expect(
-      within(drawer).getByPlaceholderText("Choose a script").getAttribute("aria-invalid"),
+      within(drawer).getByPlaceholderText("Select a script").getAttribute("aria-invalid"),
     ).toBe("true");
     // The box is marked without words: the problem is said once, boxed under RUNS.
     expect(within(drawer).getAllByText("one has no script chosen.")).toHaveLength(1);

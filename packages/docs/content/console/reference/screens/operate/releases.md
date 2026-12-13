@@ -36,20 +36,20 @@ A bar sits at the top of the list, under the stepper. It stays in view while the
 
 | Part | What it shows or does |
 | --- | --- |
-| Check box **Choose all N** | Chooses every draft. When some drafts are chosen, the box shows a dash (mixed), and a click chooses all of them. When all are chosen, a click chooses none. |
-| "N chosen" | How many drafts are chosen. Not shown when none is chosen. |
-| **Delete N drafts** | With some drafts chosen. Asks "Delete N drafts?" and deletes them, 100 at a time. Then it says "N drafts deleted." |
-| **Choose none** | With some drafts chosen. Clears the choice. |
+| Check box **Select all N** | Selects every draft. When some drafts are selected, the box shows a dash (mixed), and a click selects all of them. When all are selected, a click selects none. |
+| "N selected" | How many drafts are selected. Not shown when none is selected. |
+| **Delete N drafts** | With some drafts selected. Asks "Delete N drafts?" and deletes them, 100 at a time. Then it says "N drafts deleted." |
+| **Select none** | With some drafts selected. Clears the selection. |
 
 The choice clears after a deploy or a delete, and after a reload.
 
 ### Rows
 
-Drafts are grouped under a heading for their kind. Each heading has a check box, **Choose all** *kind*, which chooses every draft of that kind. It shows a dash when only some of them are chosen. The kinds are **Apps** (an interface shows as an app), **Docs**, **Flows**, **Scripts**, **Tables**, **Variables** and so on. Each row has:
+Drafts are grouped under a heading for their kind. Each heading has a check box, **Select all** *kind*, which selects every draft of that kind. It shows a dash when only some of them are selected. The kinds are **Apps** (an interface shows as an app), **Docs**, **Flows**, **Scripts**, **Tables**, **Variables** and so on. Each row has:
 
 | Part | What it shows or does |
 | --- | --- |
-| Check box **Choose** *path* | Chooses the draft. With none chosen, deploying takes every draft. With some chosen, it takes those. |
+| Check box **Select** *path* | Selects the draft. With none selected, deploying takes every draft. With some selected, it takes those. |
 | The path | A link to the draft's editor. A kind with no editor of its own opens its screen, or the Resources list. A removed resource has no link. |
 | A tag | **New**, **Changed**, **Removed**, **Takes over from code** or **Renamed**. A renamed draft also says "from" and the path it had. |
 | "saved … ago" | When the draft was last saved. |
@@ -59,7 +59,7 @@ Drafts are grouped under a heading for their kind. Each heading has a check box,
 
 A draft with the tag **Takes over from code** is one the repository's code still defines. The row says: "The repository's code defines this *kind* now. Deployed, it becomes a file the console owns, which git sync then carries. A deploy from the repository that still defines it takes it back."
 
-When the review has more than one draft, none is chosen, and some were saved more than 24 hours ago, a notice says "One of these was saved more than a day ago" (or "N of these were") and names up to three. It ends: "Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want."
+When the review has more than one draft, none is selected, and some were saved more than 24 hours ago, a notice says "One of these was saved more than a day ago" (or "N of these were") and names up to three. It ends: "Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want."
 
 ### The panel Deploy to this dev workspace
 
@@ -69,7 +69,7 @@ When the review has more than one draft, none is chosen, and some were saved mor
 | **These changes cannot be deployed yet.** | Shown when the deploy would be refused. It gives the reason and a list of what it names. A path that can be set up, such as a connection, a variable, a secret or a data source, has a **Set up** link. The codes are in [Why a deploy or promotion is refused](../../../../develop/reference/releases/refusals). |
 | **Not set up here, and the deploy still works** | A warning listed per item, such as "the connection "x" is not set up in this workspace. A run that reaches it fails until it is set up." A dev workspace deploys with something not set up. |
 | **What changed** (optional) | A message kept with the version. When the workspace follows a branch, it is the commit message. At most 500 characters. |
-| **Deploy N change(s)** / **Deploy N chosen drafts** | Deploys. Disabled while the deploy would be refused. The line under it says what it deploys: "With no draft chosen, this deploys all of them, to this dev workspace only." or "This deploys the N drafts you chose, to this dev workspace only." |
+| **Deploy N change(s)** / **Deploy N selected drafts** | Deploys. Disabled while the deploy would be refused. The line under it says what it deploys: "With no draft selected, this deploys all of them, to this dev workspace only." or "This deploys the N drafts you selected, to this dev workspace only." |
 
 When it works, the screen moves to **Deploy to dev**, and a message says "Deployed as version N: *paths*." with **Promote to *name*** when the workspace has a link. Deploying drafts to a dev workspace changes only that workspace. A deploy of every draft never stops for something it takes for a rename, because the drafts are what you asked for.
 
@@ -201,7 +201,7 @@ An editor's **Deploy** menu has two entries.
 
 An editor's **Delete draft** goes back to how the resource was last deployed ("Delete this draft?"). **Delete** on a deployed resource saves a draft that removes it ("Remove this *kind*?": nothing changes until that draft is deployed), and **Keep this *kind*** takes that draft back. A resource that the repository's code defines has no remove button: it is removed there.
 
-The command palette has a group **This release** with the command **Deploy N changes** (or **Deploy N chosen drafts**) while the step can deploy. There is no keyboard shortcut for it.
+The command palette has a group **This release** with the command **Deploy N changes** (or **Deploy N selected drafts**) while the step can deploy. There is no keyboard shortcut for it.
 
 ## Production
 

@@ -460,7 +460,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     const keep = chosen ? [{ value: chosen, label: chosen }] : [];
     if (!provider) {
       return {
-        options: [{ value: "", label: "Choose a provider first" }],
+        options: [{ value: "", label: "Select a provider first" }],
         hint: "The models come from the provider, for the key you give it.",
         disabled: true,
       };
@@ -479,7 +479,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
       }));
       return {
         options: [
-          ...(chosen ? [] : [{ value: "", label: "Choose a model" }]),
+          ...(chosen ? [] : [{ value: "", label: "Select a model" }]),
           ...(chosen && !offered ? [{ value: chosen, label: `${chosen} (not offered)` }] : []),
           ...list,
         ],
@@ -565,7 +565,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
               label="Provider"
               value={provider ?? ""}
               options={[
-                ...(provider ? [] : [{ value: "", label: "Choose a provider" }]),
+                ...(provider ? [] : [{ value: "", label: "Select a provider" }]),
                 ...providers.map((one) => ({ value: one, label: PROVIDER_LABEL[one] })),
               ]}
               hint={
@@ -938,7 +938,7 @@ function AddRun({
         options={[
           {
             value: "",
-            label: workspaces.loading ? "Loading the workspaces" : "Choose a workspace",
+            label: workspaces.loading ? "Loading the workspaces" : "Select a workspace",
           },
           ...(workspaces.data?.items ?? []).map((one) => ({ value: one.id, label: one.name })),
         ]}
@@ -961,7 +961,7 @@ function AddRun({
               }
             : {})}
           options={[
-            { value: "", label: loading ? "Loading" : "Choose a flow, script or model" },
+            { value: "", label: loading ? "Loading" : "Select a flow, script or model" },
             ...offered.map(({ value, label }) => ({ value, label })),
           ]}
           onChange={setResourceId}

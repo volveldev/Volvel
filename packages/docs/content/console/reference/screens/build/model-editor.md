@@ -28,7 +28,7 @@ Three cards say what the model is. The first is chosen and has the focus. The ar
 | Control | What it does |
 | --- | --- |
 | **Name** | The model's name, after its pipeline, which is shown before the field. Its path, and its derived table's, is the pipeline and this name. A path takes lowercase letters, digits, `-` and `_`; any other gives "Lowercase letters, digits, - and _.". A path already in use says "*path* is taken. Try *name*_2." on the field. |
-| The pipeline, at the foot | "In *pipeline* · change", or **Choose a pipeline** when it opened outside one. Its menu has the workspace's pipelines, **Not in a pipeline**, and **New pipeline…**, which asks for **New pipeline**, its name. A name some pipeline has already says "There is a pipeline *name* already. Choose it instead." Creating with none picked says "Choose a pipeline, or Not in a pipeline." |
+| The pipeline, at the foot | "In *pipeline* · change", or **Select a pipeline** when it opened outside one. Its menu has the workspace's pipelines, **Not in a pipeline**, and **New pipeline…**, which asks for **New pipeline**, its name. A name some pipeline has already says "There is a pipeline *name* already. Choose it instead." Creating with none picked says "Select a pipeline, or Not in a pipeline." |
 | **Create draft and open** | Saves the draft and opens it. The console says "*path* is made as a draft." A refusal other than the name is said in the dialog, and nothing is made. |
 | **Cancel**, Esc | Closes it. Nothing is made, and the focus goes back to what opened it. |
 

@@ -43,7 +43,7 @@ afterEach(() => {
 
 test("a batch reject needs a reason, as a single one does, and keeps it with each decision", async () => {
   show(<ApprovalsQueue base="/tenants/t1" tenantId="t1" />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all shown" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select all shown" }));
   fireEvent.click(
     within(screen.getByRole("toolbar", { name: "Batch actions" })).getByRole("button", {
       name: "Reject",
@@ -75,7 +75,7 @@ test("a batch reject needs a reason, as a single one does, and keeps it with eac
 
 test("a batch approve may be sent without a note", async () => {
   show(<ApprovalsQueue base="/tenants/t1" tenantId="t1" />);
-  fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all shown" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select all shown" }));
   fireEvent.click(
     within(screen.getByRole("toolbar", { name: "Batch actions" })).getByRole("button", {
       name: "Approve",

@@ -110,7 +110,7 @@ The **Keys** popover lists the main keys. Beyond them: Home and End go to the fi
 
 ### The checked rows bar
 
-When rows are checked, a bar says "N rows chosen" and offers **Delete** and **Choose none**. **Delete** asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
+When rows are selected, a bar says "N rows selected" and offers **Delete N rows** (**Delete the row** for one) and **Select none**. It asks "Delete these N rows?" and says "They are removed for everyone. This cannot be undone." Then it says "N rows deleted." and, if some were not deleted, "N were gone already, or were not yours to delete." One delete takes at most 1,000 rows.
 
 ### The Row inspector
 
@@ -119,11 +119,11 @@ Choosing a row opens the **Row** inspector beside the grid, with the row's ID ab
 Two fields have more to them:
 
 - **A row of another table** is filled by typing. The picker asks the server for rows whose name contains what you typed, so it finds a row however far down the table it is. It offers the first 50. When the table has more, the field's hint reads "A row of X. Type to find more." The picker waits 250 ms after you stop typing.
-- **A file** shows a **Download** link, or a dash when there is none, with **Replace** and, when there is a file, **Remove**. **Replace** is shown when the row has no file too, and then it adds one; the **Add row** sheet words the same button **Choose a file**. Each asks first. A replaced or removed file is not deleted at once: it stays in the row's history for as long as the audit log is kept, 400 days unless [retention](../../../../administer/reference/screens/retention) says otherwise, and is then removed. A file a worker script replaces is kept the same way. The console has no screen that shows a row's history or puts a file back.
+- **A file** shows a **Download** link, or a dash when there is none, with **Replace** and, when there is a file, **Remove**. **Replace** is shown when the row has no file too, and then it adds one; the **Add row** sheet words the same button **Select a file**. Each asks first. A replaced or removed file is not deleted at once: it stays in the row's history for as long as the audit log is kept, 400 days unless [retention](../../../../administer/reference/screens/retention) says otherwise, and is then removed. A file a worker script replaces is kept the same way. The console has no screen that shows a row's history or puts a file back.
 
 ### The Add row sheet
 
-**Add row** opens a sheet that says "Required values first. A value left empty is stored as none, or the column's default." Its fields are in two groups, **Required** and **Optional**. A file is uploaded when the row is saved. The sheet's own **Add row** button saves it. A **File** field there has **Choose a file**, then **Replace** and **Remove** for the file chosen.
+**Add row** opens a sheet that says "Required values first. A value left empty is stored as none, or the column's default." Its fields are in two groups, **Required** and **Optional**. A file is uploaded when the row is saved. The sheet's own **Add row** button saves it. A **File** field there has **Select a file**, then **Replace** and **Remove** for the file chosen.
 
 ### States of Rows
 

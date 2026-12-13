@@ -581,7 +581,7 @@ test("a model and a pipeline are offered from what is deployed, and saved by id 
   const pick = await addOne("folder:reports");
   // Each model once, and each folder a model is in, with how many models are under it.
   expect([...pick.options].map((one) => one.text)).toEqual([
-    "Choose a flow, script or model",
+    "Select a flow, script or model",
     "Model reports/by_clinic",
     "Model reports/daily/top",
     "Pipeline reports (2 models)",

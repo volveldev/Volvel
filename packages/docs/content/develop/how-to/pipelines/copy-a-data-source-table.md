@@ -116,7 +116,7 @@ The same extract can be made in a dev workspace's console, by someone with `bund
 :::steps
 1. Under **Build** › **Pipelines**, press **Model**, and choose the card **Copy a table**. (A data source's page under **Data** › **Data sources** lists, under its tables, **Models that copy it**; with none, its **Create an extract** opens the same, with the source chosen.)
 2. The list is the tables of `old-records`, as a worker last read them, with about how many rows each has. If none has been read, press **Read the tables**: a worker of the source's pool reads them. Choose `visit`. It has a key and an `updated_at`, so **Each run copies** is already **Only changed rows**, merged on `visit_no`.
-3. At the foot, choose **Choose a pipeline**, then **New pipeline…**, and type `vetbase`. **Name** starts as the table's name: type `visits`. Press **Create draft and open**.
+3. At the foot, choose **Select a pipeline**, then **New pipeline…**, and type `vetbase`. **Name** starts as the table's name: type `visits`. Press **Create draft and open**.
 4. The editor shows **Extract** in place of SQL. Under **Its columns from the source**, each ticked column is copied. `updated_at` already has `changed_at` as its name in the table. Type `America/Los_Angeles` in **Time zone of seen_at** and **Time zone of updated_at**.
 
    ::screenshot{name=console/pipelines-extract-editor alt="The model editor for vetbase/visits: its Extract view with the data source old-records, the table public.visit with 10 columns as a worker read them, and under Columns a box for each column with its name in the table; in the rail, it copies changed rows by changed_at, merged on visit_no."}

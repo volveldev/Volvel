@@ -61,7 +61,7 @@ The tab **Page details** is a form for the top of the page. It writes the page's
 | **Add a subject** | A short name, at most 80 characters, written lowercase with a `-` for a space. :kbd[Enter] or **Subject** adds it. At most five count: the field is disabled with "Five is the most a page uses. Remove one to add another." A sixth written in the source is struck through and the form says "Only the first 5 are used." Each chosen subject has a button **Remove <subject>**. Subjects other pages of the site use are offered as buttons **Add <subject>** under "On other pages of this site:". |
 | **Terms it defines** | A row per term: **Term**, **Id**, **Also written** (separated by commas, at most 10) and **What it means** (at most 500 characters), and **Remove <term>**. **Term** adds a row. At most 50. |
 | **What it is about** | A row per resource: **Kind** (table, script, flow, app, connection, query) and **Path**, with a remove button. **Resource** adds one. At most 50. |
-| **Notes on the product's help** | **Add this page's notes to** lists the topics of the product's help, "Choose a topic of the help…". Each chosen one shows by its title with a remove button. At most 20. |
+| **Notes on the product's help** | **Add this page's notes to** lists the topics of the product's help, "Select a topic of the help…". Each chosen one shows by its title with a remove button. At most 20. |
 
 Under the fields a line says "Place among the others.": a page's place is not a field, so drag it in the tree, or list it in `pages:` on its folder's own page. The top of the page also takes `key`, `since` and `moved_from`, written in the source only. See [what the top of a page says](../../../../develop/reference/docs/frontmatter).
 

@@ -427,7 +427,7 @@ export function PageDetails({
               label="Add this page's notes to"
               required={false}
               value=""
-              options={[{ value: "", label: "Choose a topic of the help…" }, ...topics]}
+              options={[{ value: "", label: "Select a topic of the help…" }, ...topics]}
               onChange={(topic) => {
                 if (topic !== "") set({ extends: [...extended, topic] });
               }}

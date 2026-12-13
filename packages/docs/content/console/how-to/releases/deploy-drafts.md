@@ -6,7 +6,7 @@ subjects: [deploy]
 
 ## Deploy drafts to a dev workspace
 
-By the end the drafts you chose are running in the dev workspace as its next version. Production is not touched.
+By the end the drafts you selected are running in the dev workspace as its next version. Production is not touched.
 
 ## Before you start
 
@@ -28,8 +28,8 @@ The screen moves to **Deploy to dev**, and a message says "Deployed as version N
 ## Deploy only some
 
 :::steps
-1. On **Review draft**, tick the box **Choose *path*** of each draft you want. To choose every draft of one kind, tick the box beside its heading, such as **Choose all variables**. To choose all drafts, tick **Choose all N** in the bar over the list.
-2. Press **Deploy N chosen drafts**. The others stay as drafts.
+1. On **Review draft**, tick the box **Select *path*** of each draft you want. To select every draft of one kind, tick the box beside its heading, such as **Select all variables**. To select all drafts, tick **Select all N** in the bar over the list.
+2. Press **Deploy N selected drafts**. The others stay as drafts.
 :::
 
 With none ticked, **Deploy** takes every draft. If some were saved more than a day ago, a notice says so and names them. Tick the ones you mean, or delete the old drafts.

@@ -66,7 +66,7 @@ const declared = {
   },
   "list.check": {
     keys: ["x", " "],
-    label: "Choose the row",
+    label: "Select the row",
     scope: "Lists",
     handledBy: "DataTable",
   },
@@ -78,7 +78,7 @@ const declared = {
   },
   "list.all": {
     keys: ["Mod+A"],
-    label: "Choose every row shown",
+    label: "Select every row shown",
     scope: "Lists",
     handledBy: "DataTable",
   },

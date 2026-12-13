@@ -83,7 +83,7 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 
 ### Checked rows
 
-Choose rows with the checkbox. A bar says "N chosen" with **Cancel**, **Run again** and **Choose none**; it is shown only to someone who holds `run:write`, `flow_run:write` or `model_run:write`.
+Choose rows with the checkbox. A bar says "N selected" with **Cancel**, **Run again** and **Select none**; it is shown only to someone who holds `run:write`, `flow_run:write` or `model_run:write`.
 
 - **Cancel** asks "Cancel N runs?" and leaves finished runs as they are. Model runs are canceled one at a time.
 - **Run again** asks "Run N runs again?": scripts run again with the same input on the version they ran, and flows retry from their failed step, or from the start if none failed, and models run again as asked, on what is deployed now. A trigger source's runs are left out, and the question says so.

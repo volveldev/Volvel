@@ -211,7 +211,7 @@ export function fillTitle(
 ) {
   const filled = fillText(title, row, label, count !== undefined, names);
   if (count === undefined || filled === title) return filled;
-  return filled.replace(/\s*([?.!:]?)$/, ` (${count} chosen)$1`);
+  return filled.replace(/\s*([?.!:]?)$/, ` (${count} selected)$1`);
 }
 
 /** What asked fields are, as a form's schema: typed, with the ones that must be given listed. */

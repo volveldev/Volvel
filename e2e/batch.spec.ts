@@ -83,9 +83,9 @@ test("twenty-five runs are run again in three interactions, and each is accounte
     presses += 1;
     await action();
   };
-  await press(() => grid.getByRole("checkbox", { name: "Choose all shown" }).check());
+  await press(() => grid.getByRole("checkbox", { name: "Select all shown" }).check());
   const bar = page.getByRole("toolbar", { name: "Batch actions" });
-  await expect(bar.getByText("25 chosen")).toBeVisible();
+  await expect(bar.getByText("25 selected")).toBeVisible();
   await expectNoAxeViolations(page, "the runs list with rows checked");
   await press(() => bar.getByRole("button", { name: "Run again" }).click());
   await press(() =>

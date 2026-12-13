@@ -442,7 +442,7 @@ function RuleSentence({
       words: `${column} is not a column of this table${near ? `. Did you mean ${near}?` : "."}`,
       fix: near
         ? { label: `Use ${near}`, apply: () => withColumn(near) }
-        : { label: "Choose a column", apply: () => columnBlank.current?.focus() },
+        : { label: "Select a column", apply: () => columnBlank.current?.focus() },
     };
   } else if (choice && type && !kindsFor(type).includes(kind as Exclude<Kind, "everyone">)) {
     const other = kindsFor(type)[0];
@@ -469,7 +469,7 @@ function RuleSentence({
                       : { column, is: "principal" },
               }),
           }
-        : { label: "Choose another column", apply: () => columnBlank.current?.focus() },
+        : { label: "Select another column", apply: () => columnBlank.current?.focus() },
     };
   }
   const groups = [...new Set(choices.flatMap((one) => (one.group ? [one.group] : [])))];
@@ -496,7 +496,7 @@ function RuleSentence({
           columnBlank.current = element;
         }}
       >
-        {choice ? null : <option value={column}>{column || "Choose"}</option>}
+        {choice ? null : <option value={column}>{column || "Select"}</option>}
         {choices.filter((one) => !one.group).map(columnOption)}
         {groups.map((group) => (
           <optgroup key={group} label={group}>
@@ -883,7 +883,7 @@ export function RowRulesEditor({
             label="The column that holds each row's owner"
             value={owner}
             options={[
-              { value: "", label: "Choose a column" },
+              { value: "", label: "Select a column" },
               ...identifying.map((column) => ({ value: column.name, label: column.name })),
             ]}
             hint="It holds the person's ID. A row added with none is given to whoever added it."

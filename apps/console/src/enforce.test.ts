@@ -1051,9 +1051,13 @@ test("no button says a word the verb list replaced (#753)", () => {
     [/\bLook again\b/, "Try again"],
     [/\bGo back to (this|access change)\b/, "Roll back"],
     [/^Discard( draft)?$|\bDiscard (this )?draft\b/, "Delete draft, or Discard changes"],
-    [/\bSelect (all|every)\b|^Select \$\{|\d selected$|\} selected\b/, "Choose"],
-    [/\bCheck (every row|the row|row \$\{)|\bUncheck all\b|\brows? checked\b/, "Choose"],
-    [/^Pick$|\bPick (a|an|one of) /, "Choose"],
+    // "Choose a new password" makes one up: it is not a pick from a list.
+    [
+      /^Choose\b(?! a new password)|\bChoose (?!a new password)(all|none|every|the|a|an|one|row)\b|\d chosen$|\} chosen\b/,
+      "Select",
+    ],
+    [/\bCheck (every row|the row|row \$\{)|\bUncheck all\b|\brows? checked\b/, "Select"],
+    [/^Pick$|\bPick (a|an|one of) /, "Select"],
     [/^Make (a|an|the|new|recovery|link)\b/, "Create"],
   ];
   const walk = (dir: string): string[] =>
@@ -1081,10 +1085,19 @@ test("no button says a word the verb list replaced (#753)", () => {
           for (const one of line.matchAll(/"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g))
             strings.push((one[1] ?? one[2] ?? "").trim());
           for (const one of line.matchAll(/>([^<>{}]+)</g)) strings.push((one[1] ?? "").trim());
+          // JSX text that starts its line and ends at an icon: `Select a pipeline <ChevronDown />`.
+          for (const one of line.matchAll(/^\s*([A-Z][^<>{}=;()]*?)\s*<[A-Z]/g))
+            strings.push((one[1] ?? "").trim());
+          // JSX text after an icon, to the end of its line: `<Search /> Select a document`.
+          for (const one of line.matchAll(/\/>\s*([A-Z][^<>{}=;()]*)$/g))
+            strings.push((one[1] ?? "").trim());
           // JSX text alone on its line, between a tag above and one below.
           if (/^\s*[A-Z][^<>{}=;()]*$/.test(line) && !/^\s*[A-Z]\w*(\.|,)/.test(line))
             strings.push(line.trim());
-          for (const text of strings) {
+          for (const said of strings) {
+            // `${…}` counts as one word, however long its code is.
+            let text = said;
+            while (/\$\{[^{}]+\}/.test(text)) text = text.replace(/\$\{[^{}]+\}/g, "$" + "{}");
             // A label: a few words, not a sentence. Paragraphs are left as they are (#753).
             if (text.split(/\s+/).length > 7 || /[.:;]$/.test(text)) continue;
             for (const [word, instead] of replaced) {

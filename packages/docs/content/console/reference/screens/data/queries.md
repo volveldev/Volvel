@@ -52,7 +52,7 @@ Saving says "<path> is saved as a draft. It can be run by name once it is deploy
 
 | Field | What it takes |
 | --- | --- |
-| **Pipeline** | Where the model goes. It starts on the pipeline that builds the first model the query reads, said as "*pipeline* · where the table it reads is built". A query that reads no model starts on **Choose a pipeline**. **Not in a pipeline** and **New pipeline…** are offered too. |
+| **Pipeline** | Where the model goes. It starts on the pipeline that builds the first model the query reads, said as "*pipeline* · where the table it reads is built". A query that reads no model starts on **Select a pipeline**. **Not in a pipeline** and **New pipeline…** are offered too. |
 | **Name** | The model's name, after its pipeline. It starts as the query's name. |
 
 A sentence says what it builds and what it runs after: "The query stays as it is. The model is a copy of its SQL that builds *path* and runs after *model*." **Create draft and open** makes it; a path in use is said on **Name**.

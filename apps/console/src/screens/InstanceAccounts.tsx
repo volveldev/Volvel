@@ -324,7 +324,7 @@ function IdentityForm({ account, onSaved }: { account: InstanceAccount; onSaved:
         name="role"
         label="Role"
         value={role}
-        options={[...(account.role ? [] : [{ value: "", label: "Choose…" }]), ...roleOptions]}
+        options={[...(account.role ? [] : [{ value: "", label: "Select…" }]), ...roleOptions]}
         hint={
           role ? INSTANCE_ROLES[role as InstanceRole].text : "It can do nothing without a role."
         }

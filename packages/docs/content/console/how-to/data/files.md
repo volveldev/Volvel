@@ -19,8 +19,8 @@ A workspace keeps the files that people put in a table's file column, that a scr
 ## Attach a file to a row
 
 :::steps
-1. Open the table and press **Add row**. A file column shows **Choose a file** and "No file chosen".
-2. Press **Choose a file** and choose the file. The sheet shows its name with **Replace** and **Remove**.
+1. Open the table and press **Add row**. A file column shows **Select a file** and "No file chosen".
+2. Press **Select a file** and choose the file. The sheet shows its name with **Replace** and **Remove**.
 3. Press **Add row** at the foot of the sheet. The file is uploaded when the row is saved. The grid shows **Download** in the cell.
 :::
 

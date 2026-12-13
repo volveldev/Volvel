@@ -749,17 +749,17 @@ function RowsBrowser(
       {checked.size > 0 && canBatch ? (
         <div
           role="toolbar"
-          aria-label="What to do with the chosen rows"
+          aria-label="What to do with the selected rows"
           className="flex flex-wrap items-center gap-3 rounded-control bg-action-soft px-3 py-2"
         >
           <span className="text-body-sm font-medium">
-            {checked.size} {checked.size === 1 ? "row" : "rows"} chosen
+            {checked.size} {checked.size === 1 ? "row" : "rows"} selected
           </span>
           <Button size="small" variant="danger" onClick={() => void deleteChecked()}>
             {checked.size === 1 ? "Delete the row" : `Delete ${checked.size} rows`}
           </Button>
           <Button size="small" variant="quiet" onClick={() => setChecked(new Set())}>
-            Choose none
+            Select none
           </Button>
         </div>
       ) : null}
@@ -966,7 +966,7 @@ function valueOptions(column: RowColumn, held: string) {
     label: one.label ?? one.value,
   }));
   return [
-    { value: "", label: column.required ? "Choose" : "No value" },
+    { value: "", label: column.required ? "Select" : "No value" },
     ...offered,
     ...(held && !offered.some((one) => one.value === held)
       ? [{ value: held, label: `${held} (no longer offered)` }]
@@ -1127,7 +1127,7 @@ function BooleanField({
       value={value}
       required={column.required}
       options={[
-        { value: "", label: column.required ? "Choose" : "No value" },
+        { value: "", label: column.required ? "Select" : "No value" },
         { value: "true", label: "Yes" },
         { value: "false", label: "No" },
       ]}
@@ -1262,7 +1262,7 @@ function ReferenceField({
           ? `A row of ${target}. Type to find more.`
           : `A row of ${target}${column.required ? "" : ", optional"}`
       }
-      placeholder={rows.data ? "Choose a row" : "Loading…"}
+      placeholder={rows.data ? "Select a row" : "Loading…"}
       onChange={(next) => onChange(next ?? "")}
       // Choosing a row puts its name in the box: that is not a search for it.
       {...(display ? { onSearch: (text: string) => setTyped(text === chosen ? "" : text) } : {})}
@@ -1317,7 +1317,7 @@ function ChooseFileButton({
 }) {
   return (
     <Button {...(loading !== undefined ? { loading } : {})} onClick={onClick}>
-      {chosen ? "Replace" : "Choose a file"}
+      {chosen ? "Replace" : "Select a file"}
     </Button>
   );
 }

@@ -26,7 +26,7 @@ Approving says "Approved “*question*”. The flow goes on." Rejecting says "Re
 
 ### Several at once
 
-Check the rows. The bar says "N chosen". Press **Approve** or **Reject**. One note, or one reason, is kept with every decision.
+Check the rows. The bar says "N selected". Press **Approve** or **Reject**. One note, or one reason, is kept with every decision.
 
 ### From the flow run
 

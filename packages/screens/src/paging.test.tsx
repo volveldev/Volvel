@@ -77,9 +77,9 @@ describe("rows a page at a time", () => {
 
   test("says that only the rows shown can be chosen", () => {
     paged();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose every row shown" }));
-    expect(screen.getByText("3 chosen")).toBeTruthy();
-    expect(screen.getByText("Only the 3 rows shown can be chosen.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select every row shown" }));
+    expect(screen.getByText("3 selected")).toBeTruthy();
+    expect(screen.getByText("Only the 3 rows shown can be selected.")).toBeTruthy();
   });
 });
 

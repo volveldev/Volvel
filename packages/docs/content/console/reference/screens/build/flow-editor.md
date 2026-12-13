@@ -88,7 +88,7 @@ The viewport is kept for each flow for the browser session.
 
 ### The step menu and canvas menu
 
-Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename…** and **Remove**. With several chosen the labels say how many. Right-click the canvas: **Paste**, **Choose every step** and **Fit the flow in view**.
+Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename…** and **Remove**. With several chosen the labels say how many. Right-click the canvas: **Paste**, **Select every step** and **Fit the flow in view**.
 
 Copy and paste work between flows. A pasted step whose name is taken gets `_2`. References between the pasted steps follow the new names. Connections to steps that were not copied are dropped, and steps whose name or type is not valid are skipped, and the message says what was skipped.
 
@@ -183,7 +183,7 @@ Choosing a step under **Then**, **Where each goes** or **If it fails** is the sa
 
 ### With several chosen
 
-"N steps chosen", their names, **Duplicate** and **Remove N steps**. Drag one to move them all.
+"N steps selected", their names, **Duplicate** and **Remove N steps**. Drag one to move them all.
 
 ### Expression fields
 

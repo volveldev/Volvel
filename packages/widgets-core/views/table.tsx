@@ -190,10 +190,10 @@ function ChosenBar({
     );
   return (
     <section
-      aria-label="Rows chosen"
+      aria-label="Rows selected"
       className="mb-2 flex flex-wrap items-center gap-2 rounded-control border border-action bg-action-soft px-3 py-1.5 text-body-sm"
     >
-      <strong className="font-medium">{count} chosen</strong>
+      <strong className="font-medium">{count} selected</strong>
       {note ? <span className="text-ink-muted">{note}</span> : null}
       {count >= MAX_CHOSEN ? <span className="text-ink-muted">{MAX_CHOSEN} at most.</span> : null}
       {offered.map(({ item, where }) => (
@@ -291,7 +291,7 @@ export function PhoneRows({
               <input
                 type="checkbox"
                 className={`${CHECKBOX} mt-1 shrink-0`}
-                aria-label={`Choose ${String(row[head.spec.column] ?? id)}`}
+                aria-label={`Select ${String(row[head.spec.column] ?? id)}`}
                 checked={ticked?.has(id) ?? false}
                 onClick={(event) => event.stopPropagation()}
                 onChange={(event) => onTick(id, event.currentTarget.checked)}
@@ -628,7 +628,7 @@ export function TableView(props: WithSelected<TableConfig>) {
         count={chosen.length}
         note={
           rows.more
-            ? `Only the ${countText(rows.rows.length)} rows shown can be chosen.`
+            ? `Only the ${countText(rows.rows.length)} rows shown can be selected.`
             : undefined
         }
         rows={chosenRows}
@@ -702,7 +702,7 @@ export function TableView(props: WithSelected<TableConfig>) {
             <input
               type="checkbox"
               className={CHECKBOX}
-              aria-label={`Choose ${String(row[shown[0]?.spec.column ?? "id"] ?? id)}`}
+              aria-label={`Select ${String(row[shown[0]?.spec.column ?? "id"] ?? id)}`}
               checked={ticked.has(id)}
               onClick={(event) => event.stopPropagation()}
               onChange={(event) => tick(id, event.currentTarget.checked)}
@@ -765,7 +765,7 @@ export function TableView(props: WithSelected<TableConfig>) {
                   <input
                     type="checkbox"
                     className={CHECKBOX}
-                    aria-label={rows.more ? "Choose every row shown" : "Choose every row"}
+                    aria-label={rows.more ? "Select every row shown" : "Select every row"}
                     checked={allTicked}
                     onChange={(event) =>
                       setTicked(

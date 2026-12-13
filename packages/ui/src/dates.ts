@@ -127,10 +127,10 @@ export function datePattern(locale: string, withTime: boolean): string {
                 : "",
       )
       .join("");
-    if (!/dd/.test(words) || !/mm/.test(words) || !/yyyy/.test(words)) return "Choose a date";
+    if (!/dd/.test(words) || !/mm/.test(words) || !/yyyy/.test(words)) return "Select a date";
     return withTime ? `${words} hh:mm` : words;
   } catch {
-    return "Choose a date";
+    return "Select a date";
   }
 }
 

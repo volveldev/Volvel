@@ -333,7 +333,7 @@ function TableChoice({
         label: name,
       }))}
       value={value || undefined}
-      placeholder={tables.data ? "Choose a table" : "Loading…"}
+      placeholder={tables.data ? "Select a table" : "Loading…"}
       empty={tables.data ? "No table to choose." : "Loading…"}
       {...leftOutHint(active)}
       error={error ?? (tables.error ? tables.error.message : undefined)}

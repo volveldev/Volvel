@@ -336,7 +336,7 @@ export function ExtractSourceFields({
             ? { error: problemAt(problems, "/body/extract/source") }
             : {})}
           options={[
-            ...(source ? [] : [{ value: "", label: "Choose a data source" }]),
+            ...(source ? [] : [{ value: "", label: "Select a data source" }]),
             ...items.map((one) => ({
               value: one.path,
               label: one.bound

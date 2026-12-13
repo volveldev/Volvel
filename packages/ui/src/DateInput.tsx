@@ -300,7 +300,7 @@ export function DateInput({
                 finalFocus={input}
                 className="w-[min(21.5rem,calc(100vw-2rem))] rounded-panel border border-line-strong bg-raised p-3 text-ink shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0"
               >
-                <Base.Title className="sr-only">Choose date</Base.Title>
+                <Base.Title className="sr-only">Select date</Base.Title>
                 <Calendar_
                   locale={locale}
                   withTime={withTime}

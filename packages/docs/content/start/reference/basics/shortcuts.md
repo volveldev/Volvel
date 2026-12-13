@@ -48,7 +48,7 @@ These work while the focus is inside a table.
 | :kbd[⌘↵] | Open the row in a new tab, for a list whose rows have an address. |
 | :kbd[x] or :kbd[Space] | Check the row. |
 | :kbd[⇧J] :kbd[⇧K] | Check the rows from here down or up. |
-| :kbd[⌘A] | Choose every row shown. |
+| :kbd[⌘A] | Select every row shown. |
 | :kbd[Esc] | Uncheck the rows. With none checked, close what is open beside the list. |
 
 ## Editors

@@ -1,12 +1,12 @@
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Button,
-  ChooseAll,
-  chosenState,
   EmptyState,
   Menu,
   type MenuItem,
+  SelectAll,
   Skeleton,
+  selectionState,
 } from "@volvel/ui";
 import { MoreHorizontal, Rows3 } from "lucide-react";
 import {
@@ -654,10 +654,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             aria-label="Batch actions"
             className="sticky top-0 layer-sticky flex flex-wrap items-center gap-2 border-line border-b bg-action-soft px-4 py-1.5 md:px-6"
           >
-            <span className="text-meta font-medium">{kept?.size} chosen</span>
+            <span className="text-meta font-medium">{kept?.size} selected</span>
             {batch(new Set(kept))}
             <Button size="small" variant="quiet" onClick={() => onCheck?.(new Set())}>
-              Choose none
+              Select none
             </Button>
           </div>
         ) : null}
@@ -693,9 +693,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                 if (cell.kind === "check")
                   return (
                     <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
-                      <ChooseAll
-                        label="Choose all shown"
-                        checked={chosenState(shownChecked, shown.length)}
+                      <SelectAll
+                        label="Select all shown"
+                        checked={selectionState(shownChecked, shown.length)}
                         tabIndex={-1}
                         onChange={(all) => toggle(shown.map(rowKey), all)}
                       />
@@ -834,7 +834,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                         <td key="check" {...common} className={`${PAD[density]} ${edges} ${ring}`}>
                           <input
                             type="checkbox"
-                            aria-label={`Choose ${key}`}
+                            aria-label={`Select ${key}`}
                             checked={ticked}
                             tabIndex={-1}
                             onClick={(event) => {

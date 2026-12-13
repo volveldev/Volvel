@@ -260,7 +260,7 @@ test("Load more shows the older runs at once, not behind a count of new ones (OP
   fireEvent.click(
     within(screen.getByRole("grid", { name: "Runs" })).getAllByRole("checkbox")[1] as HTMLElement,
   );
-  expect(screen.getByText("1 chosen")).toBeTruthy();
+  expect(screen.getByText("1 selected")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   await waitFor(() => expect(shownRows()).toHaveLength(130));
   // Held rows are taken away a moment after they are drawn: wait for that to have happened.
@@ -306,11 +306,11 @@ test("rows checked and then filtered away are no longer checked or acted on (OPS
   const boxes = within(grid).getAllByRole("checkbox");
   fireEvent.click(boxes[1] as HTMLElement);
   fireEvent.click(boxes[2] as HTMLElement);
-  expect(screen.getByText("2 chosen")).toBeTruthy();
+  expect(screen.getByText("2 selected")).toBeTruthy();
   // A search that takes both away.
   serveRuns(many(1, 4));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "r004" } });
-  await waitFor(() => expect(screen.queryByText("2 chosen")).toBeNull(), { timeout: 3000 });
+  await waitFor(() => expect(screen.queryByText("2 selected")).toBeNull(), { timeout: 3000 });
 });
 
 test("after Load more, new runs at the top do not push older ones out of the list (OPS-11)", async () => {

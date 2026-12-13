@@ -175,10 +175,10 @@ describe("confirming an action on several rows", () => {
 
   test("names how many, not the first of them", async () => {
     const client = chooseTwo({});
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose INV-1" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-2" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select INV-1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-2" }));
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Rows chosen" })).getByRole("button", {
+      within(screen.getByRole("region", { name: "Rows selected" })).getByRole("button", {
         name: "Remove",
       }),
     );
@@ -189,14 +189,14 @@ describe("confirming an action on several rows", () => {
 
   test("the author's {column} is left out when several are named", async () => {
     chooseTwo({ title: "Remove {number}?", text: "Gone: {number}." });
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose INV-1" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Choose INV-2" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select INV-1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select INV-2" }));
     fireEvent.click(
-      within(screen.getByRole("region", { name: "Rows chosen" })).getByRole("button", {
+      within(screen.getByRole("region", { name: "Rows selected" })).getByRole("button", {
         name: "Remove",
       }),
     );
-    expect(await screen.findByText("Remove (2 chosen)?")).toBeTruthy();
+    expect(await screen.findByText("Remove (2 selected)?")).toBeTruthy();
     expect(screen.queryByText(/INV-1/, { selector: "[role=dialog] *" })).toBeNull();
   });
 });

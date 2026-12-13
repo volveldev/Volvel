@@ -125,7 +125,7 @@ export function StartsAs({
             name={`${id}-value`}
             label="Value"
             options={[
-              { value: "", label: "Choose one" },
+              { value: "", label: "Select one" },
               ...(column.values ?? []).map((one) => ({
                 value: one.value,
                 label: one.label ?? one.value,

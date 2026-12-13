@@ -189,7 +189,7 @@ export function RowClickEditor({
                 options={[
                   ...(opened && details.some((one) => one.id === opened.id)
                     ? []
-                    : [{ value: "", label: "Choose a page" }]),
+                    : [{ value: "", label: "Select a page" }]),
                   ...details.map((one) => ({ value: one.id, label: one.title })),
                 ]}
                 onChange={(id) => {
@@ -254,7 +254,7 @@ export function RowClickEditor({
           name="row-click-page"
           value={opened && kindOf(opened) === "page" ? opened.id : ""}
           options={[
-            ...(opened && kindOf(opened) === "page" ? [] : [{ value: "", label: "Choose a page" }]),
+            ...(opened && kindOf(opened) === "page" ? [] : [{ value: "", label: "Select a page" }]),
             ...plainPages.map((one) => ({ value: one.id, label: one.title })),
           ]}
           onChange={(id) => {
@@ -278,7 +278,7 @@ export function RowClickEditor({
           name="row-click-action"
           value={actionValue(widget)}
           options={[
-            ...(actionValue(widget) ? [] : [{ value: "", label: "Choose an action" }]),
+            ...(actionValue(widget) ? [] : [{ value: "", label: "Select an action" }]),
             ...lists.flows.map((one) => ({ value: `flow:${one.path}`, label: one.path })),
             ...lists.scripts.map((one) => ({ value: `script:${one.path}`, label: one.path })),
           ]}

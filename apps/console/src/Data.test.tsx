@@ -233,9 +233,9 @@ test("a value is changed in place, and a row is added and deleted", async () => 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   // Rows are checked, then deleted together.
-  fireEvent.click(await screen.findByLabelText("Choose row r2"));
+  fireEvent.click(await screen.findByLabelText("Select row r2"));
   fireEvent.click(
-    within(screen.getByRole("toolbar", { name: "What to do with the chosen rows" })).getByRole(
+    within(screen.getByRole("toolbar", { name: "What to do with the selected rows" })).getByRole(
       "button",
       { name: "Delete the row" },
     ),
@@ -1769,29 +1769,29 @@ test("a removal that is not confirmed changes nothing", async () => {
 
 test("TAB-10: rows checked on one page are not checked, or deleted, on another", async () => {
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
-  fireEvent.click(await screen.findByLabelText("Choose row r1"));
-  expect(screen.getByRole("toolbar", { name: "What to do with the chosen rows" })).toBeTruthy();
+  fireEvent.click(await screen.findByLabelText("Select row r1"));
+  expect(screen.getByRole("toolbar", { name: "What to do with the selected rows" })).toBeTruthy();
   // Some rows checked: the heading's box is mixed (#752).
-  const some = screen.getByLabelText("Choose every row on this page") as HTMLInputElement;
+  const some = screen.getByLabelText("Select every row on this page") as HTMLInputElement;
   expect(some.indeterminate).toBe(true);
   expect(some.getAttribute("aria-checked")).toBe("mixed");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(lastRows().get("cursor")).toBe("NTA"));
   await waitFor(() =>
-    expect(screen.queryByRole("toolbar", { name: "What to do with the chosen rows" })).toBeNull(),
+    expect(screen.queryByRole("toolbar", { name: "What to do with the selected rows" })).toBeNull(),
   );
   // The heading's box follows the rows that are shown.
-  const all = screen.getByLabelText("Choose every row on this page") as HTMLInputElement;
+  const all = screen.getByLabelText("Select every row on this page") as HTMLInputElement;
   expect(all.checked).toBe(false);
   fireEvent.click(all);
-  expect((screen.getByLabelText("Choose every row on this page") as HTMLInputElement).checked).toBe(
+  expect((screen.getByLabelText("Select every row on this page") as HTMLInputElement).checked).toBe(
     true,
   );
   // Another filter leaves none of them checked either.
   fireEvent.change(screen.getByLabelText("Filter by number"), { target: { value: "A-1" } });
   await waitFor(() => expect(lastRows().get("filter")).toBeTruthy());
   await waitFor(() =>
-    expect(screen.queryByRole("toolbar", { name: "What to do with the chosen rows" })).toBeNull(),
+    expect(screen.queryByRole("toolbar", { name: "What to do with the selected rows" })).toBeNull(),
   );
 });
 
@@ -3198,7 +3198,7 @@ test("m1fix: a file field with no file offers choosing one, and adding it asks n
   await screen.findByLabelText("New file for attachment");
   expect(screen.queryByRole("button", { name: "Replace" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Choose a file" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Select a file" })).toBeTruthy();
   const input = screen.getByLabelText("New file for attachment") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(["hi"], "new.txt")] } });
   await waitFor(() =>

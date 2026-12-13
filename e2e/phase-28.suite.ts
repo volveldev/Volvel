@@ -1980,8 +1980,8 @@ export function walk(part: 1 | 2 | 3) {
             .getByRole("checkbox")
             .check();
         }
-        const chosen = table.getByRole("region", { name: "Rows chosen" });
-        await expect(chosen).toContainText("3 chosen");
+        const chosen = table.getByRole("region", { name: "Rows selected" });
+        await expect(chosen).toContainText("3 selected");
         await chosen.getByRole("button", { name: "Mark paid" }).click();
         // The action runs on all three; the others are as they were.
         for (const key of ["a", "c", "e"]) await expect.poll(() => statusOf(key)).toBe("paid");
