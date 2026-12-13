@@ -74,8 +74,8 @@ export interface PipelineStart {
    */
   upstream?: boolean | undefined;
   /**
-   * A run of a whole pipeline (#673): every deployed model in this folder, in the graph's order,
-   * in place of `models`. A model it reads outside the folder is not run: its table is read as it
+   * A run of a whole pipeline (#673): every deployed model in this folder and in every folder
+   * under it (its sub-pipelines, decision 0031 §7), in the graph's order, in place of `models`. A model it reads outside the folder is not run: its table is read as it
    * is. A pause holds each of them, as it holds what a start runs after what it asks for.
    */
   pipeline?: string | undefined;
@@ -265,16 +265,41 @@ export async function backfillPlan(
   });
 }
 
-/** A model, and whether a pause holds what starts it by itself. */
-async function heldModels(trx: Trx, workspaceId: string, paths: string[]): Promise<Set<string>> {
-  if (paths.length === 0) return new Set();
+/**
+ * Each model a pause holds, with the pause that holds it: the model's own, or the nearest folder
+ * above it that is paused (decision 0031 §7: a pause of a pipeline holds its sub-pipelines).
+ */
+async function heldModels(
+  trx: Trx,
+  workspaceId: string,
+  paths: string[],
+): Promise<Map<string, string>> {
+  if (paths.length === 0) return new Map();
   const pauses = await trx
     .selectFrom("trigger_pause")
     .select("path")
     .where("workspace_id", "=", workspaceId)
     .where("node_id", "=", "")
     .execute();
-  return new Set(paths.filter((path) => pauses.some((p) => coveredBy(path, p.path))));
+  return heldBy(
+    paths,
+    pauses.map((one) => one.path),
+  );
+}
+
+/**
+ * Each path a pause holds, with the pause that holds it: its own pause first, then the nearest
+ * folder above it. A path no pause holds is left out.
+ */
+export function heldBy(paths: readonly string[], pauses: readonly string[]): Map<string, string> {
+  const held = new Map<string, string>();
+  for (const path of paths) {
+    const holding = pauses
+      .filter((paused) => coveredBy(path, paused))
+      .sort((a, b) => b.length - a.length)[0];
+    if (holding !== undefined) held.set(path, holding);
+  }
+  return held;
 }
 
 /** Whether a pause at `paused` (a model's path, or a folder's) holds the model at `path`. */
@@ -282,8 +307,9 @@ export const coveredBy = (path: string, paused: string) =>
   path === paused || path.startsWith(`${paused}/`);
 
 /**
- * The models of a pipeline (#673): every deployed model in its folder, not in a folder inside it,
- * in the graph's order. Refused, in words, for a folder with none.
+ * The models of a pipeline (#673; decision 0031 §7): every deployed model in its folder and in
+ * every folder under it, its sub-pipelines, in the graph's order. Refused, in words, for a folder
+ * with none.
  */
 export function pipelineModels(
   graph: { models: { path: string; folder: string }[]; order: string[] },
@@ -291,7 +317,9 @@ export function pipelineModels(
 ): string[] {
   const order = [...new Set([...graph.order, ...graph.models.map((one) => one.path)])];
   const mine = new Set(
-    graph.models.filter((one) => one.folder === pipeline).map((one) => one.path),
+    graph.models
+      .filter((one) => one.folder === pipeline || one.folder.startsWith(`${pipeline}/`))
+      .map((one) => one.path),
   );
   const found = order.filter((one) => mine.has(one));
   if (found.length === 0) {
@@ -634,8 +662,18 @@ export interface PipelinePlan {
     path: string;
     /** How many of its slices run; null for a model that runs once, whole. */
     slices: number | null;
+    /**
+     * The pipeline it is in: its folder, empty at the top. A run of a pipeline runs its
+     * sub-pipelines' models too (decision 0031 §7), so the console groups them by it.
+     */
+    pipeline: string;
     /** A pause holds it, so it would be skipped. */
     paused: boolean;
+    /**
+     * The pause that holds it: its own path, or the folder above it that is paused, as
+     * `pausedByFolder` says it. Null when no pause holds it.
+     */
+    heldBy: string | null;
     /**
      * What a run of it now would read, which is what it rewrites (#673): the bounds of `by`, from
      * its table's highest value less the lookback (a partitioned model's widened to whole
@@ -745,7 +783,9 @@ export async function checkPipelineRun(
       models.push({
         path,
         slices: mine ? slicesFor(path).length : null,
+        pipeline: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
         paused: held.has(path),
+        heldBy: held.get(path) ?? null,
         window,
         whole: !mine && window === null && mode === "replace",
         running: other
