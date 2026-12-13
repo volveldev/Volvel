@@ -289,7 +289,7 @@ test("the header says where the draft stands, and the ⋯ menu holds rename, off
     "Rename or move…hello/greet",
     expect.stringMatching(/^Offer to an agent…/),
     "Delete draftBack to what is deployed, v4",
-    "Delete script…Asks first. 2 flows use it.",
+    "Delete…Asks first. 2 flows use it.",
   ]);
 });
 
@@ -419,7 +419,7 @@ test("a deployed script is removed as a draft that removes it, and the Changes s
   history.replaceState(null, "", "/t/t1/workspaces/w1/scripts/edit/hello/greet");
   show(<AtAddress />);
   fireEvent.click(await screen.findByRole("button", { name: "More for hello/greet" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete script…/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Delete…/ }));
   expect(await answer("Delete")).toContain("Nothing changes until that draft is deployed");
   await waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({ kind: "script", schemaVersion: 1, body: {}, deleted: true });

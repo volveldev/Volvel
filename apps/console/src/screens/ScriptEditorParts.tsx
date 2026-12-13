@@ -268,7 +268,7 @@ export function EditorMenu({
     ...(deployed && state !== "repository"
       ? [
           {
-            label: `Delete ${noun}…`,
+            label: "Delete…",
             icon: <Trash2 aria-hidden="true" size={14} />,
             danger: true,
             separated: true,

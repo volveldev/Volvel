@@ -272,7 +272,7 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
   // Delete is in the editor's ⋯ menu (#772, F9).
   await owner.getByRole("button", { name: /^More for / }).click();
-  await owner.getByRole("menuitem", { name: /^Delete script…/ }).click();
+  await owner.getByRole("menuitem", { name: /^Delete…/ }).click();
   await expect(owner.getByRole("dialog")).toContainText(
     "Nothing changes until that draft is deployed",
   );
@@ -284,7 +284,7 @@ test("POLISH-003: a script, a flow, a query and a docs site are removed, taken b
   await owner.goto(`${L}/scripts/edit/${ROOT}/script`);
   // Delete is in the editor's ⋯ menu (#772, F9).
   await owner.getByRole("button", { name: /^More for / }).click();
-  await owner.getByRole("menuitem", { name: /^Delete script…/ }).click();
+  await owner.getByRole("menuitem", { name: /^Delete…/ }).click();
   await say(owner, "Delete");
   await expect(owner).toHaveURL(/\/changes$/);
 
