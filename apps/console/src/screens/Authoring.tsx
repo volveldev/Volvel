@@ -369,9 +369,11 @@ export function ScriptEditor({
       else setProblem(failureText(error));
       const placed = (error as ApiError).fields ?? [];
       setFields(placed);
-      setBuildIssues(buildIssuesOf(error));
-      // A setting that was refused is shown where it is set.
+      const issues = buildIssuesOf(error);
+      setBuildIssues(issues);
+      // A setting that was refused is shown where it is set, and code that does not build in Problems.
       if (placed.some((field) => field.path.startsWith("/body/"))) setPaneTab("settings");
+      else if (issues.length > 0) setPaneTab("problems");
     },
   });
   const { dirty } = draft;
