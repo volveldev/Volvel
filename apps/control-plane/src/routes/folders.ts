@@ -289,7 +289,9 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }) => {
-        const path = params["*"].replace(/\/+$/, "");
+        let path = params["*"];
+        // A trailing slash, as an address may have it, is not part of the folder's path.
+        while (path.endsWith("/")) path = path.slice(0, -1);
         if (!pathPattern.test(path) || path.length > 255) {
           throw badRequest("The folder path is not valid.");
         }
