@@ -30,6 +30,8 @@ export interface DocPage {
   state: "deployed" | "changed" | "new" | "removed";
   /** For a page kept in a folder of the repository's own: its file. */
   file: string | null;
+  /** The path it is deployed at, when a draft renames it. */
+  renamedFrom?: string;
   headings: string[];
   terms: { id: string; term: string; aliases: string[]; short: string }[];
   /** The page's whole file, as it is being written. */

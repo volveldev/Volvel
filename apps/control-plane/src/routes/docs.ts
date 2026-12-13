@@ -54,6 +54,12 @@ const PageSummary = Type.Object({
     description:
       "For a page kept in a folder of the repository's own: its file. It is the repository's to change.",
   }),
+  renamedFrom: Type.Optional(
+    Type.String({
+      description:
+        "The path the page is deployed at, when a draft renames it. Deleting the draft keeps the page there.",
+    }),
+  ),
   headings: Type.Array(Type.String(), {
     description: "What its headings are addressed by, for a link to one of them.",
   }),
@@ -190,6 +196,7 @@ export function docRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         url: home ? urlOf(inApp) : null,
         state: one.state,
         file: one.file,
+        ...(one.renamedFrom ? { renamedFrom: one.renamedFrom } : {}),
         headings,
         source,
         revision: one.revision,

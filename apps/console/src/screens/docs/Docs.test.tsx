@@ -13,7 +13,7 @@ import { forgetHelp } from "../../help/content.ts";
 import { applyInEditor, type DraftProposal, openEditorFor } from "../../kit/proposals.tsx";
 import { answer, show } from "../../testing.tsx";
 import { DocEditor } from "./DocEditor.tsx";
-import { Docs } from "./Docs.tsx";
+import { Docs, deletePageWords } from "./Docs.tsx";
 import {
   type DocRow,
   type DocsApp,
@@ -1593,5 +1593,53 @@ describe("DOC-03 types and subjects in the docs editor", () => {
     expect(batches()[0]?.body).toEqual({
       changes: [{ path: "handbook/support/gift-cards", source: "---\ntitle: Gift cards\n---\n" }],
     });
+  });
+});
+
+describe("Delete… on a page that is only renamed in a draft (#780)", () => {
+  const pages = [
+    { path: "handbook/guide/start", renamedFrom: "handbook/howto/start" },
+    { path: "handbook/guide/faq", renamedFrom: "handbook/howto/faq" },
+    { path: "handbook/mixed/new" },
+    { path: "handbook/mixed/moved", renamedFrom: "handbook/other/moved" },
+  ];
+
+  test("a page deletes its draft, and keeps its deployed path", () => {
+    const words = deletePageWords(pages, {
+      path: "handbook/guide/start",
+      title: "Start",
+      folder: undefined,
+    });
+    expect(words).toEqual({
+      title: "Delete the draft of Start?",
+      text: "Start is only renamed in a draft. This deletes the draft, and the page keeps its deployed path, handbook/howto/start. A copy of the draft stays in its history.",
+      done: "Deleted the draft of Start. The page keeps its path, handbook/howto/start.",
+      renamed: true,
+    });
+  });
+
+  test("a folder of renamed pages deletes their drafts; one with some says which", () => {
+    const moved = deletePageWords(pages, {
+      path: "handbook/guide",
+      title: "Guide",
+      folder: { pages: 2 },
+    });
+    expect(moved.title).toBe("Delete the drafts of the folder Guide?");
+    expect(moved.text).toBe(
+      "The folder is only renamed in a draft. This deletes the drafts of its 2 pages, and they keep their deployed paths. A copy of each draft stays in its history.",
+    );
+    const mixed = deletePageWords(pages, {
+      path: "handbook/mixed",
+      title: "Mixed",
+      folder: { pages: 2 },
+    });
+    expect(mixed.text).toBe(
+      "Its other page goes with it, once this is deployed. Readers of the old addresses are told there is no page there. One page is only renamed into it in a draft: its draft is deleted, and it keeps its deployed path. A copy of each draft stays in its history.",
+    );
+    expect(
+      deletePageWords([{ path: "a/b" }], { path: "a", title: "A", folder: { pages: 1 } }).text,
+    ).toBe(
+      "Its 1 page goes with it, once this is deployed. Readers of the old addresses are told there is no page there.",
+    );
   });
 });

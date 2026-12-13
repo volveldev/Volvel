@@ -88,6 +88,7 @@ import { openNewModel } from "./newModel.ts";
 import { PipelinePause } from "./PipelinePause.tsx";
 import {
   builtWords,
+  deletePipelineWords,
   found,
   modelKindWords,
   type OutsideCard,
@@ -2370,7 +2371,10 @@ function RenamePipeline({
   );
 }
 
-/** Delete…: a draft that deletes each model and the file, with what reads their tables first (F9, F13). */
+/**
+ * Delete…: a draft that deletes each model and the file, with what reads their tables first (F9,
+ * F13). What is only here by a draft, new or renamed here, has its draft deleted (#780).
+ */
 function RemovePipeline({
   open,
   root,
@@ -2394,9 +2398,20 @@ function RemovePipeline({
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const subs = new Set(models.map((one) => one.folder).filter((one) => one !== path)).size;
-  // What a deploy would still change: a pipeline that was only ever a draft is gone at once.
-  const tables = models.some((one) => one.draft !== "new");
+  // Which of them a draft renames here, and from where: read as the dialog opens.
+  const drafts = useLoad<{ items: { path: string; renamedFrom?: string }[] }>(
+    open ? `${root}/drafts` : null,
+  );
+  const renamedFrom = useMemo(
+    () =>
+      new Map(
+        (drafts.data?.items ?? []).flatMap((one) =>
+          one.renamedFrom ? [[one.path, one.renamedFrom] as const] : [],
+        ),
+      ),
+    [drafts.data],
+  );
+  const words = deletePipelineWords({ path, models, files, fileDeployed, renamedFrom });
   const [failed, setFailed] = useState<string>();
   const go = async () => {
     setBusy(true);
@@ -2408,13 +2423,7 @@ function RemovePipeline({
           ...files.map((one) => ({ path: one, kind: FOLDER_KIND, deleted: true })),
         ],
       });
-      notify.success(
-        tables
-          ? `Removed ${path} in a draft. Deploy it to drop its tables.`
-          : fileDeployed
-            ? `Removed ${path} in a draft. Deploy it to remove its folder.yaml.`
-            : `Removed ${path}. It was only a draft, so nothing is left to deploy.`,
-      );
+      notify.success(words.done);
       onClose();
       navigate(pipelinesHref(link, "list"));
     } catch (caught) {
@@ -2427,17 +2436,19 @@ function RemovePipeline({
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Delete ${path}?`}
-      description={
-        models.length === 0
-          ? "A draft deletes its folder.yaml. It has no model, so no table is dropped."
-          : `A draft deletes its ${counted(models.length, "model")}${subs > 0 ? `, with those of its ${counted(subs, "sub-pipeline")}` : ""}${files.length === 0 ? "" : files.length === 1 ? ", and its folder.yaml" : `, and ${files.length} folder.yaml files`}. Once deployed, their tables are dropped.`
-      }
+      title={words.title}
+      description={words.description}
       size="wide"
       footer={
         <span className="flex flex-wrap justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="danger" loading={busy} onClick={() => void go()}>
+          <Button
+            variant="danger"
+            loading={busy}
+            // The words wait for the drafts, so what it says is what it does (POLISH-001).
+            disabled={!drafts.data && !drafts.error}
+            onClick={() => void go()}
+          >
             <Trash2 size={14} aria-hidden />
             Delete
           </Button>
