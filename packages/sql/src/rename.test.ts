@@ -1,0 +1,49 @@
+import { describe, expect, test } from "vitest";
+import { renameTables } from "./rename.js";
+
+const moved = new Map([
+  ["inventory/stock", "stock/stock"],
+  ["inventory/lines", "stock/lines"],
+]);
+
+describe("renameTables", () => {
+  test("renames each table read by a moved path, at its line and column, and keeps the rest", async () => {
+    const text = [
+      "-- what is low",
+      "select s.item, l.qty",
+      '  from "inventory/stock" s',
+      '  join "inventory/lines" l on l.item = s.item',
+      "  where s.item <> 'inventory/stock'",
+    ].join("\n");
+    const { sql, renamed } = await renameTables(text, moved);
+    expect(sql).toBe(
+      [
+        "-- what is low",
+        "select s.item, l.qty",
+        '  from "stock/stock" s',
+        '  join "stock/lines" l on l.item = s.item',
+        "  where s.item <> 'inventory/stock'",
+      ].join("\n"),
+    );
+    expect(renamed).toEqual([
+      { line: 3, column: 8, from: "inventory/stock", to: "stock/stock" },
+      { line: 4, column: 8, from: "inventory/lines", to: "stock/lines" },
+    ]);
+  });
+
+  test("leaves a name the query defines, and a table that did not move", async () => {
+    const text =
+      'with "inventory/stock" as (select 1 as item) select * from "inventory/stock", pets';
+    const { sql, renamed } = await renameTables(text, moved);
+    expect(sql).toBe(text);
+    expect(renamed).toEqual([]);
+  });
+
+  test("quotes a bare name it renames", async () => {
+    const { sql } = await renameTables(
+      "select * from orders",
+      new Map([["orders", "shop/orders"]]),
+    );
+    expect(sql).toBe('select * from "shop/orders"');
+  });
+});

@@ -1,4 +1,5 @@
 import { api, useLoad } from "../api.ts";
+import { groupFolderMoves } from "../kit/folderMoves.ts";
 import { Code } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { ListScreen, RemoveButton } from "../ListScreen.tsx";
@@ -20,12 +21,31 @@ interface Alias {
 export function OldPaths({ root, canEnd }: { root: string; canEnd: boolean }) {
   const aliases = useLoad<{ items: Alias[] }>(`${root}/aliases`);
   if (!aliases.data || aliases.data.items.length === 0) return null;
+  // The old paths a folder's move left are one chip, so a move reads as one (decision 0031).
+  const { moves } = groupFolderMoves(aliases.data.items, (row) => ({
+    from: row.path,
+    to: row.now,
+  }));
+  const moveOf = new Map(
+    moves.flatMap((move) =>
+      move.rows.map((row) => [row.path, `${move.from} → ${move.to}`] as const),
+    ),
+  );
   return (
     <ListScreen<Alias>
       title="Old paths"
       description="A renamed resource still answers at the path it had, for 90 days, and tells whoever calls it where it is now. End one sooner once nothing calls it."
       path={`${root}/aliases`}
       rowKey={(row) => row.path}
+      {...(moves.length > 0
+        ? {
+            chips: {
+              label: "Folder moved",
+              param: "moved",
+              of: (row: Alias) => moveOf.get(row.path) ?? "Renamed alone",
+            },
+          }
+        : {})}
       columns={[
         { header: "Old path", cell: (row) => <Code>{row.path}</Code> },
         { header: "Now at", cell: (row) => <Code>{row.now}</Code> },

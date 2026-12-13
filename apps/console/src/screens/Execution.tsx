@@ -732,12 +732,17 @@ export function DeployVersion({
           danger: workspace.type === "production",
         });
         if (!sure) return;
-        const activate = async (allowDelete?: string[], force?: boolean) => {
+        const activate = async (
+          allowDelete?: string[],
+          force?: boolean,
+          allowMove?: string[],
+        ): Promise<void> => {
           try {
             await api.post(`${root}/deployments`, {
               bundleId,
               ...(allowDelete ? { allowDelete } : {}),
               ...(force ? { force: true } : {}),
+              ...(allowMove ? { allowMove } : {}),
             });
             notify.success(`Version ${version} is what runs here now.`);
             onDone();
@@ -746,14 +751,26 @@ export function DeployVersion({
             if (error instanceof ApiError && error.code === "rename_suspected" && !allowDelete) {
               const paths = error.fields.map((field) => field.path);
               if (paths.length > 0 && (await askToDelete(paths, workspace.name))) {
-                await activate(paths);
+                await activate(paths, force, allowMove);
                 return;
               }
+            }
+            // A version from before a folder's move puts the repository's resources back at their
+            // old paths: said, and done only once someone has said to (decision 0031).
+            if (error instanceof ApiError && error.code === "moved_back" && !allowMove) {
+              const paths = error.fields.map((field) => field.path);
+              const sure = await ask.confirm({
+                title: `Put ${paths.length === 1 ? "1 resource" : `${paths.length} resources`} at the old ${paths.length === 1 ? "path" : "paths"}?`,
+                text: `Version ${version} is from before a folder was moved. It has ${paths.length === 1 ? "this resource" : "these resources"} at the old ${paths.length === 1 ? "path" : "paths"}: ${paths.join(", ")}. ${back ? "If you roll back" : "If you deploy it"}, ${paths.length === 1 ? "it moves" : "they move"} to ${paths.length === 1 ? "that path" : "those paths"} again.`,
+                action: back ? "Roll back" : "Deploy",
+              });
+              if (sure) await activate(allowDelete, force, paths);
+              return;
             }
             // What was changed or made here since the repository last had it is replaced or removed.
             if (error instanceof ApiError && error.code === "console_changed" && !force) {
               if (await askToOverwrite(error.fields, workspace.name, back, version)) {
-                await activate(allowDelete, true);
+                await activate(allowDelete, true, allowMove);
                 return;
               }
               return;

@@ -16,6 +16,7 @@ import {
   keyOf,
   movedFile,
   PLATFORM_EVENTS,
+  rewriteReferences,
   schemaProblem,
   type TableBody,
   type TableColumn,
@@ -25,6 +26,7 @@ import {
 } from "@volvel/manifest";
 import { CORE_NODES } from "@volvel/nodes";
 import { CORE_RANGE, SDK_VERSION } from "@volvel/sdk";
+import { renameTables } from "@volvel/sql";
 import { type Audit, type Db, mutate, type Principal, type Trx } from "./audit.js";
 import {
   dashboardsNaming,
@@ -37,9 +39,11 @@ import { loadUpgradedBundle, storeBundle } from "./execution/bundles.js";
 import { deployBundle } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
+import { folderMoveOf } from "./folder-move.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { INSTANCE_ROLES } from "./kinds.js";
+import { keepsRepository, withoutMark } from "./repository-draft.js";
 
 /**
  * Resources written in the console.
@@ -152,7 +156,7 @@ export async function refuseDirectProductionWrite(
 }
 
 /** The bundle a workspace is running, or nothing for a workspace never deployed to. */
-async function activeBundle(kernel: Kernel, db: Db | Trx, workspaceId: string) {
+export async function activeBundle(kernel: Kernel, db: Db | Trx, workspaceId: string) {
   const row = await db
     .selectFrom("workspace")
     .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
@@ -544,6 +548,9 @@ export async function saveDraft(
 ) {
   await holdWorkspace(trx, workspace.id);
   await devWorkspace(trx, workspace);
+  // A draft that kept its resource the repository's (a folder's move), saved again from an editor,
+  // is the console's change: it takes the resource over, as any other draft of it does.
+  input = { ...input, body: withoutMark(input.body) };
   if (input.path.startsWith(CORE_PREFIX)) {
     throw badRequest("The manifest is not valid.", [
       {
@@ -738,7 +745,7 @@ type DraftRow = {
 };
 
 /** Keeps a draft as it stands in its history, and lets the oldest go beyond the limit. */
-async function keepInHistory(trx: Trx, draft: DraftRow, reason: "replaced" | "set_aside") {
+export async function keepInHistory(trx: Trx, draft: DraftRow, reason: "replaced" | "set_aside") {
   await trx
     .insertInto("resource_draft_history")
     .values({
@@ -801,6 +808,8 @@ export async function discardDraft(
     }
   }
   const removed = await setAside(trx, audit, workspace, path);
+  // A draft of a folder's move: the move's other drafts go with it, so no half of it is left.
+  await setAsideMove(trx, audit, workspace, removed);
   // The draft that renamed a query drafted the console's dashboards that name it. They are
   // set aside with it: a dashboard naming the new path whose deployed one names the old path
   // is one the rename drafted, and is not left naming a path that is no longer there.
@@ -835,6 +844,63 @@ export async function discardDraft(
     );
     if (JSON.stringify(dashboard.body) !== JSON.stringify(written)) continue;
     await setAside(trx, audit, workspace, dashboard.path);
+  }
+}
+
+/**
+ * Sets aside the rest of the folder move a draft was part of (decision 0031 §8): each draft that
+ * moves another resource from the same folder to the same new one, and each draft that rewrote a
+ * reference to a moved path and is still as the move wrote it. A draft changed since is someone's
+ * work, and is kept. A rename inside one folder is no folder's move, and takes nothing with it.
+ */
+async function setAsideMove(
+  trx: Trx,
+  audit: Audit,
+  workspace: WorkspaceRef,
+  removed: { key: string; path: string; deleted: boolean },
+) {
+  if (removed.deleted) return;
+  const deployed = await trx
+    .selectFrom("resource")
+    .select(["key", "path", "kind", "body"])
+    .where("workspace_id", "=", workspace.id)
+    .where("path", "not like", `${CORE_PREFIX}%`)
+    .execute();
+  const was = deployed.find((row) => row.key === removed.key);
+  if (!was || was.path === removed.path) return;
+  const move = folderMoveOf(was.path, removed.path);
+  if (!move) return;
+  const drafts = await trx
+    .selectFrom("resource_draft")
+    .select(["key", "path", "kind", "body", "deleted"])
+    .where("workspace_id", "=", workspace.id)
+    .execute();
+  const byKey = new Map(deployed.map((row) => [row.key, row]));
+  const moved = new Map<string, string>([[was.path, removed.path]]);
+  const renames = drafts.filter((draft) => {
+    const before = byKey.get(draft.key);
+    if (!before || draft.deleted || !before.path.startsWith(`${move.from}/`)) return false;
+    return draft.path === `${move.to}${before.path.slice(move.from.length)}`;
+  });
+  for (const draft of renames) moved.set(byKey.get(draft.key)?.path as string, draft.path);
+  const rewrites = [];
+  for (const draft of drafts) {
+    const before = byKey.get(draft.key);
+    if (!before || draft.deleted || draft.path !== before.path || moved.has(draft.path)) continue;
+    const body = before.body as Record<string, unknown>;
+    let { body: written } = rewriteReferences(body, moved);
+    const text = written.sql;
+    if ((before.kind === "model" || before.kind === "query") && typeof text === "string") {
+      written = {
+        ...written,
+        sql: (await renameTables(text, moved).catch(() => ({ sql: text }))).sql,
+      };
+    }
+    if (written === body) continue;
+    if (JSON.stringify(withoutMark(draft.body)) === JSON.stringify(written)) rewrites.push(draft);
+  }
+  for (const draft of [...renames, ...rewrites]) {
+    await setAside(trx, audit, workspace, draft.path);
   }
 }
 
@@ -956,10 +1022,39 @@ export async function composeDrafts(
   if (drafts.length === 0) {
     throw new HttpError(409, "nothing_to_deploy", "There are no drafts to deploy.");
   }
+  // A draft that keeps its resource the repository's (a folder's move, decision 0031 §9): the
+  // repository's manifest is carried at the new path, with its key, its code and its export as they
+  // were, and the references the move rewrote. It stays the repository's.
+  const kept = drafts.filter((draft) => keepsRepository(draft.body));
+  let composedBase = base;
+  if (kept.length > 0) {
+    const byKey = new Map(kept.map((draft) => [draft.key, draft]));
+    const found = new Set<string>();
+    const manifests = base.manifests.map((manifest) => {
+      const draft = manifest.ownership === "code" ? byKey.get(keyOf(manifest)) : undefined;
+      if (!draft) return manifest;
+      found.add(draft.key);
+      const { key: _key, ...rest } = manifest;
+      return {
+        ...rest,
+        path: draft.path,
+        ...(draft.key !== draft.path ? { key: draft.key } : {}),
+        body: withoutMark(draft.body),
+      };
+    });
+    const gone = kept.find((draft) => !found.has(draft.key));
+    if (gone) {
+      throw conflict(
+        `${gone.path} is no longer defined in the repository, so its move cannot be deployed. Delete the draft of ${gone.path}.`,
+      );
+    }
+    composedBase = { ...base, manifests };
+  }
+  const own = drafts.filter((draft) => !keepsRepository(draft.body));
   // A draft that removes what no bundle carried, such as a table made in the console before tables
   // had drafts: the bundle cannot say it by leaving it out, so the deploy is told its key.
   const removes: string[] = [];
-  for (const draft of drafts) {
+  for (const draft of own) {
     if (draft.deleted) {
       if (!bundled.has(draft.key)) removes.push(draft.key);
       managed.delete(draft.key);
@@ -989,7 +1084,7 @@ export async function composeDrafts(
     }
   }
   try {
-    const bundle = await composeBundle(base, [...managed.values()], { sdkEntry });
+    const bundle = await composeBundle(composedBase, [...managed.values()], { sdkEntry });
     return { bundle, applied: drafts.map((draft) => draft.path), removes };
   } catch (error) {
     if (!(error instanceof ComposeError)) throw error;

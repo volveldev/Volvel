@@ -252,6 +252,13 @@ export interface ResourceMeta {
    * changed in the console. Only models carry it: other YAML-file kinds are edited in both places.
    */
   keptIn?: "repository";
+  /**
+   * A resource of the repository that the console moved with its folder (decision 0031 §9): the
+   * path the repository says (`from`), and when it moved. A deploy of the repository that still
+   * says `from` is refused, unless it is allowed to move it back. Gone once the repository says
+   * the path the resource has.
+   */
+  moved?: { from: string; at: string };
 }
 
 /** One thing a tenant's access is made of, as a release and a file in `tenant/` have it. */

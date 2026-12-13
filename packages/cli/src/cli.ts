@@ -521,6 +521,7 @@ async function deploy(args: string[], io: Io) {
       preview: { type: "boolean" as const },
       message: { type: "string" as const },
       force: { type: "boolean" as const },
+      "allow-move": { type: "string" as const, multiple: true as const },
     },
   });
   const say = spoken(io, values.json);
@@ -561,7 +562,7 @@ async function deploy(args: string[], io: Io) {
     const allowed: string[] = values["allow-delete"] ?? [];
     const answer = await request(
       settings.url,
-      `${base}/deployment-preview?bundleId=${tried.body.id}${allowed.length > 0 ? `&allowDelete=${encodeURIComponent(allowed.join(","))}` : ""}${values.force ? "&force=true" : ""}`,
+      `${base}/deployment-preview?bundleId=${tried.body.id}${allowed.length > 0 ? `&allowDelete=${encodeURIComponent(allowed.join(","))}` : ""}${values.force ? "&force=true" : ""}${values["allow-move"]?.length ? `&allowMove=${encodeURIComponent(values["allow-move"].join(","))}` : ""}`,
       settings.token,
     );
     if (answer.status >= 300) throw refusal(answer, `check a deploy to ${values.workspace}`);
@@ -602,6 +603,7 @@ async function deploy(args: string[], io: Io) {
       ...(message ? { message } : {}),
       ...(carried.length > 0 ? { settleDrafts: carried } : {}),
       ...(values["allow-delete"]?.length ? { allowDelete: values["allow-delete"] } : {}),
+      ...(values["allow-move"]?.length ? { allowMove: values["allow-move"] } : {}),
       ...(values.force ? { force: true } : {}),
     },
   });

@@ -58,6 +58,18 @@ By the end the tables, flows and other resources someone made in the console are
 
 A resource that has gone from the console is removed from `platform/` only if a pull wrote its file and you have not changed it since. A file you wrote yourself is never removed, with or without `--force`; the command lists it: `not in the console: a deploy of this folder would add it`. A file removed in the console and changed here is kept too.
 
+## Resources the console moved
+
+When someone moves a folder in the console, the resources in it move too. Some of them can be defined in your TypeScript. The console cannot change your code, so these resources stay the repository's at their new paths. A pull lists each line of code that still says an old path, and what to write:
+
+```text
+The console moved 6 resources that this repository defines. Change the repository to say the new paths, with the key, or a deploy is refused:
+  src/scripts.ts:12  inventory/quote  write path: "stock/quote", key: "inventory/quote"
+  src/apps.ts:40  inventory/reorder-line  write "stock/reorder-line"
+```
+
+Change these lines, then deploy. The key keeps each resource's history. Until the code says the new paths, a deploy is refused, so that it does not move the resources back. The old paths keep working for 90 days.
+
 ## Resources the repository keeps elsewhere
 
 A repository may keep resource files outside `platform/` (the `roots` and `docs` folders of `volvel.yaml`: see [the repository layout](../../reference/command-line/repository-layout)). A pull writes a resource to the file the repository already keeps it in, and lists it as `/<path>`. Only a file a pull wrote is ever removed there.

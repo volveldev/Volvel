@@ -5,9 +5,11 @@ import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useNeeds } from "../kit/Can.tsx";
+import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { Current } from "../kit/current.ts";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
+import { type FolderMoveGroup, groupFolderMoves } from "../kit/folderMoves.ts";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import {
@@ -46,6 +48,8 @@ interface DraftRow {
   change: "create" | "update" | "delete" | "take_over" | "rename";
   /** The path the resource has now, when the draft renames it. */
   renamedFrom?: string;
+  /** A folder's move of a resource the repository defines: it stays the repository's. */
+  keptInRepository?: boolean;
   updatedAt: string;
   about?: string[];
 }
@@ -141,6 +145,13 @@ export const deleteDraftText = (row: Pick<DraftRow, "path" | "change" | "renamed
           ? `${row.renamedFrom} keeps its path and goes back to its deployed version.`
           : `${row.path} goes back to its deployed version.`
   } A copy of the draft stays in its history.`;
+
+/**
+ * What deleting the drafts of a folder's move does, said before it is done: every draft of the
+ * move goes, and the drafts that rewrote what names a moved path, so no half of a move is left.
+ */
+export const moveDeleteText = (move: { from: string; to: string; rows: unknown[] }) =>
+  `This deletes the ${move.rows.length} drafts that move ${move.from} to ${move.to}, and the drafts the move saved to change what names them. Each resource keeps its deployed path. A copy of each draft stays in its history.`;
 
 export type ReleaseStep = "review" | "deploy" | "promote";
 
@@ -335,7 +346,28 @@ function ReviewStep({
       </div>
     );
 
-  const groups = [...new Set(drafts.map((row) => kindHeading(row.kind)))];
+  // A folder's move is one group, with its resources under it, each as a rename (decision 0031).
+  const { moves, rest } = groupFolderMoves(drafts, (row) =>
+    row.change === "rename" && row.renamedFrom
+      ? { from: row.renamedFrom, to: row.path }
+      : undefined,
+  );
+  const moveOf = new Map(
+    moves.flatMap((move) => move.rows.map((row) => [row.path, move] as const)),
+  );
+  const groups = [...new Set(rest.map((row) => kindHeading(row.kind)))];
+  /** Deletes the drafts of a folder's move: one is enough, the control plane deletes the rest. */
+  const deleteMove = async (move: FolderMoveGroup<DraftRow>) => {
+    const sure = await ask.confirm({
+      title: `Delete the drafts of the move of ${move.from} to ${move.to}?`,
+      text: moveDeleteText(move),
+      action: `Delete ${draftsWord(move.rows.length)}`,
+      danger: true,
+    });
+    if (!sure) return;
+    await api.delete(`${root}/drafts/${move.rows[0]?.path}`).then(reload, notify.error);
+    void preview.retry();
+  };
   // With none chosen, every draft is deployed: one saved days ago goes with the rest.
   const old = chosen.size === 0 && drafts.length > 1 ? drafts.filter((row) => isOld(row)) : [];
   const editLink = (row: DraftRow) =>
@@ -351,6 +383,92 @@ function ReviewStep({
               ? // Its definition, under the name it has now: a draft that renames it is shown there.
                 `${link}/tables/${row.renamedFrom ?? row.path}?view=definition`
               : objectHref(link, row.kind, row.path);
+
+  /** One draft's line: its box, its path and change, its history and its delete. */
+  const draftLine = (row: DraftRow) => {
+    const to = editLink(row);
+    return (
+      <div key={row.path} className="flex flex-col gap-2 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <input
+              type="checkbox"
+              aria-label={`Select ${row.path}`}
+              checked={chosen.has(row.path)}
+              onChange={(event) => choose([row.path], event.target.checked)}
+              className="size-4 accent-[var(--color-action)]"
+            />
+            {to ? (
+              <Link to={to} className="min-w-0 font-mono text-code">
+                <Truncate mode="middle">{row.path}</Truncate>
+              </Link>
+            ) : (
+              <span className="min-w-0 font-mono text-code">
+                <Truncate mode="middle">{row.path}</Truncate>
+              </span>
+            )}
+            <Tag tone={CHANGE_TAG[row.change][1]}>{CHANGE_TAG[row.change][0]}</Tag>
+            {row.renamedFrom ? (
+              <span className="text-meta text-ink-muted">
+                from <Mono>{row.renamedFrom}</Mono>
+              </span>
+            ) : null}
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="text-meta text-ink-subtle">saved {ago(row.updatedAt)}</span>
+            <Button size="small" variant="quiet" onClick={() => setHistory(row.path)}>
+              <History aria-hidden="true" size={14} /> History
+            </Button>
+            <Button
+              size="small"
+              variant="danger"
+              onClick={async () => {
+                const sure = await ask.confirm({
+                  title: `Delete the draft of ${row.path}?`,
+                  text: moveOf.has(row.path)
+                    ? moveDeleteText(moveOf.get(row.path) as FolderMoveGroup<DraftRow>)
+                    : deleteDraftText(row),
+                  action: "Delete draft",
+                  danger: true,
+                });
+                if (!sure) return;
+                await api.delete(`${root}/drafts/${row.path}`).then(reload, notify.error);
+                void preview.retry();
+              }}
+            >
+              Delete draft
+            </Button>
+          </span>
+        </div>
+        {row.change === "take_over" ? (
+          <p className="m-0 text-meta text-ink-muted">
+            The repository's code defines this {row.kind.replaceAll("_", " ")} now. Deployed, it
+            becomes a file the console owns, which git sync then carries. A deploy from the
+            repository that still defines it takes it back.
+          </p>
+        ) : null}
+        {row.keptInRepository ? (
+          <p className="m-0 text-meta text-ink-muted">
+            The repository's code defines this {row.kind.replaceAll("_", " ")}. It moves with its
+            folder, and stays the repository's. Write its new path and its key in the code: until
+            then, a deploy from the repository is refused.
+          </p>
+        ) : null}
+        {row.about && row.about.length > 0 ? (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-meta text-ink-muted">
+            {row.about.map((line) => (
+              <li key={line} className="flex items-start gap-2">
+                <span className="mt-[5px]">
+                  <Junction kind="plain" size={5} />
+                </span>
+                {line}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -428,8 +546,44 @@ function ReviewStep({
                 }. Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want.`}
               </Notice>
             ) : null}
+            {moves.map((move) => {
+              const some = move.rows.filter((row) => chosen.has(row.path)).length;
+              return (
+                <section
+                  key={`${move.from}>${move.to}`}
+                  className="flex flex-col gap-2"
+                  data-testid="moved-folder"
+                >
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <SelectAll
+                        label={`Select all of the move of ${move.from}`}
+                        checked={selectionState(some, move.rows.length)}
+                        onChange={(all) =>
+                          choose(
+                            move.rows.map((row) => row.path),
+                            all,
+                          )
+                        }
+                      />
+                      <SectionLabel>Moved folder</SectionLabel>
+                      <Mono>{move.from}</Mono>
+                      <span className="text-meta text-ink-muted">to</span>
+                      <Mono>{move.to}</Mono>
+                      <span className="text-meta text-ink-muted">{move.rows.length} resources</span>
+                    </span>
+                    <Button size="small" variant="danger" onClick={() => void deleteMove(move)}>
+                      Delete {draftsWord(move.rows.length)}
+                    </Button>
+                  </span>
+                  <Panel as="div" className="divide-y divide-line">
+                    {move.rows.map(draftLine)}
+                  </Panel>
+                </section>
+              );
+            })}
             {groups.map((group) => {
-              const inGroup = drafts.filter((row) => kindHeading(row.kind) === group);
+              const inGroup = rest.filter((row) => kindHeading(row.kind) === group);
               const some = inGroup.filter((row) => chosen.has(row.path)).length;
               return (
                 <section key={group} className="flex flex-col gap-2">
@@ -447,92 +601,7 @@ function ReviewStep({
                     <SectionLabel>{group}</SectionLabel>
                   </span>
                   <Panel as="div" className="divide-y divide-line">
-                    {inGroup.map((row) => {
-                      const to = editLink(row);
-                      return (
-                        <div key={row.path} className="flex flex-col gap-2 px-4 py-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-2">
-                              <input
-                                type="checkbox"
-                                aria-label={`Select ${row.path}`}
-                                checked={chosen.has(row.path)}
-                                onChange={(event) => choose([row.path], event.target.checked)}
-                                className="size-4 accent-[var(--color-action)]"
-                              />
-                              {to ? (
-                                <Link to={to} className="min-w-0 font-mono text-code">
-                                  <Truncate mode="middle">{row.path}</Truncate>
-                                </Link>
-                              ) : (
-                                <span className="min-w-0 font-mono text-code">
-                                  <Truncate mode="middle">{row.path}</Truncate>
-                                </span>
-                              )}
-                              <Tag tone={CHANGE_TAG[row.change][1]}>
-                                {CHANGE_TAG[row.change][0]}
-                              </Tag>
-                              {row.renamedFrom ? (
-                                <span className="text-meta text-ink-muted">
-                                  from <Mono>{row.renamedFrom}</Mono>
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <span className="text-meta text-ink-subtle">
-                                saved {ago(row.updatedAt)}
-                              </span>
-                              <Button
-                                size="small"
-                                variant="quiet"
-                                onClick={() => setHistory(row.path)}
-                              >
-                                <History aria-hidden="true" size={14} /> History
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="danger"
-                                onClick={async () => {
-                                  const sure = await ask.confirm({
-                                    title: `Delete the draft of ${row.path}?`,
-                                    text: deleteDraftText(row),
-                                    action: "Delete draft",
-                                    danger: true,
-                                  });
-                                  if (!sure) return;
-                                  await api
-                                    .delete(`${root}/drafts/${row.path}`)
-                                    .then(reload, notify.error);
-                                  void preview.retry();
-                                }}
-                              >
-                                Delete draft
-                              </Button>
-                            </span>
-                          </div>
-                          {row.change === "take_over" ? (
-                            <p className="m-0 text-meta text-ink-muted">
-                              The repository's code defines this {row.kind.replaceAll("_", " ")}{" "}
-                              now. Deployed, it becomes a file the console owns, which git sync then
-                              carries. A deploy from the repository that still defines it takes it
-                              back.
-                            </p>
-                          ) : null}
-                          {row.about && row.about.length > 0 ? (
-                            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-meta text-ink-muted">
-                              {row.about.map((line) => (
-                                <li key={line} className="flex items-start gap-2">
-                                  <span className="mt-[5px]">
-                                    <Junction kind="plain" size={5} />
-                                  </span>
-                                  {line}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </div>
-                      );
-                    })}
+                    {inGroup.map(draftLine)}
                   </Panel>
                 </section>
               );
@@ -1015,36 +1084,7 @@ export function PreviewPanels({
                 {data.summary.renamed ? `, renames ${data.summary.renamed}` : ""} and removes{" "}
                 {data.summary.deleted}.
               </p>
-              {data.summary.changes.length > 0 ? (
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                  {data.summary.changes.map((one) => (
-                    <li
-                      key={`${one.kind}-${one.path}`}
-                      className="flex flex-wrap items-center gap-2 text-meta"
-                    >
-                      <Tag
-                        tone={
-                          one.change === "deleted"
-                            ? "danger"
-                            : one.change === "created"
-                              ? "live"
-                              : "draft"
-                        }
-                      >
-                        {one.change}
-                      </Tag>
-                      {one.from ? (
-                        <>
-                          <Mono>{one.from}</Mono>
-                          <span className="text-ink-subtle">to</span>
-                        </>
-                      ) : null}
-                      <Mono>{one.path}</Mono>
-                      <span className="text-ink-subtle">{one.kind}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+              <ChangeList changes={data.summary.changes} />
               {data.summary.data.length > 0 ? (
                 <p className="m-0 text-meta text-ink-muted">{data.summary.data.join(" ")}</p>
               ) : (

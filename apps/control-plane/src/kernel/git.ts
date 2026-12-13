@@ -34,6 +34,7 @@ import { decryptFor, encryptFor } from "./execution/bindings.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { sameOrigin } from "./origin.js";
+import { keepsRepository } from "./repository-draft.js";
 import { currentAccess } from "./tenant/releases.js";
 
 /**
@@ -1698,6 +1699,9 @@ export async function draftManifests(
   // By key: a draft that renames a resource replaces its file with one at the new path.
   const byKey = new Map(deployed.map((manifest) => [keyOf(manifest), manifest]));
   for (const draft of drafts) {
+    // A draft that keeps its resource the repository's is not the console's file: the repository
+    // is changed by whoever writes it (`volvel pull` lists what to change).
+    if (keepsRepository(draft.body)) continue;
     if (draft.deleted) byKey.delete(draft.key);
     else byKey.set(draft.key, draftManifest(draft, byKey.get(draft.key)));
   }

@@ -1,4 +1,4 @@
-import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
+import { FOLDER_KIND, folderFilePath } from "@volvel/manifest";
 import {
   Button,
   Closing,
@@ -8,7 +8,6 @@ import {
   Notice,
   SegmentedControl,
   Tabs,
-  TextField,
 } from "@volvel/ui";
 import {
   ChevronRight,
@@ -18,6 +17,7 @@ import {
   Database,
   Ellipsis,
   FileText,
+  FolderInput,
   History,
   LayoutGrid,
   Maximize2,
@@ -46,10 +46,11 @@ import { failureText, notify } from "../ask.tsx";
 import { useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { readDraft } from "../kit/draftApi.ts";
-import { count, counted, duration, hm, listOf, stamp } from "../kit/format.ts";
+import { count, counted, duration, hm, stamp } from "../kit/format.ts";
 import { InPlaceText } from "../kit/InPlaceText.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { EmptyCanvas, Inspector, MasterDetail, useWide, WIDE } from "../kit/layout.tsx";
+import { MoveFolder } from "../kit/MoveFolder.tsx";
 import { useGrowInPlace } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
@@ -171,7 +172,7 @@ export function PipelinePage({
     else next.add(group);
     setOpenParam(next.size === 0 ? undefined : [...next].sort().join(","));
   };
-  const [renaming, setRenaming] = useState(false);
+  const [renaming, setRenaming] = useState<"rename" | "move" | false>(false);
   const [removing, setRemoving] = useState(false);
   const [backfill, setBackfill] = useState<{
     model: string;
@@ -411,7 +412,8 @@ export function PipelinePage({
               deployedModels={models.filter((one) => one.draft !== "new").length}
               backfillable={pipelineBackfill(ownModels)}
               onPause={(next) => void setPaused(next)}
-              onRename={() => setRenaming(true)}
+              onRename={() => setRenaming("rename")}
+              onMove={() => setRenaming("move")}
               onRemove={() => setRemoving(true)}
               onBackfill={(model) =>
                 setBackfill({
@@ -590,20 +592,17 @@ export function PipelinePage({
       />
       {/* On the page while open and as long as closing takes, so each leaves with motion. */}
       <Closing subject={renaming}>
-        {(_, shown) => (
-          <RenamePipeline
+        {(mode, shown) => (
+          // One dialog moves or renames any folder: a pipeline's models move with everything else
+          // in it, and what reads their tables is rewritten (decision 0031 §8).
+          <MoveFolder
             open={shown}
             root={root}
             link={link}
-            path={path}
-            models={models}
-            files={files}
-            impact={impactOf(
-              pipeline,
-              models.filter((one) => one.draft !== "new").map((one) => one.id),
-              readers,
-            )}
+            from={path}
+            mode={mode}
             onClose={() => setRenaming(false)}
+            onMoved={(to) => navigate(pipelineHref(link, to))}
           />
         )}
       </Closing>
@@ -739,6 +738,7 @@ function HeaderActions({
   backfillable,
   onPause,
   onRename,
+  onMove,
   onRemove,
   onBackfill,
 }: {
@@ -754,6 +754,7 @@ function HeaderActions({
   backfillable: string | undefined;
   onPause: (paused: boolean) => void;
   onRename: () => void;
+  onMove: () => void;
   onRemove: () => void;
   onBackfill: (model: string) => void;
 }) {
@@ -787,6 +788,11 @@ function HeaderActions({
             icon: <Pencil aria-hidden="true" size={14} />,
             separated: true,
             onSelect: onRename,
+          },
+          {
+            label: "Move…",
+            icon: <FolderInput aria-hidden="true" size={14} />,
+            onSelect: onMove,
           },
           {
             label: "Delete…",
@@ -2223,145 +2229,6 @@ async function deployedBody(
     // Deployed before 0.13 as a pipeline's file: the next deploy makes it a folder's file.
     return file.description ? { description: file.description } : {};
   }
-}
-
-/** A pipeline's new name: lowercase parts with `/` between, as New pipeline asks. */
-const PIPELINE_PATH = new RegExp(PATH_PATTERN);
-
-/** The bodies of a pipeline's models and file, as a draft of each would hold them now. */
-async function changesOf(
-  root: string,
-  paths: readonly { path: string; kind: "model" | typeof FOLDER_KIND }[],
-): Promise<
-  {
-    path: string;
-    kind: string;
-    schemaVersion: number;
-    body: Record<string, unknown>;
-    revision?: number;
-  }[]
-> {
-  return Promise.all(
-    paths.map(async ({ path, kind }) => {
-      const draft = await readDraft(root, path);
-      if (draft)
-        return {
-          path,
-          kind,
-          schemaVersion: draft.schemaVersion,
-          body: draft.body,
-          revision: draft.revision,
-        };
-      const live = await api.get<{ schemaVersion?: number; body: Record<string, unknown> }>(
-        `${root}/resources/${path}`,
-      );
-      return { path, kind, schemaVersion: live.schemaVersion ?? 1, body: live.body };
-    }),
-  );
-}
-
-/** Rename…: moves the pipeline's folder, each model and its file, as one draft (decision 0027 §7). */
-function RenamePipeline({
-  open,
-  root,
-  link,
-  path,
-  models,
-  files,
-  impact,
-  onClose,
-}: {
-  open: boolean;
-  root: string;
-  link: string;
-  path: string;
-  models: PipelineNode[];
-  /** Its folder.yaml and its sub-pipelines', which move with it (#763). */
-  files: string[];
-  impact: ImpactTable[];
-  onClose: () => void;
-}) {
-  const [name, setName] = useState(path);
-  const subs = new Set(models.map((one) => one.folder).filter((one) => one !== path)).size;
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string>();
-  const next = name.trim();
-  const removing = models.filter((one) => one.draft === "removed");
-  const problem =
-    next === path
-      ? undefined
-      : !PIPELINE_PATH.test(next)
-        ? "Lowercase letters, digits, - and _, with / between parts."
-        : undefined;
-  const go = async () => {
-    if (busy || problem || next === path || removing.length > 0) return;
-    setBusy(true);
-    setFailed(undefined);
-    try {
-      const changes = await changesOf(root, [
-        ...models.map((one) => ({ path: one.id, kind: "model" as const })),
-        ...files.map((one) => ({ path: one, kind: FOLDER_KIND as typeof FOLDER_KIND })),
-      ]);
-      await api.post(`${root}/drafts/batch`, {
-        changes: changes.map((one) => ({
-          ...one,
-          to: `${next}/${one.path.slice(path.length + 1)}`,
-        })),
-      });
-      notify.success(`Renamed ${path} to ${next} in a draft. Deploy it to move its tables.`);
-      onClose();
-      navigate(pipelineHref(link, next));
-    } catch (caught) {
-      setFailed(failureText(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title={`Rename ${path}`}
-      description={
-        models.length === 0
-          ? "Its folder.yaml moves to the new name, as a draft you deploy."
-          : subs > 0
-            ? `Its models and its ${counted(subs, "sub-pipeline")} move with it, each table to the new name, as a draft you deploy.`
-            : "Its models move with it, each table to the new name, as a draft you deploy."
-      }
-      size="wide"
-      footer={
-        <span className="flex flex-wrap justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            disabled={Boolean(problem) || next === path || removing.length > 0}
-            onClick={() => void go()}
-          >
-            Rename in a draft
-          </Button>
-        </span>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        <TextField
-          name="pipeline-name"
-          label="New name"
-          value={name}
-          onChange={setName}
-          {...(problem ? { error: problem } : {})}
-        />
-        {removing.length > 0 ? (
-          <Notice tone="attention">
-            A draft removes {listOf(removing.map((one) => one.id))}. Deploy or discard that first.
-          </Notice>
-        ) : null}
-        {failed ? <Notice tone="danger">{failed}</Notice> : null}
-        <ImpactPreview action="rename" tables={impact} link={link} />
-      </div>
-    </Dialog>
-  );
 }
 
 /** Delete…: a draft that deletes each model and the file, with what reads their tables first (F9, F13). */

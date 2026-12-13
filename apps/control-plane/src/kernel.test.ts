@@ -5,7 +5,7 @@ import { mutate, SYSTEM } from "./kernel/audit.js";
 import { authOptions } from "./kernel/auth.js";
 import { check, grants } from "./kernel/authorize.js";
 import { Vault } from "./kernel/crypto.js";
-import { PATH_EXEMPT, PATH_STATE } from "./kernel/rename.js";
+import { FOLDER_STATE, PATH_EXEMPT, PATH_STATE } from "./kernel/rename.js";
 import { revealSecret } from "./kernel/secrets.js";
 import { ADMIN, type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -861,7 +861,7 @@ describe("resource registry", () => {
     ]);
   });
 
-  test("every column that holds a resource's path is carried by a rename, or says why not", async () => {
+  test("every column that holds a resource's or a folder's path is carried by a rename or a folder's move, or says why not", async () => {
     const columns = (
       await sql<{ name: string }>`
         select c.table_name || '.' || c.column_name as name
@@ -879,6 +879,7 @@ describe("resource registry", () => {
     ).rows.map((row) => row.name);
     const known = new Set([
       ...PATH_STATE.map((state) => `${state.table}.${state.column}`),
+      ...FOLDER_STATE.map((state) => `${state.table}.${state.column}`),
       ...Object.keys(PATH_EXEMPT),
     ]);
     expect(columns.filter((name) => !known.has(name))).toEqual([]);

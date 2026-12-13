@@ -430,7 +430,12 @@ export {
   setEveryone,
   setPermission,
 } from "./permissions.js";
-export { namesPath, resolveKeyReferences } from "./references.js";
+export {
+  namesPath,
+  type RewrittenReference,
+  resolveKeyReferences,
+  rewriteReferences,
+} from "./references.js";
 export {
   type KindDefinition,
   KindRegistry,

@@ -237,6 +237,7 @@ export async function previewDeployment(
   bundleId: string,
   allowDelete?: readonly string[],
   force = false,
+  allowMove?: readonly string[],
 ) {
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
@@ -256,7 +257,7 @@ export async function previewDeployment(
           confirmBreaking: true,
           ...(allowDelete ? { allowDelete } : {}),
           // A preview is of a deploy from a repository, which is what it is held to.
-          repository: { force },
+          repository: { force, ...(allowMove ? { allowMove } : {}) },
         })
       ).summary;
       throw new DryRun();
