@@ -23,10 +23,11 @@ export default [
     as: "admin",
     setup: "handbook",
     themes: THEMES,
-    // Tall: the settings, the starter code and the Problems list under it.
-    viewport: { width: 1440, height: 1500 },
-    ready: [{ text: "No problems found." }],
-    steps: [],
+    // The code at full height, and beside it the Settings tab, which a new connector opens on
+    // (#775, #776). The tab is pressed: the editor keeps the last tab a person opened.
+    viewport: VIEW,
+    ready: [{ css: ".monaco-editor" }, { role: "tab", name: "Problems" }],
+    steps: [{ click: { role: "tab", name: "Settings" } }, { text: "Not described yet." }],
     mask: TIMES,
   },
   {

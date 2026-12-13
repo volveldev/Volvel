@@ -40,20 +40,29 @@ export default [
       { role: "button", name: "Open editor" },
     ],
   }),
+  // The settings read as sentences, each opened in place with its pencil (#776).
   shot("console/script-settings-tab", "scripts/visit-summary?tab=settings", [
-    { text: "Stops after" },
+    { text: "How it runs" },
   ]),
   shot("console/script-editor", "scripts/edit/greet", [{ css: ".monaco-editor" }]),
   shot("console/scripts-test-pane", "scripts/edit/greet", [{ css: ".monaco-editor" }], {
     setup: "scripts-test",
     viewport: { width: 1440, height: 1000 },
-    // The run's log line carries the time it was written, and the run its own waiting and running.
-    mask: [...MASK, "text=/^\\d\\d:\\d\\d:\\d\\d\\.\\d{3}$/", "text=/^waited /"],
+    // When the test run ran, how long it took and its memory (#775) are its own each time.
+    mask: [...MASK, `section[aria-label="The test run's result"] [data-detail]`],
     steps: [
       { focus: "input[name='/name']" },
       ...[..."Rowan"].map((key) => ({ press: key })),
-      { click: { role: "button", name: "Run the draft" } },
-      { role: "tab", name: "Result" },
+      // Run draft is in the header too: the one in the Test tab is pressed (#775).
+      {
+        click: { role: "button", name: /^Run draft/ },
+        within: { role: "region", name: "Test pane" },
+      },
+      {
+        role: "region",
+        name: "The test run's result",
+        within: { role: "region", name: "Test pane" },
+      },
       { css: "span.text-success", within: { role: "region", name: "Test pane" } },
     ],
   }),

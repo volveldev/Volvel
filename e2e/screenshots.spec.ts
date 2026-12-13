@@ -132,7 +132,13 @@ const act = async (page: Page, step: Step) => {
   else if (step.type !== undefined) await page.keyboard.type(step.type);
   else if (step.press) await page.keyboard.press(step.press);
   else if (step.click)
-    await page.getByRole(step.click.role as never, { name: step.click.name }).click();
+    // Inside the region `within` names, when the same button is also elsewhere on the screen.
+    await (step.within
+      ? page.getByRole(step.within.role as never, { name: step.within.name })
+      : page
+    )
+      .getByRole(step.click.role as never, { name: step.click.name })
+      .click();
   else if (step.scroll)
     await page
       .getByRole(step.scroll.role as never, { name: step.scroll.name, exact: true })

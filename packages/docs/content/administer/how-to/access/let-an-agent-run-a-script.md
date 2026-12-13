@@ -14,7 +14,7 @@ You let an agent that speaks the Model Context Protocol start one script or flow
 - A flow is offered only when it has a manual trigger.
 
 :::steps
-1. For a script, open **Scripts**, the script, then **Open the code**, and press **Offer to an agent…** (the script's own page does not have it). For a flow, open the flow and press **Offer to an agent…**.
+1. For a script, open **Scripts**, the script, then **Open the code**, and press **Offer to an agent…**. When you can change the script, it is in the **⋯** menu. The script's own page does not have it. For a flow, open the flow and press **Offer to an agent…**.
 2. Choose the **Service account** and press **Offer**. The account is given the **Agent runner** role on that script or flow alone. The dialog says an agent connecting with one of its keys is offered it as a tool, and shows **Address for the agent** with **Copy the address**.
 3. Open the account's page, then the **Agent tools** tab, and choose the workspace under **In the workspace**.
 4. Press **Copy the settings** and paste the JSON into the agent's settings. Replace `<one of this account's API keys>` with one of the account's keys.

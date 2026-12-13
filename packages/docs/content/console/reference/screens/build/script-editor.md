@@ -1,38 +1,39 @@
 ---
 title: The script editor
 topic: build-scripts-editor
-description: "Every control, state and permission of the script editor: its header, Settings, code and test pane, and what makes it read only."
+description: "Every control, state and permission of the script editor: its header, code, Test, Settings, Problems and Runs, and what makes it read only."
 subjects: [scripts, editor]
 moved_from:
   - build/script-editor
 ---
 
-The script editor is where a script is written and tried. Saving makes a draft; nothing that runs changes until the draft is deployed. The same editor, with other settings and no test pane, writes [connectors and trigger sources](extension-editor).
+The script editor is where a script is written and tried. Saving makes a draft; nothing that runs changes until the draft is deployed. The same editor, with other settings and no Test tab, writes [connectors and trigger sources](extension-editor).
 
 The editor is reached from **New script** on the [Scripts list](scripts), from a script's **Open editor** or **Open the code**, and from a run's **Edit with this input**. The address is `scripts/new` or `scripts/edit/{path}`. F1 (**Help for this page**) opens the help topic `build-scripts-editor`.
 
-::screenshot{name=console/script-editor alt="The script editor: the header with the Deployed pill and the Offer to an agent, Name and path, Remove and Save draft buttons, the Settings disclosure, the code on the left and the test pane with its input form on the right."}
+::screenshot{name=console/script-editor alt="The script editor: the path as the title with the Deployed pill, the ⋯ and Run draft buttons, the code at full height on the left, and on the right the Test tab with its input form, beside the Settings, Problems and Runs tabs."}
 
 ## The header
 
-The title is the script's path, or "New script". Beside it are the state pills and the buttons.
+The title is the script's path, with its folder first, or "New script". Beside it is where the script stands.
 
-| Pill | Meaning |
+| State | Meaning |
 | --- | --- |
-| **Not saved** | A new script that has no draft yet. |
-| **Draft** | The script has a draft. |
-| **Deployed** | The script is deployed and has no draft. |
+| **Deployed** | A version of the script is deployed. |
+| **Draft · N changes** | The script has a draft. N counts the places in the code and the settings that differ from what is deployed. "Draft · no changes" when the draft is the same. |
+| **Draft, never deployed** | The script has a draft and was never deployed. |
 | **From the repository** | The repository holds the script. |
 | **Removing** | A draft removes the script. |
-| **Unsaved changes** | What is on the screen is newer than what is saved. |
+| **Saving…**, **Unsaved changes**, **Saved 4m ago** | Whether what is on the screen is saved to the draft. |
 
 | Button | What it does | Shown |
 | --- | --- | --- |
-| **Offer to an agent…** | Opens the [offer dialog](../../../how-to/scripts/offer-a-script). | When the state is **Deployed** or **From the repository**. |
-| **Name and path** | Opens "Name and path of {path}": the read-only **Key**, the **Path** and the **Title**. **Save as a draft** records a rename or a new title as a draft. | An existing script the editor can change. Not for repository code. |
-| **Delete draft** / **Delete** | **Delete draft** asks "Delete this draft?": the script goes back to how it was last deployed, and one never deployed is gone. **Delete** asks "Delete this script?" and saves a draft that removes it. For repository code the button is the text "Managed in the repository: the script is removed there." | An existing script the editor can change. |
-| **Save draft** | Saves the draft. Disabled while nothing has changed, except on a new script. | The editor can change the script. |
-| **Deploy** | A menu: **This change only** deploys this script's draft alone; **Review all drafts** opens the release screen. In production the screen is called **Versions**. A deploy shows "Deployed {path} as version N." with **Promote to {workspace}** when the workspace promotes to another. A deploy the other drafts forbid says "{path} cannot be deployed alone" and offers **Review all drafts**. | Only for a saved draft with nothing unsaved. |
+| **⋯** | A menu: **Rename or move…** opens the script's **Key**, **Path** and **Title** (disabled with "Save the draft first." while changes are unsaved). **Offer to an agent…** opens the [offer dialog](../../../how-to/scripts/offer-a-script); for a script that is not deployed it says "Deploy it first. An agent runs what is deployed." **Delete draft** asks "Delete this draft?": the script goes back to how it was last deployed, and one never deployed is gone. **Delete…** asks "Delete this script?", names what uses it, and on **Delete** saves a draft that removes it. | An existing script the editor can change. **Delete draft** only when there is a draft, **Delete…** only when the script is deployed. |
+| **Run draft** | Runs the draft on a worker, as the Test tab's **Run draft** does. :kbd[Ctrl+↵] or :kbd[⌘↵] does the same. | The editor can change the script. |
+| **Save draft** | Saves the first draft. After that, the draft saves itself. | A new script. |
+| **Deploy** | A menu: **This change only** deploys this script's draft alone; **Review all drafts** opens the release screen. A deploy shows "Deployed {path} as version N." with **Promote to {workspace}** when the workspace promotes to another. A deploy the other drafts forbid says "{path} cannot be deployed alone" and offers **Review all drafts**. | A script with a draft and nothing unsaved. |
+
+A read-only editor shows **Offer to an agent…** as a button, for a script that is deployed.
 
 A script drafted for removal opens read only with "This script is removed in your drafts. Nothing changes until that draft is deployed. The code shown is what is deployed now. Keep this script to take the removal back." **Keep this script** asks "Keep this script?" and throws the removal away. It is never saved from here, so an autosave cannot undo a removal.
 
@@ -49,7 +50,7 @@ A new script waits for the first **Save draft**, so that a path half typed never
 
 ## Settings
 
-The **Settings** disclosure holds everything the script runs with. It is open on a new script and closed on an existing one. The fields are listed in [Script settings](script-settings). The same disclosure holds **Use as a flow step** and the input schema.
+The **Settings** tab holds everything the script runs with, in six sections: **What it does**, **Input**, **What it can reach**, **How it runs**, **If it fails** and **In flows**. Each section reads as a sentence until its pencil opens it, and **Done** closes it. Changes go to the draft as you make them. The fields are listed in [Script settings](script-settings).
 
 ## The code
 
@@ -61,24 +62,24 @@ Types are not checked when the script is built; the **Problems** tab shows what 
 
 ### Input and output schemas
 
-When the code exports `input`, the editor reads its schema from the code. The **Settings** show "Input schema, read from your code" read only, with "From the input export in the code. Change it there, and save." While a worker reads it, the editor says "Reading the schema from your code…", and after 20 seconds "Your schema will be read from the code once a worker is available." A failed read says "The schema could not be read from the code: …". Without an `input` export the schema is "Input schema, as JSON Schema", a text box that takes JSON. Removing the `input` export keeps the last schema for you to edit.
+When the code exports `input`, the editor reads its schema from the code. The **Input** section of **Settings** says "From the code:" and the fields, and **Show schema** opens "Input schema, read from your code" read only, with "From the input export in the code. Change it there, and save." While a worker reads it, the editor says "Reading the schema from your code…", and after 20 seconds "Your schema will be read from the code once a worker is available." A failed read says "The schema could not be read from the code: …". Without an `input` export the schema is "Input schema, as JSON Schema", a text box that takes JSON. Removing the `input` export keeps the last schema for you to edit.
 
 A script's `input` and `output` are checked when it runs: defaults, coercion and transforms apply, and a mismatch fails the run with "The script's input does not match its schema" or "The script's output does not match its schema", then the reasons.
 
-## The test pane
+## The panel beside the code
 
-Beside the code (below it on a narrow window) is the test pane. See [Test a script before you deploy it](../../../how-to/scripts/test-a-script) for how to use it.
+Beside the code (below it on a narrow window) is a panel with the tabs **Test**, **Settings**, **Problems** and **Runs**. The line between the code and the panel can be dragged. See [Test a script before you deploy it](../../../how-to/scripts/test-a-script) for how to use the **Test** tab.
 
-| Control | What it does |
+| Part | What it does |
 | --- | --- |
-| The input form | A form drawn from the input schema, with **Fields** and **JSON** beside it. It keeps the last input while the editor is open. |
-| **Run the draft** / **Save and run** | Starts a test run of the draft on a worker, without deploying anything. It says **Save and run** when there are unsaved changes or the script is new, and saves first. The keys are :kbd[⌘↵] or :kbd[Ctrl+↵], which press the same button: they run what the form holds. |
-| **Build with all drafts** | Off: the test builds this script's draft and the drafts it names. On: every draft of the workspace, so another draft that does not build stops the test, with its file and line in the result. |
-| **Result** | The test run: its state and times, **Cancel run** (asks "Cancel this run?" with **Cancel run** and **Keep running**) while it goes, **Open full view**, a **Copy as curl** button, then **Why it failed** with the error and, when it points at a line of the script, **Go to line N**. Below: **Attempts**, then the tabs **Logs**, **Input and output** and **Details**, then **Events it published** ("None." when empty). Before the first test: "Run the draft to see what it returns, and its log, here." |
-| **Problems** | What is wrong with the code. Each item is a line and column and the message; pressing it selects that place in the code. A refusal of the build carries the tag **Build**. The tab says **Problems (N)** when there are any, and "No problems found." when there are none. Only this script's own build errors are listed. |
-| **Runs** | The latest 20 runs of the script, tests and real ones: **State**, **Started** and **Took**. A new script says "A script that is saved lists its runs here." |
+| **Input** | On the **Test** tab: a form drawn from the input schema, with **Fields** and **JSON** beside it. A line under it says where the fields come from. **Save as a test input** keeps the input under a name, in this browser, and **Test inputs (N)** puts a kept one back in the form. |
+| **Run draft** | Starts a test run of the draft on a worker, without deploying anything. It saves first when something is not saved. :kbd[⌘↵] or :kbd[Ctrl+↵] does the same, with the input as the form holds it. |
+| **With** | **its own drafts**: the test builds this script's draft and the drafts it names. **all drafts**: every draft of the workspace, so another draft that does not build stops the test, with its file and line in the result. |
+| The result | The run's state, with when it ran, how long it took and its memory. **Returned** shows what the script returned, and **Log N** the lines it wrote. A failed run shows **Error** in place of **Returned**: **Why it failed**, the error, and **Go to line N** when the error points at a line of the script. Then the events it published, if any, and **Open the run**. Before the first test: "Run the draft to see what it returns, and its log, here." |
+| **Problems** | What is wrong with the code. Each item is a line and column and the message; pressing it selects that place in the code. A refusal of the build carries the tag **Build**. The tab shows a count when there are problems, and "No problems found." when there are none. Only this script's own build errors are listed. Code that does not build opens this tab. |
+| **Runs** | The latest runs of the script, tests and real ones: **Result**, **Version**, **Started by**, **When** and **Took**. A new script says "A script that is saved lists its runs here." |
 
-The tab that was last open, in the pane and in the run, is kept for you across runs. The pane is not offered for repository code, and a read-only editor says "This script is not run from here. Run it from its page, or edit it in the dev workspace."
+The tab that was last open is kept for you. The **Test** tab does not run repository code, and a read-only editor says "This script is not run from here. Run it from its page, or edit it in the dev workspace."
 
 A test run is a run of the script with trigger `manual` and no deploy. Its runs and the build behind it are deleted after seven days.
 
@@ -105,7 +106,7 @@ Saving a draft of a deployed script the console manages is allowed. A repository
 
 ## Opened from a run
 
-**Edit with this input**, or **Edit in {workspace}** from a production run, opens the editor with the run's input in the test pane: "The input of the run in {workspace} is in the test pane. You are editing the draft here; {workspace} runs version N." with **See what would change**. A value the run masked is left empty: "(masked when shown, enter again: …)".
+**Edit with this input**, or **Edit in {workspace}** from a production run, opens the editor with the run's input in the **Test** tab: "The input of the run in {workspace} is in the test pane. You are editing the draft here; {workspace} runs version N." with **See what would change**. A value the run masked is left empty: "(masked when shown, enter again: …)".
 
 ## Permissions
 

@@ -13,7 +13,7 @@ A change made in the workbench is saved as a draft that the workspace's builders
 
 The screen is reached from **Build**, then **App Builder**. F1 (**Help for this page**) opens the help topic `build-screens`. The workbench and the preview have a help topic of their own, `build-screens-editor`.
 
-::screenshot{name=console/app-builder-list alt="The App Builder list: a Make an app button and a table of apps with their pages, state, address, and the Rename and Remove buttons."}
+::screenshot{name=console/app-builder-list alt="The App Builder list: a Create app button and a table of apps with their pages, state and address, and the Rename button with Delete, or Delete draft for an app that is not published."}
 
 ## The list
 

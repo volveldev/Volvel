@@ -11,7 +11,7 @@ The **All members** screen lists every person with an identity on the instance, 
 
 A tenant's own members, who they are inside that tenant and what they may do, are on the tenant's [Members](../../../administer/reference/screens/members) screen.
 
-::screenshot{name=self-host/instance-members alt="The All members screen: a search box, the Create member button and a list of members with their email, tenants, state and, in the last column, Make a password reset link and Disable."}
+::screenshot{name=self-host/instance-members alt="The All members screen: a search box, the Create member button and a list of members with their email, tenants, state and, in the last column, Create a password reset link and Disable."}
 
 ## Controls
 
