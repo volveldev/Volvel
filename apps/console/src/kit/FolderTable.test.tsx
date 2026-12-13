@@ -120,9 +120,12 @@ test("folders are rows that open in place, with their titles, paths and counts, 
     "reorderNothing outside",
   ]);
   // The path beside the title, in the code face; on a phone a deep one is its last part.
+  // Beside the button, not in it: the button's name starts with all the words it shows.
   const orders = screen.getByRole("button", { name: /^Orders, folder/ });
-  expect(orders.textContent).toContain("inventory/orders");
-  expect(orders.querySelector(".font-mono")).not.toBeNull();
+  expect(orders.textContent).toBe("Orders");
+  const facts = orders.closest("td")?.querySelector("[data-folder-facts]") as HTMLElement;
+  expect(facts.textContent).toContain("inventory/orders");
+  expect(facts.querySelector(".font-mono")).not.toBeNull();
   // The ⋯ of a folder: Open folder, then New … here.
   fireEvent.click(screen.getByRole("button", { name: "Actions for the folder inventory" }));
   const menu = await screen.findByRole("menu");
@@ -208,7 +211,8 @@ test("on a phone, rows are indented by two steps at most", async () => {
   expect(indent.dataset.depth).toBe("3");
   expect(indent.style.getPropertyValue("--phone-depth")).toBe("2");
   // The phone's path: its last part after "…".
-  expect(d.textContent).toContain("…/d");
-  expect(d.textContent).toContain("a/b/c/d");
+  const cell = d.closest("td") as HTMLElement;
+  expect(cell.textContent).toContain("…/d");
+  expect(cell.textContent).toContain("a/b/c/d");
   expect(foldersAbove("a/b/c/d/e")).toHaveLength(4);
 });

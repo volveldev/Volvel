@@ -134,60 +134,62 @@ function FolderCell<Row>({
   const Icon = pageIconOf(node.icon ?? undefined) ?? (open ? FolderOpen : Folder);
   return (
     <Indent depth={depth}>
-      <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
-        type="button"
-        data-folder={node.path}
-        aria-expanded={open}
-        aria-label={folderLabel(node, noun)}
-        onClick={(event) => {
-          // The row's own click would open it a second time.
-          event.stopPropagation();
-          onToggle();
-        }}
-        className="flex w-full min-w-0 items-start gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
-      >
-        <ChevronRight
-          aria-hidden="true"
-          size={16}
-          className={`mt-0.5 shrink-0 text-ink-subtle transition-transform motion-fast motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
-        />
-        <Icon aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-ink-muted" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            {/* The name is folderLabel: "Inventory, folder, 6 scripts, draft". It starts with the
-                title, and the rest of what shows is hidden from it (aria-hidden), so the visible
-                words are always part of the name (axe: label-content-name-mismatch). */}
+      {/* The button holds only the title, which starts its name, folderLabel: "Inventory, folder,
+          6 scripts, draft". What else the row shows is beside it, not in it, so the visible
+          words are always part of the name (axe: label-content-name-mismatch). */}
+      <span className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-0.5">
+          <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
+            type="button"
+            data-folder={node.path}
+            aria-expanded={open}
+            aria-label={folderLabel(node, noun)}
+            onClick={(event) => {
+              // The row's own click would open it a second time.
+              event.stopPropagation();
+              onToggle();
+            }}
+            className="flex min-w-0 items-start gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              size={16}
+              className={`mt-0.5 shrink-0 text-ink-subtle transition-transform motion-fast motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+            />
+            <Icon aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-ink-muted" />
             <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.title}</span>
-            {node.draft ? (
-              <span aria-hidden="true" className="shrink-0">
-                <DraftMark draft="new" />
-              </span>
-            ) : null}
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-ink-subtle">
-            {/* The path beside the title; a folder named by its path says it once. */}
-            {node.title !== node.path ? (
-              <span aria-hidden="true" className="contents">
-                <span
-                  title={node.path}
-                  className="hidden min-w-0 max-w-full truncate font-mono text-code sm:inline"
-                >
-                  {node.path}
-                </span>
-                <span
-                  title={node.path}
-                  className="min-w-0 max-w-full truncate font-mono text-code sm:hidden"
-                >
-                  {phonePath(node.path, depth)}
-                </span>
-              </span>
-            ) : null}
-            <span aria-hidden="true" className="shrink-0">
-              {countWords(node.count, noun)}
+          </button>
+          {node.draft ? (
+            <span className="shrink-0">
+              <DraftMark draft="new" />
             </span>
-          </span>
+          ) : null}
         </span>
-      </button>
+        {/* Under the title: the path beside it (a folder named by its path says it once), and
+            the count. Indented past the chevron and the icon. */}
+        <span
+          data-folder-facts=""
+          className="flex min-w-0 flex-wrap items-center gap-x-2 ps-[2.75rem] text-meta text-ink-subtle"
+        >
+          {node.title !== node.path ? (
+            <>
+              <span
+                title={node.path}
+                className="hidden min-w-0 max-w-full truncate font-mono text-code sm:inline"
+              >
+                {node.path}
+              </span>
+              <span
+                title={node.path}
+                className="min-w-0 max-w-full truncate font-mono text-code sm:hidden"
+              >
+                {phonePath(node.path, depth)}
+              </span>
+            </>
+          ) : null}
+          <span className="shrink-0">{countWords(node.count, noun)}</span>
+        </span>
+      </span>
     </Indent>
   );
 }
