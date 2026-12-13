@@ -207,7 +207,9 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByLabel("Path").fill("orders/greet");
   // A script's settings are a tab beside the code, which keeps the height.
   await ada.getByRole("tab", { name: "Settings" }).click();
-  await ada.getByLabel("What it does").fill("Greets someone by name.");
+  // Each setting reads as a sentence; its pencil opens it in place.
+  await ada.getByRole("button", { name: "Change what it does" }).click();
+  await ada.getByRole("textbox", { name: "What it does" }).fill("Greets someone by name.");
   await ada
     .getByRole("region", { name: /Source of/ })
     .or(ada.locator(CODE_EDITOR).first())

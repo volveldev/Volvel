@@ -1,11 +1,9 @@
 import {
   Button,
-  CodeField,
   checkValue,
   EmptyState,
   type JsonSchema,
   Kbd,
-  MultiSelectField,
   Notice,
   Panel,
   SchemaForm,
@@ -47,8 +45,7 @@ import { Page } from "../ListScreen.tsx";
 import { usePreference } from "../prefs.ts";
 import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
-import { STEP_ICONS } from "./builder/widgetIcons.ts";
-import { LimitsFields, NO_USES, type Uses, useCodeChoices } from "./CodeSettings.tsx";
+import { NO_USES, type Uses, useCodeChoices } from "./CodeSettings.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
 import { RepositorySource } from "./RepositorySource.tsx";
 import {
@@ -62,6 +59,7 @@ import {
   startTestRun,
   TestResult,
 } from "./ScriptEditorParts.tsx";
+import { ScriptSettings } from "./ScriptSettings.tsx";
 import { draftChanges, draftWords } from "./scriptEditor.ts";
 import { SCRIPT_STARTERS, untouchedStarter } from "./starters.ts";
 
@@ -183,7 +181,7 @@ export interface ScriptBody {
   [more: string]: unknown;
 }
 
-const CODE_KINDS: Record<
+export const CODE_KINDS: Record<
   CodeKind,
   {
     noun: string;
@@ -428,7 +426,6 @@ export function ScriptEditor({
   const savedAs = useRef<string>(undefined);
   // The icon and group of a step whose name was cleared to be typed again: the manifest wants a
   // name of at least one character, so the step is dropped while it is empty, and given back.
-  const clearedStep = useRef<ScriptBody["node"]>(undefined);
   // Where the code lives in the editor, fixed for the editor's life, so a first save keeps its undo history.
   const [modelPath] = useState(() => `${about.list}/${kind}/${opened ?? "new"}.ts`);
   // The workspace's own names for the editor, so `ctx.table("orders")` completes and is checked.
@@ -768,172 +765,87 @@ export function ScriptEditor({
 
   const settings = (
     <div className="flex flex-col gap-3">
-      <TextField
-        name="description"
-        label="What it does"
-        value={body.description ?? ""}
-        required={false}
-        disabled={readOnly}
-        onChange={(description) => change({ description })}
-      />
-      {kind === "trigger_source" ? (
-        <SelectField
-          name="mode"
-          label="It is handed"
-          value={body.mode ?? "webhook"}
-          disabled={readOnly}
-          options={[
-            { value: "webhook", label: "Each request to a webhook" },
-            { value: "poll", label: "Each tick of a schedule" },
-          ]}
-          hint="A webhook or a schedule names the source, and must be of the kind it takes."
-          onChange={(mode) => {
-            // A source nobody has written in yet gets the starting point for what it now takes.
-            const code = body.source?.code;
-            const untouched = code === WEBHOOK_SOURCE_STARTER || code === POLL_SOURCE_STARTER;
-            change({
-              mode: mode === "poll" ? "poll" : "webhook",
-              ...(untouched
-                ? {
-                    source: {
-                      language: "typescript",
-                      code: mode === "poll" ? POLL_SOURCE_STARTER : WEBHOOK_SOURCE_STARTER,
-                    },
-                  }
-                : {}),
-            });
-          }}
-        />
-      ) : null}
-      <LimitsFields
+      <ScriptSettings
+        root={root}
         kind={kind}
         noun={about.noun}
+        path={path}
         body={body}
+        schemaText={schemaText}
+        schema={about.schema}
+        readOnly={readOnly}
         change={change}
         changeFailure={changeFailure}
-        readOnly={readOnly}
+        changeNode={changeNode}
+        changeSchema={changeSchema}
         fieldError={fieldError}
         choices={choices}
+        reading={
+          kind === "script" ? (
+            <SchemaReading
+              waiting={schemaReading.waiting}
+              slow={schemaReading.slow}
+              failed={readingFailed}
+            />
+          ) : undefined
+        }
+        modeWords={
+          kind === "trigger_source"
+            ? body.mode === "poll"
+              ? "Handed each tick of a schedule"
+              : "Handed each request to a webhook"
+            : undefined
+        }
+        modeField={
+          kind === "trigger_source" ? (
+            <SelectField
+              name="mode"
+              label="It is handed"
+              labelHidden
+              value={body.mode ?? "webhook"}
+              disabled={readOnly}
+              options={[
+                { value: "webhook", label: "Each request to a webhook" },
+                { value: "poll", label: "Each tick of a schedule" },
+              ]}
+              hint="A webhook or a schedule names the source, and must be of the kind it takes."
+              onChange={(mode) => {
+                // A source nobody has written in yet gets the starting point for what it now takes.
+                const code = body.source?.code;
+                const untouched = code === WEBHOOK_SOURCE_STARTER || code === POLL_SOURCE_STARTER;
+                change({
+                  mode: mode === "poll" ? "poll" : "webhook",
+                  ...(untouched
+                    ? {
+                        source: {
+                          language: "typescript",
+                          code: mode === "poll" ? POLL_SOURCE_STARTER : WEBHOOK_SOURCE_STARTER,
+                        },
+                      }
+                    : {}),
+                });
+              }}
+            />
+          ) : undefined
+        }
+        note={
+          <>
+            {kind === "trigger_source" ? (
+              <p className="m-0 text-body-sm text-ink-muted">
+                Nobody starts a trigger source by hand. To try it, deploy it and name it in a
+                webhook or a schedule.
+              </p>
+            ) : null}
+            {kind === "connector" ? (
+              <p className="m-0 text-body-sm text-ink-muted">
+                A connection names this connector by its path. To try it, deploy it and set up a
+                connection of this kind: Test on the connection runs the code's <code>test</code>{" "}
+                export, or only builds its client when there is none.
+              </p>
+            ) : null}
+          </>
+        }
       />
-      {kind === "script" ? (
-        <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-          <legend className="mb-1 text-body-sm font-medium">Use as a flow step</legend>
-          <TextField
-            name="stepLabel"
-            label="Step name"
-            value={body.node?.label ?? ""}
-            required={false}
-            maxLength={60}
-            disabled={readOnly}
-            hint="Give the script a name and it joins the flow editor's steps under it. Leave it empty to keep the script out of them."
-            onChange={(label) => {
-              if (label === "") {
-                clearedStep.current = body.node ?? clearedStep.current;
-                return changeNode(undefined);
-              }
-              changeNode({ ...(body.node ?? clearedStep.current), label });
-            }}
-          />
-          {body.node ? (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <SelectField
-                  name="stepIcon"
-                  label="Icon"
-                  value={body.node.icon ?? ""}
-                  disabled={readOnly}
-                  options={[{ value: "", label: "None" }, ...STEP_ICONS]}
-                  onChange={(icon) => {
-                    const { icon: _gone, ...rest } = body.node as NonNullable<ScriptBody["node"]>;
-                    changeNode(icon === "" ? rest : { ...rest, icon });
-                  }}
-                />
-                <TextField
-                  name="stepCategory"
-                  label="Group"
-                  value={body.node.category ?? ""}
-                  placeholder="This workspace's"
-                  required={false}
-                  maxLength={40}
-                  disabled={readOnly}
-                  hint="The heading it is listed under."
-                  onChange={(category) => {
-                    const { category: _gone, ...rest } = body.node as NonNullable<
-                      ScriptBody["node"]
-                    >;
-                    changeNode(category === "" ? rest : { ...rest, category });
-                  }}
-                />
-              </div>
-              <MultiSelectField
-                label="A step may hand it"
-                options={[
-                  { value: "connection", label: "A connection" },
-                  { value: "table", label: "A table" },
-                  { value: "event", label: "An event" },
-                ]}
-                value={body.node.takes ?? []}
-                disabled={readOnly}
-                placeholder="None"
-                hint="What a flow may give the script that it does not name itself."
-                onChange={(takes) => {
-                  const { takes: _gone, ...rest } = body.node as NonNullable<ScriptBody["node"]>;
-                  changeNode(takes.length === 0 ? rest : { ...rest, takes });
-                }}
-              />
-            </>
-          ) : null}
-        </fieldset>
-      ) : null}
-      {kind === "script" && body.schemaSource === "code" ? (
-        <div className="flex flex-col gap-1">
-          <CodeField
-            name="schema"
-            label="Input schema, read from your code"
-            language="json"
-            value={JSON.stringify(body.input ?? {}, null, 2)}
-            rows={7}
-            readOnly
-            hint="From the input export in the code. Change it there, and save."
-          />
-        </div>
-      ) : about.schema ? (
-        <CodeField
-          name="schema"
-          label={about.schema.label}
-          language="json"
-          value={schemaText}
-          rows={kind === "connector" ? 14 : 7}
-          disabled={readOnly}
-          hint={
-            kind === "script"
-              ? `${about.schema.hint} Export an input schema made with z from the code, and it is read from there instead.`
-              : about.schema.hint
-          }
-          error={fieldError(`/body/${about.schema.field}`)}
-          onChange={changeSchema}
-        />
-      ) : null}
-      {kind === "script" ? (
-        <SchemaReading
-          waiting={schemaReading.waiting}
-          slow={schemaReading.slow}
-          failed={readingFailed}
-        />
-      ) : null}
-      {kind === "trigger_source" ? (
-        <p className="m-0 text-body-sm text-ink-muted">
-          Nobody starts a trigger source by hand. To try it, deploy it and name it in a webhook or a
-          schedule.
-        </p>
-      ) : null}
-      {kind === "connector" ? (
-        <p className="m-0 text-body-sm text-ink-muted">
-          A connection names this connector by its path. To try it, deploy it and set up a
-          connection of this kind: Test on the connection runs the code's <code>test</code> export,
-          or only builds its client when there is none.
-        </p>
-      ) : null}
     </div>
   );
 

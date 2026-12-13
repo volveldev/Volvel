@@ -1,15 +1,20 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test } from "vitest";
 import { runFacts, usedByWords } from "./screens/ScriptEditorParts.tsx";
+import { stepNameOf } from "./screens/ScriptSettings.tsx";
 import {
   changedPlaces,
+  clock,
   draftChanges,
   draftWords,
   dropInput,
+  foundInCode,
   inputName,
+  inputParts,
   keepInput,
   keptInputs,
   MOST_KEPT_INPUTS,
+  retryWords,
 } from "./screens/scriptEditor.ts";
 
 beforeEach(() => localStorage.clear());
@@ -92,4 +97,77 @@ test("a run's facts say when, how long and its memory, each when known", () => {
     }),
   ).toMatch(/^just now · .+ · 38 MB$/);
   expect(runFacts({ createdAt: started, startedAt: null, finishedAt: null })).toBe("just now");
+});
+
+test("the input is said field by field, in the schema's order", () => {
+  expect(
+    inputParts({
+      type: "object",
+      "x-order": ["clinic", "date"],
+      required: ["clinic"],
+      properties: {
+        date: { type: "string", format: "date" },
+        clinic: { enum: ["northside", "riverside"] },
+        reset_state: { type: "boolean" },
+      },
+    }),
+  ).toEqual([
+    { name: "clinic", is: 'one of "northside", "riverside"', optional: false },
+    { name: "date", is: "a date", optional: true },
+    { name: "reset_state", is: "true/false", optional: true },
+  ]);
+  expect(inputParts({ type: "object" })).toEqual([]);
+  expect(inputParts(undefined)).toEqual([]);
+});
+
+test("the tries are said as a clock reads them, the wait doubling when it grows", () => {
+  expect(clock(90)).toBe("1:30");
+  expect(clock(3810)).toBe("1:03:30");
+  expect(retryWords(0, 30, true)).toBeUndefined();
+  expect(retryWords(1, 30, true)).toBe("It tries again about 0:30 after the first try fails.");
+  expect(retryWords(3, 30, true)).toBe(
+    "It tries again about 0:30, 1:30 and 3:30 after the first try fails.",
+  );
+  expect(retryWords(3, 30, false)).toBe(
+    "It tries again about 0:30, 1:00 and 1:30 after the first try fails.",
+  );
+  expect(retryWords(6, 30, true)).toBe(
+    "It tries again about 0:30, 1:30, 3:30 and 3 more times after the first try fails. The last try is about 31:30 after it.",
+  );
+});
+
+test("what the code reaches is found in its calls, and a table it changes is read and written", () => {
+  const code = `
+    const visits = ctx.table("appointments");
+    await visits.update(id, {});
+    const pets = await ctx.table('pets').find();
+    await context.table("invoices").insert({});
+    const key = await ctx.secret("PAYFERN_KEY");
+    const fee = await ctx.variable("billing/fee");
+    const sms = await ctx.connection("sms");
+    await ctx.connections("shops").get(input.shop);
+    await ctx.events.publish("orders/placed", {});
+    ctx.source("lab").table("results");
+    ctx.table(name);
+  `;
+  expect(foundInCode(code)).toEqual(
+    expect.arrayContaining([
+      { kind: "tables", name: "appointments", access: "reads and writes" },
+      { kind: "tables", name: "pets", access: "reads" },
+      { kind: "tables", name: "invoices", access: "reads and writes" },
+      { kind: "secrets", name: "PAYFERN_KEY", access: "reads" },
+      { kind: "variables", name: "billing/fee", access: "reads" },
+      { kind: "connections", name: "sms", access: "calls" },
+      { kind: "connectionGroups", name: "shops", access: "calls" },
+      { kind: "events", name: "orders/placed", access: "publishes" },
+      { kind: "sources", name: "lab", access: "reads" },
+    ]),
+  );
+  // A name made at run time is not found.
+  expect(foundInCode(code)).toHaveLength(9);
+});
+
+test("a step is named from the script's path to start with", () => {
+  expect(stepNameOf("uptime/seed-examples")).toBe("Seed examples");
+  expect(stepNameOf("greet")).toBe("Greet");
 });

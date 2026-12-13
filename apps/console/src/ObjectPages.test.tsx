@@ -321,21 +321,26 @@ test("a script's page shows the settings it runs with, as the editor sets them (
   ];
   show(<ScriptPage root={root} link={link} path="orders/sync" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  const text = async (label: string) => (await screen.findByText(label)).nextElementSibling;
-  expect((await text("Memory"))?.textContent).toBe("512 MB");
-  expect((await text("Runs at once"))?.textContent).toBe("2 for each value of /customer");
-  expect((await text("Worker pool"))?.textContent).toBe("heavy");
-  expect((await text("Tables"))?.textContent).toBe("orders");
-  expect((await text("Data sources"))?.textContent).toBe("warehouse");
-  expect((await text("Events it may publish"))?.textContent).toBe("order/synced");
-  expect((await text("Connection groups"))?.textContent).toBe("crm/accounts");
-  expect(
-    (await text("Sends a summary through, when it fails for the last time"))?.textContent,
-  ).toBe("ops");
-  expect((await text("Tries again"))?.textContent).toBe(
-    "3 times, 10 seconds apart, waiting longer each time",
+  // The same six sections as the editor's Settings tab, each a sentence (POLISH-013).
+  const panel = await screen.findByRole("region", { name: "How it runs" });
+  expect(panel.textContent).toContain(
+    "Gives up after 90 s, then tried again 3 times, 10 s apart and longer each time",
   );
-  expect((await text("Stops after"))?.textContent).toBe("90 seconds");
+  expect(panel.textContent).toContain("The heavy pool · up to 512 MB · 2 at a time");
+  const reach = screen.getByRole("region", { name: "What it can reach" }).textContent;
+  for (const name of ["orders", "erp", "warehouse", "order/synced", "crm/accounts"])
+    expect(reach).toContain(name);
+  expect(screen.getByRole("region", { name: "If it fails" }).textContent).toContain("ops");
+  expect(
+    screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent),
+  ).toEqual([
+    "What it does",
+    "Input",
+    "What it can reach",
+    "How it runs",
+    "If it fails",
+    "In flows",
+  ]);
 });
 
 test("w-builder 7: a script that is never tried again says so, not '0 times, waiting longer each time'", async () => {
@@ -356,8 +361,9 @@ test("w-builder 7: a script that is never tried again says so, not '0 times, wai
   ];
   show(<ScriptPage root={root} link={link} path="orders/once" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  const row = (await screen.findByText("Tries again")).nextElementSibling;
-  expect(row?.textContent).toBe("Never: a failed run is not tried again");
+  const runs = await screen.findByRole("region", { name: "How it runs" });
+  expect(runs.textContent).toContain("and is not tried again");
+  expect(runs.textContent).not.toContain("longer each time");
 });
 
 test("MP-1: a script's settings are changed on its page, and saved as a draft", async () => {
@@ -379,12 +385,12 @@ test("MP-1: a script's settings are changed on its page, and saved as a draft", 
   routes[`PUT ${root}/drafts/orders/sync`] = () => [200, { revision: 1, body: {} }];
   show(<ScriptPage root={root} link={link} path="orders/sync" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Change the settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Change how it runs" }));
   const memory = (await screen.findByLabelText(/^Memory/)) as HTMLInputElement;
   expect(memory.value).toBe("512");
   fireEvent.change(memory, { target: { value: "1024" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save as a draft" }));
-  await screen.findByText(/Saved as a draft/);
+  // Saved to the draft a moment after the change, as in the editor.
+  await screen.findByText(/Saved to the draft\. It runs this way once it is deployed\./);
   const put = sent.find((one) => one.call === `PUT ${root}/drafts/orders/sync`);
   expect(put?.body).toMatchObject({
     kind: "script",
@@ -407,7 +413,7 @@ test("MP-1: in production, or for a script a repository holds, the settings are 
   show(<ScriptPage root={root} link={link} path="orders/sync" production />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
   await screen.findByText(/reach production by promotion/);
-  expect(screen.queryByRole("button", { name: "Change the settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Change / })).toBeNull();
 });
 
 test("a script the repository holds offers no way to change its settings (P31)", async () => {
@@ -423,7 +429,7 @@ test("a script the repository holds offers no way to change its settings (P31)",
   show(<ScriptPage root={root} link={link} path="orders/sync" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
   await screen.findByText(/repository/);
-  expect(screen.queryByRole("button", { name: "Change the settings" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Change / })).toBeNull();
 });
 
 const scriptList = (path: string, extra = {}) => {
@@ -449,7 +455,7 @@ test("R-last: a script that has only a draft shows the draft's settings, and say
   ];
   show(<ScriptPage root={root} link={link} path="orders/new" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  await screen.findByText("45 seconds");
+  await screen.findByText(/^Gives up after 45 s/);
   expect(screen.queryByText(/Could not load the settings/)).toBeNull();
   expect(screen.getByText(/only a draft and is not deployed yet/)).toBeTruthy();
 });
@@ -479,8 +485,8 @@ test("R-last: a script with a draft over a deployed version reads the draft and 
   ];
   show(<ScriptPage root={root} link={link} path="orders/sync" />);
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  await screen.findByText("120 seconds");
-  expect(screen.queryByText("90 seconds")).toBeNull();
+  await screen.findByText(/^Gives up after 120 s/);
+  expect(screen.queryByText(/^Gives up after 90 s/)).toBeNull();
   expect(screen.getByText(/This script has a draft\. These are the draft's settings/)).toBeTruthy();
 });
 
