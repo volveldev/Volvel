@@ -102,8 +102,19 @@ export const PATH_EXEMPT: Record<string, string> = {
  * to, and the ones of every folder under it. A test fails when a column that holds a path is in
  * none of `PATH_STATE`, `FOLDER_STATE` and `PATH_EXEMPT`.
  */
-export const FOLDER_STATE: { table: string; column: string; where?: string; what: string }[] = [
-  { table: "trigger_pause", column: "path", where: "node_id = ''", what: "a pipeline's pause" },
+export const FOLDER_STATE: {
+  table: string;
+  column: string;
+  /** Only the rows whose column has this value: a pipeline's pause, not one of its models'. */
+  only?: { column: string; value: string };
+  what: string;
+}[] = [
+  {
+    table: "trigger_pause",
+    column: "path",
+    only: { column: "node_id", value: "" },
+    what: "a pipeline's pause",
+  },
   {
     table: "assistant_unasked_folder",
     column: "path",
@@ -150,15 +161,17 @@ export async function moveFolderState(
     for (const state of FOLDER_STATE) {
       const table = sql.table(state.table);
       const column = sql.ref(state.column);
-      const only = state.where ? sql`and ${sql.raw(state.where)}` : sql``;
+      const which = (alias: "t" | "x") =>
+        state.only
+          ? sql`and ${sql.ref(`${alias}.${state.only.column}`)} = ${state.only.value}`
+          : sql``;
+      const only = which("t");
       const moved = sql`(${to} || substr(t.${column}, ${from.length + 1}))`;
       const under = sql`(t.${column} = ${from} or left(t.${column}, ${from.length + 1}) = ${`${from}/`})`;
       // One already where it goes stays: the moved one goes.
       await sql`delete from ${table} t where t.workspace_id = ${workspaceId} and ${under} ${only}
         and exists (select 1 from ${table} x where x.workspace_id = t.workspace_id
-          and x.${column} = ${moved} ${state.where ? sql`and x.${sql.raw(state.where)}` : sql``})`.execute(
-        trx,
-      );
+          and x.${column} = ${moved} ${which("x")})`.execute(trx);
       await sql`update ${table} t set ${column} = ${moved}
         where t.workspace_id = ${workspaceId} and ${under} ${only}`.execute(trx);
     }
