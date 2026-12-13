@@ -61,3 +61,14 @@ Checked by: second agent, 2026-11-24. Run on 8097 and read against `model.ts`, `
 | A `::changelog` line draws the page's own site's entries newest first, none outside a site; an entry with no date shows none in the preview. | model.ts:373-393; run | second agent, 2026-11-24 | holds |
 | The **Insert** list lacks `::changelog`: type it. | run (list read) | second agent, 2026-11-24 | page corrected: Insert offers **Changelog**; fault fixed (d4): `::changelog` is in the Insert menu (insert.ts), confirmed in the code |
 | **Date**: a day from the browser's date field, optional, written `date: YYYY-MM-DD`; the order of precedence in the hint. | PageDetails.tsx:164-170; schema.ts:165-171; run | second agent, 2026-11-24 | holds |
+
+
+## Folder files (#762), 2026-12-13
+
+Written by the builder of #762. Checked against the code on the branch feat/762-docs-folder-yaml and by its unit tests.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Title is optional on a folder's own page, which then takes its folder file's title. | packages/docs-engine/src/page.ts (`readPage`, `inherits`); apps/console/src/screens/docs/PageDetails.tsx (`required={!index}`) | writer, 2026-12-13 | holds |
+| **Icon** shows only where a page says `icon:`; a folder's icon is edited with **Edit icon…**. | PageDetails.tsx (`now.icon !== undefined`); Docs.tsx (`editIcon`) | writer, 2026-12-13 | holds |
+| The place line names `order:` in the folder's `folder.yaml`. | PageDetails.tsx | writer, 2026-12-13 | holds |

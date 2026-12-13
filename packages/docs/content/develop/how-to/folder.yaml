@@ -1,0 +1,18 @@
+title: How-to
+schemaVersion: 1
+body:
+  description: Guides for building on the product.
+  order:
+    - writing-a-widget
+    - widget-data-and-events
+    - add-a-core-widget
+    - api
+    - access
+    - scripts
+    - pipelines
+    - apps
+    - docs
+    - cli
+    - operate
+    - configure
+    - extensions

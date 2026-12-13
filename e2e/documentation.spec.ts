@@ -49,15 +49,19 @@ const call = (page: Page, method: string, path: string, body?: unknown): Promise
 
 const text = (frontmatter: string, body: string) => `---\n${frontmatter}\n---\n\n${body}`;
 
+/** Each folder's file, folder.yaml: its title and the order of what is in it (decision 0031). */
+const FOLDERS: Record<string, { title: string; body: Record<string, unknown> }> = {
+  handbook: { title: "Shop handbook", body: { order: ["support"] } },
+  "handbook/support": { title: "Customer support", body: { order: ["refunds", "returns"] } },
+};
+
 const PAGES: Record<string, string> = {
   "handbook/index": text(
-    "title: Shop handbook\ndescription: How the shop runs, for everyone who works in it.\npages: [support]",
+    "title: Shop handbook\ndescription: How the shop runs, for everyone who works in it.",
     "Start with [refunds](support/refunds), or read [what we call things](support/refunds#words).\n",
   ),
-  "handbook/support/index": text(
-    "title: Customer support\npages: [refunds, returns]",
-    "What we do when a customer writes in.\n",
-  ),
+  // A folder's own page with nothing at its top: it takes its folder's title from folder.yaml.
+  "handbook/support/index": "What we do when a customer writes in.\n",
   "handbook/support/refunds": text(
     [
       "title: Refund an order",
@@ -148,6 +152,13 @@ test("a workspace is given a table that says what its columns hold, and a handbo
       kind: "doc",
       schemaVersion: 1,
       body: { source },
+    });
+  }
+  for (const [folder, file] of Object.entries(FOLDERS)) {
+    await call(page, "PUT", `${W}/drafts/${folder}/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      ...file,
     });
   }
   await call(page, "PUT", `${W}/drafts/help`, {

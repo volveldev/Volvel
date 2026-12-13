@@ -5,7 +5,7 @@
  * dry run that is always taken back (`previewDrafts`): the one way the assistant reaches the
  * deploy code.
  */
-import { isFeedbackTable } from "@volvel/docs-engine";
+import { FOLDER_KIND, isFeedbackTable } from "@volvel/docs-engine";
 import { type DashboardBody, type InterfaceBody, isCodeModel, MODEL_KIND } from "@volvel/manifest";
 import { deployDrafts, deriveSchemas, isCodeKind, saveDraft } from "./authoring.js";
 import { forbidden, HttpError } from "./errors.js";
@@ -37,6 +37,63 @@ export const fitsHeld = (held: Held, kind: string, body: unknown, path: string):
       (kind === "doc" || typeof app?.docs === "string" || isFeedbackTable(kind, path, body)))
   );
 };
+
+/** A text matched as itself in a LIKE pattern: `_` and `%` are not wildcards in it. */
+const literal = (text: string) => text.replace(/[\\%_]/g, (one) => `\\${one}`);
+
+/**
+ * Whether a folder's file (`<folder>/folder`) is documentation's: its folder holds a page,
+ * deployed or drafted, or one of `pages`, made in the same batch. A writer of documentation writes
+ * the files of folders of pages and of no other folder (decision 0031).
+ */
+async function holdsPages(
+  kernel: Kernel,
+  workspace: WorkspaceRef,
+  path: string,
+  pages: readonly string[],
+): Promise<boolean> {
+  if (!path.endsWith("/folder")) return false;
+  const folder = path.slice(0, -"/folder".length);
+  if (pages.some((one) => one.startsWith(`${folder}/`))) return true;
+  const under = `${literal(folder)}/%`;
+  const [live, draft] = await Promise.all([
+    kernel.db
+      .selectFrom("resource")
+      .select("id")
+      .where("workspace_id", "=", workspace.id)
+      .where("kind", "=", "doc")
+      .where("path", "like", under)
+      .executeTakeFirst(),
+    kernel.db
+      .selectFrom("resource_draft")
+      .select("key")
+      .where("workspace_id", "=", workspace.id)
+      .where("kind", "=", "doc")
+      .where("deleted", "=", false)
+      .where("path", "like", under)
+      .executeTakeFirst(),
+  ]);
+  return live !== undefined || draft !== undefined;
+}
+
+/**
+ * `fitsHeld`, and a folder's file for a writer of documentation when the folder holds pages.
+ * `pages` are pages saved in the same batch, which may be the folder's first.
+ */
+export async function fitsHeldAt(
+  kernel: Kernel,
+  workspace: WorkspaceRef,
+  held: Held,
+  input: { kind: string; body: unknown; path: string },
+  pages: readonly string[] = [],
+): Promise<boolean> {
+  if (fitsHeld(held, input.kind, input.body, input.path)) return true;
+  return (
+    held.doc &&
+    input.kind === FOLDER_KIND &&
+    (await holdsPages(kernel, workspace, input.path, pages))
+  );
+}
 
 /**
  * Whether someone holds `needs` in the workspace (`full`), or only one of the narrow
@@ -84,9 +141,11 @@ export async function screenAt(
       .executeTakeFirst(),
   ]);
   if (!live && !draft) return null;
-  const liveOk = !live || fitsHeld(held, live.kind, live.body, path);
+  const liveOk = !live || (await fitsHeldAt(kernel, workspace, held, { ...live, path }));
   // A draft that removes something says nothing of what it is. What it removes does.
-  const draftOk = !draft || (draft.deleted ? liveOk : fitsHeld(held, draft.kind, draft.body, path));
+  const draftOk =
+    !draft ||
+    (draft.deleted ? liveOk : await fitsHeldAt(kernel, workspace, held, { ...draft, path }));
   return liveOk && draftOk;
 }
 
@@ -144,7 +203,7 @@ export async function mayDraft(
     const there = await screenAt(kernel, workspace, input.path, held);
     const theirs = input.deleted
       ? there === true
-      : fitsHeld(held, input.kind, input.body, input.path);
+      : await fitsHeldAt(kernel, workspace, held, input);
     if (!theirs || there === false) throw forbidden("resource:write");
   }
   return { full };

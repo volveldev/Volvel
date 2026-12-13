@@ -1,0 +1,7 @@
+title: App Builder
+schemaVersion: 1
+body:
+  description: What pages are, the settings of a page and of a widget, and the pane that holds them.
+  order:
+    - pages
+    - inspector

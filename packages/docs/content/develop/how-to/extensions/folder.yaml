@@ -1,0 +1,8 @@
+title: Extensions and steps
+schemaVersion: 1
+body:
+  description: How to give a script a step in the flow editor, and how to theme a workspace's apps.
+  icon: shapes
+  order:
+    - flow-steps-from-code
+    - theme-your-workspace

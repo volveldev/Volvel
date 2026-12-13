@@ -93,7 +93,7 @@ export function termRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .selectFrom("resource")
         .select(["id", "kind", "path", "title", "body"])
         .where("workspace_id", "=", workspaceId)
-        .where("kind", "in", ["doc", "app"])
+        .where("kind", "in", ["doc", "app", "folder"])
         .execute();
       const apps: Built[] = [];
       for (const app of docsApps(rows)) {

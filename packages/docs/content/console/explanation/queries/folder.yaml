@@ -1,0 +1,8 @@
+title: Queries, data sources and dashboards
+schemaVersion: 1
+body:
+  description: How a query is answered, how a data source is read, and how a dashboard the workspace keeps is changed.
+  order:
+    - how-a-query-is-answered
+    - how-a-data-source-is-read
+    - dashboard-resources

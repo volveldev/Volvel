@@ -1,0 +1,16 @@
+title: Pipelines
+schemaVersion: 1
+body:
+  description: How to write a model in the console, choose how it updates and when it runs, describe and test its columns, say who sees its rows, backfill it, take one over from the repository, save a query as a model, and find out why a run failed.
+  icon: network
+  order:
+    - write-a-model-in-the-console
+    - choose-how-a-model-updates
+    - set-when-a-model-runs
+    - describe-a-models-columns
+    - test-a-model
+    - check-who-sees-a-models-rows
+    - backfill-months
+    - take-over-a-repository-model
+    - save-a-query-as-a-model
+    - find-out-why-a-run-failed

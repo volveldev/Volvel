@@ -1,0 +1,6 @@
+title: Configure
+schemaVersion: 1
+body:
+  description: Connections, secrets and variables in code.
+  order:
+    - connections-in-scripts

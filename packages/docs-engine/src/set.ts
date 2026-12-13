@@ -11,18 +11,22 @@ import {
   MAX_SUBJECTS,
 } from "./diataxis.js";
 import { type DocEntry, type DocIssue, titleOf } from "./page.js";
-import { ABOUT_KINDS, type AboutKind, type TermDefinition } from "./schema.js";
+import { ABOUT_KINDS, type AboutKind, type FolderInfo, type TermDefinition } from "./schema.js";
 
 /**
  * A set of pages, and everything worked out across them. All of a set's
- * structure comes from its pages' paths and from what a folder's own page
- * says of the order of what is in it:
+ * structure comes from its pages' paths and from what each folder's file
+ * says of the folder (decision 0031):
  *
  *   index                 the home page
  *   <page>                a page of the "Uncategorized" collection
- *   <folder>/index        what a folder is called, its icon, and the order of what is in it (`pages:`)
+ *   <folder>/folder.yaml  what a folder is called, its description, its icon, and the order of what is in it
+ *   <folder>/index        the folder's own page, which takes the folder's title when it gives none
  *   <folder>/<page>
  *   <folder>/<folder>/…   folders inside folders, to any depth
+ *
+ * Before 0.13 a folder's own page said its icon and its order (`pages:`). For one minor release
+ * that is still read when the folder has no file, with a warning.
  *
  * A folder of the set's own folder is a collection.
  */
@@ -107,6 +111,22 @@ export interface BuildOptions {
    * built where nobody knows the workspace cannot say.
    */
   resource?: (kind: AboutKind, path: string, column?: string) => boolean;
+  /** Each folder's file, by the folder's path under the set's own: `""` for the set's own folder. */
+  folders?: ReadonlyMap<string, FolderInfo>;
+  /** The folder the set's pages are under in the workspace, for the words of a warning: `handbook`. */
+  root?: string;
+}
+
+/** The warning said of a folder's own page that still says what its folder's file now says. */
+export const FOLDER_IN_INDEX = "folder_in_index";
+
+/**
+ * What a folder's own page said of its folder before 0.13, said as it is to be fixed. `folder` is
+ * the folder's path in the workspace, `""` for the top.
+ */
+export function folderInIndexMessage(folder: string, key: "pages" | "icon"): string {
+  const at = (file: string) => (folder === "" ? file : `${folder}/${file}`);
+  return `${at("index.md")} says ${key}:. ${key === "pages" ? "Folder order" : "A folder's icon"} is now in ${at("folder.yaml")}. Run volvel upgrade to move it.`;
 }
 
 /** A page's address under its set's: `guides/index` is `guides`, and `index` is the set's own. */
@@ -127,7 +147,7 @@ function ref(entry: DocEntry, docType?: DocType): PageRef {
   return made;
 }
 
-/** The name an item is listed by in its folder's `pages:`: a page's file name, or a folder's own. */
+/** The name an item is listed by in its folder's `order`: a page's file name, or a folder's own. */
 export function nameOf(item: PageRef | Folder): string {
   return item.type === "folder" ? item.id : (item.path.split("/").at(-1) as string);
 }
@@ -311,8 +331,23 @@ export function buildDocSet(
     issues.push({ path, line: 1, column: 1, code, message, severity: "warning" });
   };
 
+  const folderFiles = options.folders ?? new Map<string, FolderInfo>();
+  const parentOf = (path: string) => path.split("/").slice(0, -1).join("/");
   const pages = new Map<string, DocEntry>();
-  for (const entry of entries) pages.set(entry.path, entry);
+  for (const entry of entries) {
+    // A folder's own page that gives no title or description takes its folder's.
+    const file = entry.inherits ? folderFiles.get(parentOf(entry.path)) : undefined;
+    if (!file || !entry.inherits) {
+      pages.set(entry.path, entry);
+      continue;
+    }
+    const frontmatter = { ...entry.frontmatter };
+    if (entry.inherits.includes("title") && file.title) frontmatter.title = file.title;
+    if (entry.inherits.includes("description") && file.description) {
+      frontmatter.description = file.description;
+    }
+    pages.set(entry.path, { ...entry, frontmatter });
+  }
 
   // Types: a page's own, else its folder's. An index is a landing page and has none.
   const types: Record<string, DocType> = {};
@@ -356,6 +391,16 @@ export function buildDocSet(
   }
 
   const indexOf = (folder: string) => pages.get(folder === "" ? "index" : `${folder}/index`);
+  const inWorkspace = (folder: string) =>
+    [options.root ?? "", folder].filter((one) => one !== "").join("/");
+  // What a folder's own page still says of the folder: read when the folder has no file, and warned of.
+  const legacy = (folder: string, key: "pages" | "icon") => {
+    const index = indexOf(folder);
+    const value = index?.frontmatter[key];
+    if (!index || value === undefined) return undefined;
+    warn(index.path, FOLDER_IN_INDEX, folderInIndexMessage(inWorkspace(folder), key));
+    return folderFiles.has(folder) ? undefined : value;
+  };
   const itemsOf = (folder: string): (PageRef | Folder)[] => {
     const here = inFolder.get(folder);
     if (!here) return [];
@@ -364,22 +409,27 @@ export function buildDocSet(
       ...here.pages.map(refOf),
       ...[...here.folders].map((name) => folderAt(`${prefix}${name}`)),
     ];
-    const index = indexOf(folder);
-    const listed = index?.frontmatter.pages;
-    if (index && listed) {
+    const fromIndex = legacy(folder, "pages") as string[] | undefined;
+    const file = folderFiles.get(folder)?.order;
+    const listed = file ?? fromIndex;
+    if (listed) {
       const names = new Set(items.map(nameOf));
       for (const name of listed) {
         if (name !== "index" && !names.has(name)) {
-          warn(
-            index.path,
-            "pages_unknown",
-            `pages: lists "${name}", and there is no page or folder of that name in ${folder === "" ? "this folder" : folder}.`,
-          );
+          issues.push({
+            path: file ? `${prefix}folder` : (indexOf(folder) as DocEntry).path,
+            line: 1,
+            column: 1,
+            code: "order_unknown",
+            message: `${file ? "order" : "pages:"} lists "${name}", and there is no page or folder of that name in ${folder === "" && !options.root ? "this folder" : inWorkspace(folder)}.`,
+            severity: "warning",
+            ...(file ? { kind: "folder" as const } : {}),
+          });
         }
       }
     }
     const sorted = ordered(items, listed);
-    // A changelog folder's pages that its index does not place run newest first, as `::changelog` lists them.
+    // A changelog folder's pages that its order does not place run newest first, as `::changelog` lists them.
     if (folder.split("/").at(-1) === CHANGELOG_NAME) {
       const day = (item: PageRef | Folder) => {
         const page = item.type === "page" ? pages.get(item.path) : undefined;
@@ -400,15 +450,21 @@ export function buildDocSet(
   const folderAt = (path: string): Folder => {
     const name = path.split("/").at(-1) as string;
     const index = indexOf(path);
+    const file = folderFiles.get(path);
+    // An index page's own title and description, not those it took from the folder.
+    const own = (key: "title" | "description") =>
+      index && !index.inherits?.includes(key) ? index.frontmatter[key] : undefined;
     const made: Folder = {
       type: "folder",
       id: name,
       path,
-      title: index?.frontmatter.title ?? titleOf(name),
+      title: file?.title ?? own("title") ?? titleOf(name),
       items: itemsOf(path),
     };
-    if (index?.frontmatter.icon) made.icon = index.frontmatter.icon;
-    if (index?.frontmatter.description) made.description = index.frontmatter.description;
+    const icon = file?.icon ?? (legacy(path, "icon") as string | undefined);
+    if (icon) made.icon = icon;
+    const description = file?.description ?? own("description");
+    if (description) made.description = description;
     if (index) made.index = refOf(index);
     return made;
   };

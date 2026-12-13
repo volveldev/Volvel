@@ -56,6 +56,7 @@ A page that is to be removed has a **Keep** button in place of the pencil and th
 | **Rename** (F2) | Always | Edits the title and the file name together. |
 | **Move to…** | Always | Opens the move dialog. |
 | **Duplicate** | Always | Makes a copy named "<title> (copy)" and its file name with `-copy`. |
+| **Edit icon…** | A folder | Asks for the name of an icon, such as `book-open`, and saves it in the folder's `folder.yaml`. Leave it empty for no icon. The site shows the icon beside the folder. |
 | **Publish as a site…** | A top-level folder that is not a site. Detail: "Top-level folders only". | Opens the publish dialog. |
 | **Turn on page feedback…** | A site that does not ask | Opens the feedback dialog. Detail: "Ask readers whether a page helped". |
 | **Turn off page feedback…** | A site that asks | Asks first; keeps the table and its answers. Detail: "Stop asking readers". |
@@ -77,7 +78,11 @@ A new row has a title field (**Page title** or **Folder title**), a field **File
 
 **Changelog entry** is not a type of page. Its hint reads "Goes in the site's changelog folder, named with today's date. A ::changelog on any page lists it." Choosing it puts today's date at the start of **File name** (`2026-11-24-new-intake-form`, made from the title until you type in the box; a name you type is used as typed). The page is made in the `changelog/` folder of the top-level folder that holds the chosen folder, or in the `changelog` folder the chosen folder is inside. The page has the title and an outline: a sentence, **What is new** and **What to do**. It writes no `type:`. A name already taken says "There is already an entry named <name>. Change its title or its name." See [Keep a changelog in your docs site](../../../how-to/docs/keep-a-changelog-in-your-docs-site).
 
-A new page opens in [the page editor](documentation-editor) once it is saved. A new folder says "Made the folder <title>." and a new page "Made <title>."
+A new page opens in [the page editor](documentation-editor) once it is saved. A new folder is saved as two drafts in one change: its `folder.yaml` with the title, and its own page, `index.md`, with nothing written in it. A new folder says "Made the folder <title>." and a new page "Made <title>."
+
+### A folder's file
+
+Each folder has a file, `folder.yaml`, beside its pages. It holds the folder's title, its description, its icon and the order of what is in it. The tree shows a folder by the title in its file. When you drag a row, rename one or delete one, the console writes the change of order in the folder's file. Before 0.13, a folder's own page said its order with `pages:` and its icon with `icon:`. At its next change of order, the console moves both into the folder's file, in the same change. See [a folder's file](../../../../develop/reference/docs/frontmatter#a-folders-file).
 
 ### Dragging
 

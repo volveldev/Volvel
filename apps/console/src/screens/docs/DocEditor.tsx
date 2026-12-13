@@ -31,8 +31,18 @@ import { DraftPresence } from "../../kit/presence.tsx";
 import { ApplyingNotice, useProposalApplier } from "../../kit/proposals.tsx";
 import { useTitleObject } from "../../kit/title.ts";
 import { navigate, useNavigationGuard, useQueryValue } from "../../router.tsx";
-import { deletePage, folderItems, keepPage, MoveDialog, PATH, useProduct } from "./Docs.tsx";
 import {
+  batchOf,
+  deletePage,
+  folderItems,
+  keepPage,
+  MoveDialog,
+  PATH,
+  revisionsOf,
+  useProduct,
+} from "./Docs.tsx";
+import {
+  appFoldersOf,
   appFor,
   changelogFor,
   type DocPage,
@@ -40,15 +50,16 @@ import {
   entriesOf,
   findRow,
   folderId,
+  folderOfPage,
   glossaryFor,
   inApp,
   indexOf,
   resolvers,
   rowsOf,
   setOf,
-  sourcesOf,
   subjectsOf,
   termsOf,
+  treeOf,
 } from "./model.ts";
 import { PageDetails } from "./PageDetails.tsx";
 import { ServedAfter, ServedEyebrow } from "./Served.tsx";
@@ -77,7 +88,6 @@ function topSays(source: string): string {
   };
   count(top.terms, "term", "terms");
   count(top.about, "resource", "resources");
-  count(top.pages, "page listed", "pages listed");
   return said.length > 0 ? `${said.join(", ")} · Edit in Page details` : "Edit in Page details";
 }
 
@@ -199,8 +209,12 @@ export function DocEditor({
   const checked = useMemo(() => {
     if (!list.data) return undefined;
     const workspaceTerms = termsOf(list.data).map((term) => term.id);
+    const folder = folderOfPage(list.data, where);
     return checkPageAmong(inApp(app, where) || "untitled", typed, index, {
       reservedPrefix: PRODUCT_PREFIX,
+      // A folder's own page takes its title from its folder's file, and its order is the file's.
+      ...(folder ? { folder } : {}),
+      ...(app ? { root: app.docs } : {}),
       ...(product
         ? { reservedTerms: Object.keys(product.terms), reservedTopics: Object.keys(product.topics) }
         : {}),
@@ -216,8 +230,9 @@ export function DocEditor({
   }, [list.data, app, where, typed, index, product, resources]);
   const here = inApp(app, where) || "untitled";
   const served = useMemo(
-    () => (checked ? setOf(others, checked.entry) : undefined),
-    [others, checked],
+    () =>
+      checked && list.data ? setOf(others, checked.entry, appFoldersOf(list.data, app)) : undefined,
+    [others, checked, list.data, app],
   );
   // What the folder says is under it, for a page that says none of its own.
   const inherited = useMemo(
@@ -336,24 +351,22 @@ export function DocEditor({
     else typeSource(next);
   };
   /** The pages as they would be with this one as it is typed: what a rename or a move is planned over. */
-  const withThis = () =>
-    sourcesOf(data).map((one) => (one.path === where ? { path: where, source } : one));
+  const withThis = () => {
+    const tree = treeOf(data);
+    return {
+      ...tree,
+      pages: tree.pages.map((one) => (one.path === where ? { path: where, source } : one)),
+    };
+  };
 
   const relocate = async (plan: ReturnType<typeof planRename>, done: string) => {
     if ("problem" in plan) return plan.problem;
     try {
-      const revisions = new Map(data.pages.map((one) => [one.path, one.revision]));
+      const revisions = revisionsOf(data);
       await api.post(`${root}/drafts/batch`, {
-        changes: plan.changes.map((one) => {
-          const rev = one.path === where ? draft.known() : revisions.get(one.path);
-          return {
-            path: one.path,
-            ...(one.to !== undefined ? { to: one.to } : {}),
-            ...(one.source !== undefined ? { source: one.source } : {}),
-            ...(one.deleted ? { deleted: true } : {}),
-            ...(rev ? { revision: rev } : {}),
-          };
-        }),
+        changes: batchOf(plan.changes, (path) =>
+          path === where ? draft.known() : revisions.get(path),
+        ),
       });
       const own = plan.changes.find((one) => one.path === where);
       const next = own?.to ?? where;

@@ -6,7 +6,8 @@
 //   - a word the style guide avoids, or a British spelling, in prose of the product's own pages;
 //   - a page with no fact-check record, or a tutorial or how-to with no run log (unchecked.json
 //     lists the pages that had none when this began, and only gets shorter);
-//   - a page that its folder's `pages:` does not list, or a folder its parent's does not.
+//   - a page that its folder's `order` (in its folder.yaml) does not list, or a folder its
+//     parent's does not.
 //
 // That every section and editor of the console names a topic at all is held by
 // its types. That React and HTML draw the same thing is held by markup's tests.
@@ -77,7 +78,14 @@ if (covered.share + 1e-9 < floor) {
   );
 }
 
-const { set, issues: found, redirects, written, sources: pageSources } = loadDocs();
+const {
+  set,
+  issues: found,
+  redirects,
+  written,
+  sources: pageSources,
+  folders: folderFiles,
+} = loadDocs();
 // A warning about a page's type or subjects that is known and not yet mended is listed in
 // lint-allow.json as "<path>:<code>". The list only gets shorter: an entry that no longer fires
 // is a problem, so that it is taken out.
@@ -149,28 +157,29 @@ for (const entry of set.pages.values()) {
     }
   }
 }
-// Every page written by hand is listed in its folder's `pages:`, and every folder with one in its
-// parent's, so that the order a reader sees is written down and a page cannot be left out of it by
-// being forgotten. A generated page is placed by the generator and comes after, by title.
+// Every page written by hand is listed in its folder's `order`, in the folder's folder.yaml, and
+// every folder with one in its parent's, so that the order a reader sees is written down and a page
+// cannot be left out of it by being forgotten. A generated page is placed by the generator and
+// comes after, by title.
 const folders = new Set();
 for (const path of written) {
   const parts = path.split("/");
   for (let n = 1; n < parts.length; n++) folders.add(parts.slice(0, n).join("/"));
 }
 const listed = (folder) => {
-  const index = set.pages.get(folder === "" ? "index" : `${folder}/index`);
-  return index === undefined ? undefined : (index.frontmatter.pages ?? []);
+  const file = folderFiles.get(folder);
+  return file === undefined ? undefined : (file.order ?? []);
 };
 const leftOut = (folder, name, what) => {
-  const where = folder === "" ? "index.md" : `${folder}/index.md`;
+  const where = folder === "" ? "folder.yaml" : `${folder}/folder.yaml`;
   const list = listed(folder);
   if (list === undefined) {
     problems.push(
-      `${folder}/  has no index.md, so ${what} "${name}" is in no folder's pages:. Add ${where} that lists it.`,
+      `${folder}/  has no folder.yaml, so ${what} "${name}" is in no folder's order. Add ${where} that lists it.`,
     );
   } else if (!list.includes(name)) {
     problems.push(
-      `${where}  does not list ${what} "${name}" in pages:. Add it, in the order a reader should meet it.`,
+      `${where}  does not list ${what} "${name}" in its order. Add it, in the order a reader should meet it.`,
     );
   }
 };

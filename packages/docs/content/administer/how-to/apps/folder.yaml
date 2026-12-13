@@ -1,0 +1,7 @@
+title: Apps
+schemaVersion: 1
+body:
+  description: How to give a tenant's apps addresses of their own.
+  icon: app-window
+  order:
+    - give-an-app-a-hostname

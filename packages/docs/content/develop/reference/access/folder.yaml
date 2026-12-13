@@ -1,0 +1,8 @@
+title: Access
+schemaVersion: 1
+body:
+  description: "The files and the endpoint for a tenant's access: tenant files and MCP."
+  icon: shield
+  order:
+    - tenant-files
+    - mcp

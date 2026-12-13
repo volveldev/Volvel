@@ -52,18 +52,18 @@ The tab **Page details** is a form for the top of the page. It writes the page's
 
 | Field | What it takes |
 | --- | --- |
-| **Title** | Required, at most 120 characters. |
+| **Title** | At most 120 characters. Required on a page. On a folder's own page (`index`) it is optional: without one, the page takes the title of its folder's `folder.yaml`. |
 | **Topic** | At most 80 characters; lowercase letters, digits, `-` and `_`. A name that stays when the page moves. |
 | **Description** | At most 500 characters. |
 | **Date** | A day, chosen from the browser's date field, optional. For a changelog entry: the day it is about, written as `date: YYYY-MM-DD`. Without it the entry takes a day that begins or ends its file name, else the day the page last changed. |
-| **Icon** | Only on a folder's own page (`index`), or where one is already written. At most 40 characters. |
+| **Icon** | Only where a page still says `icon:`, as a folder's own page did before 0.13. At most 40 characters. A folder's icon is now in its `folder.yaml`: use **Edit icon…** in the folder's menu on [the Documentation screen](documentation#the-rows-menu). |
 | **Type** | A list: **None** (on a folder's own page, "None: the pages under it say their own"; on another, **Use the folder's (<type>)** when the folder says one), **Tutorial**, **How-to guide**, **Reference**, **Explanation**. A written type that is none of them is kept and shown as "<value> (not a type)". |
 | **Add a subject** | A short name, at most 80 characters, written lowercase with a `-` for a space. :kbd[Enter] or **Subject** adds it. At most five count: the field is disabled with "Five is the most a page uses. Remove one to add another." A sixth written in the source is struck through and the form says "Only the first 5 are used." Each chosen subject has a button **Remove <subject>**. Subjects other pages of the site use are offered as buttons **Add <subject>** under "On other pages of this site:". |
 | **Terms it defines** | A row per term: **Term**, **Id**, **Also written** (separated by commas, at most 10) and **What it means** (at most 500 characters), and **Remove <term>**. **Term** adds a row. At most 50. |
 | **What it is about** | A row per resource: **Kind** (table, script, flow, app, connection, query) and **Path**, with a remove button. **Resource** adds one. At most 50. |
 | **Notes on the product's help** | **Add this page's notes to** lists the topics of the product's help, "Select a topic of the help…". Each chosen one shows by its title with a remove button. At most 20. |
 
-Under the fields a line says "Place among the others.": a page's place is not a field, so drag it in the tree, or list it in `pages:` on its folder's own page. The top of the page also takes `key`, `since` and `moved_from`, written in the source only. See [what the top of a page says](../../../../develop/reference/docs/frontmatter).
+Under the fields a line says "Place among the others.": a page's place is not a field, so drag it in the tree, or list it in `order:` in its folder's `folder.yaml`. The top of the page also takes `key`, `since` and `moved_from`, written in the source only. See [what the top of a page says](../../../../develop/reference/docs/frontmatter).
 
 ## Problems
 

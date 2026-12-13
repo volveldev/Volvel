@@ -1,8 +1,1 @@
----
-title: Configure
-description: "How secrets and credentials are kept."
-pages:
-  - how-secrets-are-kept
----
-
 - [How secrets and credentials are kept](how-secrets-are-kept): how the instance encrypts them, who can read them back, and where they are masked.

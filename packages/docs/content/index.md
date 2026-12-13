@@ -1,14 +1,3 @@
----
-title: Help
-description: How to build, run and look after what lives in a workspace.
-pages:
-  - start
-  - console
-  - develop
-  - administer
-  - self-host
----
-
 :product[] is one place to build internal apps, workflows and integrations, and to run them. These pages follow the console: each screen has a page, and the page opens beside the screen with :kbd[F1].
 
 - [Start here](start/index) for the ideas everything else uses.

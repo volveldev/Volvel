@@ -1,0 +1,12 @@
+title: Running an instance
+schemaVersion: 1
+body:
+  description: Requirements, configuration, commands, retention, troubleshooting, versions and security reports.
+  order:
+    - requirements
+    - configuration
+    - commands
+    - retention
+    - troubleshooting
+    - versions-and-support
+    - security-reports

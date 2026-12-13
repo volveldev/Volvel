@@ -1,18 +1,5 @@
 ---
-title: Pipelines
-description: Guides for writing models in a tenant's repository and running them from the command line, from copying a data source and landing an API's JSON to keeping history, reading only new rows, backfilling and partitioning.
 type: how-to
-pages:
-  - write-a-model-in-the-repository
-  - run-models-from-the-cli
-  - copy-a-data-source-table
-  - land-json-and-flatten-it
-  - make-a-model-incremental
-  - keep-the-history-of-a-table
-  - backfill-a-range
-  - partition-a-models-table
-  - test-a-models-rows
-  - describe-a-pipeline
 ---
 
 Guides for models: a SELECT, code or a data source's table kept as a table, and the pipelines they make, with a file that says what each is for.

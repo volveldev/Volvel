@@ -1,16 +1,5 @@
 ---
-title: Reference
-description: Every screen of the console, by area, and the column types and filter syntax of tables.
 type: reference
-pages:
-  - screens
-  - column-types
-  - filter-syntax
-  - flows
-  - app-builder
-  - operate
-  - queries
-  - assistant
 ---
 
 - [Screens](screens/index): what each screen shows and does.

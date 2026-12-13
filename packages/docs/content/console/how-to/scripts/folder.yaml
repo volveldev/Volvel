@@ -1,0 +1,10 @@
+title: Scripts
+schemaVersion: 1
+body:
+  description: How to try, run, share and set up scripts.
+  icon: file-code
+  order:
+    - test-a-script
+    - run-a-script
+    - offer-a-script
+    - change-script-settings

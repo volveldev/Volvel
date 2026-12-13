@@ -22,6 +22,7 @@ import {
   packageOutput,
   pagePath,
   pagesInOrder,
+  readFolderFile,
   readPage,
   redirectedPath,
   redirectMap,
@@ -35,17 +36,36 @@ import {
 /** A page's file, from its frontmatter as written and its body. */
 const page = (frontmatter: string, body = "Words.\n") => `---\n${frontmatter}\n---\n\n${body}`;
 
-/** Reads files, by their names under the docs root, and builds a set from them. */
+/** A folder's file, as `folder.yaml` holds it. */
+const folderFile = (lines: string) => `schemaVersion: 1\n${lines}\n`;
+
+/**
+ * Reads files, by their names under the docs root, and builds a set from them. A `folder.yaml`
+ * is its folder's file.
+ */
 function build(files: Record<string, string>, options: BuildOptions = {}) {
   const issues: DocIssue[] = [];
-  const entries = Object.entries(files).map(([file, text]) => {
-    const named = pagePath(file);
-    if ("problem" in named) throw new Error(named.problem);
-    const read = readPage(named.path, text);
-    issues.push(...read.issues);
-    return read.entry;
-  });
-  const built = buildDocSet(entries, options);
+  const folders = new Map(
+    Object.entries(files)
+      .filter(([file]) => file === "folder.yaml" || file.endsWith("/folder.yaml"))
+      .map(
+        ([file, text]) =>
+          [
+            file.slice(0, -"folder.yaml".length).replace(/\/$/, ""),
+            readFolderFile(text) ?? {},
+          ] as const,
+      ),
+  );
+  const entries = Object.entries(files)
+    .filter(([file]) => file.endsWith(".md"))
+    .map(([file, text]) => {
+      const named = pagePath(file);
+      if ("problem" in named) throw new Error(named.problem);
+      const read = readPage(named.path, text);
+      issues.push(...read.issues);
+      return read.entry;
+    });
+  const built = buildDocSet(entries, { folders, ...options });
   return { set: built.set, issues: [...issues, ...built.issues] };
 }
 
@@ -169,12 +189,14 @@ describe("a page's file", () => {
 
 describe("structure from folders", () => {
   const files = {
-    "index.md": page("title: Handbook\npages: [support, about]"),
+    "folder.yaml": folderFile("title: Handbook\nbody:\n  order: [support, about]"),
+    "index.md": page("title: Handbook"),
     "faq.md": page("title: Questions"),
     "about.md": page("title: About us"),
-    "support/index.md": page(
-      "title: Customer support\nicon: headset\npages: [returns, escalations, refunds]",
+    "support/folder.yaml": folderFile(
+      "title: Customer support\nbody:\n  icon: headset\n  order: [returns, escalations, refunds]",
     ),
+    "support/index.md": "Words.\n",
     "support/refunds.md": page("title: Refunds"),
     "support/returns.md": page("title: Returns"),
     "support/escalations/index.md": page("title: Escalating"),
@@ -271,12 +293,118 @@ describe("structure from folders", () => {
     expect(trailOf(set.nav, "a/b/index").map((one) => one.path)).toEqual(["a", "a/b"]);
   });
 
-  test("a name pages: lists that is not there is a warning, not a refusal", () => {
-    const { issues } = build({
-      "a/index.md": page("title: A\npages: [one, gone]"),
+  test("a name order lists that is not there is a warning on the folder's file, not a refusal", () => {
+    const { issues } = build(
+      {
+        "a/folder.yaml": folderFile("title: A\nbody:\n  order: [one, gone]"),
+        "a/one.md": page("title: One"),
+      },
+      { root: "handbook" },
+    );
+    expect(issues).toEqual([
+      {
+        path: "a/folder",
+        kind: "folder",
+        line: 1,
+        column: 1,
+        code: "order_unknown",
+        message: 'order lists "gone", and there is no page or folder of that name in handbook/a.',
+        severity: "warning",
+      },
+    ]);
+  });
+
+  test("an index page that still says pages: and icon: orders and marks its folder, with a warning", () => {
+    const { set, issues } = build(
+      {
+        "a/index.md": page("title: A\nicon: headset\npages: [two, one, gone]"),
+        "a/one.md": page("title: One"),
+        "a/two.md": page("title: Two"),
+      },
+      { root: "handbook" },
+    );
+    expect(set.nav.collections[0]).toMatchObject({
+      title: "A",
+      icon: "headset",
+      items: [{ title: "Two" }, { title: "One" }],
+    });
+    expect(issues.map((one) => [one.code, one.severity, one.message])).toEqual([
+      [
+        "folder_in_index",
+        "warning",
+        "handbook/a/index.md says pages:. Folder order is now in handbook/a/folder.yaml. Run volvel upgrade to move it.",
+      ],
+      [
+        "order_unknown",
+        "warning",
+        'pages: lists "gone", and there is no page or folder of that name in handbook/a.',
+      ],
+      [
+        "folder_in_index",
+        "warning",
+        "handbook/a/index.md says icon:. A folder's icon is now in handbook/a/folder.yaml. Run volvel upgrade to move it.",
+      ],
+    ]);
+  });
+
+  test("a folder's file wins over what its index page still says, which is warned of", () => {
+    const { set, issues } = build({
+      "a/folder.yaml": folderFile("title: Folder A\nbody:\n  order: [one, two]"),
+      "a/index.md": page("title: A\npages: [two, one]"),
+      "a/one.md": page("title: One"),
+      "a/two.md": page("title: Two"),
+    });
+    expect(set.nav.collections[0]).toMatchObject({
+      title: "Folder A",
+      items: [{ title: "One" }, { title: "Two" }],
+    });
+    expect(codes(issues)).toEqual(["folder_in_index"]);
+  });
+
+  test("an index page with no title takes its folder's title and description, in its heading, its search entry and its links", () => {
+    const { set, issues } = build({
+      "a/folder.yaml": folderFile(
+        "title: Front desk\nbody:\n  description: Checking clients in and out.",
+      ),
+      "a/index.md": "Welcome.\n",
       "a/one.md": page("title: One"),
     });
-    expect(issues).toMatchObject([{ path: "a/index", code: "pages_unknown", severity: "warning" }]);
+    expect(issues).toEqual([]);
+    expect(set.pages.get("a/index")?.frontmatter).toMatchObject({
+      title: "Front desk",
+      description: "Checking clients in and out.",
+    });
+    expect(set.nav.collections[0]?.index).toMatchObject({
+      title: "Front desk",
+      description: "Checking clients in and out.",
+    });
+    const hits = loadSearchIndex(buildSearchIndex(set)).search("front desk");
+    expect(hits[0]).toMatchObject({ path: "a/index", title: "Front desk" });
+  });
+
+  test("an index page that sets its own title keeps it as its heading, and the folder keeps the file's", () => {
+    const { set } = build({
+      "a/folder.yaml": folderFile("title: Front desk"),
+      "a/index.md": page("title: Welcome to the front desk"),
+      "a/one.md": page("title: One"),
+    });
+    expect(set.nav.collections[0]).toMatchObject({
+      title: "Front desk",
+      index: { title: "Welcome to the front desk" },
+    });
+  });
+
+  test("an index page with no title and no folder file is named from its folder", () => {
+    const { set, issues } = build({ "a/index.md": "Welcome.\n", "a/one.md": page("title: One") });
+    expect(issues).toEqual([]);
+    expect(set.nav.collections[0]).toMatchObject({ title: "A", index: { title: "A" } });
+  });
+
+  test("any other page needs a title", () => {
+    expect(codes(readPage("a/one", page("description: No title.")).issues)).toEqual([
+      "frontmatter_invalid",
+    ]);
+    expect(codes(readPage("a/one", "Words.\n").issues)).toEqual(["frontmatter_missing"]);
   });
 
   test("a file beside a folder of its name is refused, and told where to go", () => {

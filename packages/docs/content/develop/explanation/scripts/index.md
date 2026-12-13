@@ -1,9 +1,5 @@
 ---
-title: Scripts
-description: How the code a workspace runs is run.
 type: explanation
-pages:
-  - how-scripts-run
 ---
 
 The ideas behind scripts.

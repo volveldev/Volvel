@@ -1,7 +1,7 @@
 import { type Issue, type ProfileName, parse, type Root, validate } from "@volvel/markup";
 import { isMap, parseDocument, parse as parseYaml } from "yaml";
 import { isDay } from "./changelog.js";
-import { check, FRONTMATTER_SCHEMA, type Frontmatter, PATH_PATTERN } from "./schema.js";
+import { check, type FolderInfo, type Frontmatter, PATH_PATTERN, READ_SCHEMA } from "./schema.js";
 
 /** Something wrong with a page or with a set of them, and where. */
 export interface DocIssue {
@@ -13,6 +13,8 @@ export interface DocIssue {
   message: string;
   /** An error stops a deploy. A warning is shown and does not. */
   severity: "error" | "warning";
+  /** Set when what is wrong is in a folder's file, `<folder>/folder`, and not in a page. */
+  kind?: "folder";
 }
 
 /** One page, read. */
@@ -23,7 +25,16 @@ export interface DocEntry {
   tree: Root;
   /** When the page last changed, if whoever read it knows. An ISO date. */
   updated?: string;
+  /**
+   * For a folder's index page that gives no title or no description of its own: which of them it
+   * takes from its folder's folder.yaml. Its frontmatter holds what it took, or a title made from
+   * its path until the folder is known.
+   */
+  inherits?: ("title" | "description")[];
 }
+
+/** Whether a page's path is a folder's own page: `index`, or `<folder>/index`. */
+export const isIndexPath = (path: string) => path === "index" || path.endsWith("/index");
 
 const FENCE = /^---[ \t]*$/;
 
@@ -114,6 +125,8 @@ export interface ReadOptions {
   /** What the body may hold. `docs` when left out. */
   profile?: ProfileName;
   updated?: string;
+  /** For a folder's index page: its folder's file, whose title and description it takes when it gives none. */
+  folder?: FolderInfo | undefined;
 }
 
 /**
@@ -138,14 +151,16 @@ export function readPage(
     issues.push({ path, line, column: 1, code, message, severity: "error" });
   };
 
+  const index = isIndexPath(path);
   let frontmatter: Frontmatter = { title: "" };
-  if (offset === 0) {
+  // A folder's index page may say nothing of itself: its folder's file names it.
+  if (offset === 0 && !index) {
     error(
       1,
       "frontmatter_missing",
       'A page starts with its title between two lines of "---":\n---\ntitle: …\n---',
     );
-  } else {
+  } else if (offset > 0) {
     let read: unknown;
     try {
       read = parseYaml(yaml, { version: "1.2" }) ?? {};
@@ -159,7 +174,7 @@ export function readPage(
       read = undefined;
     }
     if (read !== undefined) {
-      const problems = check(read, FRONTMATTER_SCHEMA);
+      const problems = check(read, READ_SCHEMA);
       for (const problem of problems) {
         error(lineOfKey(problem.key), "frontmatter_invalid", problem.message);
       }
@@ -181,7 +196,21 @@ export function readPage(
     );
     delete frontmatter.date;
   }
-  if (frontmatter.title === "") frontmatter.title = titleOf(path);
+  const inherits: ("title" | "description")[] = [];
+  if (frontmatter.title === "") {
+    // A title that was written and is wrong is said by the schema. One not written is needed, but on an index.
+    const top = offset > 0 ? frontmatterOf(text) : undefined;
+    const said = top?.title !== undefined;
+    if (index && !said) inherits.push("title");
+    else if (!index && !said && top !== undefined) {
+      error(1, "frontmatter_invalid", "It needs a title.");
+    }
+    frontmatter.title = (index ? options.folder?.title : undefined) ?? titleOf(path);
+  }
+  if (index && frontmatter.description === undefined) {
+    inherits.push("description");
+    if (options.folder?.description) frontmatter.description = options.folder.description;
+  }
 
   const tree = parse(body, { lineOffset: offset });
   const profile = options.profile ?? "docs";
@@ -200,6 +229,7 @@ export function readPage(
   }
   const entry: DocEntry = { path, frontmatter, tree };
   if (options.updated !== undefined) entry.updated = options.updated;
+  if (inherits.length > 0) entry.inherits = inherits;
   return { entry, issues };
 }
 
@@ -207,7 +237,7 @@ export function readPage(
 function usable(read: object): Partial<Frontmatter> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(read)) {
-    const schema = (FRONTMATTER_SCHEMA.properties as Record<string, object>)[key];
+    const schema = (READ_SCHEMA.properties as Record<string, object>)[key];
     if (schema && check(value, schema, key, key).length === 0) out[key] = value;
   }
   return out;

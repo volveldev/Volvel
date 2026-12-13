@@ -1,0 +1,13 @@
+title: Explanation
+schemaVersion: 1
+body:
+  description: Why things work the way they do.
+  order:
+    - flows
+    - api
+    - scripts
+    - apps
+    - cli
+    - operate
+    - extensions
+    - widgets

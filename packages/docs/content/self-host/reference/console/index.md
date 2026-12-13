@@ -1,19 +1,4 @@
 ---
-title: Instance
-icon: server
-description: For whoever operates the installation.
-pages:
-  - tenants
-  - members
-  - operators
-  - single-sign-on
-  - databases
-  - import
-  - triggers
-  - health
-  - audit-log
-  - branding
-  - component-kit
 moved_from:
   - instance/index
 ---

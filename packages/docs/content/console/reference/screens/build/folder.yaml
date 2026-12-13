@@ -1,0 +1,24 @@
+title: Build
+schemaVersion: 1
+body:
+  description: Scripts, flows and apps, and everything else a workspace holds.
+  icon: blocks
+  order:
+    - flows
+    - flow-editor
+    - scripts
+    - script-editor
+    - pipelines
+    - lineage
+    - pipeline-page
+    - model-editor
+    - app-builder
+    - app-builder-editor
+    - published-apps
+    - extensions
+    - extension-editor
+    - resources
+    - resource-editor
+    - documentation
+    - documentation-editor
+    - script-settings

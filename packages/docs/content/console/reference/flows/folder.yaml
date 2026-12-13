@@ -1,0 +1,9 @@
+title: Flows
+schemaVersion: 1
+body:
+  description: The steps, starts and expressions of a flow, as the console's editor offers them, with their limits.
+  icon: route
+  order:
+    - steps
+    - starts
+    - expressions

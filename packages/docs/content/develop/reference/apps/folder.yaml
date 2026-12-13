@@ -1,0 +1,8 @@
+title: Apps
+schemaVersion: 1
+body:
+  description: The app client and the content policy of an app.
+  icon: app-window
+  order:
+    - app-client
+    - content-policy

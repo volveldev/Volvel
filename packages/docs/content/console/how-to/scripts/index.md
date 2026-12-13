@@ -1,13 +1,5 @@
 ---
-title: Scripts
-icon: file-code
-description: How to try, run, share and set up scripts.
 type: how-to
-pages:
-  - test-a-script
-  - run-a-script
-  - offer-a-script
-  - change-script-settings
 ---
 
 Guides for the scripts of a workspace: trying a draft before it is deployed, running a deployed script now or later, giving one to an AI agent, and changing what a script runs with.

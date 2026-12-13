@@ -1,0 +1,7 @@
+title: Apps
+schemaVersion: 1
+body:
+  description: How an app is served and who may open it.
+  icon: app-window
+  order:
+    - app-access

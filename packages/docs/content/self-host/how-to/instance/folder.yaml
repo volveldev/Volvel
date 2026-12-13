@@ -1,0 +1,9 @@
+title: Instance screens
+schemaVersion: 1
+body:
+  description: "Doing one thing on the instance's own screens: deleting a tenant, moving a tenant and pausing every trigger."
+  icon: server
+  order:
+    - deleting-a-tenant
+    - moving-a-tenant
+    - pausing-triggers

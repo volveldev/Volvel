@@ -203,7 +203,7 @@ function widgetsIndex() {
   return page(
     {
       title: "Widgets",
-      pages: ["action-steps", ...CORE_WIDGETS.map((one) => slug(one.type))],
+      order: ["action-steps", ...CORE_WIDGETS.map((one) => slug(one.type))],
       description: "The widgets an app's page or a dashboard is made of, and what each is set by.",
     },
     [
@@ -355,7 +355,7 @@ function flowsIndex() {
   return page(
     {
       title: "Flows",
-      pages: ["steps", "starts", "nodes", "expressions"],
+      order: ["steps", "starts", "nodes", "expressions"],
       description:
         "What a flow is made of: its steps, its starts, the nodes it comes with and the expressions it works out.",
     },

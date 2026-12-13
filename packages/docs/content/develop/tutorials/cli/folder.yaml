@@ -1,0 +1,6 @@
+title: Deploy from a repository
+schemaVersion: 1
+body:
+  description: A first script written, run, deployed and promoted from the command line.
+  order:
+    - quickstart

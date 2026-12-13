@@ -22,7 +22,8 @@ The answer is as whoever writes sees the workspace: a draft is laid over the pag
 | Field | What it holds |
 | --- | --- |
 | `apps` | One entry for each docs app: `path`, `key` (the app's key, which a rename keeps), `title`, `docs` (the folder it serves), `feedback` (the table, or null), `published`, `body`, `deployed`, `drafted`, `url`, `preview` (the same address followed by `_draft/`). |
-| `pages` | One entry for each page: `path`, `title`, `description`, `pages`, `topic`, `app`, `url`, `state` (`deployed`, `changed`, `new` or `removed`), `file` (the repository file, or null), `headings`, `terms`, `source` and `revision` (the draft's, to send back with a save; null without a draft). |
+| `pages` | One entry for each page: `path`, `title`, `description`, `pages` (what a folder's own page still says in `pages:`, as before 0.13, or null), `topic`, `app`, `url`, `state` (`deployed`, `changed`, `new` or `removed`), `file` (the repository file, or null), `headings`, `terms`, `source` and `revision` (the draft's, to send back with a save; null without a draft). |
+| `folders` | One entry for each folder's file, `folder.yaml`, of a folder that holds pages: `path` (the folder's, such as `handbook/support`), `title`, `description`, `icon`, `order`, `state`, `file` and `revision`. Its draft is the resource at `<path>/folder`, of the kind `folder`. |
 | `issues` | Pages that take a term or a topic the product's own help has: `app`, `path`, `code`, `message`. A deploy refuses them, and one deployed before the product took the name loses it silently. |
 | `tables` | The workspace's tables as its writers see them. To someone who may read only the documentation, the tables its apps name and `docs-feedback`. |
 

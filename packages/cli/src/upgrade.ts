@@ -1,6 +1,12 @@
 import { access, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import {
+  FOLDER_FILE_NAME,
+  moveFolderFrontmatter,
+  readFolderFile,
+  writeFolderFile,
+} from "@volvel/docs-engine";
+import {
   approvalEdgesInCode,
   docsRoots,
   FOLDER_FILE,
@@ -20,6 +26,11 @@ import { placesOf } from "./build.js";
  * From 0.13 it also renames each pipeline's `pipeline.yaml` to `folder.yaml`, the file of every
  * folder (decision 0031), with the same text. A `pipeline.yaml` is renamed only where a build reads
  * it as a folder's file: in a folder under the resource folder or one of `roots`.
+ *
+ * And it moves what each docs folder's `index.md` says of the folder into the `folder.yaml` beside
+ * it: `pages:` becomes `order`, and `icon` moves. The title and the description move too, unless
+ * a `folder.yaml` there already says another: then the page keeps its own. It is the move the
+ * codemod made for Volvel's own documentation (`moveFolderFrontmatter` in @volvel/docs-engine).
  */
 
 export interface UpgradeResult {
@@ -32,6 +43,10 @@ export interface UpgradeResult {
   renamed: string[];
   /** Each `pipeline.yaml` left as it is, since a `folder.yaml` is beside it already. */
   both: string[];
+  /** Each docs folder's `index.md` whose frontmatter moved into its `folder.yaml`, or would. */
+  docs: string[];
+  /** Each `index.md` or `folder.yaml` that could not be read, so nothing moved. */
+  unreadable: string[];
 }
 
 const SKIPPED = new Set(["node_modules", ".git", "dist", ".platform", ".next", "coverage"]);
@@ -45,7 +60,9 @@ async function walk(directory: string, root: string, found: string[]): Promise<v
       }
     } else if (
       entry.isFile() &&
-      (/\.flow\.yaml$|\.ts$/.test(entry.name) || entry.name === PIPELINE_FILE) &&
+      (/\.flow\.yaml$|\.ts$/.test(entry.name) ||
+        entry.name === PIPELINE_FILE ||
+        entry.name === "index.md") &&
       !/\.d\.ts$/.test(entry.name)
     ) {
       found.push(relative(root, join(directory, entry.name)).split(sep).join("/"));
@@ -66,11 +83,37 @@ export async function upgradeRepository(options: {
     code: [],
     renamed: [],
     both: [],
+    docs: [],
+    unreadable: [],
   };
   const { config, resources } = await placesOf({ directory: options.directory });
-  const roots = [resources, ...config.roots, ...docsRoots(config, resources)];
+  const docs = docsRoots(config, resources);
+  const roots = [resources, ...config.roots, ...docs];
   for (const file of files) {
     const path = join(options.directory, file);
+    if (file === "index.md" || file.endsWith("/index.md")) {
+      // A docs folder's own page, in a folder under a docs root: the top of one is no folder.
+      const folder = file.slice(0, Math.max(0, file.length - "/index.md".length));
+      if (!docs.some((root) => folder.startsWith(`${root}/`))) continue;
+      const beside = join(options.directory, folder, FOLDER_FILE_NAME);
+      const before = await readFile(beside, "utf8").catch(() => undefined);
+      const existing = before === undefined ? {} : readFolderFile(before);
+      const moved =
+        existing === undefined
+          ? undefined
+          : moveFolderFrontmatter(await readFile(path, "utf8"), existing);
+      if (moved === undefined) {
+        result.unreadable.push(existing === undefined ? `${folder}/${FOLDER_FILE_NAME}` : file);
+        continue;
+      }
+      if (!moved.moved) continue;
+      result.docs.push(file);
+      if (!options.dryRun) {
+        await writeFile(beside, writeFolderFile(moved.folder, before));
+        await writeFile(path, moved.index);
+      }
+      continue;
+    }
     if (file === PIPELINE_FILE || file.endsWith(`/${PIPELINE_FILE}`)) {
       // Only a folder's file a build reads: not at the top of a root, and not outside every one.
       const folder = file.slice(0, Math.max(0, file.length - `/${PIPELINE_FILE}`.length));
@@ -110,10 +153,12 @@ export function describeUpgrade(result: UpgradeResult): string[] {
     result.files.length === 0 &&
     result.code.length === 0 &&
     result.renamed.length === 0 &&
-    result.both.length === 0
+    result.both.length === 0 &&
+    result.docs.length === 0 &&
+    result.unreadable.length === 0
   ) {
     return [
-      "Nothing to upgrade: no edge leaves an approval without saying which outcome it is, and no folder has a pipeline.yaml.",
+      "Nothing to upgrade: no edge leaves an approval without saying which outcome it is, no folder has a pipeline.yaml, and no docs folder's index.md says what its folder.yaml says.",
     ];
   }
   const files = (count: number) => `${count} pipeline.yaml file${count === 1 ? "" : "s"}`;
@@ -130,6 +175,22 @@ export function describeUpgrade(result: UpgradeResult): string[] {
       `${files(result.both.length)} not renamed, because a folder.yaml is beside each. Copy what you want to keep into the folder.yaml, then remove the pipeline.yaml:`,
     );
     for (const file of result.both) lines.push(`  ${file}`);
+  }
+  if (result.docs.length > 0) {
+    const folders = (count: number) => `${count} docs folder${count === 1 ? "" : "s"}`;
+    lines.push(
+      result.dryRun
+        ? `The title, description, icon and order of ${folders(result.docs.length)} would move from index.md into folder.yaml (nothing was changed):`
+        : `Moved the title, description, icon and order of ${folders(result.docs.length)} from index.md into folder.yaml:`,
+    );
+    for (const file of result.docs) lines.push(`  ${file}`);
+    lines.push("A folder's pages: is now order: in its folder.yaml.");
+  }
+  if (result.unreadable.length > 0) {
+    lines.push(
+      `${result.unreadable.length} file${result.unreadable.length === 1 ? "" : "s"} could not be read, so nothing moved for ${result.unreadable.length === 1 ? "its folder" : "their folders"}. Mend each, then run volvel upgrade again:`,
+    );
+    for (const file of result.unreadable) lines.push(`  ${file}`);
   }
   if (result.files.length > 0) {
     lines.push(

@@ -12,11 +12,11 @@ const doc = (path: string, frontmatter: string, body = "Words.\n") => ({
 });
 const steps = ":::steps\n1. Open it.\n2. Save it.\n:::\n";
 const resources = [
-  doc("shop/index", "title: Help\ndescription: How the shop runs.\npages: [orders, stock]"),
-  doc(
-    "shop/orders/index",
-    "title: Orders\ndescription: Everything `@shop/orders` exports.\npages: [flows]",
-  ),
+  // Each folder's order is in its file, folder.yaml (decision 0031).
+  { kind: "folder", path: "shop/folder", title: "Help", body: { order: ["orders", "stock"] } },
+  { kind: "folder", path: "shop/orders/folder", title: "Orders", body: { order: ["flows"] } },
+  doc("shop/index", "title: Help\ndescription: How the shop runs."),
+  doc("shop/orders/index", "title: Orders\ndescription: Everything `@shop/orders` exports."),
   doc("shop/orders/flows/index", "title: Flows\ntype: how-to"),
   doc("shop/orders/flows/refund", "title: Refund an order", `## Goal\n\n${steps}`),
   doc("shop/orders/reference/index", "title: Reference\ntype: reference"),

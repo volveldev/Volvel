@@ -1,0 +1,8 @@
+title: The basics
+schemaVersion: 1
+body:
+  description: The shell, the palette, the shortcuts and the limits of the console, in one place each.
+  order:
+    - finding-your-way
+    - shortcuts
+    - limits

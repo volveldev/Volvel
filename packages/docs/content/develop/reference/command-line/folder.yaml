@@ -1,0 +1,11 @@
+title: The command line, in detail
+schemaVersion: 1
+body:
+  description: What a repository holds and volvel.yaml says, which flags each command takes, what the commands print as JSON, the exit codes, and how the versions meet.
+  order:
+    - repository-layout
+    - generated-types
+    - convert
+    - flags-and-exit-codes
+    - json-output
+    - versions

@@ -1,0 +1,7 @@
+title: Releases
+schemaVersion: 1
+body:
+  description: Connecting the tenant's repository, and making, cloning and deleting workspaces.
+  order:
+    - connect-the-repository
+    - make-a-workspace

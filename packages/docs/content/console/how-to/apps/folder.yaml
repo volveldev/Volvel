@@ -1,0 +1,7 @@
+title: Apps
+schemaVersion: 1
+body:
+  description: How to work with the apps of a workspace.
+  icon: app-window
+  order:
+    - share-an-app

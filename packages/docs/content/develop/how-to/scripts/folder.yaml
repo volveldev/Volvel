@@ -1,0 +1,6 @@
+title: Scripts
+schemaVersion: 1
+body:
+  description: Guides for scripts written in a tenant's repository.
+  order:
+    - test-scripts-in-code

@@ -1,0 +1,17 @@
+title: Instance
+schemaVersion: 1
+body:
+  description: For whoever operates the installation.
+  icon: server
+  order:
+    - tenants
+    - members
+    - operators
+    - single-sign-on
+    - databases
+    - import
+    - triggers
+    - health
+    - audit-log
+    - branding
+    - component-kit

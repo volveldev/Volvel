@@ -1,0 +1,20 @@
+title: How-to guides
+schemaVersion: 1
+body:
+  description: Doing one thing in the console, step by step.
+  order:
+    - data
+    - flows
+    - pipelines
+    - account
+    - scripts
+    - apps
+    - docs
+    - assistant
+    - app-builder
+    - operate
+    - configure
+    - extensions
+    - widgets
+    - releases
+    - queries
