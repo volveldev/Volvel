@@ -687,11 +687,12 @@ export function PipelineGroupNode({ data }: NodeProps<CanvasNode>) {
       style={{ width: group.width, height: group.height }}
     >
       <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2 text-meta">
-        <span className="min-w-0 truncate font-semibold text-ink" title={group.path}>
+        {/* The title keeps its room: the path gives way first, then the title. */}
+        <span className="max-w-[60%] shrink-0 truncate font-semibold text-ink" title={group.path}>
           {group.name}
         </span>
         {titled ? (
-          <span className="min-w-0 truncate font-mono text-code-sm text-ink-subtle">
+          <span className="min-w-0 flex-1 basis-0 truncate font-mono text-code-sm text-ink-subtle">
             {group.path}
           </span>
         ) : null}

@@ -179,11 +179,22 @@ export const modelRunName = (one: Pick<ModelRun, "path" | "slice">) =>
   one.slice ? `${one.path} ${sliceDays(one.slice)}` : one.path;
 
 /** What the run asked for, in words. */
+/** True when a model is directly in a folder, not in a folder under it. */
+const isOwnModel = (model: string, folder: string) =>
+  model.startsWith(`${folder}/`) && !model.slice(folder.length + 1).includes("/");
+
 export function askedFor(
-  run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh" | "range">,
+  run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh" | "range"> &
+    Partial<Pick<PipelineRun, "pipeline">>,
 ): string {
-  const asked =
-    run.to.length > 0
+  // A run of a whole pipeline names it, and says when it ran its sub-pipelines too (#763).
+  const subs =
+    run.pipeline && run.models.some((one) => !isOwnModel(one, run.pipeline as string))
+      ? " and its sub-pipelines"
+      : "";
+  const asked = run.pipeline
+    ? `the pipeline ${run.pipeline}${subs}${run.downstream ? ", and every model that reads them" : ""}`
+    : run.to.length > 0
       ? `${run.model}, to ${run.to.join(", ")}`
       : run.downstream
         ? `${run.model}, and every model that reads it`

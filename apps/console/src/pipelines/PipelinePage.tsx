@@ -1333,7 +1333,7 @@ function GroupRows({
         <span
           aria-hidden
           data-sub-pipeline-frame=""
-          className="pointer-events-none absolute -inset-x-4 -inset-y-3 -z-10 col-start-3 row-[1/-1] rounded-panel border border-line-strong border-dashed bg-surface/40"
+          className="pointer-events-none absolute -inset-x-4 -inset-y-3 -z-10 col-[3/4] row-[1/-1] rounded-panel border border-line-strong border-dashed bg-surface/40"
         />
       ) : null}
       {cards(group.from, `What ${group.name} reads from outside`)}
@@ -1576,6 +1576,11 @@ function useEdges(
       return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
     };
     const anchor = (id: string) => anchors.get(id) ?? id;
+    // Every card of the models' column, where it is: a line must not cross one.
+    const columnCards = [...node.querySelectorAll<HTMLElement>("[data-model-card]")].map((one) => {
+      const at = one.getBoundingClientRect();
+      return { top: (at.top - origin.top) / scale, bottom: (at.bottom - origin.top) / scale };
+    });
     const card = (id: string) => box(`[data-model-card="${CSS.escape(anchor(id))}"]`);
     const out: { key: string; d: string; draft: boolean }[] = [];
     // A line into a closed sub-pipeline is drawn once, however many of its models it joins.
@@ -1625,13 +1630,15 @@ function useEdges(
         const to = card(reader);
         if (!from || !to) continue;
         const x = from.center;
-        // A sub-pipeline sits at its first model's place, so a line into it may go up: it goes
-        // round the cards' right side, not through them.
-        const up = to.top < from.bottom;
+        // A line that would cross another card, or go up (a sub-pipeline sits at its first model's
+        // place), goes round the cards' left side, not through them (#763).
+        const crosses =
+          to.top < from.bottom ||
+          columnCards.some((one) => one.top >= from.bottom - 1 && one.bottom <= to.top + 1);
         out.push({
           key,
-          d: up
-            ? `M ${from.right} ${from.middle} C ${from.right + 32} ${from.middle}, ${to.right + 32} ${to.middle}, ${to.right} ${to.middle}`
+          d: crosses
+            ? `M ${from.left} ${from.middle} C ${from.left - 28} ${from.middle}, ${to.left - 28} ${to.middle}, ${to.left} ${to.middle}`
             : `M ${x} ${from.bottom} L ${x} ${to.top}`,
           draft: draftEdge(row.model.id, reader),
         });

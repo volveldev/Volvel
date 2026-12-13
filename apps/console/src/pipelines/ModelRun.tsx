@@ -321,9 +321,11 @@ function PlanGroups({
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-ink-muted">
-        {total === runs
-          ? `It runs ${counted(runs, "model")}, each after the models it reads.`
-          : `It runs ${counted(runs, "model")}, each after the models it reads. A pause holds ${counted(skipped, "other model")}, so the run skips ${skipped === 1 ? "it" : "them"}.`}
+        {runs === 0
+          ? `Nothing runs: a pause holds all ${counted(total, "model")}. Resume the pipeline, or the models, to run ${total === 1 ? "it" : "them"}.`
+          : total === runs
+            ? `It runs ${counted(runs, "model")}, each after the models it reads.`
+            : `It runs ${counted(runs, "model")}, each after the models it reads. A pause holds ${counted(skipped, "other model")}, so the run skips ${skipped === 1 ? "it" : "them"}.`}
       </p>
       {groups.map((group) => (
         <PlanGroup key={group.path || "~"} group={group} line={line} />
