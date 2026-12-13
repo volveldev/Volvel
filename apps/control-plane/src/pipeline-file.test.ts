@@ -661,3 +661,123 @@ describe("what carries a folder's file", () => {
     expect(status.pausedFolders).toEqual(["clinics"]);
   });
 });
+
+describe("Delete on a pipeline that is only a rename draft (#780)", () => {
+  /** Rename, as the console's Rename… sends it: each model and the file to the new folder. */
+  const rename = (id: string, from: string, to: string) =>
+    alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [
+        {
+          kind: "model",
+          path: `${from}/daily_visits`,
+          to: `${to}/daily_visits`,
+          body: model("x").body,
+        },
+        {
+          kind: "folder",
+          path: `${from}/folder`,
+          to: `${to}/folder`,
+          body: { description: "Visits." },
+        },
+      ],
+    });
+  /** Delete…, as the console's pipeline page sends it: each model and the file at its path. */
+  const remove = (id: string, folder: string) =>
+    alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [
+        { kind: "model", path: `${folder}/daily_visits`, deleted: true },
+        { kind: "folder", path: `${folder}/folder`, deleted: true },
+      ],
+    });
+  const drafts = async (id: string) =>
+    ((await alice.get(`${ws(id)}/drafts`)).body as Any).items.map((one: Any) => one.path);
+
+  test("deletes the drafts, the deployed pipeline keeps its path, and a deploy after it deploys there", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
+    expect((await rename(id, "vetbase", "clinics")).status).toBe(200);
+    expect(await drafts(id)).toEqual(["clinics/daily_visits", "clinics/folder"]);
+
+    const removed = await remove(id, "clinics");
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    // Nothing is deployed at the new paths, so nothing is drafted for removal there.
+    expect(removed.body.paths).toEqual([]);
+    expect(await drafts(id)).toEqual([]);
+    // Each draft is kept in its history, as a deleted draft is.
+    const history = (await alice.get(`${ws(id)}/draft-history/clinics/daily_visits`)).body as Any;
+    expect(history.items.map((one: Any) => one.reason)).toEqual(["set_aside"]);
+    // The deployed pipeline is as it was, at its old path.
+    expect((await alice.get(`${ws(id)}/resources/vetbase/daily_visits`)).status).toBe(200);
+    expect((await alice.get(`${ws(id)}/resources/vetbase/folder`)).status).toBe(200);
+
+    // Then a deploy: a change to the pipeline at its old path deploys there, and nothing is renamed.
+    const changed = await alice.put(`${ws(id)}/drafts/vetbase/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      body: { description: "Visits, counted." },
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const done = await alice.post(`${ws(id)}/changes/deploy`, { paths: ["vetbase/folder"] });
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    const graph = (await alice.get(`${ws(id)}/models/graph`)).body as Any;
+    expect(graph.pipelines.map((one: Any) => [one.path, one.description])).toEqual([
+      ["lab", null],
+      ["vetbase", "Visits, counted."],
+    ]);
+    expect(graph.models.map((one: Any) => one.path)).toContain("vetbase/daily_visits");
+    expect((await alice.get(`${ws(id)}/resources/clinics/daily_visits`)).status).toBe(404);
+
+    // And a Delete at its deployed path still deletes it once deployed.
+    expect((await remove(id, "vetbase")).status).toBe(200);
+    const gone = await alice.post(`${ws(id)}/changes/deploy`, {
+      paths: ["vetbase/daily_visits", "vetbase/folder"],
+    });
+    expect(gone.status, JSON.stringify(gone.body)).toBe(201);
+    expect((await alice.get(`${ws(id)}/resources/vetbase/daily_visits`)).status).toBe(404);
+  });
+
+  test("a delete of one resource at its rename's path, or at its old path, is refused in words that say which draft", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [...STARTING, pipeline("Visits.")])).status).toBe(201);
+    expect((await rename(id, "vetbase", "clinics")).status).toBe(200);
+    // At the new path, the one save of a draft (the API, the assistant) says it is only a draft.
+    const atNew = await alice.put(`${ws(id)}/drafts/clinics/daily_visits`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: {},
+      deleted: true,
+    });
+    expect(atNew.status, JSON.stringify(atNew.body)).toBe(409);
+    expect(atNew.body.detail).toBe(
+      "clinics/daily_visits is only a draft: it renames vetbase/daily_visits. Delete the draft, and vetbase/daily_visits stays as it is deployed.",
+    );
+    // At the old path, a second draft of the same model is refused, not failed in the database.
+    const atOld = await alice.put(`${ws(id)}/drafts/vetbase/daily_visits`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: {},
+      deleted: true,
+    });
+    expect(atOld.status, JSON.stringify(atOld.body)).toBe(409);
+    expect(atOld.body.detail).toBe(
+      "A draft renames vetbase/daily_visits to clinics/daily_visits. Change the draft at clinics/daily_visits, or delete that draft first.",
+    );
+    // A pipeline whose new path also holds a new model: that one's draft is deleted too.
+    const fresh = await alice.put(`${ws(id)}/drafts/clinics/weekly_visits`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: model("x").body,
+      create: true,
+    });
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(200);
+    const removed = await alice.post(`${ws(id)}/drafts/batch`, {
+      changes: [
+        { kind: "model", path: "clinics/daily_visits", deleted: true },
+        { kind: "model", path: "clinics/weekly_visits", deleted: true },
+        { kind: "folder", path: "clinics/folder", deleted: true },
+      ],
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await drafts(id)).toEqual([]);
+  });
+});
