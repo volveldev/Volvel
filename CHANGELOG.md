@@ -4,6 +4,89 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.12.3, released 2026-12-13
+
+### For operators
+
+- **A reply of the assistant runs apart from the request that asked for it.** On a restart, each reply that is being written ends and keeps what it wrote. If an instance fails, its replies end about 30 seconds later, as soon as a page or a new message reads the chat. Decision 0029 describes this.
+
+- **A switch's knob sits in the middle of its track.** Before, the knob sat near the top of the track. Each switch now lines up with the first line of its label. A hint under the label does not move it. You see this in **When it runs**, in a pipeline's **Pause**, in the assistant's **Auto** and in a form's **Required**.
+
+- **Buttons look like buttons.** Before, some buttons looked like plain words until you pointed at them, for example **New** on **Resources**. Now the lightest button has an outline. A menu button also shows an arrow. Icon buttons have the outline too, for example **Help** and the assistant in the top bar. Each outline is easy to see, on light and dark pages. A normal button has a darker outline than the lightest button. A button that you cannot use keeps its outline, but it is pale. Links in a sentence stay links.
+
+- `GET …/runs` has a new filter, `of=drafts` or `of=deployed`. The list gives `scriptVersion` and `startedBy.name` for each run. The new route `GET …/runs/count` gives the number of runs and the number that failed, with the same `script` and `of` filters.
+
+### For tenant developers
+
+- **A closed chat no longer stops the assistant's reply.** The instance writes the reply, not the page. You can close the panel, reload the page, close the tab or go to the documentation. Back in the chat, you see the reply where it is, or in full. **New chat** no longer stops a reply.
+- **A dot on the assistant button says that a reply is ready or waits for you.** If a reply ends in a chat that you do not see, the dot shows. The button's name says "a reply is ready" or "waiting for you". Press the button to open that chat. If the chat shows, the dot goes. A reload keeps the dot. The **Assistant** tab shows the same dot while the help shows. **Chats** marks each chat with a reply that is being written, ready or waiting.
+- **Only Stop and the time limit end a reply early.** If the instance stops while it writes a reply, the reply says "Cut off: the instance stopped while it wrote this reply." You can still have two replies at once. A reply that no page shows also counts.
+
+- **The deploy check shows that it is checking.** Before, the deploy review kept the last answer on screen while a new check ran. A slow check then looked like a refusal of the new choice. Now the panel shows "Checking 3 changes…" with a spinner, and the last answer under it, dimmed and named **Last check**. **Deploy** shows "Checking…" and waits for the new answer. A check that fails to run shows an error and **Try again**, not "cannot be deployed". The promotion preview, a promotion request and the app builder's **Publish** check work the same way.
+
+- **A row of tabs that fits shows no scrollbar.** Before, such a row showed a small scroll arrow and a scrollbar. The model editor, a pipeline's page and an app's **Tabs** widget showed it. A narrow row of tabs still scrolls sideways, and it shows the open tab. The tabs in the documentation get the same fix.
+
+- **A chart on a saved query can be a heatmap, a line or a pie.** Before, the chart's Display tab did not read the query's columns. So it grayed every chart type that needs a group, a date or a split. Now the columns of the query's result decide, as the columns of a table do. A result with two text columns before its numbers can be a heatmap, and a result that starts with a date can be a line. **Along the bottom** and **Up the side** offer the result's columns.
+
+- **A table's readers filter it by a column.** A filter button is on each heading of a Table widget. Text is found with "contains". A number or a day takes a from and a to. A status takes one or more of its values. The filters narrow the rows that the page's filters leave, and the table's row rules still apply. The filters that are set are listed above the table. They are in the page's address, so a link shares them. When the rows come a page at a time, the instance filters every row, and "Showing 25 of" counts the rows that match.
+- **A table's readers put its columns in another order.** A reader drags a heading, or uses **Move left** and **Move right** in its menu. Alt with an arrow key also moves a column. The instance keeps the order for each person who is signed in, an app's end users too. **Reset columns** goes back to your order. A column that you add later goes in its place in your order.
+- **You can turn each off for one table.** The table's **Look** settings have **Viewers can filter by column** and **Viewers can rearrange columns**. Both are on, also for the tables you have now. In YAML and in `defineInterface`, write `filterByColumn: false` or `rearrangeColumns: false` in the table's `config`.
+- **A widget view gets the filters too.** `RowsData` has `filterBy()`, `filtered`, `filteredOnServer` and `filtering`. A view in a frame gets them through a `filter` message. The widgets SDK reference describes them.
+
+- **Status chips line up with their row.** Before, a chip such as Booked sat up to 3 pixels low in a table row. The chip also made its row a little taller. Now the words in the chip sit on the same line as the words beside them. The row keeps its height. Tables, lists, record details and the phone layout of a table get the fix.
+
+- **A search in the console forgives a small typo.** The list searches, the pickers and the palette match each word as typed or spelled nearly so. For example, `invoce` finds `flows/invoice`. A result that matches as typed comes before a near spelling.
+- **The searches of the API find near spellings too.** A list route that takes `search` returns the best matches first, and `nextCursor` pages through them in that order. The palette's search ranks its results the same way.
+
+- **Scripts, Triggers and All resources have a search box.** Scripts are found by path and description. Triggers are found by name, by what they start and by kind. Resources are found by path, kind and key, and chips show one kind at a time.
+- **Every list's search box works the same way.** The search is kept in the address, so a link or a reload keeps it. The `/` key puts the cursor in the box, and `Esc` empties it. While you type, the list says how many rows show, such as "12 of 48". If nothing matches, the list says so and offers **Clear**.
+
+- **You can change the width of a column in the console's lists.** Each column heading has a handle on its right edge. Drag it, or move it with the arrow keys. A double click fits the column to its widest value. The console keeps the widths for you, for each list. **Reset widths** goes back to the widths the console chooses. A model's **Columns** tab has the same handles.
+- **A list sizes its columns by what they hold.** A column with long values gets more room than an empty column. For example, **Path** on **Resources** is wider than **Key**. If a cell cuts a value, the keyboard focus on the cell shows the full value.
+
+- **A `quiet` button has an outline.** `Button` with `variant="quiet"` now shows an outline in the `line-control` color. A normal button now has a darker outline, and a `danger` button has a full red outline. The menu button of an app widget, and the download button on a widget, also have an outline.
+
+- **Set aside is now Delete draft.** On **Operate › Deploy**, the button on a draft is **Delete draft**. The button for the selected drafts is **Delete 3 drafts**, with the number of drafts. The confirmation says what happens: the resource goes back to its deployed version, and a new resource is not created. A copy of the draft stays in its history, under **History**.
+- **The other places use the same words.** The assistant's card says "Draft deleted." A draft's history marks a deleted draft with **Deleted**. The API reason `set_aside` does not change.
+
+- **On Deploy, the buttons for the selected drafts are over the list.** A bar at the top of the list has **Delete 3 drafts** and **Clear**. It also says how many drafts are selected. The bar stays in view while the list scrolls. On a phone, it is above the list.
+- **The deploy panel says what Deploy takes.** With no draft selected, it deploys all of them. With some selected, the button says **Deploy 3 selected drafts**. The command palette uses the same words.
+
+- **On Deploy, you can select all drafts, or all drafts of one kind.** The box **Select all 6** in the bar over the list selects every draft. Each heading has a box too, such as **Select all models**. It selects the drafts of that kind. When only some are selected, the box shows a dash. Then a click selects all of them.
+- **A table's heading box shows a dash when only some rows are selected.** The console's tables and the tables in apps do this.
+
+- **Buttons use one verb for one act.** A draft is deleted with **Delete draft**, not **Discard draft**. A resource is deleted with **Delete**, and a table is retired with **Retire table**. Changes that are not saved are dropped with **Discard changes**. An earlier version comes back with **Restore**, not **Bring back**.
+- **Lists use Select.** A table's box is **Select all shown**, and its bar says "3 selected" with **Clear**. The data grid, the flow editor and the Deploy screen use the same word, such as **Select all models**.
+- **Buttons that made a thing say Create.** For example, **Create app**, **Create token** and **Create a password reset link**.
+- **Other buttons say what they do.** **Take out** is now **Remove from group**. **Go back to this** on an access change is now **Roll back to this**. **Look again** is now **Try again**.
+- **A draft's earlier versions open from History.** The button on a Deploy row and on a table's draft was **Earlier**. It is now **History**.
+
+- **Each field that holds code is now a code editor, with colors.** This applies to JSON, JSON Schema, XML and certificates in the console. One example is **What it carries, as JSON Schema** on an event. Others are a script's input schema, a flow's start and a `json` column in a row. **As JSON** in a form uses the editor too, for example in **Publish an event**. When the code has more than 3 lines, the editor shows line numbers. The editor marks a missing quote or bracket. The field grows with the code to 20 lines. Then it scrolls.
+- **Beautify is in each JSON field.** Press **Beautify** or Shift+Alt+F to put each entry on its own line. Undo takes it back.
+- **Tab indents the code.** To go to the next field, press Ctrl+M, then Tab. The editor says this while it has the focus.
+- **If a variable's value opens as a JSON object or list, it shows as code.** Other values stay plain text.
+- **Single sign-on shows the SAML metadata as XML, with colors.** The signing certificates use a monospaced font.
+- **An app's forms do not load the code editor.** In an app, **As JSON** and a JSON field are a text box with a monospaced font. The app's script grows by about 1 KB.
+
+- **The script editor keeps the code at the full height of the screen.** A thin bar over the code says the language and has buttons to wrap long lines and to search the code. The panel beside the code has four tabs: **Test**, **Settings**, **Problems** and **Runs**. Below 1024 px, the panel is under the code. Connectors and trigger sources use the same layout, with **Settings** and **Problems**.
+- **The header says where the draft is.** It shows **Deployed**, the number of changes in the draft, and when the draft was last saved. While you type, the draft saves itself. So a saved script has no **Save draft** button. A new script still has **Save draft** for its first save.
+- **Run draft and Deploy are in the header.** The **⋯** menu holds the other actions: rename or move the script, offer it to an agent, delete the draft and delete the script. Each item says what it does. To delete the script, you confirm first, and the question says what uses the script.
+- **The Test tab keeps the input, Run draft and the result in one place.** **Fields** and **JSON** change only the input box. A menu beside **Run draft** sets which drafts the run is built with. **Save as a test input** keeps an input in this browser for the next time. The result shows the state, the time, the duration and the memory of the run, then the returned value or the log.
+
+- **A script's settings read as sentences.** The **Settings** tab has six sections: **What it does**, **Input**, **What it can reach**, **How it runs**, **If it fails** and **In flows**. Each section shows what is set in one or two lines. Its pencil opens it in place, with **Done**. Each change goes to the draft at once.
+- **The input says what it takes.** For example: "From the code: `reset_state` true/false, optional". If the input comes from the code, **Show schema** shows the schema. If you write the schema, the pencil opens it.
+- **What a script can reach is one list.** The code calls some tables, connections, secrets and variables by name. These are first, under **Found in the code**, with what the code does with each. If the code uses one that is not selected, the section says so, and **Select what the code uses** adds it. The pencil opens one picker with a search and a filter by kind. It shows the rows of each table and the type of each connection.
+- **A setting shows only when it applies.** If the script tries again, the wait between tries shows. Before that, it does not. A line says when the tries start, for example "It tries again about 0:30, 1:30 and 3:30 after the first try fails". The lane of **Run 1 at a time** is selected from the fields of the input, not typed.
+- **In flows has a switch.** If the script is not a step, the section says so and has **Offer**. A new step gets a name from the path of the script.
+- Connectors have **What it does** and **A connection's settings**. Trigger sources have **What it does**, **What it is handed**, **What it can reach** and **How it runs**.
+- **The Settings tab of a script's own page has the same six sections.** A change there also goes to the draft at once. In production, or for a script that a repository holds, the sections are read only.
+
+- **The Runs tab shows the version and who started each run.** Each row shows the result, the version, who started it, when, and how long it took. The version is **Draft** for a test run of the draft. For other runs, it is the version that was deployed at the start of the run, for example **v4**. **Started by** says **You**, the name of a person or a service account, the flow, a trigger, or **The API**.
+- **Filter the runs.** Select **All**, **Drafts** or **Deployed**. The count beside the filter says how many runs there are and how many failed, for example "12 runs · 1 failed".
+- **Select a run to see it in the tab.** The tab shows the run's input, what it returned and its log. **Run again with this input** puts the input in the **Test** tab. **Open the run** opens its full page.
+- The list shows 20 runs. **Load more** shows the next 20. When a queued or running run ends, its row shows the result.
+- On a script's own page, the runs list has the same columns.
+
 ## 0.12.2, released 2026-12-10
 
 ### For tenant developers
