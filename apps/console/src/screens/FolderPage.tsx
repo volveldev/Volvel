@@ -564,7 +564,6 @@ function Contents({
   const folderColumns: DataColumn<FolderInfo>[] = [
     {
       header: "Folder",
-      wide: true,
       cell: (one) => (
         <span className="flex min-w-0 items-start gap-2">
           <span className="mt-0.5 flex shrink-0">
@@ -591,18 +590,13 @@ function Contents({
             {one.description ? (
               <span className="text-meta text-ink-muted">{one.description}</span>
             ) : null}
+            {/* What it holds, under its name: a column of its own broke words on a phone. */}
+            <span className="text-meta text-ink-muted">
+              {one.empty ? EMPTY_WORDS : kindCounts(totals(one))}
+            </span>
           </span>
         </span>
       ),
-    },
-    {
-      header: "In it",
-      cell: (one) =>
-        one.empty ? (
-          <span className="text-ink-muted">{EMPTY_WORDS}</span>
-        ) : (
-          <span className="text-ink-muted">{kindCounts(totals(one))}</span>
-        ),
     },
   ];
   const groups = itemGroups(items);
@@ -647,6 +641,12 @@ function Contents({
   );
 }
 
+/** A kind's word for a column's heading: "Page", "App Builder app". */
+const nounOf = (kind: string) => {
+  const [one] = kindNouns(kind);
+  return one.charAt(0).toUpperCase() + one.slice(1);
+};
+
 /** One kind's items: their title and path, where each is defined, its version and when it changed. */
 function ItemGroup({
   kind,
@@ -668,7 +668,7 @@ function ItemGroup({
   const heading = `items-${kind}`;
   const columns: DataColumn<FolderItem>[] = [
     {
-      header: kindName(kind),
+      header: nounOf(kind),
       wide: true,
       cell: (item) => {
         const mark = itemMark(item.draft);
@@ -697,6 +697,8 @@ function ItemGroup({
     {
       header: "Defined in",
       priority: 3,
+      // The same widths in every group, so the columns line up down the page.
+      width: "w-32",
       cell: (item) => {
         const row = byKey.get(item.key);
         return row ? definedWhere(row) : item.draft === "create" ? "A draft" : "";
@@ -705,12 +707,14 @@ function ItemGroup({
     {
       header: "Version",
       priority: 3,
+      width: "w-20",
       align: "end",
       cell: (item) => byKey.get(item.key)?.version ?? "",
     },
     {
       header: "Changed",
       priority: 2,
+      width: "w-28",
       cell: (item) => {
         const row = byKey.get(item.key);
         return row ? <Time value={row.updatedAt} mode="ago" /> : "";
@@ -720,6 +724,7 @@ function ItemGroup({
       ? [
           {
             header: "",
+            width: "w-28",
             cell: (item: FolderItem) => {
               const row = byKey.get(item.key);
               return row && item.draft !== "delete" ? (
