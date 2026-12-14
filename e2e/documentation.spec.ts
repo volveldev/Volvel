@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { crc32, deflateSync } from "node:zlib";
+import { bundleDigest } from "../packages/manifest/src/digest.ts";
 import { signInAs } from "./as.ts";
 import { type Browser, CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
@@ -502,6 +505,196 @@ test("the docs app is read by someone who is not signed in, with scripts and wit
   await expect(still.getByRole("heading", { level: 1, name: "Returns" })).toBeVisible();
   await shot(still, "13-docs-no-script", true);
   await plain.close();
+});
+
+/** A picture of one color, `width` by `height`, as PNG: big enough to be fitted to the window. */
+function picture(width: number, height: number, [r, g, b]: [number, number, number]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "ascii");
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x++) row.set([r, g, b], 1 + x * 3);
+  const rows = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+test("a picture of a docs app opens centered and whole each time, and a scroll does not move it (#792) @docs", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  // Pictures are files of a repository: a workspace of its own is given them as a deploy is.
+  const owner = await signedIn(browser);
+  const space = await call(owner, "POST", `/tenants/${made.tenant}/workspaces`, {
+    slug: "pictures",
+    name: "Pictures",
+    type: "dev",
+  });
+  const W = `/tenants/${made.tenant}/workspaces/${space.id}`;
+  const files = [
+    { path: "img/one.png", bytes: picture(1600, 1000, [40, 90, 160]) },
+    { path: "img/two.png", bytes: picture(1200, 900, [160, 90, 40]) },
+  ].map((one) => ({ ...one, sha256: createHash("sha256").update(one.bytes).digest("hex") }));
+  for (const file of files) {
+    await owner.evaluate(
+      async ([path, data]) => {
+        const bytes = Uint8Array.from(atob(data), (one) => one.charCodeAt(0));
+        const answer = await fetch(`/api/v1${path}`, {
+          method: "PUT",
+          headers: { "content-type": "image/png" },
+          body: bytes,
+        });
+        if (answer.status >= 300)
+          throw new Error(`${path}: ${answer.status} ${await answer.text()}`);
+      },
+      [`${W}/bundle-assets/${file.sha256}`, file.bytes.toString("base64")] as const,
+    );
+  }
+  const words = Array.from(
+    { length: 30 },
+    (_, n) => `Line ${n + 1} of the words between the pictures.`,
+  ).join("\n\n");
+  const manifests = [
+    { kind: "app", path: "help", body: { title: "Pictures", docs: "handbook" } },
+    {
+      kind: "binding",
+      path: "bindings/help",
+      body: { role: "portal_user", principal: { type: "anonymous" }, resource: "help" },
+    },
+    {
+      kind: "doc",
+      path: "handbook/index",
+      body: {
+        source: `---\ntitle: Pictures\n---\n\n${words}\n\n![The first picture](img/one.png)\n\n${words}\n\n![The second picture](img/two.png)\n\n${words}\n`,
+      },
+    },
+  ].map((one) => ({ ...one, schemaVersion: 1, ownership: "code" }));
+  const unsigned = {
+    formatVersion: 4 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests,
+    code: "export {};",
+    assets: files.map((one) => ({
+      app: "help",
+      path: one.path,
+      sha256: one.sha256,
+      size: one.bytes.length,
+      contentType: "image/png",
+    })),
+  };
+  // The bundle as the CLI would send it.
+  const stored = await call(owner, "POST", `${W}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned as unknown as Parameters<typeof bundleDigest>[0]),
+  });
+  await call(owner, "POST", `${W}/deployments`, { bundleId: stored.id });
+  await owner.context().close();
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const failures: string[] = [];
+  page.on("pageerror", (error) => failures.push(error.message));
+  await page.goto(`/apps/${made.slug}/pictures/help/`);
+  const first = page.getByRole("button", { name: "The first picture" });
+  const second = page.getByRole("button", { name: "The second picture" });
+  const dialog = page.getByRole("dialog", { name: "The first picture" });
+
+  /** The larger picture, once its motion has ended: whole in the window, centered, and closable. */
+  const whole = async (name: string) => {
+    const shown = page.getByRole("dialog", { name });
+    await expect(shown).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.getAnimations().length), {
+        message: "a motion is still on the page",
+      })
+      .toBe(0);
+    const box = await page.evaluate(() => {
+      const big = document.querySelector(".vd-lightbox-img") as HTMLElement;
+      const at = big.getBoundingClientRect();
+      return {
+        left: at.left,
+        top: at.top,
+        right: at.right,
+        bottom: at.bottom,
+        width: at.width,
+        transform: getComputedStyle(big).transform,
+        windowWidth: innerWidth,
+        windowHeight: innerHeight,
+      };
+    });
+    expect(box.transform, "the picture keeps a motion's last frame").toBe("none");
+    expect(box.width).toBeGreaterThan(400);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(box.windowWidth);
+    expect(box.bottom).toBeLessThanOrEqual(box.windowHeight);
+    expect(
+      Math.abs((box.left + box.right) / 2 - box.windowWidth / 2),
+      "centered across",
+    ).toBeLessThan(2);
+    await expect(shown.getByRole("button", { name: "Close" })).toBeVisible();
+    expect(
+      await shown
+        .getByRole("button", { name: "Close" })
+        .evaluate((one) => getComputedStyle(one).opacity),
+    ).toBe("1");
+    await expect(shown.locator("figcaption")).toHaveText(name);
+  };
+
+  await first.scrollIntoViewIfNeeded();
+  for (let time = 0; time < 3; time++) {
+    if (time === 1) {
+      await first.focus();
+      await page.keyboard.press("Enter");
+    } else await first.click();
+    await whole("The first picture");
+    // A scroll while it is open moves neither the picture nor the page behind it.
+    const before = await page.evaluate(() => scrollY);
+    await page.mouse.wheel(0, 500);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+    await whole("The first picture");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(first).toBeFocused();
+  }
+  // After a scroll of the page, another picture, then the first again.
+  await page.mouse.wheel(0, 900);
+  await second.scrollIntoViewIfNeeded();
+  await second.click();
+  await whole("The second picture");
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(second).toBeFocused();
+  await first.scrollIntoViewIfNeeded();
+  await first.click();
+  await whole("The first picture");
+  await page.keyboard.press("Escape");
+  await expect(first).toBeFocused();
+
+  // With less motion it opens and closes at once, as many times.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (let time = 0; time < 3; time++) {
+    await first.click();
+    await whole("The first picture");
+    await page.keyboard.press("Escape");
+    await expect(first).toBeFocused();
+  }
+  expect(failures, "errors on the served page").toEqual([]);
+  await context.close();
 });
 
 test("a page of an app names its help, and the app shows that page of the handbook @docs", async ({

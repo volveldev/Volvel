@@ -10,7 +10,7 @@ import {
   planRename,
   setFrontmatter,
 } from "@volvel/docs-engine";
-import { Button, Doc, LimitNote, Notice, Panel, TextField } from "@volvel/ui";
+import { Button, Doc, IconButton, LimitNote, Notice, Panel, TextField } from "@volvel/ui";
 import { CircleAlert, CircleCheck, ExternalLink, FilePen, Pencil } from "lucide-react";
 import { type KeyboardEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, useLoad } from "../../api.ts";
@@ -431,17 +431,16 @@ export function DocEditor({
         state={
           <span className="flex items-center gap-2">
             {retitling ? null : (
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
-                aria-label="Change the title"
+                label="Change the title"
                 onClick={() => {
                   setRetitleText(title);
                   setRetitling(true);
                 }}
               >
                 <Pencil aria-hidden size={14} />
-              </Button>
+              </IconButton>
             )}
             {fresh ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-attention/60 bg-attention-soft px-2 py-0.5 text-meta text-attention">

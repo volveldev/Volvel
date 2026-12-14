@@ -26,6 +26,8 @@ import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
+import { startPathIn } from "../kit/folderTree.ts";
 import { keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
@@ -299,7 +301,8 @@ export function ScriptEditor({
   const about = CODE_KINDS[kind];
   // The palette's pin knows a script's page; an extension's code has none to lead to.
   useEditedObject("This script", root, "script", kind === "script" ? opened : undefined);
-  const [path, setPath] = useState(opened ?? "");
+  // A new one asked for in a folder (New … here, #764) starts with the folder's path.
+  const [path, setPath] = useState(() => opened ?? startPathIn(location.search));
   const [body, setBody] = useState<ScriptBody>();
   // One defined in code is read only until it is taken over (#679, the thin bar).
   const [tookOver, setTookOver] = useState(false);
@@ -1441,6 +1444,7 @@ export function Extensions({
     });
   }
   const error = resources.error ?? drafts.error;
+  const folders = useFolders(root, "connector,trigger_source", editable);
   return (
     <Page
       title="Extensions"
@@ -1460,7 +1464,33 @@ export function Extensions({
     >
       {error ? <Notice tone="danger">{error.message}</Notice> : null}
       {resources.data && drafts.data ? (
-        <DataTable
+        <FolderTable<ExtensionRow>
+          folders={{
+            folders,
+            pathOf: (row) => row.path,
+            noun: ["extension", "extensions"],
+            link,
+            ...(editable
+              ? {
+                  newHere: [
+                    {
+                      label: "New connector here",
+                      start: (folder) =>
+                        navigate(
+                          `${link}/extensions/connector/new?in=${encodeURIComponent(folder)}`,
+                        ),
+                    },
+                    {
+                      label: "New trigger source here",
+                      start: (folder) =>
+                        navigate(
+                          `${link}/extensions/trigger_source/new?in=${encodeURIComponent(folder)}`,
+                        ),
+                    },
+                  ],
+                }
+              : {}),
+          }}
           variant="static"
           framed
           label="Extensions"

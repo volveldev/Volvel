@@ -5,6 +5,7 @@ import {
   type FlowScope,
   type ScopeKind,
 } from "@volvel/manifest";
+import { iconClassesOf } from "@volvel/ui";
 import {
   Braces,
   Clock,
@@ -461,7 +462,7 @@ export function CelField({
             title="Open editor"
             onClick={openLarge}
             onPointerEnter={warm}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 max-sm:size-10"
+            className={iconClassesOf("quiet", "medium", "max-sm:size-10")}
           >
             <Maximize2 size={14} aria-hidden />
           </button>

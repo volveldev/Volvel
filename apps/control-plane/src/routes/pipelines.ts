@@ -693,7 +693,11 @@ export const pipelineRoutes =
             "is. With `downstream`, the models outside it that read its models run after them. " +
             "A paused model of the pipeline, or a model of a paused sub-pipeline, is skipped, " +
             "and a check says so, with the pause that holds it (`heldBy`). A pipeline takes no " +
-            "`upstream`, `to` or `range`.\n\n" +
+            "`upstream` or `to`. With `range`, a backfill of the pipeline and its " +
+            "sub-pipelines, in one pipeline run: each of their models that reads by a time or a " +
+            "day runs the range's slices, in the order they read each other, and the rest run " +
+            "once, after the last slice of what they read. A pipeline with no such model is " +
+            "refused.\n\n" +
             "Each model runs once the models it reads in the same run have " +
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
@@ -733,7 +737,7 @@ export const pipelineRoutes =
                 pattern: PATH_PATTERN,
                 maxLength: 255,
                 description:
-                  "A pipeline to run whole, by its folder's path: each of its models and its sub-pipelines' models, in run order. Not with `model`.",
+                  "A pipeline to run whole, by its folder's path: each of its models and its sub-pipelines' models, in run order. With `range`, a backfill of them all. Not with `model`.",
               }),
             ),
             downstream: Type.Optional(

@@ -30,6 +30,10 @@ The same browser is beside a model's SQL in the [model editor](../build/model-ed
 
 A click on a table opens or closes it. :kbd[Enter] on a table, and a click or :kbd[Enter] on a column, puts its name in the SQL at the cursor, in double quotes when it needs them. A table or a column can also be dragged into the SQL. The tables you opened are kept through a reload.
 
+### Folders of saved queries
+
+**Saved queries** shows the queries in the workspace's folders. A folder is a part of a path: the query `reports/fees` is in the folder `reports`. Each folder has its icon, its title, its path and the number of queries in it. A folder without a title shows the last part of its path. The queries that are in no folder come last. The folders are open at first. A click, or :kbd[→] and :kbd[←], opens and closes one, and the browser keeps the closed folders through a reload. A search finds a query by the title of its folder too, and opens the folders that hold what it finds.
+
 ## Controls
 
 The header's first line is the query's title, else its path, or "A new query" for one that has no name yet. Then, left to right:

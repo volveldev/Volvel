@@ -75,8 +75,11 @@ export interface PipelineStart {
   upstream?: boolean | undefined;
   /**
    * A run of a whole pipeline (#673): every deployed model in this folder and in every folder
-   * under it (its sub-pipelines, decision 0031 §7), in the graph's order, in place of `models`. A model it reads outside the folder is not run: its table is read as it
-   * is. A pause holds each of them, as it holds what a start runs after what it asks for.
+   * under it (its sub-pipelines, decision 0031 §7), in the graph's order, in place of `models`.
+   * A model it reads outside the folder is not run: its table is read as it is. A pause holds each
+   * of them, as it holds what a start runs after what it asks for. With `range`, a backfill of
+   * them all (#797): each that reads by a time or a day runs the range's slices, and the rest run
+   * once, after the last slice of what they read.
    */
   pipeline?: string | undefined;
   trigger: { type: "manual" | "schedule" | "inputs" | "retry"; detail?: Record<string, unknown> };
@@ -232,6 +235,8 @@ export interface BackfillPlan {
   order: string[];
   /** Those run once for each slice; the rest run once, after the last slice of what they read. */
   sliced: string[];
+  /** Those a pause holds, so it skips them (#797). */
+  paused: string[];
 }
 
 /**
@@ -243,12 +248,19 @@ export interface BackfillPlan {
 export async function backfillPlan(
   kernel: Kernel,
   workspace: { id: string; tenantId: string },
-  start: { models: string[]; downstream?: boolean | undefined; range: BackfillRange },
+  start: {
+    models: string[];
+    /** A pipeline's backfill (#797): its models and its sub-pipelines', in place of `models`. */
+    pipeline?: string | undefined;
+    downstream?: boolean | undefined;
+    range: BackfillRange;
+  },
 ): Promise<BackfillPlan> {
   return await kernel.db.transaction().execute(async (trx) => {
     const plan = await planPipelineRun(kernel, trx, {
       workspaceId: workspace.id,
       models: start.models,
+      ...(start.pipeline !== undefined ? { pipeline: start.pipeline } : {}),
       ...(start.downstream ? { downstream: true } : {}),
       range: start.range,
       trigger: { type: "manual" },
@@ -261,6 +273,7 @@ export async function backfillPlan(
       slices: slicesOf(range, plan.count),
       order: plan.paths,
       sliced: plan.paths.filter((path) => plan.sliced.has(path)),
+      paused: plan.paths.filter((path) => plan.held.has(path)),
     };
   });
 }
@@ -423,11 +436,6 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
         "A pipeline runs whole, or with what reads it (`downstream`): it takes no `to`.",
       );
     }
-    if (start.range) {
-      throw badRequest(
-        "A pipeline is not backfilled whole: backfill one of its models with `range`, and `downstream` for what reads it.",
-      );
-    }
   } else if (start.models.length === 0) {
     throw badRequest("Say what to run: a `model`, or a `pipeline`.");
   }
@@ -469,9 +477,23 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
       throw badRequest("A backfill runs the model alone or with every model that reads it.");
     }
     const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
+    // A pipeline's backfill (#797) slices each of its models that can be, and runs the rest once,
+    // after the last slice of what they read: none of its models is refused for it.
     sliced = start.slices
       ? new Set(Object.keys(start.slices).filter((path) => paths.includes(path)))
-      : await slicedModels(kernel, workspace.tenant_id, start.workspaceId, paths, asked, bodies);
+      : await slicedModels(
+          kernel,
+          workspace.tenant_id,
+          start.workspaceId,
+          paths,
+          start.pipeline !== undefined ? [] : asked,
+          bodies,
+        );
+    if (start.pipeline !== undefined && sliced.size === 0) {
+      throw badRequest(
+        `No model of the pipeline "${start.pipeline}" or of its sub-pipelines reads new rows by a time or a day, so it has no range to backfill. Run it as it is, or make a model incremental, reading by a timestamp or a date.`,
+      );
+    }
     range = partitionedRange(
       start.range,
       [...sliced].map((path) => ({ path, body: bodies.get(path) as ModelBody })),
@@ -814,10 +836,13 @@ export async function checkPipelineRun(
       slices: count,
       most: kernel.config.limits.backfillSlicesMost,
       words: range
-        ? backfillWords(asked[0] as string, range, {
+        ? backfillWords(start.pipeline ?? (asked[0] as string), range, {
             slices: slicesOf(range, count),
             order: paths,
             sliced: paths.filter((path) => sliced.has(path)),
+            ...(start.pipeline !== undefined
+              ? { pipeline: true, paused: paths.filter((path) => held.has(path)) }
+              : {}),
           })
         : null,
       modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),

@@ -14,6 +14,7 @@ import { Type } from "typebox";
 import {
   activeConsoleManaged,
   composeDrafts,
+  deleteAt,
   deployDrafts,
   discardDraft,
   draftsUsedBy,
@@ -817,8 +818,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "Otherwise, for a change to the tree of pages that touches more than one: a folder renamed or " +
             "moved, a page put before another, a folder removed. Every change is made, or none " +
             "is: a revision that is not the draft's now refuses them all. Each is audited as the " +
-            "save it is. A page is given whole, as `source`; `to` moves it, `deleted` removes it, " +
-            "and a page that was only ever a draft then has its draft deleted. Another kind of resource, " +
+            "save it is. A page is given whole, as `source`; `to` moves it, `deleted` removes it. " +
+            "Where nothing is deployed at the path, `deleted` deletes the draft there: a page that " +
+            "was only ever a draft is gone, and one that a draft renamed keeps its deployed path. " +
+            "Another kind of resource, " +
             "such as the app that publishes a folder as a site, is given as `kind` and `body`, " +
             "and a folder's file (`<folder>/folder`) with `title` too. " +
             "Needs what saving each needs: `resource:write`, or `doc:write` for pages and apps " +
@@ -956,28 +959,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const paths = await ctx.mutate(async (trx, audit) => {
           const out: string[] = [];
           for (const change of changes) {
+            // What is at a path is deleted as it is there: a deployed resource by a draft that
+            // deletes it, and a draft alone (a new page, or one a rename moved here) by deleting
+            // the draft. A renamed one keeps the path it is deployed at (#780).
             if (change.deleted) {
-              const draft = await trx
-                .selectFrom("resource_draft")
-                .select(["key"])
-                .where("workspace_id", "=", workspace.id)
-                .where("path", "=", change.path)
-                .executeTakeFirst();
-              const live = await trx
-                .selectFrom("resource")
-                .select(["id"])
-                .where("workspace_id", "=", workspace.id)
-                .where((where) =>
-                  draft
-                    ? where.or([where("key", "=", draft.key), where("path", "=", change.path)])
-                    : where("path", "=", change.path),
-                )
-                .executeTakeFirst();
-              // A page that was only ever a draft has nothing to remove: its draft is set aside.
-              if (!live && draft) {
-                await discardDraft(trx, audit, workspace, change.path);
-                continue;
-              }
+              const kind = change.kind ?? "doc";
+              const done = await deleteAt(kernel, trx, audit, workspace, ctx.principal, {
+                kind,
+                schemaVersion: change.schemaVersion ?? 1,
+                body: kind === "doc" ? { source: change.source ?? "" } : (change.body ?? {}),
+                revision: change.revision,
+                path: change.path,
+              });
+              if (done.deleted === "resource") out.push(done.path);
+              continue;
             }
             const kind = change.kind ?? "doc";
             const source = change.source ?? "";

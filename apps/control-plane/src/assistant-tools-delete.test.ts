@@ -304,6 +304,28 @@ describe("deleting", () => {
       (await refusal(card("delete_resource", { kind: "script", path: "hello/new" }))).message,
     ).toContain("was never deployed: it is only a draft. Delete the draft instead.");
 
+    // A rename draft (#780): at its new path it is only a draft, and at its old path the rename
+    // draft is deleted first.
+    const renamed = await t.admin.put(`${ws()}/drafts/hello/alone`, {
+      ...script("export default async () => ({ hi: 1 });\n"),
+      path: "hello/lonely",
+    });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    try {
+      expect(
+        (await refusal(card("delete_resource", { kind: "script", path: "hello/lonely" }))).message,
+      ).toBe(
+        "The script `hello/lonely` is only a draft: it renames `hello/alone`. Delete the draft, and `hello/alone` stays as it is deployed.",
+      );
+      expect(
+        (await refusal(card("delete_resource", { kind: "script", path: "hello/alone" }))).message,
+      ).toBe(
+        "A draft renames the script `hello/alone` to `hello/lonely`. Delete that draft first, then delete `hello/alone`.",
+      );
+    } finally {
+      expect((await t.admin.delete(`${ws()}/drafts/hello/lonely`)).status).toBeLessThan(300);
+    }
+
     await t.db
       .updateTable("resource")
       .set({ ownership: "code" })

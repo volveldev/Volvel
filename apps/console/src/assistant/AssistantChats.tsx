@@ -1,5 +1,5 @@
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { Button, Notice, Skeleton } from "@volvel/ui";
+import { Button, IconButton, Notice, Skeleton } from "@volvel/ui";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, api, invalidatePrefix } from "../api.ts";
@@ -287,24 +287,22 @@ export function AssistantChats({
                         </span>
                       ) : null}
                     </button>
-                    <Button
+                    <IconButton
                       size="small"
-                      variant="quiet"
-                      aria-label={`Rename ${titleOf(item)}`}
+                      label={`Rename ${titleOf(item)}`}
                       tooltip="Rename"
                       onClick={() => setRenaming({ id: item.id })}
                     >
                       <Pencil aria-hidden="true" size={14} />
-                    </Button>
-                    <Button
+                    </IconButton>
+                    <IconButton
                       size="small"
-                      variant="quiet"
-                      aria-label={`Delete ${titleOf(item)}`}
+                      label={`Delete ${titleOf(item)}`}
                       tooltip="Delete"
                       onClick={() => void remove(item)}
                     >
                       <Trash2 aria-hidden="true" size={14} />
-                    </Button>
+                    </IconButton>
                   </>
                 )}
               </li>

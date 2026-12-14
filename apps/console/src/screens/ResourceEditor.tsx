@@ -24,6 +24,7 @@ import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { startPathIn } from "../kit/folderTree.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from "../kit/objects.tsx";
@@ -208,7 +209,8 @@ export function ResourceEditor({
     kind,
     kind === "connection_group" ? undefined : opened,
   );
-  const [path, setPath] = useState(opened ?? "");
+  // A new one asked for in a folder (New … here, #764) starts with the folder's path.
+  const [path, setPath] = useState(() => opened ?? startPathIn(location.search));
   const [body, setBody] = useState<Body>();
   /** The parts of the body that are written as JSON, as text. */
   const [json, setJson] = useState<Record<string, string>>({});

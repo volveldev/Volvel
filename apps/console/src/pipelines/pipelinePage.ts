@@ -229,3 +229,73 @@ export function builtWords(node: PipelineNode): string | undefined {
       : ` ${written === 0 ? "Wrote no rows" : `Rewrote ${counted(written, "row")}`}.`
   }`;
 }
+
+/**
+ * What Delete… on a pipeline does, said before it is done, and after (#780). A model or a folder
+ * file deployed at its path gets a draft that deletes it. One that is only here by a draft (new,
+ * or renamed here from where it is deployed) has its draft deleted: a renamed one keeps the path
+ * it is deployed at, and its table. A pipeline that is only renamed in a draft keeps all of it.
+ */
+export function deletePipelineWords({
+  path,
+  models,
+  files,
+  fileDeployed,
+  renamedFrom,
+}: {
+  path: string;
+  models: readonly Pick<PipelineNode, "id" | "folder" | "draft">[];
+  /** Its folder.yaml and its sub-pipelines'. */
+  files: readonly string[];
+  /** Whether its own folder.yaml is deployed at its path. */
+  fileDeployed: boolean;
+  /** Where each one a draft renames is deployed, by the path the draft gives it. */
+  renamedFrom: ReadonlyMap<string, string>;
+}): { title: string; description: string; done: string } {
+  const moved = models.filter((one) => renamedFrom.has(one.id));
+  const movedFiles = files.filter((one) => renamedFrom.has(one));
+  const here = models.filter((one) => !renamedFrom.has(one.id));
+  const subs = new Set(here.map((one) => one.folder).filter((one) => one !== path)).size;
+  const deployedHere = models.some((one) => one.draft !== "new") || fileDeployed;
+  // The folder it is deployed as: its file's, or its own models' when they all say one.
+  const ownFile = renamedFrom.get(`${path}/folder`);
+  const olds = new Set(
+    moved
+      .filter((one) => one.folder === path)
+      .map((one) => (renamedFrom.get(one.id) as string).split("/").slice(0, -1).join("/")),
+  );
+  const from = ownFile
+    ? ownFile.slice(0, -"/folder".length)
+    : olds.size === 1
+      ? [...olds][0]
+      : undefined;
+  if (!deployedHere && moved.length + movedFiles.length > 0) {
+    const drafts = models.length + files.length;
+    return {
+      title: `Delete the drafts of ${path}?`,
+      description: `${path} is only renamed in a draft${from ? `, from ${from}` : ""}. This deletes its ${counted(drafts, "draft")}. What is deployed keeps its path, and no table is dropped. A copy of each draft stays in its history.`,
+      done: `Deleted the drafts of ${path}. ${from ? `${from} stays` : "What is deployed stays"} as it is deployed.`,
+    };
+  }
+  const ownFiles = files.length - movedFiles.length;
+  const deletes =
+    here.length === 0
+      ? moved.length > 0
+        ? "A draft deletes its folder.yaml."
+        : "A draft deletes its folder.yaml. It has no model, so no table is dropped."
+      : `A draft deletes its ${counted(here.length, "model")}${subs > 0 ? `, with those of its ${counted(subs, "sub-pipeline")}` : ""}${ownFiles === 0 ? "" : ownFiles === 1 ? ", and its folder.yaml" : `, and ${ownFiles} folder.yaml files`}. Once deployed, their tables are dropped.`;
+  const renamedHere =
+    moved.length === 0
+      ? ""
+      : ` ${moved.length === 1 ? "1 model is" : `${moved.length} models are`} only renamed into it in a draft. ${moved.length === 1 ? "Its draft is" : "Their drafts are"} deleted, and ${moved.length === 1 ? "it keeps its" : "they keep their"} deployed ${moved.length === 1 ? "path and table" : "paths and tables"}.`;
+  const tables = here.some((one) => one.draft !== "new");
+  return {
+    title: `Delete ${path}?`,
+    description: `${deletes}${renamedHere}`,
+    done: tables
+      ? `Deleted ${path} in a draft. Deploy it to drop its tables.`
+      : fileDeployed
+        ? `Deleted ${path} in a draft. Deploy it to delete its folder.yaml.`
+        : `Deleted ${path}. It was only a draft, so nothing is left to deploy.`,
+  };
+}

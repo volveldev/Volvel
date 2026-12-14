@@ -121,8 +121,8 @@ export const COMMANDS = [
   entry(
     "run",
     REPOSITORY,
-    "run --pipeline <path> --tenant <slug> --workspace <slug> [--downstream] [--full-refresh] [--check] [--no-wait] [--json]",
-    "Run a whole pipeline: every deployed model in the folder <path>, in the order they read each other, in one pipeline run, followed as a model's run is. A model of it that reads a model outside the folder does not run that one: it reads its table as it is. --downstream also runs the models outside it that read its models. A paused model of it is skipped, and --check says so. It takes no --upstream, --to or --from.",
+    "run --pipeline <path> --tenant <slug> --workspace <slug> [--from <day> --until <day> [--slice day|week|month]] [--downstream] [--full-refresh] [--check] [--no-wait] [--json]",
+    "Run a whole pipeline: every deployed model in the folder <path> and in its sub-pipelines, the folders under it, in the order they read each other, in one pipeline run, followed as a model's run is. It says which sub-pipelines it runs. A model of it that reads a model outside the folder does not run that one: it reads its table as it is. --downstream also runs the models outside it that read its models. A paused model of it, or a model of a paused sub-pipeline, is skipped, and --check says so. With --from and --until, a backfill of the pipeline and its sub-pipelines in one pipeline run: each model that reads by a timestamp or a date runs the range's slices, and each other model runs once, after the last slice of what it reads. It takes no --upstream or --to.",
   ),
   entry(
     "run",

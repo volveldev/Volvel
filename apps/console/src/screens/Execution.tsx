@@ -17,6 +17,7 @@ import { InputDialog } from "../InputDialog.tsx";
 import { Can, NotAllowed, useMay, useMayOn, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { ago, between, count, duration } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -180,7 +181,8 @@ export function Scripts({
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items = list.data?.items ?? [];
   // Found by path and description, in the list's own order (#734).
-  const search = useListSearch(items, ["path", "description"]);
+  const folders = useFolders(root, "script", editable);
+  const search = useListSearch(items, ["path", "description", (row) => folders.wordsOf(row.path)]);
   const rows = search.shown.filter(
     (row) =>
       filter === "all" ||
@@ -209,6 +211,22 @@ export function Scripts({
   return (
     <CollectionView<ScriptRow>
       title="Scripts"
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        all: list.data?.items,
+        noun: ["script", "scripts"],
+        link,
+        ...(editable
+          ? {
+              newHere: {
+                label: "New script here",
+                start: (folder) => navigate(`${link}/scripts/new?in=${encodeURIComponent(folder)}`),
+              },
+            }
+          : {}),
+      }}
+      narrowed={rows.length !== items.length || search.searching}
       needs={{ base: root, permission: "resource:write", what: "this workspace's scripts" }}
       description="Code this workspace runs. Each script declares what it reaches, so a run can reach only that."
       actions={
@@ -897,7 +915,11 @@ export function Connections({ root, production = false }: { root: string; produc
   // A new connection is declared in a draft (resource:write); in production one only waits to be set up.
   const mayNew = mayWrite && (production || may("resource:write"));
   const list = useLoad<{ items: ConnectionRow[] }>(`${root}/connection-bindings`);
-  const [editing, setEditing] = useState<{ row?: ConnectionRow | undefined } | null>(null);
+  const [editing, setEditing] = useState<{
+    row?: ConnectionRow | undefined;
+    startIn?: string;
+  } | null>(null);
+  const folders = useFolders(root, "connection", !production);
   // Back from an OAuth provider: the connection's sheet opens again with what it said.
   const [oauth, setOauth] = useQueryValue("oauth");
   const [oauthError, setOauthError] = useQueryValue("oauth_error");
@@ -949,6 +971,20 @@ export function Connections({ root, production = false }: { root: string; produc
     <>
       <ListScreen<ConnectionRow>
         title="Connections"
+        folders={{
+          folders,
+          pathOf: (row) => row.path,
+          noun: ["connection", "connections"],
+          link: consoleLink(root),
+          ...(mayNew && !production
+            ? {
+                newHere: {
+                  label: "New connection here",
+                  start: (folder) => setEditing({ startIn: folder }),
+                },
+              }
+            : {}),
+        }}
         search={{
           label: "Find a connection",
           placeholder: "Find by path, connector or description",
@@ -1054,10 +1090,11 @@ export function Connections({ root, production = false }: { root: string; produc
       <Closing subject={editing}>
         {(editing, shown) => (
           <ConnectionWizard
-            key={editing.row?.path ?? "new"}
+            key={editing.row?.path ?? `new:${editing.startIn ?? ""}`}
             root={root}
             open={shown}
             row={editing.row}
+            startIn={editing.startIn}
             rows={list.data?.items ?? []}
             production={production}
             returned={returned}
@@ -1073,10 +1110,11 @@ export function Connections({ root, production = false }: { root: string; produc
   );
 }
 
-export function Variables({ root }: { root: string }) {
+export function Variables({ root, editable = false }: { root: string; editable?: boolean }) {
   const variableUses = useReferences(root, "variable");
   const mayWrite = useMay(root, "variable:write")("variable:write");
   const [editing, setEditing] = useState<{ row: VariableValue; reload: () => void } | null>(null);
+  const folders = useFolders(root, "variable", editable);
   return (
     <>
       <ListScreen<{
@@ -1088,6 +1126,23 @@ export function Variables({ root }: { root: string }) {
         draft?: "new" | "changed" | "removed" | null;
       }>
         title="Variables"
+        folders={{
+          folders,
+          pathOf: (row) => row.path,
+          noun: ["variable", "variables"],
+          link: consoleLink(root),
+          ...(editable
+            ? {
+                newHere: {
+                  label: "New variable here",
+                  start: (folder) =>
+                    navigate(
+                      `${consoleLink(root)}/resources/new/variable?in=${encodeURIComponent(folder)}`,
+                    ),
+                },
+              }
+            : {}),
+        }}
         search={{
           label: "Find a variable",
           placeholder: "Find by path or description",

@@ -1,4 +1,4 @@
-import { Button, Menu } from "@volvel/ui";
+import { Button, iconClassesOf, Menu } from "@volvel/ui";
 import { Ellipsis, LoaderCircle } from "@volvel/ui/icons";
 import type { ActOutcome, WidgetViewProps } from "@volvel/widgets";
 import { type KeyboardEvent, useState } from "react";
@@ -139,7 +139,7 @@ export function RowActionButtons({
       <Menu
         align="end"
         ariaLabel="Row actions"
-        triggerClassName="inline-flex size-8 items-center justify-center rounded-control border border-line-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
+        triggerClassName={iconClassesOf("quiet", "medium")}
         label={
           running !== undefined ? (
             <LoaderCircle aria-hidden="true" size={14} className="animate-spin" />

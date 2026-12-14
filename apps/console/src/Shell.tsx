@@ -1,5 +1,5 @@
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { Appear, Menu, SideSheet, Tooltip } from "@volvel/ui";
+import { Appear, iconClassesOf, Menu, SideSheet, Tooltip } from "@volvel/ui";
 import {
   ChevronLeft,
   ChevronRight,
@@ -603,7 +603,7 @@ function ThemeMenu({ compact = false }: { compact?: boolean }) {
     <Menu
       ariaLabel="Color theme"
       align={compact ? "start" : "end"}
-      triggerClassName="border border-line-control flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink"
+      triggerClassName={iconClassesOf("quiet", "medium")}
       label={<ThemeIcon aria-hidden="true" size={16} />}
       items={THEMES.map(([choice, label, Icon]) => ({
         label,
@@ -1131,7 +1131,7 @@ export function Shell({
               type="button"
               aria-label="Hide navigation"
               onClick={() => togglePanel(false)}
-              className="border border-line-control flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-surface hover:text-ink"
+              className={iconClassesOf("quiet", "small")}
             >
               <PanelLeftClose aria-hidden="true" size={16} />
             </button>
@@ -1164,7 +1164,7 @@ export function Shell({
               type="button"
               aria-label="Open the menu"
               onClick={() => setDrawer(true)}
-              className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink md:hidden"
+              className={iconClassesOf("quiet", "medium", "md:hidden")}
             >
               <MenuIcon aria-hidden="true" size={16} />
             </button>
@@ -1176,9 +1176,11 @@ export function Shell({
                   if (window.matchMedia?.("(min-width: 1024px)").matches) togglePanel(true);
                   else setDrawer(true);
                 }}
-                className={`border border-line-control size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink ${
-                  panelOpen ? "hidden md:flex lg:hidden" : "hidden md:flex"
-                }`}
+                className={iconClassesOf(
+                  "quiet",
+                  "small",
+                  panelOpen ? "max-md:hidden lg:hidden" : "max-md:hidden",
+                )}
               >
                 <PanelLeftOpen aria-hidden="true" size={16} />
               </button>
@@ -1355,9 +1357,7 @@ export function Shell({
                 onClick={toggleHelp}
                 aria-label="Help for this page"
                 aria-expanded={helpShown}
-                className={`border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
-                  helpShown ? "bg-surface text-ink" : "text-ink-muted"
-                }`}
+                className={iconClassesOf("quiet", "own", "size-8 md:size-7")}
               >
                 <CircleHelp aria-hidden="true" size={16} />
               </button>
@@ -1373,9 +1373,7 @@ export function Shell({
                   aria-expanded={assistantShown}
                   aria-keyshortcuts={isMac() ? "Meta+J" : "Control+J"}
                   data-assistant-button=""
-                  className={`relative flex size-8 border border-line-control shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
-                    assistantShown ? "bg-surface text-ink" : "text-ink-muted"
-                  }`}
+                  className={iconClassesOf("quiet", "own", "relative size-8 md:size-7")}
                 >
                   <Sparkles aria-hidden="true" size={16} />
                   {replyDot ? (

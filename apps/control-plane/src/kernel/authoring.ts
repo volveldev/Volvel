@@ -615,7 +615,32 @@ export async function saveDraft(
   if (resource && resource.kind !== input.kind) {
     throw conflict(`${input.path} is a ${resource.kind}. A resource cannot change kind.`);
   }
-  if (input.deleted && !resource) throw notFound(`The resource at ${input.path}`);
+  // Nothing is deployed at this path. A draft here is of a new resource, or of one that a rename
+  // moves here (#780): there is nothing here to delete, only the draft. `deleteAt` deletes it.
+  if (input.deleted && !resource) {
+    if (!existing) throw notFound(`The resource at ${input.path}`);
+    const was = await deployedPathOf(trx, workspace.id, existing.key);
+    throw conflict(
+      was
+        ? `${input.path} is only a draft: it renames ${was}. Delete the draft, and ${was} stays as it is deployed.`
+        : `${input.path} was never deployed: it is only a draft. Delete the draft instead.`,
+    );
+  }
+  // A draft of this resource is at another path: it renames it. That is its draft. A second
+  // draft of the same resource here would be refused by the database (one draft per key).
+  if (resource && !existing) {
+    const moved = await trx
+      .selectFrom("resource_draft")
+      .select("path")
+      .where("workspace_id", "=", workspace.id)
+      .where("key", "=", resource.key)
+      .executeTakeFirst();
+    if (moved) {
+      throw conflict(
+        `A draft renames ${input.path} to ${moved.path}. Change the draft at ${moved.path}, or delete that draft first.`,
+      );
+    }
+  }
   if (input.deleted && resource?.ownership === "code") {
     throw conflict(
       `${input.path} is managed in the repository. Remove it there, or take it over first.`,
@@ -713,6 +738,70 @@ export async function saveDraft(
     }
   }
   return { draft: row, takesOver: resource?.ownership === "code" };
+}
+
+/** Where the resource of a key is deployed, if it is. */
+async function deployedPathOf(trx: Trx, workspaceId: string, key: string) {
+  const row = await trx
+    .selectFrom("resource")
+    .select("path")
+    .where("workspace_id", "=", workspaceId)
+    .where("key", "=", key)
+    .executeTakeFirst();
+  return row?.path;
+}
+
+/**
+ * Deleting what is at a path, as a person sees it there (#780). Where a resource is deployed at
+ * the path, a draft that deletes it is saved. Where nothing is deployed at the path, what is
+ * there is only a draft: of a new resource, or of one that a rename moves there. That draft is
+ * deleted, and kept in its history. A renamed resource keeps the path it is deployed at, as it
+ * is deployed there. A folder deleted in one step (a pipeline, a folder of pages) gives each of
+ * its resources here.
+ */
+export async function deleteAt(
+  kernel: Kernel,
+  trx: Trx,
+  audit: Audit,
+  workspace: WorkspaceRef,
+  principal: Principal,
+  input: DraftInput,
+): Promise<{ deleted: "resource" | "draft"; path: string }> {
+  await holdWorkspace(trx, workspace.id);
+  const here = await trx
+    .selectFrom("resource")
+    .select("id")
+    .where("workspace_id", "=", workspace.id)
+    .where("path", "=", input.path)
+    .executeTakeFirst();
+  if (!here) {
+    const draft = await trx
+      .selectFrom("resource_draft")
+      .select("path")
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", input.path)
+      .executeTakeFirst();
+    if (draft) {
+      await discardDraft(trx, audit, workspace, input.path, { revision: input.revision });
+      return { deleted: "draft", path: input.path };
+    }
+    // Its draft went with another deleted in this same step (a rename of a folder is deleted
+    // whole): it is in the history, kept at this transaction's time.
+    const gone = await trx
+      .selectFrom("resource_draft_history")
+      .select("id")
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", input.path)
+      .where("reason", "=", "set_aside")
+      .where("kept_at", "=", sql<Date>`now()`)
+      .executeTakeFirst();
+    if (gone) return { deleted: "draft", path: input.path };
+  }
+  const saved = await saveDraft(kernel, trx, audit, workspace, principal, {
+    ...input,
+    deleted: true,
+  });
+  return { deleted: "resource", path: saved.draft.path };
 }
 
 /** A body that is a flow's graph: steps by name, and the edges between them. */

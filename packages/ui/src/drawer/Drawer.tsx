@@ -9,6 +9,7 @@ import {
   useId,
   useRef,
 } from "react";
+import { iconClassesOf } from "../Button.tsx";
 import { useOpening } from "../presence.tsx";
 import { Tooltip } from "../Tooltip.tsx";
 import { edgeShadows } from "./edgeShadows.ts";
@@ -438,7 +439,7 @@ export function DrawerEditor({
               <Popover.Title className="m-0 text-body-sm font-semibold">{title}</Popover.Title>
               <Popover.Close
                 aria-label={`Close ${title}`}
-                className="grid size-6 cursor-pointer place-items-center rounded-inner text-ink-muted outline-offset-1 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className={iconClassesOf("quiet", "tiny")}
               >
                 <X aria-hidden="true" size={14} />
               </Popover.Close>

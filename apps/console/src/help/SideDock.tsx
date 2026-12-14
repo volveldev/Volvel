@@ -1,4 +1,4 @@
-import { Appear, Tooltip } from "@volvel/ui";
+import { Appear, iconClassesOf, Tooltip } from "@volvel/ui";
 import { BookOpen, PictureInPicture2, Sparkles, X } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -243,8 +243,7 @@ export function SideDock({
   };
 
   const closeLabel = tab === "help" ? "Close help" : "Close the assistant";
-  const button =
-    "border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
+  const button = iconClassesOf("quiet", "small");
   // Pop out (#387): where there is room for a window, in the docked or sheet panel's header.
   const popOut = floatable ? (
     <Tooltip label="Pop out">

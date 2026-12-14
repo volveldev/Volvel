@@ -34,6 +34,12 @@ The list has a description line, a search box and the **Built** filter above a t
 
 The list shows the apps of the deployed version. An app removed in the console stays listed until its removal draft is deployed.
 
+### Folders
+
+The list shows the apps in the workspace's folders. A folder is a part of a path: the app `portal/orders` is in the folder `portal`. Each folder is a row with its icon, its title, its path and the number of apps in it. A folder without a title shows the last part of its path. A folder that holds no apps is not in the list. The apps that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the apps that match in their folders, and it finds an app by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**.
+
 ### States of the list
 
 | State | What you see |

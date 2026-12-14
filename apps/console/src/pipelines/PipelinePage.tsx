@@ -3,6 +3,8 @@ import {
   Button,
   Closing,
   Dialog,
+  IconButton,
+  iconClassesOf,
   Menu,
   type MenuItem,
   Notice,
@@ -89,6 +91,7 @@ import { openNewModel } from "./newModel.ts";
 import { PipelinePause } from "./PipelinePause.tsx";
 import {
   builtWords,
+  deletePipelineWords,
   found,
   modelKindWords,
   type OutsideCard,
@@ -179,6 +182,8 @@ export function PipelinePage({
     open: boolean;
     opening: number;
     downstream: boolean;
+    /** The pipeline's Backfill…: a backfill of it and its sub-pipelines (#797). */
+    pipeline: boolean;
   }>();
 
   const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
@@ -269,7 +274,6 @@ export function PipelinePage({
   );
   // Its own models, and each sub-pipeline as a group at its first model's place (#763).
   const entries = useMemo(() => pageEntries(rows, path, pipelines), [rows, path, pipelines]);
-  const ownModels = useMemo(() => models.filter((one) => one.folder === path), [models, path]);
   // The folder files of it and its sub-pipelines: a rename or a delete takes them with the models.
   const files = useMemo(
     () =>
@@ -412,7 +416,7 @@ export function PipelinePage({
               mayPause={mayPause}
               paused={ownPause}
               deployedModels={models.filter((one) => one.draft !== "new").length}
-              backfillable={pipelineBackfill(ownModels)}
+              backfillable={pipelineBackfill(models)}
               onPause={(next) => void setPaused(next)}
               onRename={() => setRenaming("rename")}
               onMove={() => setRenaming("move")}
@@ -422,7 +426,8 @@ export function PipelinePage({
                   model,
                   open: true,
                   opening: (backfill?.opening ?? 0) + 1,
-                  downstream: true,
+                  downstream: false,
+                  pipeline: true,
                 })
               }
             />
@@ -503,6 +508,7 @@ export function PipelinePage({
               open: true,
               opening: (backfill?.opening ?? 0) + 1,
               downstream: false,
+              pipeline: false,
             })
           }
           onPaused={() => runner.reload()}
@@ -639,8 +645,9 @@ export function PipelinePage({
         onClose={() => setBackfill((was) => (was ? { ...was, open: false } : was))}
         drafts={editable}
         mayRun={mayRun}
-        // The pipeline's Backfill… backfills its first model and what reads it: the grid opens
-        // with nothing picked and what reads it ticked (#685).
+        // The pipeline's Backfill… backfills every model in it and in its sub-pipelines, as its
+        // run runs them (#797); the grid is its first model's, with nothing picked.
+        {...(backfill?.pipeline ? { of: path } : {})}
         {...(backfill?.downstream ? { initial: { downstream: true } } : {})}
       />
     </Shell>
@@ -658,13 +665,15 @@ function Shell({ header, children }: { header: ReactNode; children: ReactNode })
 }
 
 /**
- * Backfill… of the whole pipeline is offered only when every deployed model reads new rows by a
- * day or a time and is stored the same way (#687, settled item 2): it backfills the first, and
- * what reads it after it. Its first model, or none.
+ * Backfill… of the whole pipeline is offered only when every deployed model in it and in its
+ * sub-pipelines reads new rows by a day or a time and is stored the same way (#687, settled item
+ * 2; #797): it backfills them all, in one run. Its first model, whose grid is picked from, or
+ * none.
  */
 function pipelineBackfill(models: readonly PipelineNode[]): string | undefined {
-  const live = models.filter((one) => one.draft !== "new");
-  const first = live[0];
+  const live = models.filter((one) => one.draft !== "new" && one.kind === "model");
+  // The grid is a SQL model's: a code model's rows come from a worker, and are not picked from.
+  const first = live.find((one) => !one.code) ?? live[0];
   if (!first?.incremental) return undefined;
   const same = live.every(
     (one) => one.incremental !== undefined && one.partition === first.partition,
@@ -835,7 +844,7 @@ function HeaderActions({
             ? [
                 {
                   label: "Backfill…",
-                  description: "Rewrites the days you pick, in UTC, then what reads them",
+                  description: "Rewrites the days you pick, in UTC, in every model under it",
                   onSelect: () => onBackfill(backfillable),
                 },
               ]
@@ -847,7 +856,7 @@ function HeaderActions({
           label={<Ellipsis aria-hidden="true" size={16} />}
           ariaLabel={`More for ${path}`}
           align="end"
-          triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+          triggerClassName={iconClassesOf("quiet", "medium")}
           items={more}
         />
       ) : null}
@@ -1156,27 +1165,25 @@ function Columns({
       </div>
       {tablet ? (
         <div className="sticky bottom-3 left-3 z-10 mx-3 mt-auto mb-3 inline-flex self-start items-center gap-1 rounded-control border border-line bg-raised p-1 shadow-overlay">
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label="Zoom in"
+            label="Zoom in"
             disabled={zoom >= ZOOM.most}
             onClick={() => step(ZOOM.step)}
           >
             <Plus size={14} aria-hidden />
-          </Button>
-          <Button
+          </IconButton>
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label="Zoom out"
+            label="Zoom out"
             disabled={zoom <= ZOOM.least}
             onClick={() => step(-ZOOM.step)}
           >
             <Minus size={14} aria-hidden />
-          </Button>
-          <Button size="small" variant="quiet" aria-label="Fit in view" onClick={fit}>
+          </IconButton>
+          <IconButton size="small" label="Fit in view" onClick={fit}>
             <Maximize2 size={14} aria-hidden />
-          </Button>
+          </IconButton>
           <Button
             size="small"
             variant="quiet"
@@ -2091,7 +2098,7 @@ function PanelFooter({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel={`More for ${node.id}`}
             align="end"
-            triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+            triggerClassName={iconClassesOf("quiet", "medium")}
             items={more}
           />
         </span>
@@ -2241,7 +2248,10 @@ async function deployedBody(
   }
 }
 
-/** Delete…: a draft that deletes each model and the file, with what reads their tables first (F9, F13). */
+/**
+ * Delete…: a draft that deletes each model and the file, with what reads their tables first (F9,
+ * F13). What is only here by a draft, new or renamed here, has its draft deleted (#780).
+ */
 function RemovePipeline({
   open,
   root,
@@ -2265,9 +2275,20 @@ function RemovePipeline({
   onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const subs = new Set(models.map((one) => one.folder).filter((one) => one !== path)).size;
-  // What a deploy would still change: a pipeline that was only ever a draft is gone at once.
-  const tables = models.some((one) => one.draft !== "new");
+  // Which of them a draft renames here, and from where: read as the dialog opens.
+  const drafts = useLoad<{ items: { path: string; renamedFrom?: string }[] }>(
+    open ? `${root}/drafts` : null,
+  );
+  const renamedFrom = useMemo(
+    () =>
+      new Map(
+        (drafts.data?.items ?? []).flatMap((one) =>
+          one.renamedFrom ? [[one.path, one.renamedFrom] as const] : [],
+        ),
+      ),
+    [drafts.data],
+  );
+  const words = deletePipelineWords({ path, models, files, fileDeployed, renamedFrom });
   const [failed, setFailed] = useState<string>();
   const go = async () => {
     setBusy(true);
@@ -2279,13 +2300,7 @@ function RemovePipeline({
           ...files.map((one) => ({ path: one, kind: FOLDER_KIND, deleted: true })),
         ],
       });
-      notify.success(
-        tables
-          ? `Removed ${path} in a draft. Deploy it to drop its tables.`
-          : fileDeployed
-            ? `Removed ${path} in a draft. Deploy it to remove its folder.yaml.`
-            : `Removed ${path}. It was only a draft, so nothing is left to deploy.`,
-      );
+      notify.success(words.done);
       onClose();
       navigate(pipelinesHref(link, "list"));
     } catch (caught) {
@@ -2298,17 +2313,19 @@ function RemovePipeline({
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Delete ${path}?`}
-      description={
-        models.length === 0
-          ? "A draft deletes its folder.yaml. It has no model, so no table is dropped."
-          : `A draft deletes its ${counted(models.length, "model")}${subs > 0 ? `, with those of its ${counted(subs, "sub-pipeline")}` : ""}${files.length === 0 ? "" : files.length === 1 ? ", and its folder.yaml" : `, and ${files.length} folder.yaml files`}. Once deployed, their tables are dropped.`
-      }
+      title={words.title}
+      description={words.description}
       size="wide"
       footer={
         <span className="flex flex-wrap justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="danger" loading={busy} onClick={() => void go()}>
+          <Button
+            variant="danger"
+            loading={busy}
+            // The words wait for the drafts, so what it says is what it does (POLISH-001).
+            disabled={!drafts.data && !drafts.error}
+            onClick={() => void go()}
+          >
             <Trash2 size={14} aria-hidden />
             Delete
           </Button>

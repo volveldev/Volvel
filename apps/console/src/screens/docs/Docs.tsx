@@ -32,6 +32,8 @@ import {
   Doc,
   type DropPosition,
   EmptyState,
+  IconButton,
+  iconClassesOf,
   LimitNote,
   Menu,
   Notice,
@@ -687,13 +689,13 @@ export function Docs({
                   className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
                 />
               </label>
-              <Button
-                variant="quiet"
-                aria-label={treeKey.open ? "Close every folder" : "Open every folder"}
+              <IconButton
+                size="regular"
+                label={treeKey.open ? "Close every folder" : "Open every folder"}
                 onClick={() => setTreeKey((before) => ({ n: before.n + 1, open: !before.open }))}
               >
                 <ChevronsDownUp aria-hidden="true" size={16} />
-              </Button>
+              </IconButton>
             </div>
             <div className="max-h-[70vh] overflow-y-auto p-1.5 lg:max-h-[calc(100vh-16rem)]">
               <Tree
@@ -960,8 +962,67 @@ export async function applyPlan(
 }
 
 /**
+ * What deleting a page or a folder does, said before it is done (#780). A page that a draft
+ * renames is only a draft at its new path: deleting it deletes the draft, and the page keeps the
+ * path it is deployed at. A folder says how many of its pages are like that.
+ */
+export function deletePageWords(
+  pages: readonly Pick<DocPage, "path" | "renamedFrom">[],
+  options: { path: string; title: string; folder: { pages: number } | undefined },
+) {
+  const { folder, title } = options;
+  const under = pages.filter((one) =>
+    folder ? one.path.startsWith(`${options.path}/`) : one.path === options.path,
+  );
+  const renamed = under.filter((one) => one.renamedFrom !== undefined);
+  const kept = "A copy of each draft stays in its history.";
+  if (!folder) {
+    const was = renamed[0]?.renamedFrom;
+    return was
+      ? {
+          title: `Delete the draft of ${title}?`,
+          text: `${title} is only renamed in a draft. This deletes the draft, and the page keeps its deployed path, ${was}. A copy of the draft stays in its history.`,
+          done: `Deleted the draft of ${title}. The page keeps its path, ${was}.`,
+          renamed: true,
+        }
+      : {
+          title: `Delete ${title}?`,
+          text: "It is gone once this is deployed.",
+          done: `${title} will be deleted when you deploy.`,
+          renamed: false,
+        };
+  }
+  const pagesGo = (count: number, other = false) =>
+    `${count === 1 ? (other ? "page goes" : "1 page goes") : `${count} pages go`} with it, once this is deployed. Readers of the old addresses are told there is no page there.`;
+  if (renamed.length === 0) {
+    return {
+      title: `Delete the folder ${title}?`,
+      text: `Its ${pagesGo(folder.pages)}`,
+      done: `${title} will be deleted when you deploy.`,
+      renamed: false,
+    };
+  }
+  if (renamed.length === under.length) {
+    return {
+      title: `Delete the drafts of the folder ${title}?`,
+      text: `The folder is only renamed in a draft. This deletes the drafts of its ${renamed.length === 1 ? "page" : `${renamed.length} pages`}, and ${renamed.length === 1 ? "it keeps its" : "they keep their"} deployed ${renamed.length === 1 ? "path" : "paths"}. ${kept}`,
+      done: `Deleted the drafts of ${title}. Its pages keep their deployed paths.`,
+      renamed: true,
+    };
+  }
+  const others = under.length - renamed.length;
+  return {
+    title: `Delete the folder ${title}?`,
+    text: `Its other ${pagesGo(others, true)} ${renamed.length === 1 ? "One page is" : `${renamed.length} pages are`} only renamed into it in a draft: ${renamed.length === 1 ? "its draft is" : "their drafts are"} deleted, and ${renamed.length === 1 ? "it keeps its" : "they keep their"} deployed ${renamed.length === 1 ? "path" : "paths"}. ${kept}`,
+    done: `${title} will be deleted when you deploy. The pages renamed into it keep their deployed paths.`,
+    renamed: true,
+  };
+}
+
+/**
  * Deletes a page or a folder: the same words, the same asking to type the name,
- * and the same Undo wherever it is done from. A page is gone once this is deployed.
+ * and the same Undo wherever it is done from. A page is gone once this is deployed. A page that
+ * is only renamed in a draft has its draft deleted, with no Undo: its history keeps a copy.
  */
 export async function deletePage(options: {
   root: string;
@@ -975,12 +1036,10 @@ export async function deletePage(options: {
   /** Called once it is saved, as the editor leaves the page that is gone. */
   after?: () => void;
 }): Promise<string | undefined> {
-  const { folder } = options;
+  const words = deletePageWords(options.data.pages, options);
   const sure = await ask.typeToConfirm({
-    title: folder ? `Delete the folder ${options.title}?` : `Delete ${options.title}?`,
-    text: folder
-      ? `Its ${folder.pages} ${folder.pages === 1 ? "page goes" : "pages go"} with it, once this is deployed. Readers of the old addresses are told there is no page there.`
-      : "It is gone once this is deployed.",
+    title: words.title,
+    text: words.text,
     expected: options.name,
     action: "Delete",
     danger: true,
@@ -990,8 +1049,13 @@ export async function deletePage(options: {
     options.root,
     options.data,
     planDelete(treeOf(options.data), options.path),
-    `${options.title} will be deleted when you deploy.`,
-    { reload: options.reload, ...(options.after ? { after: options.after } : {}) },
+    words.done,
+    {
+      reload: options.reload,
+      // Undo would make a new page at the new path, not the rename again.
+      ...(words.renamed ? { undo: false } : {}),
+      ...(options.after ? { after: options.after } : {}),
+    },
   );
 }
 
@@ -1120,14 +1184,14 @@ function toNodes(options: {
                     event.stopPropagation();
                     options.onRename(row.id);
                   }}
-                  className="border border-line-control inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  className={iconClassesOf("quiet", "tiny")}
                 >
                   <Pencil aria-hidden size={14} />
                 </button>
                 <Menu
                   ariaLabel={`More for ${row.title}`}
                   align="end"
-                  triggerClassName="border border-line-control inline-flex size-6 items-center justify-center rounded-inner text-ink-muted hover:bg-surface hover:text-ink"
+                  triggerClassName={iconClassesOf("quiet", "tiny")}
                   label={<MoreHorizontal aria-hidden size={14} />}
                   items={options.menu(row)}
                 />

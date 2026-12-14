@@ -490,23 +490,46 @@ export const DOCS_SCRIPT = `${ENHANCE_SCRIPT}
   };
   const FRAMES = [{ opacity: 0, transform: "translateY(-8px) scale(0.98)" }, { opacity: 1, transform: "none" }];
   const BACKDROP = [{ opacity: 0 }, { opacity: 1 }];
+  // Each motion is kept, so a new one ends the last first: none is left half done (#792).
+  let finderRuns = [];
   const motion = (frames, options, pseudo) => {
     if (still || typeof dialog.animate !== "function") return null;
-    try { return dialog.animate(frames, pseudo ? { ...options, pseudoElement: "::backdrop" } : options); } catch (_) { return null; }
+    try {
+      const run = dialog.animate(frames, pseudo ? { ...options, pseudoElement: "::backdrop" } : options);
+      finderRuns.push(run);
+      return run;
+    } catch (_) { return null; }
   };
-  let hiding = false;
+  const endFinderRuns = () => {
+    const runs = finderRuns;
+    finderRuns = [];
+    for (const run of runs) { run.onfinish = null; run.oncancel = null; try { run.cancel(); } catch (_) {} }
+  };
+  // The close under way, if one is: its own end, so an old timer never ends a newer close.
+  let hiding = null;
   function hide() {
     if (!dialog || !dialog.open || hiding) return;
-    hiding = true;
-    const run = motion([...FRAMES].reverse(), { duration: 140, easing: EASE });
-    motion([...BACKDROP].reverse(), { duration: 140, easing: EASE }, true);
-    const done = () => { hiding = false; dialog.close(); };
-    if (run) { run.onfinish = done; run.oncancel = done; } else done();
+    endFinderRuns();
+    let timer = 0;
+    const done = () => {
+      if (hiding !== done) return;
+      hiding = null;
+      clearTimeout(timer);
+      dialog.close();
+      // The close's motions held their last frame until the dialog was hidden: they end now.
+      endFinderRuns();
+    };
+    hiding = done;
+    const run = motion([...FRAMES].reverse(), { duration: 140, easing: EASE, fill: "forwards" });
+    motion([...BACKDROP].reverse(), { duration: 140, easing: EASE, fill: "forwards" }, true);
+    if (run) { run.onfinish = done; run.oncancel = done; timer = setTimeout(done, 300); } else done();
   }
   const open = (event) => {
     if (event) event.preventDefault();
     if (!dialog) build();
     closeNav(false);
+    // Asked for again while it closes: it stays open, as it was before the close began.
+    if (hiding) { hiding = null; endFinderRuns(); }
     if (!dialog.open) {
       dialog.showModal();
       motion(FRAMES, { duration: 180, easing: EASE });

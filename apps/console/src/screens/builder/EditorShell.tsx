@@ -1,4 +1,4 @@
-import { Button, Panel, Popover, SideSheet, useLast } from "@volvel/ui";
+import { Button, IconButton, Panel, Popover, SideSheet, useLast } from "@volvel/ui";
 import {
   Ellipsis,
   ListTree,
@@ -189,9 +189,9 @@ export function EditorShell({
                 titleHidden
                 align="end"
                 trigger={
-                  <Button variant="quiet" aria-label="More: undo, redo and the screen size">
+                  <IconButton size="regular" label="More: undo, redo and the screen size">
                     <Ellipsis aria-hidden="true" size={16} />
-                  </Button>
+                  </IconButton>
                 }
               >
                 <div className="flex flex-col gap-3 p-1">
@@ -205,11 +205,10 @@ export function EditorShell({
             ) : null}
             {bleed && docked ? (
               <span className="flex items-center gap-0.5">
-                <Button
-                  variant="quiet"
-                  aria-label={outlineFolded ? "Show pages and widgets" : "Hide pages and widgets"}
-                  aria-pressed={outlineFolded}
-                  tooltip={outlineFolded ? "Show pages and widgets" : "Hide pages and widgets"}
+                <IconButton
+                  size="regular"
+                  label={outlineFolded ? "Show pages and widgets" : "Hide pages and widgets"}
+                  pressed={outlineFolded}
                   onClick={() => foldOutline(!outlineFolded)}
                 >
                   {outlineFolded ? (
@@ -217,12 +216,11 @@ export function EditorShell({
                   ) : (
                     <PanelLeftClose aria-hidden="true" size={16} />
                   )}
-                </Button>
-                <Button
-                  variant="quiet"
-                  aria-label={settingsFolded ? "Show the settings" : "Hide the settings"}
-                  aria-pressed={settingsFolded}
-                  tooltip={settingsFolded ? "Show the settings" : "Hide the settings"}
+                </IconButton>
+                <IconButton
+                  size="regular"
+                  label={settingsFolded ? "Show the settings" : "Hide the settings"}
+                  pressed={settingsFolded}
                   onClick={foldSettings}
                 >
                   {settingsFolded ? (
@@ -230,7 +228,7 @@ export function EditorShell({
                   ) : (
                     <PanelRightClose aria-hidden="true" size={16} />
                   )}
-                </Button>
+                </IconButton>
               </span>
             ) : null}
           </>
@@ -261,14 +259,13 @@ export function EditorShell({
           </div>
         ) : bleed && docked && outlineFolded ? (
           <div className="flex w-9 shrink-0 items-start justify-center border-line border-t border-r bg-structure p-1">
-            <Button
-              variant="quiet"
-              aria-label="Show pages and widgets"
-              tooltip="Show pages and widgets"
+            <IconButton
+              size="regular"
+              label="Show pages and widgets"
               onClick={() => foldOutline(false)}
             >
               <PanelLeftOpen aria-hidden="true" size={16} />
-            </Button>
+            </IconButton>
           </div>
         ) : (
           <nav

@@ -2,6 +2,7 @@ import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Button,
   EmptyState,
+  iconClassesOf,
   Menu,
   type MenuItem,
   SelectAll,
@@ -29,6 +30,7 @@ import {
   MIN_COLUMN,
   naturalWidth,
   overrun,
+  ResetWidths,
   ResizeHandle,
   useKeptWidths,
 } from "./columnWidths.tsx";
@@ -651,6 +653,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     const shownChecked = checking ? shown.filter((row) => kept?.has(rowKey(row))).length : 0;
     body = (
       <>
+        {/* In the toolbar's line when a wrapper offers one, else above the headings (#787). */}
+        {resizable ? (
+          <ResetWidths changed={sized.any} onReset={sized.reset} table={tableRef} />
+        ) : null}
         {anyChecked && batch ? (
           <div
             role="toolbar"
@@ -882,7 +888,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                               ariaLabel={`Actions for ${key}`}
                               items={items}
                               align="end"
-                              triggerClassName={`border border-line-control inline-flex ${density === "compact" ? "size-6" : "size-7"} items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink`}
+                              triggerClassName={iconClassesOf(
+                                "quiet",
+                                density === "compact" ? "tiny" : "small",
+                              )}
                             />
                           ) : null}
                         </td>
@@ -929,13 +938,6 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             </Button>
           </div>
         ) : null}
-        {resizable && sized.any ? (
-          <div className="flex justify-end px-4 pt-2 md:px-6">
-            <Button size="small" variant="quiet" onClick={sized.reset}>
-              Reset widths
-            </Button>
-          </div>
-        ) : null}
         {footer ? <div className="px-4 py-3 md:px-6">{footer}</div> : null}
       </>
     );
@@ -969,7 +971,7 @@ export function DensityMenu({
       label={<Rows3 aria-hidden="true" size={16} />}
       ariaLabel="Row density"
       align="end"
-      triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+      triggerClassName={iconClassesOf("quiet", "small")}
       items={choices.map((choice) => ({
         label: choice[0]?.toUpperCase() + choice.slice(1),
         current: choice === density,

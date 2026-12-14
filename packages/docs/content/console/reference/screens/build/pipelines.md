@@ -58,6 +58,12 @@ An opened pipeline lists its models in the order they run, each after the models
 
 A pipeline with no models yet says **Add its first model**, with **Model**.
 
+### Sub-pipelines
+
+A sub-pipeline is a pipeline in the folder of another pipeline: `revenue/forecast` is a sub-pipeline of `revenue`. The list shows it as a row inside its parent's row, after the parent's models. The parent's row says how many sub-pipelines it has, such as "1 sub-pipeline". Open the parent to see its sub-pipelines, then open a sub-pipeline to see its models. Each row is indented under its parent. On a phone, the indent stops after two steps.
+
+A pipeline that has a title in its `folder.yaml` shows its title, with its path beside it. A search that finds a model in a sub-pipeline opens the sub-pipeline and the pipelines above it. The address keeps the open pipelines (`?open=`), so a reload keeps them.
+
 ### Health
 
 A model's status is one of the words below. A pipeline shows the first of these, in this order, that one of its models has.

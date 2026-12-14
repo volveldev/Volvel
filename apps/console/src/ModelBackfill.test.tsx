@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { BackfillSheet } from "./pipelines/Backfill.tsx";
+import { buildPipeline } from "./pipelines/graph.ts";
 import { BackfillButton, useModelBackfill, usePartitionRuns } from "./pipelines/ModelBackfill.tsx";
 import { show } from "./testing.tsx";
 
@@ -101,6 +103,38 @@ beforeEach(() => {
         });
       }
       checks.push(asked);
+      if (asked.pipeline) {
+        // A pipeline's backfill (#797): its models and its sub-pipeline's, one paused.
+        return new Response(
+          JSON.stringify({
+            plan: {
+              range: asked.range ? { ...asked.range, slice: "day" } : null,
+              slices: 2,
+              most: 366,
+              modelRuns: 5,
+              words: null,
+              models: [
+                { path: "sales/daily", pipeline: "sales", slices: 2, paused: false, last: null },
+                {
+                  path: "sales/eu/daily",
+                  pipeline: "sales/eu",
+                  slices: 2,
+                  paused: true,
+                  heldBy: "sales/eu",
+                  last: null,
+                },
+                { path: "sales/top", pipeline: "sales", slices: null, paused: false, last: null },
+              ],
+              pipelines: [
+                { path: "sales", title: "Sales", parent: null },
+                { path: "sales/eu", title: "Europe", parent: "sales" },
+              ],
+              runningRun: null,
+            },
+          }),
+          { status: 200 },
+        );
+      }
       if (refuse && asked.range) {
         return new Response(JSON.stringify({ status: 400, title: "Bad", detail: refuse }), {
           status: 400,
@@ -407,4 +441,75 @@ test("a pipeline's Backfill… opens on nothing picked, with what reads it ticke
       .getByRole("gridcell", { name: /^10 December 2026/ })
       .getAttribute("tabindex"),
   ).toBe("0");
+});
+
+test("a pipeline's Backfill… backfills it and its sub-pipelines, its models grouped by pipeline (#797)", async () => {
+  const pipeline = buildPipeline({
+    deployed: {
+      ...GRAPH,
+      models: [
+        ...GRAPH.models,
+        {
+          path: "sales/eu/daily",
+          folder: "sales/eu",
+          writeMode: "replace",
+          inputs: [{ name: "orders", line: 1, column: 15, kind: "table" }],
+        },
+      ],
+      order: ["sales/daily", "sales/eu/daily", "sales/top"],
+    } as never,
+    resources: [
+      { path: "sales/daily", ownership: "ui", body: { incremental: { by: "day" } } },
+      { path: "sales/eu/daily", ownership: "ui", body: { incremental: { by: "day" } } },
+      { path: "sales/top", ownership: "ui", body: {} },
+    ] as never,
+  });
+  show(
+    <BackfillSheet
+      root={root}
+      link={link}
+      pipeline={pipeline}
+      model="sales/daily"
+      of="sales"
+      open
+      onClose={() => {}}
+      drafts={false}
+      mayRun
+    />,
+  );
+  const sheet = await screen.findByRole("dialog", { name: "Backfill the pipeline sales" });
+  expect(sheet.textContent).toContain(
+    "Runs each model of the pipeline and its sub-pipelines again",
+  );
+  await waitFor(() => expect(checks).toEqual([{ pipeline: "sales", check: true }]));
+  const grid = await within(sheet).findByRole("grid", { name: "The days of sales/daily" });
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^3 December 2026/ }));
+  fireEvent.click(within(grid).getByRole("gridcell", { name: /^4 December 2026/ }));
+  await waitFor(() =>
+    expect(checks.at(-1)).toEqual({
+      pipeline: "sales",
+      range: { from: "2026-12-03", to: "2026-12-04" },
+      slice: "day",
+      check: true,
+    }),
+  );
+  const plan = within(sheet).getByRole("region", { name: "What it will do" });
+  // The models, grouped as a run's confirmation groups them: the sub-pipeline in its parent.
+  const parent = await within(plan).findByRole("region", { name: "Pipeline Sales" });
+  const child = within(parent).getByRole("region", { name: "Sub-pipeline Europe" });
+  expect(child.textContent).toContain("1 model · 1 skipped");
+  expect(child.textContent).toContain("Paused with sales/eu, so the backfill skips it.");
+  expect(parent.textContent).toContain("sales/daily Each day, 2 runs.");
+  expect(parent.textContent).toContain("sales/top Once, after the last slice of what it reads.");
+  expect(plan.textContent).toContain(
+    "It backfills 2 models in 3 model runs. Each runs after the models it reads. A pause holds 1 other model, so the backfill skips it.",
+  );
+  const button = await within(sheet).findByRole("button", { name: "Backfill 2 days" });
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(starts).toEqual([
+      { pipeline: "sales", range: { from: "2026-12-03", to: "2026-12-04" }, slice: "day" },
+    ]),
+  );
 });

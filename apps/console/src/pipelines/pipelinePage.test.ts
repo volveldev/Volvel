@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { buildPipeline, type ModelGraphAnswer } from "./graph.ts";
-import { builtWords, modelKindWords, pageRows, storedWords, testsLine } from "./pipelinePage.ts";
+import {
+  builtWords,
+  deletePipelineWords,
+  modelKindWords,
+  pageRows,
+  storedWords,
+  testsLine,
+} from "./pipelinePage.ts";
 import {
   downstreamWords,
   pipelineRunWords,
@@ -198,5 +205,70 @@ describe("what each Run choice will do", () => {
     expect(runningWords(plan)).toMatch(/^Running since \d\d:\d\d$/);
     expect(runningWords(plan, "a")).toMatch(/^Running since/);
     expect(runningWords({ models: [model("a")] }, "a")).toBeUndefined();
+  });
+});
+
+describe("Delete… on a pipeline (#780)", () => {
+  const node = (id: string, draft: "new" | "changed" | null = null) => ({
+    id,
+    folder: id.split("/").slice(0, -1).join("/"),
+    draft,
+  });
+
+  test("one only renamed in a draft deletes the drafts, and says the deployed one stays", () => {
+    const words = deletePipelineWords({
+      path: "stockroom",
+      models: [node("stockroom/order_lines", "new"), node("stockroom/orders", "new")],
+      files: ["stockroom/folder"],
+      fileDeployed: false,
+      renamedFrom: new Map([
+        ["stockroom/order_lines", "supplies/order_lines"],
+        ["stockroom/orders", "supplies/orders"],
+        ["stockroom/folder", "supplies/folder"],
+      ]),
+    });
+    expect(words).toEqual({
+      title: "Delete the drafts of stockroom?",
+      description:
+        "stockroom is only renamed in a draft, from supplies. This deletes its 3 drafts. What is deployed keeps its path, and no table is dropped. A copy of each draft stays in its history.",
+      done: "Deleted the drafts of stockroom. supplies stays as it is deployed.",
+    });
+  });
+
+  test("a deployed one with a model renamed into it deletes what is deployed, and says the renamed one stays", () => {
+    const words = deletePipelineWords({
+      path: "supplies",
+      models: [node("supplies/orders"), node("supplies/stock", "new")],
+      files: ["supplies/folder"],
+      fileDeployed: true,
+      renamedFrom: new Map([["supplies/stock", "inventory/stock"]]),
+    });
+    expect(words.title).toBe("Delete supplies?");
+    expect(words.description).toBe(
+      "A draft deletes its 1 model, and its folder.yaml. Once deployed, their tables are dropped. 1 model is only renamed into it in a draft. Its draft is deleted, and it keeps its deployed path and table.",
+    );
+    expect(words.done).toBe("Deleted supplies in a draft. Deploy it to drop its tables.");
+  });
+
+  test("with no rename, the words are as before", () => {
+    const fresh = deletePipelineWords({
+      path: "lab",
+      models: [node("lab/results", "new")],
+      files: [],
+      fileDeployed: false,
+      renamedFrom: new Map(),
+    });
+    expect(fresh.title).toBe("Delete lab?");
+    expect(fresh.done).toBe("Deleted lab. It was only a draft, so nothing is left to deploy.");
+    const empty = deletePipelineWords({
+      path: "lab",
+      models: [],
+      files: ["lab/folder"],
+      fileDeployed: true,
+      renamedFrom: new Map(),
+    });
+    expect(empty.description).toBe(
+      "A draft deletes its folder.yaml. It has no model, so no table is dropped.",
+    );
   });
 });

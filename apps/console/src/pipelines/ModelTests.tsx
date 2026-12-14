@@ -7,7 +7,15 @@
  * column, with the column fixed. `useTestsTab` gives the tab's note, the actions on the tab strip
  * and its rows, so that the editor's strip holds `+ Test` and `Run tests on the preview`.
  */
-import { Button, Menu, MultiSelectField, Notice, SelectField, TextField } from "@volvel/ui";
+import {
+  Button,
+  iconClassesOf,
+  Menu,
+  MultiSelectField,
+  Notice,
+  SelectField,
+  TextField,
+} from "@volvel/ui";
 import { Check, ChevronDown, CircleDashed, MoreHorizontal, Play, Plus, X } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api } from "../api.ts";
@@ -1052,7 +1060,7 @@ export function useTestsTab({
         label={<MoreHorizontal aria-hidden="true" size={16} />}
         ariaLabel={`More for the test ${testText(test)}`}
         align="end"
-        triggerClassName="border border-line-control inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
+        triggerClassName={iconClassesOf("quiet", "small")}
         items={[
           { label: "Edit", onSelect: () => open(index, test) },
           ...(mayAdd

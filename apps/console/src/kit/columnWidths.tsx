@@ -1,12 +1,20 @@
+import { Button } from "@volvel/ui";
 import { columnsKey, type KeptColumns } from "@volvel/widgets";
 import {
+  createContext,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
+  type RefObject,
   useCallback,
+  useContext,
+  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { usePreference } from "../prefs.ts";
 
 /**
@@ -247,6 +255,123 @@ export function ResizeHandle({
         aria-hidden="true"
         className="my-1 w-px bg-line-strong opacity-0 transition-opacity motion-fast group-hover/handle:w-0.5 group-hover/handle:bg-action group-hover/handle:opacity-100 group-focus-visible/handle:w-0.5 group-focus-visible/handle:bg-focus group-focus-visible/handle:opacity-100 [th:hover_&]:opacity-100"
       />
+    </div>
+  );
+}
+
+/**
+ * Where **Reset widths** goes (#787). A list's toolbar line takes it, on the left, so nothing on the
+ * page changes while no width is changed: the wrapper that draws the toolbar (`CollectionView`,
+ * `ListScreen`, Runs) wraps the toolbar and the table in `ResetWidthsHost`, and puts
+ * `ResetWidthsSlot` first in the toolbar's line. A toolbar whose controls are in rows of their own
+ * (a search over tabs) puts a slot first in its row of controls, and the wrapper's slot is then
+ * only a fallback. The first table in a host takes the slot. A table
+ * with no host, or whose host draws no slot, has a line of its own above its headings, only while
+ * the button shows: an inset or framed table, a model's columns, the kit page.
+ */
+interface Host {
+  /** The slot a toolbar's own row offers, or else the one its wrapper offers. */
+  slot: HTMLElement | null;
+  setSlot: (slot: HTMLElement | null) => void;
+  setFallback: (slot: HTMLElement | null) => void;
+  owner: string | undefined;
+  claim: (owner: string) => void;
+  release: (owner: string) => void;
+}
+const HostContext = createContext<Host | null>(null);
+
+export function ResetWidthsHost({ children }: { children: ReactNode }) {
+  const [own, setSlot] = useState<HTMLElement | null>(null);
+  const [fallback, setFallback] = useState<HTMLElement | null>(null);
+  const slot = own ?? fallback;
+  const [owner, setOwner] = useState<string | undefined>();
+  const claim = useCallback(
+    (one: string) => setOwner((was) => (was === undefined ? one : was)),
+    [],
+  );
+  const release = useCallback(
+    (one: string) => setOwner((was) => (was === one ? undefined : was)),
+    [],
+  );
+  const host = useMemo(
+    () => ({ slot, setSlot, setFallback, owner, claim, release }),
+    [slot, owner, claim, release],
+  );
+  return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
+}
+
+/**
+ * The place in a toolbar's line where a table's **Reset widths** shows. It draws no box of its own,
+ * so the line is the same while the button is not there.
+ */
+export function ResetWidthsSlot({ fallback = false }: { fallback?: boolean }) {
+  const host = useContext(HostContext);
+  return (
+    <span
+      ref={fallback ? host?.setFallback : host?.setSlot}
+      data-reset-widths-slot=""
+      className="contents"
+    />
+  );
+}
+
+/**
+ * **Reset widths**, for a table whose columns a person can resize: in its host's toolbar when there
+ * is one, else on a line of its own above the headings, at the left with the first column. It
+ * shows once a width was changed. Pressed, the focus goes to the first column's handle, which
+ * stays, and not to the top of the page. Under 640 px there are no handles, and no button.
+ */
+export function ResetWidths({
+  changed,
+  onReset,
+  table,
+  inset = "px-4 md:px-6",
+  own = false,
+}: {
+  /** A width was changed: the button shows. */
+  changed: boolean;
+  onReset: () => void;
+  /** The table, for its first handle. */
+  table: RefObject<HTMLElement | null>;
+  /** The left padding of the table's first cells, so the line's button lines up with their text. */
+  inset?: string;
+  /** Always on its own line, whatever host it is in: a table inside a page's part. */
+  own?: boolean;
+}) {
+  const outer = useContext(HostContext);
+  const host = own ? null : outer;
+  const me = useId();
+  const claim = host?.claim;
+  const release = host?.release;
+  useLayoutEffect(() => {
+    if (!claim || !release) return;
+    claim(me);
+    return () => release(me);
+  }, [claim, release, me]);
+  if (!changed) return null;
+  const button = (
+    <Button
+      size="small"
+      variant="quiet"
+      onClick={() => {
+        table.current?.querySelector<HTMLElement>("[data-resize-handle]")?.focus();
+        onReset();
+      }}
+    >
+      Reset widths
+    </Button>
+  );
+  if (host?.slot && host.owner === me) {
+    return createPortal(
+      <span data-reset-widths="" className="inline-flex items-center max-sm:hidden">
+        {button}
+      </span>,
+      host.slot,
+    );
+  }
+  return (
+    <div data-reset-widths="" className={`flex items-center pt-2 pb-1 max-sm:hidden ${inset}`}>
+      {button}
     </div>
   );
 }

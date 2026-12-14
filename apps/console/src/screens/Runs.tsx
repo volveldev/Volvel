@@ -18,6 +18,7 @@ import { useAddressBox } from "../kit/addressBox.ts";
 import { useArrivals } from "../kit/arrivals.ts";
 import { type BatchAnswer, inSlices, leftAlone, useBatch } from "../kit/BatchResult.tsx";
 import { useMay, useMayEach } from "../kit/Can.tsx";
+import { ResetWidthsHost, ResetWidthsSlot } from "../kit/columnWidths.tsx";
 import { CopyIcon, Identifier } from "../kit/copy.tsx";
 import {
   type DataColumn,
@@ -925,382 +926,388 @@ export function RunsWorkbench({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-2 border-line border-b px-4 py-3 md:px-6">
-        <RunsHeading
-          pipeline={pipeline}
-          state={
-            <p className="m-0 min-w-64 max-w-xl truncate lg:flex-1 lg:basis-64 text-meta text-ink-muted">
-              {pipeline
-                ? "Each run of this pipeline's models: a run is one request to run one model or several."
-                : "Scripts, flows and models that ran here; a flow's steps are part of its run, and a model's run is a request to run one model or several."}
-              {list.data?.keptDays
-                ? ` Kept ${list.data.keptDays} day${list.data.keptDays === 1 ? "" : "s"}.`
-                : ""}
-              {!streaming && list.updatedAt ? (
-                <>
-                  {" "}
-                  Updated {hm(list.updatedAt)}
-                  {live ? ", asked again every 5 s." : "."}
-                </>
-              ) : null}
-            </p>
-          }
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="search"
-                aria-label="Search"
-                placeholder="A path, a run ID, a tag or an error"
-                value={typed}
-                onChange={(event) => setTyped(event.currentTarget.value)}
-                className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm w-full sm:w-64"
-              />
-              {pipeline ? null : (
+    <ResetWidthsHost>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-col gap-2 border-line border-b px-4 py-3 md:px-6">
+          <RunsHeading
+            pipeline={pipeline}
+            state={
+              <p className="m-0 min-w-64 max-w-xl truncate lg:flex-1 lg:basis-64 text-meta text-ink-muted">
+                {pipeline
+                  ? "Each run of this pipeline's models: a run is one request to run one model or several."
+                  : "Scripts, flows and models that ran here; a flow's steps are part of its run, and a model's run is a request to run one model or several."}
+                {list.data?.keptDays
+                  ? ` Kept ${list.data.keptDays} day${list.data.keptDays === 1 ? "" : "s"}.`
+                  : ""}
+                {!streaming && list.updatedAt ? (
+                  <>
+                    {" "}
+                    Updated {hm(list.updatedAt)}
+                    {live ? ", asked again every 5 s." : "."}
+                  </>
+                ) : null}
+              </p>
+            }
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="search"
+                  aria-label="Search"
+                  placeholder="A path, a run ID, a tag or an error"
+                  value={typed}
+                  onChange={(event) => setTyped(event.currentTarget.value)}
+                  className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm w-full sm:w-64"
+                />
+                {pipeline ? null : (
+                  <select
+                    aria-label="Kind"
+                    value={kind}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      setUrl({ kind: value === "all" ? undefined : value });
+                    }}
+                    className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
+                  >
+                    <option value="all">Scripts, flows and models</option>
+                    <option value="script">Scripts</option>
+                    <option value="flow">Flows</option>
+                    <option value="model">Models</option>
+                  </select>
+                )}
                 <select
-                  aria-label="Kind"
-                  value={kind}
+                  aria-label="When"
+                  value={hours}
                   onChange={(event) => {
                     const value = event.currentTarget.value;
-                    setUrl({ kind: value === "all" ? undefined : value });
+                    // Between starts from the last day, so there is a window to change at once.
+                    setUrl(
+                      value === "between"
+                        ? {
+                            when: value,
+                            from: url.from ?? new Date(Date.now() - 24 * 3_600_000).toISOString(),
+                          }
+                        : { when: value, from: undefined, to: undefined },
+                    );
                   }}
                   className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
                 >
-                  <option value="all">Scripts, flows and models</option>
-                  <option value="script">Scripts</option>
-                  <option value="flow">Flows</option>
-                  <option value="model">Models</option>
+                  {WINDOWS.map((one) => (
+                    <option key={one.value} value={one.value}>
+                      {one.label}
+                    </option>
+                  ))}
                 </select>
-              )}
-              <select
-                aria-label="When"
-                value={hours}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  // Between starts from the last day, so there is a window to change at once.
-                  setUrl(
-                    value === "between"
-                      ? {
-                          when: value,
-                          from: url.from ?? new Date(Date.now() - 24 * 3_600_000).toISOString(),
-                        }
-                      : { when: value, from: undefined, to: undefined },
-                  );
-                }}
-                className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-              >
-                {WINDOWS.map((one) => (
-                  <option key={one.value} value={one.value}>
-                    {one.label}
-                  </option>
-                ))}
-              </select>
-              {between ? (
-                <>
-                  <label className="flex items-center gap-1.5 text-meta text-ink-muted">
-                    From
-                    <input
-                      type="datetime-local"
-                      value={toField(from ?? undefined)}
-                      onChange={(event) => setUrl({ from: fromField(event.currentTarget.value) })}
-                      className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-                    />
-                  </label>
-                  <label className="flex items-center gap-1.5 text-meta text-ink-muted">
-                    To
-                    <input
-                      type="datetime-local"
-                      value={toField(until)}
-                      onChange={(event) => setUrl({ to: fromField(event.currentTarget.value) })}
-                      className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-                    />
-                  </label>
-                </>
-              ) : null}
-            </div>
-          }
-        />
-        {backwards ? <Notice tone="danger">The end is before the start.</Notice> : null}
-        <div className="flex flex-wrap items-center gap-3">
-          <FilterChips
-            label="Status"
-            value={status}
-            onChange={(next) => setUrl({ status: next === "all" ? undefined : next })}
-            options={FILTERS.map(({ value, label, states }) => ({
-              value,
-              label,
-              count:
-                value === "all" ? total : states.reduce((sum, one) => sum + (counts[one] ?? 0), 0),
-            }))}
-          />
-          {url.target ? (
-            <button
-              type="button"
-              onClick={() => setUrl({ target: undefined })}
-              aria-label={`Stop showing only runs of ${url.target}`}
-              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
-            >
-              Of <Mono>{url.target}</Mono> <X aria-hidden="true" size={14} />
-            </button>
-          ) : null}
-          {url.folder && !pipeline ? (
-            <button
-              type="button"
-              onClick={() => setUrl({ folder: undefined })}
-              aria-label={`Stop showing only runs in the pipeline ${url.folder}`}
-              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
-            >
-              In the pipeline <Mono>{url.folder}</Mono> <X aria-hidden="true" size={14} />
-            </button>
-          ) : null}
-          {url.table ? (
-            <button
-              type="button"
-              onClick={() => setUrl({ table: undefined })}
-              aria-label={`Stop showing only runs that write ${url.table}`}
-              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
-            >
-              Writing <Mono>{url.table}</Mono> <X aria-hidden="true" size={14} />
-            </button>
-          ) : null}
-          {tags.map((one) => (
-            <button
-              key={one}
-              type="button"
-              onClick={() => setUrl({ tag: tags.filter((other) => other !== one) })}
-              aria-label={`Stop showing only runs tagged ${one}`}
-              className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
-            >
-              Tagged <Mono>{one}</Mono> <X aria-hidden="true" size={14} />
-            </button>
-          ))}
-          <span className="ml-auto flex items-center gap-2">
-            {/* It cancels queued script runs: under another state or kind it would act on rows not shown. */}
-            {queued > 0 &&
-            (status === "all" || status === "queued") &&
-            kind !== "flow" &&
-            kind !== "model" &&
-            may("run:write") ? (
-              <Button size="small" onClick={cancelQueued}>
-                Cancel {queued} queued
-              </Button>
-            ) : null}
-            {inProgress > 0 && (may("run:write") || may("flow_run:write")) ? (
-              <Button size="small" onClick={() => setCancelOlder(true)}>
-                Cancel by age…
-              </Button>
-            ) : null}
-            <ColumnsMenu
-              columns={columns.slice(1).map((column) => ({
-                key: column.key ?? column.header,
-                label: column.header,
-              }))}
-              shown={url.cols.length > 0 ? url.cols : undefined}
-              onChange={(next) => setUrl({ cols: next ?? [] })}
-            />
-            <DensityMenu density={density} onChange={setDensity} />
-            {pipeline ? null : (
-              <ViewsMenu
-                tenantId={tenantOf(root)}
-                workspaceId={workspaceOf(root)}
-                list="runs"
-                omit={["run"]}
-                density={{ value: density, set: setDensity }}
-              />
-            )}
-          </span>
-        </div>
-      </div>
-
-      <CancelOlder
-        kinds={[
-          ...(may("flow_run:write") ? (["flow"] as const) : []),
-          ...(may("run:write") ? (["script"] as const) : []),
-        ]}
-        open={cancelOlder}
-        onClose={() => setCancelOlder(false)}
-        root={root}
-        // The window of time is left out: the runs asked for are those older than a length, however old.
-        scope={narrowedBy.filter(Boolean).join(", ")}
-        filters={{
-          ...(url.target ? { target: url.target } : {}),
-          ...(search ? { q: search } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
-        }}
-        done={refresh}
-      />
-      <RetryOnVersion
-        open={retryOn !== undefined}
-        onClose={() => setRetryOn(undefined)}
-        root={root}
-        id={retryOn?.id ?? ""}
-        flow={retryOn?.target ?? ""}
-        failed={retryOn?.state === "failed"}
-        started={(next) => {
-          notify.success("Started again.", {
-            action: { label: "Open it", onClick: () => navigate(`${link}/runs/${next}`) },
-          });
-          refresh();
-        }}
-      />
-      <MasterDetail
-        fill
-        inspector={
-          selected ? (
-            <Inspector
-              open
-              label="The chosen run"
-              subject={`${selected}:${openings}`}
-              title={picked?.target ?? "Run"}
-              eyebrow="Run"
-              onClose={() => setUrl({ run: undefined })}
-            >
-              {missing ? (
-                <p className="m-0 text-ink-muted">
-                  No run has this ID.{" "}
-                  <button
-                    type="button"
-                    className="text-action underline-offset-2 hover:underline"
-                    onClick={() => setUrl({ run: undefined })}
-                  >
-                    Back to the list
-                  </button>
-                </p>
-              ) : looked.error && !picked ? (
-                <ErrorState error={looked.error} onRetry={looked.reload} />
-              ) : !picked && pipelineRun.data ? (
-                <PipelineRunPanel root={root} link={link} id={selected} />
-              ) : !picked && flowRun.data ? (
-                <Notice tone="info">
-                  This flow run is not in the list: it may have started before the time shown, or be
-                  one that another flow started.{" "}
-                  <Link to={`${link}/runs/${selected}`}>Open the flow run</Link>
-                </Notice>
-              ) : !picked && stepRun.data ? (
-                <div className="flex flex-col gap-3">
-                  {stepRun.data.trigger.type === "flow" && stepRun.data.trigger.flowRunId ? (
-                    <Notice tone="info">
-                      A step of a flow run.{" "}
-                      <Link
-                        to={`${link}/runs/${stepRun.data.trigger.flowRunId}${stepRun.data.trigger.node ? `?step=${encodeURIComponent(stepRun.data.trigger.node)}` : ""}`}
-                      >
-                        Open the flow run
-                      </Link>
-                    </Notice>
-                  ) : null}
-                  <ScriptRunPanel root={root} link={link} runId={selected as string} />
-                </div>
-              ) : !picked ? (
-                <Loading />
-              ) : picked.kind === "model" ? (
-                <PipelineRunPanel root={root} link={link} id={picked.id} />
-              ) : picked.kind === "flow" ? (
-                <FlowRunSummary run={picked} link={link} />
-              ) : (
-                <ScriptRunPanel root={root} link={link} runId={selected} />
-              )}
-            </Inspector>
-          ) : null
-        }
-      >
-        {arrivals.waiting > 0 ? (
-          // A pill over the list, below its header and batch bar: it moves nothing the reader is looking at.
-          <div className="relative layer-sticky flex h-0 shrink-0 translate-y-20 justify-center">
-            <Button
-              size="small"
-              variant="primary"
-              className="shadow-overlay"
-              onClick={() => {
-                arrivals.release();
-                const table = document.querySelector<HTMLElement>('[data-table="runs"]');
-                table?.scrollTo({ top: 0 });
-              }}
-            >
-              <ArrowUp aria-hidden="true" size={14} /> {arrivals.waiting} new run
-              {arrivals.waiting === 1 ? "" : "s"}
-            </Button>
-          </div>
-        ) : null}
-        <DataTable<Activity>
-          id="runs"
-          arriving={arrivals.arriving}
-          label="Runs"
-          fill
-          density={density}
-          columns={columns}
-          columnsShown={url.cols.length > 0 ? url.cols : undefined}
-          rows={arrivals.shown}
-          rowKey={(one) => one.id}
-          selected={selected}
-          onOpen={open}
-          href={(one) => pageOf(link, one)}
-          checked={checked}
-          onCheck={setChecked}
-          batch={(keys) =>
-            !mayAnyRun ? null : (
-              <>
-                <Button
-                  size="small"
-                  variant="danger"
-                  disabled={batch.busy}
-                  onClick={() => void cancelChecked([...keys])}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="small"
-                  disabled={batch.busy}
-                  onClick={() => void againChecked([...keys])}
-                >
-                  <RotateCcw aria-hidden="true" size={14} /> Run again
-                </Button>
-              </>
-            )
-          }
-          sort={sort}
-          onSort={(next) => setUrl({ sort: next?.key, dir: next?.dir })}
-          actions={actionsOf}
-          error={list.error?.message ?? moreError}
-          onRetry={() => (list.error ? list.reload() : void loadMore())}
-          refreshing={list.loading && Boolean(list.data)}
-          empty={
-            pipeline && hours === "all"
-              ? {
-                  title: "This pipeline has not run yet",
-                  text: "Its runs show here once a schedule, a change or Run starts one.",
-                }
-              : { title: "Nothing ran in this time" }
-          }
-          filtered={
-            filtered
-              ? {
-                  onClear: () => {
-                    setTyped("");
-                    setUrl({
-                      status: undefined,
-                      q: undefined,
-                      tag: [],
-                      target: undefined,
-                      folder: undefined,
-                      table: undefined,
-                    });
-                  },
-                }
-              : undefined
-          }
-          footer={
-            next ? (
-              <div className="flex justify-center">
-                <Button onClick={loadMore} disabled={loadingMore}>
-                  {loadingMore ? "Loading…" : "Load more"}
-                </Button>
+                {between ? (
+                  <>
+                    <label className="flex items-center gap-1.5 text-meta text-ink-muted">
+                      From
+                      <input
+                        type="datetime-local"
+                        value={toField(from ?? undefined)}
+                        onChange={(event) => setUrl({ from: fromField(event.currentTarget.value) })}
+                        className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-meta text-ink-muted">
+                      To
+                      <input
+                        type="datetime-local"
+                        value={toField(until)}
+                        onChange={(event) => setUrl({ to: fromField(event.currentTarget.value) })}
+                        className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
+                      />
+                    </label>
+                  </>
+                ) : null}
               </div>
+            }
+          />
+          {backwards ? <Notice tone="danger">The end is before the start.</Notice> : null}
+          <div className="flex flex-wrap items-center gap-3">
+            {/* The list's Reset widths, once a width is changed (#787). */}
+            <ResetWidthsSlot />
+            <FilterChips
+              label="Status"
+              value={status}
+              onChange={(next) => setUrl({ status: next === "all" ? undefined : next })}
+              options={FILTERS.map(({ value, label, states }) => ({
+                value,
+                label,
+                count:
+                  value === "all"
+                    ? total
+                    : states.reduce((sum, one) => sum + (counts[one] ?? 0), 0),
+              }))}
+            />
+            {url.target ? (
+              <button
+                type="button"
+                onClick={() => setUrl({ target: undefined })}
+                aria-label={`Stop showing only runs of ${url.target}`}
+                className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
+              >
+                Of <Mono>{url.target}</Mono> <X aria-hidden="true" size={14} />
+              </button>
+            ) : null}
+            {url.folder && !pipeline ? (
+              <button
+                type="button"
+                onClick={() => setUrl({ folder: undefined })}
+                aria-label={`Stop showing only runs in the pipeline ${url.folder}`}
+                className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
+              >
+                In the pipeline <Mono>{url.folder}</Mono> <X aria-hidden="true" size={14} />
+              </button>
+            ) : null}
+            {url.table ? (
+              <button
+                type="button"
+                onClick={() => setUrl({ table: undefined })}
+                aria-label={`Stop showing only runs that write ${url.table}`}
+                className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
+              >
+                Writing <Mono>{url.table}</Mono> <X aria-hidden="true" size={14} />
+              </button>
+            ) : null}
+            {tags.map((one) => (
+              <button
+                key={one}
+                type="button"
+                onClick={() => setUrl({ tag: tags.filter((other) => other !== one) })}
+                aria-label={`Stop showing only runs tagged ${one}`}
+                className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
+              >
+                Tagged <Mono>{one}</Mono> <X aria-hidden="true" size={14} />
+              </button>
+            ))}
+            <span className="ml-auto flex items-center gap-2">
+              {/* It cancels queued script runs: under another state or kind it would act on rows not shown. */}
+              {queued > 0 &&
+              (status === "all" || status === "queued") &&
+              kind !== "flow" &&
+              kind !== "model" &&
+              may("run:write") ? (
+                <Button size="small" onClick={cancelQueued}>
+                  Cancel {queued} queued
+                </Button>
+              ) : null}
+              {inProgress > 0 && (may("run:write") || may("flow_run:write")) ? (
+                <Button size="small" onClick={() => setCancelOlder(true)}>
+                  Cancel by age…
+                </Button>
+              ) : null}
+              <ColumnsMenu
+                columns={columns.slice(1).map((column) => ({
+                  key: column.key ?? column.header,
+                  label: column.header,
+                }))}
+                shown={url.cols.length > 0 ? url.cols : undefined}
+                onChange={(next) => setUrl({ cols: next ?? [] })}
+              />
+              <DensityMenu density={density} onChange={setDensity} />
+              {pipeline ? null : (
+                <ViewsMenu
+                  tenantId={tenantOf(root)}
+                  workspaceId={workspaceOf(root)}
+                  list="runs"
+                  omit={["run"]}
+                  density={{ value: density, set: setDensity }}
+                />
+              )}
+            </span>
+          </div>
+        </div>
+
+        <CancelOlder
+          kinds={[
+            ...(may("flow_run:write") ? (["flow"] as const) : []),
+            ...(may("run:write") ? (["script"] as const) : []),
+          ]}
+          open={cancelOlder}
+          onClose={() => setCancelOlder(false)}
+          root={root}
+          // The window of time is left out: the runs asked for are those older than a length, however old.
+          scope={narrowedBy.filter(Boolean).join(", ")}
+          filters={{
+            ...(url.target ? { target: url.target } : {}),
+            ...(search ? { q: search } : {}),
+            ...(tags.length > 0 ? { tags } : {}),
+          }}
+          done={refresh}
+        />
+        <RetryOnVersion
+          open={retryOn !== undefined}
+          onClose={() => setRetryOn(undefined)}
+          root={root}
+          id={retryOn?.id ?? ""}
+          flow={retryOn?.target ?? ""}
+          failed={retryOn?.state === "failed"}
+          started={(next) => {
+            notify.success("Started again.", {
+              action: { label: "Open it", onClick: () => navigate(`${link}/runs/${next}`) },
+            });
+            refresh();
+          }}
+        />
+        <MasterDetail
+          fill
+          inspector={
+            selected ? (
+              <Inspector
+                open
+                label="The chosen run"
+                subject={`${selected}:${openings}`}
+                title={picked?.target ?? "Run"}
+                eyebrow="Run"
+                onClose={() => setUrl({ run: undefined })}
+              >
+                {missing ? (
+                  <p className="m-0 text-ink-muted">
+                    No run has this ID.{" "}
+                    <button
+                      type="button"
+                      className="text-action underline-offset-2 hover:underline"
+                      onClick={() => setUrl({ run: undefined })}
+                    >
+                      Back to the list
+                    </button>
+                  </p>
+                ) : looked.error && !picked ? (
+                  <ErrorState error={looked.error} onRetry={looked.reload} />
+                ) : !picked && pipelineRun.data ? (
+                  <PipelineRunPanel root={root} link={link} id={selected} />
+                ) : !picked && flowRun.data ? (
+                  <Notice tone="info">
+                    This flow run is not in the list: it may have started before the time shown, or
+                    be one that another flow started.{" "}
+                    <Link to={`${link}/runs/${selected}`}>Open the flow run</Link>
+                  </Notice>
+                ) : !picked && stepRun.data ? (
+                  <div className="flex flex-col gap-3">
+                    {stepRun.data.trigger.type === "flow" && stepRun.data.trigger.flowRunId ? (
+                      <Notice tone="info">
+                        A step of a flow run.{" "}
+                        <Link
+                          to={`${link}/runs/${stepRun.data.trigger.flowRunId}${stepRun.data.trigger.node ? `?step=${encodeURIComponent(stepRun.data.trigger.node)}` : ""}`}
+                        >
+                          Open the flow run
+                        </Link>
+                      </Notice>
+                    ) : null}
+                    <ScriptRunPanel root={root} link={link} runId={selected as string} />
+                  </div>
+                ) : !picked ? (
+                  <Loading />
+                ) : picked.kind === "model" ? (
+                  <PipelineRunPanel root={root} link={link} id={picked.id} />
+                ) : picked.kind === "flow" ? (
+                  <FlowRunSummary run={picked} link={link} />
+                ) : (
+                  <ScriptRunPanel root={root} link={link} runId={selected} />
+                )}
+              </Inspector>
             ) : null
           }
-        />
-      </MasterDetail>
-      {batch.dialog}
-    </div>
+        >
+          {arrivals.waiting > 0 ? (
+            // A pill over the list, below its header and batch bar: it moves nothing the reader is looking at.
+            <div className="relative layer-sticky flex h-0 shrink-0 translate-y-20 justify-center">
+              <Button
+                size="small"
+                variant="primary"
+                className="shadow-overlay"
+                onClick={() => {
+                  arrivals.release();
+                  const table = document.querySelector<HTMLElement>('[data-table="runs"]');
+                  table?.scrollTo({ top: 0 });
+                }}
+              >
+                <ArrowUp aria-hidden="true" size={14} /> {arrivals.waiting} new run
+                {arrivals.waiting === 1 ? "" : "s"}
+              </Button>
+            </div>
+          ) : null}
+          <DataTable<Activity>
+            id="runs"
+            arriving={arrivals.arriving}
+            label="Runs"
+            fill
+            density={density}
+            columns={columns}
+            columnsShown={url.cols.length > 0 ? url.cols : undefined}
+            rows={arrivals.shown}
+            rowKey={(one) => one.id}
+            selected={selected}
+            onOpen={open}
+            href={(one) => pageOf(link, one)}
+            checked={checked}
+            onCheck={setChecked}
+            batch={(keys) =>
+              !mayAnyRun ? null : (
+                <>
+                  <Button
+                    size="small"
+                    variant="danger"
+                    disabled={batch.busy}
+                    onClick={() => void cancelChecked([...keys])}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={batch.busy}
+                    onClick={() => void againChecked([...keys])}
+                  >
+                    <RotateCcw aria-hidden="true" size={14} /> Run again
+                  </Button>
+                </>
+              )
+            }
+            sort={sort}
+            onSort={(next) => setUrl({ sort: next?.key, dir: next?.dir })}
+            actions={actionsOf}
+            error={list.error?.message ?? moreError}
+            onRetry={() => (list.error ? list.reload() : void loadMore())}
+            refreshing={list.loading && Boolean(list.data)}
+            empty={
+              pipeline && hours === "all"
+                ? {
+                    title: "This pipeline has not run yet",
+                    text: "Its runs show here once a schedule, a change or Run starts one.",
+                  }
+                : { title: "Nothing ran in this time" }
+            }
+            filtered={
+              filtered
+                ? {
+                    onClear: () => {
+                      setTyped("");
+                      setUrl({
+                        status: undefined,
+                        q: undefined,
+                        tag: [],
+                        target: undefined,
+                        folder: undefined,
+                        table: undefined,
+                      });
+                    },
+                  }
+                : undefined
+            }
+            footer={
+              next ? (
+                <div className="flex justify-center">
+                  <Button onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? "Loading…" : "Load more"}
+                  </Button>
+                </div>
+              ) : null
+            }
+          />
+        </MasterDetail>
+        {batch.dialog}
+      </div>
+    </ResetWidthsHost>
   );
 }
 

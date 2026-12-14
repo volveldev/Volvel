@@ -41,6 +41,12 @@ The list has a description line ("Code this workspace runs. Each script declares
 
 A narrow window drops **Uses** first, then **Last run**.
 
+### Folders
+
+The list shows the scripts in the workspace's folders. A folder is a part of a path: the script `inventory/check` is in the folder `inventory`. Each folder is a row with its icon, its title, its path and the number of scripts in it. A folder without a title shows the last part of its path. A folder that holds no scripts is not in the list. The scripts that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the scripts that match in their folders, and it finds a script by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New script here**.
+
 ### The inspector
 
 Choosing a row opens the inspector, titled with the path and headed **Script**. Its footer has three buttons:

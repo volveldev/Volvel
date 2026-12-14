@@ -4,6 +4,7 @@ import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
+import { ResetWidthsSlot } from "../kit/columnWidths.tsx";
 import { FilterChips, Inspector, KeyValues, SectionLabel } from "../kit/layout.tsx";
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
 import { consoleLink, kindName, objectHref } from "../kit/objects.tsx";
@@ -123,7 +124,13 @@ export function toolbarOf(framed: Framed | undefined, own?: ReactNode): ReactNod
   if (!framed && !own) return undefined;
   return (
     <div className="flex flex-col gap-2">
-      {own ? <div className="flex flex-wrap items-center gap-2">{own}</div> : null}
+      {/* A table's Reset widths goes first in the row of controls, not before the tabs (#787). */}
+      {own ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <ResetWidthsSlot />
+          {own}
+        </div>
+      ) : null}
       {framed?.tabs}
     </div>
   );

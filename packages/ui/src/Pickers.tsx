@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useId } from "react";
+import { iconClassesOf } from "./Button.tsx";
 
 export interface SegmentOption<Value extends string> {
   value: Value;
@@ -108,8 +109,7 @@ export function DateStepper({
     day: "numeric",
     ...(value.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}),
   });
-  const arrow =
-    "inline-flex size-8 items-center justify-center rounded-control border border-line-control bg-surface text-ink hover:bg-sunken disabled:opacity-50 disabled:pointer-events-none";
+  const arrow = iconClassesOf("quiet", "medium");
   return (
     <fieldset className="m-0 flex min-w-0 items-center gap-2 border-0 p-0">
       <legend className="sr-only">{label}</legend>
