@@ -433,6 +433,24 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   },
                 ),
               ),
+              consoleMoved: Type.Optional(
+                Type.Array(
+                  Type.Object({
+                    kind: Type.String(),
+                    key: Type.String(),
+                    from: Type.String({ description: "A path it had, which still answers." }),
+                    to: Type.String({ description: "The path it has in the console." }),
+                    drafted: Type.Boolean({ description: "Moved by a draft not deployed yet." }),
+                  }),
+                  {
+                    description:
+                      "The console's own resources that have a new path, by a folder's move or a " +
+                      "rename, while their old paths answer (90 days), or in a draft not deployed " +
+                      "yet. The repository's code may name an old path: `volvel pull` lists each " +
+                      "line that does, as the move's review does.",
+                  },
+                ),
+              ),
               drafts: Type.Array(
                 Type.Object({
                   path: Type.String(),
@@ -512,7 +530,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const pending = withDrafts
           ? await db
               .selectFrom("resource_draft")
-              .select(["key", "path", "body"])
+              .select(["key", "path", "body", "deleted"])
               .where("workspace_id", "=", workspace.id)
               .execute()
           : [];
@@ -537,8 +555,47 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             },
           ];
         });
+        // The console's own resources with a new path: the repository's code may say an old one,
+        // which answers only while its alias lasts. A draft that moves one says where it goes.
+        const ownRows = await db
+          .selectFrom("resource")
+          .select(["id", "key", "path", "kind"])
+          .where("workspace_id", "=", workspace.id)
+          .where("ownership", "=", "ui")
+          .where("path", "not like", "core/%")
+          .execute();
+        const aliases = await db
+          .selectFrom("resource_alias")
+          .select(["path", "resource_id"])
+          .where("workspace_id", "=", workspace.id)
+          .where("expires_at", ">", new Date())
+          .orderBy("path")
+          .execute();
+        const ownDrafts = new Map(
+          pending
+            .filter((draft) => !keepsRepository(draft.body))
+            .map((draft) => [draft.key, draft] as const),
+        );
+        const consoleMoved = ownRows.flatMap((row) => {
+          const draft = ownDrafts.get(row.key);
+          if (draft?.deleted) return [];
+          const to = draft?.path ?? row.path;
+          const from = new Set([
+            ...aliases.filter((alias) => alias.resource_id === row.id).map((alias) => alias.path),
+            row.path,
+          ]);
+          from.delete(to);
+          return [...from].map((path) => ({
+            kind: row.kind,
+            key: row.key,
+            from: path,
+            to,
+            drafted: to !== row.path,
+          }));
+        });
         return {
           ...(moved.length > 0 ? { moved } : {}),
+          ...(consoleMoved.length > 0 ? { consoleMoved } : {}),
           inCode: inCode
             .filter((row) => row.meta.inCode !== undefined)
             .map((row) => ({

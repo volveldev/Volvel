@@ -10,7 +10,7 @@ import {
 } from "@volvel/control-plane/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { buildRepository } from "./build.js";
-import { movedLines, movedReport } from "./moved.js";
+import { movedLines, movedReport, ofConsole } from "./moved.js";
 
 /**
  * Moving Fernhill's `inventory` to `stock` (#765, decision 0031 §8 and §9): one batch of drafts
@@ -214,8 +214,29 @@ test("moving inventory to stock: the review, one batch, one deploy, and the repo
       write: 'path: "stock/quote", key: "inventory/quote"',
     }),
   );
-  const report = await movedReport(FERNHILL, listed);
+  // The console's own resources that moved are said too, and the pull lists each line of the
+  // repository's code that the review listed, whoever keeps the resource it names (#829).
+  const own = files.body.consoleMoved as Any[];
+  expect(own).toContainEqual({
+    kind: "flow",
+    key: "inventory/reorder",
+    from: "inventory/reorder",
+    to: "stock/reorder",
+    drafted: false,
+  });
+  expect(own.map((one) => one.from)).not.toContain("inventory/quote");
+  const every = await movedLines(FERNHILL, [...listed, ...ofConsole(own)]);
+  expect(said.lines.length).toBeGreaterThan(lines.length);
+  for (const line of said.lines as Any[]) {
+    expect(every).toContainEqual(
+      expect.objectContaining({ file: line.file, line: line.line, from: line.from }),
+    );
+  }
+  const report = await movedReport(FERNHILL, listed, own);
   expect(report[0]).toContain("The console moved");
+  expect(report).toContainEqual(
+    expect.stringMatching(/^ {2}src\/scripts\.ts:\d+ {2}inventory\/low {2}write "stock\/low"$/),
+  );
   // Another file's reference to a moved script says its new path; the script's own line says the key too.
   expect(
     report.some((line) =>

@@ -46,22 +46,33 @@ The console moves the folder, and it cannot change your code. So the move has tw
    volvel pull --tenant fernhill --workspace sandbox
    ```
 
-   The pull writes the files of the folder at their new place, `platform/stock/`. Then it lists each line of your TypeScript that says a moved path, and what to write there:
+   The pull writes the files of the folder at their new place, `platform/stock/`. Then it lists each line of your TypeScript that says a moved path, and what to write there. These are the lines that the move's review listed. Some name a script that the repository defines. Others name a resource of the console, such as the event `inventory/low`:
 
    ```text
-   The console moved 6 resources that this repository defines. Change the repository to say the new paths, with the key, or a deploy is refused:
+   The console moved 9 resources that this repository defines or names. Change these lines to say the new paths:
      apps/front-desk/Stock.tsx:99  inventory/use  write "stock/use"
      src/apps.ts:209  inventory/reorder-line  write "stock/reorder-line"
+     src/apps.ts:720  inventory/reorder  write "stock/reorder"
      src/operations.ts:262  inventory/reorder-line  write "stock/reorder-line"
+     src/operations.ts:1587  inventory/reorder  write "stock/reorder"
+     src/operations.ts:1613  inventory/reorder  write "stock/reorder"
      src/scripts.ts:528  inventory/check  write path: "stock/check", key: "inventory/check"
+     src/scripts.ts:533  inventory/low  write "stock/low"
+     src/scripts.ts:544  inventory/low  write "stock/low"
      src/scripts.ts:564  inventory/reorder-line  write path: "stock/reorder-line", key: "inventory/reorder-line"
+     src/scripts.ts:570  inventory/low  write "stock/low"
+     src/scripts.ts:582  inventory/low  write "stock/low"
      src/scripts.ts:595  inventory/quote  write path: "stock/quote", key: "inventory/quote"
+     src/scripts.ts:609  inventory/approval-threshold  write "stock/approval-threshold"
+     src/scripts.ts:618  inventory/approval-threshold  write "stock/approval-threshold"
      src/scripts.ts:630  inventory/place-order  write path: "stock/place-order", key: "inventory/place-order"
      src/scripts.ts:674  inventory/record-refused  write path: "stock/record-refused", key: "inventory/record-refused"
      src/scripts.ts:698  inventory/use  write path: "stock/use", key: "inventory/use"
+   A deploy is refused until the repository says the new path and the key of each of the 6 resources that it defines.
+   A line that names a resource of the console works while its old path answers: for 90 days after the move is deployed.
    ```
 
-   If the old folder's files are files you wrote, the pull keeps them, and says `not in the console: a deploy of this folder would add it` for each. Delete them, because the pull wrote the console's copies in `platform/stock/`. Then pull again.
+   If a pull did not write the files of the old folder, `platform/inventory/`, the pull keeps them. It lists each one under `files were not overwritten`, such as `platform/inventory/low.event.yaml: moved in the console to stock/low. Delete this file`, and exits 1. Delete these files, or run the pull again with `--force` to delete them.
 2. Change each line as the list says. A line that defines a script gets the new path and the old path as its key:
 
    ```diff-ts title=src/scripts.ts

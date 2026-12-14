@@ -18,7 +18,7 @@ import {
 } from "@volvel/manifest";
 import { readRepositoryConfig } from "./build.js";
 import { CliError, type Io, loadSettings, locate, refusal, request } from "./cli.js";
-import { type MovedResource, movedReport } from "./moved.js";
+import { type ConsoleMovedResource, type MovedResource, movedReport } from "./moved.js";
 
 /** What the last pull wrote, by path under `platform/`. */
 export interface Pulled {
@@ -86,8 +86,11 @@ export interface PullReport {
   written: { path: string; how: "new" | "updated" }[];
   removed: string[];
   unchanged: number;
-  /** Changed here and not overwritten. */
-  kept: { path: string; why: string }[];
+  /**
+   * Changed here and not overwritten. `force` says whether `--force` takes the console's: a file
+   * no pull wrote, and the console has no resource for, is the repository's own, `--force` or not.
+   */
+  kept: { path: string; why: string; force: boolean }[];
 }
 
 /** Works out and does what a pull changes in `folder`. Exported for its tests. */
@@ -107,6 +110,11 @@ export async function pullInto(
     directory: string;
     files: { path: string; content: string; resource?: string }[];
   },
+  /**
+   * The resources the console moved or renamed: each path they had, and the path they have now.
+   * A file here at an old path is the resource before its move, not one a deploy would add.
+   */
+  moved: ReadonlyMap<string, string> = new Map(),
 ): Promise<PullReport> {
   const before = await readState(stateFile);
   // What another workspace's pull wrote says nothing about this one's files.
@@ -126,7 +134,13 @@ export async function pullInto(
     }
     const untouched = here === undefined || last[path] === sha(here);
     if (!untouched && !force) {
-      report.kept.push({ path, why: "changed here since it was pulled" });
+      report.kept.push({
+        path,
+        why: last[path]
+          ? "changed here since it was pulled"
+          : "changed in the console, and not the same here",
+        force: true,
+      });
       if (last[path]) next[path] = last[path];
       continue;
     }
@@ -136,21 +150,44 @@ export async function pullInto(
     next[path] = sha(writing);
     report.written.push({ path, how: here === undefined ? "new" : "updated" });
   }
+  // A file the repository keeps in this folder for a resource kept elsewhere (a docs folder's
+  // file, say) is written below with the others kept there: it is not one the console lacks.
+  const keptElsewhere = new Set(
+    (elsewhere?.files ?? []).map((file) => resolve(elsewhere?.directory ?? "", file.path)),
+  );
+  // Where the console has each resource now, by the file it has here: a file at the old path of a
+  // moved resource whose new file this pull holds is the resource before its move.
+  const wantedResources = new Set([...wanted.keys()].map(resourceOfFile));
+  const movedTo = (path: string) => {
+    const now = moved.get(resourceOfFile(path));
+    return now !== undefined && wantedResources.has(now) ? now : undefined;
+  };
   // What the console no longer has goes, unless it was changed here.
   for (const path of await walk(folder)) {
-    if (wanted.has(path)) continue;
+    if (wanted.has(path) || keptElsewhere.has(resolve(folder, path))) continue;
     const here = (await readText(join(folder, ...path.split("/")))) ?? "";
-    // Only a file a pull wrote is the pull's to remove, `--force` or not.
-    if (last[path] === sha(here) || (force && path in last)) {
+    const now = movedTo(path);
+    // Only a file a pull wrote is the pull's to remove, `--force` or not, but for a resource the
+    // console moved: its file at the old path is the console's, and `--force` takes the move.
+    if (last[path] === sha(here) || (force && (path in last || now !== undefined))) {
       await rm(join(folder, ...path.split("/")));
       report.removed.push(path);
-    } else {
+    } else if (now !== undefined) {
       report.kept.push({
         path,
-        why: last[path]
-          ? "removed in the console, and changed here since it was pulled"
-          : "not in the console: a deploy of this folder would add it",
+        why: `moved in the console to ${now}. Delete this file`,
+        force: true,
       });
+    } else {
+      report.kept.push(
+        last[path]
+          ? {
+              path,
+              why: "removed in the console, and changed here since it was pulled",
+              force: true,
+            }
+          : { path, why: "not in the console: a deploy of this folder would add it", force: false },
+      );
     }
   }
   const lastElsewhere = before?.workspace === workspace ? (before.elsewhere ?? {}) : {};
@@ -171,6 +208,7 @@ export async function pullInto(
         why: lastElsewhere[path]
           ? "changed here since it was pulled"
           : "changed in the console, and not the same here",
+        force: true,
       });
       if (resource) keptResources.add(resource);
       if (lastElsewhere[path]) nextElsewhere[path] = lastElsewhere[path];
@@ -197,6 +235,7 @@ export async function pullInto(
       report.kept.push({
         path: `/${path}`,
         why: "removed or moved in the console, and changed here since it was pulled",
+        force: true,
       });
       nextElsewhere[path] = lastElsewhere[path] as string;
     }
@@ -251,19 +290,22 @@ export async function pull(args: string[], io: Io): Promise<number> {
     settings.token,
   );
   if (reply.status !== 200) throw refusal(reply, "read the workspace's console resources");
-  const { files, elsewhere, drafts, bundleVersion, basis, inCode, moved } = reply.body as {
-    files: { path: string; content: string }[];
-    /** Not sent by a server from before files were kept anywhere. */
-    elsewhere?: { path: string; content: string; resource?: string }[];
-    drafts: { path: string; revision: number; deleted: boolean }[];
-    bundleVersion: number | null;
-    /** What each deployed resource is. Not sent by a server from before a deploy checked it. */
-    basis?: { path: string; hash: string }[];
-    /** Taken over from code in the console and possibly still defined there. Not sent by an older server. */
-    inCode?: { path: string; kind: string; file?: string }[];
-    /** The repository's resources the console moved with their folder. Not sent by an older server. */
-    moved?: MovedResource[];
-  };
+  const { files, elsewhere, drafts, bundleVersion, basis, inCode, moved, consoleMoved } =
+    reply.body as {
+      files: { path: string; content: string }[];
+      /** Not sent by a server from before files were kept anywhere. */
+      elsewhere?: { path: string; content: string; resource?: string }[];
+      drafts: { path: string; revision: number; deleted: boolean }[];
+      bundleVersion: number | null;
+      /** What each deployed resource is. Not sent by a server from before a deploy checked it. */
+      basis?: { path: string; hash: string }[];
+      /** Taken over from code in the console and possibly still defined there. Not sent by an older server. */
+      inCode?: { path: string; kind: string; file?: string }[];
+      /** The repository's resources the console moved with their folder. Not sent by an older server. */
+      moved?: MovedResource[];
+      /** The console's own resources with a new path. Not sent by an older server. */
+      consoleMoved?: ConsoleMovedResource[];
+    };
   const folder = join(directory, resources);
   // From the repository's root: a file in the folder, or one kept anywhere, written `/so`.
   const shown = (path: string) => (path.startsWith("/") ? path.slice(1) : `${resources}/${path}`);
@@ -275,6 +317,7 @@ export async function pull(args: string[], io: Io): Promise<number> {
     values.force === true,
     drafts,
     { directory, files: elsewhere ?? [] },
+    new Map([...(consoleMoved ?? []), ...(moved ?? [])].map((one) => [one.from, one.to])),
   );
   // What this pull took is what the repository has now: a deploy of it is not refused for the
   // console's changes that it brought in. A file kept as it is here took nothing.
@@ -317,16 +360,7 @@ export async function pull(args: string[], io: Io): Promise<number> {
       `${report.written.filter((one) => one.how === "updated").length} updated, ` +
       `${report.removed.length} removed, ${report.unchanged} unchanged.`,
   );
-  if (report.kept.length > 0) {
-    io.err(
-      [
-        `${report.kept.length} ${report.kept.length === 1 ? "file was" : "files were"} not overwritten:`,
-        ...report.kept.map((one) => `  ${shown(one.path)}: ${one.why}`),
-        "Keep your change, or run pull again with --force to take the console's.",
-      ].join("\n"),
-    );
-    return 1;
-  }
+  // What to change in the repository is said whatever was kept: it is what to do next.
   for (const one of (inCode ?? []).filter((one) => !left.has(one.path))) {
     io.err(
       `${one.path} (${one.kind}) was taken over in the console, and is still defined in code${
@@ -334,7 +368,22 @@ export async function pull(args: string[], io: Io): Promise<number> {
       }. Remove it from the TypeScript: until you do, a deploy is refused as defined twice, in the code and in ${resources}/.`,
     );
   }
-  for (const line of await movedReport(directory, moved ?? [])) io.err(line);
+  for (const line of await movedReport(directory, moved ?? [], consoleMoved ?? [])) io.err(line);
+  if (report.kept.length > 0) {
+    io.err(
+      [
+        `${report.kept.length} ${report.kept.length === 1 ? "file was" : "files were"} not overwritten:`,
+        ...report.kept.map((one) => `  ${shown(one.path)}: ${one.why}`),
+        // `--force` is offered only when it changes one of them.
+        report.kept.some((one) => one.force)
+          ? "Keep your change, or run pull again with --force to take the console's."
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+    return 1;
+  }
   if (files.length > 0) {
     io.out(
       `${resources}/ holds the workspace's whole set of console resources: a deploy of this repository replaces the set with it.`,

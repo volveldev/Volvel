@@ -56,19 +56,24 @@ By the end the tables, flows and other resources someone made in the console are
 
 ## What a pull removes
 
-A resource that has gone from the console is removed from `platform/` only if a pull wrote its file and you have not changed it since. A file you wrote yourself is never removed, with or without `--force`; the command lists it: `not in the console: a deploy of this folder would add it`. A file removed in the console and changed here is kept too.
+A resource that has gone from the console is removed from `platform/` only if a pull wrote its file and you have not changed it since. A file you wrote yourself is not removed, with or without `--force`. The command lists it: `not in the console: a deploy of this folder would add it`. A file removed in the console and changed here is kept too.
+
+A file at the old path of a resource that the console moved is different. If a pull did not write that file, the pull keeps it. The command says `moved in the console to stock/low. Delete this file`. With `--force`, the pull deletes the file. The pull writes the resource at its new path.
 
 ## Resources the console moved
 
-When someone moves a folder in the console, the resources in it move too. Some of them can be defined in your TypeScript. The console cannot change your code, so these resources stay the repository's at their new paths. A pull lists each line of code that still says an old path, and what to write:
+When someone moves a folder in the console, the resources in it move too. Some of them can be defined in your TypeScript. The console cannot change your code, so these resources stay the repository's at their new paths. Your code can also name a resource of the console, such as an event that a script publishes. A pull lists each line of code that says an old path, and what to write. It lists the same lines as the move's review in the console:
 
 ```text
-The console moved 6 resources that this repository defines. Change the repository to say the new paths, with the key, or a deploy is refused:
-  src/scripts.ts:12  inventory/quote  write path: "stock/quote", key: "inventory/quote"
-  src/apps.ts:40  inventory/reorder-line  write "stock/reorder-line"
+The console moved 9 resources that this repository defines or names. Change these lines to say the new paths:
+  src/apps.ts:209  inventory/reorder-line  write "stock/reorder-line"
+  src/scripts.ts:533  inventory/low  write "stock/low"
+  src/scripts.ts:595  inventory/quote  write path: "stock/quote", key: "inventory/quote"
+A deploy is refused until the repository says the new path and the key of each of the 6 resources that it defines.
+A line that names a resource of the console works while its old path answers: for 90 days after the move is deployed.
 ```
 
-Change these lines, then deploy. The key keeps each resource's history. Until the code says the new paths, a deploy is refused, so that it does not move the resources back. The old paths keep working for 90 days.
+Change these lines, then deploy. The key keeps each resource's history. A deploy is refused until the code says the new path of each resource that it defines. This stops a deploy that moves them back. The pull lists the lines when it keeps files too. See [Move a folder that holds scripts from TypeScript](../folders/move-a-folder-with-code).
 
 ## Resources the repository keeps elsewhere
 

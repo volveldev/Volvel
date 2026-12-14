@@ -7,6 +7,10 @@ import { join, relative, sep } from "node:path";
  * deploy of the repository that says them is refused until it says the new paths. `volvel pull`
  * lists each line of the repository's TypeScript that says a moved path, with what to write, as
  * `volvel upgrade` lists the approval edges it cannot rewrite, and each YAML file to move.
+ *
+ * The code may also name a resource the console keeps (`runFlow("inventory/reorder")`): such a
+ * line works while the old path answers, and is listed too (#829), so that the pull lists the
+ * same lines as the move's review.
  */
 
 /** A resource of the repository that the console moved, as `resource-files` says it. */
@@ -18,7 +22,22 @@ export interface MovedResource {
   file?: string | undefined;
   code: boolean;
   drafted: boolean;
+  /** The console's own resource, which the repository's code only names. */
+  console?: boolean;
 }
+
+/** One of the console's own resources with a new path, as `resource-files` says it. */
+export interface ConsoleMovedResource {
+  kind: string;
+  key: string;
+  from: string;
+  to: string;
+  drafted: boolean;
+}
+
+/** The console's own resources, said as moved resources that the repository only names. */
+export const ofConsole = (moved: readonly ConsoleMovedResource[]): MovedResource[] =>
+  moved.map((one) => ({ ...one, code: false, console: true }));
 
 /** A line that says a moved path, and what to write in its place. */
 export interface MovedLine {
@@ -82,6 +101,7 @@ export async function movedLines(
         // The line that gives the resource its path: in the file that defines it, at the top of
         // a `define…({` call, not a step or an action that names it.
         const definition =
+          !one.console &&
           (one.file === undefined || one.file === file) &&
           new RegExp(`\\bpath\\s*:\\s*${escaped(match[0])}`).test(line) &&
           all.slice(Math.max(0, index - 2), index + 1).some((near) => DEFINE.test(near));
@@ -102,7 +122,7 @@ export function movedFiles(
   moved: readonly MovedResource[],
 ): { file: string; to: string; key: string }[] {
   return moved.flatMap((one) => {
-    if (one.code || !one.file) return [];
+    if (one.code || one.console || !one.file) return [];
     const named = `/${one.from}.${one.kind}.yaml`;
     const to = one.file.endsWith(named)
       ? `${one.file.slice(0, -named.length)}/${one.to}.${one.kind}.yaml`
@@ -111,28 +131,53 @@ export function movedFiles(
   });
 }
 
-/** What `volvel pull` says about the resources the console moved, one line each. */
+const resources = (count: number) => (count === 1 ? "1 resource" : `${count} resources`);
+
+/**
+ * What `volvel pull` says about the resources the console moved, one line each: the repository's
+ * own, and the console's that a line of the repository's code names.
+ */
 export async function movedReport(
   directory: string,
   moved: readonly MovedResource[],
+  consoleMoved: readonly ConsoleMovedResource[] = [],
 ): Promise<string[]> {
-  if (moved.length === 0) return [];
-  const lines = await movedLines(directory, moved);
-  const files = movedFiles(moved);
+  const own = moved.filter((one) => !one.console);
+  // A path the repository defines is its own, whatever an alias of the console's says.
+  const defined = new Set(own.map((one) => one.from));
+  const all = [...own, ...ofConsole(consoleMoved).filter((one) => !defined.has(one.from))];
+  if (all.length === 0) return [];
+  const lines = await movedLines(directory, all);
+  const files = movedFiles(own);
+  const named = new Set(
+    lines.flatMap((line) => all.filter((one) => one.console && one.from === line.from)),
+  );
+  if (own.length === 0 && named.size === 0) return [];
+  const counted = new Set([...named].map((one) => one.key)).size;
   const out = [
-    `The console moved ${moved.length} ${moved.length === 1 ? "resource" : "resources"} that this repository defines. Change the repository to say the new ${moved.length === 1 ? "path" : "paths"}, with the key, or a deploy is refused:`,
+    `The console moved ${resources(own.length + counted)} that this repository defines or names. Change these lines to say the new paths:`,
   ];
   for (const one of lines) out.push(`  ${one.file}:${one.line}  ${one.from}  write ${one.write}`);
   for (const one of files)
     out.push(`  ${one.file}  move it to ${one.to}, and write key: ${one.key} in it`);
   const listed = new Set([...lines.map((one) => one.from), ...files.map((one) => one.file)]);
-  for (const one of moved) {
+  for (const one of own) {
     if (listed.has(one.from) || (one.file && listed.has(one.file))) continue;
     out.push(
       `  ${one.kind} ${one.from} is now ${one.to}: write path: "${one.to}", key: "${one.key}"${one.file ? ` in ${one.file}` : ""}`,
     );
   }
-  if (moved.some((one) => one.drafted)) {
+  if (own.length > 0) {
+    out.push(
+      `A deploy is refused until the repository says the new path and the key of ${own.length === 1 ? "the resource" : `each of the ${own.length} resources`} that it defines.`,
+    );
+  }
+  if (counted > 0) {
+    out.push(
+      "A line that names a resource of the console works while its old path answers: for 90 days after the move is deployed.",
+    );
+  }
+  if (own.some((one) => one.drafted) || [...named].some((one) => one.drafted)) {
     out.push("Some of these moves are drafts: they take effect when the drafts are deployed.");
   }
   return out;
