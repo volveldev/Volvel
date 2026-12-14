@@ -2,8 +2,7 @@
   "pages": [
     "administer/reference/screens/approvals",
     "administer/reference/screens/overview",
-    "console/reference/screens/build/resource-editor",
-    "console/reference/screens/build/resources"
+    "console/reference/screens/build/resource-editor"
   ],
   "words": ["administer/reference/screens/index", "console/reference/screens/build/index", "index"]
 }

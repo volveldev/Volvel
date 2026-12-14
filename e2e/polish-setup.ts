@@ -570,7 +570,10 @@ export const screens = (ctx: Polish) => [
   // The product's own documentation (phase 30): a page of the server, not of the console, with a
   // `main`, so the same measures (text over text, box in box) judge it. Its home, as pages move.
   ["the product's documentation", "/docs/"],
+  // All resources is the folder page (#766): the top of the workspace, and a folder. The polish
+  // tenant's flows `refunds/approve` and `refunds/review` are in the folder `refunds`.
   ["resources", `${ctx.ws}/resources`],
+  ["a folder page", `${ctx.ws}/resources/f/refunds`],
   ["workspace approvals", `${ctx.ws}/approvals`],
   ["git sync", `${ctx.ws}/git`],
   ["secrets", `${ctx.ws}/secrets`],

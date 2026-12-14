@@ -36,8 +36,10 @@ const folder = (path: string, title: string | null, more: object = {}) => ({
 });
 
 let asked: string[] = [];
+let workspaceType = "production";
 beforeEach(() => {
   asked = [];
+  workspaceType = "production";
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string) => {
     asked.push(address);
@@ -56,6 +58,8 @@ beforeEach(() => {
         top: { kinds: {} },
       });
     }
+    // The workspace: production unless a test says it is a dev one.
+    if (path === api) return Response.json({ type: workspaceType });
     return Response.json({ items: [] });
   });
 });
@@ -215,4 +219,27 @@ test("on a phone, rows are indented by two steps at most", async () => {
   expect(cell.textContent).toContain("…/d");
   expect(cell.textContent).toContain("a/b/c/d");
   expect(foldersAbove("a/b/c/d/e")).toHaveLength(4);
+});
+
+test("in a dev workspace a folder's ⋯ has the folder actions every folder has (#766)", async () => {
+  workspaceType = "dev";
+  show(<Harness />);
+  await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  fireEvent.click(screen.getByRole("button", { name: "Actions for the folder inventory" }));
+  const menu = await screen.findByRole("menu");
+  await waitFor(() =>
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "Open folder",
+      "New script here",
+      "Edit details…",
+      "Edit icon…",
+      "Move…",
+      "Rename…",
+      "Delete folder and everything in it…",
+    ]),
+  );
 });

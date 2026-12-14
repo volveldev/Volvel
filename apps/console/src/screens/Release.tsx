@@ -9,6 +9,7 @@ import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { Current } from "../kit/current.ts";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
+import { type FolderDeleteGroup, groupFolderDeletes } from "../kit/folderDelete.ts";
 import { type FolderMoveGroup, groupFolderMoves } from "../kit/folderMoves.ts";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -153,6 +154,10 @@ export const deleteDraftText = (row: Pick<DraftRow, "path" | "change" | "renamed
 export const moveDeleteText = (move: { from: string; to: string; rows: unknown[] }) =>
   `This deletes the ${move.rows.length} drafts that move ${move.from} to ${move.to}, and the drafts the move saved to change what names them. Each resource keeps its deployed path. A copy of each draft stays in its history.`;
 
+/** What deleting the drafts of a folder's deletion does, said before it is done (#766). */
+export const folderDeleteText = (group: { folder: string; rows: unknown[] }) =>
+  `This deletes the ${group.rows.length} drafts that delete ${group.folder} and everything in it. Each resource stays as it is deployed. A copy of each draft stays in its history.`;
+
 export type ReleaseStep = "review" | "deploy" | "promote";
 
 /**
@@ -281,6 +286,10 @@ function ReviewStep({
   );
   const verdict = preview.answer ?? preview.last;
   const batch = useBatch();
+  // The folders as deployed and as the drafts will make them: a folder that is in the first and
+  // not the second, with deletion drafts in it, is deleted whole, and shown as one group (#766).
+  const treeNow = useLoad<{ items: { path: string }[] }>(`${root}/folders?drafts=true`);
+  const treeThen = useLoad<{ items: { path: string }[] }>(`${root}/folders`);
   /** Deploys the chosen drafts, or every draft when none is chosen. */
   const deployNow = async () => {
     if (!preview.answer?.possible || busy) return;
@@ -360,7 +369,44 @@ function ReviewStep({
   const moveOf = new Map(
     moves.flatMap((move) => move.rows.map((row) => [row.path, move] as const)),
   );
-  const groups = [...new Set(rest.map((row) => kindHeading(row.kind)))];
+  // A folder deleted with everything in it is one group too, with its deletions under it.
+  const stays = new Set((treeNow.data?.items ?? []).map((one) => one.path));
+  const was = new Set((treeThen.data?.items ?? []).map((one) => one.path));
+  const { deletes, rest: others } =
+    treeNow.data && treeThen.data
+      ? groupFolderDeletes(
+          rest,
+          (row) => (row.change === "delete" ? row.path : undefined),
+          (folder) => was.has(folder) && !stays.has(folder),
+        )
+      : { deletes: [] as FolderDeleteGroup<DraftRow>[], rest };
+  const deleteOf = new Map(
+    deletes.flatMap((group) => group.rows.map((row) => [row.path, group] as const)),
+  );
+  const groups = [...new Set(others.map((row) => kindHeading(row.kind)))];
+  /** Deletes the drafts of a folder's deletion, all of them in one request. */
+  const deleteFolderDrafts = async (group: FolderDeleteGroup<DraftRow>) => {
+    const sure = await ask.confirm({
+      title: `Delete the drafts that delete ${group.folder}?`,
+      text: folderDeleteText(group),
+      action: `Delete ${draftsWord(group.rows.length)}`,
+      danger: true,
+    });
+    if (!sure) return;
+    const paths = group.rows.map((row) => row.path);
+    const send = (some: string[]) =>
+      inSlices(some, (slice) =>
+        api.post<BatchAnswer>(`${root}/drafts/batch-discard`, { paths: slice }),
+      );
+    await batch.run(() => send(paths), {
+      title: "Deleting drafts",
+      done: (n) => `${draftsWord(n)} deleted.`,
+      retry: send,
+    });
+    choose(paths, false);
+    reload();
+    void preview.retry();
+  };
   /** Deletes the drafts of a folder's move: one is enough, the control plane deletes the rest. */
   const deleteMove = async (move: FolderMoveGroup<DraftRow>) => {
     const sure = await ask.confirm({
@@ -432,7 +478,9 @@ function ReviewStep({
                   title: `Delete the draft of ${row.path}?`,
                   text: moveOf.has(row.path)
                     ? moveDeleteText(moveOf.get(row.path) as FolderMoveGroup<DraftRow>)
-                    : deleteDraftText(row),
+                    : deleteOf.has(row.path)
+                      ? `${deleteDraftText(row)} The rest of the deletion of ${deleteOf.get(row.path)?.folder} stays.`
+                      : deleteDraftText(row),
                   action: "Delete draft",
                   danger: true,
                 });
@@ -587,8 +635,48 @@ function ReviewStep({
                 </section>
               );
             })}
+            {deletes.map((group) => {
+              const some = group.rows.filter((row) => chosen.has(row.path)).length;
+              return (
+                <section
+                  key={`deleted>${group.folder}`}
+                  className="flex flex-col gap-2"
+                  data-testid="deleted-folder"
+                >
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      <SelectAll
+                        label={`Select all of the deletion of ${group.folder}`}
+                        checked={selectionState(some, group.rows.length)}
+                        onChange={(all) =>
+                          choose(
+                            group.rows.map((row) => row.path),
+                            all,
+                          )
+                        }
+                      />
+                      <SectionLabel>Deleted folder</SectionLabel>
+                      <Mono>{group.folder}</Mono>
+                      <span className="text-meta text-ink-muted">
+                        {group.rows.length} resources
+                      </span>
+                    </span>
+                    <Button
+                      size="small"
+                      variant="danger"
+                      onClick={() => void deleteFolderDrafts(group)}
+                    >
+                      Delete {draftsWord(group.rows.length)}
+                    </Button>
+                  </span>
+                  <Panel as="div" className="divide-y divide-line">
+                    {group.rows.map(draftLine)}
+                  </Panel>
+                </section>
+              );
+            })}
             {groups.map((group) => {
-              const inGroup = rest.filter((row) => kindHeading(row.kind) === group);
+              const inGroup = others.filter((row) => kindHeading(row.kind) === group);
               const some = inGroup.filter((row) => chosen.has(row.path)).length;
               return (
                 <section key={group} className="flex flex-col gap-2">

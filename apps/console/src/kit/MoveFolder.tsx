@@ -16,9 +16,9 @@ import { Mono } from "./status.tsx";
  * stays; what the repository's code is to change; and what is in the way. Its one filled button
  * says how many resources move. The move is one batch of drafts, deployed as one.
  *
- * It is the one place a folder is moved from. Today it opens from a pipeline's ⋯ (Rename, Move)
- * and from All resources (Move a folder). The folder page (#766) and each kind screen's folder
- * tree (#764) open it with `MoveFolder`, giving the folder and `mode`.
+ * It is the one place a folder is moved from. It opens from a pipeline's ⋯ (Rename, Move), and
+ * from every folder's ⋯ through the shared folder actions (`FolderActions.tsx`, #766): on the
+ * folder page and in each kind screen's folder tree (#764).
  */
 
 export interface MovePlace {
@@ -488,21 +488,5 @@ export function MoveReviewList({ review }: { review: MoveReview }) {
         </p>
       ) : null}
     </div>
-  );
-}
-
-/**
- * All resources' way to move a folder until it is the folder page (#766): a button that opens the
- * dialog, which first asks which folder. Open while the address says so, so a reload keeps it.
- */
-export function MoveFolderButton({ root, link }: { root: string; link: string }) {
-  const [open, setOpen] = useUrlParam("moving");
-  return (
-    <>
-      <Button onClick={() => setOpen("1")}>
-        <FolderInput aria-hidden="true" size={14} /> Move a folder
-      </Button>
-      <MoveFolder open={open === "1"} root={root} link={link} onClose={() => setOpen(undefined)} />
-    </>
   );
 }

@@ -1,4 +1,4 @@
-import { Button, EmptyState, Menu, Notice, SelectField, TextField } from "@volvel/ui";
+import { Button, EmptyState, Notice, SelectField, TextField } from "@volvel/ui";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ApiError, api, isOperator, type Me, useLoad } from "../api.ts";
 import { notify } from "../ask.tsx";
@@ -7,7 +7,6 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { useEditorKey } from "../kit/editorKey.ts";
 import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
-import { MoveFolderButton } from "../kit/MoveFolder.tsx";
 import { setOperatorAccess } from "../kit/OperatorStrip.tsx";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -38,14 +37,14 @@ import { EndUsers } from "./EndUsers.tsx";
 import { TenantExport, WorkspaceSettings } from "./Environments.tsx";
 import { ConnectionGroups, Connections, Scripts, Variables, Workers } from "./Execution.tsx";
 import { Files } from "./Files.tsx";
+import { FolderPage } from "./FolderPage.tsx";
 import { GitSync } from "./GitSync.tsx";
 import { NotFound } from "./NotFound.tsx";
 import { OldPaths } from "./OldPaths.tsx";
 import { ApprovalsQueue, EventsWorkbench, TriggersWorkbench } from "./Operate.tsx";
 import { Overview } from "./Overview.tsx";
 import { Release } from "./Release.tsx";
-import { EDITED_KINDS, isEditedKind, ResourceEditor } from "./ResourceEditor.tsx";
-import { definedWhere, type NamedResource, ResourceIdentity } from "./ResourceIdentity.tsx";
+import { isEditedKind, ResourceEditor } from "./ResourceEditor.tsx";
 import { RetentionSettings } from "./Retention.tsx";
 import { RunPage, ToRunPage } from "./RunPage.tsx";
 import { RunsWorkbench } from "./Runs.tsx";
@@ -102,7 +101,7 @@ const FlowEditor = lazy(() =>
 
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { ObjectPage } from "../kit/ObjectPage.tsx";
-import { hasHome, ObjectLink, objectHref, ProductionNotice } from "../kit/objects.tsx";
+import { ObjectLink, ProductionNotice } from "../kit/objects.tsx";
 import { Code, EnvTag, StatePill } from "../kit/status.tsx";
 import { Alerts } from "./Alerts.tsx";
 import { Flows, FlowView } from "./Flows.tsx";
@@ -1004,103 +1003,26 @@ function WorkspaceScreens({
             <Notice tone="danger">There is no editor here for a {kind}.</Notice>
           );
         })()
-      ) : tab === "resources" ? (
+      ) : tab === "resources" && (rest === "" || (rest.startsWith("f/") && rest.length > 2)) ? (
+        // The folder page (#766, decision 0031 §10): `resources` is the top of the workspace and
+        // `resources/f/<folder>` a folder. The `f/` cannot clash with `new/…` or `edit/…`.
         <>
-          <ListScreen<NamedResource & { id: string; version: number; updatedAt: string }>
-            title="Resources"
-            needs={{ base: root, permission: "resource:write", what: "this workspace's resources" }}
-            description="Everything deployed to this workspace. Connections, variables, events, schedules and triggers can be made and changed here in a dev workspace. Scripts, flows and apps have screens of their own."
-            path={`${root}/resources`}
-            rowKey={(row) => row.id}
-            search={{
-              label: "Find a resource",
-              placeholder: "Find by path, kind or key",
-              noun: "resources",
-              fields: ["path", "kind", (row) => kindWords(row.kind), "key", "title"],
-            }}
-            chips={{ label: "Kind", param: "kind", of: (row) => row.kind, name: kindWords }}
-            action={
-              workspace.data.type === "dev" ? (
-                <span className="flex flex-wrap items-center gap-2">
-                  <MoveFolderButton root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} />
-                  <Menu
-                    label="New"
-                    align="end"
-                    items={EDITED_KINDS.map((kind) => ({
-                      label: `${kind[0]?.toUpperCase()}${kind.slice(1).replace("_", " ")}`,
-                      onSelect: () =>
-                        navigate(`/t/${tenantId}/workspaces/${workspaceId}/resources/new/${kind}`),
-                    }))}
-                  />
-                </span>
-              ) : undefined
+          <FolderPage
+            key={rest}
+            root={root}
+            link={`/t/${tenantId}/workspaces/${workspaceId}`}
+            path={
+              rest === "" ? "" : decodeURIComponent(rest.slice("f/".length)).replace(/\/+$/, "")
             }
-            columns={[
-              {
-                header: "Path",
-                wide: true,
-                cell: (row) => (
-                  <span className="flex min-w-0 flex-col">
-                    {hasHome(row.kind) ? (
-                      <Link
-                        to={objectHref(
-                          `/t/${tenantId}/workspaces/${workspaceId}`,
-                          row.kind,
-                          row.path,
-                        )}
-                        className="block min-w-0 font-mono text-code text-action"
-                      >
-                        <Truncate mode="middle">{row.path}</Truncate>
-                      </Link>
-                    ) : (
-                      <Code>
-                        <Truncate mode="middle">{row.path}</Truncate>
-                      </Code>
-                    )}
-                    {row.title ? (
-                      <span className="text-meta text-ink-muted">{row.title}</span>
-                    ) : null}
-                  </span>
-                ),
-              },
-              { header: "Kind", cell: (row) => row.kind },
-              {
-                // Said only for one that was moved: until then a resource's key is its path.
-                header: "Key",
-                priority: 3,
-                cell: (row) => (row.key === row.path ? "" : <Code>{row.key}</Code>),
-              },
-              // On a phone a row keeps what it is; when it changed shows from a tablet up.
-              { header: "Defined in", priority: 3, cell: (row) => definedWhere(row) },
-              { header: "Version", priority: 3, cell: (row) => row.version, align: "end" },
-              {
-                header: "Changed",
-                priority: 2,
-                cell: (row) => <Time value={row.updatedAt} mode="ago" />,
-              },
-            ]}
-            empty={{
-              title: "No resources yet",
-              text: "Resources appear here when they are deployed from the tenant's repository.",
-            }}
-            {...(workspace.data.type === "dev"
-              ? {
-                  rowActions: (
-                    row: NamedResource & { id: string; version: number; updatedAt: string },
-                    reload: () => void,
-                  ) => (
-                    <ResourceIdentity
-                      root={root}
-                      link={`/t/${tenantId}/workspaces/${workspaceId}`}
-                      row={row}
-                      onDone={reload}
-                    />
-                  ),
-                }
-              : {})}
+            editable={workspace.data.type === "dev"}
           />
-          <OldPaths root={root} canEnd />
+          {rest === "" ? <OldPaths root={root} canEnd /> : null}
         </>
+      ) : tab === "resources" ? (
+        <NotFound
+          home={`/t/${tenantId}/workspaces/${workspaceId}/resources`}
+          homeLabel="Open All resources"
+        />
       ) : tab === "secrets" && rest ? (
         <SecretPage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} name={rest} />
       ) : tab === "secrets" ? (
@@ -1591,7 +1513,3 @@ function OperatorAccess({ base, operator }: { base: string; operator: boolean })
     />
   );
 }
-
-/** A resource's kind as its chip says it: `data_source` is "Data source". */
-const kindWords = (kind: string) =>
-  `${kind[0]?.toUpperCase() ?? ""}${kind.slice(1).replaceAll("_", " ")}`;
