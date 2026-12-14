@@ -97,7 +97,13 @@ test("a tenant made in the console, its first workspace's steps, and a first run
   });
   // The script, never deployed, is in the scripts list as a draft.
   await page.goto(`${link}/scripts`);
-  await expect(page.getByText("Draft, never deployed")).toBeVisible();
+  // Its folder's row says so too (#764): the script's own row is the one without a folder button.
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasNot: page.locator("[data-folder]") })
+      .getByText("Draft, never deployed"),
+  ).toBeVisible();
 
   await call(page, "POST", `/tenants/${tenantId}/deletion`, { confirm: `first-${stamp}` }).catch(
     () => {},

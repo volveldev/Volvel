@@ -978,7 +978,7 @@ function WorkspaceScreens({
       ) : tab === "variables" && rest ? (
         <VariablePage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} path={rest} />
       ) : tab === "variables" ? (
-        <Variables root={root} />
+        <Variables root={root} editable={workspace.data.type === "dev"} />
       ) : tab === "alerts" ? (
         <Alerts
           root={root}

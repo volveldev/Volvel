@@ -21,6 +21,7 @@ import {
   Details,
   DrawerEditor,
   DrawerRow,
+  IconButton,
   Menu,
   MoveButtons,
   SegmentedControl,
@@ -301,17 +302,16 @@ function FieldSetter({
               onChange={(next, key) => next && onChange({ ...set, [name]: next }, key)}
             />
           </ChipEditor>
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
-            aria-label={`Stop setting ${heading(name)}`}
+            label={`Stop setting ${heading(name)}`}
             onClick={() => {
               const { [name]: _gone, ...rest } = set;
               onChange(rest);
             }}
           >
             <X aria-hidden="true" size={14} />
-          </Button>
+          </IconButton>
         </div>
       ))}
       {left.length > 0 ? (
@@ -449,14 +449,13 @@ function ConfirmBody({
                     }
                   />
                 </div>
-                <Button
+                <IconButton
                   size="small"
-                  variant="quiet"
-                  aria-label={`Stop asking question ${at + 1}`}
+                  label={`Stop asking question ${at + 1}`}
                   onClick={() => setAsk(ask.filter((_, index) => index !== at))}
                 >
                   <X aria-hidden="true" size={14} />
-                </Button>
+                </IconButton>
               </div>
               {field.type === "choice" ? (
                 <TextField
@@ -1383,14 +1382,13 @@ export function ActionsControl({
                 count={list.length}
                 onMove={(by) => onChange(moved(list, at, at + by))}
               />
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
-                aria-label={`Remove ${one.label || `action ${at + 1}`}`}
+                label={`Remove ${one.label || `action ${at + 1}`}`}
                 onClick={() => onChange(list.filter((_, index) => index !== at))}
               >
                 <X aria-hidden="true" size={14} />
-              </Button>
+              </IconButton>
             </div>
             {tones.length > 1 ? (
               <SegmentedControl

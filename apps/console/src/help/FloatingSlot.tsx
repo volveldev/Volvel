@@ -1,4 +1,4 @@
-import { Tooltip } from "@volvel/ui";
+import { iconClassesOf, Tooltip } from "@volvel/ui";
 import { GripVertical, Minus, PanelRight, X } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -254,8 +254,7 @@ export function FloatingSlot({
 
   const corner = floatCorner(rect, screen.width, screen.height);
 
-  const button =
-    "border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink";
+  const button = iconClassesOf("quiet", "small");
 
   return (
     <>

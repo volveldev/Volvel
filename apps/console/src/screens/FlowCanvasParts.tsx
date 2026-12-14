@@ -400,6 +400,8 @@ export function FlowEdge({
           </div>
         ) : null}
         {actions.canAdd ? (
+          // The one icon-only button with a ring at rest (owner, #788): it sits on a line, not a
+          // surface, and the ring makes it read as a control. `enforce.test.ts` allows it by name.
           <button
             type="button"
             className="vx-edge-add nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-button bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"

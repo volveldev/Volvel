@@ -35,3 +35,4 @@ Checked by: second agent, 2026-11-23. Method: every bold label and quoted text s
 | The address of a webhook, Open the last run it started, Last refused with the reason. | run | holds as run |
 | The workspace note "Every trigger here is paused. Resume them under Workspace settings." | Operate.tsx:450; run | holds as run |
 | 390 px and dark: no horizontal scroll. | run | holds as run |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Operate.tsx (TriggersWorkbench, `folders=`, kinds trigger, schedule and flow) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

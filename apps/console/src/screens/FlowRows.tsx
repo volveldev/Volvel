@@ -1,5 +1,5 @@
 import { checkExpression, type ScopeKind, type ScopeType } from "@volvel/manifest";
-import { Button, MoveButtons, TextField, useFlip, useKeys } from "@volvel/ui";
+import { Button, IconButton, MoveButtons, TextField, useFlip, useKeys } from "@volvel/ui";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { describeType, valueAtPath } from "../kit/celScope.ts";
@@ -169,10 +169,9 @@ export function NamedRows({
                         onChange(next);
                       }}
                     />
-                    <Button
+                    <IconButton
                       size="small"
-                      variant="quiet"
-                      aria-label={`Remove ${word(row, at)}`}
+                      label={`Remove ${word(row, at)}`}
                       disabled={rows.length <= fewest}
                       onClick={() => {
                         keys.remove(at);
@@ -181,7 +180,7 @@ export function NamedRows({
                       }}
                     >
                       <X aria-hidden="true" size={14} />
-                    </Button>
+                    </IconButton>
                   </div>
                   <CelField
                     name={`value-${at}`}

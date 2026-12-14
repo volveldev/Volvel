@@ -1,6 +1,7 @@
 import * as fuzzy from "@volvel/markup/fuzzy";
 import {
   DateField,
+  iconClassesOf,
   MultiSelectField,
   SegmentedControl,
   SelectField,
@@ -621,7 +622,7 @@ function ConditionRow({
             aria-label={`Remove condition ${n}`}
             title="Remove condition"
             onClick={onRemove}
-            className="border border-line-control ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+            className={iconClassesOf("quiet", "own", "ml-auto size-6")}
           >
             <X size={14} aria-hidden />
           </button>

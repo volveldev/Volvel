@@ -1,4 +1,4 @@
-import { Tooltip } from "@volvel/ui";
+import { iconClassesOf, Tooltip } from "@volvel/ui";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { middle } from "./format.ts";
@@ -26,7 +26,7 @@ export function CopyIcon({ value, label }: { value: string; label: string }) {
           }
           setTimeout(() => setState("idle"), 1500);
         }}
-        className="border border-line-control inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control align-middle text-ink-subtle hover:bg-surface hover:text-ink"
+        className={iconClassesOf("quiet", "tiny", "align-middle")}
       >
         {state === "copied" ? (
           <Check aria-hidden="true" size={14} className="text-success" />

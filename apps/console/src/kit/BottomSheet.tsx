@@ -1,3 +1,4 @@
+import { iconClassesOf } from "@volvel/ui";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -181,7 +182,7 @@ export function BottomSheet({
           type="button"
           aria-label={`Close ${what}`}
           onClick={close}
-          className="border border-line-control flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className={iconClassesOf("quiet", "own", "size-11")}
         >
           <X aria-hidden="true" size={16} />
         </button>

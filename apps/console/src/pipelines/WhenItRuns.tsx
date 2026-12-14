@@ -10,7 +10,7 @@
  * once, in the live line (board 10, F4). A `{type: manual}` in a file is kept as written.
  */
 import { MODEL_INPUTS_LONGEST_WAIT_SECONDS, MODEL_INPUTS_QUIET_SECONDS } from "@volvel/manifest";
-import { Button, Menu, Popover, SideSheet, Switch } from "@volvel/ui";
+import { Button, iconClassesOf, Menu, Popover, SideSheet, Switch } from "@volvel/ui";
 import { Clock, Ellipsis, Plus, X } from "lucide-react";
 import {
   type ReactElement,
@@ -453,7 +453,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
         label={<Ellipsis aria-hidden="true" size={16} />}
         ariaLabel={`More for ${said.sentence}`}
         align="end"
-        triggerClassName="border border-line-control inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
+        triggerClassName={iconClassesOf("quiet", "medium", "pointer-coarse:size-11")}
         items={[
           ...(full
             ? []
@@ -524,7 +524,7 @@ export function WhenItRunsBody(props: WhenItRunsProps) {
               type="button"
               aria-label={`Close ${said.sentence}`}
               onClick={() => setOpenAt(undefined)}
-              className="border border-line-control inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-11"
+              className={iconClassesOf("quiet", "medium", "pointer-coarse:size-11")}
             >
               <X aria-hidden="true" size={14} />
             </button>
@@ -839,7 +839,7 @@ export function WhenItRunsPopover({
             type="button"
             aria-label="Close When it runs"
             onClick={() => onOpenChange(false)}
-            className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            className={iconClassesOf("quiet", "medium")}
           >
             <X aria-hidden="true" size={16} />
           </button>

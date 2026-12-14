@@ -23,3 +23,7 @@ Lines are current at commit `5ebf1c80` (branch phase-31-write-the-docs), 2026-11
 | Triggers shows "Last refused". | `screens/Operate.tsx:661` | writer | holds |
 
 Checked by: second agent, 2026-11-23. On the instance (1440 and 390 px dark, Ext31 dev and Clinics): the list, columns, states Deployed and Draft, the empty state text, no buttons in a production workspace. Corrected: the production notice (`kit/objects.tsx:160-176`: the linked dev workspace's name or "a dev workspace"), and the Related line about Last refused (a source's `accept: false` is not shown there). Not seen: a row **From the repository**.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Authoring.tsx (Extensions, `FolderTable`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

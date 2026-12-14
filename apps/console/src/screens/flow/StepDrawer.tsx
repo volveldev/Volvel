@@ -1,5 +1,5 @@
 import { FLOW_STEPS } from "@volvel/manifest";
-import { Menu } from "@volvel/ui";
+import { iconClassesOf, Menu } from "@volvel/ui";
 import { ChevronRight, Ellipsis, FileCode2, Pencil, TriangleAlert, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { chipsOf } from "../../kit/celChips.ts";
@@ -327,8 +327,7 @@ function DrawerHeader({
     ...(onDuplicate ? [{ label: "Duplicate", onSelect: onDuplicate }] : []),
     ...(onRemove ? [{ label: "Remove", onSelect: onRemove, danger: true, separated: true }] : []),
   ];
-  const iconButton =
-    "border border-line-control inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
+  const iconButton = iconClassesOf("quiet", "medium");
   return (
     <header
       {...kindScope(kindFamily(kind), true)}

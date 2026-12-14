@@ -27,6 +27,12 @@ The screen has a description line, a **Create app** button and a table named **A
 | **Address** | The address the app is served at, as a link that opens in a new tab. Before it is published it reads "Once it is published". An interface with no app that serves it reads "No app serves it". |
 | (no heading) | **Rename**, and **Delete** or **Delete draft**. See below. |
 
+### Folders
+
+The list shows the apps in the workspace's folders. A folder is a part of a path: the app `screens/front-desk` is in the folder `screens`. Each folder is a row with its icon, its title, its path and the number of apps in it. A folder without a title shows the last part of its path. A folder that holds no apps is not in the list. The apps that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the apps that match in their folders, and it finds an app by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**.
+
 ### States of an app
 
 A row can show more than one of these.

@@ -3,6 +3,7 @@ import {
   Button,
   CodeField,
   ComboboxField,
+  IconButton,
   MoveButtons,
   MultiSelectField,
   NumberField,
@@ -270,10 +271,9 @@ export function TagsField({
                         setFocusAt({ at: at + by, moved: by < 0 ? "up" : "down" });
                       }}
                     />
-                    <Button
+                    <IconButton
                       size="small"
-                      variant="quiet"
-                      aria-label={`Remove ${name.toLowerCase()}`}
+                      label={`Remove ${name.toLowerCase()}`}
                       disabled={disabled}
                       onClick={() => {
                         keys.remove(at);
@@ -282,7 +282,7 @@ export function TagsField({
                       }}
                     >
                       <X aria-hidden="true" size={14} />
-                    </Button>
+                    </IconButton>
                   </div>
                 </div>
                 {row.trim() === "" ? (

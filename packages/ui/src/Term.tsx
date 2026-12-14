@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { iconClassesOf } from "./Button.tsx";
 import { ICON, STROKE } from "./icons.ts";
 import { Popover } from "./Popover.tsx";
 
@@ -38,7 +39,7 @@ export function Toggletip({
         <button
           type="button"
           aria-label={label}
-          className="inline-flex size-5 items-center justify-center rounded-inner border border-line-control align-middle text-ink-muted hover:bg-hover hover:text-ink"
+          className={iconClassesOf("quiet", "own", "size-5 align-middle")}
         >
           <Info size={ICON.sm} strokeWidth={STROKE} aria-hidden />
         </button>

@@ -1,3 +1,4 @@
+import { iconClassesOf } from "@volvel/ui";
 import { PanelLeftOpen, PanelRightOpen, PanelTopOpen } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from "react";
 import { usePreference } from "../prefs.ts";
@@ -126,7 +127,7 @@ export function SplitPane({
         <button
           type="button"
           onClick={() => fold(undefined)}
-          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className={iconClassesOf("quiet", "small")}
           aria-label={`Show ${paneLabels[which]}`}
           title={`Show ${paneLabels[which]}`}
         >

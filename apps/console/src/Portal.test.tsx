@@ -152,12 +152,16 @@ test("APP-MP3: apps are searched, filtered by how they are built, sorted, and a 
   fireEvent.click(
     screen.getByRole("columnheader", { name: /^App/ }).querySelector("button") as HTMLElement,
   );
+  // The apps, past the folder rows (#764): folders come first, then the apps at the top.
   const titles = () =>
     screen
       .getAllByRole("row")
       .slice(1)
+      .filter((row) => !row.querySelector("[data-folder]"))
       .map((row) => row.textContent ?? "");
-  expect(titles()[0]).toContain("Alpha");
+  expect(titles()[1]).toContain("Alpha");
+  // The folder portal comes first, with Orders in it.
+  expect(screen.getByRole("button", { name: "portal, folder, 1 app" })).toBeTruthy();
   // A repository app is removed there; a console-made one is removed from its inspector.
   fireEvent.click(screen.getByText("Back office"));
   expect((await screen.findByRole("dialog")).textContent).toContain("Managed in the repository");
