@@ -82,6 +82,8 @@ Before 0.13, a pipeline's file was `pipeline.yaml`, with `description` alone. Fo
 Warning: platform/revenue/pipeline.yaml is now platform/revenue/folder.yaml. Run volvel upgrade to rename it.
 ```
 
+A pull in [Git sync](../../../console/reference/screens/operate/git-sync#warnings-about-old-files) reads the file too, and gives the same warning. While the branch has the file, the Git sync screen shows the warning in a notice. A docs folder's `index.md` that still says `pages:` gets a warning in the same way, from the command line and from a pull. `volvel upgrade` moves its order into the folder's `folder.yaml`.
+
 :::steps
 1. List the files that the command renames, and change nothing:
 

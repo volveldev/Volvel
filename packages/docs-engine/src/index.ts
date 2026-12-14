@@ -162,6 +162,7 @@ export {
   FEEDBACK_COLUMNS,
   FEEDBACK_TABLE,
   FOLDER_KIND,
+  folderFileWarnings,
   foldersOf,
   hasFeedbackColumns,
   isFeedbackTable,

@@ -1,11 +1,5 @@
 import { newId, type ResourceMeta, sql } from "@volvel/db";
-import {
-  buildApp,
-  docsApps,
-  FOLDER_IN_INDEX,
-  ICON_UNKNOWN,
-  type ResourceLike,
-} from "@volvel/docs-engine";
+import { folderFileWarnings, type ResourceLike } from "@volvel/docs-engine";
 import { DOCS_ICON_NAMES } from "@volvel/docs-site";
 import {
   addressedStarts,
@@ -1038,13 +1032,11 @@ export async function deployBundle(
   // A folder's own page that still says its order or its icon, as before 0.13 (decision 0031):
   // read for one minor release, and said, with what moves it. And a folder's file that names an
   // icon no site can draw, with the nearest name that one can.
-  const resources = content.manifests as unknown as ResourceLike[];
-  for (const app of docsApps(resources)) {
-    for (const issue of buildApp(app, resources, { icons: DOCS_ICON_NAMES }).issues) {
-      if (issue.code !== FOLDER_IN_INDEX && issue.code !== ICON_UNKNOWN) continue;
-      summary.warnings.push({ path: issue.path, message: issue.message });
-    }
-  }
+  summary.warnings.push(
+    ...folderFileWarnings(content.manifests as unknown as ResourceLike[], {
+      icons: DOCS_ICON_NAMES,
+    }),
+  );
 
   if (
     summary.breaking.length > 0 &&

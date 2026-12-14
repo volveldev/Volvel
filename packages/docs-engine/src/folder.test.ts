@@ -4,6 +4,7 @@ import {
   checkPageAmong,
   checkWorkspaceDocs,
   FOLDER_IN_INDEX,
+  folderFileWarnings,
   foldersOf,
   ICON_UNKNOWN,
   moveFolderFrontmatter,
@@ -212,6 +213,15 @@ describe("a folder's icon that a site cannot draw", () => {
       ),
     ).toBe(true);
     expect(checkWorkspaceDocs(resources("boook"), { icons })).toEqual([]);
+    // Said by a deploy and by a pull of git sync in these words, with no line of the CLI's (#836).
+    expect(folderFileWarnings(resources("boook"), { icons })).toEqual([
+      {
+        path: "handbook/desk/folder",
+        message:
+          "handbook/desk/folder.yaml says icon: boook. A docs site has no icon of that name, so it does not draw it. The nearest name is book.",
+      },
+    ]);
+    expect(folderFileWarnings(resources("book"), { icons })).toEqual([]);
   });
 
   test("an icon in the list, or no list, says nothing", () => {

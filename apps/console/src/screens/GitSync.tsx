@@ -20,6 +20,8 @@ interface Compare {
   ahead: number;
   behind: number;
   conflicts: number;
+  /** What reading the branch's files says that stops nothing. Older instances do not say. */
+  warnings?: string[];
   files: {
     path: string;
     /** The resource the file belongs to, as a pull names it. */
@@ -77,6 +79,9 @@ export function GitSync({
   const status = useLoad<Status>(`${root}/git`);
   const following = Boolean(status.data?.repository && status.data.branch);
   const compare = useLoad<Compare>(following ? `${root}/git/compare` : null);
+  const operations = useLoad<{ items: Operation[] }>(
+    status.data?.repository && !production ? `${root}/git/operations` : null,
+  );
   const [choices, setChoices] = useState<Record<string, "mine" | "theirs">>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
@@ -115,6 +120,7 @@ export function GitSync({
       setChoices({});
       compare.reload();
       status.reload();
+      operations.reload();
     } catch (caught) {
       setSaid({ tone: "danger", text: failureText(caught) });
     } finally {
@@ -280,6 +286,7 @@ export function GitSync({
             </Button>
           </div>
           {said ? <Notice tone={said.tone}>{said.text}</Notice> : null}
+          <BranchWarnings warnings={compare.data.warnings ?? []} />
           {suspected.length > 0 ? (
             <div className="flex flex-wrap items-center gap-3">
               <Button
@@ -397,12 +404,44 @@ export function GitSync({
       )}
       {status.data?.repository ? (
         <>
-          <GitHistory root={root} />
+          <GitHistory root={root} hold={operations} />
           <GitBranches tenantRoot={root.split("/workspaces/")[0] as string} />
         </>
       ) : null}
     </div>
   );
+}
+
+/**
+ * What reading the branch's files says that stops nothing, in the words `volvel deploy` says it: an
+ * old `pipeline.yaml`, or a docs folder's `index.md` that still says `pages:` (decision 0031). It is
+ * the branch as compared now, so it is the same after a reload, and it is gone once a developer
+ * upgrades the files, with or without a pull. Each push and pull keeps what it said in History.
+ */
+function BranchWarnings({ warnings }: { warnings: string[] }) {
+  if (warnings.length === 0) return null;
+  const many = warnings.length > 1;
+  return (
+    <Notice tone="attention">
+      <div className="flex flex-col gap-2">
+        <span>
+          The files on the branch have {warnings.length} warning{many ? "s" : ""}.{" "}
+          {many ? "They do" : "It does"} not stop a push or a pull.
+        </span>
+        <ul className="m-0 flex list-disc flex-col gap-1 pl-5 [overflow-wrap:anywhere]">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      </div>
+    </Notice>
+  );
+}
+
+/** The warnings an operation's record keeps. Older records keep none. */
+function warningsOf(operation: Operation | undefined): string[] {
+  const warnings = operation?.detail?.warnings;
+  return Array.isArray(warnings) ? warnings.filter((one) => typeof one === "string") : [];
 }
 
 /** The branch this workspace follows, and the two things to do about it: follow another, or follow none. */
@@ -469,7 +508,7 @@ interface Operation {
   status: string;
   commit: string | null;
   message: string | null;
-  detail: { release?: string };
+  detail: { release?: string; warnings?: string[] };
   createdAt: string;
 }
 
@@ -498,6 +537,11 @@ function GitHistory({ root, hold }: { root: string; hold?: Loaded<{ items: Opera
               <span className="w-16 shrink-0 font-medium">{KIND_WORDS[one.kind] ?? one.kind}</span>
               <Tag tone={STATUS_TONE[one.status] ?? "neutral"}>{one.status}</Tag>
               {one.commit ? <Mono>{one.commit.slice(0, 7)}</Mono> : null}
+              {warningsOf(one).length > 0 ? (
+                <Tag tone="attention">
+                  {warningsOf(one).length} warning{warningsOf(one).length === 1 ? "" : "s"}
+                </Tag>
+              ) : null}
               <span className="min-w-0 flex-1 truncate text-ink-muted" title={one.message ?? ""}>
                 {one.message ?? ""}
               </span>
