@@ -194,6 +194,21 @@ describe("a tree", () => {
     );
   });
 
+  test("with onStep, Alt and Up or Down on a row asks to move it, and keeps the focus where it is", () => {
+    const onStep = vi.fn();
+    render(<Tree label="Pages" nodes={nodes} onStep={onStep} />);
+    screen.getByRole("treeitem", { name: "Refunds" }).focus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown", altKey: true });
+    expect(onStep).toHaveBeenLastCalledWith("support/refunds", 1);
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp", altKey: true });
+    expect(onStep).toHaveBeenLastCalledWith("support/refunds", -1);
+    expect(document.activeElement?.textContent).toBe("Refunds");
+    // Without Alt, the arrows still go between the rows.
+    press("ArrowDown");
+    expect(document.activeElement?.textContent).toBe("Escalations");
+    expect(onStep).toHaveBeenCalledTimes(2);
+  });
+
   test("a row's arrow opens and closes it without choosing it", () => {
     const onSelect = vi.fn();
     render(<Example onSelect={onSelect} />);

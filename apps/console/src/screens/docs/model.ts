@@ -348,6 +348,35 @@ export function findRow(rows: readonly DocRow[], id: string): DocRow | undefined
   return undefined;
 }
 
+/**
+ * Where Move up or Move down takes a row (#837): before the row above it in its folder, or after
+ * the row below it, as a drag there would. None at the ends of its folder, and none for a
+ * top-level folder, as the top level is listed by name. A page a draft removes is drawn at the end
+ * of its folder but is not in its order: it is not moved, and nothing is moved past it.
+ */
+export function stepOf(
+  rows: readonly DocRow[],
+  id: string,
+  by: -1 | 1,
+): { target: string; position: "before" | "after" } | undefined {
+  const removed = (row: DocRow) => row.kind === "page" && row.page?.state === "removed";
+  const holder = (list: readonly DocRow[]): readonly DocRow[] | undefined => {
+    for (const row of list) {
+      if (row.children?.some((one) => one.id === id)) return row.children;
+      const found = row.children ? holder(row.children) : undefined;
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const beside = holder(rows);
+  const own = beside?.find((row) => row.id === id);
+  if (!beside || !own || removed(own)) return undefined;
+  const ordered = beside.filter((row) => !removed(row));
+  const next = ordered[ordered.indexOf(own) + by];
+  if (!next) return undefined;
+  return { target: next.id, position: by < 0 ? "before" : "after" };
+}
+
 /** The rows whose title or name has what is typed, with the folders they are in. */
 export function filterRows(rows: readonly DocRow[], typed: string): DocRow[] {
   const wanted = typed.trim().toLowerCase();

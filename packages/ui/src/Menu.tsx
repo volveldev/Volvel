@@ -1,6 +1,6 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { Check, ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { classesOf } from "./Button.tsx";
 import { Kbd } from "./Tooltip.tsx";
 
@@ -26,6 +26,11 @@ export interface MenuItem {
   description?: ReactNode;
   /** Shown but not chosen; its `description` says why. */
   disabled?: boolean;
+  /**
+   * Where the focus goes once the menu closes after this item is chosen, in place of the menu's
+   * button: the row an item moved, say. Nothing, and it goes back to the button.
+   */
+  focusAfter?: () => HTMLElement | null | undefined;
 }
 
 export interface MenuProps {
@@ -53,8 +58,16 @@ export function Menu({
   onOpenChange,
   wide = false,
 }: MenuProps) {
+  // Where the focus goes as the menu closes, when the item chosen says so. Only then is it given:
+  // otherwise the menu's own way is kept, which leaves the focus where an item put it (a field).
+  const [focusAfter, setFocusAfter] = useState<MenuItem["focusAfter"]>();
   return (
-    <Base.Root {...(onOpenChange ? { onOpenChange: (open: boolean) => onOpenChange(open) } : {})}>
+    <Base.Root
+      onOpenChange={(open: boolean) => {
+        if (open) setFocusAfter(undefined);
+        onOpenChange?.(open);
+      }}
+    >
       <Base.Trigger
         {...(ariaLabel ? { "aria-label": ariaLabel } : {})}
         // Its own look is the ghost button's, with a chevron, so it reads as a button that opens a
@@ -69,6 +82,7 @@ export function Menu({
       <Base.Portal>
         <Base.Positioner sideOffset={6} align={align} className="layer-popover">
           <Base.Popup
+            {...(focusAfter ? { finalFocus: () => focusAfter() ?? true } : {})}
             className={`max-h-[70vh] ${
               wide ? "w-80 max-w-[calc(100vw-2rem)]" : "min-w-48"
             } overflow-y-auto rounded-panel border border-line-strong bg-raised p-1.5 shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0`}
@@ -77,7 +91,11 @@ export function Menu({
               <div key={item.label}>
                 {item.separated ? <Base.Separator className="my-1.5 h-px bg-line" /> : null}
                 <Base.Item
-                  onClick={item.onSelect}
+                  onClick={() => {
+                    // A function is kept in state as what a function returns.
+                    if (item.focusAfter) setFocusAfter(() => item.focusAfter);
+                    item.onSelect();
+                  }}
                   disabled={item.disabled === true}
                   className={`flex cursor-default gap-2 rounded-inner px-3 text-body-sm data-[disabled]:opacity-60 data-[highlighted]:bg-hover ${
                     item.description === undefined ? "items-center py-1.5" : "items-start py-2"

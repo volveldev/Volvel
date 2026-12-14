@@ -460,6 +460,89 @@ describe("the Documentation screen", () => {
     });
   });
 
+  test("Alt and Up on a row moves it above the row before it, as the same draft a drag saves, and the row keeps the focus (#837)", async () => {
+    docs();
+    const refunds = await row("Refund an order");
+    refunds.focus();
+    fireEvent.keyDown(refunds, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    expect(batches()[0]?.body?.changes).toEqual([
+      {
+        path: "handbook/support/folder",
+        kind: "folder",
+        schemaVersion: 1,
+        title: "Customer support",
+        body: { order: ["refunds", "returns"] },
+        revision: 2,
+      },
+    ]);
+    await screen.findByText("Put Refund an order in its new place.");
+    // Drawn again from the list that came back, the moved row still holds the focus.
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-tree-id")).toBe("handbook/support/refunds"),
+    );
+    // Up alone still goes to the row before, and moves nothing. (The list that comes back here is
+    // the one from before, so Returns is still above.)
+    fireEvent.keyDown(await row("Refund an order"), { key: "ArrowUp" });
+    expect(document.activeElement?.getAttribute("data-tree-id")).toBe("handbook/support/returns");
+    expect(batches()).toHaveLength(1);
+  });
+
+  test("Alt and Down moves a folder below the row after it; nothing moves past the end of a folder or among the top-level folders", async () => {
+    docs();
+    const ops = await row("Ops");
+    ops.focus();
+    fireEvent.keyDown(ops, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    const changes = batches()[0]?.body?.changes as { path: string }[];
+    expect(changes.find((one) => one.path === "handbook/folder")).toMatchObject({
+      kind: "folder",
+      body: { order: ["support", "faq", "ops"] },
+    });
+    await screen.findByText("Put Ops in its new place.");
+    // The list that comes back is the same, so Questions is still last in Handbook.
+    fireEvent.keyDown(await row("Questions"), { key: "ArrowDown", altKey: true });
+    // A top-level folder is listed by name.
+    fireEvent.keyDown(await row("Handbook"), { key: "ArrowUp", altKey: true });
+    await new Promise((done) => setTimeout(done, 50));
+    expect(batches()).toHaveLength(1);
+  });
+
+  test("a row's menu has Move up and Move down with their keys, the one that would go past its folder's end turned off (#837)", async () => {
+    docs();
+    fireEvent.click(await screen.findByRole("button", { name: "More for Refund an order" }));
+    const up = await screen.findByRole("menuitem", { name: /Move up/ });
+    const down = screen.getByRole("menuitem", { name: /Move down/ });
+    expect(up.textContent).toContain("Alt+↑");
+    expect(down.textContent).toContain("Alt+↓");
+    expect(up.getAttribute("aria-disabled")).not.toBe("true");
+    // It is last in its folder.
+    expect(down.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(up);
+    await waitFor(() => expect(batches()).toHaveLength(1));
+    expect(batches()[0]?.body?.changes).toMatchObject([
+      { path: "handbook/support/folder", body: { order: ["refunds", "returns"] } },
+    ]);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-tree-id")).toBe("handbook/support/refunds"),
+    );
+  });
+
+  test("a folder holding a page of the repository is not moved up or down, and its menu says why; a top-level folder has neither", async () => {
+    docs();
+    fireEvent.click(await screen.findByRole("button", { name: "More for Customer support" }));
+    const down = await screen.findByRole("menuitem", { name: /Move down/ });
+    expect(down.getAttribute("aria-disabled")).toBe("true");
+    expect(down.textContent).toContain(
+      "Something in it is kept in the repository or is to be removed.",
+    );
+    fireEvent.keyDown(down, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Move down/ })).toBeNull());
+    fireEvent.click(await screen.findByRole("button", { name: "More for Handbook" }));
+    await screen.findByRole("menuitem", { name: /Move to/ });
+    expect(screen.queryByRole("menuitem", { name: /Move up/ })).toBeNull();
+  });
+
   test("a row is renamed in place, its title and its file's name together", async () => {
     docs();
     const refunds = await row("Refund an order");

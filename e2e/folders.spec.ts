@@ -367,7 +367,7 @@ test("a run of revenue runs its sub-pipeline too: the confirmation and the run l
   await page.keyboard.press("Escape");
 });
 
-test("a page dragged above another in the Documentation tree keeps its place through a reload, and the served site shows that order @fernhill @docs", async () => {
+test("a page dragged above another in the Documentation tree, then moved down and up by keyboard, keeps its place through a reload, and the served site shows that order @fernhill @docs", async () => {
   test.setTimeout(120_000);
   await page.goto(`${L}/docs/handbook/front-desk/checking-in/arrivals`);
   const tree = page.getByRole("tree", { name: "Pages" });
@@ -383,6 +383,27 @@ test("a page dragged above another in the Documentation tree keeps its place thr
   await late.dragTo(arrivals, { targetPosition: { x: 40, y: 3 } });
   await expect(page.getByText("Put Late arrivals in its new place.")).toBeVisible();
   await expect.poll(order).toEqual(["late", "arrivals"]);
+  await page.reload();
+  await expect(late).toBeVisible({ timeout: 30_000 });
+  await expect.poll(order).toEqual(["late", "arrivals"]);
+
+  // By keyboard (#837): Alt and Down on the row moves it below Arrivals, and it keeps the focus.
+  await late.focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(order).toEqual(["arrivals", "late"]);
+  await expect(late).toBeFocused();
+  await page.reload();
+  await expect(late).toBeVisible({ timeout: 30_000 });
+  await expect.poll(order).toEqual(["arrivals", "late"]);
+  // Its menu's Move up, which names the keys, takes it back above; Move down is off at the end.
+  await late.focus();
+  await late.getByRole("button", { name: "More for Late arrivals" }).click();
+  await expect(page.getByRole("menuitem", { name: /Move down/ })).toBeDisabled();
+  const up = page.getByRole("menuitem", { name: /Move up/ });
+  await expect(up).toContainText(/Alt\+↑|⌥↑/);
+  await up.click();
+  await expect.poll(order).toEqual(["late", "arrivals"]);
+  await expect(late).toBeFocused();
   await page.reload();
   await expect(late).toBeVisible({ timeout: 30_000 });
   await expect.poll(order).toEqual(["late", "arrivals"]);

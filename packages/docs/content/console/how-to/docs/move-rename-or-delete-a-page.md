@@ -31,6 +31,8 @@ The console says "Renamed <title>." A page named `index` keeps its name: it is t
 2. Or open the row's menu, choose **Move to…**, pick the folder in **Into the folder** and press **Move**. The same dialog is in the page editor, beside the file name.
 :::
 
+You can also move a row one place up or down in its folder with the keyboard. Focus the row and press :kbd[Alt] :kbd[↑] or :kbd[Alt] :kbd[↓]. On a Mac, press :kbd[⌥] :kbd[↑] or :kbd[⌥] :kbd[↓]. The row's menu also has **Move up** and **Move down**.
+
 The console says "Moved <title> into <folder>." (or "Put <title> in its new place." in the same folder). Both folders' lists of pages follow, and each relative link to or from what moved is rewritten so that it still leads where it did. A link by topic, such as `topic:support-refunds`, and a link that starts with `/` are left as they are.
 
 A page goes in a folder: the top level holds folders, and each is a site. A top-level folder has no grip: it cannot be dragged.
