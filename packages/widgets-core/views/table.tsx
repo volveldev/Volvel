@@ -1,4 +1,12 @@
-import { Button, Menu, OnHeading, Popover, SelectField, Toggletip } from "@volvel/ui";
+import {
+  Button,
+  iconClassesOf,
+  Menu,
+  OnHeading,
+  Popover,
+  SelectField,
+  Toggletip,
+} from "@volvel/ui";
 import { ChevronDown, ChevronUp, Ellipsis, ListFilter } from "@volvel/ui/icons";
 import type { ColumnFilter, ColumnInfo, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { countText, droppedColumn, movedColumn, orderedColumns } from "@volvel/widgets";
@@ -348,9 +356,18 @@ export function PhoneRows({
   );
 }
 
-/** Classes of a heading's small controls: shown on hover and focus, always on a touch screen, and while in use. */
-const HEAD_CONTROL =
-  "inline-flex size-6 shrink-0 items-center justify-center rounded-inner bg-surface text-ink-muted hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-action opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 aria-expanded:opacity-100 data-[popup-open]:opacity-100 [@media(pointer:coarse)]:opacity-100";
+/**
+ * Classes of a heading's small controls: the kit's icon-only look (#788), shown on hover and focus,
+ * always on a touch screen, and while in use. Hidden, they keep their room in the heading (#789), so
+ * nothing moves when they show and nothing is drawn over the name, the sort mark or the ⓘ. Their
+ * negative margin keeps the heading as tall as its name makes it: 24 px controls (32 on a touch
+ * screen) in a 16 px line, reaching into the heading's padding.
+ */
+const HEAD_CONTROL = iconClassesOf(
+  "quiet",
+  "tiny",
+  "-my-1 pointer-coarse:-my-2 opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100",
+);
 
 /** A column's filter, behind a control on its heading: lit while a filter is set on it. */
 function HeadFilter({
@@ -389,7 +406,7 @@ function HeadFilter({
           aria-label={filter ? `Filter by ${heading}, set` : `Filter by ${heading}`}
           data-filter-control={spec.column}
           data-active={filter ? "" : undefined}
-          className={`${HEAD_CONTROL} ${filter ? "bg-action-soft text-action opacity-100" : ""}`}
+          className={`${HEAD_CONTROL} data-[active]:bg-action-soft data-[active]:text-action data-[active]:opacity-100`}
         >
           <ListFilter aria-hidden="true" size={14} />
         </button>
@@ -856,19 +873,7 @@ export function TableView(props: WithSelected<TableConfig>) {
                     }
                     className={`group/head sticky top-0 border-b border-line bg-surface ${edge} py-2 text-meta font-medium whitespace-nowrap text-ink-muted ${
                       isRight(spec, info) ? "text-right" : ""
-                    } ${dragging === column ? "opacity-50" : ""} ${rearrangeable ? "cursor-grab active:cursor-grabbing" : ""} ${
-                      // The controls float over the heading's end and take no room while hidden;
-                      // room is kept where one stays shown: a filter set, or a touch screen.
-                      kind || rearrangeable
-                        ? filters.some((one) => one.column === column)
-                          ? isRight(spec, info)
-                            ? "ps-16"
-                            : "pe-16"
-                          : isRight(spec, info)
-                            ? "[@media(pointer:coarse)]:ps-16"
-                            : "[@media(pointer:coarse)]:pe-16"
-                        : ""
-                    }`}
+                    } ${dragging === column ? "opacity-50" : ""} ${rearrangeable ? "cursor-grab active:cursor-grabbing" : ""}`}
                   >
                     {dropAt?.column === column ? (
                       // Where the column held by the pointer will land.
@@ -894,12 +899,23 @@ export function TableView(props: WithSelected<TableConfig>) {
                         {text}
                       </button>
                     ) : (
-                      <>
+                      // One row in the flow (#789): the name and its sort mark, the ⓘ, then the
+                      // controls, each with room of its own, so none is drawn over another at any
+                      // width. A column on the right has its controls on its start side; the tab
+                      // order stays the sort, the ⓘ, the filter, the ⋯. The console's grid
+                      // (`Grid` in @volvel/ui) puts its ⓘ in the flow too, and its filters in a row
+                      // of their own. A name too long for a column of fixed width is cut, whole in
+                      // its title.
+                      <span
+                        className={`flex max-w-full items-center gap-1 ${
+                          isRight(spec, info) ? "justify-end" : ""
+                        }`}
+                      >
                         {sorting ? (
                           <button
                             type="button"
                             title={`Sort by ${text}`}
-                            className="inline-flex items-center gap-1 rounded-inner font-medium text-inherit hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
+                            className="inline-flex min-w-0 items-center gap-1 rounded-inner font-medium text-inherit hover:text-ink focus-visible:outline-2 focus-visible:outline-action"
                             onClick={() =>
                               // Ascending, then descending, then as read.
                               setSort(
@@ -911,21 +927,23 @@ export function TableView(props: WithSelected<TableConfig>) {
                               )
                             }
                           >
-                            {text}
+                            <span className="truncate">{text}</span>
                             {on ? (
                               on.descending ? (
-                                <ChevronDown aria-hidden="true" size={14} />
+                                <ChevronDown aria-hidden="true" size={14} className="shrink-0" />
                               ) : (
-                                <ChevronUp aria-hidden="true" size={14} />
+                                <ChevronUp aria-hidden="true" size={14} className="shrink-0" />
                               )
                             ) : null}
                           </button>
                         ) : (
-                          text
+                          <span className="min-w-0 truncate" title={text}>
+                            {text}
+                          </span>
                         )}
                         {info?.description ? (
-                          // What the column holds, as its table's definition says: the kit's grid does the same.
-                          <span className="ml-1 inline-flex align-middle font-normal normal-case">
+                          // What the column holds, as its table's definition says.
+                          <span className="inline-flex shrink-0 font-normal normal-case">
                             <Toggletip label={`About ${text}`} title={text}>
                               {info.description}
                             </Toggletip>
@@ -933,7 +951,10 @@ export function TableView(props: WithSelected<TableConfig>) {
                         ) : null}
                         {kind || rearrangeable ? (
                           <span
-                            className={`absolute inset-y-0 ${isRight(spec, info) ? "start-1" : "end-1"} flex items-center gap-0.5 font-normal normal-case`}
+                            data-head-controls=""
+                            className={`flex shrink-0 items-center gap-0.5 font-normal normal-case ${
+                              isRight(spec, info) ? "order-first" : ""
+                            }`}
                           >
                             {kind ? (
                               <HeadFilter
@@ -978,7 +999,7 @@ export function TableView(props: WithSelected<TableConfig>) {
                             ) : null}
                           </span>
                         ) : null}
-                      </>
+                      </span>
                     )}
                   </th>
                 );
