@@ -27,6 +27,8 @@ export interface Pinnable {
   workspaceId: string | null;
   workspaceSlug?: string | null;
   title: string;
+  /** Its path, beside a title (decision 0031). */
+  path?: string | undefined;
 }
 
 export interface CurrentObject {

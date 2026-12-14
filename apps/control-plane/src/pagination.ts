@@ -82,7 +82,7 @@ function pairsOf(word: string): string[] {
   return [...pairs];
 }
 
-const escapeLike = (text: string) => text.replace(/[%_\\]/g, "\\$&");
+export const escapeLike = (text: string) => text.replace(/[%_\\]/g, "\\$&");
 
 /**
  * The database's loose first cut for a search: a row where a column holds any pair of letters of a

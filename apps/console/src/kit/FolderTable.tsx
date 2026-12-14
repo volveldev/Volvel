@@ -32,6 +32,7 @@ import {
   type TreeRow,
   treeRows,
 } from "./folderTree.ts";
+import { folderHref } from "./objects.tsx";
 import { DraftMark } from "./status.tsx";
 
 /** The workspace's folders that hold a kind, for one screen: titles, icons, order and drafts. */
@@ -88,9 +89,6 @@ export interface FolderSetup<Row> {
   /** The address's key for the closed folders, when a screen has two lists. `closed` by default. */
   param?: string;
 }
-
-/** The folder page of a folder (#766): `…/resources/f/<folder>`. */
-export const folderHref = (link: string, path: string) => `${link}/resources/f/${encodeURI(path)}`;
 
 /**
  * A folder's menu: Open folder, New … here, what the screen adds, then the folder actions every
@@ -157,12 +155,15 @@ function FolderCell<Row>({
   node,
   depth,
   open,
+  here = false,
   noun,
   onToggle,
 }: {
   node: FolderNode<Row>;
   depth: number;
   open: boolean;
+  /** The folder the address asks for (`?folder=`): marked. */
+  here?: boolean;
   noun: readonly [string, string];
   onToggle: () => void;
 }) {
@@ -177,6 +178,7 @@ function FolderCell<Row>({
           <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
             type="button"
             data-folder={node.path}
+            data-here={here || undefined}
             aria-expanded={open}
             aria-label={folderLabel(node, noun)}
             onClick={(event) => {
@@ -184,7 +186,7 @@ function FolderCell<Row>({
               event.stopPropagation();
               onToggle();
             }}
-            className="flex min-w-0 items-start gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            className={`flex min-w-0 items-start gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus ${here ? "bg-selected" : ""}`}
           >
             <ChevronRight
               aria-hidden="true"
@@ -314,6 +316,25 @@ export function FolderTable<Row>({
   };
   const shown = tree ? treeRows(tree, isOpen) : undefined;
 
+  // `?folder=` opens the tree at a folder, as a breadcrumb's folder leads here (#767): the folder
+  // and those above it open, and its row is scrolled to and marked.
+  const [at] = useUrlParam("folder");
+  const drawn = shown !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once a folder is asked for and drawn
+  useEffect(() => {
+    if (!at || !drawn) return;
+    const above = [...foldersAbove(`${at}/`), at];
+    if (!narrowed && above.some((one) => closed.has(one))) {
+      setParam([...closed].filter((one) => !above.includes(one)).join(",") || undefined);
+    }
+    const frame = requestAnimationFrame(() =>
+      document
+        .querySelector(`[data-folder="${CSS.escape(at)}"]`)
+        ?.scrollIntoView({ block: "center" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [at, drawn]);
+
   const keyOf = (row: TreeRow<Row>) =>
     row.type === "folder" ? folderKey(row.node.path) : table.rowKey(row.row);
   const columns = table.columns;
@@ -352,6 +373,7 @@ export function FolderTable<Row>({
             node={row.node}
             depth={row.depth}
             open={row.open}
+            here={row.node.path === at}
             noun={noun}
             onToggle={() => toggle(row.node.path)}
           />

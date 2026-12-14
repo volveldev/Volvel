@@ -1576,3 +1576,32 @@ test("#462: a script kept in the repository is refused a draft in words that say
   await expectNoAxeViolations(page, "a draft refused for a script kept in the repository");
   await page.context().close();
 });
+
+test("#767: a folder is found by its title, said by its title with its path, and its file read @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  // "Phone assistant" is in no path: only the title of `agent`'s folder file says it. A draft of
+  // the file titles it, whether one is deployed or not: list_resources reads the titles as the
+  // drafts will make them. The draft is deleted after.
+  await call(page, "PUT", `${where.api}/drafts/agent/folder`, {
+    kind: "folder",
+    schemaVersion: 1,
+    title: "Phone assistant",
+  });
+  try {
+    const panel = await newChat(page, `${where.console}/scripts`);
+    await ask(panel, "What is in the phone assistant folder?");
+    await expect(logOf(panel).getByText(/Phone assistant \(agent\) holds/)).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
+    // It found the folder by its title, then read its file at `<folder>/folder`.
+    const listed = logOf(panel).locator("[data-tool='list_resources']");
+    await expect(listed).toHaveCount(1);
+    const read = logOf(panel).locator("[data-tool='read_resource']");
+    await read.getByRole("button").first().click();
+    await expect(read).toContainText("agent/folder");
+  } finally {
+    await call(page, "DELETE", `${where.api}/drafts/agent/folder`);
+  }
+  await page.context().close();
+});

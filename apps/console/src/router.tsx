@@ -402,6 +402,7 @@ export function Link({
   className,
   current,
   "aria-label": label,
+  title,
 }: {
   to: string;
   children: ReactNode;
@@ -409,12 +410,15 @@ export function Link({
   current?: boolean;
   /** For a link that is only an icon. */
   "aria-label"?: string;
+  /** A tooltip: a crumb's path beside its title. */
+  title?: string;
 }) {
   return (
     <a
       href={to}
       className={className}
       aria-label={label}
+      title={title}
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;

@@ -156,6 +156,29 @@ test("a folder closed is kept in the address, so a reload keeps the tree as it w
   expect(screen.getByText("billing/send")).toBeTruthy();
 });
 
+test("?folder= opens the tree at a folder, as a breadcrumb leads here, and marks it (#767)", async () => {
+  // Inventory and its Orders are closed; a crumb asks for Orders.
+  history.replaceState(null, "", "/?closed=inventory,inventory/orders&folder=inventory/orders");
+  const scrolled: string[] = [];
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    scrolled.push(this.dataset.folder ?? "");
+  });
+  show(<Harness />);
+  const orders = await screen.findByRole("button", { name: "Orders, folder, 1 script" });
+  await waitFor(() => expect(orders.getAttribute("aria-expanded")).toBe("true"));
+  expect(
+    screen
+      .getByRole("button", { name: "Inventory, folder, 3 scripts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(screen.getByText("inventory/orders/place")).toBeTruthy();
+  expect(orders.dataset.here).toBe("true");
+  await waitFor(() => expect(scrolled).toContain("inventory/orders"));
+  scroll.mockRestore();
+});
+
 test("by keyboard: Left closes a folder, Right opens it, Left on an item goes to its folder", async () => {
   show(<Harness />);
   const inventory = await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });

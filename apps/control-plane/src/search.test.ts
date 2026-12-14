@@ -14,7 +14,10 @@ let fred: Client; // may read flows, and nothing else
 let runId: string;
 
 /** Resources written straight into the workspace, as a deploy would leave them. */
-async function resources(workspace: string, list: { kind: string; path: string; body?: object }[]) {
+async function resources(
+  workspace: string,
+  list: { kind: string; path: string; body?: object; title?: string }[],
+) {
   const rows = list.map((one) => ({
     id: newId(),
     tenant_id: tenant,
@@ -23,6 +26,7 @@ async function resources(workspace: string, list: { kind: string; path: string; 
     schema_version: 1,
     key: one.path,
     path: one.path,
+    title: one.title ?? null,
     ownership: "code" as const,
     version: 1,
     body: JSON.stringify(one.body ?? {}),
@@ -161,17 +165,21 @@ describe("searching a tenant", () => {
     const answer = await search(alice, "reminders");
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     // Within a workspace, the shorter path is the closer match.
+    // The folder first, as it matches by its own path whole (decision 0031, section 11).
     expect(found(answer.body)).toEqual([
+      "folder dev/reminders",
       "script dev/reminders/send",
       "flow dev/reminders/chase",
       "schedule dev/reminders/hourly",
+      "folder main/reminders",
       "script main/reminders/send",
       "flow main/reminders/chase",
       "schedule main/reminders/hourly",
     ]);
-    expect(answer.body.items[0]).toMatchObject({
+    expect(answer.body.items[1]).toMatchObject({
       title: "reminders/send",
-      hint: "Texts a reminder",
+      path: "reminders/send",
+      hint: "In reminders · Texts a reminder",
     });
     // An exact path comes first; a word anywhere in a path is found too.
     expect(found((await search(alice, "orders/sync")).body)[0]).toBe("script dev/orders/sync");
@@ -184,9 +192,11 @@ describe("searching a tenant", () => {
     // "remnders" is in no path: the database's loose cut still reaches the candidates, and they
     // are ranked as the console ranks them.
     expect(found((await search(alice, "remnders")).body)).toEqual([
+      "folder dev/reminders",
       "script dev/reminders/send",
       "flow dev/reminders/chase",
       "schedule dev/reminders/hourly",
+      "folder main/reminders",
       "script main/reminders/send",
       "flow main/reminders/chase",
       "schedule main/reminders/hourly",
@@ -198,13 +208,16 @@ describe("searching a tenant", () => {
   test("only what each member may read is found", async () => {
     // A developer of dev finds dev's, and nothing of production's.
     expect(found((await search(dora, "reminders")).body)).toEqual([
+      "folder dev/reminders",
       "script dev/reminders/send",
       "flow dev/reminders/chase",
       "schedule dev/reminders/hourly",
     ]);
-    // Someone who may read flows only finds flows.
+    // Someone who may read flows only finds flows, and the folders they are in.
     expect(found((await search(fred, "reminders")).body)).toEqual([
+      "folder dev/reminders",
       "flow dev/reminders/chase",
+      "folder main/reminders",
       "flow main/reminders/chase",
     ]);
     // Nor does anyone find another tenant's.
@@ -271,6 +284,7 @@ describe("searching a tenant", () => {
       .execute();
     expect(found((await search(alice, "zeta")).body).sort()).toEqual([
       "data_source dev/zeta/warehouse",
+      "folder dev/zeta",
       "query dev/zeta/late-orders",
       "secret dev/ZETA_API_TOKEN",
       "variable dev/zeta/region",
@@ -351,5 +365,91 @@ describe("what a member opened last", () => {
     expect(recent.map((one: { kind: string }) => one.kind).slice(0, 4)).toEqual(
       expect.arrayContaining(["doc", "variable", "query", "data_source"]),
     );
+  });
+});
+
+describe("folders, by their titles (decision 0031, section 11)", () => {
+  beforeAll(async () => {
+    await resources(dev, [
+      {
+        kind: "folder",
+        path: "stockroom/folder",
+        title: "Inventory",
+        body: { description: "Stock at each clinic" },
+      },
+      { kind: "flow", path: "stockroom/reorder", title: "Reorder stock" },
+      { kind: "script", path: "stockroom/count" },
+      { kind: "table", path: "stocktake" },
+      { kind: "folder", path: "stockroom/shelves/folder", title: "Shelves" },
+      { kind: "script", path: "stockroom/shelves/label" },
+    ]);
+  });
+
+  test("a folder is found by its title, first, then what is in it, with its path and its folder", async () => {
+    const answer = await search(alice, "inventory");
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    // What is in it is found by its title, weighed less: the folder under it first, as folders
+    // are listed before resources that score the same.
+    expect(found(answer.body)).toEqual([
+      "folder dev/stockroom",
+      "folder dev/stockroom/shelves",
+      "flow dev/stockroom/reorder",
+      "script dev/stockroom/count",
+      "script dev/stockroom/shelves/label",
+    ]);
+    expect(answer.body.items[0]).toMatchObject({
+      kind: "folder",
+      ref: "stockroom",
+      path: "stockroom",
+      title: "Inventory",
+      folder: "",
+      folderTitle: null,
+      hint: "Stock at each clinic",
+    });
+    // A resource shows its own title, its path beside it, and its folder's title first in the hint.
+    expect(answer.body.items[2]).toMatchObject({
+      title: "Reorder stock",
+      path: "stockroom/reorder",
+      folder: "stockroom",
+      folderTitle: "Inventory",
+      hint: "In Inventory",
+    });
+    // One without a title shows its path.
+    expect(answer.body.items[3]).toMatchObject({ title: "stockroom/count", hint: "In Inventory" });
+    expect(answer.body.items[1]).toMatchObject({ title: "Shelves", hint: "In Inventory" });
+  });
+
+  test("a title and a path weigh the same; a folder's title less", async () => {
+    // By its path, the folder comes first, then what is in it.
+    expect(found((await search(alice, "stockroom")).body)[0]).toBe("folder dev/stockroom");
+    // By its own title, a resource comes before what is found by its folder's title.
+    expect(found((await search(alice, "reorder")).body)[0]).toBe("flow dev/stockroom/reorder");
+    expect(found((await search(alice, "shelves")).body)).toEqual([
+      "folder dev/stockroom/shelves",
+      "script dev/stockroom/shelves/label",
+    ]);
+  });
+
+  test("a folder is found only by who may read what is in it", async () => {
+    // Fred reads flows alone: the folder of the flow he reads, and the flow.
+    expect(found((await search(fred, "inventory")).body)).toEqual([
+      "folder dev/stockroom",
+      "flow dev/stockroom/reorder",
+    ]);
+  });
+
+  test("a recent folder is kept with its title, and a resource with its own", async () => {
+    const keep = (body: object) =>
+      alice.put("/me/recent-items", { tenantId: tenant, workspaceId: dev, ...body });
+    expect((await keep({ kind: "folder", ref: "stockroom" })).status).toBe(204);
+    expect((await keep({ kind: "flow", ref: "stockroom/reorder" })).status).toBe(204);
+    expect((await keep({ kind: "folder", ref: "nothing-here" })).status).toBe(204);
+    const items = (await alice.get(`/me/recent-items?tenant=${tenant}`)).body.items;
+    expect(items.slice(0, 2)).toMatchObject([
+      { kind: "flow", ref: "stockroom/reorder", title: "Reorder stock", path: "stockroom/reorder" },
+      { kind: "folder", ref: "stockroom", title: "Inventory", path: "stockroom" },
+    ]);
+    // A folder with nothing in it is gone.
+    expect(items.some((one: { ref: string }) => one.ref === "nothing-here")).toBe(false);
   });
 });

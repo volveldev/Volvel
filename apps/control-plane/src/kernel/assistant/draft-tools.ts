@@ -27,6 +27,8 @@ import type { JSONValue } from "@volvel/assistant";
 import {
   type BundleManifest,
   flowProblems,
+  folderFilePath,
+  folderOfFilePath,
   inWords,
   type ModelBody,
   type ModelTest,
@@ -65,6 +67,9 @@ export const DRAFT_KINDS = [
   "query",
   "schedule",
   "trigger",
+  // A folder's file, `<folder>/folder` (decision 0031, section 11): its title, description, icon
+  // and order. Moving a folder is not drafted here (section 12).
+  "folder",
 ] as const;
 export type DraftKind = (typeof DRAFT_KINDS)[number];
 
@@ -72,7 +77,9 @@ export type DraftKind = (typeof DRAFT_KINDS)[number];
  * The kinds whose editor takes a proposal by Apply (`useProposalApplier`): a draft of one open in
  * its editor waits for Apply there, and is never saved behind it. An app has no such editor.
  */
-export const APPLIED_IN_EDITOR: readonly DraftKind[] = DRAFT_KINDS.filter((kind) => kind !== "app");
+export const APPLIED_IN_EDITOR: readonly DraftKind[] = DRAFT_KINDS.filter(
+  (kind) => kind !== "app" && kind !== "folder",
+);
 
 /** The schema version a kind's draft is saved at: its newest, as its editor saves it. */
 export const schemaVersionOf = (kind: string): number =>
@@ -407,6 +414,9 @@ export function editorLink(
       return `${root}/resources/edit/${kind}/${at}`;
     case "app":
       return `${root}/apps`;
+    // A folder's file is edited on its folder's page.
+    case "folder":
+      return `${root}/resources/f/${encodeURI(path.replace(/\/folder$/, ""))}`;
   }
 }
 
@@ -511,6 +521,7 @@ const NOUNS: Record<DraftKind, string> = {
   query: "query",
   schedule: "schedule",
   trigger: "trigger",
+  folder: "folder file",
 };
 
 const MANUAL_STEPS = ["update", "create", "delete"];
@@ -1080,7 +1091,11 @@ export function makeDraftTools(
         `You may not draft a ${NOUNS[kind] ?? String(kind)} here: you may draft ${kinds.map((one) => NOUNS[one]).join(", ")}.`,
       );
     }
-    return prepare(kind, String(input.path), (now) => bodyOf(kind, input, now, proposal), {
+    // A folder's file is at `<folder>/folder`: a folder's own path is taken to mean its file.
+    const asked = String(input.path);
+    const path =
+      kind === "folder" && folderOfFilePath(asked) === undefined ? folderFilePath(asked) : asked;
+    return prepare(kind, path, (now) => bodyOf(kind, input, now, proposal), {
       create: input.create === true,
       title: input.title as string | undefined,
     });
@@ -1088,7 +1103,7 @@ export function makeDraftTools(
 
   const tool: AssistantTool = {
     name: "draft_resource",
-    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only; \`partition\` (day, week, month) and \`keep\` cut its table; a test of \`type: sql\` has a \`name\` and \`sql\`, a SELECT of the rows of \`this\` that break its rule. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
+    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only; \`partition\` (day, week, month) and \`keep\` cut its table; a test of \`type: sql\` has a \`name\` and \`sql\`, a SELECT of the rows of \`this\` that break its rule. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. A folder's body: \`description\`, \`icon\`, \`order\`. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
     inputSchema: {
       type: "object",
       properties: {

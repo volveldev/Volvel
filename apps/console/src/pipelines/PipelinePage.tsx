@@ -158,7 +158,6 @@ export function PipelinePage({
   /** A dev workspace, where drafts are made and drawn. */
   editable: boolean;
 }) {
-  useTitleObject(path);
   const tablet = useWide(WIDE.rail);
   const [tabParam, setTab] = useUrlParam<TabId>("tab", "models", { push: true });
   const tab: TabId = tabParam === "runs" || tabParam === "settings" ? tabParam : "models";
@@ -263,6 +262,9 @@ export function PipelinePage({
   const file = (graphAnswer as unknown as ListGraph | undefined)?.pipelines?.find(
     (one) => one.path === path,
   );
+  // Named by its folder's title, with its path beside (decision 0031, section 11).
+  const pipelineTitle = file?.title?.trim() || undefined;
+  useTitleObject(pipelineTitle ?? path);
   const rows = useMemo(
     () => (pipeline ? pageRows(pipeline, path, link, readers) : []),
     [pipeline, path, link, readers],
@@ -371,10 +373,13 @@ export function PipelinePage({
   const header = (
     <div className="border-line border-b px-4 pt-3 md:px-6">
       <PageHeader
-        title={path}
-        mono
+        title={pipelineTitle ?? path}
+        mono={!pipelineTitle}
         state={
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2">
+            {pipelineTitle ? (
+              <span className="min-w-0 truncate font-mono text-code text-ink-muted">{path}</span>
+            ) : null}
             <span className="text-meta text-ink-subtle">Pipeline</span>
             {file?.draft || models.some((one) => one.draft) ? <DraftMark draft /> : null}
           </span>

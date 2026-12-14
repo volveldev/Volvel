@@ -1,14 +1,18 @@
 import { expect, test } from "vitest";
 import {
+  FOLDER_TITLE_WEIGHT,
   filter,
   fold,
   jaroWinkler,
   MATCH_THRESHOLD,
   matches,
   matchRanges,
+  type Placed,
   PREFIX_LIMIT,
   PREFIX_SCALE,
+  placedMatcher,
   rank,
+  rankPlaced,
   score,
 } from "./fuzzy.js";
 
@@ -159,4 +163,51 @@ test("ranking 5,000 items is quick", () => {
   times.sort((a, b) => a - b);
   // About 10 ms on a laptop; the bound is loose for a busy CI machine.
   expect(times[2]).toBeLessThan(80);
+});
+
+test("a field's weight scales what a match in it scores", () => {
+  const items = [
+    { a: "stock", b: "" },
+    { a: "", b: "stock" },
+  ];
+  // Weighed alike, the first in the list comes first; the second field weighed less, the same.
+  expect(rank("stock", items, ["a", "b"], [1, 0.5]).map((one) => one.a)).toEqual(["stock", ""]);
+  // The first weighed less: the second comes first.
+  expect(rank("stock", items, ["a", "b"], [0.5, 1]).map((one) => one.a)).toEqual(["", "stock"]);
+});
+
+test("in folders, a title and a path weigh the same and a folder's title less (decision 0031)", () => {
+  // Fernhill's folders, with the titles their folder.yaml give. Folders come first, as search
+  // lists them, so a folder and a thing at its path that score the same keep the folder first.
+  const things: (Placed & { kind: string })[] = [
+    { kind: "folder", path: "inventory", title: "Inventory", folderTitles: null },
+    { kind: "folder", path: "agent", title: "Phone assistant", folderTitles: null },
+    { kind: "flow", path: "inventory/reorder", title: "Reorder stock", folderTitles: "Inventory" },
+    { kind: "table", path: "inventory", title: null, folderTitles: null },
+    { kind: "script", path: "agent/low-stock", title: null, folderTitles: "Phone assistant" },
+    {
+      kind: "doc",
+      path: "handbook/front-desk/checking-in",
+      title: "Checking in",
+      folderTitles: "Fernhill handbook Front desk",
+    },
+  ];
+  const named = (query: string) =>
+    rankPlaced(query, things, (one) => one).map((one) => `${one.kind} ${one.path}`);
+  // "inventory": the folder by its title and its path, the table by its path, then what is in it.
+  expect(named("inventory")).toEqual([
+    "folder inventory",
+    "table inventory",
+    "flow inventory/reorder",
+  ]);
+  // The folder's title finds the folder first, then what is in it, which matches by that title only.
+  expect(named("phone assistant")).toEqual(["folder agent", "script agent/low-stock"]);
+  expect(named("handbook")[0]).toBe("doc handbook/front-desk/checking-in");
+  // A thing's own title is found as its path is.
+  expect(named("reorder stock")).toEqual(["flow inventory/reorder"]);
+  const scoreOf = placedMatcher<Placed>("phone", (one) => one);
+  expect(scoreOf({ path: "agent", title: "Phone assistant" })).toBeGreaterThan(
+    scoreOf({ path: "agent/low-stock", folderTitles: "Phone assistant" }),
+  );
+  expect(FOLDER_TITLE_WEIGHT).toBeLessThan(1);
 });

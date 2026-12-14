@@ -5,6 +5,10 @@ import { expect, type Page, test } from "./test.ts";
  * Scripts has a search box of its own (#734): `/` puts the cursor in it, a typo still finds the
  * script (#733), the address keeps the search through a reload, a search that finds nothing says
  * so with Clear, and Esc empties the box.
+ *
+ * A folder is found by its title (#767, decision 0031 section 11): the palette finds it first and
+ * opens its folder page, a list finds what is in it, the breadcrumb names it by its title, and a
+ * palette search that finds nothing offers the search of All resources.
  */
 
 const stamp = Date.now().toString(36);
@@ -95,4 +99,85 @@ test("Scripts are found by a search with a typo, kept through a reload, and clea
   await box.press("Escape");
   await expect(box).toHaveValue("");
   await expect(main.getByRole("link", { name: "invoices/export" })).toBeVisible();
+});
+
+test("a folder is found by its title in the palette and a list, and named by it in the breadcrumb @operate", async ({
+  browser,
+}) => {
+  const page = await (
+    await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  ).newPage();
+  await signInAs(page, "operator");
+  const tenant = await call(page, "POST", "/tenants", {
+    slug: `folders-${stamp}`,
+    name: "Finding folders",
+    addCreator: true,
+  });
+  const dev = await call(page, "POST", `/tenants/${tenant.id}/workspaces`, {
+    slug: "dev",
+    name: "Dev",
+    type: "dev",
+  });
+  const W = `/tenants/${tenant.id}/workspaces/${dev.id}`;
+  const L = `/t/${tenant.id}/workspaces/${dev.id}`;
+  // A folder whose title is not its path: "Inventory" is in no path.
+  await call(page, "PUT", `${W}/drafts/stockroom/reorder`, {
+    kind: "flow",
+    schemaVersion: 1,
+    create: true,
+    body: {
+      nodes: {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        done: { type: "set", values: { ok: "true" } },
+      },
+      edges: [{ from: "start", to: "done" }],
+    },
+  });
+  await call(page, "PUT", `${W}/drafts/stockroom/folder`, {
+    kind: "folder",
+    schemaVersion: 1,
+    create: true,
+    title: "Inventory",
+    body: { description: "Stock at each clinic." },
+  });
+  await call(page, "POST", `${W}/changes/deploy`, {});
+
+  // The palette finds the folder by its title, first, with its path beside it, and opens its page.
+  await page.goto(`${L}/flows`);
+  const main = page.locator("main");
+  await expect(main.getByRole("button", { name: /^Inventory, folder/ })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Go to" });
+  await palette.getByRole("combobox").fill("Inventory");
+  const first = palette.getByRole("option").first();
+  await expect(first).toContainText("Inventory");
+  await expect(first).toContainText("stockroom");
+  await expect(first).toContainText("Folder");
+  await expect(palette.getByRole("option", { name: /stockroom\/reorder/ })).toContainText(
+    "In Inventory",
+  );
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`${L}/resources/f/stockroom$`));
+
+  // A list finds what is in the folder by the folder's title.
+  await page.goto(`${L}/flows`);
+  await page.locator("body").press("/");
+  await page.keyboard.type("Inventory");
+  await expect(main.getByRole("link", { name: "stockroom/reorder" })).toBeVisible();
+
+  // The breadcrumb names the folder by its title, with its path in a tooltip, and leads to the
+  // Flows tree opened at it.
+  await page.goto(`${L}/flows/stockroom/reorder`);
+  const trail = page.getByRole("navigation", { name: "Where you are" });
+  const crumb = trail.getByRole("link", { name: "Inventory" });
+  await expect(crumb).toHaveAttribute("title", "stockroom");
+  await crumb.click();
+  await expect(page).toHaveURL(new RegExp(`${L}/flows\\?folder=stockroom$`));
+
+  // Nothing matches: the palette says so and offers the search of All resources.
+  await page.keyboard.press("Control+k");
+  await palette.getByRole("combobox").fill("zzqqxx");
+  await expect(palette.getByText("Nothing matches “zzqqxx”.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`${L}/resources\\?q=zzqqxx$`));
 });

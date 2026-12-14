@@ -79,7 +79,14 @@ import { buildRepository } from "./build.js";
 // #686 took it to 25,878 (+182) with no new tool: the instructions say what a pipeline is (the
 // models in one folder, with a page and an optional pipeline.yaml) and never to call it a folder,
 // since the console, the docs and the Auto list say pipeline; `run`'s `pipeline` says it too.
-const BUDGET = 25_900;
+// #767 took it to 26,099 (+210) with no new tool, for 0.13's folders (decision 0031, section 11):
+// the instructions say what a folder is, that it is said by its title with its path, that a
+// pipeline runs its sub-pipelines, and that the assistant does not move a folder (+126, in place
+// of the line that said never to call a pipeline a folder); draft_resource drafts a folder's file,
+// its kind and its body's three keys (+58); list_resources lists folders and each resource's
+// folder, and its query matches a folder's title (+26). It saves a list of every resource to find
+// what a folder's title names, and a refused card on a folder's first draft.
+const BUDGET = 26_100;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

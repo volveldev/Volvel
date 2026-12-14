@@ -35,3 +35,13 @@ test("a trigger, a schedule and an app are known by the address of their editor"
   });
   expect(openedAt(`${ws}/resources/edit/script/x`)).toBeUndefined();
 });
+
+test("a folder's page is remembered by the folder's own path (decision 0031)", () => {
+  const ws = "/t/t1/workspaces/w1";
+  expect(openedAt(`${ws}/resources/f/inventory`)).toEqual({ kind: "folder", ref: "inventory" });
+  expect(openedAt(`${ws}/resources/f/handbook/front-desk`)).toEqual({
+    kind: "folder",
+    ref: "handbook/front-desk",
+  });
+  expect(openedAt(`${ws}/resources`)).toBeUndefined();
+});

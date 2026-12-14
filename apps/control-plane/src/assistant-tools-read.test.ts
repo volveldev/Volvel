@@ -805,13 +805,39 @@ describe("resources", () => {
 
     const listed = await call("uma", "list_resources", { query: "ops/count" });
     expect(listed.resources).toEqual([
-      { path: "ops/count", kind: "flow", managedIn: "console", draft: "changes it" },
+      { path: "ops/count", kind: "flow", folder: "ops", managedIn: "console", draft: "changes it" },
     ]);
+    expect(listed.folders).toBeUndefined();
     const scripts = await call("uma", "list_resources", { kind: "script" });
     expect(scripts.resources.map((one: Any) => one.path)).toEqual([
       "inventory/supplier-check",
       "ops/flaky",
     ]);
+  });
+
+  test("folders are listed by their titles, and found by them (decision 0031, section 11)", async () => {
+    const titled = await alice.put(`${ws()}/drafts/ops/folder`, {
+      kind: "folder",
+      schemaVersion: 1,
+      title: "Operations",
+      body: { description: "What keeps the clinic running." },
+    });
+    expect(titled.status, JSON.stringify(titled.body)).toBeLessThan(300);
+    // "operations" is in no path: the folder's title finds it, and what is in it.
+    const listed = await call("uma", "list_resources", { query: "operations" });
+    expect(listed.folders).toEqual([{ path: "ops", title: "Operations", file: "ops/folder" }]);
+    expect(listed.resources.map((one: Any) => one.path)).toEqual(
+      expect.arrayContaining(["ops/count", "ops/flaky"]),
+    );
+    expect(listed.resources[0]).toMatchObject({ folder: "ops", folderTitle: "Operations" });
+    // A folder's file is the folder, not a resource in it.
+    expect(listed.resources.some((one: Any) => one.kind === "folder")).toBe(false);
+    // Every folder is listed when nothing is asked for; a resource at the top is in none.
+    const all = await call("uma", "list_resources", {});
+    expect(all.folders.map((one: Any) => one.path)).toEqual(
+      expect.arrayContaining(["inventory", "ops"]),
+    );
+    await alice.delete(`${ws()}/drafts/ops/folder`);
   });
 
   test("without a draft it is what is deployed, and a draft the same says so (#372)", async () => {
