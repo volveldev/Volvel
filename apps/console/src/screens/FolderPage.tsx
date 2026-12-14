@@ -559,6 +559,8 @@ export function FolderPage({
               id: folder.key ?? `${workspaceId}:${path}`,
               workspaceId,
               title,
+              // Said beside the title in the palette, in the code face (#767).
+              ...(title !== path ? { path } : {}),
             },
           }}
         />
