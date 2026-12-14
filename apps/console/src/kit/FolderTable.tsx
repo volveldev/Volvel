@@ -1,4 +1,4 @@
-import { Menu, type MenuItem, pageIconOf, type TreeNode } from "@volvel/ui";
+import { iconClassesOf, Menu, type MenuItem, pageIconOf, type TreeNode } from "@volvel/ui";
 import { ChevronRight, Folder, FolderOpen, MoreHorizontal } from "lucide-react";
 import {
   type CSSProperties,
@@ -560,7 +560,8 @@ export function folderNodes<Row>(
                 ariaLabel={`Actions for the folder ${folder.path}`}
                 items={menuOf(folder)}
                 align="end"
-                triggerClassName={MENU_LOOK}
+                // A tree's row actions look as the Documentation tree's do.
+                triggerClassName={iconClassesOf("quiet", "tiny")}
               />
             ),
           }
