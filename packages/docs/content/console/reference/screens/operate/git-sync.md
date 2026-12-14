@@ -48,6 +48,16 @@ A workspace cannot follow the default branch: "A workspace cannot follow the def
 
 After a push or a pull the screen says what happened: "Committed what is deployed here to the branch.", "Deployed what changed on the branch.", "Already the same: nothing to write.", or the reason it was refused or failed. A push the branch refused says "Nothing was written: the branch changed. Pull first." That happens when a resource file changed on the branch after the screen last compared, so a push from a screen that was open before a developer's commit is refused. A file that is not a resource (a README) changing on the branch does not refuse it: the push goes on top.
 
+### Warnings about old files
+
+A pull reads the files on the branch as `volvel deploy` reads them. Some files from before 0.13 still work for one minor release. For each of them, the pull gives a warning in the same words as `volvel deploy`:
+
+- A pipeline's `pipeline.yaml`: "platform/revenue/pipeline.yaml is now platform/revenue/folder.yaml. Run volvel upgrade to rename it."
+- A docs folder's `index.md` that says `pages:`: "handbook/index.md says pages:. Folder order is now in handbook/folder.yaml. Run volvel upgrade to move it."
+- A folder's `folder.yaml` that names an icon that a docs site cannot draw: "handbook/front-desk/folder.yaml says icon: boook. A docs site has no icon of that name, so it does not draw it. The nearest name is book."
+
+A warning does not stop the pull. Git sync reads the branch each time the screen opens. While the branch has such a file, a notice under the buttons says "The files on the branch have *N* warnings. They do not stop a push or a pull." and lists each warning. So the notice is there before a pull, after it and after a reload. Each push and pull also keeps its warnings in its record, and **History** shows the tag **N warnings** on its row. A push gives the same warnings for a file that it leaves on the branch. To change the files, run `volvel upgrade` in the repository and commit the result. The notice is then gone, and the next pull gives no warning.
+
 A pull makes a version of the workspace whose message is "Pulled *commit* from *branch*" (*commit* is the first seven characters), shown in [Versions](releases).
 
 A pull takes at most 2000 files and 8 MB. A push and a pull take a lease on the workspace for at most 120 seconds, so that two cannot run together: the second is refused with `git_busy`.
@@ -78,7 +88,7 @@ If a file at an old path also changed on the branch, it shows under **Changed on
 
 ### History
 
-**History** lists the last 50 pushes and pulls of this workspace, newest first: the kind (**Push**, **Pull** or **Release**, for the commit to a release branch after a promotion), the outcome tag (`done`, `nothing`, `refused`, `failed`), the commit's first seven characters, the message and when. Empty: "Nothing has been pushed or pulled here yet."
+**History** lists the last 50 pushes and pulls of this workspace, newest first: the kind (**Push**, **Pull** or **Release**, for the commit to a release branch after a promotion), the outcome tag (`done`, `nothing`, `refused`, `failed`), the commit's first seven characters, the tag **N warnings** for one that gave warnings, the message and when. Empty: "Nothing has been pushed or pulled here yet."
 
 ### Branches
 

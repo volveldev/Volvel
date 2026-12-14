@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId, sql } from "@volvel/db";
+import { folderFileWarnings, type ResourceLike } from "@volvel/docs-engine";
+import { DOCS_ICON_NAMES } from "@volvel/docs-site";
 import {
   type BundleManifest,
   docsRoots,
@@ -815,6 +817,27 @@ interface Sides {
   resourceOf: (path: string) => string;
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
+  /** What reading the branch's files says that stops nothing: an old folder file, for one. */
+  warnings: string[];
+}
+
+/**
+ * What reading a repository's files says that stops nothing, in the words `volvel deploy` says it:
+ * a `pipeline.yaml` that is a `folder.yaml` now, a folder's own page that still says `pages:`
+ * (decision 0031), and a folder's file that names an icon no site can draw.
+ */
+function readWarnings(parsed: {
+  manifests: readonly BundleManifest[];
+  warnings?: string[] | undefined;
+}): string[] {
+  return [
+    ...new Set([
+      ...(parsed.warnings ?? []),
+      ...folderFileWarnings(parsed.manifests as unknown as ResourceLike[], {
+        icons: DOCS_ICON_NAMES,
+      }).map((warning) => warning.message),
+    ]),
+  ];
 }
 
 /**
@@ -995,6 +1018,7 @@ async function sidesOf(
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
     problems,
+    warnings: readWarnings(parsed),
   };
 }
 
@@ -1088,12 +1112,18 @@ export async function push(
       if (changes.length === 0 && tip.exists) {
         await settle(db, workspace, tip.commit, local, sides.said, repository.folder);
         if (!options.drafts) await setBasis(db, workspace.id);
-        await record(db, workspace, actor, { kind: "push", status: "nothing", commit: tip.commit });
+        await record(db, workspace, actor, {
+          kind: "push",
+          status: "nothing",
+          commit: tip.commit,
+          ...(sides.warnings.length > 0 ? { detail: { warnings: sides.warnings } } : {}),
+        });
         return {
           status: "nothing" as const,
           state: "synced" as const,
           commit: tip.commit,
           changedOnBranch: [],
+          warnings: sides.warnings,
         };
       }
       // What the branch would then hold is read as a build would read it. A push never
@@ -1142,6 +1172,8 @@ export async function push(
       await settle(db, workspace, commit, local, sides.said, repository.folder, state);
       // What the branch now holds is what the workspace has deployed, saved drafts aside.
       if (!options.drafts) await setBasis(db, workspace.id);
+      // An old file the push left on the branch, kept where the repository keeps it, is said as a pull says it.
+      const warnings = readWarnings(after);
       await record(db, workspace, actor, {
         kind: "push",
         status: "done",
@@ -1151,9 +1183,10 @@ export async function push(
           files: sides.mineFiles.length,
           written: changes.filter((change) => change.content !== null).length,
           removed: changes.filter((change) => change.content === null).length,
+          ...(warnings.length > 0 ? { warnings } : {}),
         },
       });
-      return { status: "done" as const, state, commit, changedOnBranch: left.sort() };
+      return { status: "done" as const, state, commit, changedOnBranch: left.sort(), warnings };
     } finally {
       await rm(tip.gitdir, { recursive: true, force: true });
     }
@@ -1329,7 +1362,7 @@ export async function pull(
           kind: "pull",
           status: "refused",
           commit: tip.commit,
-          detail: { conflicts },
+          detail: { conflicts, ...(sides.warnings.length > 0 ? { warnings: sides.warnings } : {}) },
         });
         return {
           status: "refused" as const,
@@ -1337,6 +1370,7 @@ export async function pull(
           commit: tip.commit,
           conflicts,
           applied: [],
+          warnings: sides.warnings,
         };
       }
 
@@ -1446,7 +1480,12 @@ export async function pull(
         kind: "pull",
         status: take.length > 0 ? "done" : "nothing",
         commit: tip.commit,
-        detail: { applied: take, kept: keep },
+        // The branch's old files, said in the words `volvel deploy` says them, until they are upgraded.
+        detail: {
+          applied: take,
+          kept: keep,
+          ...(sides.warnings.length > 0 ? { warnings: sides.warnings } : {}),
+        },
       });
       return {
         status: take.length > 0 ? ("done" as const) : ("nothing" as const),
@@ -1454,6 +1493,7 @@ export async function pull(
         commit: tip.commit,
         conflicts: [],
         applied: take,
+        warnings: sides.warnings,
       };
     } finally {
       await rm(tip.gitdir, { recursive: true, force: true });
@@ -1678,6 +1718,8 @@ export async function compareWithBranch(
       behind: files.filter((file) => file.branch).length,
       conflicts: files.filter((file) => file.conflict).length,
       files,
+      // What the branch holds now: an old file a developer upgraded since the last pull is not said.
+      warnings: sides.warnings,
     };
   } finally {
     await rm(tip.gitdir, { recursive: true, force: true });

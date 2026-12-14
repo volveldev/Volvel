@@ -1,7 +1,14 @@
 import { folderInfoOf } from "./folder.js";
 import { type DocEntry, type DocIssue, readPage } from "./page.js";
 import { ABOUT_KINDS, type AboutKind, type FolderInfo } from "./schema.js";
-import { type BuildOptions, buildDocSet, type DocSet, PRODUCT_PREFIX } from "./set.js";
+import {
+  type BuildOptions,
+  buildDocSet,
+  type DocSet,
+  FOLDER_IN_INDEX,
+  ICON_UNKNOWN,
+  PRODUCT_PREFIX,
+} from "./set.js";
 import { clashes } from "./stack.js";
 
 /**
@@ -345,6 +352,23 @@ export function workspaceDocsWarnings(
     buildApp(app, resources, { ...options, knownTerms: defined })
       .issues.filter((issue) => issue.severity === "warning")
       .map(said),
+  );
+}
+
+/**
+ * What a deploy says of the files that hold a docs folder together, in the same words wherever it
+ * deploys from (the CLI, the console, a pull of git sync): a folder's own page that still says
+ * `pages:` or `icon:` as before 0.13 (decision 0031), and a folder's file that names an icon no site
+ * can draw. Each is a warning: a deploy is never refused for one.
+ */
+export function folderFileWarnings(
+  resources: readonly ResourceLike[],
+  options: Pick<WorkspaceOptions, "icons"> = {},
+): { path: string; message: string }[] {
+  return docsApps(resources).flatMap((app) =>
+    buildApp(app, resources, options)
+      .issues.filter((issue) => issue.code === FOLDER_IN_INDEX || issue.code === ICON_UNKNOWN)
+      .map((issue) => ({ path: issue.path, message: issue.message })),
   );
 }
 

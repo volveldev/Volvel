@@ -295,6 +295,14 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       state: State,
       commit: NullableString,
       problem: Type.Optional(Type.String()),
+      warnings: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "What reading the branch's files said that stops nothing, as `volvel deploy` says it: " +
+            "an old `pipeline.yaml`, or a docs folder's `index.md` that still says `pages:`. " +
+            "Kept in the operation's `detail.warnings` too.",
+        }),
+      ),
     };
 
     app.post(
@@ -367,6 +375,12 @@ export function gitRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ahead: Type.Integer(),
               behind: Type.Integer(),
               conflicts: Type.Integer(),
+              warnings: Type.Optional(
+                Type.Array(Type.String(), {
+                  description:
+                    "What reading the branch's files says now that stops nothing, as a pull says it.",
+                }),
+              ),
               files: Type.Array(
                 Type.Object({
                   path: Type.String({ description: "From the repository's root." }),

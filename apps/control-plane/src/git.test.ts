@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { folderInIndexMessage } from "@volvel/docs-engine";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { contentHash } from "./kernel/execution/basis.js";
@@ -1342,13 +1343,38 @@ describe("safety", () => {
       "A folder with a pipeline.yaml",
     );
     const pulled = await alice.post(`${ws()}/git/pull`, {});
-    expect(pulled.body, JSON.stringify(pulled.body)).toMatchObject({ status: "done" });
+    // Said as `volvel deploy` says it (#836), and kept with the pull, for a reload to show.
+    const renameIt =
+      "platform/stock/pipeline.yaml is now platform/stock/folder.yaml. Run volvel upgrade to rename it.";
+    expect(pulled.body, JSON.stringify(pulled.body)).toMatchObject({
+      status: "done",
+      warnings: [renameIt],
+    });
+    // The comparison reads the branch as it is now, and says the same.
+    expect((await alice.get(`${ws()}/git/compare`)).body.warnings).toEqual([renameIt]);
+    const lastOperation = async () => (await alice.get(`${ws()}/git/operations`)).body.items[0];
+    expect(await lastOperation()).toMatchObject({
+      kind: "pull",
+      status: "done",
+      detail: { warnings: [renameIt] },
+    });
+    // A pull of the same branch again still says it: the file is still there.
+    expect((await alice.post(`${ws()}/git/pull`, {})).body).toMatchObject({
+      status: "nothing",
+      warnings: [renameIt],
+    });
     expect((await alice.get(`${ws()}/resources/stock/folder`)).body).toMatchObject({
       kind: "folder",
       body: { description: "Stock." },
     });
     const pushed = await alice.post(`${ws()}/git/push`, {});
-    expect(pushed.body, JSON.stringify(pushed.body)).toMatchObject({ status: "done" });
+    // The push renamed it, so the branch it leaves has nothing to say.
+    expect(pushed.body, JSON.stringify(pushed.body)).toMatchObject({
+      status: "done",
+      warnings: [],
+    });
+    expect((await lastOperation()).detail.warnings).toBeUndefined();
+    expect((await alice.get(`${ws()}/git/compare`)).body.warnings).toEqual([]);
     expect(
       sh(["diff", "--name-status", "vx/dev~1", "vx/dev"], bare())
         .split("\n")
@@ -1357,6 +1383,48 @@ describe("safety", () => {
     // The text is the author's, comments and all.
     expect(sh(["show", "vx/dev:platform/stock/folder.yaml"], bare())).toBe(folderFile.trimEnd());
     expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("nothing");
+    // A pull with no old file on the branch says nothing of one.
+    const again = await alice.post(`${ws()}/git/pull`, {});
+    expect(again.body).toMatchObject({ status: "nothing", warnings: [] });
+    expect((await lastOperation()).detail.warnings).toBeUndefined();
+  });
+
+  test("a docs folder's index.md that still says pages: is pulled, with the warning volvel deploy gives (#836)", async () => {
+    const index = "---\ntitle: Manual\npages:\n  - second\n  - first\n---\n\nHow the shop works.\n";
+    commitOnBranch(
+      {
+        "platform/manual.app.yaml": "schemaVersion: 1\nbody:\n  title: Manual\n  docs: manual\n",
+        "platform/docs/manual/index.md": index,
+        "platform/docs/manual/first.md": "---\ntitle: First\n---\n\nStart here.\n",
+        "platform/docs/manual/second.md": "---\ntitle: Second\n---\n\nThen here.\n",
+      },
+      "A manual whose order is in index.md",
+    );
+    const pulled = await alice.post(`${ws()}/git/pull`, {});
+    const moveIt = folderInIndexMessage("manual", "pages");
+    expect(moveIt).toBe(
+      "manual/index.md says pages:. Folder order is now in manual/folder.yaml. Run volvel upgrade to move it.",
+    );
+    expect(pulled.body, JSON.stringify(pulled.body)).toMatchObject({
+      status: "done",
+      warnings: [moveIt],
+    });
+    const operations = (await alice.get(`${ws()}/git/operations`)).body.items;
+    expect(operations[0].detail.warnings).toEqual([moveIt]);
+
+    // Its order moved into the folder's file, as volvel upgrade moves it: nothing more to say.
+    commitOnBranch(
+      {
+        "platform/docs/manual/index.md": "---\ntitle: Manual\n---\n\nHow the shop works.\n",
+        "platform/docs/manual/folder.yaml": "schemaVersion: 1\nbody:\n  order: [second, first]\n",
+      },
+      "volvel upgrade",
+    );
+    const upgraded = await alice.post(`${ws()}/git/pull`, {});
+    expect(upgraded.body, JSON.stringify(upgraded.body)).toMatchObject({
+      status: "done",
+      warnings: [],
+    });
   });
 
   test("disconnecting leaves the repository as it is", async () => {
