@@ -70,7 +70,7 @@ import { useNeeds } from "../../kit/Can.tsx";
 import { putOnDraftNow, readDraft } from "../../kit/draftApi.ts";
 import { foldersAbove } from "../../kit/folderTree.ts";
 import { listOf } from "../../kit/format.ts";
-import { IconPicker, isSiteIcon, SiteIcon } from "../../kit/IconPicker.tsx";
+import { FolderIcon, IconPicker } from "../../kit/IconPicker.tsx";
 import { useShortcut } from "../../kit/keys.ts";
 import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
@@ -1200,12 +1200,9 @@ function toNodes(options: {
       id: row.id,
       label: row.title,
       icon: folder ? (
-        isSiteIcon(folderIconOf(row)) ? (
-          // The icon the site draws beside the folder, as it draws it.
-          <SiteIcon name={folderIconOf(row) as string} className="text-ink-muted" />
-        ) : (
-          <Folder aria-hidden size={16} className="shrink-0 text-ink-muted" />
-        )
+        // The icon the site draws beside the folder, as it draws it: one a site cannot draw is
+        // left out of the site, so a folder here too.
+        <FolderIcon icon={folderIconOf(row)} siteOnly />
       ) : (
         <File aria-hidden size={16} className="shrink-0 text-ink-muted" />
       ),

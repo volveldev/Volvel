@@ -1,7 +1,7 @@
 import { DOCS_ICON_NAMES, iconParts } from "@volvel/docs-site/icons";
 import { rank } from "@volvel/markup/fuzzy";
-import { Button, Dialog, Notice } from "@volvel/ui";
-import { Ban, Search } from "lucide-react";
+import { Button, Dialog, Notice, pageIconOf } from "@volvel/ui";
+import { Ban, Folder, FolderOpen, Search } from "lucide-react";
 import {
   createElement,
   type KeyboardEvent,
@@ -42,6 +42,7 @@ export function SiteIcon({
       strokeLinejoin="round"
       aria-hidden="true"
       focusable="false"
+      data-icon={name}
     >
       {parts.map((part, index) => createElement(part.tag, { key: index, ...part.attributes }))}
     </svg>
@@ -51,6 +52,42 @@ export function SiteIcon({
 /** Whether a docs site can draw an icon of this name. */
 export const isSiteIcon = (name: string | null | undefined): name is string =>
   typeof name === "string" && DOCS_ICON_NAMES.includes(name);
+
+/**
+ * A folder's icon, drawn: the one rule for every place that draws one (#826). A name a site can
+ * draw is drawn as the site draws it; a name only an app's page has (a folder's file from before
+ * #807) is drawn as the page draws it; any other name, or none, is a folder, open when the folder
+ * is. With `siteOnly`, a name no site draws is a folder too: for the Documentation tree, which
+ * shows what the site will show.
+ */
+export function FolderIcon({
+  icon,
+  size = 16,
+  open = false,
+  siteOnly = false,
+  className = "text-ink-muted",
+}: {
+  icon: string | null | undefined;
+  size?: number;
+  /** The folder is open: a plain folder is drawn open. */
+  open?: boolean;
+  /** Draw only a name a site can draw. */
+  siteOnly?: boolean;
+  /** Its color and place, beside `shrink-0`. */
+  className?: string;
+}) {
+  if (isSiteIcon(icon)) return <SiteIcon name={icon} size={size} className={className} />;
+  const page = siteOnly ? undefined : pageIconOf(icon ?? undefined);
+  const Icon = page ?? (open ? FolderOpen : Folder);
+  return (
+    <Icon
+      aria-hidden="true"
+      size={size}
+      className={`shrink-0 ${className}`}
+      data-icon={page ? icon : open ? "folder-open" : "folder"}
+    />
+  );
+}
 
 /** The smallest a cell of the grid is, and the space between cells, in pixels. */
 const CELL = 88;
