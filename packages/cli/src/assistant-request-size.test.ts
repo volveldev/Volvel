@@ -79,9 +79,9 @@ import { buildRepository } from "./build.js";
 // #686 took it to 25,878 (+182) with no new tool: the instructions say what a pipeline is (the
 // models in one folder, with a page and an optional pipeline.yaml) and never to call it a folder,
 // since the console, the docs and the Auto list say pipeline; `run`'s `pipeline` says it too.
-// #767 took it to 26,099 (+210) with no new tool, for 0.13's folders (decision 0031, section 11):
+// #767 took it to 26,077 with no new tool, for 0.13's folders (decision 0031, section 11):
 // the instructions say what a folder is, that it is said by its title with its path, that a
-// pipeline runs its sub-pipelines, and that the assistant does not move a folder (+126, in place
+// pipeline runs its sub-pipelines, and that the assistant does not move a folder (+104, in place
 // of the line that said never to call a pipeline a folder); draft_resource drafts a folder's file,
 // its kind and its body's three keys (+58); list_resources lists folders and each resource's
 // folder, and its query matches a folder's title (+26). It saves a list of every resource to find
