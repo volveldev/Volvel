@@ -972,9 +972,15 @@ describe("limits", () => {
     expect(signal?.aborted).toBe(false);
     const last = rows.at(-1) as Any;
     expect(last.parts[0].text).toBe("Once upon a time ".repeat(30));
-    // Nobody saw it end: the dot waits for them.
-    const replies = await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`);
-    expect(replies?.body.items).toContainEqual(expect.objectContaining({ id, state: "ready" }));
+    // Nobody saw it end: the dot waits for them. The conversation is marked over just after its
+    // last message is kept, so the list may say `writing` for a moment first.
+    await expect
+      .poll(
+        async () =>
+          (await people.uma?.client.get(`/tenants/${tenant}/assistant/replies`))?.body.items,
+        { timeout: 5_000, interval: 50 },
+      )
+      .toContainEqual(expect.objectContaining({ id, state: "ready" }));
     await settled();
   }, 30_000);
 
