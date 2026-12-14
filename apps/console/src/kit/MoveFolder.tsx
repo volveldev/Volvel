@@ -5,6 +5,7 @@ import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
 import { CheckResult, useCheck } from "./Check.tsx";
+import { repositoryMoveWords } from "./folderMoves.ts";
 import { ErrorState } from "./LoadState.tsx";
 import { kindName } from "./objects.tsx";
 import { Mono } from "./status.tsx";
@@ -340,6 +341,8 @@ const sectionClass =
 /** What the move does, in the order a person decides by: what stops it, what moves, what else. */
 export function MoveReviewList({ review }: { review: MoveReview }) {
   const kinds = kindsSentence(review.kinds);
+  // Outside the folder, defined in the repository's code: the paths they name change (#830).
+  const codeRewrites = review.rewrites.filter((one) => one.ownership === "code");
   return (
     <div className="flex min-w-0 flex-col gap-3 text-body-sm" data-testid="move-review">
       {review.problem ? (
@@ -400,6 +403,9 @@ export function MoveReviewList({ review }: { review: MoveReview }) {
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <span className="text-ink-muted">{kindName(one.kind)}</span>
                   <Mono>{one.path}</Mono>
+                  {one.ownership === "code" ? (
+                    <span className="text-meta text-ink-muted">defined in the repository</span>
+                  ) : null}
                 </span>
                 <span className="text-meta text-ink-muted">
                   {one.places
@@ -413,16 +419,14 @@ export function MoveReviewList({ review }: { review: MoveReview }) {
           />
         </section>
       ) : null}
-      {review.code.length > 0 || review.lines.length > 0 ? (
+      {review.code.length > 0 || codeRewrites.length > 0 || review.lines.length > 0 ? (
         <section className={sectionClass}>
           <h3 className="m-0 text-body font-medium">Change the repository's code</h3>
-          <p className="m-0 text-ink-muted">
-            The repository's code defines{" "}
-            {review.code.length === 1 ? "1 resource" : `${review.code.length} resources`} in this
-            folder. They move, and stay the repository's. The console cannot change code: write the
-            new path and the key in the repository. Until it says them, a deploy from the repository
-            is refused. <Mono>volvel pull</Mono> lists these lines again after the move.
-          </p>
+          {review.code.length > 0 ? (
+            <p className="m-0 text-ink-muted">
+              {repositoryMoveWords(review.code.length, true)} The console cannot change code.
+            </p>
+          ) : null}
           {review.code.length > 0 ? (
             <Some
               items={review.code}
@@ -452,11 +456,31 @@ export function MoveReviewList({ review }: { review: MoveReview }) {
               )}
             />
           ) : null}
+          {codeRewrites.length > 0 ? (
+            <>
+              <p className="m-0 text-ink-muted" data-code-rewrites="">
+                {repositoryMoveWords(codeRewrites.length, false)}
+              </p>
+              <Some
+                items={codeRewrites}
+                what="resources"
+                render={(one) => (
+                  <li key={one.path} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span className="text-ink-muted">{kindName(one.kind)}</span>
+                    <Mono>{one.path}</Mono>
+                    {one.file ? (
+                      <span className="text-meta text-ink-muted">in {one.file}</span>
+                    ) : null}
+                  </li>
+                )}
+              />
+            </>
+          ) : null}
           {review.lines.length > 0 ? (
             <>
               <p className="m-0 text-ink-muted">
                 These lines of code say an old path. They keep working while the old paths answer,
-                for 90 days:
+                for 90 days. <Mono>volvel pull</Mono> lists them again after the move:
               </p>
               <Some
                 items={review.lines}

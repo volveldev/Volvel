@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { repositoryMoveWords } from "./kit/folderMoves.ts";
+import { MoveReviewList } from "./kit/MoveFolder.tsx";
 import { RefusalList } from "./kit/RefusalList.tsx";
 import { type ModelReview, ModelReviewList } from "./pipelines/ModelReview.tsx";
 import { Release } from "./screens/Release.tsx";
@@ -279,4 +281,117 @@ test("a folder deleted with everything in it is one group, and one Delete N draf
       body: { paths: ["inventory/reorder", "inventory/low", "inventory/folder"] },
     }),
   );
+});
+
+test("a move's draft of code the repository defines says whether it moves or keeps its path, as the move's review does (#830)", async () => {
+  const draft = (path: string, kind: string, renamedFrom?: string) => ({
+    path,
+    kind,
+    change: renamedFrom ? "rename" : "update",
+    ...(renamedFrom ? { renamedFrom } : {}),
+    keptInRepository: true,
+    deleted: false,
+    updatedAt: new Date().toISOString(),
+  });
+  vi.stubGlobal("fetch", async (address: string) => {
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (address.endsWith("/changes/preview")) return json({ possible: true, refusal: null });
+    if (address.endsWith("/drafts")) {
+      return json({
+        items: [
+          draft("stock/check", "script", "inventory/check"),
+          draft("stock/quote", "script", "inventory/quote"),
+          draft("screens/operations", "interface"),
+        ],
+      });
+    }
+    return json({ items: [] });
+  });
+  show(
+    <Release
+      base="/tenants/t1"
+      root="/tenants/t1/workspaces/w1"
+      link={link}
+      workspace={{ id: "w1", name: "Dev", type: "dev", linkedWorkspaceId: null }}
+      step="review"
+      reload={() => {}}
+    />,
+  );
+  const said = async (path: string) => {
+    const box = await screen.findByRole("checkbox", { name: `Select ${path}` });
+    let row: HTMLElement | null = box;
+    while (row && !row.querySelector("[data-kept-in-repository]")) row = row.parentElement;
+    return row?.querySelector("[data-kept-in-repository]")?.textContent ?? "";
+  };
+  expect(await said("stock/check")).toBe(repositoryMoveWords("script", true));
+  expect(await said("stock/check")).toContain("It moves with its folder");
+  // Outside the folder: it keeps its path, and only the paths it names change.
+  const outside = await said("screens/operations");
+  expect(outside).toBe(repositoryMoveWords("interface", false));
+  expect(outside).not.toContain("moves with");
+  expect(outside).toContain("It keeps its path");
+  // The move's review says the same of it, by the same rule.
+  cleanup();
+  const review = {
+    from: "inventory",
+    to: "stock",
+    moves: [
+      {
+        kind: "script",
+        key: "inventory/check",
+        path: "inventory/check",
+        to: "stock/check",
+        title: null,
+        ownership: "code" as const,
+        file: "src/scripts.ts",
+        places: [],
+      },
+    ],
+    kinds: { script: 1 },
+    rewrites: [
+      {
+        kind: "interface",
+        path: "screens/operations",
+        title: null,
+        ownership: "code" as const,
+        file: "src/operations.ts",
+        places: [{ where: "/pages/4", from: "inventory/reorder", to: "stock/reorder" }],
+      },
+      {
+        kind: "binding",
+        path: "access/agent-reorder",
+        title: null,
+        ownership: "ui" as const,
+        file: null,
+        places: [{ where: "/resource", from: "inventory/reorder", to: "stock/reorder" }],
+      },
+    ],
+    code: [
+      {
+        kind: "script",
+        path: "inventory/check",
+        to: "stock/check",
+        key: "inventory/check",
+        file: "src/scripts.ts",
+        code: true,
+        moveTo: null,
+        write: 'path: "stock/check", key: "inventory/check"',
+      },
+    ],
+    lines: [],
+    moreLines: 0,
+    beside: [],
+    blocked: [],
+    changes: 3,
+    limit: 500,
+    problem: null,
+  };
+  show(<MoveReviewList review={review} />);
+  const list = screen.getByTestId("move-review");
+  expect(list.textContent).toContain(repositoryMoveWords(1, true));
+  expect(list.querySelector("[data-code-rewrites]")?.textContent).toBe(
+    repositoryMoveWords(1, false),
+  );
+  expect(repositoryMoveWords(1, false)).toContain("outside this folder");
+  expect(repositoryMoveWords(2, false)).toContain("They keep their paths");
 });

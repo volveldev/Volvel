@@ -55,3 +55,23 @@ export function groupFolderMoves<T>(
   const kept = new Set(moves.flatMap((group) => group.rows));
   return { moves, rest: rows.filter((row) => !kept.has(row)) };
 }
+
+/**
+ * What a folder's move does to a resource that the repository's code defines, and what to write in
+ * the code (decision 0031 §9). One rule for the move's review (`MoveFolder.tsx`) and the deploy
+ * review (`Release.tsx`), #830. A resource in the folder moves. One outside the folder keeps its
+ * path: the move changes only the paths in it that name what moves.
+ *
+ * `what` names the resource or resources: "script" for one, or a count for many.
+ */
+export function repositoryMoveWords(what: string | number, moves: boolean): string {
+  const one = typeof what === "string";
+  if (moves) {
+    return one
+      ? `The repository's code defines this ${what}. It moves with its folder, and stays the repository's. Write its new path and its key in the code. Until then, a deploy from the repository is refused.`
+      : `The repository's code defines ${what} ${what === 1 ? "resource" : "resources"} in this folder. ${what === 1 ? "It moves" : "They move"} with the folder, and ${what === 1 ? "stays" : "stay"} the repository's. Write ${what === 1 ? "its new path and its key" : "their new paths and their keys"} in the code. Until then, a deploy from the repository is refused.`;
+  }
+  return one
+    ? `The repository's code defines this ${what}. It keeps its path, and stays the repository's. The move changes only the paths in it that name what moves. Write the new paths in the code too.`
+    : `The repository's code defines ${what} ${what === 1 ? "resource" : "resources"} outside this folder that ${what === 1 ? "names" : "name"} what moves. ${what === 1 ? "It keeps its path" : "They keep their paths"}, and ${what === 1 ? "stays" : "stay"} the repository's. The move changes only those paths in ${what === 1 ? "it" : "them"}. Write the new paths in the code too.`;
+}

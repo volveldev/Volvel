@@ -10,7 +10,7 @@ import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { Current } from "../kit/current.ts";
 import { DraftHistory } from "../kit/DraftHistory.tsx";
 import { type FolderDeleteGroup, groupFolderDeletes } from "../kit/folderDelete.ts";
-import { type FolderMoveGroup, groupFolderMoves } from "../kit/folderMoves.ts";
+import { type FolderMoveGroup, groupFolderMoves, repositoryMoveWords } from "../kit/folderMoves.ts";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import {
@@ -49,7 +49,10 @@ interface DraftRow {
   change: "create" | "update" | "delete" | "take_over" | "rename";
   /** The path the resource has now, when the draft renames it. */
   renamedFrom?: string;
-  /** A folder's move of a resource the repository defines: it stays the repository's. */
+  /**
+   * A folder's move of a resource the repository defines: it stays the repository's. With
+   * `renamedFrom` it moves; without, it is outside the folder and names what moves.
+   */
   keptInRepository?: boolean;
   updatedAt: string;
   about?: string[];
@@ -501,10 +504,10 @@ function ReviewStep({
           </p>
         ) : null}
         {row.keptInRepository ? (
-          <p className="m-0 text-meta text-ink-muted">
-            The repository's code defines this {row.kind.replaceAll("_", " ")}. It moves with its
-            folder, and stays the repository's. Write its new path and its key in the code: until
-            then, a deploy from the repository is refused.
+          <p className="m-0 text-meta text-ink-muted" data-kept-in-repository="">
+            {/* A draft that renames it moves it with its folder. One that keeps its path is
+                outside the folder: only the paths in it changed (#830). */}
+            {repositoryMoveWords(row.kind.replaceAll("_", " "), row.renamedFrom !== undefined)}
           </p>
         ) : null}
         {row.about && row.about.length > 0 ? (
