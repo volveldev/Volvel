@@ -351,6 +351,43 @@ describe("the tree across kinds", () => {
     expect((await alice.get(`${ws(id)}/folders/Not%20a%20path`)).status).toBe(400);
   });
 
+  test("the top of the workspace answers as a folder with no file: its folders, and what is in no folder", async () => {
+    const top = await alice.get(`${ws(id)}/folders/`);
+    expect(top.status, JSON.stringify(top.body)).toBe(200);
+    expect([top.body.path, top.body.title, top.body.key, top.body.parents]).toEqual([
+      "",
+      null,
+      null,
+      [],
+    ]);
+    expect(top.body.folders.map((one: Any) => one.path)).toEqual(["handbook", "inventory"]);
+    // The table and the app beside their folders are at the top; Volvel's own nodes are in no folder.
+    expect(top.body.items.map((item: Any) => item.path).sort()).toEqual(
+      top.body.items
+        .map((item: Any) => item.path)
+        .filter((path: string) => !path.includes("/"))
+        .sort(),
+    );
+    expect(top.body.items.map((item: Any) => item.path)).toContain("inventory");
+    expect(top.body.items.map((item: Any) => item.path)).not.toContain("core/table-read");
+    expect(top.body.kinds.table.here).toBe(1);
+  });
+
+  test("deep lists what is under a folder at any depth, its own items first", async () => {
+    const deep = await alice.get(`${ws(id)}/folders/handbook?deep=true`);
+    expect(deep.status, JSON.stringify(deep.body)).toBe(200);
+    const paths = deep.body.items.map((item: Any) => item.path);
+    expect(paths.length).toBe(8);
+    expect(paths.slice(0, 2).sort()).toEqual(["handbook/feedback", "handbook/index"]);
+    expect(paths.some((path: string) => path.startsWith("handbook/front-desk/checking-in/"))).toBe(
+      true,
+    );
+    const pages = await alice.get(`${ws(id)}/folders/handbook?deep=true&kind=doc`);
+    expect(pages.body.items.every((item: Any) => item.kind === "doc")).toBe(true);
+    const everything = await alice.get(`${ws(id)}/folders/?deep=true`);
+    expect(everything.body.items.length).toBeGreaterThan(paths.length);
+  });
+
   test("each resource says its folder and that folder's title", async () => {
     const listed = (await alice.get(`${ws(id)}/resources`)).body.items as Any[];
     const place = (path: string) => {

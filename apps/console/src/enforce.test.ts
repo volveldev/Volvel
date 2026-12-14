@@ -968,8 +968,9 @@ test("every hand-made button looks like a button, or says what else it is (#736)
   // A button's edge stands out 3:1 against canvas, surface and raised (WCAG 1.4.11): `line-control`
   // for a ghost, `line-button` for a secondary, or a tone. `line` and `line-strong` do not.
   const weak = /(?<![\w:[\]-])border-line(?:-strong)?(?![\w-])/;
-  // An icon-only button has no outline at rest (#788): the kit's look for it.
-  const iconLook = /\biconClassesOf\(/;
+  // An icon-only button has no outline at rest (#788): the kit's look for it. A button's kit look
+  // (`classesOf(…)`, `packages/ui/src/Button.tsx`) has a fill or an edge in every variant.
+  const iconLook = /\b(?:iconClassesOf|classesOf)\(/;
   const said =
     /\brole=["{](?:"|\x60)?(?:tab|option|menuitem\w*|switch|radio|checkbox|treeitem|gridcell)\b|aria-pressed|aria-selected|aria-checked|cursor-grab/;
   // `const name = "…"` or `` const name = `…` ``, so a class held in a name is read through it:

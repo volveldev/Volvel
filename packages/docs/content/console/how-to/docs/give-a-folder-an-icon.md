@@ -12,7 +12,7 @@ At the end, the folder has the icon that you selected, or no icon. The tree in t
 
 - You are in a dev workspace and have `resource:write`, or `doc:write` alone.
 - The icon is kept in the folder's `folder.yaml`, as `icon:`. The change is a draft until you deploy it.
-- A site draws the icon of each folder directly in the site's own folder. It shows the icon on its home page and in its menu of collections. Such a folder with no icon shows the `book-open` icon. A docs site does not draw the icon of a folder at a lower level. For such a folder, the grid says so, and the console shows the icon only in the folder tree.
+- A site draws the icon of each folder directly in the site's own folder. It shows the icon on its home page and in its menu of collections. Such a folder with no icon shows the `book-open` icon. A docs site does not draw the icon of a folder at a lower level. For such a folder, the grid says so, and the console shows the icon only in the folder tree and on its folder page.
 
 ## Select the icon
 

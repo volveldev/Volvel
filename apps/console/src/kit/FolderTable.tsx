@@ -1,4 +1,4 @@
-import { Menu, type MenuItem, pageIconOf, type TreeNode } from "@volvel/ui";
+import { iconClassesOf, Menu, type MenuItem, pageIconOf, type TreeNode } from "@volvel/ui";
 import { ChevronRight, Folder, FolderOpen, MoreHorizontal } from "lucide-react";
 import {
   type CSSProperties,
@@ -11,7 +11,9 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import { navigate, useUrlParam } from "../router.tsx";
+import { useMay } from "./Can.tsx";
 import { type DataColumn, DataTable, type DataTableProps } from "./DataTable.tsx";
+import { useFolderActions } from "./FolderActions.tsx";
 import {
   countWords,
   type FolderFacts,
@@ -36,6 +38,11 @@ import { DraftMark } from "./status.tsx";
 export interface Folders extends FolderFacts {
   /** The titles of the folders a path is in, for the screen's search. */
   wordsOf: (path: string) => string;
+  /**
+   * The workspace's API root. In a dev workspace, for someone who may write its resources, each
+   * folder's ⋯ then has the folder actions every folder has (#766, `FolderActions.tsx`).
+   */
+  root?: string | undefined;
 }
 
 /**
@@ -53,8 +60,8 @@ export function useFolders(root: string, kinds: string | null, drafts: boolean):
   );
   return useMemo(() => {
     const facts = folderFacts(now.data?.items, drafts ? deployed.data?.items : undefined);
-    return { ...facts, wordsOf: (path: string) => folderWords(path, facts) };
-  }, [now.data, deployed.data, drafts]);
+    return { ...facts, wordsOf: (path: string) => folderWords(path, facts), root };
+  }, [now.data, deployed.data, drafts, root]);
 }
 
 /** New … here, on a folder's ⋯: "New script here". */
@@ -76,7 +83,7 @@ export interface FolderSetup<Row> {
   link: string;
   /** New … here: the kind's way to make an item, started in the folder. One for each kind it lists. */
   newHere?: NewHere | readonly NewHere[] | undefined;
-  /** More of a folder's actions, after the screen's own (Move and Rename, #765). */
+  /** More of a folder's actions, after the screen's own. */
   more?: ((folder: FolderNode<Row>) => MenuItem[]) | undefined;
   /** The address's key for the closed folders, when a screen has two lists. `closed` by default. */
   param?: string;
@@ -85,8 +92,16 @@ export interface FolderSetup<Row> {
 /** The folder page of a folder (#766): `…/resources/f/<folder>`. */
 export const folderHref = (link: string, path: string) => `${link}/resources/f/${encodeURI(path)}`;
 
-/** A folder's menu: Open folder, New … here, then what the screen adds. */
-export function folderMenu<Row>(node: FolderNode<Row>, setup: FolderSetup<Row>): MenuItem[] {
+/**
+ * A folder's menu: Open folder, New … here, what the screen adds, then the folder actions every
+ * folder has (`manage`).
+ */
+export function folderMenu<Row>(
+  node: FolderNode<Row>,
+  setup: FolderSetup<Row>,
+  manage?: (folder: FolderInfo) => MenuItem[],
+): MenuItem[] {
+  const info = setup.folders.byPath.get(node.path) ?? folderInfoOf(node);
   return [
     { label: "Open folder", onSelect: () => navigate(folderHref(setup.link, node.path)) },
     ...[setup.newHere ?? []].flat().map((one) => ({
@@ -94,7 +109,27 @@ export function folderMenu<Row>(node: FolderNode<Row>, setup: FolderSetup<Row>):
       onSelect: () => one.start(node.path),
     })),
     ...(setup.more?.(node) ?? []),
+    ...(manage
+      ? manage(info).map((item, index) => (index === 0 ? { ...item, separated: true } : item))
+      : []),
   ];
+}
+
+/** What the tree knows of a folder the server did not give (it is loading): enough to act on. */
+function folderInfoOf<Row>(node: FolderNode<Row>): FolderInfo {
+  return {
+    path: node.path,
+    name: node.name,
+    parent: node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "",
+    title: node.title === node.name ? null : node.title,
+    description: node.description,
+    icon: node.icon,
+    order: null,
+    key: null,
+    keptIn: null,
+    draft: node.draft,
+    kinds: {},
+  };
 }
 
 const MENU_LOOK =
@@ -220,6 +255,11 @@ export function FolderTable<Row>({
   narrowed?: boolean;
 }) {
   const { pathOf, noun } = setup;
+  // The folder actions every folder has, with their dialogs, where folders can be changed.
+  // The folder actions every folder has (#766): Edit details, Edit icon, Move, Rename, Remove
+  // title and description, and Delete folder and everything in it. In a dev workspace, for
+  // someone who may write its resources; the workspace is the shell's read, shared.
+  const manage = useFolderManage(setup.folders.root, setup.link);
   const [param, setParam] = useUrlParam(setup.param ?? "closed", "");
   const closed = useMemo(() => new Set(param.split(",").filter(Boolean)), [param]);
   // What a person closed while the list is narrowed: forgotten when the narrowing changes.
@@ -285,7 +325,7 @@ export function FolderTable<Row>({
       ? "column"
       : "first";
   const menuOf = (node: FolderNode<Row>) => {
-    const items = folderMenu(node, setup);
+    const items = folderMenu(node, setup, manage.menu);
     return items.length > 0 ? (
       <Menu
         label={<MoreHorizontal aria-hidden="true" size={16} />}
@@ -450,7 +490,9 @@ export function FolderTable<Row>({
         actions={
           table.actions
             ? (row) =>
-                row.type === "item" ? (table.actions?.(row.row) ?? []) : folderMenu(row.node, setup)
+                row.type === "item"
+                  ? (table.actions?.(row.row) ?? [])
+                  : folderMenu(row.node, setup, manage.menu)
             : undefined
         }
         detail={
@@ -461,8 +503,25 @@ export function FolderTable<Row>({
         checked={checked}
         onCheck={onCheck}
       />
+      {manage.dialogs}
     </div>
   );
+}
+
+/**
+ * The folder actions every folder offers (#766), for a screen that draws folders: in a dev
+ * workspace, for someone who may write its resources, `menu` gives them and `dialogs` draws them.
+ * Otherwise there are none. The workspace is the shell's read, shared.
+ */
+export function useFolderManage(
+  root: string | undefined,
+  link: string,
+): { menu: ((folder: FolderInfo) => MenuItem[]) | undefined; dialogs: ReactNode } {
+  const manage = useFolderActions({ root: root ?? "", link, onChanged: () => {} });
+  const workspace = useLoad<{ type: string }>(root ?? null);
+  const may = useMay(root ?? null, "resource:write");
+  const managing = workspace.data?.type === "dev" && may("resource:write");
+  return { menu: managing ? manage.menu : undefined, dialogs: managing ? manage.dialogs : null };
 }
 
 /** The id of a folder's node in a `Tree`: apart from the ids a screen gives its items. */
@@ -476,6 +535,8 @@ export function folderNodes<Row>(
   tree: Tree<Row>,
   itemNode: (row: Row) => TreeNode,
   noun: readonly [string, string],
+  /** A folder's ⋯: `folderMenu`, as a table's folders have it. */
+  menuOf?: (folder: FolderNode<Row>) => MenuItem[],
 ): TreeNode[] {
   const node = (folder: FolderNode<Row>): TreeNode => {
     const Icon = pageIconOf(folder.icon ?? undefined) ?? Folder;
@@ -491,6 +552,20 @@ export function folderNodes<Row>(
           {countWords(folder.count, noun)}
         </span>
       ),
+      ...(menuOf
+        ? {
+            actions: (
+              <Menu
+                label={<MoreHorizontal aria-hidden="true" size={14} />}
+                ariaLabel={`Actions for the folder ${folder.path}`}
+                items={menuOf(folder)}
+                align="end"
+                // A tree's row actions look as the Documentation tree's do.
+                triggerClassName={iconClassesOf("quiet", "tiny")}
+              />
+            ),
+          }
+        : {}),
       children: [...folder.folders.map(node), ...folder.items.map(itemNode)],
     };
   };

@@ -221,3 +221,62 @@ test("the release screen's review shows it beside what the deploy does", async (
   expect(section.textContent).toContain("Check before deploying");
   expect(section.textContent).toContain("This deploy changes 2 tables");
 });
+
+test("a folder deleted with everything in it is one group, and one Delete N drafts takes it back (#766)", async () => {
+  const sent: { address: string; body: unknown }[] = [];
+  const deletion = (path: string, kind: string) => ({
+    path,
+    kind,
+    change: "delete",
+    deleted: true,
+    updatedAt: new Date().toISOString(),
+  });
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (init?.method === "POST") {
+      sent.push({ address, body: JSON.parse(String(init.body)) });
+      return json({ done: 3, failed: [] });
+    }
+    if (address.endsWith("/changes/preview")) return json({ possible: true, refusal: null });
+    if (address.endsWith("/drafts")) {
+      return json({
+        items: [
+          deletion("inventory/reorder", "flow"),
+          deletion("inventory/low", "event"),
+          deletion("inventory/folder", "folder"),
+          deletion("billing/send", "script"),
+        ],
+      });
+    }
+    // As deployed there is a folder inventory; as the drafts will make it, there is none.
+    if (address.endsWith("/folders"))
+      return json({ items: [{ path: "inventory" }, { path: "billing" }] });
+    if (address.endsWith("/folders?drafts=true")) return json({ items: [{ path: "billing" }] });
+    return json({ items: [] });
+  });
+  show(
+    <Release
+      base="/tenants/t1"
+      root="/tenants/t1/workspaces/w1"
+      link={link}
+      workspace={{ id: "w1", name: "Dev", type: "dev", linkedWorkspaceId: null }}
+      step="review"
+      reload={() => {}}
+    />,
+  );
+  const group = await screen.findByTestId("deleted-folder");
+  expect(group.textContent).toContain("Deleted folder");
+  expect(group.textContent).toContain("inventory");
+  expect(group.textContent).toContain("3 resources");
+  expect(group.textContent).not.toContain("billing/send");
+  within(group).getByRole("button", { name: "Delete 3 drafts" }).click();
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Each resource stays as it is deployed.");
+  within(dialog).getByRole("button", { name: "Delete 3 drafts" }).click();
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual({
+      address: "/api/v1/tenants/t1/workspaces/w1/drafts/batch-discard",
+      body: { paths: ["inventory/reorder", "inventory/low", "inventory/folder"] },
+    }),
+  );
+});

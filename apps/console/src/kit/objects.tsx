@@ -66,9 +66,9 @@ export function objectHref(link: string, kind: string, path: string): string {
     // A pipeline opens its page (decision 0028). So does its file from before 0.13.
     case "pipeline":
       return `${link}/pipelines/p/${at}`;
-    // A folder's file (decision 0031) is found among the resources until folders have a page.
+    // A folder's file (decision 0031, `<folder>/folder`) opens its folder's page (#766).
     case "folder":
-      return `${link}/resources`;
+      return `${link}/resources/f/${encodeURI(path.replace(/\/folder$/, ""))}`;
     case "doc":
       return `${link}/docs/${at}`;
     // A dashboard the workspace keeps opens by its path, as its draft has no ID.

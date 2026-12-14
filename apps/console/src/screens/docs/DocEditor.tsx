@@ -23,6 +23,7 @@ import { useBrand } from "../../kit/brand.tsx";
 import { DiffView } from "../../kit/DiffView.tsx";
 import { DraftClash } from "../../kit/DraftClash.tsx";
 import { useDraftSave } from "../../kit/draftSave.ts";
+import { startPathIn } from "../../kit/folderTree.ts";
 import { useShortcut } from "../../kit/keys.ts";
 import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { MarkdownEditor } from "../../kit/markdown/MarkdownEditor.tsx";
@@ -116,7 +117,8 @@ export function DocEditor({
   const list = useLoad<DocsList>(`${root}/docs`);
   const opened = useLoad<Opened>(path ? `${root}/docs/page/${path}` : null);
   const [at] = useQueryValue("at");
-  const startAt = at ?? "";
+  // A page started in a folder (`?in=handbook`, from the folder page's New) starts in it.
+  const startAt = at ?? startPathIn(location.search);
   const [named] = useQueryValue("title");
   const startTitle = named ?? "New page";
   const [compareAsked] = useQueryValue("compare");
@@ -466,7 +468,9 @@ export function DocEditor({
                 value={where}
                 required
                 hint="Where the page is: its folder, then its file's name. A page goes in a folder."
-                {...(where !== "" && (placed ?? taken) ? { error: placed ?? taken } : {})}
+                {...(where !== "" && !(!at && where === startAt) && (placed ?? taken)
+                  ? { error: placed ?? taken }
+                  : {})}
                 onChange={(value) => {
                   setTaken(undefined);
                   setWhere(value);

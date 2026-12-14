@@ -167,3 +167,19 @@ test("a new page keeps what is typed while its first save is on its way", async 
   await new Promise((done) => setTimeout(done, 300));
   expect(box().value).toBe(later);
 }, 15000);
+
+test("a page started in a folder (New › Page on the folder page) starts its path in it (#766)", async () => {
+  routes[`GET ${base}/docs`] = () => ({ apps: [], pages: [], tables: [] });
+  routes["GET /help/manifest.json"] = () => ({
+    version: "0.5.0",
+    pages: [],
+    topics: {},
+    terms: {},
+  });
+  history.replaceState(null, "", "/t/t1/workspaces/w1/docs/new?in=handbook");
+  show(<AtAddress />);
+  const field = (await screen.findByRole("textbox", { name: /^Path/ })) as HTMLInputElement;
+  expect(field.value).toBe("handbook/");
+  // Nothing is wrong yet: the name is still to be typed.
+  expect(screen.queryByText(/A path is lowercase/)).toBeNull();
+}, 15000);

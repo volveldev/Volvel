@@ -13,12 +13,14 @@ let calls: { method: string; url: string; body: unknown; query?: string }[];
 let maySql = true;
 let maySave: boolean | undefined;
 let listed: Record<string, unknown>[] | undefined;
+let workspaceType = "production";
 
 beforeEach(() => {
   calls = [];
   maySql = true;
   maySave = true;
   listed = undefined;
+  workspaceType = "production";
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     // Who else is in a draft (#276) is not a write of it: answered, and not counted.
@@ -28,6 +30,7 @@ beforeEach(() => {
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     const path = address.split("?")[0] as string;
     calls.push({ method, url: path, body, query: address.split("?")[1] ?? "" });
+    if (path === api) return Response.json({ type: workspaceType });
     if (path === `${api}/queries/schema`) {
       return new Response(
         JSON.stringify({ tables: [], functions: [], maySql, maySave, mostRows: 10_000 }),
@@ -543,4 +546,22 @@ describe("what the Queries screen offers, and what it says of one that is not th
     );
     expect(screen.queryByText(/There is no saved query at/)).toBeNull();
   }, 30_000);
+});
+
+test("a folder of saved queries has the ⋯ every screen's folders have (#766)", async () => {
+  workspaceType = "dev";
+  show(<Queries root={root} link={link} />);
+  const list = await screen.findByRole("tree", { name: "Saved queries" });
+  const more = await within(list).findByRole("button", { name: "Actions for the folder reports" });
+  fireEvent.click(more);
+  await waitFor(() =>
+    expect(screen.getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
+      "Open folder",
+      "Edit details…",
+      "Edit icon…",
+      "Move…",
+      "Rename…",
+      "Delete folder and everything in it…",
+    ]),
+  );
 });

@@ -901,7 +901,7 @@ async function send(root: string, changes: readonly Change[]) {
 
 /** Said in the icon picker of a folder whose icon no docs site draws. */
 export const NOT_DRAWN =
-  "A docs site does not draw the icon of this folder. The console shows it in the folder tree.";
+  "A docs site does not draw the icon of this folder. The console shows it in the folder tree and on its folder page.";
 
 /**
  * Whether a docs site draws a folder's icon: only for a folder directly inside the folder a site
