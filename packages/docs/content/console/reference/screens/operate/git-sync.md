@@ -88,7 +88,7 @@ If a file at an old path also changed on the branch, it shows under **Changed on
 
 ### History
 
-**History** lists the last 50 pushes and pulls of this workspace, newest first: the kind (**Push**, **Pull** or **Release**, for the commit to a release branch after a promotion), the outcome tag (`done`, `nothing`, `refused`, `failed`), the commit's first seven characters, the tag **N warnings** for one that gave warnings, the message and when. Empty: "Nothing has been pushed or pulled here yet."
+**History** lists the last 50 pushes and pulls of this workspace, newest first: the kind (**Push**, **Pull** or **Release**, for the commit to a release branch after a promotion), the outcome tag (`done`, `nothing`, `refused`, `failed`), the commit's first seven characters, the tag **N warnings** for one that gave warnings, the message and when. On a narrow screen, such as a phone, the message and when are on a second line. Empty: "Nothing has been pushed or pulled here yet."
 
 ### Branches
 
