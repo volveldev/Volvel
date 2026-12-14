@@ -16,6 +16,7 @@ import {
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { effectivePolicy } from "../kernel/retention.js";
+import { pipelineTitleOf } from "../kernel/run-title.js";
 import {
   Id,
   iso,
@@ -42,6 +43,14 @@ const Activity = Type.Object({
   id: Id,
   target: Type.String({
     description: "The script's or the flow's path, or for a model run the model asked for.",
+  }),
+  pipeline: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "For a model run of a whole pipeline: the pipeline's path. The run is titled by the pipeline, not by `target` (#812).",
+  }),
+  pipelineTitle: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "For a model run of a whole pipeline: the title its `folder.yaml` gave when the run started. Null when it had none.",
   }),
   status: ActivityStatus,
   state: RunStateSchema,
@@ -96,6 +105,8 @@ interface ActivityRow {
   kind: "script" | "flow" | "model";
   id: string;
   target: string;
+  pipeline: string | null;
+  trigger_detail: Record<string, unknown> | null;
   status: ActivityStatus;
   state: RunState;
   trigger_type: string;
@@ -162,16 +173,27 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     ) => {
       const parts = [];
-      /** What a search matches: the start of the path, the ID (whole, its start or its tail), a tag, or the error. */
+      /**
+       * What a search matches: the start of the path, the ID (whole, its start or its tail), a tag,
+       * or the error. A run of a whole pipeline is found by its pipeline's path and title too, as
+       * it is titled by them (#812).
+       */
       const matching = (alias: "r" | "f" | "p", path: string) => {
         const conditions = [];
         if (filters.q) {
           const q = filters.q;
+          const escaped = q.replace(/[\\%_]/g, "\\$&");
           const options = [
-            sql`${sql.ref(`${alias}.${path}`)} like ${`${q.replace(/[\\%_]/g, "\\$&")}%`}`,
+            sql`${sql.ref(`${alias}.${path}`)} like ${`${escaped}%`}`,
             sql`${q} = any(${sql.ref(`${alias}.tags`)})`,
-            sql`${sql.ref(`${alias}.error_summary`)} ilike ${`%${q.replace(/[\\%_]/g, "\\$&")}%`}`,
+            sql`${sql.ref(`${alias}.error_summary`)} ilike ${`%${escaped}%`}`,
           ];
+          if (alias === "p") {
+            options.push(
+              sql`p.pipeline like ${`${escaped}%`}`,
+              sql`(p.pipeline is not null and p.trigger_detail->>'pipelineTitle' ilike ${`%${escaped}%`})`,
+            );
+          }
           const id = runIdMatch(`${alias}.id`, q);
           if (id) options.push(id);
           conditions.push(sql`(${sql.join(options, sql` or `)})`);
@@ -194,7 +216,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       const modelsOnly = Boolean(filters.folder || filters.table);
       if (may.scripts && !modelsOnly)
         parts.push(sql`
-          select 'script' as kind, r.id, r.script_path as target, r.status::text as status,
+          select 'script' as kind, r.id, r.script_path as target, null::text as pipeline,
+            null::jsonb as trigger_detail, r.status::text as status,
             ${runStateSql("r.status", "r.scheduled_for")} as state, r.trigger_type, (r.trigger_detail ? 'relay') as source, r.attempt, r.max_attempts, r.error->>'message' as error,
             r.error_summary, r.output_summary, r.tags,
             b.version, r.created_at, r.scheduled_for,
@@ -209,7 +232,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         `);
       if (may.flows && !modelsOnly)
         parts.push(sql`
-          select 'flow' as kind, f.id, f.flow_path as target,
+          select 'flow' as kind, f.id, f.flow_path as target, null::text as pipeline,
+            null::jsonb as trigger_detail,
             case when f.status = 'running' and exists (
               select 1 from step_run s where s.flow_run_id = f.id and s.status = 'waiting'
             ) then 'waiting' else f.status::text end as status,
@@ -226,7 +250,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         `);
       if (may.models)
         parts.push(sql`
-          select 'model' as kind, p.id, p.model_path as target, p.status::text as status,
+          select 'model' as kind, p.id, p.model_path as target, p.pipeline,
+            p.trigger_detail, p.status::text as status,
             ${runStateSql("p.status")} as state, p.trigger_type, false as source, 1 as attempt, 1 as max_attempts,
             p.error->>'message' as error, p.error_summary, null::text as output_summary, p.tags,
             coalesce(b.version, 0) as version, p.created_at, null::timestamptz as scheduled_for,
@@ -295,7 +320,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               Type.String({
                 maxLength: 200,
                 description:
-                  "Finds runs whose path starts with it, whose ID or a tag is it, or whose error contains it.",
+                  "Finds runs whose path starts with it, whose ID or a tag is it, or whose error contains it. A run of a whole pipeline is found by the start of its pipeline's path, and by its pipeline's title.",
               }),
             ),
             tag: Type.Optional(
@@ -443,6 +468,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               kind: row.kind,
               id: row.id,
               target: row.target,
+              pipeline: row.kind === "model" ? row.pipeline : null,
+              pipelineTitle: row.kind === "model" ? pipelineTitleOf(row) : null,
               status: row.status,
               state: row.state,
               trigger: row.trigger_type,

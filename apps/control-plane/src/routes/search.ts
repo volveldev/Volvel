@@ -9,6 +9,7 @@ import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { keptInOf } from "../kernel/resources.js";
+import { pipelineRunTitleText } from "../kernel/run-title.js";
 import { listOf, nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
 import { Id, NoContent, NullableString } from "./shared.js";
 
@@ -196,18 +197,23 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               id: string;
               workspace_id: string;
               name: string;
+              pipeline: string | null;
+              trigger_detail: Record<string, unknown> | null;
               status: string;
             }>`
               select * from (
-                select 'run' as kind, id, workspace_id, script_path as name, status::text as status
+                select 'run' as kind, id, workspace_id, script_path as name, null::text as pipeline,
+                  null::jsonb as trigger_detail, status::text as status
                 from run where tenant_id = ${params.t}
                   and ${range ?? sql`tags @> array[${tag}]::text[]`}
                 union all
-                select 'flow_run' as kind, id, workspace_id, flow_path as name, status::text as status
+                select 'flow_run' as kind, id, workspace_id, flow_path as name, null::text as pipeline,
+                  null::jsonb as trigger_detail, status::text as status
                 from flow_run where tenant_id = ${params.t}
                   and ${range ?? sql`tags @> array[${tag}]::text[]`}
                 union all
-                select 'pipeline_run' as kind, id, workspace_id, model_path as name, status as status
+                select 'pipeline_run' as kind, id, workspace_id, model_path as name, pipeline,
+                  trigger_detail, status as status
                 from pipeline_run where tenant_id = ${params.t}
                   and ${range ?? sql`tags @> array[${tag}]::text[]`}
               ) as found order by id desc limit ${limit}
@@ -221,7 +227,11 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 ref: row.id,
                 workspaceId: row.workspace_id,
                 workspaceSlug: slugOf.get(row.workspace_id) ?? null,
-                title: row.name,
+                // A run of a whole pipeline is titled by the pipeline (#812).
+                title:
+                  row.kind === "pipeline_run"
+                    ? pipelineRunTitleText({ ...row, model_path: row.name })
+                    : row.name,
                 // Its status only: the kind is `kind`, which a client names as it names any kind (#494).
                 hint: row.status === "cancelled" ? "canceled" : row.status.replaceAll("_", " "),
               });
@@ -342,12 +352,22 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         for (const row of rows) {
           if (RUN_KINDS.includes(row.kind)) {
             const read = RUN_READ[row.kind] as (typeof RUN_READ)[string];
-            const run = await sql<{ name: string }>`
-              select ${sql.ref(read.path)} as name
+            const pipeline = row.kind === "pipeline_run";
+            const run = await sql<{
+              name: string;
+              pipeline: string | null;
+              trigger_detail: Record<string, unknown> | null;
+            }>`
+              select ${sql.ref(read.path)} as name,
+                ${pipeline ? sql`pipeline, trigger_detail` : sql`null::text as pipeline, null::jsonb as trigger_detail`}
               from ${sql.table(row.kind)} where id = ${row.ref}::uuid and workspace_id = ${row.workspace_id}
             `.execute(db);
-            const name = run.rows[0]?.name;
-            if (!name) continue;
+            const found = run.rows[0];
+            if (!found?.name) continue;
+            // A run of a whole pipeline is titled by the pipeline (#812).
+            const name = pipeline
+              ? pipelineRunTitleText({ ...found, model_path: found.name })
+              : found.name;
             if (!(await may(read.permission, row.workspace_id))) continue;
             items.push({
               kind: row.kind,

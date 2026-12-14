@@ -3,6 +3,7 @@ import { sql } from "@volvel/db";
 import { mutate, SYSTEM } from "../audit.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
+import { pipelineRunTitleText } from "../run-title.js";
 import { readConnection } from "./bindings.js";
 import { type ScriptBody, startRun } from "./runs.js";
 import { onTaskEnded, poolOfConnection, queueTask } from "./tasks.js";
@@ -62,8 +63,10 @@ interface Failure {
   workspaceId: string;
   /** The run or flow run that failed. */
   id: string;
-  /** The script's or flow's path. */
+  /** The script's or flow's path, or the model a pipeline run asked for first: what alerts are counted by. */
   name: string;
+  /** What the alert calls it, when not its path: a pipeline run's title (#812). */
+  title?: string | undefined;
   attempt: number;
   error: string;
   /** What the failed thing asks for itself. Wins over the workspace's default. */
@@ -141,9 +144,13 @@ export async function alertPipelineFailure(
     tenant_id: string;
     workspace_id: string;
     model_path: string;
+    pipeline: string | null;
+    trigger_detail: Record<string, unknown> | null;
     error: { message: string } | null;
   },
 ): Promise<void> {
+  // A run of a whole pipeline is called by the pipeline, as every place calls it (#812).
+  const title = pipelineRunTitleText(run);
   await keep(
     kernel,
     "pipeline_run",
@@ -153,6 +160,7 @@ export async function alertPipelineFailure(
       workspaceId: run.workspace_id,
       id: run.id,
       name: run.model_path,
+      ...(title !== run.model_path ? { title } : {}),
       attempt: 1,
       error: run.error?.message ?? "The pipeline run failed.",
     }),
@@ -255,6 +263,7 @@ async function alert(
   const summary = {
     id: failure.id,
     script: failure.name,
+    ...(failure.title ? { title: failure.title } : {}),
     attempt: failure.attempt,
     error:
       gated.missed > 0
@@ -311,7 +320,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${ALERT_TITLE[table]}: ${summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${ALERT_TITLE[table]}: ${failure.title ?? summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },

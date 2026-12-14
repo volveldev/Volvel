@@ -1,3 +1,4 @@
+import { type RunTitleOf, runShortTitle, runTitleText } from "@volvel/manifest";
 import { Button, JsonView, LogViewer, type MenuItem, Notice, ResultView, Tabs } from "@volvel/ui";
 import {
   ArrowUp,
@@ -37,10 +38,10 @@ import { modelRunState } from "../kit/pipelines.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { LIVE_STATES, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { Truncate } from "../kit/Truncate.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { startedBy as modelRunStartedBy, rowsWritten } from "../pipelines/DerivedTable.tsx";
+import { RunName } from "../pipelines/RunName.tsx";
 import {
   askedFor,
   type BackfillRange,
@@ -84,6 +85,10 @@ interface Activity {
   kind: Kind;
   id: string;
   target: string;
+  /** A model run of a whole pipeline: the pipeline's path. The run is titled by it (#812). */
+  pipeline?: string | null;
+  /** That pipeline's title when the run started. */
+  pipelineTitle?: string | null;
   state: RunState;
   trigger: string;
   /** A run of a trigger source: its target is a source, which is not run again by hand. */
@@ -103,6 +108,17 @@ interface Activity {
   /** A model run that is a backfill: its range (decision 0019 §7). */
   range?: BackfillRange | null;
 }
+
+/** What a row's run is titled by: a run of a whole pipeline by the pipeline (#812), else its target. */
+const titleOf = (one: Pick<Activity, "target" | "pipeline" | "pipelineTitle">): RunTitleOf => ({
+  model: one.target,
+  pipeline: one.pipeline,
+  pipelineTitle: one.pipelineTitle,
+});
+
+/** A row's run named on one line, as a dialog or a menu says it: "Sales (sales)", or its path. */
+const nameOfRun = (one: Pick<Activity, "target" | "pipeline" | "pipelineTitle">) =>
+  runTitleText(titleOf(one));
 
 export interface Insight {
   attempts: {
@@ -436,7 +452,9 @@ export function RunsWorkbench({
   const missing =
     notListed && Boolean(stepRun.error) && Boolean(flowRun.error) && Boolean(pipelineRun.error);
   // On a pipeline's page the pipeline stays named: this tab mounts after its page has named it.
-  useTitleObject(selected ? (picked ? `Run of ${picked.target}` : "Run") : pipeline);
+  useTitleObject(
+    selected ? (picked ? `Run of ${runShortTitle(titleOf(picked))}` : "Run") : pipeline,
+  );
   // A window that ends before it starts holds no run: the counts of the one before it are not its own.
   const counts = backwards ? {} : (list.data?.stateCounts ?? {});
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -539,7 +557,10 @@ export function RunsWorkbench({
   );
   const batch = useBatch();
   const kindOf = (id: string) => items.find((one) => one.id === id);
-  const nameOf = (id: string) => kindOf(id)?.target ?? id;
+  const nameOf = (id: string) => {
+    const one = kindOf(id);
+    return one ? nameOfRun(one) : id;
+  };
   /** A model's runs have no batch route: each pipeline run is asked on its own, and each answer kept. */
   const modelBatch = async (ids: string[], action: "cancel" | "retry"): Promise<BatchAnswer> => {
     const results: BatchAnswer["results"] = [];
@@ -705,7 +726,7 @@ export function RunsWorkbench({
               label: "Retry what failed…",
               onSelect: () =>
                 void pipelineAgain(
-                  { ...again, target: one.target, started: startedModels },
+                  { ...again, target: nameOfRun(one), started: startedModels },
                   { only: "failed" },
                 ),
             },
@@ -716,7 +737,7 @@ export function RunsWorkbench({
             {
               label: "Run again…",
               onSelect: () =>
-                void pipelineAgain({ ...again, target: one.target, started: startedModels }),
+                void pipelineAgain({ ...again, target: nameOfRun(one), started: startedModels }),
             },
           ]
         : []),
@@ -758,7 +779,7 @@ export function RunsWorkbench({
               onSelect: () =>
                 void ask
                   .confirm({
-                    title: `Cancel this run of ${one.target}?`,
+                    title: `Cancel this run of ${nameOfRun(one)}?`,
                     text:
                       one.kind === "flow"
                         ? "The flow stops, with every step it has going."
@@ -781,19 +802,30 @@ export function RunsWorkbench({
             },
           ]
         : []),
-      {
-        label: `Only runs of ${one.target}`,
-        separated: true,
-        onSelect: () => setUrl({ target: one.target }),
-      },
-      ...(one.kind === "model" && folderOf(one.target)
+      // A run of a whole pipeline is the pipeline's: its runs are those in the pipeline (#812).
+      ...(one.kind === "model" && one.pipeline
         ? [
             {
-              label: `Only runs in the pipeline ${folderOf(one.target)}`,
-              onSelect: () => setUrl({ folder: folderOf(one.target) }),
+              label: `Only runs in the pipeline ${runShortTitle(titleOf(one))}`,
+              separated: true,
+              onSelect: () => setUrl({ folder: one.pipeline ?? undefined }),
             },
           ]
-        : []),
+        : [
+            {
+              label: `Only runs of ${one.target}`,
+              separated: true,
+              onSelect: () => setUrl({ target: one.target }),
+            },
+            ...(one.kind === "model" && folderOf(one.target)
+              ? [
+                  {
+                    label: `Only runs in the pipeline ${folderOf(one.target)}`,
+                    onSelect: () => setUrl({ folder: folderOf(one.target) }),
+                  },
+                ]
+              : []),
+          ]),
       { label: "Copy the run ID", onSelect: () => void copyText(one.id, "Run ID copied.") },
       {
         label: "Copy a link to it",
@@ -821,9 +853,10 @@ export function RunsWorkbench({
           <KindIcon kind={one.kind} />
           <Link
             to={pageOf(link, one)}
-            className="min-w-0 font-mono text-code text-ink no-underline hover:underline"
+            className="min-w-0 text-code text-ink no-underline hover:underline"
           >
-            <Truncate mode="middle">{one.target}</Truncate>
+            {/* A run of a whole pipeline is titled by the pipeline, with its path (#812). */}
+            <RunName run={titleOf(one)} cut />
           </Link>
           {one.range ? (
             // A backfill is one row, with its range (decision 0019 §7), under what it ran: at every
@@ -1157,7 +1190,9 @@ export function RunsWorkbench({
                 open
                 label="The chosen run"
                 subject={`${selected}:${openings}`}
-                title={picked?.target ?? "Run"}
+                title={
+                  picked?.pipeline ? <RunName run={titleOf(picked)} /> : (picked?.target ?? "Run")
+                }
                 eyebrow="Run"
                 onClose={() => setUrl({ run: undefined })}
               >

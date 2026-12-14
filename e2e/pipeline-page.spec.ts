@@ -237,8 +237,10 @@ test("a run of the pipeline starts, says so, and its models are built @pipelines
   await expect(card(page, "sales/daily_revenue")).not.toContainText(/Never built|Queued|Running/, {
     timeout: 30_000,
   });
-  // Its Runs tab lists the run.
+  // Its Runs tab lists the run, named by the pipeline, not by its first model (#812).
   await page.getByRole("tab", { name: /Runs/ }).click();
-  await expect(page.getByText("sales/daily_revenue").first()).toBeVisible();
+  const run = page.locator('[data-table="runs"] a[href*="/pipeline-runs/"]').first();
+  await expect(run).toContainText("sales");
+  await expect(run).not.toContainText("sales/daily_revenue");
   await page.context().close();
 });

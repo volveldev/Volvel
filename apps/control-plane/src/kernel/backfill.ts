@@ -4,6 +4,7 @@
  * first and last slices are cut to the range. Each slice is `[from, to)`: `to` is the day after
  * its last, so a slice's window is the same statement an incremental run reads, with no lookback.
  */
+import { runTitle } from "@volvel/manifest";
 
 export type SliceGrain = "day" | "week" | "month";
 export const SLICE_GRAINS: readonly SliceGrain[] = ["day", "week", "month"];
@@ -228,6 +229,8 @@ export function backfillWords(
     sliced: readonly string[];
     /** `model` is a pipeline's path: a backfill of it and its sub-pipelines (#797). */
     pipeline?: boolean | undefined;
+    /** That pipeline's title, which names it (#812). */
+    title?: string | null | undefined;
     /** The models a pause holds, so it skips them. */
     paused?: readonly string[] | undefined;
   },
@@ -254,6 +257,15 @@ export function backfillWords(
   ].join(" ");
 }
 
+/**
+ * A pipeline as the assistant's card names it, by the rule every place follows (#812, `runTitle`):
+ * its title with its path beside it, "Sales (`sales`)", or its path alone.
+ */
+export const pipelineNamed = (pipeline: string, title?: string | null): string => {
+  const named = runTitle({ model: pipeline, pipeline, pipelineTitle: title ?? null });
+  return named.title ? `${named.title} (\`${named.path}\`)` : `\`${named.path}\``;
+};
+
 /** The folder a model is in: its path less its name. Empty at the top. */
 const folderOfPath = (path: string) =>
   path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -269,6 +281,7 @@ function pipelineBackfillWords(
     order: readonly string[];
     sliced: readonly string[];
     paused?: readonly string[] | undefined;
+    title?: string | null | undefined;
   },
   said: { slices: string; days: string },
 ): string {
@@ -278,8 +291,8 @@ function pipelineBackfillWords(
   ].sort();
   const what =
     subs.length === 0
-      ? `the pipeline \`${pipeline}\``
-      : `the pipeline \`${pipeline}\` and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${pathsWords(subs)}`;
+      ? `the pipeline ${pipelineNamed(pipeline, plan.title)}`
+      : `the pipeline ${pipelineNamed(pipeline, plan.title)} and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${pathsWords(subs)}`;
   const paused = new Set(plan.paused ?? []);
   const sliced = plan.sliced.filter((one) => !paused.has(one));
   const once = plan.order.filter((one) => !plan.sliced.includes(one) && !paused.has(one));

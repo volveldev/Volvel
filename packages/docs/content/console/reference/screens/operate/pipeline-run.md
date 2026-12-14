@@ -16,7 +16,7 @@ The page is reached from the [Runs](runs) list (a model run's row, its **Open** 
 | Item | Shows or does |
 | --- | --- |
 | Run ID | The ID, with a copy button. |
-| Model | The model the run was asked for, a link to its page. |
+| Name | The model the run was asked for, a link to its page. A run of a whole pipeline shows the pipeline's title from its `folder.yaml`, with its path beside it in code type, as a link to the pipeline's page. A pipeline with no title shows its path. The run keeps the title that the pipeline had when the run started. The breadcrumb and the browser tab say "Run of" and the same name. |
 | State | The state pill: running, succeeded, failed, or canceled. |
 | Time | How long the run took, counting while it goes. |
 | Started by | What started it: by hand (and from where: the console, the CLI, the API or the assistant), a schedule, its inputs changing, or a retry. |

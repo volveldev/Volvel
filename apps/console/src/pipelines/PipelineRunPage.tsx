@@ -9,6 +9,7 @@
  * steps with a way to show the step; a list and a graph of the steps in tabs kept in the address;
  * and the step chosen beside them from 1920 px, below them under it.
  */
+import { runShortTitle, runTitle, runTitleText } from "@volvel/manifest";
 import { Button, type LogLine, LogViewer, Menu, Notice, Tabs } from "@volvel/ui";
 import type { Edge } from "@xyflow/react";
 import { ChevronDown, CircleX, Copy, Network, RotateCcw } from "lucide-react";
@@ -56,6 +57,7 @@ import { folderOf } from "./model.ts";
 import { PartitionGrid } from "./PartitionGrid.tsx";
 import { gridOfRun } from "./partitions.ts";
 import { FitsWhenChanged, usePipelineLayout } from "./pipelineLayout.tsx";
+import { pipelineHref } from "./pipelineRows.ts";
 import {
   askedFor,
   CANCEL_PIPELINE_RUN,
@@ -318,8 +320,13 @@ function PipelineRunHeader({
         })`
       : `Retry what failed (${counted(retried.length, "model")})`;
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
+  // What the run is titled by (#812): a run of a whole pipeline by the pipeline, with its path.
+  const named = runTitle(run);
+  const whereFrom = named.pipeline
+    ? pipelineHref(link, named.path)
+    : objectHref(link, "model", run.model);
   const again = (choice: PipelineRetry, models?: string[]) =>
-    pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
+    pipelineAgain({ root, id: run.id, target: runTitleText(run), models, started }, choice);
 
   const cancel = async () => {
     const sure = await ask.confirm({
@@ -375,9 +382,11 @@ function PipelineRunHeader({
                 ]),
             {
               key: "edit",
-              label: `Open ${run.model} in the editor`,
+              label: named.pipeline
+                ? `Open the pipeline ${runShortTitle(run)}`
+                : `Open ${run.model} in the editor`,
               icon: Network,
-              run: () => navigate(objectHref(link, "model", run.model)),
+              run: () => navigate(whereFrom),
             },
             {
               key: "copy",
@@ -391,7 +400,7 @@ function PipelineRunHeader({
             ref: run.id,
             id: run.id,
             workspaceId: root.split("/workspaces/")[1]?.split("/")[0] ?? null,
-            title: run.model,
+            title: runTitleText(run),
           },
         }}
       />
@@ -399,8 +408,10 @@ function PipelineRunHeader({
         reconnecting={reconnecting}
         link={link}
         id={run.id}
-        path={run.model}
-        pathLink={objectHref(link, "model", run.model)}
+        // A run of a whole pipeline is titled by the pipeline, and leads to it (#812).
+        path={named.path}
+        named={named.title}
+        pathLink={whereFrom}
         // A pipeline run is running, succeeded, failed or canceled: each a run's state.
         state={modelRunState(run.status) as RunState}
         timing={
@@ -997,7 +1008,10 @@ function ModelRunPanel({
   const ended = run.finishedAt !== null;
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
   const again = (choice: PipelineRetry, models: string[], named?: string) =>
-    pipelineAgain({ root, id: run.id, target: run.model, models, name: named, started }, choice);
+    pipelineAgain(
+      { root, id: run.id, target: runTitleText(run), models, name: named, started },
+      choice,
+    );
   const reads = Object.entries(one.rows?.read ?? {});
   const heading = `model-run-${one.id}`;
 

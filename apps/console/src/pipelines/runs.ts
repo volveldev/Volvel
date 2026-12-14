@@ -19,6 +19,11 @@ export interface PipelineRun {
   to: string[];
   /** A run of a whole pipeline: its folder. It ran the sub-pipelines' models too (#763). */
   pipeline?: string | null;
+  /**
+   * That pipeline's title when the run started (#812): the run is titled by it, with the path
+   * beside it (`runTitle`). Null when it had none; absent from an instance before 0.13.
+   */
+  pipelineTitle?: string | null;
   trigger: string;
   triggerDetail?: Record<string, unknown>;
   from: string;

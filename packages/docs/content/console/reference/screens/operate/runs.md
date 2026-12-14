@@ -21,7 +21,7 @@ The line under the title reads "Scripts, flows and models that ran here; a flow'
 
 | Control | What it does |
 | --- | --- |
-| **Search** | Finds runs by a path prefix, an exact tag, text in the error, or an exact run ID. The placeholder says "A path, a run ID, a tag or an error". It takes up to 200 characters. The list follows 300 ms after typing stops, and the text is kept in the address. |
+| **Search** | Finds runs by a path prefix, an exact tag, text in the error, or an exact run ID. It finds a run of a whole pipeline by the start of the pipeline's path and by words of its title too. The placeholder says "A path, a run ID, a tag or an error". It takes up to 200 characters. The list follows 300 ms after typing stops, and the text is kept in the address. |
 | **Kind** | **Scripts, flows and models**, **Scripts**, **Flows** or **Models**. |
 | **When** | **Last hour**, **Last 24 hours** (the default), **Last 7 days**, **Between…** or **Everything kept**. |
 | **From**, **To** | Shown only under **Between…**. Date and time fields in your own time zone. **From** starts at 24 hours ago when you choose **Between…**. An empty **To** means until now. If **To** is before **From**, the screen says "The end is before the start." and asks for nothing. Choosing a window again clears both. |
@@ -53,7 +53,7 @@ When the list is narrowed to a script, flow or model, to a pipeline, to a derive
 | Column | Shows |
 | --- | --- |
 | **State** | The run's state with its icon. A run set for later reads "Waiting until HH:MM". Cannot be hidden. |
-| **Target** | A script, flow or model icon, the path, and the run's tags. For a model run the path is the model the run was asked to run. |
+| **Target** | A script, flow or model icon, the path, and the run's tags. For a model run the path is the model the run was asked to run. A run of a whole pipeline shows the pipeline's title, with its path beside it in code type. A pipeline with no title shows its path. |
 | **Result** | The error summary in red if it failed, otherwise the output summary (200 characters), otherwise a dash. |
 | **Trigger** | What started it: **By hand**, **Schedule**, **Inputs changed**, **Webhook**, **Event**, **Form**, **Another flow**, **Failure handler**, **Re-run** or **Retry**. A model run is started **By hand**, by its **Schedule**, when its **Inputs changed**, or as a **Retry**. |
 | **Started** | How long ago, sortable. |
@@ -77,8 +77,8 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 | **Again from the start…** | a flow run that has finished | Runs every step again with the same input on the version it ran. |
 | **On another version…** | a flow run that has finished and was not started by a trigger source | Opens **Run *flow* on another version**. |
 | **Cancel** | a run that is queued, running, waiting for approval or waiting for a time | Asks "Cancel this run of *path*?" ("The run stops where it is." or, for a flow, "The flow stops, with every step it has going." or, for a model run, "Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.") with **Cancel the run** and **Keep it**. |
-| **Only runs of *path*** | always | Narrows the list to that script, flow or model. |
-| **Only runs in the pipeline** *name* | a model run whose model is in a pipeline | Narrows the list to model runs of that pipeline. |
+| **Only runs of *path*** | a run that is not of a whole pipeline | Narrows the list to that script, flow or model. |
+| **Only runs in the pipeline** *name* | a model run whose model is in a pipeline, or a run of a whole pipeline | Narrows the list to model runs of that pipeline. For a run of a whole pipeline, *name* is the pipeline's title, or its path when it has no title. |
 | **Copy the run ID**, **Copy a link to it** | always | Copies, and says "Run ID copied." or "Link copied." |
 
 ### Checked rows

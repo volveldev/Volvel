@@ -26,6 +26,7 @@ import {
   runModels,
   type StartedFrom,
 } from "../kernel/pipelines.js";
+import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
 import {
   Id,
@@ -205,6 +206,10 @@ export const PipelineRunSchema = Type.Object({
   pipeline: Type.Union([Type.String(), Type.Null()], {
     description:
       "A run of a whole pipeline: the folder whose models it ran, with the models of every folder under it (its sub-pipelines). A retry of it runs the models in that folder and under it then. Null for a run of models.",
+  }),
+  pipelineTitle: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "A run of a whole pipeline: the title its folder's `folder.yaml` gave when the run started. The run is titled by it, with the pipeline's path beside it. Null for a run of models, and for a pipeline with no title.",
   }),
   trigger: Type.Union([
     Type.Literal("manual"),
@@ -473,6 +478,7 @@ const toPipelineRun = (row: PipelineRow) => ({
   to: row.to_models,
   upstream: row.upstream,
   pipeline: row.pipeline,
+  pipelineTitle: pipelineTitleOf(row),
   trigger: row.trigger_type as "manual",
   triggerDetail: row.trigger_detail,
   startedBy: { type: row.started_by_type, id: row.started_by_id },

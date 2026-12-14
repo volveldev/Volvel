@@ -443,6 +443,13 @@ export {
   type ValidationResult,
   validateJson,
 } from "./registry.js";
+export {
+  type RunTitle,
+  type RunTitleOf,
+  runShortTitle,
+  runTitle,
+  runTitleText,
+} from "./run-title.js";
 export * from "./source-connectors.js";
 export * from "./source-types.js";
 export * from "./source-versions.js";
