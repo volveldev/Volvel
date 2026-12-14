@@ -1,5 +1,5 @@
 import type { Page } from "@volvel/manifest";
-import { Button } from "@volvel/ui";
+import { Button, IconButton } from "@volvel/ui";
 import { ChevronLeft, ChevronRight, Eye, Pencil, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { count } from "../../kit/format.ts";
@@ -68,9 +68,9 @@ export function SheetPreview({
             <Button size="small" variant="primary" onClick={onEditLayout}>
               <Pencil aria-hidden="true" size={14} /> Edit layout
             </Button>
-            <Button size="small" variant="quiet" aria-label="Hide the preview" onClick={onClose}>
+            <IconButton size="small" label="Hide the preview" onClick={onClose}>
               <X aria-hidden="true" size={14} />
-            </Button>
+            </IconButton>
           </span>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">{children}</div>

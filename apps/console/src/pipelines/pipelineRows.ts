@@ -313,10 +313,8 @@ export function pipelineRows(
   ];
   const folders = new Map<string, PipelineModel[]>();
   // A pipeline with a file and no models yet is listed, empty, as its draft makes it. One whose
-  // models are all in its sub-pipelines is not: each of them is listed (the tree is #764's).
-  for (const file of files.values()) {
-    if ((file.children ?? []).length === 0) folders.set(file.path, []);
-  }
+  // models are all in its sub-pipelines is listed too: the list nests them under it (#764).
+  for (const file of files.values()) folders.set(file.path, []);
   for (const { folder, ...one } of all) {
     folders.set(folder, [...(folders.get(folder) ?? []), one]);
   }

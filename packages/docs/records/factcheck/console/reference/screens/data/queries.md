@@ -43,3 +43,7 @@ Labels, quoted messages and limits of the page were swept against the console an
 - fault fixed (fb): after a rename the screen moves to the new path (and a discard of a renamed query to the old one), confirmed on the instance; the page no longer says the screen stays.
 - fault fixed (fc): a line under the focused editor says "Tab indents. Press Ctrl+M, then Tab, to move on.", confirmed on the instance; the page quotes it.
 - Walked at 390 px and in dark: no horizontal overflow; header buttons wrap; the Name and path dialog reads in dark. Keyboard: Tab order reaches fields; the editor holds focus as above.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; kit/SqlWorkbench.tsx (`folderNodes`, `CLOSED`); kit/FolderTable.tsx (`folderNodes`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

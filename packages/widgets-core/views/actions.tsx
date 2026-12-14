@@ -1,4 +1,4 @@
-import { Button, Menu } from "@volvel/ui";
+import { Button, iconClassesOf, Menu } from "@volvel/ui";
 import { Ellipsis, LoaderCircle } from "@volvel/ui/icons";
 import type { WidgetViewProps } from "@volvel/widgets";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -142,7 +142,7 @@ export function ActionsView({
         <Menu
           align={lineUp === "right" || spot.justify === "justify-end" ? "end" : "start"}
           ariaLabel="More"
-          triggerClassName="inline-flex h-control aspect-square items-center justify-center rounded-control border border-line-control bg-surface font-medium text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-action"
+          triggerClassName={iconClassesOf("quiet", "regular")}
           label={
             pending ? (
               <LoaderCircle aria-hidden="true" size={14} className="shrink-0 animate-spin" />
@@ -186,14 +186,9 @@ export function ActionsView({
             {one.label}
           </Button>
         ))}
-        <Button
-          data-measure="more"
-          variant="secondary"
-          tabIndex={-1}
-          className="aspect-square shrink-0 px-0"
-        >
+        <span data-measure="more" className={iconClassesOf("quiet", "regular")}>
           <Ellipsis aria-hidden="true" size={16} />
-        </Button>
+        </span>
       </div>
     </div>
   );

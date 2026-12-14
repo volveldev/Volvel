@@ -11,6 +11,7 @@ import {
   Appear,
   Button,
   ContextMenu,
+  IconButton,
   type MenuItem,
   Notice,
   type Option,
@@ -66,6 +67,7 @@ import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
 import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
+import { startPathIn } from "../kit/folderTree.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -491,7 +493,8 @@ export function FlowEditor({
   path: string | undefined;
 }) {
   useEditedObject("This flow", root, "flow", opened);
-  const [path, setPath] = useState(opened ?? "");
+  // A new one asked for in a folder (New … here, #764) starts with the folder's path.
+  const [path, setPath] = useState(() => opened ?? startPathIn(location.search));
   const [description, setDescription] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -3083,13 +3086,9 @@ export function FlowEditor({
                   titleHidden
                   align="end"
                   trigger={
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      aria-label="More: this flow, its direction and tidy up"
-                    >
+                    <IconButton size="small" label="More: this flow, its direction and tidy up">
                       <Ellipsis aria-hidden="true" size={16} />
-                    </Button>
+                    </IconButton>
                   }
                 >
                   <div className="flex flex-col items-start gap-3 p-1">
@@ -3112,28 +3111,30 @@ export function FlowEditor({
                   </div>
                 </Popover>
               )}
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
-                aria-label="Undo"
+                label="Undo"
+                // Its title says what it will undo; a tooltip would say it twice.
+                tooltip={false}
                 title={history.undoLabel ? `Undo: ${history.undoLabel}` : "Nothing to undo"}
                 keys={keysOf("undo")}
                 disabled={!history.undoLabel}
                 onClick={undo}
               >
                 <Undo2 aria-hidden="true" size={14} />
-              </Button>
-              <Button
+              </IconButton>
+              <IconButton
                 size="small"
-                variant="quiet"
-                aria-label="Redo"
+                label="Redo"
+                // Its title says what it will redo; a tooltip would say it twice.
+                tooltip={false}
                 title={history.redoLabel ? `Redo: ${history.redoLabel}` : "Nothing to redo"}
                 keys={keysOf("redo")}
                 disabled={!history.redoLabel}
                 onClick={redo}
               >
                 <Redo2 aria-hidden="true" size={14} />
-              </Button>
+              </IconButton>
               <Button
                 size="small"
                 aria-pressed={testing}

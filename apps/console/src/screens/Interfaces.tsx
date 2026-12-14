@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
-import { DataTable } from "../kit/DataTable.tsx";
 import { putDraft } from "../kit/draftApi.ts";
+import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
 import { ago } from "../kit/format.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { DraftMark, Mono, Tag } from "../kit/status.tsx";
@@ -35,6 +35,7 @@ export function Interfaces({
   const [busy, setBusy] = useState(false);
   const [renaming, setRenaming] = useState<Listed>();
   const where = address || slug(title);
+  const folders = useFolders(root, "interface", editable);
 
   const may = useNeeds({
     base: root,
@@ -65,7 +66,13 @@ export function Interfaces({
           Apps are built in a dev workspace and promoted. Here they can be opened.
         </Notice>
       )}
-      <DataTable<Listed>
+      <FolderTable<Listed>
+        folders={{
+          folders,
+          pathOf: (row) => row.path,
+          noun: ["app", "apps"],
+          link,
+        }}
         variant="static"
         framed
         label="Apps"

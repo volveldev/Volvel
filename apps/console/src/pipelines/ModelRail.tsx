@@ -9,7 +9,7 @@
  * `open` slot). Nothing here edits.
  */
 import { MODEL_INPUTS_QUIET_SECONDS } from "@volvel/manifest";
-import { Button, Menu } from "@volvel/ui";
+import { Button, iconClassesOf, Menu } from "@volvel/ui";
 import {
   Bell,
   Check,
@@ -125,7 +125,7 @@ export function RailPencil({
       title={said}
       data-rail-pencil=""
       onClick={onClick}
-      className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+      className={iconClassesOf("quiet", "own", "size-7 pointer-coarse:size-9")}
     >
       <Pencil aria-hidden="true" size={14} />
     </button>
@@ -394,7 +394,7 @@ export function RailDraft({
             label={<Ellipsis aria-hidden="true" size={16} />}
             ariaLabel="More for the draft"
             align="end"
-            triggerClassName="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink pointer-coarse:size-9"
+            triggerClassName={iconClassesOf("quiet", "small", "pointer-coarse:size-9")}
             items={more}
           />
         ) : null}

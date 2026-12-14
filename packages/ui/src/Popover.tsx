@@ -1,6 +1,7 @@
 import { Popover as Base } from "@base-ui/react/popover";
 import { X } from "lucide-react";
 import type { ReactElement, ReactNode, RefObject } from "react";
+import { iconClassesOf } from "./Button.tsx";
 import { keepTabInside } from "./SideSheet.tsx";
 
 /**
@@ -141,10 +142,7 @@ export function PanelPopover({
           >
             <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2">
               <Base.Title className="m-0 text-body font-semibold">{title}</Base.Title>
-              <Base.Close
-                aria-label="Close"
-                className="flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
-              >
+              <Base.Close aria-label="Close" className={iconClassesOf("quiet", "medium")}>
                 <X aria-hidden="true" size={16} />
               </Base.Close>
             </div>

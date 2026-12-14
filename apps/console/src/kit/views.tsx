@@ -7,7 +7,16 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Button, Dialog, Menu, type MenuItem, MoveButtons, Tooltip, useFlip } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  iconClassesOf,
+  Menu,
+  type MenuItem,
+  MoveButtons,
+  Tooltip,
+  useFlip,
+} from "@volvel/ui";
 import { Bookmark, Columns3, GripVertical } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -175,11 +184,12 @@ export function ViewsMenu({
     <Menu
       ariaLabel="Saved views"
       align="end"
-      triggerClassName={`flex h-7 items-center gap-1.5 rounded-control text-meta hover:bg-sunken ${
+      // With a view showing, its name is a word: an outline. Without, it is an icon button (#788).
+      triggerClassName={
         showing
-          ? "border border-line-control bg-surface px-2"
-          : "w-7 justify-center border border-line-control text-ink-muted hover:text-ink"
-      }`}
+          ? "flex h-7 items-center gap-1.5 rounded-control border border-line-control bg-surface px-2 text-meta hover:bg-sunken"
+          : iconClassesOf("quiet", "small")
+      }
       label={
         <>
           <Bookmark aria-hidden="true" size={showing ? 14 : 16} />
@@ -251,7 +261,7 @@ export function ColumnsMenu({
           type="button"
           aria-label="Columns"
           onClick={() => setOpen(true)}
-          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className={iconClassesOf("quiet", "small")}
         >
           <Columns3 aria-hidden="true" size={16} />
         </button>

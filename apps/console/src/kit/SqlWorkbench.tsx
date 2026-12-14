@@ -8,7 +8,15 @@
  * with the member's other settings, so a reload finds them as they were (POLISH-006, F10).
  */
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { type GridColumn, Menu, type TabItem, Tabs, Tree, type TreeNode } from "@volvel/ui";
+import {
+  type GridColumn,
+  iconClassesOf,
+  Menu,
+  type TabItem,
+  Tabs,
+  Tree,
+  type TreeNode,
+} from "@volvel/ui";
 import {
   ChevronDown,
   Database,
@@ -23,6 +31,8 @@ import { type ApiError, api, type Loaded, useLoad } from "../api.ts";
 import type { CodeEditorHandle } from "../editor/CodeEditor.tsx";
 import { usePreference } from "../prefs.ts";
 import { Elapsed } from "./Elapsed.tsx";
+import { folderNodeId, folderNodes, useFolders } from "./FolderTable.tsx";
+import { foldersOf, folderTree } from "./folderTree.ts";
 import { count } from "./format.ts";
 import { formatCombo } from "./keys.ts";
 import { ErrorState, LoadState } from "./LoadState.tsx";
@@ -143,6 +153,8 @@ const TABLE = "t:";
 const COLUMN = "c:";
 const SOURCE = "s:";
 const SAVED = "q:";
+/** Kept in the memory for a folder of saved queries that was closed. */
+const CLOSED = "closed:";
 const SEP = "\u0000";
 
 function Count({ n }: { n: number | undefined }) {
@@ -244,12 +256,32 @@ export function TableBrowser({
         return columns.length > 0 ? [{ table, columns, byColumn: true }] : [];
       })
     : tables.map((table) => ({ table, columns: table.columns, byColumn: false }));
+  const queryFolders = useFolders(root, saved ? "query" : null, true);
+  // A folder of saved queries is open until it is closed, as every kind's list is (#764): the
+  // memory keeps the closed ones, apart from the tables opened.
+  const savedFolders = [
+    ...foldersOf(saved?.of.data?.items ?? [], (one: BrowserQuery) => one.path),
+  ].map(folderNodeId);
+  const closedFolder = (id: string) => `${CLOSED}${id}`;
+  const openFolders = savedFolders.filter((id) => !memory.open.includes(closedFolder(id)));
   const opened = term
     ? [
         ...memory.open,
         ...matched.filter((one) => one.byColumn).map((one) => TABLE + one.table.name),
+        // What a search finds in a folder is shown in it, opened.
+        ...savedFolders,
       ]
-    : memory.open;
+    : [...memory.open, ...openFolders];
+  const keepOpen = (next: string[]) => {
+    const folders = new Set(savedFolders);
+    const tables = next.filter((id) => !folders.has(id));
+    // What a search opened is not kept: only what was opened by hand.
+    const kept = tables.filter((id) => memory.open.includes(id) || !opened.includes(id));
+    const closed = term
+      ? memory.open.filter((id) => id.startsWith(CLOSED))
+      : savedFolders.filter((id) => !next.includes(id)).map(closedFolder);
+    memory.setOpen([...kept.filter((id) => !id.startsWith(CLOSED)), ...closed]);
+  };
 
   const tableNode = (one: (typeof matched)[number]): TreeNode => ({
     id: TABLE + one.table.name,
@@ -293,20 +325,28 @@ export function TableBrowser({
     };
   });
 
+  // Saved queries in the workspace's folders (#764): a search opens the folders to what it finds.
   const queries = (saved?.of.data?.items ?? []).filter(
-    (one) => !term || has(one.path) || has(one.title ?? ""),
+    (one) => !term || has(one.path) || has(one.title ?? "") || has(queryFolders.wordsOf(one.path)),
   );
-  const savedNodes: TreeNode[] = queries.map((one) => ({
-    id: SAVED + one.path,
-    label: one.title ?? one.path,
-    icon: <FileText aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />,
-    ...(one.draft ? { badge: <DraftMark draft={one.draft} /> } : {}),
-    ...(one.renamedFrom
-      ? { detail: `${one.path}, renamed from ${one.renamedFrom} once deployed` }
-      : one.title
-        ? { detail: one.path }
-        : {}),
-  }));
+  const savedTree = folderTree(queries, (one) => one.path, queryFolders, {
+    all: saved?.of.data?.items,
+  });
+  const savedNodes: TreeNode[] = folderNodes(
+    savedTree,
+    (one) => ({
+      id: SAVED + one.path,
+      label: one.title ?? one.path,
+      icon: <FileText aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />,
+      ...(one.draft ? { badge: <DraftMark draft={one.draft} /> } : {}),
+      ...(one.renamedFrom
+        ? { detail: `${one.path}, renamed from ${one.renamedFrom} once deployed` }
+        : one.title
+          ? { detail: one.path }
+          : {}),
+    }),
+    ["query", "queries"],
+  );
 
   const choose = (id: string) => {
     if (id.startsWith(SAVED)) {
@@ -322,10 +362,7 @@ export function TableBrowser({
       label={label}
       nodes={nodes}
       expanded={opened}
-      onExpandedChange={(next) =>
-        // What a search opened is not kept: only what was opened by hand.
-        memory.setOpen(next.filter((id) => memory.open.includes(id) || !opened.includes(id)))
-      }
+      onExpandedChange={keepOpen}
       clickToggles
       dense
       mono={!label.startsWith("Saved")}
@@ -476,7 +513,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-expanded={over}
             title={over ? "Hide the tables" : "Show the tables"}
             onClick={() => setOver(!over)}
-            className="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "medium")}
           >
             {over ? (
               <PanelLeftClose aria-hidden="true" size={16} />
@@ -489,7 +526,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-label="Find a table or column"
             title="Find a table or column"
             onClick={() => setOver(true)}
-            className="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "medium")}
           >
             <Search aria-hidden="true" size={16} />
           </button>

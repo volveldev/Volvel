@@ -31,6 +31,12 @@ The list has a description line, **New dashboard** and a table with these column
 
 A person who may not read drafts sees dashboards as they are deployed.
 
+### Folders
+
+The list shows the dashboards in the workspace's folders. A folder is a part of a path: the dashboard `boards/clinic-visits` is in the folder `boards`. Each folder is a row with its icon, its title, its path and the number of dashboards in it. A folder without a title shows the last part of its path. A folder that holds no dashboards is not in the list. The dashboards that are in no folder come last. Your own dashboards have no path, so they are in no folder.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the dashboards that match in their folders, and it finds a dashboard by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**.
+
 ### New dashboard
 
 **New dashboard** opens "New dashboard": "It is yours alone until you choose to share it." It asks for a **Name** of up to 100 characters and its button is **Create dashboard**. A name that is too long says "Use at most 100 characters. This is N." on the field, and the button is off. It opens the new dashboard in the editor. A member may keep 20 dashboards in a workspace: at the limit it says "A member can keep 20 dashboards in a workspace. Delete one first."

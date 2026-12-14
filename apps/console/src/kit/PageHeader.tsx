@@ -1,4 +1,4 @@
-import { Popover, TermText } from "@volvel/ui";
+import { iconClassesOf, Popover, TermText } from "@volvel/ui";
 import { Info } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { openHelp, useHelp } from "../help/store.ts";
@@ -133,7 +133,7 @@ export function PageHeader({
       type="button"
       aria-label={`Help for ${named}`}
       onClick={() => openHelp()}
-      className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
+      className={iconClassesOf("quiet", "small")}
     >
       <Info aria-hidden="true" size={16} />
     </button>
@@ -236,7 +236,7 @@ export function Help({
         <button
           type="button"
           aria-label={`About ${title}`}
-          className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-subtle hover:bg-sunken hover:text-ink"
+          className={iconClassesOf("quiet", "small")}
         >
           <Info aria-hidden="true" size={16} />
         </button>

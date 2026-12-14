@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { type Needs, useNeeds } from "./Can.tsx";
 import { ResetWidthsHost, ResetWidthsSlot } from "./columnWidths.tsx";
 import { type DataColumn, DataTable, type DataTableProps } from "./DataTable.tsx";
+import { type FolderSetup, FolderTable } from "./FolderTable.tsx";
 import { MasterDetail } from "./layout.tsx";
 import { PageHeader } from "./PageHeader.tsx";
 
@@ -44,6 +45,8 @@ export function CollectionView<Row>({
   helpKey,
   state,
   needs,
+  folders,
+  narrowed,
 }: {
   title: string;
   description?: ReactNode;
@@ -76,6 +79,13 @@ export function CollectionView<Row>({
    * with no header, or "Actions"). Reading is not hidden (GOV-37).
    */
   needs?: Needs;
+  /**
+   * The rows are a kind's items, drawn in the workspace's folders (#764): a row for each folder,
+   * which opens in place (`FolderTable`).
+   */
+  folders?: FolderSetup<Row> | undefined;
+  /** A search or a filter shows less than the list has: the folders open to what it shows. */
+  narrowed?: boolean;
 }) {
   const { can, line } = useNeeds(needs);
   const offered =
@@ -108,6 +118,27 @@ export function CollectionView<Row>({
             }
           : column,
       );
+  const list: DataTableProps<Row> = {
+    ...table,
+    beside: inspector !== undefined && inspector !== null,
+    label: label ?? title,
+    columns: shown,
+    rows,
+    rowKey,
+    selected,
+    ...(onSelect ? { onOpen: onSelect } : {}),
+    // An empty list offers what the page offers: making the first one.
+    empty: {
+      ...(emptyAction || !offered
+        ? { ...empty, action: emptyAction }
+        : { ...empty, action: offered }),
+      // The sentence that was folded into help stays where a first list is made.
+      text: empty.text ?? description,
+    },
+    error,
+    onRetry,
+    loading,
+  };
   return (
     <ResetWidthsHost>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -132,27 +163,11 @@ export function CollectionView<Row>({
           />
         </div>
         <MasterDetail inspector={inspector} side={side}>
-          <DataTable
-            {...table}
-            beside={inspector !== undefined && inspector !== null}
-            label={label ?? title}
-            columns={shown}
-            rows={rows}
-            rowKey={rowKey}
-            selected={selected}
-            {...(onSelect ? { onOpen: onSelect } : {})}
-            // An empty list offers what the page offers: making the first one.
-            empty={{
-              ...(emptyAction || !offered
-                ? { ...empty, action: emptyAction }
-                : { ...empty, action: offered }),
-              // The sentence that was folded into help stays where a first list is made.
-              text: empty.text ?? description,
-            }}
-            error={error}
-            onRetry={onRetry}
-            loading={loading}
-          />
+          {folders ? (
+            <FolderTable<Row> {...list} folders={folders} narrowed={narrowed ?? false} />
+          ) : (
+            <DataTable {...list} />
+          )}
         </MasterDetail>
       </div>
     </ResetWidthsHost>

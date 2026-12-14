@@ -9,6 +9,8 @@ import {
   Dialog,
   Doc,
   Grid,
+  IconButton,
+  iconClassesOf,
   Kbd,
   Menu,
   Notice,
@@ -26,7 +28,7 @@ import {
   Tree,
   type TreeNode,
 } from "@volvel/ui";
-import { CircleHelp, Ellipsis, GitCompareArrows, Table2 } from "lucide-react";
+import { CircleHelp, Ellipsis, GitCompareArrows, Table2, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Identifier } from "../kit/copy.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
@@ -338,9 +340,6 @@ export function KitSheet() {
             <Button variant="quiet" disabled>
               Ghost, disabled
             </Button>
-            <Button variant="quiet" size="small" aria-label="Help" tooltip="Help">
-              <CircleHelp aria-hidden="true" size={16} />
-            </Button>
             <Menu
               label="New"
               items={[
@@ -348,6 +347,31 @@ export function KitSheet() {
                 { label: "Variable", onSelect: () => {} },
               ]}
             />
+          </div>
+          {/* Icon-only buttons have no outline at rest (#788): the edge shows when pointed at,
+              open or pressed. */}
+          <div className="flex flex-wrap items-center gap-2" data-kit-icons="">
+            <IconButton size="small" label="Help">
+              <CircleHelp aria-hidden="true" size={16} />
+            </IconButton>
+            <IconButton size="small" label="Help, pressed" pressed>
+              <CircleHelp aria-hidden="true" size={16} />
+            </IconButton>
+            <IconButton size="small" label="Help, disabled" disabled>
+              <CircleHelp aria-hidden="true" size={16} />
+            </IconButton>
+            <IconButton size="regular" label="Help, 36">
+              <CircleHelp aria-hidden="true" size={16} />
+            </IconButton>
+            <Menu
+              label={<Ellipsis aria-hidden="true" size={16} />}
+              ariaLabel="More"
+              triggerClassName={iconClassesOf("quiet", "small")}
+              items={[{ label: "Rename", onSelect: () => {} }]}
+            />
+            <IconButton size="small" variant="danger" label="Delete">
+              <Trash2 aria-hidden="true" size={16} />
+            </IconButton>
           </div>
           <p className="m-0 text-meta text-ink-muted">
             One primary per screen. The amber button is kept for the one action that changes
@@ -825,7 +849,7 @@ export function KitSheet() {
             <Menu
               label={<Ellipsis aria-hidden="true" size={16} />}
               ariaLabel="More"
-              triggerClassName="flex size-9 items-center justify-center rounded-control border border-line-button hover:bg-hover"
+              triggerClassName={iconClassesOf("quiet", "regular")}
               items={[
                 { label: "Duplicate", onSelect: () => {}, icon: <Table2 size={14} />, keys: "⌘D" },
                 { label: "Layout", onSelect: () => {}, current: true },

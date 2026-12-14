@@ -18,7 +18,8 @@ import { type ApiError, useLoad, withCode } from "./api.ts";
 import { ask, noteWaiting, notify } from "./ask.tsx";
 import { type Needs, useNeeds } from "./kit/Can.tsx";
 import { ResetWidthsHost, ResetWidthsSlot } from "./kit/columnWidths.tsx";
-import { type DataColumn, DataTable } from "./kit/DataTable.tsx";
+import { type DataColumn, DataTable, type DataTableProps } from "./kit/DataTable.tsx";
+import { type FolderSetup, FolderTable } from "./kit/FolderTable.tsx";
 import { keepPlace } from "./kit/focus.ts";
 import { clock } from "./kit/format.ts";
 import { Loading } from "./kit/LoadState.tsx";
@@ -189,6 +190,15 @@ export interface ListScreenProps<Row> {
     of: (row: Row) => string;
     /** The words of a value on its chip. */
     name?: (value: string) => string;
+  };
+  /**
+   * The rows are a kind's items, drawn in the workspace's folders (#764, `FolderTable`). The
+   * search finds a row by the titles of its folders too. With `newField`, a folder's New … here
+   * opens the create dialog with that field started at the folder's path.
+   */
+  folders?: Omit<FolderSetup<Row>, "all"> & {
+    newField?: string;
+    newLabel?: string;
   };
 }
 
@@ -468,8 +478,12 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
     : whole;
   const items = list.data?.items;
   // A route that pages has searched on the server; a whole list is searched here.
-  const found =
-    items && searchBy && !pagedSearch ? fuzzyFilter(query, items, searchBy.fields) : items;
+  const tree = props.folders;
+  const fields =
+    searchBy && tree
+      ? [...searchBy.fields, (row: Row) => tree.folders.wordsOf(tree.pathOf(row))]
+      : searchBy?.fields;
+  const found = items && fields && !pagedSearch ? fuzzyFilter(query, items, fields) : items;
   const rows =
     found && chips && chip !== "all" ? found.filter((row) => chips.of(row) === chip) : found;
   // A chip for each value there is, with how many rows have it.
@@ -482,6 +496,8 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
   const { create, setupField } = props;
   const [setup, setSetup] = useQueryValue("setup");
   const [filling, setFilling] = useState<string>();
+  // New … here on a folder: the dialog opens with its path started at the folder (#764).
+  const [startIn, setStartIn] = useState<string>();
   useEffect(() => {
     // Only a list that makes things this way reads it: Connections reads its own.
     if (!setup || !create || !setupField) return;
@@ -561,7 +577,27 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
             {list.error.message}
           </Notice>
         ) : rows ? (
-          <DataTable
+          <ListTable<Row>
+            folders={
+              tree
+                ? {
+                    ...tree,
+                    all: items,
+                    ...(!tree.newHere && tree.newField && create && can
+                      ? {
+                          newHere: {
+                            label: tree.newLabel ?? `${create.action} here`,
+                            start: (folder: string) => {
+                              setStartIn(`${folder}/`);
+                              setCreating(true);
+                            },
+                          },
+                        }
+                      : {}),
+                  }
+                : undefined
+            }
+            narrowed={searching || (rows?.length ?? 0) !== (items?.length ?? 0)}
             variant="static"
             framed
             label={props.title}
@@ -616,13 +652,21 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
         {create && can ? (
           <CreateDialog
             // A name given by the address starts the form again, with the name in.
-            key={filling ?? ""}
+            key={filling ?? startIn ?? ""}
             config={create}
             open={creating}
-            {...(filling && setupField ? { initial: { [setupField]: filling } } : {})}
-            onClose={() => setCreating(false)}
+            {...(filling && setupField
+              ? { initial: { [setupField]: filling } }
+              : startIn && tree?.newField
+                ? { initial: { [tree.newField]: startIn } }
+                : {})}
+            onClose={() => {
+              setCreating(false);
+              setStartIn(undefined);
+            }}
             onCreated={(result) => {
               setCreating(false);
+              setStartIn(undefined);
               setCreated(create.afterCreate?.(result, () => setCreated(undefined)));
               list.reload();
             }}
@@ -630,6 +674,19 @@ export function ListScreen<Row>(props: ListScreenProps<Row>) {
         ) : null}
       </ResetWidthsHost>
     </ListFrame>
+  );
+}
+
+/** The list's table: in folders when the screen lists a kind's items (#764). */
+function ListTable<Row>({
+  folders,
+  narrowed,
+  ...table
+}: DataTableProps<Row> & { folders: FolderSetup<Row> | undefined; narrowed: boolean }) {
+  return folders ? (
+    <FolderTable<Row> {...table} folders={folders} narrowed={narrowed} />
+  ) : (
+    <DataTable<Row> {...table} />
   );
 }
 

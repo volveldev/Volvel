@@ -1,4 +1,13 @@
-import { Button, Kbd, LogViewer, Menu, type MenuItem, SegmentedControl } from "@volvel/ui";
+import {
+  Button,
+  IconButton,
+  iconClassesOf,
+  Kbd,
+  LogViewer,
+  Menu,
+  type MenuItem,
+  SegmentedControl,
+} from "@volvel/ui";
 import {
   ArrowUpRight,
   Bot,
@@ -112,29 +121,24 @@ export function CodeBar({
         {CODE_RUNTIME}
       </span>
       <span className="flex items-center gap-1">
-        <Button
+        <IconButton
           size="small"
-          variant="quiet"
-          className="w-7 px-0"
-          aria-label="Wrap long lines"
+          label="Wrap long lines"
           aria-pressed={wrap}
           tooltip={wrap ? "Long lines wrap" : "Wrap long lines"}
           onClick={() => onWrap(!wrap)}
         >
           <WrapText aria-hidden="true" size={14} />
-        </Button>
+        </IconButton>
         {onFind ? (
-          <Button
+          <IconButton
             size="small"
-            variant="quiet"
-            className="w-7 px-0"
-            aria-label="Search the code"
-            tooltip="Search the code"
+            label="Search the code"
             keys={formatCombo("Mod+F")}
             onClick={onFind}
           >
             <Search aria-hidden="true" size={14} />
-          </Button>
+          </IconButton>
         ) : null}
       </span>
     </div>
@@ -296,7 +300,7 @@ export function EditorMenu({
           ariaLabel={`More for ${path}`}
           align="end"
           wide
-          triggerClassName="inline-flex size-8 items-center justify-center rounded-control border border-line-control text-ink-muted hover:bg-hover hover:text-ink"
+          triggerClassName={iconClassesOf("quiet", "medium")}
           items={items}
         />
       </span>

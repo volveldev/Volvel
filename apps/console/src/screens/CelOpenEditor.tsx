@@ -5,7 +5,7 @@ import {
   type ScopeType,
 } from "@volvel/manifest";
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { Dialog } from "@volvel/ui";
+import { Dialog, iconClassesOf } from "@volvel/ui";
 import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { CelSource } from "../editor/celCompletion.ts";
@@ -96,7 +96,7 @@ function Row({
             aria-label={`${expanded ? "Hide" : "Show"} what is in ${entry.path}`}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
-            className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover"
+            className={iconClassesOf("quiet", "medium")}
           >
             <ChevronRight
               size={14}

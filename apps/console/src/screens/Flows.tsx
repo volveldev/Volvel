@@ -30,6 +30,7 @@ import { useMay, useMayOn } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { Current } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, HeadNote, Inspector, KeyValues, Panel } from "../kit/layout.tsx";
@@ -85,13 +86,14 @@ export function Flows({
   const [search, setSearch] = useUrlParam("q", "");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items = list.data?.items ?? [];
+  const folders = useFolders(root, "flow", editable);
   const rows = items.filter(
     (row) =>
       (filter === "all" ||
         (filter === "failing" && row.runs.failedLastDay > 0) ||
         (filter === "waiting" && row.runs.waiting > 0) ||
         (filter === "draft" && row.draft !== null)) &&
-      fuzzy.matches(search, row.path, row.description),
+      fuzzy.matches(search, row.path, row.description, folders.wordsOf(row.path)),
   );
   const open = items.find((row) => row.path === chosen);
   const waiting = items.reduce((sum, row) => sum + row.runs.waiting, 0);
@@ -99,6 +101,22 @@ export function Flows({
   return (
     <CollectionView<FlowRow>
       title="Flows"
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        all: list.data?.items,
+        noun: ["flow", "flows"],
+        link,
+        ...(editable
+          ? {
+              newHere: {
+                label: "New flow here",
+                start: (folder) => navigate(`${link}/flows/new?in=${encodeURIComponent(folder)}`),
+              },
+            }
+          : {}),
+      }}
+      narrowed={rows.length !== items.length || search.trim() !== ""}
       needs={{ base: root, permission: "resource:write", what: "this workspace's flows" }}
       description="A flow is a graph of steps Volvel runs in order, remembering where it is. It survives a restart."
       actions={

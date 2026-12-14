@@ -1,6 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { iconClassesOf } from "./Button.tsx";
 import { InOverlay } from "./overlay.ts";
 import { useOpening } from "./presence.tsx";
 import { useReturnFocus } from "./returnFocus.ts";
@@ -189,7 +190,7 @@ export function Dialog({
                 {dismissible ? (
                   <Base.Close
                     aria-label="Close"
-                    className="-mr-1 flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink"
+                    className={iconClassesOf("quiet", "medium", "-mr-1")}
                   >
                     <X aria-hidden="true" size={16} />
                   </Base.Close>
