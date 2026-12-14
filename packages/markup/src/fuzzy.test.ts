@@ -161,8 +161,9 @@ test("ranking 5,000 items is quick", () => {
     expect(found).toHaveLength(5000);
   }
   times.sort((a, b) => a - b);
-  // About 10 ms on a laptop; the bound is loose for a busy CI machine.
-  expect(times[2]).toBeLessThan(80);
+  // About 10 ms on a laptop. A busy CI machine once took 95 ms, so the bound is 200: it still
+  // catches a ranking ten times slower.
+  expect(times[2]).toBeLessThan(200);
 });
 
 test("a field's weight scales what a match in it scores", () => {
