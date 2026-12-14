@@ -77,7 +77,7 @@ export interface BuildOptions {
  * a kind, in any folder that is the repository's own. Paths are from the
  * repository's root.
  */
-async function resourceFiles(
+export async function resourceFiles(
   directory: string,
   config: RepositoryConfig,
   /** The folders of pages: a Markdown file under one is a page of documentation. */
@@ -158,7 +158,7 @@ async function docPictures(
 }
 
 /** The kinds a workspace's resources have. A file named for another kind is not one of them. */
-const WORKSPACE_KINDS: ReadonlySet<string> = new Set(platformKinds.map((kind) => kind.kind));
+export const WORKSPACE_KINDS: ReadonlySet<string> = new Set(platformKinds.map((kind) => kind.kind));
 
 /** Deploy order: what others refer to comes first. */
 const KIND_ORDER = [

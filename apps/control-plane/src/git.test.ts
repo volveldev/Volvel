@@ -1494,6 +1494,76 @@ describe("safety", () => {
     expect((await alice.get(`${ws()}/git/compare`)).body).toMatchObject({ ahead: 0, files: [] });
   });
 
+  test("a docs folder's folder.yaml is written beside its pages, and one in the resource folder moves there at the next push (#846)", async () => {
+    // A folder of pages made in the console: its file goes under the docs root.
+    const made = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        {
+          path: "tours/folder",
+          kind: "folder",
+          schemaVersion: 1,
+          title: "Tours",
+          body: { order: ["second", "first"] },
+        },
+        { path: "tours/index", source: "---\ntitle: Tours\n---\n\nWhere to start.\n" },
+        { path: "tours/first", source: "---\ntitle: First\n---\n\nOne.\n" },
+        { path: "tours/second", source: "---\ntitle: Second\n---\n\nTwo.\n" },
+      ],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    const onBranch = (folder: string) =>
+      sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare())
+        .split("\n")
+        .filter((path) => path.includes(`${folder}/`));
+    expect(onBranch("tours")).toEqual([
+      "platform/docs/tours/first.md",
+      "platform/docs/tours/folder.yaml",
+      "platform/docs/tours/index.md",
+      "platform/docs/tours/second.md",
+    ]);
+
+    // One the console wrote before, in the resource folder, is pulled as it is...
+    const folderFile = "# The walks.\ntitle: Walks\nschemaVersion: 1\nbody:\n  order: [b, a]\n";
+    commitOnBranch(
+      {
+        "platform/docs/walks/a.md": "---\ntitle: A\n---\n\nA.\n",
+        "platform/docs/walks/b.md": "---\ntitle: B\n---\n\nB.\n",
+        "platform/walks/folder.yaml": folderFile,
+      },
+      "Walks, with the folder's file where the console wrote it before",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    expect((await alice.get(`${ws()}/resources/walks/folder`)).body).toMatchObject({
+      kind: "folder",
+      body: { order: ["b", "a"] },
+    });
+    // ...and the push moves it beside its pages, with its text, as Files that differ says.
+    const compared = (await alice.get(`${ws()}/git/compare`)).body;
+    expect(
+      compared.files.map((file: { path: string; change: string; here: boolean }) => [
+        file.path,
+        file.change,
+        file.here,
+      ]),
+    ).toEqual([
+      ["platform/docs/walks/folder.yaml", "new_here", true],
+      ["platform/walks/folder.yaml", "removed_here", true],
+    ]);
+    expect(compared.ahead).toBe(2);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    expect(
+      sh(["diff", "--name-status", "vx/dev~1", "vx/dev"], bare())
+        .split("\n")
+        .filter((line) => line.includes("walks/")),
+    ).toEqual(["R100\tplatform/walks/folder.yaml\tplatform/docs/walks/folder.yaml"]);
+    expect(sh(["show", "vx/dev:platform/docs/walks/folder.yaml"], bare())).toBe(
+      folderFile.trimEnd(),
+    );
+    expect((await alice.get(`${ws()}/git/compare`)).body).toMatchObject({ ahead: 0, files: [] });
+  });
+
   test("disconnecting leaves the repository as it is", async () => {
     const before = sh(["rev-parse", "vx/dev"], bare());
     expect((await alice.delete(`/tenants/${tenant}/git-repository`)).status).toBe(204);

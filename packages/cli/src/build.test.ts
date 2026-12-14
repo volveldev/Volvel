@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -784,6 +784,49 @@ describe("models", () => {
       "1 pipeline.yaml file not renamed, because a folder.yaml is beside each.",
     );
     expect(readFileSync(join(dir, "platform/sales/pipeline.yaml"), "utf8")).toBe(pipeline);
+  });
+
+  test("upgrade moves a docs folder's folder.yaml from the resource folder to beside its pages, as the console writes it now (#846)", async () => {
+    const dir = await repository(source);
+    const folder = "# Ours\ntitle: Guide\nschemaVersion: 1\nbody:\n  order: [b, a]\n";
+    const files: Record<string, string> = {
+      "platform/guide.app.yaml": "schemaVersion: 1\nbody:\n  title: Guide\n  docs: guide\n",
+      "platform/docs/guide/index.md": "Start here.\n",
+      "platform/docs/guide/a.md": "---\ntitle: Alpha\n---\n\nA.\n",
+      "platform/docs/guide/b.md": "---\ntitle: Beta\n---\n\nB.\n",
+      "platform/guide/folder.yaml": folder,
+      // A folder that holds more than pages keeps its file in the resource folder.
+      "platform/stock/limit.variable.yaml": 'schemaVersion: 1\nbody:\n  default: "5"\n',
+      "platform/stock/folder.yaml": "title: Stock\nschemaVersion: 1\nbody: {}\n",
+    };
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), text);
+    }
+    const said = async (args: string[]) => {
+      const out: string[] = [];
+      const io = { out: (line: string) => out.push(line), err: () => {}, env: {} };
+      expect(await run(["upgrade", ...args, "--dir", dir], io as never)).toBe(0);
+      return out.join("\n");
+    };
+    const dry = await said(["--dry-run"]);
+    expect(dry).toContain(
+      "The folder.yaml of 1 docs folder would move beside its pages (nothing was changed):",
+    );
+    expect(dry).toContain("  platform/guide/folder.yaml -> platform/docs/guide/folder.yaml");
+    expect(readFileSync(join(dir, "platform/guide/folder.yaml"), "utf8")).toBe(folder);
+
+    expect(await said([])).toContain("Moved the folder.yaml of 1 docs folder beside its pages:");
+    // The same bytes, comments and all, beside its pages.
+    expect(readFileSync(join(dir, "platform/docs/guide/folder.yaml"), "utf8")).toBe(folder);
+    expect(existsSync(join(dir, "platform/guide/folder.yaml"))).toBe(false);
+    expect(existsSync(join(dir, "platform/stock/folder.yaml"))).toBe(true);
+    const built = await buildRepository({ directory: dir });
+    const guide = built.bundle.manifests.find((one) => one.path === "guide/folder");
+    expect(guide).toMatchObject({ kind: "folder", body: { order: ["b", "a"] } });
+    // Where the console writes it: the console's to write back there.
+    expect(guide?.source).toBeUndefined();
+    expect(await said([])).toContain("Nothing to upgrade");
   });
 
   test("upgrade moves each docs folder's index.md frontmatter into its folder.yaml and says how many; the build warns until it has (decision 0031)", async () => {
