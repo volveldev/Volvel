@@ -67,6 +67,7 @@ import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
 import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
+import { startPathIn } from "../kit/folderTree.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -492,7 +493,8 @@ export function FlowEditor({
   path: string | undefined;
 }) {
   useEditedObject("This flow", root, "flow", opened);
-  const [path, setPath] = useState(opened ?? "");
+  // A new one asked for in a folder (New … here, #764) starts with the folder's path.
+  const [path, setPath] = useState(() => opened ?? startPathIn(location.search));
   const [description, setDescription] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);

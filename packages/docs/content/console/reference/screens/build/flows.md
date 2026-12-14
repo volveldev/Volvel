@@ -36,6 +36,12 @@ A note above the list says "N runs are waiting for a person." ("1 run is waiting
 
 Choosing a row opens its inspector. A flow that has only a draft opens in the editor, from the list, from the inspector and from any link to it.
 
+### Folders
+
+The list shows the flows in the workspace's folders. A folder is a part of a path: the flow `inventory/reorder` is in the folder `inventory`. Each folder is a row with its icon, its title, its path and the number of flows in it. A folder without a title shows the last part of its path. A folder that holds no flows is not in the list. The flows that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the flows that match in their folders, and it finds a flow by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New flow here**.
+
 ### The inspector
 
 | Control or row | What it shows or does |

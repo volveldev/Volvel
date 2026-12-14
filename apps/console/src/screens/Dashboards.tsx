@@ -25,10 +25,10 @@ import { ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
 import { useHelpTopic } from "../help/store.ts";
 import { useNeeds } from "../kit/Can.tsx";
-import { DataTable } from "../kit/DataTable.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { isDraftClash, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useEvery } from "../kit/every.ts";
+import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
 import { useHistory } from "../kit/history.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -150,6 +150,7 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
   const mayCreate = list.data?.mayCreate !== false;
   // Someone who may not read drafts sees the dashboards as deployed.
   const drafts = useLoad<{ items: DraftRow[] }>(`${root}/drafts`);
+  const folders = useFolders(root, "dashboard", true);
   const create = async () => {
     let made: Dashboard | undefined;
     // The refusal of a name is said on the field, which keeps what was typed.
@@ -198,7 +199,14 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
       ) : !list.data || (drafts.loading && !drafts.data && !drafts.error) ? (
         <Loading what="dashboards" />
       ) : (
-        <DataTable<ListRow>
+        <FolderTable<ListRow>
+          folders={{
+            folders,
+            // A member's own dashboard has no path: it is in no folder.
+            pathOf: (row) => (row.kind === "resource" ? (row.path ?? "") : ""),
+            noun: ["dashboard", "dashboards"],
+            link,
+          }}
           variant="static"
           framed
           label="Dashboards"

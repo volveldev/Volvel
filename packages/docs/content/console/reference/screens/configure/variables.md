@@ -42,6 +42,12 @@ The address `?setup=<path>` opens **Set variable** with that variable chosen. A 
 
 An empty value is a value. A script that reads a variable set to nothing gets an empty text, not the default. A script that reads a variable with no value here and no default fails: the instance answers 404, "The variable X was not found."
 
+### Folders
+
+The list shows the variables in the workspace's folders. A folder is a part of a path: the variable `inventory/reorder-level` is in the folder `inventory`. Each folder is a row with its icon, its title, its path and the number of variables in it. A folder without a title shows the last part of its path. A folder that holds no variables is not in the list. The variables that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the variables that match in their folders, and it finds a variable by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New variable here**, in a dev workspace.
+
 ### States of the list
 
 | State | What you see |

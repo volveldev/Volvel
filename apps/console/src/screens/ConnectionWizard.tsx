@@ -173,6 +173,7 @@ export function ConnectionWizard({
   rows,
   returned,
   production = false,
+  startIn,
   onClose,
   onSaved,
 }: {
@@ -185,16 +186,21 @@ export function ConnectionWizard({
   rows: ConnectionRow[];
   /** Back from the provider: what it said. */
   returned?: { connected: boolean; problem?: string | undefined } | undefined;
+  /** A new connection asked for in a folder (New connection here, #764): its path starts there. */
+  startIn?: string | undefined;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const kinds = useLoad<{ items: ConnectorKind[] }>(open ? `${root}/connectors` : null);
   const [choice, setChoice] = useState<string>(
-    row?.path ?? rows.find((candidate) => !candidate.bound)?.path ?? (production ? "" : NEW),
+    row?.path ??
+      (startIn && !production ? NEW : undefined) ??
+      rows.find((candidate) => !candidate.bound)?.path ??
+      (production ? "" : NEW),
   );
   // The one chosen stays among the choices once it is bound.
   const declared = rows.filter((candidate) => !candidate.bound || candidate.path === choice);
-  const [newPath, setNewPath] = useState("");
+  const [newPath, setNewPath] = useState(startIn ? `${startIn}/` : "");
   const [newKind, setNewKind] = useState("http");
   // One already set up keeps its own addresses: no provider is assumed for it.
   const [preset, setPreset] = useState<keyof typeof OAUTH_PRESETS>(

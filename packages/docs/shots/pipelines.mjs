@@ -36,7 +36,7 @@ const RAIL = [...TIMES, "[data-rail-status]"];
 export default [
   // The list, with revenue's models open in place (#675).
   shot("console/pipelines-list", "pipelines?view=list&open=revenue", [
-    { role: "link", name: "revenue" },
+    { role: "link", name: "Revenue" },
     { text: "revenue/clinic_summary" },
   ]),
   // Lineage: a lane for each pipeline, with the tables they read (#677).

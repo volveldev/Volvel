@@ -37,3 +37,7 @@ Labels, quoted messages and limits of the page were swept against the console an
 - fault fixed (fd): `sourceFailure` answers 502 `source_refused`, "does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server."; Test and the tables route say it, confirmed on the instance; the page quotes it.
 - fault fixed (fc): the row's buttons stack in one column below sm (`max-sm:flex-col`); class test only, layout not measured here. The page did not describe the clip.
 - Numbers confirmed in `packages/db/src/external.ts:50-53` (4 connections, 30 s idle, 5 s connect, 15 s statement, UTC) and `sources.ts:22-31` (field limits, schema pattern). Walked at 390 and dark: Change drawer reads in both; the source's page has no overflow.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Data.tsx (Sources, `folders=`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |

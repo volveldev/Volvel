@@ -43,6 +43,12 @@ The list is a table named **Extensions**, sorted by path. It holds both kinds to
 
 A row for a draft reads the draft itself, not what is deployed under the same path: after you change a trigger source's mode in a draft, the row says what the draft is. Until the draft is read, a draft trigger source says only **Trigger source**.
 
+### Folders
+
+The list shows the extensions in the workspace's folders. A folder is a part of a path: the extension `billing/stripe` is in the folder `billing`. Each folder is a row with its icon, its title, its path and the number of extensions in it. A folder without a title shows the last part of its path. A folder that holds no extensions is not in the list. The extensions that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the extensions that match in their folders, and it finds an extension by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New connector here** and **New trigger source here**.
+
 ## States
 
 | State | What it means |

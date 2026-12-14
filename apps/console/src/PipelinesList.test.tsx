@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { soonWords } from "./kit/format.ts";
 import { pipelineStatusOf } from "./kit/pipelines.tsx";
@@ -45,7 +45,7 @@ const vetbase = {
 let graph: GraphModel[] = [];
 let order: string[] = [];
 let resources: ReturnType<typeof deployed>[] = [];
-let pipelines: (typeof vetbase)[] = [];
+let pipelines: (typeof vetbase & { title?: string; parent?: string; children?: string[] })[] = [];
 let status: unknown = { runsAtOnce: 2, pausedFolders: [], models: [] };
 const asked: string[] = [];
 const sent: { address: string; body: unknown }[] = [];
@@ -506,4 +506,41 @@ test("a production workspace reads its pipelines as deployed, and offers no New 
   expect(await screen.findByText(/by promotion from its dev workspace/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "New model" })).toBeNull();
   expect(asked).toContain(`${api}/models/graph`);
+});
+
+test("a sub-pipeline is a row in its parent's, which opens in place; a search opens both (#764)", async () => {
+  graph = [model("sales/daily_revenue"), model("sales/forecast/next_month")];
+  resources = [deployed("sales/daily_revenue"), deployed("sales/forecast/next_month")];
+  pipelines = [
+    { ...vetbase, path: "sales", description: "", children: ["sales/forecast"] },
+    { ...vetbase, path: "sales/forecast", description: "", parent: "sales", title: "Forecast" },
+  ];
+  show(<Pipelines root={root} link={link} editable />);
+  const sales = await screen.findByRole("button", {
+    name: "Show the models and sub-pipelines of sales",
+  });
+  expect(screen.getByText("1 sub-pipeline")).toBeTruthy();
+  // The sub-pipeline is inside its parent's row, closed with it, not a row of its own at the top.
+  const top = screen.getByRole("list", { name: "Pipelines" });
+  expect(top.querySelectorAll(":scope > li")).toHaveLength(1);
+  const forecast = screen.getByRole("button", {
+    name: "Show the models of Forecast",
+    hidden: true,
+  });
+  expect(forecast.closest("[inert]")).toBeTruthy();
+  fireEvent.click(sales);
+  expect(forecast.closest("[inert]")).toBeNull();
+  // Its title, with its path beside.
+  expect(screen.getByRole("link", { name: "Forecast" }).getAttribute("href")).toBe(
+    `${link}/pipelines/p/sales/forecast`,
+  );
+  cleanup();
+  history.replaceState(null, "", "/?q=next_month");
+  show(<Pipelines root={root} link={link} editable />);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Hide the models and sub-pipelines of sales" }),
+    ).toBeTruthy(),
+  );
+  expect(screen.getByRole("button", { name: "Hide the models of Forecast" })).toBeTruthy();
 });

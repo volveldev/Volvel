@@ -36,6 +36,12 @@ The table has these columns.
 | **Kind** | **HTTP**, **Mail (SMTP)**, **OAuth 2.0**, the path of a connector of your own, or **Not declared anywhere** for something set up here that no deployed resource, draft or arriving connection declares. |
 | **Points to** | The connection's `baseUrl` or, for mail, its `host`. **Not set up here** when nothing is set. |
 
+### Folders
+
+The list shows the connections in the workspace's folders. A folder is a part of a path: the connection `billing/stripe` is in the folder `billing`. Each folder is a row with its icon, its title, its path and the number of connections in it. A folder without a title shows the last part of its path. A folder that holds no connections is not in the list. The connections that are in no folder come last.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the connections that match in their folders, and it finds a connection by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New connection here**, in a dev workspace.
+
 ### States of Health
 
 | Shown | Means |

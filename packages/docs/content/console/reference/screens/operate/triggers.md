@@ -39,6 +39,12 @@ The description reads "What starts work here without anyone asking. Pause one to
 | **State** | See below. |
 | **Last fired** | The state of the last run it started and when, or when it last fired, or "Not fired yet". The hover text is "This trigger has not started anything yet." |
 
+### Folders
+
+The list shows the triggers in the workspace's folders. A folder is a part of a path: the trigger `inventory/half-hourly` is in the folder `inventory`. Each folder is a row with its icon, its title, its path and the number of triggers in it. A folder without a title shows the last part of its path. A folder that holds no triggers is not in the list. The triggers that are in no folder come last. A flow's own trigger is in the folder of its flow.
+
+The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the triggers that match in their folders, and it finds a trigger by the title of its folder too. A folder's **⋯** has **Open folder**, which opens **All resources**, and **New trigger here**, in a dev workspace.
+
 ### State
 
 | Text | Meaning |
