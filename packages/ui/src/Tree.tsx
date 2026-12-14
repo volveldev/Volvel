@@ -162,6 +162,11 @@ export function Tree({
       : rows[0]?.node.id;
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => () => clearTimeout(opening.current?.timer), []);
+  // The tree is one Tab stop (#844): the buttons of a row are reached from the row by the arrow
+  // keys or its menu key, not by Tab. Done after each draw, as a row's buttons are the screen's.
+  useEffect(() => {
+    for (const one of actionsIn(list.current)) one.tabIndex = -1;
+  });
 
   const focus = (id: string | undefined) => {
     if (id === undefined) return;
@@ -193,8 +198,32 @@ export function Tree({
   };
 
   const onKeyDown = (event: KeyboardEvent, row: Row) => {
+    const own = event.currentTarget as HTMLElement;
+    const buttons = actionsIn(own);
+    // On one of the row's buttons: Left and Right go between them and back to the row, Escape
+    // goes back to the row. Every other key is the button's.
+    const on = buttons.indexOf(event.target as HTMLElement);
+    if (on >= 0) {
+      if (event.key === "Escape") own.focus();
+      else if (event.key === "ArrowLeft") (buttons[on - 1] ?? own).focus();
+      else if (event.key === "ArrowRight") {
+        buttons[on + 1]?.focus();
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // Keys typed into what a row holds while it is edited are that field's.
     if (event.target !== event.currentTarget) return;
+    // Shift+F10 or the menu key open the row's menu, as a right click would elsewhere.
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      const menu = buttons.findLast((one) => one.getAttribute("aria-haspopup") === "menu");
+      if (!menu) return;
+      event.preventDefault();
+      menu.focus();
+      menu.click();
+      return;
+    }
     const at = rows.indexOf(row);
     const branch = row.node.children !== undefined;
     const open = branch && !closed.has(row.node.id);
@@ -212,7 +241,10 @@ export function Tree({
         break;
       case "ArrowRight":
         if (branch && !open) toggle(row.node.id, true);
-        else if (open) focus(rows[at + 1]?.node.id);
+        else if (open && rows[at + 1]?.parent === row.node.id) focus(rows[at + 1]?.node.id);
+        // A row with nothing to step into: its first button, if it has any.
+        else if (buttons[0]) buttons[0].focus();
+        else return;
         break;
       case "ArrowLeft":
         if (open) toggle(row.node.id, false);
@@ -474,4 +506,14 @@ export function Tree({
       })}
     </div>
   );
+}
+
+/** The buttons, links and fields of the rows' actions under `root`: reached by the arrow keys, not by Tab. */
+function actionsIn(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      "[data-tree-action] :is(button, a[href], input, select, textarea, [tabindex])",
+    ),
+  ].filter((one) => !one.hasAttribute("disabled"));
 }
