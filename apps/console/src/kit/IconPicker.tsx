@@ -261,7 +261,7 @@ export function IconPicker({
       onClose={onClose}
       title={title}
       width={640}
-      description="Select the icon the site shows for the folder."
+      description="Select the icon of the folder."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
