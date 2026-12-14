@@ -783,36 +783,138 @@ export function SettingsRows({ label, children }: { label?: string; children: Re
 
 /**
  * One entry of a history list, in a panel with a rule between each: what it was (`lead`: a word,
- * tags, a commit), its message, and when. In a row 36 rem wide or more, all are on one line and
- * the message takes the width that is left. In a narrower row, such as on a phone, `lead` is the
- * first line. The message and the time share the second line, and the message wraps to two lines
- * before it is cut. So a tag in `lead` does not push the time to a line of its own, and the
- * message keeps the width of the row (#841).
+ * tags, a version or a commit), its message, who or what else (`detail`), when, and what can be
+ * done with it (`actions`).
+ *
+ * In a row 36 rem wide or more (48 rem with a detail or an action), all are on one line, in that
+ * order, and the message takes the width that is left. In a narrower row, such as on a phone:
+ * - `lead` is the first line, with `actions` at its end;
+ * - the message and the time share the second line, and the message wraps to two lines before it
+ *   is cut, with its whole text as the tooltip;
+ * - `detail` is the third line.
+ *
+ * So a tag does not push the time to a line of its own, and the message keeps the width of the row
+ * (#841, #845). Used by Git sync's History and Deploy's versions.
  */
 export function HistoryRow({
   lead,
   message,
+  detail,
   when,
+  actions,
 }: {
   lead: ReactNode;
   /** Its full text is the tooltip when the row cuts it. */
   message?: string | null | undefined;
+  /** Who made it, or what else is said of it, in small text beside the time. */
+  detail?: ReactNode;
   when: ReactNode;
+  actions?: ReactNode;
 }) {
+  // A row with a detail or an action needs more width for one line: 48 rem, not 36.
+  const at = detail || actions ? WIDE_ROW.roomy : WIDE_ROW.plain;
   return (
     <div className="@container px-4 py-2">
-      <div className="flex flex-col gap-1 @xl:flex-row @xl:items-center @xl:gap-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @xl:shrink-0">{lead}</div>
-        <div className="flex min-w-0 flex-1 items-start gap-3 @xl:items-center">
-          <span
-            className="line-clamp-2 min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere] @xl:line-clamp-1"
-            title={message ?? ""}
-          >
-            {message ?? ""}
-          </span>
-          <span className="shrink-0 whitespace-nowrap text-meta text-ink-muted">{when}</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className={`order-1 flex flex-wrap items-center gap-x-3 gap-y-1 ${at.lead}`}>
+          {lead}
         </div>
+        {actions ? (
+          <div className={`order-2 ml-auto flex shrink-0 items-center gap-2 ${at.actions}`}>
+            {actions}
+          </div>
+        ) : null}
+        {/* In a narrow row, the message starts a line of its own. */}
+        <span aria-hidden="true" className={`order-3 basis-full ${at.hidden}`} />
+        <span
+          className={`order-4 line-clamp-2 min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere] ${at.message}`}
+          title={message ?? ""}
+        >
+          {message ?? ""}
+        </span>
+        {detail ? (
+          <>
+            <span aria-hidden="true" className={`order-6 basis-full ${at.hidden}`} />
+            <span
+              className={`order-7 min-w-0 text-meta text-ink-subtle [overflow-wrap:anywhere] ${at.detail}`}
+            >
+              {detail}
+            </span>
+          </>
+        ) : null}
+        <span
+          className={`order-5 shrink-0 self-start whitespace-nowrap text-meta text-ink-muted ${at.when}`}
+        >
+          {when}
+        </span>
       </div>
+    </div>
+  );
+}
+
+/** Where a `HistoryRow` goes to one line, as whole class names for Tailwind to find. */
+const WIDE_ROW = {
+  plain: {
+    lead: "@xl:shrink-0",
+    actions: "@xl:order-8 @xl:ml-0",
+    hidden: "@xl:hidden",
+    message: "@xl:line-clamp-1",
+    detail: "@xl:order-5 @xl:shrink-0",
+    when: "@xl:order-6 @xl:self-center",
+  },
+  roomy: {
+    lead: "@3xl:shrink-0",
+    actions: "@3xl:order-8 @3xl:ml-0",
+    hidden: "@3xl:hidden",
+    message: "@3xl:line-clamp-1",
+    detail: "@3xl:order-5 @3xl:shrink-0",
+    when: "@3xl:order-6 @3xl:self-center",
+  },
+};
+
+/**
+ * One item of a list that names a thing and tags it: its name or path, what else is said of it
+ * (`detail`), its tags at the end, and a line under it (`note`), in a panel with a rule between
+ * each. The name wraps to two lines before it is cut, with its whole text as the tooltip, and the
+ * tags keep the end of its first line. In a row 36 rem wide or more, the name and the detail share
+ * one line. In a narrower row, such as on a phone, the detail is under the name (#845). Used by
+ * Git sync's Files that differ and Branches.
+ */
+export function TaggedRow({
+  name,
+  mono = false,
+  strong = false,
+  detail,
+  tags,
+  note,
+}: {
+  name: string;
+  /** A path or a file name, in the code font. */
+  mono?: boolean;
+  strong?: boolean;
+  detail?: ReactNode;
+  tags?: ReactNode;
+  note?: ReactNode;
+}) {
+  return (
+    <div className="@container flex flex-col gap-1 px-4 py-2">
+      <div className="flex items-start justify-between gap-2 @xl:items-center">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 @xl:flex-row @xl:items-center @xl:gap-3">
+          <span
+            className={`line-clamp-2 min-w-0 [overflow-wrap:anywhere] @xl:line-clamp-1 @xl:flex-1 ${
+              mono ? "font-mono text-code" : ""
+            } ${strong ? "font-medium" : ""}`}
+            title={name}
+          >
+            {name}
+          </span>
+          {detail ? <span className="min-w-0 [overflow-wrap:anywhere]">{detail}</span> : null}
+        </div>
+        {tags ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{tags}</div>
+        ) : null}
+      </div>
+      {note}
     </div>
   );
 }

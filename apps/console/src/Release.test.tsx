@@ -388,11 +388,12 @@ test("Versions is the one list: a repeated version rolls back from its row, and 
   expect(screen.getAllByText("v1")).toHaveLength(1);
   expect(screen.getAllByText("v2")).toHaveLength(1);
   expect(screen.getByText(/deployed 2 times/)).toBeTruthy();
-  // A version's label keeps room of its own in a row that wraps, so a narrow screen puts the rest
-  // under it instead of cutting it to "Promot…" (round 5; layout is not measured in happy-dom).
+  // A version's message is a HistoryRow's: on a narrow screen it has a line of its own and wraps to
+  // two before it is cut, with its whole text as the tooltip, so it is not cut to "Promot…"
+  // (round 5, #845; layout is not measured in happy-dom).
   const label = screen.getByText("Version 1");
-  expect(label.className).toContain("min-w-[min(100%,8rem)]");
-  expect(label.className).not.toContain("min-w-0");
+  expect(label.className).toContain("line-clamp-2");
+  expect(label.getAttribute("title")).toBe("Version 1");
   expect(screen.getByText("Not yet run here")).toBeTruthy();
   expect(screen.queryByText("Bundles and rollback")).toBeNull();
   fireEvent.click(buttons[0] as HTMLElement);

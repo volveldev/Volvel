@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { GitPanel, RepositorySettings } from "./screens/Git.tsx";
 import { GitSync } from "./screens/GitSync.tsx";
@@ -451,4 +451,28 @@ test("REL-MP4: Git sync lists the workspace's pushes and pulls and every branch 
   const branches = await screen.findByRole("region", { name: "Branches" });
   await waitFor(() => expect(branches.textContent).toContain("release/main"));
   expect(branches.textContent).toContain("Dev");
+  // A narrow screen wraps a workspace's name before it cuts it, and shows it whole as the tooltip (#845).
+  const name = within(branches).getByText("Dev");
+  expect(name.className).toContain("line-clamp-2");
+  expect(name.getAttribute("title")).toBe("Dev");
+});
+
+test("Files that differ wraps a long path before it cuts it, and shows it whole as the tooltip (#845)", async () => {
+  routes[`GET /api/v1${root}/git`] = () => [
+    200,
+    { repository, branch: "console/dev", state: "ahead", syncedCommit: "abc1234def" },
+  ];
+  const path = "platform/clinic-reorder-thresholds-for-every-site/reorder-limit.variable.yaml";
+  routes[`GET /api/v1${root}/git/compare`] = () => [
+    200,
+    {
+      ...compare(false),
+      files: [{ path, resource: null, here: true, branch: false, conflict: false }],
+    },
+  ];
+  show(<GitSync root={root} link="/t/t1/workspaces/w1" />);
+  const shown = await screen.findByText(path);
+  expect(shown.className).toContain("line-clamp-2");
+  expect(shown.className).not.toContain("truncate");
+  expect(shown.getAttribute("title")).toBe(path);
 });
