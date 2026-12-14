@@ -404,8 +404,8 @@ test("the trail names each folder by its title, links it, folds a long one, and 
   );
   cleanup();
 
-  // A page three folders down: every folder is a crumb, and below 1280 px the first two fold
-  // into "…", which opens a menu of them.
+  // A page three folders down: the first crumb and the last two are kept, and the folders
+  // between fold into "…", which opens a menu of them.
   show(
     <Shell
       me={me}
@@ -424,9 +424,10 @@ test("the trail names each folder by its title, links it, folds a long one, and 
     "Front desk",
     "Checking in",
   ]);
-  expect(folders.map((one) => one.className.includes("xl:flex"))).toEqual([true, true, false]);
+  // The first two are folded: shown only in the menu of "…".
+  expect(folders.map((one) => one.className.includes("xl:flex"))).toEqual([false, false, true]);
   const fold = crumbs.querySelector("[data-crumb-fold]") as HTMLElement;
-  expect(fold.className).toContain("xl:hidden");
+  expect(fold.className).toContain("xl:flex");
   fireEvent.click(within(fold).getByRole("button", { name: "2 more folders" }));
   const menu = await screen.findByRole("menu");
   expect(

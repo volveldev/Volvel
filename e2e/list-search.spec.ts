@@ -177,7 +177,10 @@ test("a folder is found by its title in the palette and a list, and named by it 
   // Nothing matches: the palette says so and offers the search of All resources.
   await page.keyboard.press("Control+k");
   await palette.getByRole("combobox").fill("zzqqxx");
-  await expect(palette.getByText("Nothing matches “zzqqxx”.")).toBeVisible();
+  await expect(palette.getByText("Nothing matches “zzqqxx”.").first()).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: "Search All resources for “zzqqxx”" }),
+  ).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`${L}/resources\\?q=zzqqxx$`));
 });

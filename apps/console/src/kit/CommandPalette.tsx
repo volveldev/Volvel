@@ -85,6 +85,8 @@ interface Item {
   label: string;
   /** A path, in the code face beside the label, when the label is a title (decision 0031). */
   path?: string | undefined;
+  /** The label is a path itself, without a title: in the code face. */
+  mono?: boolean | undefined;
   where?: string | undefined;
   icon?: LucideIcon | undefined;
   section: string;
@@ -676,6 +678,7 @@ export function CommandPalette({
         key: `${section}-${one.kind}-${one.id}`,
         label: one.title,
         path: one.path && one.path !== one.title ? one.path : undefined,
+        mono: one.path !== undefined && one.path === one.title,
         where: [
           KIND_LABEL[one.kind] ?? one.kind,
           one.keptIn ? ownedInWord(one.keptIn) : undefined,
@@ -975,7 +978,7 @@ export function CommandPalette({
                           {/* The name keeps its room; what it is, and where, gives way. */}
                           <Truncate
                             mode="middle"
-                            className={`${item.path ? "max-w-[50%]" : "max-w-[75%]"} shrink-0`}
+                            className={`${item.path ? "max-w-[50%]" : "max-w-[75%]"} shrink-0 ${item.mono ? "font-mono text-code" : ""}`}
                           >
                             {item.label}
                           </Truncate>

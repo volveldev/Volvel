@@ -484,10 +484,11 @@ function ReleasePath({ counts }: { counts: WorkspaceCounts }) {
  * (decision 0031, section 11), and what is open. The last crumb is the page itself; each before it
  * is a link. Every screen's trail is this one (POLISH-013).
  *
- * - From 1280 px every crumb is shown. Narrower, a trail of four or more keeps the first and the
- *   last two, and folds the folders between into "…", which opens a menu of them (`foldTrail`).
- * - On a phone the trail is one link back, to the folder it is in or else the section, and what
- *   is open.
+ * - From 1280 px, a trail of four or more keeps the first crumb and the last two, and folds the
+ *   folders between into "…", which opens a menu of them (`foldTrail`). When room is short, the
+ *   section and the folders are cut first.
+ * - Below 1280 px the header has the workspace and its state too, so the trail is one link back,
+ *   to the folder it is in or else the section, and what is open.
  * - A folder's crumb says its path in a tooltip, and so does the open object's.
  */
 function Crumbs({
@@ -518,8 +519,8 @@ function Crumbs({
   return (
     <ol className="m-0 flex min-w-0 list-none items-center gap-1.5 p-0">
       {object && back ? (
-        // On a phone there is room for what is open and a way back to where it is.
-        <li className="flex items-center md:hidden">
+        // Below 1280 px there is room for what is open and a way back to where it is.
+        <li className="flex items-center xl:hidden">
           <Link
             to={back.to}
             aria-label={`Back to ${back.label}`}
@@ -529,7 +530,9 @@ function Crumbs({
           </Link>
         </li>
       ) : null}
-      <li className={`min-w-0 items-center gap-1.5 ${object ? "hidden md:flex" : "flex"}`}>
+      <li
+        className={`min-w-[2.5rem] shrink-[2] items-center gap-1.5 ${object ? "hidden xl:flex" : "flex"}`}
+      >
         {sep}
         {object && href ? (
           <Link to={href} className={linkLook}>
@@ -542,16 +545,16 @@ function Crumbs({
         )}
       </li>
       {folded.length > 0 ? (
-        <li data-crumb-fold="" className="hidden items-center gap-1.5 md:flex xl:hidden">
+        <li data-crumb-fold="" className="hidden shrink-0 items-center gap-1.5 xl:flex">
           {sep}
           <Menu
             label={<span aria-hidden="true">…</span>}
-            ariaLabel={`${folded.length} more folders`}
+            ariaLabel={`${folded.length} more ${folded.length === 1 ? "folder" : "folders"}`}
             items={(folded as Crumb[]).map((crumb) => ({
               label: crumb.label,
               onSelect: () => navigate(crumb.href),
             }))}
-            triggerClassName="flex h-6 items-center rounded-control px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
+            triggerClassName="flex h-5 items-center rounded-control border border-line-control px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
           />
         </li>
       ) : null}
@@ -559,7 +562,7 @@ function Crumbs({
         <li
           key={crumb.path}
           data-crumb-folder={crumb.path}
-          className={`min-w-0 items-center gap-1.5 ${isFolded(crumb) ? "hidden xl:flex" : "hidden md:flex"}`}
+          className={`min-w-[2.5rem] items-center gap-1.5 ${isFolded(crumb) ? "hidden" : "hidden xl:flex"}`}
         >
           {sep}
           <Link to={crumb.href} title={crumb.path} className={`max-w-48 ${linkLook}`}>
@@ -568,8 +571,9 @@ function Crumbs({
         </li>
       ))}
       {object ? (
-        <li className="flex min-w-0 items-center gap-1.5">
-          <span className="hidden md:flex">{sep}</span>
+        // What is open gives way last.
+        <li className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-1.5">
+          <span className="hidden xl:flex">{sep}</span>
           <span aria-current="page" className="truncate font-medium" title={objectPath ?? object}>
             {object}
           </span>
@@ -1266,7 +1270,8 @@ export function Shell({
                 <>
                   <Link
                     to={`/t/${tenantId}`}
-                    className="hidden truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline min-[1440px]:inline"
+                    // The tenant's name gives way before where the person is.
+                    className="hidden min-w-[3rem] shrink-[4] truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline min-[1440px]:inline"
                   >
                     {tenant?.name ?? "Tenant"}
                   </Link>
