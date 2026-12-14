@@ -35,7 +35,8 @@ export default [
       { role: "heading", level: 1, name: "Flows" },
       { click: { role: "link", name: "Scripts" } },
       { role: "heading", level: 1, name: "Scripts" },
-      { focus: "td[data-cell='0:0']" },
+      // The list shows its folders first (#764): the row of greet is found by its link.
+      { focus: "tr:has(a[href$='/scripts/greet']) td[data-cell$=':0']" },
       { press: "Enter" },
       { role: "button", name: "Open editor" },
     ],
