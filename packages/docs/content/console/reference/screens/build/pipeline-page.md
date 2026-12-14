@@ -39,7 +39,7 @@ Pressing a card's name chooses it and opens its panel; the arrow keys move betwe
 
 #### Sub-pipelines
 
-A sub-pipeline is a folder of models inside this pipeline's folder. See [How pipelines work](../../../explanation/pipelines/how-pipelines-work#sub-pipelines). Each sub-pipeline is a group in the **Models, in run order** column, at the place of its first model in run order. A closed group shows the sub-pipeline's title and path, "Sub-pipeline · *n* models" and the worst status of its models. The cards outside it are beside it, and a line into any of its models goes to the group. Press the group's name to open it. It grows down in place, and shows its models and its own sub-pipelines in run order, in a dashed frame. Nothing above it moves. The address keeps the groups that are open (`?open=`), so a reload shows them open.
+A sub-pipeline is a folder of models inside this pipeline's folder. See [How pipelines work](../../../explanation/pipelines/how-pipelines-work#sub-pipelines). Each sub-pipeline is a group in the **Models, in run order** column, at the place of its first model in run order. A closed group shows the sub-pipeline's title and path, "Sub-pipeline" with what it holds, and the worst status of its models. What it holds is its own models and its own sub-pipelines, counted apart: "Sub-pipeline · 2 models and 1 sub-pipeline". The cards outside it are beside it, and a line into any of its models goes to the group. Press the group's name to open it. It grows down in place, and shows its models and its own sub-pipelines in run order, in a dashed frame. Nothing above it moves. The address keeps the groups that are open (`?open=`), so a reload shows them open.
 
 ### The list
 

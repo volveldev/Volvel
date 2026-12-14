@@ -68,7 +68,7 @@ A sub-pipeline is a folder of models inside the pipeline's folder. On a pipeline
 
 The sheet is **Backfill the pipeline *path***. You pick from the grid of its first model. The backfill runs each model of the pipeline and of its sub-pipelines over the days you pick, in one run.
 
-**What it will do** lists the slices, then the models. The models are in groups by pipeline and sub-pipeline, each group with its count. Each model says how often it runs. A model that a pause holds says "Paused with *folder*, so the backfill skips it". The models run in the order they read each other. The row limit of one run holds for each model in each slice. **Rebuild what reads them, after** adds the models outside the pipeline that read its models.
+**What it will do** lists the slices, then the models. The models are in groups by pipeline and sub-pipeline. Each group counts its own models and its sub-pipelines apart, for example "3 models and 1 sub-pipeline". Each model says how often it runs. A model that a pause holds says "Paused with *folder*, so the backfill skips it". The models run in the order they read each other. The row limit of one run holds for each model in each slice. **Rebuild what reads them, after** adds the models outside the pipeline that read its models.
 
 The run's page says "Asked for a backfill of the pipeline revenue and its sub-pipelines", with the range. Its **List** and **Graph** group the model runs by pipeline.
 

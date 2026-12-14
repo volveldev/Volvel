@@ -457,9 +457,10 @@ test("a parent's run confirmation groups what runs by pipeline and sub-pipeline,
   fireEvent.click(item);
   const dialog = await screen.findByRole("dialog", { name: "Run the pipeline" });
   const parent = await within(dialog).findByRole("region", { name: "Pipeline Revenue" });
-  expect(within(parent).getByRole("heading", { level: 3, name: /Revenue/ }).textContent).toContain(
-    "4 models · 2 skipped",
-  );
+  // Each group counts its own models, its sub-pipelines apart (#817): the groups add up to 4.
+  const heading = within(parent).getByRole("heading", { level: 3, name: /Revenue/ });
+  expect(heading.textContent).toContain("2 models and 1 sub-pipeline");
+  expect(heading.textContent).not.toContain("skipped");
   const sub = within(parent).getByRole("region", { name: "Sub-pipeline Forecast" });
   expect(sub.textContent).toContain("2 models · 2 skipped");
   expect(sub.textContent).toContain("Paused with revenue/forecast, so a run skips it");

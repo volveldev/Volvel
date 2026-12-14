@@ -24,7 +24,7 @@ import {
   runningWords,
   upstreamWords,
 } from "./runWords.ts";
-import { type RunGroup, runGroups } from "./subPipelines.ts";
+import { type RunGroup, runGroups, runGroupWords } from "./subPipelines.ts";
 
 type RunWay = "alone" | "upstream" | "downstream" | "full" | "pipeline";
 
@@ -350,8 +350,8 @@ function PlanGroup<T extends GroupedModel>({
   group: RunGroup<T>;
   line: (one: T) => ReactNode;
 }) {
-  const all = (one: RunGroup<T>): T[] => [...one.items, ...one.groups.flatMap(all)];
-  const skipped = all(group).filter((one) => one.paused).length;
+  // Its own models only: a sub-pipeline's are said on its own group (#817).
+  const skipped = group.items.filter((one) => one.paused).length;
   const titled = group.path !== "" && group.name !== group.path;
   return (
     <section
@@ -369,7 +369,7 @@ function PlanGroup<T extends GroupedModel>({
           </span>
         ) : null}
         <span className="text-meta font-normal text-ink-muted">
-          {counted(group.count, "model")}
+          {runGroupWords(group)}
           {skipped > 0 ? ` · ${skipped} skipped` : ""}
         </span>
       </h3>

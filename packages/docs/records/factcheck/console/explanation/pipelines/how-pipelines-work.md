@@ -41,6 +41,7 @@ Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026
 | A run over the time or the rows fails, says which limit, and leaves the table as it was | CP/kernel/data/model-run.ts:494-498, 541-547 | second agent, 2026-12-04 | holds |
 | The first three limits are operators' settings, described on the sizing page | `packages/docs/content/self-host/explanation/running/sizing-and-scaling.md` | second agent, 2026-12-04 | holds |
 | `defineModel` writes the same SELECT model in TypeScript; a model that runs code is not in this release; a model reads its own workspace's tables | `packages/sdk/src/index.ts:698-713`; ADR 0014 "Consequences"; MK:1693-1700 | second agent, 2026-12-04 | holds |
+| Each group of a run's plan counts its own models and its sub-pipelines apart ("3 models and 1 sub-pipeline"), so the groups add up to the run | `apps/console/src/pipelines/subPipelines.ts` (`heldWords`, `runGroupWords`); `subPipelines.test.ts` "what a group holds (#817)" | writer, 2026-12-13 (#817) | holds |
 
 ## Second check
 

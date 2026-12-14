@@ -677,7 +677,7 @@ export function PipelineGroupNode({ data }: NodeProps<CanvasNode>) {
   const group = data.node as unknown as {
     name: string;
     path: string;
-    count: number;
+    held: string;
     width: number;
     height: number;
   };
@@ -698,7 +698,7 @@ export function PipelineGroupNode({ data }: NodeProps<CanvasNode>) {
             {group.path}
           </span>
         ) : null}
-        <span className="shrink-0 text-ink-muted">{counted(group.count, "model")}</span>
+        <span className="shrink-0 text-ink-muted">{group.held}</span>
       </div>
     </div>
   );

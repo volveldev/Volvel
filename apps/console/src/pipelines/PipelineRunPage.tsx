@@ -73,7 +73,7 @@ import {
   retriedModels,
   sliceDays,
 } from "./runs.ts";
-import { groupBoxes, runGroups, type TitledPipeline } from "./subPipelines.ts";
+import { groupBoxes, runGroups, runGroupWords, type TitledPipeline } from "./subPipelines.ts";
 
 export function PipelineRunPage({
   root,
@@ -555,7 +555,7 @@ function CascadeGroups({
             </span>
           ) : null}
           <span className="text-meta font-normal text-ink-muted">
-            {counted(new Set(collect(group).map((one) => one.path)).size, "model")}
+            {runGroupWords(group, (one) => one.path)}
           </span>
         </h3>
         {group.items.length > 0 ? (
@@ -575,12 +575,6 @@ function CascadeGroups({
   };
   return <div className="flex flex-col gap-4">{groups.map(section)}</div>;
 }
-
-/** Every item of a group and of the groups under it. */
-const collect = <T,>(group: { items: T[]; groups: { items: T[]; groups: unknown[] }[] }): T[] => [
-  ...group.items,
-  ...(group.groups as (typeof group)[]).flatMap((one) => collect(one)),
-];
 
 function CascadeList({
   link,

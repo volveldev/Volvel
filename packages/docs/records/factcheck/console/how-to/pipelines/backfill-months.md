@@ -20,3 +20,4 @@ Code as of commit `59ff3e24` (branch build/686-pipelines-docs), 2026-12-10. Path
 | "No rows yet: run it first, or pick what to fill." | CO/pipelines/Backfill.tsx:569; not seen in the run | writer, walked 2026-12-10 | holds |
 | Other entries: the model panel's **Run ▾** > **Backfill…**; the pipeline heading's **Run ▾** > **Backfill…**; the derived table's Partitions tab **Backfill it…** | `content/console/reference/screens/build/pipeline-page.md` (Run); PR #706 body; not walked | writer, walked 2026-12-10 | holds |
 | `volvel run --from --until` is the CLI form | `develop/how-to/pipelines/backfill-a-range.md:23, 56` | writer, walked 2026-12-10 | holds |
+| A pipeline's backfill groups its models by pipeline and sub-pipeline; each group counts its own models and its sub-pipelines apart | CO/pipelines/ModelRun.tsx (`PlanGroups`); CO/pipelines/subPipelines.ts (`runGroupWords`) | writer, 2026-12-13 (#817) | holds |

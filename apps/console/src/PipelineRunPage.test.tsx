@@ -577,8 +577,9 @@ test("a run of a parent groups its model runs by pipeline, a sub-pipeline under 
   ];
   show(<PipelineRunPage root={root} link={link} id="p1" />);
   const parent = await screen.findByRole("region", { name: "Pipeline Revenue" });
+  // Its own models, with the sub-pipeline counted apart (#817).
   expect(within(parent).getByRole("heading", { level: 3, name: /Revenue/ }).textContent).toContain(
-    "3 models",
+    "2 models and 1 sub-pipeline",
   );
   const own = within(parent).getByRole("grid", { name: "Model runs of Revenue, in run order" });
   expect(within(own).getByText("revenue/daily")).toBeTruthy();
