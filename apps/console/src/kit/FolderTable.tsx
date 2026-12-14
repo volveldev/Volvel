@@ -1,5 +1,5 @@
-import { iconClassesOf, Menu, type MenuItem, pageIconOf, type TreeNode } from "@volvel/ui";
-import { ChevronRight, Folder, FolderOpen, MoreHorizontal } from "lucide-react";
+import { iconClassesOf, Menu, type MenuItem, type TreeNode } from "@volvel/ui";
+import { ChevronRight, MoreHorizontal } from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -32,6 +32,7 @@ import {
   type TreeRow,
   treeRows,
 } from "./folderTree.ts";
+import { FolderIcon } from "./IconPicker.tsx";
 import { folderHref } from "./objects.tsx";
 import { DraftMark } from "./status.tsx";
 
@@ -167,7 +168,6 @@ function FolderCell<Row>({
   noun: readonly [string, string];
   onToggle: () => void;
 }) {
-  const Icon = pageIconOf(node.icon ?? undefined) ?? (open ? FolderOpen : Folder);
   return (
     <Indent depth={depth}>
       {/* The button holds only the title, which starts its name, folderLabel: "Inventory, folder,
@@ -193,7 +193,7 @@ function FolderCell<Row>({
               size={16}
               className={`mt-0.5 shrink-0 text-ink-subtle transition-transform motion-fast motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
             />
-            <Icon aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-ink-muted" />
+            <FolderIcon icon={node.icon} open={open} className="mt-0.5 text-ink-muted" />
             <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{node.title}</span>
           </button>
           {node.draft ? (
@@ -561,11 +561,10 @@ export function folderNodes<Row>(
   menuOf?: (folder: FolderNode<Row>) => MenuItem[],
 ): TreeNode[] {
   const node = (folder: FolderNode<Row>): TreeNode => {
-    const Icon = pageIconOf(folder.icon ?? undefined) ?? Folder;
     return {
       id: folderNodeId(folder.path),
       label: folder.title,
-      icon: <Icon aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />,
+      icon: <FolderIcon icon={folder.icon} size={14} className="text-ink-subtle" />,
       ...(folder.draft ? { badge: <DraftMark draft="new" /> } : {}),
       detail: <span className="font-mono text-code-sm">{folder.path}</span>,
       trailing: (

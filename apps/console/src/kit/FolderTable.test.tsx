@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { show } from "../testing.tsx";
-import { FolderTable, useFolders } from "./FolderTable.tsx";
+import { FolderTable, folderNodes, useFolders } from "./FolderTable.tsx";
 import { foldersAbove } from "./folderTree.ts";
 
 const root = "/tenants/t1/workspaces/w1";
@@ -48,7 +48,8 @@ beforeEach(() => {
       const items = [
         folder("inventory", "Inventory", { order: ["orders"] }),
         folder("inventory/orders", "Orders"),
-        folder("billing", "Billing"),
+        // A site's icon that a page cannot draw (#826).
+        folder("billing", "Billing", { icon: "credit-card" }),
       ];
       // Without drafts, billing is not there yet: only a draft holds it.
       return Response.json({
@@ -138,6 +139,43 @@ test("folders are rows that open in place, with their titles, paths and counts, 
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
   ).toEqual(["Open folder", "New script here"]);
+});
+
+test("a folder's row draws its icon by the folder page's rule, a site's icon too (#826)", async () => {
+  show(<Harness />);
+  const icon = (name: RegExp) =>
+    screen.getByRole("button", { name }).querySelector("svg[data-icon]")?.getAttribute("data-icon");
+  await screen.findByRole("button", { name: /^Billing, folder/ });
+  expect(icon(/^Billing, folder/)).toBe("credit-card");
+  // With no icon of its own, a folder, open while it is.
+  const inventory = screen.getByRole("button", { name: /^Inventory, folder/ });
+  expect(icon(/^Inventory, folder/)).toBe("folder-open");
+  fireEvent.click(inventory);
+  await waitFor(() => expect(icon(/^Inventory, folder/)).toBe("folder"));
+});
+
+test("a tree's folder (Saved queries) draws its icon by the same rule (#826)", () => {
+  const node = (path: string, icon: string | null) => ({
+    path,
+    name: path,
+    title: path,
+    icon,
+    description: null,
+    draft: false,
+    folders: [],
+    items: [],
+    count: 0,
+  });
+  const nodes = folderNodes<Row>(
+    { folders: [node("billing", "credit-card"), node("stock", null)], top: [] },
+    (row) => ({ id: row.path, label: row.path }),
+    ["query", "queries"],
+  );
+  const drawn = nodes.map((one) => {
+    show(<span data-testid={one.id}>{one.icon}</span>);
+    return screen.getByTestId(one.id).querySelector("svg")?.getAttribute("data-icon");
+  });
+  expect(drawn).toEqual(["credit-card", "folder"]);
 });
 
 test("a folder closed is kept in the address, so a reload keeps the tree as it was", async () => {

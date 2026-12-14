@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DOCS_ICON_NAMES } from "@volvel/docs-site/icons";
 import { afterEach, expect, test, vi } from "vitest";
 import { show } from "../testing.tsx";
-import { IconPicker } from "./IconPicker.tsx";
+import { FolderIcon, IconPicker } from "./IconPicker.tsx";
 
 afterEach(cleanup);
 
@@ -168,4 +168,27 @@ test("a note, when given, says where the icon shows; with none, nothing is said"
   picker(undefined);
   await screen.findByRole("dialog");
   expect(document.querySelector("[data-icon-note]")).toBeNull();
+});
+
+test("a folder's icon is drawn by one rule: a site's icon, then a page's, then a folder (#826)", () => {
+  const drawn = (element: Parameters<typeof render>[0]) => {
+    const { container, unmount } = render(element);
+    const svg = container.querySelector("svg");
+    const name = svg?.getAttribute("data-icon");
+    // A site's icon is the shapes the site draws; a page's, Lucide's.
+    const site = svg?.classList.contains("icon") && !svg.classList.contains("lucide");
+    unmount();
+    return `${name}${site ? " (site)" : ""}`;
+  };
+  // credit-card is a site's icon only: a page cannot draw it.
+  expect(drawn(<FolderIcon icon="credit-card" />)).toBe("credit-card (site)");
+  // package is both: drawn as the site draws it.
+  expect(drawn(<FolderIcon icon="package" />)).toBe("package (site)");
+  // wallet is a page's only, from a folder's file before #807.
+  expect(drawn(<FolderIcon icon="wallet" />)).toBe("wallet");
+  expect(drawn(<FolderIcon icon="nonsense" />)).toBe("folder");
+  expect(drawn(<FolderIcon icon={null} open />)).toBe("folder-open");
+  // The Documentation tree shows what the site shows.
+  expect(drawn(<FolderIcon icon="wallet" siteOnly />)).toBe("folder");
+  expect(drawn(<FolderIcon icon="credit-card" siteOnly />)).toBe("credit-card (site)");
 });

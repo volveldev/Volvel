@@ -3,12 +3,11 @@ import {
   Dialog,
   type MenuItem,
   Notice,
-  pageIconOf,
   SortableRows,
   TextAreaField,
   TextField,
 } from "@volvel/ui";
-import { Folder, FolderPen, Trash2 } from "lucide-react";
+import { FolderPen, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
@@ -23,7 +22,7 @@ import {
 } from "./folderDelete.ts";
 import { byKindOrder, kindCounts, kindGroupTitle, kindNouns } from "./folderKinds.ts";
 import type { FolderInfo } from "./folderTree.ts";
-import { IconPicker, isSiteIcon, SiteIcon } from "./IconPicker.tsx";
+import { FolderIcon, IconPicker } from "./IconPicker.tsx";
 import { ErrorState, Loading } from "./LoadState.tsx";
 import { MoveFolder } from "./MoveFolder.tsx";
 import { Mono } from "./status.tsx";
@@ -94,19 +93,6 @@ export const fieldsOf = (
   icon: folder.icon,
   order: folder.order,
 });
-
-/** A folder's icon, drawn: its own, or a folder. */
-export function FolderIcon({
-  icon,
-  size = 16,
-}: {
-  icon: string | null | undefined;
-  size?: number;
-}) {
-  if (isSiteIcon(icon)) return <SiteIcon name={icon} size={size} className="text-ink-muted" />;
-  const Icon = pageIconOf(icon ?? undefined) ?? Folder;
-  return <Icon aria-hidden="true" size={size} className="shrink-0 text-ink-muted" />;
-}
 
 type Open =
   | { what: "details" | "icon" | "move" | "rename" | "delete"; folder: FolderInfo }
