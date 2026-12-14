@@ -219,7 +219,8 @@ for (const width of [768, 390]) {
       // The last backfill is named in the foot.
       await expect(sheet).toContainText("Last backfill: February 2026");
       const box = await sheet.boundingBox();
-      expect(box?.width).toBeLessThanOrEqual(width);
+      // Half a pixel for the browser's rounding: the sheet once measured 390.0000074 at 390.
+      expect(box?.width).toBeLessThanOrEqual(width + 0.5);
       // Each cell keeps a 32 px target.
       const cell = await sheet.getByRole("gridcell", { disabled: false }).first().boundingBox();
       expect(cell?.height).toBeGreaterThanOrEqual(32);
