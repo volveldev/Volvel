@@ -1,0 +1,5 @@
+title: Screens
+schemaVersion: 1
+body:
+  description: "The interfaces built from widgets: clinic performance, clinic operations and a pet owner's account."
+  icon: chart-column

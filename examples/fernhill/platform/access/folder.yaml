@@ -1,0 +1,5 @@
+title: Access
+schemaVersion: 1
+body:
+  description: "Who holds which role, and on what: the front desk, the pet owners, the managers and the phone assistant."
+  icon: users

@@ -42,6 +42,15 @@ const REPO = "revenue";
 const DAILY = "daily_by_clinic";
 const SUMMARY = "clinic_summary";
 const CLINIC = `e2e-${stamp}`;
+/**
+ * The repository's revenue has a sub-pipeline too (#768): `forecast/next_month` reads the daily
+ * figures, and the parent's `outlook` reads it back. The console's pipeline has the two models only.
+ */
+const READERS: Record<string, string[]> = {
+  [REPO]: [SUMMARY, "forecast/next_month", "outlook"],
+};
+/** The models a run of a pipeline's daily model and what reads it runs. */
+const readersOf = (folder: string) => READERS[folder] ?? [SUMMARY];
 
 // biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
 const call = (page: Page, method: string, path: string, body?: unknown): Promise<any> =>
@@ -368,7 +377,9 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     ...same(summary),
     sql: same(summary).sql.replace(`"${REPO}/${DAILY}"`, `"${FOLDER}/${DAILY}"`),
   });
-  expect(drafted.pipeline).toEqual(described);
+  // The repository's folder file also gives the folder an icon and an order, which a description
+  // written on the pipeline's page does not.
+  expect(drafted.pipeline).toEqual({ description: described.description });
 
   await call(page, "POST", `${W}/changes/deploy`, {
     paths: [`${FOLDER}/${DAILY}`, `${FOLDER}/${SUMMARY}`, `${FOLDER}/folder`],
@@ -382,15 +393,17 @@ test("Fernhill's revenue pipeline written in the console gives the same tables a
     await page.getByRole("button", { name: `Run ${folder}/${DAILY}` }).click();
     await page.getByRole("menuitem", { name: /Run it and what reads it/ }).click();
     const sheet = page.getByRole("dialog", { name: "Run it and what reads it" });
-    await sheet.getByRole("button", { name: /Run 2 models/ }).click();
-    await expect(page.getByText("Started a run of 2 models.")).toBeVisible();
+    const count = 1 + readersOf(folder).length;
+    await sheet.getByRole("button", { name: new RegExp(`Run ${count} models`) }).click();
+    await expect(page.getByText(`Started a run of ${count} models.`)).toBeVisible();
     const href = await page.getByRole("link", { name: "Open the run" }).getAttribute("href");
     const id = /pipeline-runs\/([0-9a-f-]{36})$/.exec(href ?? "")?.[1];
     expect(id, "the run's address").toBeTruthy();
-    expect(await waitFor(id as string)).toEqual({
-      [`${folder}/${DAILY}`]: "succeeded",
-      [`${folder}/${SUMMARY}`]: "succeeded",
-    });
+    expect(await waitFor(id as string)).toEqual(
+      Object.fromEntries(
+        [DAILY, ...readersOf(folder)].map((model) => [`${folder}/${model}`, "succeeded"]),
+      ),
+    );
     // The cards say so without a reload: built, and with rows. The repository's daily model
     // has a schedule, which the sandbox's paused triggers hold, so it says Paused, not Fresh.
     for (const model of [DAILY, SUMMARY]) {
@@ -460,7 +473,7 @@ test("a failing test keeps the previous rows, in the repository's pipeline and t
   for (const folder of [REPO, FOLDER]) {
     expect(await runToEnd(`${folder}/${DAILY}`)).toEqual({
       [`${folder}/${DAILY}`]: "tests_failed",
-      [`${folder}/${SUMMARY}`]: "blocked",
+      ...Object.fromEntries(readersOf(folder).map((model) => [`${folder}/${model}`, "blocked"])),
     });
     for (const model of [DAILY, SUMMARY]) {
       expect(await rowsOf(`${folder}/${model}`)).toEqual(before[`${folder}/${model}`]);

@@ -1,0 +1,5 @@
+title: Reports
+schemaVersion: 1
+body:
+  description: Saved queries that managers read, such as each vet's workload.
+  icon: chart-column

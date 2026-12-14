@@ -15,3 +15,13 @@ Code as of commit `59ff3e24` (branch build/686-pipelines-docs), 2026-12-10. Path
 | A pipeline's own **Take over…** takes only `pipeline.yaml`; "Took over *path*'s pipeline.yaml: it is a draft until you deploy." | CO/pipelines/PipelinePage.tsx:281-290, 367-372; the page's bar was seen, the confirm not pressed | writer, walked 2026-12-10 | holds |
 | A model defined in code: "Read-only. The repository owns this model; change it there.", no **Take over…** | CO/kit/ReadOnlyBar.tsx:52-56; not seen: Fernhill's `supplies/vetsupply_orders` code model is not deployed | writer, walked 2026-12-10 | holds |
 | `revenue/clinic_summary` SQL, as quoted | examples/fernhill/platform/revenue/clinic_summary.model.yaml:1-12 | writer, walked 2026-12-10 | holds |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline's own **Take over…** takes its `folder.yaml` alone; "Took over *path*'s folder.yaml: it is a draft until you deploy." | `pipelines/PipelinePage.tsx:342-356,435` | writer (#768), 2026-12-13 | holds |
+| The taken-over file keeps its title | `examples/fernhill/setup/setup.mjs` (the sandbox's supplies is taken over with a draft of its body); `GET …/folders` on 8768 after the seed says `supplies=Supplies` | writer (#768), 2026-12-13 | holds; walked |

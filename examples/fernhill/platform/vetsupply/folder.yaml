@@ -1,0 +1,9 @@
+title: VetSupply
+schemaVersion: 1
+body:
+  description: VetSupply's catalog and prices, copied from its MySQL database each night and set beside each clinic's stock.
+  icon: truck
+  order:
+    - products
+    - prices
+    - stock_prices

@@ -975,26 +975,68 @@ console.log(`   chasing unpaid invoices: ${chased.status}`);
 // ----- The revenue pipeline -----
 
 // The repository's models (platform/revenue/) were deployed and promoted with the rest. Their
-// schedule runs them on the hour; Maya runs them once now, with what reads them, so the derived
-// tables hold the morning's invoices from the start. Both workspaces' runs go side by side.
-step("Maya runs the revenue pipeline in Clinics and the sandbox");
+// schedule runs them on the hour; Maya runs the whole pipeline once now, so the derived tables hold
+// the morning's invoices from the start. Both workspaces' runs go side by side.
+//
+// revenue has a sub-pipeline, revenue/forecast: a folder of models inside the pipeline's folder,
+// with its own folder file (folder.yaml). A run of revenue runs it too, and the order comes from
+// what each model reads, across parent and child both ways: the parent's daily figures first, then
+// the forecast that reads them and the summary beside it, then the parent's outlook, which reads
+// the forecast. The run is checked for that order.
+step("Maya runs the revenue pipeline, with its forecast sub-pipeline, in Clinics and the sandbox");
 async function modelRun(base, model, seconds = 30, ask = { downstream: true }) {
-  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, ...ask });
+  return (await runToEnd(base, model, seconds, ask)).status;
+}
+async function runToEnd(base, model, seconds = 30, ask = { downstream: true }) {
+  const { pipelineRun } = await maya.post(`${base}/models/run`, {
+    ...(model ? { model } : {}),
+    ...ask,
+  });
   for (let i = 0; i < seconds * 4; i += 1) {
     const found = await maya.get(`${base}/pipeline-runs/${pipelineRun.id}`);
     const status = found.pipelineRun?.status ?? found.status;
-    if (!["queued", "running", "waiting"].includes(status)) return status;
+    if (!["queued", "running", "waiting"].includes(status)) {
+      return { status, modelRuns: found.modelRuns ?? [] };
+    }
     await sleep(250);
   }
-  return "still running";
+  return { status: "still running", modelRuns: [] };
 }
-for (const [where, status] of await Promise.all(
+/** What a run of revenue says of its order: each model after the ones it reads, or what is wrong. */
+function revenueOrder(modelRuns) {
+  const at = Object.fromEntries(modelRuns.map((one) => [one.path, one]));
+  const reads = [
+    ["revenue/clinic_summary", "revenue/daily_by_clinic"],
+    ["revenue/forecast/next_month", "revenue/daily_by_clinic"],
+    ["revenue/outlook", "revenue/forecast/next_month"],
+    ["revenue/outlook", "revenue/clinic_summary"],
+  ];
+  const wrong = [];
+  for (const [model, read] of reads) {
+    const after = at[model];
+    const before = at[read];
+    if (after?.status !== "succeeded" || before?.status !== "succeeded") {
+      wrong.push(
+        `${model} ${after?.status ?? "did not run"}, ${read} ${before?.status ?? "did not run"}`,
+      );
+    } else if (Date.parse(after.startedAt) < Date.parse(before.finishedAt)) {
+      wrong.push(`${model} started before ${read} ended`);
+    }
+  }
+  return wrong.length === 0
+    ? `${modelRuns.length} models, each after what it reads, the forecast sub-pipeline's included`
+    : `not in order: ${wrong.join("; ")}`;
+}
+for (const [where, result] of await Promise.all(
   [
     ["Clinics", P],
     ["sandbox", D],
-  ].map(async ([where, base]) => [where, await modelRun(base, "revenue/daily_by_clinic")]),
+  ].map(async ([where, base]) => {
+    const run = await runToEnd(base, undefined, 60, { pipeline: "revenue" });
+    return [where, `${run.status}: ${revenueOrder(run.modelRuns)}`];
+  }),
 )) {
-  console.log(`   ${where}: ${status}`);
+  console.log(`   ${where}: ${result}`);
 }
 
 // The supplies pipeline (platform/supplies/): a code model, run on a worker, lands VetSupply's
@@ -1012,8 +1054,8 @@ for (const [where, status] of await Promise.all(
 }
 
 // The sandbox's supplies pipeline is then taken over in the console, as Maya would with Take
-// over…: each of its models and its folder file (folder.yaml) is drafted as it was deployed, and the drafts
-// are deployed. It is kept in the console from then on, so the Pipelines list says "Console" for
+// over…: each of its models and its folder file (folder.yaml) is drafted as it was deployed, and the
+// drafts are deployed. It is kept in the console from then on, so the Pipelines list says "Console" for
 // it and "Repository" for the others. Nothing in it changes, so a later deploy of the repository
 // to the sandbox is not refused: it takes the pipeline back.
 step("Maya takes the supplies pipeline over in the sandbox");

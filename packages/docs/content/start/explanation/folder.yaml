@@ -4,4 +4,5 @@ body:
   description: Why things are the way they are.
   order:
     - concepts
+    - folders
     - basics

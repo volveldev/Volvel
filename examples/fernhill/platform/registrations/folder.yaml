@@ -1,0 +1,8 @@
+title: Registrations
+schemaVersion: 1
+body:
+  description: New clients who register through the public form, for the front desk to call back.
+  icon: users
+  order:
+    - new-client
+    - received

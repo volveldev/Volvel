@@ -22,7 +22,7 @@ By the end you will have changed `revenue/clinic_summary`, which Fernhill deploy
 2. Press **Edit** beside `revenue/clinic_summary`. (Or press **Open**, or the pipeline's name, for its page; press the model's card, then **Open model**.) The editor opens read only. A thin bar over the SQL says "Read-only. The repository owns this model; change it there, or take it over to change it here." The header says **In the repository**.
 :::
 
-A pipeline's page has its own bar and its own **Take over…**. It takes over the pipeline's `pipeline.yaml` alone, which holds its description; each model is taken over in its own editor.
+A pipeline's page has its own bar and its own **Take over…**. It takes over the pipeline's `folder.yaml` alone, which holds its title and its description; each model is taken over in its own editor.
 
 ## Take it over
 

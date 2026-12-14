@@ -1,0 +1,5 @@
+title: Alerts
+schemaVersion: 1
+body:
+  description: What happens when a run fails.
+  icon: mail

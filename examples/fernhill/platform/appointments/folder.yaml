@@ -1,0 +1,9 @@
+title: Appointments
+schemaVersion: 1
+body:
+  description: Visits from check-in to invoice, and the text that thanks the owner.
+  icon: calendar
+  order:
+    - after-visit
+    - checked-in
+    - completed

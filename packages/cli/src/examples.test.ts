@@ -117,6 +117,40 @@ describe.each(["higher-ed-devices", "fernhill"])("the %s example", (name) => {
   }, 120_000);
 });
 
+test("fernhill names its folders, and its revenue pipeline has a sub-pipeline that reads across both ways", async () => {
+  const built = await buildRepository({ directory: example("fernhill") });
+  const { manifests } = built.bundle;
+  const files = new Map(
+    manifests
+      .filter((manifest) => manifest.kind === "folder")
+      .map((manifest) => [manifest.path.slice(0, -"/folder".length), manifest]),
+  );
+  // Each folder of platform/ that holds something has a title and a description (#768).
+  const folders = new Set(
+    manifests
+      // The platform's core/ nodes are in no folder (decision 0031).
+      .filter((manifest) => manifest.kind !== "folder" && !manifest.path.startsWith("core/"))
+      .flatMap((manifest) => {
+        const parts = manifest.path.split("/").slice(0, -1);
+        return parts.map((_, at) => parts.slice(0, at + 1).join("/"));
+      }),
+  );
+  // setup/ holds the script that seeds the demo, and x/ the tenant's widgets: no titles of their own.
+  const untitled = [...folders].filter((folder) => !files.has(folder)).sort();
+  expect(untitled).toEqual(["setup", "x"]);
+  for (const [folder, file] of files) {
+    expect(file.title, folder).toBeTruthy();
+    expect((file.body as { description?: string }).description, folder).toBeTruthy();
+  }
+  // revenue/forecast is a folder of models in revenue's folder: a sub-pipeline. Its model reads the
+  // parent's daily figures, and the parent's outlook reads it back, so a run of revenue orders them.
+  const sql = (path: string) =>
+    String((manifests.find((manifest) => manifest.path === path)?.body as { sql?: string })?.sql);
+  expect(files.get("revenue/forecast")?.title).toBe("Forecast");
+  expect(sql("revenue/forecast/next_month")).toContain('"revenue/daily_by_clinic"');
+  expect(sql("revenue/outlook")).toContain('"revenue/forecast/next_month"');
+}, 120_000);
+
 test("stress builds: the tables, the flow, two schedules, a webhook, the scripts and the probes", async () => {
   const built = await buildRepository({ directory: example("stress") });
   expect(built.bundle.manifests.map((one) => `${one.kind} ${one.path}`).sort()).toEqual([

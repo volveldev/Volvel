@@ -251,23 +251,41 @@ A pipeline shows the worst of its models' statuses: Failed, Tests failing, Block
 
 A run's own status is a different word, as the API and `volvel run` print it. A model run is `waiting` (for the models it reads or for another run of itself), `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` (paused) or `cancelled`. A pipeline run, which is one start of one or more models, is `running`, `succeeded`, `failed` or `cancelled`.
 
-## A pipeline's file
+## A pipeline's folder file
 
-A pipeline is the models that sit directly in one folder, and its optional file: `pipeline.yaml` in that folder, of kind `pipeline`. The file `platform/vetbase/pipeline.yaml` is the pipeline `vetbase`, and says what its models are for:
+A pipeline is a folder that holds models, directly or in a folder under it. Its own models are the models directly in its folder. A folder of models inside it is a sub-pipeline. The models at the top of the folder of resources are in no pipeline.
+
+The folder's optional file is `folder.yaml` in that folder, of kind `folder`. It is the same file for a folder of any kind, so its fields are on [the folder kind](../kinds/folder). The file `platform/vetbase/folder.yaml` is the folder file of the pipeline `vetbase`, and its resource path is `vetbase/folder`:
 
 ```yaml
+title: VetBase
 schemaVersion: 1
 body:
-  description: Copies VetBase visits each night, then counts them per clinic and day.
+  description: Copies VetBase visits from the old-records database each night, then counts them per clinic and day.
+  icon: stethoscope
 ```
 
-`description` is plain text, at most 500 characters, and it is all the file holds: any other key is refused. Models with no `pipeline.yaml` beside them are a pipeline still, with no description. A `pipeline.yaml` in a folder with no models is refused by `volvel build` and by the deploy: `vetbase has a pipeline.yaml and no models. Add a model, or remove the file.` One named as other kinds are, `vetbase.pipeline.yaml`, is refused with the name it is to have. The models at the top of the folder of resources are in no pipeline, and a `pipeline.yaml` there is refused.
+| Key | What it holds |
+| --- | --- |
+| `title` | The name a person reads in place of the path. It is the envelope's `title`, beside `schemaVersion`, as for every kind. |
+| `description` | Plain text, at most 500 characters. The screens show it under the pipeline's name. |
+| `icon` | An icon's name: lowercase letters, digits, `-` and `_`, such as `package`. |
+| `order` | The names in the folder, in the order to show them: a sub-folder by its name, and anything else by the last part of its path. It does not change the order of a run. |
 
-A pipeline's file takes its folder's path, and a path belongs to one resource of any kind in a workspace. A `pipeline.yaml` whose folder's path is another resource's is refused: `platform/lab/pipeline.yaml: the path lab is already used by platform/lab.data_source.yaml.` That is why Fernhill's `lab` and `vetsupply` pipelines have no `pipeline.yaml`: a data source of each name holds the path.
+Any other key is refused: `revenue/folder (folder): /body must NOT have additional properties (schedule)`. A folder with no `folder.yaml` is a pipeline still, with no title and no description. These files are refused by `volvel build` and by the deploy:
 
-The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the pipeline's, `PUT …/models/pauses/{folder}`, with the pipeline's path as `{folder}`, and is not in the file. The fields are on [the folder kind](../kinds/folder).
+- A `folder.yaml` in a folder with nothing else in it: `lab has a folder.yaml and nothing in it. Add something to the folder, or remove the file.` A folder of models in it counts.
+- A `folder.yaml` at the top of the folder of resources: `platform/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.`
+- A file named as other kinds are, `platform/revenue.folder.yaml`: `platform/revenue.folder.yaml: a folder's file is platform/revenue/folder.yaml, in the folder it names.`
+- Another resource whose path ends in `folder`: `reports/folder (query): reports/folder is the path of a folder's file. Give the query another name.`
 
-In the console the file's one key, `description`, is written in place under the pipeline's name on [a pipeline's page](../../../console/reference/screens/build/pipeline-page), and in its **Settings** tab, as a draft of the file. **New pipeline** on the Pipelines screen saves such a draft, with the description it asks for; a draft of a `pipeline.yaml` with no model in it is refused when it is deployed, as the build refuses it. **New pipeline…** in the New model dialog writes no file: the pipeline is made by its first model. See [Describe a pipeline in pipeline.yaml](../../how-to/pipelines/describe-a-pipeline).
+The folder file's path is `<folder>/folder`, so a folder and a resource at the folder's own path do not clash. Fernhill's data source `lab` and its folder `lab/`, with `lab/folder.yaml`, are both there.
+
+Before 0.13 the file was `pipeline.yaml`, of kind `pipeline`, with `description` alone. For one minor release, `volvel build` and `volvel deploy` read a `pipeline.yaml` as the folder's `folder.yaml`, with a warning: `platform/revenue/pipeline.yaml is now platform/revenue/folder.yaml. Run volvel upgrade to rename it.` `volvel upgrade` renames each `pipeline.yaml` to `folder.yaml`. A folder with both files is refused.
+
+The file is a resource like a model: a deploy, `volvel pull`, a rollback, a clone and an export carry it. It is kept where it was last deployed from, as a model is: in the repository after `volvel deploy`, and in the console after a deploy of its draft. Its pause is the pipeline's, `PUT …/models/pauses/{folder}`, with the pipeline's path as `{folder}`, and is not in the file. A pause of a pipeline holds its sub-pipelines too.
+
+In the console, the file's `description` is written in place under the pipeline's name on [a pipeline's page](../../../console/reference/screens/build/pipeline-page), and in its **Settings** tab, as a draft of the file. **New pipeline** on the Pipelines screen saves such a draft, with the description it asks for. A draft of a `folder.yaml` with nothing in its folder is refused when it is deployed, as the build refuses it. **New pipeline…** in the New model dialog writes no file: the pipeline is made by its first model. See [Describe a folder in folder.yaml](../../how-to/folders/describe-a-folder).
 
 ## Where the console writes each key
 
@@ -326,7 +344,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 
 | Route | What it does | Needs |
 | --- | --- | --- |
-| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `upstream` runs every model it reads first, extracts included; `to` runs only the models on a path from it to those named, at most 50, and goes with neither. `pipeline` (a pipeline's path, which is its folder's) in place of `model` runs every deployed model of that pipeline, in run order, and with `downstream` what reads them outside it; a model it reads outside the pipeline is read as it is. `check: true` starts nothing, and says what would run, with each model's `window` (what its run would rewrite), `whole`, and `running` (a run of it that is going). `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
+| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `upstream` runs every model it reads first, extracts included; `to` runs only the models on a path from it to those named, at most 50, and goes with neither. `pipeline` (a pipeline's path, which is its folder's) in place of `model` runs every deployed model of that pipeline and of its sub-pipelines, in run order, and with `downstream` what reads them outside it; a model it reads outside the pipeline is read as it is. `check: true` starts nothing, and says what would run, with each model's `window` (what its run would rewrite), `whole`, and `running` (a run of it that is going). `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
 | `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` (a pipeline's path) or `status`. | `model_run:read` |
 | `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
@@ -336,7 +354,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 | `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a pipeline (`{path}` is the pipeline's path). | `trigger:write` |
 | `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
 | `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |
-| `GET …/models/graph` | The models, the tables they read, the order they run in, and each pipeline with what its `pipeline.yaml` says and where the file is kept; with `drafts=true`, as the drafts will make it. | `resource:read` |
+| `GET …/models/graph` | The models, the tables they read, the order they run in, and each pipeline with what its `folder.yaml` says and where the file is kept; with `drafts=true`, as the drafts will make it. | `resource:read` |
 
 A run that ended has a page in the console, [the pipeline run page](../../../console/reference/screens/operate/pipeline-run), which starts the retries above. A run records where it was asked from: `console`, `cli`, `api`, `assistant` or `trigger`. A request with the header `x-volvel-client: cli` is recorded as from the CLI. The permissions are in [the permissions reference](../../../administer/reference/permissions).
 

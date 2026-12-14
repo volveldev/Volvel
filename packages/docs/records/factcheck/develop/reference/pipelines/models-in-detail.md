@@ -130,3 +130,22 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | Copy a table writes `extract · writeMode · mergeKey · incremental` | `pipelines/NewModel.tsx:744-747` (`copyKeys`); `pipelines/model.test.ts` | writer (#686), 2026-12-10 | holds |
 | A rule compares a column with the reader's groups, an attribute or the reader; `rules: { type: rules, rules: [] }` for **Only the all-rows permission** | `screens/RowRules.tsx:49,793-833`; kind page `rules.rules.*.when` | writer (#686), 2026-12-10 | holds |
 | The pause API keeps `{folder}` and `folder=` | `apps/control-plane/src/routes/pipelines.ts`; `screens/Runs.tsx:791` | writer (#686), 2026-12-10 | holds (API names kept, prose says pipeline) |
+
+
+## #768: folders and Fernhill's sub-pipeline
+
+Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 2026-12-13. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked against the code by the writer, and on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` from this branch, where the claim says walked or ran. A second agent has not yet checked this section. Rows above that say `pipeline.yaml` are replaced by these.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline is a folder that holds models, directly or in a folder under it; a folder of models inside it is a sub-pipeline, and a run of the pipeline runs it too | `apps/control-plane/src/kernel/pipelines.ts:314-331` (`pipelineModels`); `apps/control-plane/src/sub-pipelines.test.ts`; decision 0031 §7 | writer (#768), 2026-12-13 | holds; ran (the seed's run of `revenue` ran 4 models) |
+| `folder.yaml` is kept in the folder it names; its resource path is `<folder>/folder`; its envelope's `title` and its body's `description`, `icon` and `order` are its fields; any other key is refused | `packages/manifest/src/kinds.ts:2296-2325`; `packages/manifest/src/files.ts:78-83` | writer (#768), 2026-12-13 | holds; ran `volvel build` |
+| The example `platform/vetbase/folder.yaml` | `examples/fernhill/platform/vetbase/folder.yaml` | writer (#768), 2026-12-13 | holds |
+| The four refusals: nothing in the folder; at the top; `platform/revenue.folder.yaml`; another resource's path ending in `folder` | `packages/manifest/src/bundle-check.ts:655`; `packages/manifest/src/files.ts:83,141,146` | writer (#768), 2026-12-13 | holds; ran `volvel build` in a scratch repository, each line as written |
+| `revenue/folder (folder): /body must NOT have additional properties (schedule)` | `packages/manifest/src/kinds.ts:2324` (`additionalProperties: false`) | writer (#768), 2026-12-13 | holds; ran |
+| A data source `lab` and the folder `lab/` with `lab/folder.yaml` are both there | `examples/fernhill/platform/lab.data_source.yaml`; `examples/fernhill/platform/lab/folder.yaml` | writer (#768), 2026-12-13 | holds; ran `volvel build` on Fernhill |
+| A `pipeline.yaml` is read for one minor with the warning "platform/revenue/pipeline.yaml is now platform/revenue/folder.yaml. Run volvel upgrade to rename it."; `volvel upgrade` renames it; both files are refused | `packages/manifest/src/files.ts:150,154`; `packages/cli/src/upgrade.ts:168-169` | writer (#768), 2026-12-13 | holds; ran |
+| A pause of a pipeline holds its sub-pipelines | `apps/control-plane/src/kernel/pipelines.ts:294-307` | writer (#768), 2026-12-13 | holds |
+| The console writes the description on the page and its Settings tab as a draft of `folder.yaml`; the deploy refuses a draft over an empty folder | `pipelines/PipelinePage.tsx:335,2127`; `packages/manifest/src/bundle-check.ts:655` | writer (#768), 2026-12-13 | holds |
+| `POST …/models/run` with `pipeline` runs the pipeline's models and its sub-pipelines' | `apps/control-plane/src/kernel/pipelines.ts:314-331,440` | writer (#768), 2026-12-13 | holds; ran |
+| `GET …/models/graph` gives each pipeline with what its `folder.yaml` says | `apps/control-plane/src/routes/pipelines.ts` (`pipelines[]`) | writer (#768), 2026-12-13 | holds |

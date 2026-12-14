@@ -70,7 +70,11 @@ terms:
   - id: volvel-pipeline
     term: pipeline
     aliases: [pipelines]
-    short: The models of one repository folder, with an optional pipeline.yaml that says what they do together. Each model runs after the models whose tables it reads.
+    short: A folder that holds models, directly or in a folder under it. A folder of models inside it is a sub-pipeline, and a run of the pipeline runs it too. Each model runs after the models whose tables it reads.
+  - id: volvel-folder
+    term: folder
+    aliases: [folders]
+    short: A part of a resource's path. The resource inventory/reorder is in the folder inventory. An optional folder.yaml gives a folder a title, a description, an icon and an order.
   - id: volvel-model-input
     term: input
     aliases: [inputs]
@@ -117,6 +121,8 @@ A tenant's work lives in :term[workspaces]{id=workspace}. A :term[dev workspace]
 
 Everything in a workspace is a :term[resource]{id=resource}: scripts, flows, tables, connections, apps and more are managed the same way. Each has a path, such as `clinics/send-reminders`.
 
+The parts of a path before the last are :term[folders]{id=volvel-folder}: `clinics/send-reminders` is in the folder `clinics`. One folder holds resources of every kind. A folder can have a `folder.yaml` that gives it a title, a description, an icon and an order. See [Folders](folders).
+
 A change saved in the console is a :term[draft]{id=draft}. Nothing a draft says is live until a :term[deploy]{id=deploy}, which applies a set of changes together as a :term[bundle]{id=bundle}. The workspace then runs a numbered :term[version]{id=volvel-version}. The workspace a dev workspace is linked to receives the same bundle by :term[promotion]{id=promotion}. A table's rows are different: a row is data, and it changes at once when you save it.
 
 ## Work that runs
@@ -129,7 +135,7 @@ A :term[model]{id=volvel-model} is where a table's rows come from, and how they 
 
 Apps, dashboards, queries and scripts read a derived table as they read any table. Only its model writes it: a person, the API, a script or an app that tries to change its rows is refused. Change the model, not the rows.
 
-The models that sit together in one folder are a :term[pipeline]{id=volvel-pipeline}, and an optional `pipeline.yaml` there says what they do together. Each model runs after the models whose tables it reads, so a change reaches every table downstream. A model runs on a schedule, when an input has changed and been quiet for a while, or when someone runs it from the console, the command line or the API. A run that fails its tests keeps the rows the table had. A model is a resource, so it is a draft until it is deployed, and it is written in the console or kept in a repository as a `<path>.model.yaml` file.
+A folder that holds models is a :term[pipeline]{id=volvel-pipeline}, and its `folder.yaml` says what the models do together. A folder of models inside a pipeline is a sub-pipeline, and a run of the pipeline runs it too. Each model runs after the models whose tables it reads, so a change reaches every table downstream. A model runs on a schedule, when an input has changed and been quiet for a while, or when someone runs it from the console, the command line or the API. A run that fails its tests keeps the rows the table had. A model is a resource, so it is a draft until it is deployed, and it is written in the console or kept in a repository as a `<path>.model.yaml` file.
 
 ## Who may do what
 

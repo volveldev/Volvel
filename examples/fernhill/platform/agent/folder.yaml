@@ -1,0 +1,5 @@
+title: Phone assistant
+schemaVersion: 1
+body:
+  description: "The scripts the phone assistant calls: a clinic's day, a client found by name or phone, and the stock that is low."
+  icon: inbox
