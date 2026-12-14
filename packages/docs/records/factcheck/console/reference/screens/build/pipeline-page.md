@@ -41,3 +41,18 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | The model panel's ⋯ has **Open its table** and **Pause this model** or **Resume this model** | `pipelines/PipelinePage.tsx:1580-1600` | writer (#686), 2026-12-10 | holds |
 | Lineage is its own page, linked from **Open pipeline** | `packages/docs/content/console/reference/screens/build/lineage.md` | writer (#686), 2026-12-10 | holds |
 | Runs tab: "Each run of this pipeline's models: a run is one request to run one model or several. Kept 30 days." | walked, `/pipelines/p/revenue?tab=runs` | writer (#686), 2026-12-10 | holds; walked |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The heading: the title from `folder.yaml` (or the path), the path in mono, **Pipeline**, **Draft** | `pipelines/PipelinePage.tsx:266,376-385` | writer (#768), 2026-12-13 | holds; the picture `console/pipeline-page` |
+| The description's toast | `pipelines/PipelinePage.tsx:343` | writer (#768), 2026-12-13 | holds |
+| **Model** at 768 px and wider, **Add a model** in **⋯** narrower | `pipelines/PipelinePage.tsx:161,783-837`; `kit/layout.tsx:40` | writer (#768), 2026-12-13 | holds |
+| **⋯**: Pause or Resume, **Rename…** and **Move…** (also for a repository's pipeline), **Delete…** (only the console's) | `pipelines/PipelinePage.tsx:418-420,794-829` | writer (#768), 2026-12-13 | holds |
+| **Rename…** and **Move…** open `MoveFolder`; the page opens at the new path | `pipelines/PipelinePage.tsx:612-621` | writer (#768), 2026-12-13 | holds |
+| **Delete…**'s title and words, **Delete** and **Cancel** | `pipelines/pipelinePage.ts:280-296`; `pipelines/PipelinePage.tsx:2318-2335` | writer (#768), 2026-12-13 | holds |
+| Settings: "Writes folder.yaml · description"; the take-over words | `pipelines/PipelinePage.tsx:450,2154` | writer (#768), 2026-12-13 | holds |
+| The picture `console/pipeline-page` re-taken: the heading "Revenue" | `packages/docs/shots/pipelines.mjs` | writer (#768), 2026-12-13 | holds; taken and looked at, light and dark |

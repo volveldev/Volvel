@@ -31,3 +31,12 @@ Checked by: second agent, 2026-11-23. The files were read at commit `87000022` (
 | A name past 100 characters: field message, save refused | `screens/builder/names.ts:49`; manifest title limit | second agent, 2026-11-23 | holds (run) |
 | At 390 px the list's table scrolls sideways inside its frame; no page overflow; dark and light read | run at 390, 768, 1440; light and dark | second agent, 2026-11-23 | holds as seen; the table's narrow-width stacking is another lane's work |
 | The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; screens/Interfaces.tsx (`FolderTable`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Open folder** opens the folder's page; the folder actions follow, in a dev workspace with `resource:write` | `kit/FolderTable.tsx:97-113,261-264`; `kit/FolderActions.tsx:179-194` | writer (#768), 2026-12-13 | holds; the picture `console/folder-tree` (Flows) |
+| A breadcrumb's folder opens the list at that folder (`?folder=`), opening the folders above, marking and scrolling to its row | `kit/trail.ts:45-76`; `kit/FolderTable.tsx` (`?folder=`) | writer (#768), 2026-12-13 | holds |

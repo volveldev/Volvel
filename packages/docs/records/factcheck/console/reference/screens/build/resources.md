@@ -23,3 +23,14 @@ Rewritten for #766, when All resources became the folder page, 2026-12-13, branc
 | A sub-folder or a resource that a draft deletes or moves stays, marked "Removing" or "Moving to <path>", in the Deploy screen's words; no actions on it | FP `shownItems`, `shownFolders`, `folderGoing`, `GoingMark`; `kit/folderMoves.ts` `folderMoveOf` | writer, unit test "a sub-folder or an item that a draft deletes or moves stays…" and the walk | holds |
 | The ⋯ of a folder in Saved queries on Queries is the same | `kit/FolderTable.tsx` `useFolderManage`, `folderNodes`; `kit/SqlWorkbench.tsx` | writer, `Queries.test.tsx` and the walk | holds |
 | The palette offers Pin to the palette and New folder here on a folder's page | FP (`Current`); `kit/CommandPalette.tsx` (`current.pin`) | writer, unit test "the palette can pin the folder…" | holds |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The picture `console/folder-page` is Inventory's page | `packages/docs/shots/folders.mjs` | writer (#768), 2026-12-13 | holds; taken and looked at, light and dark |
+| On a kind's screen the ⋯ starts with **Open folder** and **New … here** | `kit/FolderTable.tsx:97-113` | writer (#768), 2026-12-13 | holds; the picture `console/folder-tree` |
+| **Move…** asks **Put it in** (with "The top of the workspace") and **Name**; **Rename…** the **Name**; "New path:"; the review's parts; **Change the repository's code**; the button and the toast with **Open Deploy**; not shown for an empty folder | `kit/MoveFolder.tsx:195-196,209,240,265,281,382-486`; `kit/FolderActions.tsx:179-180` | writer (#768), 2026-12-13 | holds; ran (the ⋯ of the empty `money` had no **Move…**) |
+| **Moved folder** on the Deploy screen | `screens/Release.tsx:622` | writer (#768), 2026-12-13 | holds; ran |

@@ -23,6 +23,8 @@ The search is in the address as `?q=`, and the kind filter as `?kind=`, so a rel
 
 The page shows the folder's heading, then its sub-folders, then its items.
 
+::screenshot{name=console/folder-page alt="The page of the folder Inventory: its icon and title, its path inventory, Its folder.yaml is kept in the repository, its counts by kind, its description, then its items in one group for each kind, the six scripts among them."}
+
 The heading has the folder's icon and its title. Without a title, the folder is called by the last part of its path. Under the title are its path in a monospaced font, where its `folder.yaml` is kept ("Its folder.yaml is kept in the repository", "in the console", or "It has no folder.yaml"), and how many resources it holds by kind, such as "1 flow, 6 scripts, 1 event". Its description is under them. A folder that is a pipeline says **Folder · pipeline**.
 
 **Folders** lists its sub-folders, each with its icon, its title, its path, its description and how many resources it holds by kind. Press a sub-folder to open its page.
@@ -45,18 +47,18 @@ On a folder's page, the command palette (:kbd[Ctrl] :kbd[K]) offers **Pin to the
 
 ## A folder's actions
 
-The **⋯** of a folder is the same on this page, in the folder tree of each kind's screen, such as **Flows** or **Scripts**, and in **Saved queries** on **Queries**. In a dev workspace, with `resource:write`, it has these actions, in this order:
+The **⋯** of a folder is the same on this page, in the folder tree of each kind's screen, such as **Flows** or **Scripts**, and in **Saved queries** on **Queries**. On a kind's screen, it starts with **Open folder**, which opens the folder's page here, and the kind's **New … here**, such as **New flow here**. In a dev workspace, with `resource:write`, it has these actions, in this order:
 
 | Action | What it does |
 | --- | --- |
 | **Edit details…** | Changes the folder's **Title**, **Description**, **Icon** (**Select icon…**) and **Order**. To change the order, drag a name, or press :kbd[Alt] and :kbd[↑] or :kbd[↓] on it. **Save** saves a draft of the folder's `folder.yaml`. |
 | **Edit icon…** | Opens a grid of the icons, each with its name, a search by name, and **No icon**. **Save** saves a draft of the folder's `folder.yaml`. The console shows the icon in the folder tree and on its folder page. |
-| **Move…** and **Rename…** | Move the folder, with everything in it, to a new place or name, in one batch of drafts. The dialog lists what moves and what it changes first. |
+| **Move…** and **Rename…** | Move the folder, with everything in it, to a new place or name, in one batch of drafts. **Move…** asks for **Put it in**, a folder or "The top of the workspace", and **Name**. **Rename…** asks for the **Name**. The dialog says the "New path:", then lists what moves, what is beside the folder and keeps its path, and what outside the folder names a moved path and is changed too. When the repository's code defines a resource in the folder, **Change the repository's code** says the `path:` and `key:` to write. **Move** and the number of resources saves the drafts: "Moved *N* resources from *old* to *new* in drafts. Deploy the drafts to make the move.", with **Open Deploy**. Not shown for a folder with nothing in it. See [Folders](../../../../start/explanation/folders#moving-a-folder). |
 | **Open pipeline**, **Pause** or **Resume** | For a folder that is a pipeline. **Pause** and **Resume** need `trigger:write`. |
 | **Remove title and description** | Deletes the folder's `folder.yaml` when you deploy. The folder is then called by its name, with no description, icon or order. What is in it stays. Shown when the folder has a file. |
 | **Delete folder and everything in it…** | Lists every resource in the folder, at any depth, by kind. A resource that the repository's code defines stays, and the dialog names it: delete it in the repository. Type the folder's path, then **Delete** and the number of resources saves one batch of drafts that delete them. A batch has at most 500 drafts. |
 
-Nothing changes until you deploy the drafts. On [the Deploy screen](../operate/releases), a folder that the drafts delete is one group, **Deleted folder**, with its resources under it. Its **Delete** button with the number of drafts deletes all the drafts of the group. Each resource then stays as it is deployed.
+Nothing changes until you deploy the drafts. On [the Deploy screen](../operate/releases), a folder that the drafts move is one group, **Moved folder**, and a folder that the drafts delete is one group, **Deleted folder**, with its resources under it. Its **Delete** button with the number of drafts deletes all the drafts of the group. Each resource then stays as it is deployed.
 
 ## New folder
 
@@ -74,3 +76,10 @@ Nothing changes until you deploy the drafts. On [the Deploy screen](../operate/r
 | A draft | A folder or a resource that a draft makes is marked "Draft, never deployed". One that a draft changes is marked "Draft". One that a draft deletes is marked "Removing", with its title crossed out. A sub-folder or a resource that a draft moves out of the folder is marked "Moving to" and its new path, and its title opens it there. These are the words of the Deploy screen. A sub-folder that the drafts take away has no actions. |
 
 In a production workspace the page shows what is deployed. **New** and the folder actions are not shown.
+
+## Related
+
+- [Folders](../../../../start/explanation/folders): what a folder is, its title and its file, and what a move does.
+- [Organize a workspace in folders](../../../../develop/how-to/folders/organize-a-workspace): make a folder and put resources in it.
+- [Move a folder that holds scripts from TypeScript](../../../../develop/how-to/folders/move-a-folder-with-code): move it in the console, then change the code.
+- [The resource editor](resource-editor)

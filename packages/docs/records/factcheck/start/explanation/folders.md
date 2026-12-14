@@ -22,3 +22,18 @@ Lines are current at `origin/main` `6962e2cf` plus the working tree of #768, 202
 | Fernhill's `revenue/forecast/next_month` reads `revenue/daily_by_clinic`, and `revenue/outlook` reads `revenue/forecast/next_month` and `revenue/clinic_summary`; a run of `revenue` runs the daily figures first, then the summary and the forecast side by side, then the outlook | `examples/fernhill/platform/revenue/forecast/next_month.model.yaml`; `examples/fernhill/platform/revenue/outlook.model.yaml`; `packages/cli/src/examples.test.ts` | writer (#768), 2026-12-13 | holds; ran (model runs: daily_by_clinic 08.575-08.605, clinic_summary 10.571, next_month 10.573, outlook 14.574) |
 | A pause of a pipeline holds its sub-pipelines | `apps/control-plane/src/kernel/pipelines.ts:294-307` (`heldBy`, `coveredBy`) | writer (#768), 2026-12-13 | holds |
 | A role is bound to the tenant, a workspace or one resource, not a folder; a folder gives nothing to what is in it | decision 0031 §12; the bindings' `scope` in `packages/manifest/src/kinds.ts` | writer (#768), 2026-12-13 | holds |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A move or a rename takes everything in the folder, sub-folders and `folder.yaml` included; what is at the folder's own path is beside it and stays | `apps/control-plane/src/kernel/folder-move.ts`; `kit/MoveFolder.tsx:382` | writer (#768), 2026-12-13 | holds; ran (`inventory` to `stock`: "The table inventory is beside this folder…") |
+| One batch of drafts, one deploy; the review lists what moves, what stays and what names it; at most 500 drafts | `kit/MoveFolder.tsx:281-486`; `apps/control-plane/src/kernel/folder-move.ts:33,611` | writer (#768), 2026-12-13 | holds; ran |
+| A moved resource keeps its key; old paths answer for 90 days; the folder's pause moves with it | `apps/control-plane/src/kernel/resolve.ts:5`; `apps/control-plane/src/kernel/execution/deploy.ts:906-908` (`moveFolderState`) | writer (#768), 2026-12-13 | holds; ran (`inventory/check` answered with `stock/check`) |
+| What outside names a moved path is changed: a field that names a resource, a table in SQL, a link in a page; a page's words are not | `apps/control-plane/src/routes/folders.ts:129` ("A JSON pointer into its body, `SQL line 3, column 8`, or `a link`") | writer (#768), 2026-12-13 | holds; ran (4 rewrites, such as the binding `access/agent-reorder`) |
+| Code-defined resources move and stay the repository's; the review gives `path:` and `key:`; `volvel pull` lists the lines | `apps/control-plane/src/kernel/folder-move.ts:573`; `packages/cli/src/moved.ts:123` | writer (#768), 2026-12-13 | holds; ran |
+| A repository deploy that moves them back is refused, `moved_back`; Git sync does not move them back | `apps/control-plane/src/kernel/execution/deploy.ts:640-649`; PR #822, `apps/control-plane/src/git.test.ts` | writer (#768), 2026-12-13 | holds |
+| In the repository, a move is a move of files with `key:` the old path | `develop/explanation/cli/code-or-files.md` (Names and moves) | writer (#768), 2026-12-13 | holds; ran `volvel build` (`payments` into `money`) |
+| The picture `console/pipeline-sub-pipeline`: Revenue's page with Forecast open, `next_month` in it, `outlook` after it | `packages/docs/shots/pipelines.mjs` | writer (#768), 2026-12-13 | holds; taken and looked at, light and dark |

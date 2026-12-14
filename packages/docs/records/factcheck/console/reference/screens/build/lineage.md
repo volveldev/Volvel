@@ -20,3 +20,14 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | States: "Loading the pipelines' lineage", "No pipelines yet", the runs-not-read notice, the error state | `pipelines/Lineage.tsx:206-232` | writer (#686), 2026-12-10 | holds |
 | Statuses need `model_run:read`; the lane list needs `resource:read` | `pipelines/Lineage.tsx:101-104`; `apps/control-plane/src/routes/pipelines.ts` (`/models/status`) | writer (#686), 2026-12-10 | holds |
 | The picture `console/pipelines-lineage` is Fernhill's sandbox lineage | `packages/docs/shots/pipelines.mjs` | writer (#686), 2026-12-10 | to check when the lead's shots are in |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A lane's name: the title with the titles above it ("Revenue › Forecast"), the path in mono; untitled by path | `pipelines/subPipelines.ts:43-53`; `pipelines/Lineage.tsx:582-632` | writer (#768), 2026-12-13 | holds; the picture `console/pipelines-lineage` |
+| Lanes are pipelines with models of their own, in the order of the tree | `pipelines/lineage.ts:72-98`; `pipelines/frames.ts:22-30` | writer (#768), 2026-12-13 | holds |
+| A lane is **Paused** when its folder, or one above it, is paused | `pipelines/lineage.ts:123`; `pipelines/Lineage.tsx:636` | writer (#768), 2026-12-13 | holds |
+| The description is the `folder.yaml`'s | `pipelines/Lineage.tsx:657` | writer (#768), 2026-12-13 | holds |

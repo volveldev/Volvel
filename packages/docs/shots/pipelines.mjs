@@ -1,7 +1,7 @@
 // The pictures of the area "pipelines". Each entry is described at SHOTS in ../screenshots.mjs.
 // They are Fernhill's Sandbox as the seed leaves it (examples/fernhill/setup/setup.mjs): the
-// pipelines of examples/fernhill/platform deployed and run once, each with its pipeline.yaml, and
-// supplies taken over in the console. The scene is the built-in "fernhill" (Sandbox), and nothing
+// pipelines of examples/fernhill/platform deployed and run once, each with its folder.yaml, revenue
+// with its sub-pipeline revenue/forecast, and supplies taken over in the console. The scene is the built-in "fernhill" (Sandbox), and nothing
 // is changed: a popover or a dialog is opened, and nothing in it is saved or started.
 import { THEMES, TIMES, VIEW } from "./common.mjs";
 
@@ -34,10 +34,12 @@ const DAILY = "pipelines/edit/revenue/daily_by_clinic";
 const RAIL = [...TIMES, "[data-rail-status]"];
 
 export default [
-  // The list, with revenue's models open in place (#675).
+  // The list, with revenue's models open in place (#675), and its sub-pipeline Forecast as a row
+  // under them (#764).
   shot("console/pipelines-list", "pipelines?view=list&open=revenue", [
     { role: "link", name: "Revenue" },
     { text: "revenue/clinic_summary" },
+    { role: "link", name: "Forecast" },
   ]),
   // Lineage: a lane for each pipeline, with the tables they read (#677).
   shot("console/pipelines-lineage", "pipelines?view=lineage", [
@@ -45,11 +47,23 @@ export default [
     { text: "Adds up each clinic's invoices" },
   ]),
   // A pipeline's page (#676): revenue's models in run order, between what they read and what
-  // reads them.
+  // reads them. Its title is its folder.yaml's, Revenue, with its path beside it (#767).
   shot("console/pipeline-page", "pipelines/p/revenue", [
-    { role: "heading", name: "revenue" },
+    { role: "heading", level: 1, name: "Revenue" },
     { text: "revenue/clinic_summary" },
   ]),
+  // The same page with its sub-pipeline Forecast opened in place (#763): its model in a dashed
+  // frame, then the parent's outlook, which reads it. Tall, so the frame and the outlook show.
+  shot(
+    "console/pipeline-sub-pipeline",
+    "pipelines/p/revenue?open=revenue%2Fforecast",
+    [
+      { role: "heading", level: 1, name: "Revenue" },
+      { text: "revenue/forecast/next_month" },
+      { text: "revenue/outlook" },
+    ],
+    { viewport: { width: 1440, height: 1400 } },
+  ),
   // The model editor (#679): the SQL, its rows and the rail's sentences. Revenue is kept in the
   // repository, so the thin read-only bar is over the SQL.
   shot("console/pipelines-model-editor", DAILY, [{ text: "Checks pass" }], { mask: RAIL }),

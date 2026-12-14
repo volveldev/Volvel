@@ -59,6 +59,8 @@ Drafts are grouped under a heading for their kind. Each heading has a check box,
 
 A draft with the tag **Takes over from code** is one the repository's code still defines. The row says: "The repository's code defines this *kind* now. Deployed, it becomes a file the console owns, which git sync then carries. A deploy from the repository that still defines it takes it back."
 
+A folder that the drafts move is one group before the kinds: **Moved folder**, its old path, "to", its new path, and how many resources move. Its rows are the moved resources, each **Renamed**. A resource that the repository's code defines says: "The repository's code defines this *kind*. It moves with its folder, and stays the repository's. Write its new path and its key in the code: until then, a deploy from the repository is refused." The group's check box is **Select all of the move of** *folder*. Its button, **Delete** and the number of drafts, asks "Delete the drafts of the move of *old* to *new*?" and says "This deletes the *N* drafts that move *old* to *new*, and the drafts the move saved to change what names them. Each resource keeps its deployed path. A copy of each draft stays in its history." A folder that the drafts delete is a group too, **Deleted folder**, with **Select all of the deletion of** *folder* and its own **Delete** button. See [A folder's actions](../build/resources#a-folders-actions).
+
 When the review has more than one draft, none is selected, and some were saved more than 24 hours ago, a notice says "One of these was saved more than a day ago" (or "N of these were") and names up to three. It ends: "Deploying deploys every draft here. Check the ones you mean, or delete the drafts you no longer want."
 
 ### The panel Deploy to this dev workspace

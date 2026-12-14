@@ -1,6 +1,6 @@
 ---
 title: Folders
-description: "What a folder is, what its title and its folder.yaml are, why one folder holds resources of every kind, what the top of the workspace is, and how a folder of models makes a pipeline and its sub-pipelines."
+description: "What a folder is, what its title and its folder.yaml are, why one folder holds resources of every kind, what the top of the workspace is, how a folder of models makes a pipeline and its sub-pipelines, and what a move of a folder does."
 subjects: [workspaces, repository, pipelines]
 since: "0.13"
 ---
@@ -71,12 +71,41 @@ Fernhill's `revenue` is a pipeline, and `revenue/forecast` is its sub-pipeline:
 
 A run of `revenue` runs all four models, sub-pipeline included. The folders do not set the order. Each model runs after the models it reads. So the parent's daily figures run first, and the parent's outlook runs last. A pause of `revenue` holds its sub-pipeline too. See [How pipelines work](../../console/explanation/pipelines/how-pipelines-work#sub-pipelines).
 
+::screenshot{name=console/pipeline-sub-pipeline alt="The page of the Revenue pipeline with its sub-pipeline Forecast open in a dashed frame: revenue/forecast/next_month inside it, and revenue/outlook after it, back in the parent."}
+
+## Moving a folder
+
+A move or a rename of a folder takes everything in it to the new path. That is every resource of every kind, its sub-folders and their resources, and its `folder.yaml`. The folder `inventory` renamed to `stock` makes the flow `inventory/reorder` the flow `stock/reorder`. A resource at the folder's own path is beside the folder, so it stays: the table `inventory` keeps its path.
+
+In the console, a move is one batch of drafts, and one deploy makes the move. Before anything is saved, the console lists what moves, what stays beside the folder, and what outside the folder names a moved path. One move saves at most 500 drafts.
+
+A moved resource keeps its key. The key is the resource's identity, and its path is its address. So a moved table keeps its rows, and a moved flow keeps its runs and its history. Each old path answers for 90 days, for the resource at its new path. A pause of the folder moves with it.
+
+What outside the folder names a moved path is changed in the same batch, where the console can write it:
+
+- a field that names a resource, such as a flow step's script or a binding's resource;
+- a table's name in the SQL of a model or a query;
+- a link in a page of documentation.
+
+The words of a page are not changed. A path in a sentence keeps the old path.
+
+### What the repository's code defines
+
+A folder can hold resources that the repository's TypeScript defines, such as Fernhill's six scripts in `inventory`. These move with the folder, and they stay the repository's. The console cannot change code. So the console's review lists, for each one, the `path:` and the `key:` to write in the code: `path: "stock/check", key: "inventory/check"`. After the deploy, `volvel pull` lists each line of the code that says an old path.
+
+Until the code says the new paths, a deploy from the repository is refused, so that it does not move these resources back. The refusal is `moved_back`. A pull in **Git sync** does not move them back either, because Git sync does not build the repository's code. See [Git sync](../../console/reference/screens/operate/git-sync#after-the-console-moves-a-folder). See [Move a folder that holds scripts from TypeScript](../../develop/how-to/folders/move-a-folder-with-code).
+
+In the repository, a move is a move of the files. Each moved file gets `key:` with its old path, so that the deploy matches it to what is there. See [Names and moves](../../develop/explanation/cli/code-or-files#names-and-moves).
+
 ## What a folder does not do
 
 A folder does not give permissions. A role is bound to the tenant, to a workspace or to one resource, not to a folder. A folder also gives nothing to what is in it, such as a worker pool or a schedule: each resource says its own settings.
 
 ## Related
 
+- [Organize a workspace in folders](../../develop/how-to/folders/organize-a-workspace): make a folder, describe it and put resources in it, in the console or in the repository.
 - [Describe a folder in folder.yaml](../../develop/how-to/folders/describe-a-folder): write the file, deploy it, and rename an old `pipeline.yaml`.
+- [Move a folder that holds scripts from TypeScript](../../develop/how-to/folders/move-a-folder-with-code): move it in the console, then change the code.
+- [All resources](../../console/reference/screens/build/resources): the folder page, and the actions on a folder.
 - [The folder kind](../../develop/reference/kinds/folder): the fields of the file.
 - [Concepts](concepts): the words every screen uses.

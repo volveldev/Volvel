@@ -47,3 +47,11 @@ Labels, quoted messages and limits of the page were swept against the console an
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The Folders section (#764): rows in the workspace's folders with icon, title, path and count; untitled folders by their last part; folders with none of the kind left out; the top last; open at first; `?closed=` kept through a reload; the keys; a search opens the folders and matches folder titles; the folder's ⋯. | kit/FolderTable.tsx, kit/folderTree.ts; kit/SqlWorkbench.tsx (`folderNodes`, `CLOSED`); kit/FolderTable.tsx (`folderNodes`) | writer, run on the instance 2026-12-13, and kit/FolderTable.test.tsx, kit/folderTree.test.ts | holds |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Open folder** opens the folder's page; the folder actions follow | `kit/SqlWorkbench.tsx:266-267,357-366` | writer (#768), 2026-12-13 | holds |

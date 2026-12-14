@@ -9,7 +9,7 @@ Lineage is the second view of the **Pipelines** screen. It draws every pipeline 
 
 It is in the **Build** area, under **Pipelines**, with **Lineage** chosen beside the title. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
-::screenshot{name=console/pipelines-lineage alt="Lineage in the Sandbox workspace: a column of tables and data sources on the left, and a lane for each pipeline, with its models as chips in the order they run."}
+::screenshot{name=console/pipelines-lineage alt="Lineage in the Sandbox workspace: a column of tables and data sources on the left, and a lane for each pipeline, with its models as chips in the order they run. The lane Revenue › Forecast is under the lane Revenue."}
 
 ## Controls
 
@@ -20,7 +20,7 @@ The title, the line of facts and the actions are the list's. The title is **Pipe
 | **List** and **Lineage** | Switch the screen between [the list](pipelines) and lineage. The choice is in the address (`?view=list`, `?view=lineage`), and the last one chosen is kept for you in each tenant, so `pipelines` opens it again. |
 | **New pipeline**, **Model** | The same as on [the list](pipelines#controls). Shown in a dev workspace and grayed without `resource:write`. |
 | **Find a pipeline, model or table** | Marks the lanes, models and tables whose names hold the words typed, and says how many matches are marked. The words are in the address (`?q=`). When nothing matches it says "No pipeline, model or table here is called …", with **Clear the search**. |
-| A lane's head | The pipeline's name, as a button that opens and closes the lane (also :kbd[Enter] or :kbd[Space]). Beside it: how many models it has, its worst status (or **Paused**), a **Draft** mark when a draft touches it, and **Open pipeline**, which opens [the pipeline's page](pipeline-page). Under it, what its `pipeline.yaml` says it is for. |
+| A lane's head | The pipeline's title, with its path beside it in a monospaced font, as a button that opens and closes the lane (also :kbd[Enter] or :kbd[Space]). A sub-pipeline's title has the titles of the pipelines above it first, such as "Revenue › Forecast". A pipeline with no title is named by its path. Beside it: how many models it has, its worst status (or **Paused**), a **Draft** mark when a draft touches it, and **Open pipeline**, which opens [the pipeline's page](pipeline-page). Under it, what its `folder.yaml` says it is for. |
 | A model's chip or card | Opens the model on [its pipeline's page](pipeline-page), chosen. The arrow keys move between the chips of a closed lane. |
 | A table's card | Opens the table's page; a data source's card opens the source's page on that table. |
 
@@ -29,7 +29,7 @@ The title, the line of facts and the actions are the list's. The title is **Pipe
 | Part | What it shows |
 | --- | --- |
 | **Tables and sources** | A card for each table, and each data source's table, that a pipeline reads: its name and "Table · N rows", "Table · Not in this workspace", or "Data source · *source*" (with "Not set up here" when the source is not set up). A card is beside the first lane that reads it, with a line into each lane that does. |
-| A lane | One pipeline, always in the same place, in the order of their names. The models in no pipeline are the last lane, **Not in a pipeline**, which says "No pipeline page" instead of **Open pipeline**. A line on the right joins a lane to another whose models it reads. |
+| A lane | One pipeline that has models of its own, always in the same place, in the order of the folders: a sub-pipeline's lane comes after its parent's. A lane is **Paused** when its pipeline, or a pipeline above it, is paused. The models in no pipeline are the last lane, **Not in a pipeline**, which says "No pipeline page" instead of **Open pipeline**. A line on the right joins a lane to another whose models it reads. |
 | A closed lane | Each model as a chip, in the order they run: a dot in its status's color, and the status in a word too when it is **Failed**, **Tests failing**, **Blocked**, **Stale**, **Running** or **Paused**. A chip a draft makes or changes is dashed. |
 | An open lane | Each model as a card, left to right in the order they run: what it does, its status, rows and tests, and what starts it ("When invoices changes", "After revenue/invoice_days", "Every day at 02:00"). Opening a lane grows it down from its own top; only the lanes below move. The open lanes are in the address (`?open=`). |
 
@@ -60,6 +60,7 @@ See the [permissions reference](../../../../administer/reference/permissions). A
 ## Related
 
 - [Pipelines](pipelines): the list of pipelines, the other view.
+- [Folders](../../../../start/explanation/folders): a folder of models is a pipeline, and a folder of models in it is a sub-pipeline.
 - [A pipeline's page](pipeline-page): one pipeline's models in the order they run.
 - [The model editor](model-editor): write and check one model.
 - [Derived tables](../data/derived-table): the page of the table a model builds.
