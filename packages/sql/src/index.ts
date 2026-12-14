@@ -32,3 +32,4 @@ export {
   type QueryScope,
   type TableRead,
 } from "./parse.js";
+export { type RenamedTable, renameTables } from "./rename.js";

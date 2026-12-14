@@ -17,6 +17,7 @@ import {
   keyOf,
   MODEL_KIND,
   type ModelBody,
+  movedFile,
   PIPELINE_KIND,
   platformKinds,
   renderResourceFiles,
@@ -43,7 +44,7 @@ import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js"
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelRanks, refreshDerivedTables } from "../models.js";
-import { renamePathState, swapPath } from "../rename.js";
+import { moveFolderState, renamePathState, swapPath } from "../rename.js";
 import { deleteResource, putResource } from "../resources.js";
 import {
   deployedVersions,
@@ -420,7 +421,15 @@ export async function deployBundle(
      * or remove one made there since, unless `force` says it may: that is audited. What it
      * deploys is the repository's from then on.
      */
-    repository?: { force?: boolean };
+    repository?: {
+      force?: boolean;
+      /**
+       * Paths of resources the console moved with their folder that this deploy of the repository
+       * may move back (`--allow-move`). Without it, a repository that still says a moved
+       * resource's old path is refused, naming the fix (decision 0031, open decision 3).
+       */
+      allowMove?: readonly string[];
+    };
   } = {},
 ) {
   // What the apps no longer name is swept soon after: a deploy is what stops naming it.
@@ -619,6 +628,29 @@ export async function deployBundle(
     }
     overridden.push(...found);
   }
+  // A resource of the repository that the console moved with its folder, and that the repository
+  // still says at the path it had: deployed, the folder would split in two, so it is refused and
+  // the fix is said. A rollback to a version from before the move is asked the same, and moves it
+  // back when it is allowed to.
+  if (options.repository) {
+    const back: { path: string; message: string }[] = [];
+    for (const [manifest, row] of matched) {
+      const moved = row.meta.moved;
+      if (manifest.ownership !== "code" || !moved || manifest.path === row.path) continue;
+      const allowed = options.repository.allowMove ?? [];
+      if (allowed.includes(manifest.path) || allowed.includes(row.path)) continue;
+      back.push({ path: manifest.path, message: movedBackMessage(manifest, row) });
+    }
+    if (back.length > 0) {
+      throw new HttpError(
+        409,
+        "moved_back",
+        "The console moved resources of this repository with their folder, and this deploy would move them back. " +
+          "Change the repository to say their new paths, or deploy again with --allow-move <path> for each one to move back.",
+        back.sort((a, b) => (a.path < b.path ? -1 : 1)),
+      );
+    }
+  }
   if (options.allowDelete !== "all") {
     const suspected = await suspectedRenames(
       trx,
@@ -721,6 +753,8 @@ export async function deployBundle(
     if (options.pulled) return !unchanged || stored?.meta.keptIn === "repository";
     return unchanged && stored?.meta.keptIn === "repository";
   };
+  // Each resource this deploy renames, for what is kept by its folder's path.
+  const renamed: { from: string; to: string }[] = [];
   for (const manifest of inOrder) {
     const stored = matched.get(manifest);
     // An app, an interface and a form have a title in their body: that is their title.
@@ -731,9 +765,11 @@ export async function deployBundle(
       !options.repository &&
       manifest.ownership === "ui" &&
       (stored?.ownership === "code" || stored?.meta.inCode !== undefined);
+    const moved = movedMark(manifest, stored, options.repository !== undefined);
     const meta: ResourceMeta = {
       ...metaOf(manifest),
       ...(keptInRepository(manifest, stored) ? { keptIn: "repository" as const } : {}),
+      ...(moved ? { moved } : {}),
       ...(takenOver
         ? {
             inCode:
@@ -858,6 +894,7 @@ export async function deployBundle(
       summary.created += 1;
       note("created", manifest.kind, manifest.path);
     } else if (result.renamedFrom !== undefined) {
+      renamed.push({ from: result.renamedFrom, to: manifest.path });
       summary.renamed += 1;
       note("renamed", manifest.kind, manifest.path, result.renamedFrom);
     } else {
@@ -865,6 +902,10 @@ export async function deployBundle(
       note("updated", manifest.kind, manifest.path);
     }
   }
+
+  // What is kept by a folder's path follows a folder that moved: its pause, and the assistant's
+  // leave to run its models (decision 0031 §8).
+  await moveFolderState(trx, workspace.id, renamed);
 
   // A binding keeps the kind of connector its declaration gave it, for when the declaration goes.
   for (const manifest of content.manifests) {
@@ -1430,3 +1471,35 @@ const applyRank = (kind: string) => {
   const at = order(kind);
   return at === -1 ? KIND_ORDER.length : at;
 };
+
+/**
+ * Where the console moved a resource of the repository with its folder (decision 0031 §9): the
+ * path the repository says, kept until a deploy of the repository says the new one. A deploy of
+ * the console's drafts that moves it sets it; one that moves it back to that path takes it away.
+ * A deploy of the repository says the path itself, so it carries none.
+ */
+function movedMark(
+  manifest: BundleManifest,
+  stored: { path: string; meta: ResourceMeta } | undefined,
+  repository: boolean,
+): ResourceMeta["moved"] {
+  if (manifest.ownership !== "code" || !stored || repository) return undefined;
+  if (stored.path === manifest.path) return stored.meta.moved;
+  const from = stored.meta.moved?.from ?? stored.path;
+  return from === manifest.path ? undefined : { from, at: new Date().toISOString() };
+}
+
+/** What a deploy of the repository that moves a resource back says to change. */
+function movedBackMessage(
+  manifest: BundleManifest,
+  row: { path: string; key: string; kind: string; meta: ResourceMeta },
+): string {
+  const kind = row.kind.replaceAll("_", " ");
+  const file = manifest.source?.file ?? row.meta.source?.file;
+  const generated = manifest.source?.generated ?? row.meta.source?.generated ?? true;
+  if (file && !generated) {
+    const to = movedFile(file, row.kind, manifest.path, row.path);
+    return `The console moved the ${kind} ${manifest.path} to ${row.path}. Move ${file} to ${to}, and write key: ${row.key} in it. Or deploy with --allow-move ${manifest.path} to move it back.`;
+  }
+  return `The console moved the ${kind} ${manifest.path} to ${row.path}. Write path: "${row.path}", key: "${row.key}" where ${file ?? "the repository's code"} defines it. Or deploy with --allow-move ${manifest.path} to move it back.`;
+}

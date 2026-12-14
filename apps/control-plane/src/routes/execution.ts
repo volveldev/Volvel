@@ -684,6 +684,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "As a deploy's `force`: what the console changed or made is not a refusal.",
               }),
             ),
+            allowMove: Type.Optional(
+              Type.String({
+                maxLength: 4000,
+                description:
+                  "As a deploy's `allowMove`, separated by commas: paths of resources moved in the console that this may move back.",
+              }),
+            ),
           }),
           response: {
             200: Type.Object({
@@ -716,6 +723,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           query.bundleId,
           query.allowDelete?.split(",").filter(Boolean),
           query.force === true,
+          query.allowMove?.split(",").filter(Boolean),
         );
       },
     );
@@ -751,6 +759,15 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "Deploy although the console changed, or made, resources that this would " +
                   "overwrite or remove. Without it that is refused with `console_changed`. " +
                   "A forced deploy is written to the audit log.",
+              }),
+            ),
+            allowMove: Type.Optional(
+              Type.Array(Type.String({ maxLength: 255 }), {
+                maxItems: 500,
+                description:
+                  "Paths of resources the console moved with their folder that this may move back. " +
+                  "Without it, a bundle that still says such a resource's old path is refused with " +
+                  "`moved_back`, naming the `path:` and `key:` to write (decision 0031).",
               }),
             ),
             settleDrafts: Type.Optional(
@@ -799,7 +816,10 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ...(body.message ? { message: body.message } : {}),
               ...(body.settleDrafts ? { settle: body.settleDrafts } : {}),
               ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
-              repository: { force: body.force === true },
+              repository: {
+                force: body.force === true,
+                ...(body.allowMove ? { allowMove: body.allowMove } : {}),
+              },
             },
           ),
         );

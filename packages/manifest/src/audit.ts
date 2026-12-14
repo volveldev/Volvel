@@ -181,6 +181,7 @@ export const AUDIT_ACTIONS = [
   "resource.deleted",
   "resource.draft_discarded",
   "resource.draft_saved",
+  "resource.folder_moved",
   "resource.renamed",
   "resource.updated",
   "role.created",

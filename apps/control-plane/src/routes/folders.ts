@@ -3,6 +3,7 @@ import { PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { fitsHeld } from "../kernel/drafts.js";
 import { badRequest, notFound } from "../kernel/errors.js";
+import { planFolderMove } from "../kernel/folder-move.js";
 import {
   buildFolderTree,
   type FolderEntry,
@@ -112,6 +113,103 @@ const TreeQuery = Type.Object({
 });
 
 const FolderParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
+
+const Place = Type.Object({
+  where: Type.String({
+    description: "A JSON pointer into its body, `SQL line 3, column 8`, or `a link`.",
+  }),
+  from: Type.String(),
+  to: Type.String(),
+});
+const Ownership = Type.Union([Type.Literal("ui"), Type.Literal("code")], {
+  description: "`code` when the repository defines it: its draft keeps it the repository's.",
+});
+const MoveReview = Type.Object(
+  {
+    from: Type.String(),
+    to: Type.String(),
+    moves: Type.Array(
+      Type.Object({
+        kind: Type.String(),
+        key: Type.String(),
+        path: Type.String(),
+        to: Type.String(),
+        title: Type.Union([Type.String(), Type.Null()]),
+        ownership: Ownership,
+        file: Type.Union([Type.String(), Type.Null()], {
+          description: "The repository's file that defines it.",
+        }),
+        places: Type.Array(Place, { description: "What in it names a moved path." }),
+      }),
+      { description: "Each resource that moves, deployed or drafted, folder files included." },
+    ),
+    kinds: Type.Record(Type.String(), Type.Integer(), {
+      description: "How many of each kind move.",
+    }),
+    rewrites: Type.Array(
+      Type.Object({
+        kind: Type.String(),
+        path: Type.String(),
+        title: Type.Union([Type.String(), Type.Null()]),
+        ownership: Ownership,
+        file: Type.Union([Type.String(), Type.Null()]),
+        places: Type.Array(Place),
+      }),
+      { description: "Each resource outside the folder that names a moved path, and where." },
+    ),
+    code: Type.Array(
+      Type.Object({
+        kind: Type.String(),
+        path: Type.String(),
+        to: Type.String(),
+        key: Type.String(),
+        file: Type.Union([Type.String(), Type.Null()]),
+        code: Type.Boolean({
+          description: "Defined in TypeScript, which says its path. Otherwise a YAML file.",
+        }),
+        moveTo: Type.Union([Type.String(), Type.Null()], {
+          description: "For a YAML file: where it goes, so its name says the new path.",
+        }),
+        write: Type.String({
+          description: 'What to write: `path: "stock/check", key: "inventory/check"`.',
+        }),
+      }),
+      { description: "For each resource of the repository that moves: what to change there." },
+    ),
+    lines: Type.Array(
+      Type.Object({
+        file: Type.String(),
+        line: Type.Integer(),
+        text: Type.String(),
+        from: Type.String(),
+        to: Type.String(),
+      }),
+      {
+        description:
+          "Lines of TypeScript, the repository's and the console's, that say a moved path. The move cannot change them; they reach the resource by its old path while that answers (90 days).",
+      },
+    ),
+    moreLines: Type.Integer({ description: "How many lines there are beyond those listed." }),
+    beside: Type.Array(
+      Type.Object({
+        kind: Type.String(),
+        path: Type.String(),
+        title: Type.Union([Type.String(), Type.Null()]),
+      }),
+      { description: "What is at the folder's own path: beside it, not in it. It stays." },
+    ),
+    blocked: Type.Array(
+      Type.Object({ path: Type.String(), kind: Type.String(), reason: Type.String() }),
+      { description: "What stops the move: each draft or resource in the way." },
+    ),
+    changes: Type.Integer({ description: "How many drafts the move saves." }),
+    limit: Type.Integer({ description: "The most one move saves." }),
+    problem: Type.Union([Type.String(), Type.Null()], {
+      description: "Why the move cannot be made. Null when it can.",
+    }),
+  },
+  { description: "What moving the folder does, before anything is saved." },
+);
 const pathPattern = new RegExp(PATH_PATTERN);
 
 const kindsOf = (query: { kind?: string | undefined }) =>
@@ -262,6 +360,37 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, query }) => {
         const tree = await treeOf(ctx, params, query.drafts === true);
         return { items: counted(tree, kindsOf(query)), top: { kinds: tree.top } };
+      },
+    );
+
+    app.get(
+      "/tenants/:t/workspaces/:w/move-effects/*",
+      {
+        config: { access: access.workspace("resource:read") },
+        schema: {
+          summary: "What moving or renaming a folder would do",
+          description:
+            `${WHAT_A_FOLDER_IS} ` +
+            "Moving a folder moves every resource in it, of every kind, each keeping its key, in " +
+            "one batch of drafts (`POST …/drafts/batch` with `move`). This says, before anything " +
+            "is saved: what moves, what outside the folder names a moved path and is rewritten, " +
+            "what the repository is to change for each resource it defines, the lines of " +
+            "TypeScript that say a moved path, what is beside the folder and stays, and what is in " +
+            "the way. Changes nothing.",
+          tags: ["resources"],
+          params: FolderParams,
+          querystring: Type.Object({
+            to: Type.String({ maxLength: 255, description: "The path the folder is to have." }),
+          }),
+          response: { 200: MoveReview },
+        },
+      },
+      async ({ ctx, params, query }) => {
+        const workspace = await findWorkspace(kernel, params.t, params.w);
+        ctx.workspace = workspace;
+        let from = params["*"];
+        while (from.endsWith("/")) from = from.slice(0, -1);
+        return planFolderMove(kernel, db, workspace, from, query.to.trim());
       },
     );
 

@@ -91,11 +91,92 @@ export const PATH_EXEMPT: Record<string, string> = {
     "history: the path its derived table had when it ran. The table is found from the model's resource",
   "trigger_state.target_path":
     "a reference to the script or flow a trigger starts. The trigger's hook writes it from the trigger's body",
-  "assistant_unasked_folder.path":
-    "a folder of models, not a resource: a rename moves one model, never a folder. A model listed by itself is kept by resource_id (#497)",
   "dashboard_widget_query.path":
     "the path as the dashboard wrote it, kept beside the key it named: a widget is followed by that key when the path no longer answers (phase 24 M1)",
 };
+
+/**
+ * What a workspace keeps under a folder's path, not a resource's (decision 0031 §8): a pipeline's
+ * pause, and the folders of models the assistant may run without asking. A deploy that moves every
+ * resource out of a folder, as a folder's move does, carries each of these to the folder it moved
+ * to, and the ones of every folder under it. A test fails when a column that holds a path is in
+ * none of `PATH_STATE`, `FOLDER_STATE` and `PATH_EXEMPT`.
+ */
+export const FOLDER_STATE: {
+  table: string;
+  column: string;
+  /** Only the rows whose column has this value: a pipeline's pause, not one of its models'. */
+  only?: { column: string; value: string };
+  what: string;
+}[] = [
+  {
+    table: "trigger_pause",
+    column: "path",
+    only: { column: "node_id", value: "" },
+    what: "a pipeline's pause",
+  },
+  {
+    table: "assistant_unasked_folder",
+    column: "path",
+    what: "a folder of models the assistant may run without asking (#497)",
+  },
+];
+
+/**
+ * Carries what is kept by a folder's path to where the folder moved, for each folder that a
+ * deploy's renames emptied: `inventory` to `stock` when `inventory/quote` became `stock/quote`
+ * and nothing is left under `inventory/`. What is kept under a folder in it moves too
+ * (`inventory/sub` to `stock/sub`). One already at the new path stays, and the old one goes.
+ */
+export async function moveFolderState(
+  trx: Trx,
+  workspaceId: string,
+  renamed: readonly { from: string; to: string }[],
+) {
+  const moves = new Map<string, string>();
+  for (const one of renamed) {
+    const a = one.from.split("/");
+    const b = one.to.split("/");
+    // The folders the two paths are in, from the top, once the parts they end with alike are off.
+    while (a.length > 1 && b.length > 1 && a.at(-1) === b.at(-1)) {
+      a.pop();
+      b.pop();
+      moves.set(a.join("/"), b.join("/"));
+    }
+  }
+  // The highest folder first: what is under it moves with it.
+  const folders = [...moves].sort(([a], [b]) => a.split("/").length - b.split("/").length);
+  const done = new Set<string>();
+  for (const [from, to] of folders) {
+    if ([...done].some((one) => from === one || from.startsWith(`${one}/`))) continue;
+    if (from === to) continue;
+    const left = await trx
+      .selectFrom("resource")
+      .select("path")
+      .where("workspace_id", "=", workspaceId)
+      .where(sql<string>`left(path, ${from.length + 1})`, "=", `${from}/`)
+      .executeTakeFirst();
+    if (left) continue;
+    done.add(from);
+    for (const state of FOLDER_STATE) {
+      const table = sql.table(state.table);
+      const column = sql.ref(state.column);
+      const which = (alias: "t" | "x") =>
+        state.only
+          ? sql`and ${sql.ref(`${alias}.${state.only.column}`)} = ${state.only.value}`
+          : sql``;
+      const only = which("t");
+      const moved = sql`(${to} || substr(t.${column}, ${from.length + 1}))`;
+      const under = sql`(t.${column} = ${from} or left(t.${column}, ${from.length + 1}) = ${`${from}/`})`;
+      // One already where it goes stays: the moved one goes.
+      await sql`delete from ${table} t where t.workspace_id = ${workspaceId} and ${under} ${only}
+        and exists (select 1 from ${table} x where x.workspace_id = t.workspace_id
+          and x.${column} = ${moved} ${which("x")})`.execute(trx);
+      await sql`update ${table} t set ${column} = ${moved}
+        where t.workspace_id = ${workspaceId} and ${under} ${only}`.execute(trx);
+    }
+  }
+}
 
 /** A path no resource can have, for the middle of a swap. */
 export const swapPath = (resourceId: string) => `~swap/${resourceId}`;

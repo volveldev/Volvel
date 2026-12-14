@@ -98,6 +98,34 @@ beforeEach(() => {
     if (path === `${api}/models/status`)
       return statusFails ? json({ error: { message: "no" } }, 500) : json(status);
     if (path === `${api}/models/graph`) return json(graph);
+    if (path === `${api}/move-effects/sales`) {
+      const to = new URLSearchParams(address.split("?")[1]).get("to") ?? "";
+      const moves = ["sales/daily", "sales/weekly", "sales/folder"].map((one) => ({
+        kind: one.endsWith("folder") ? "folder" : "model",
+        key: one,
+        path: one,
+        to: `${to}${one.slice("sales".length)}`,
+        title: null,
+        ownership: "ui",
+        file: null,
+        places: [],
+      }));
+      return json({
+        from: "sales",
+        to,
+        moves,
+        kinds: { model: 2, folder: 1 },
+        rewrites: [],
+        code: [],
+        lines: [],
+        moreLines: 0,
+        beside: [],
+        blocked: [],
+        changes: 3,
+        limit: 500,
+        problem: null,
+      });
+    }
     if (path === `${api}/tables`)
       return json({
         items: [{ name: "orders", managedIn: "ui", rowCount: 1204, status: "active" }],
@@ -254,24 +282,22 @@ test("a change found in a data source, and a source not set up, are said in the 
   expect(screen.getByText(/old-records is not set up in this workspace/)).toBeTruthy();
 });
 
-test("Rename moves each model and the file to the new name in one draft", async () => {
+test("Rename opens the shared folder move: it shows what moves, saves one move, and goes to the new name", async () => {
   show(<PipelinePage root={root} link={link} path="sales" editable />);
   fireEvent.click(await screen.findByRole("button", { name: "More for sales" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /Rename/ }));
   const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("New name"), { target: { value: "revenue" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Rename in a draft" }));
-  await waitFor(() => expect(posted.some((one) => one.path === `${api}/drafts/batch`)).toBe(true));
-  const batch = posted.find((one) => one.path === `${api}/drafts/batch`)?.body as {
-    changes: { path: string; to?: string; kind: string }[];
-  };
-  expect(batch.changes.map((one) => [one.path, one.to, one.kind])).toEqual(
-    expect.arrayContaining([
-      ["sales/daily", "revenue/daily", "model"],
-      ["sales/weekly", "revenue/weekly", "model"],
-      ["sales/folder", "revenue/folder", "folder"],
-    ]),
+  fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "revenue" } });
+  const go = await within(dialog).findByRole(
+    "button",
+    { name: "Move 3 resources" },
+    { timeout: 3000 },
   );
+  expect(within(dialog).getByText("sales/weekly")).toBeTruthy();
+  fireEvent.click(go);
+  await waitFor(() => expect(posted.some((one) => one.path === `${api}/drafts/batch`)).toBe(true));
+  const batch = posted.find((one) => one.path === `${api}/drafts/batch`)?.body;
+  expect(batch).toEqual({ move: { from: "sales", to: "revenue" } });
   await waitFor(() => expect(location.pathname).toBe(`${link}/pipelines/p/revenue`));
 });
 

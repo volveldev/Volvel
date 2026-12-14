@@ -122,3 +122,55 @@ export function resolveKeyReferences(manifests: readonly BundleManifest[]): {
     rewritten,
   };
 }
+
+/** One reference `rewriteReferences` changed: where in the body, what it said, what it says now. */
+export interface RewrittenReference {
+  /** A JSON pointer into the body: `/nodes/quote/script`. */
+  where: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * A body with each reference to a moved path written as the path it moves to: the fields
+ * `namesPath` reads as naming a resource (a flow step's `script`, a binding's `resource`, a
+ * trigger's target, a widget's `table` or `query`, a script's `uses`), and a widget's `type`.
+ * Only a whole value that is one of the moved paths is changed: text that only contains one,
+ * such as a description, is left as it is. What a folder move drafts (decision 0031, section 8).
+ */
+export function rewriteReferences(
+  body: Record<string, unknown>,
+  moved: ReadonlyMap<string, string>,
+): { body: Record<string, unknown>; rewritten: RewrittenReference[] } {
+  const rewritten: RewrittenReference[] = [];
+  const naming = (name: string, inUses: boolean) =>
+    inUses
+      ? USES.has(name)
+      : NAMING.has(name) || name === "query" || name === "theme" || name === "type";
+  const walk = (value: unknown, where: string, names: boolean): unknown => {
+    if (typeof value === "string") {
+      const now = names ? moved.get(value) : undefined;
+      if (now === undefined) return value;
+      rewritten.push({ where, from: value, to: now });
+      return now;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item, index) => walk(item, `${where}/${index}`, names));
+    }
+    if (value === null || typeof value !== "object") return value;
+    const inUses = where.endsWith("/uses");
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([name, field]) => [
+        name,
+        walk(
+          field,
+          `${where}/${name.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+          // An action's target says its kind and its path: `{ kind, path }`.
+          (name === "path" && where.endsWith("/target")) || naming(name, inUses),
+        ),
+      ]),
+    );
+  };
+  const next = walk(body, "", false) as Record<string, unknown>;
+  return { body: rewritten.length > 0 ? next : body, rewritten };
+}

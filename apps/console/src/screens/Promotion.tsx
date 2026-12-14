@@ -3,6 +3,7 @@ import { GitPullRequestArrow } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { ChangeList } from "../kit/ChangeList.tsx";
 import { CheckResult, useCheck } from "../kit/Check.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
@@ -393,24 +394,7 @@ function ChangesOnly({ data, link }: { data: PromotionPreview; link: string }) {
         Creates {summary.created}, changes {summary.updated}
         {summary.renamed ? `, renames ${summary.renamed}` : ""} and removes {summary.deleted}.
       </p>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {summary.changes.map((one) => (
-          <li
-            key={`${one.kind}-${one.path}`}
-            className="flex flex-wrap items-center gap-2 text-meta"
-          >
-            <span className="text-ink-subtle">{one.change}</span>
-            {one.from ? (
-              <>
-                <Mono>{one.from}</Mono>
-                <span className="text-ink-subtle">to</span>
-              </>
-            ) : null}
-            <Mono>{one.path}</Mono>
-            <span className="text-ink-subtle">{one.kind}</span>
-          </li>
-        ))}
-      </ul>
+      <ChangeList changes={summary.changes} />
     </div>
   );
 }

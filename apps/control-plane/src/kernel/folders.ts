@@ -18,6 +18,7 @@ import {
   PIPELINE_KIND,
 } from "@volvel/manifest";
 import type { Db, Trx } from "./audit.js";
+import { keepsRepository } from "./repository-draft.js";
 import { keptInOf } from "./resources.js";
 
 /** What each kind of resource is read with: the permission its own list asks for. */
@@ -66,12 +67,12 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export type DraftChange = "create" | "update" | "delete" | "take_over" | "rename";
 
 export const changeOf = (
-  draft: { path: string; deleted: boolean },
+  draft: { path: string; deleted: boolean; body?: unknown },
   deployed: { path: string; ownership: string } | undefined,
 ): DraftChange =>
   draft.deleted
     ? "delete"
-    : deployed?.ownership === "code"
+    : deployed?.ownership === "code" && !keepsRepository(draft.body)
       ? "take_over"
       : deployed && deployed.path !== draft.path
         ? "rename"

@@ -38,12 +38,14 @@ import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
 import { readPayload, startRun } from "../kernel/execution/runs.js";
 import { downstreamOf, keptNodes, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
+import { MOVE_LIMIT, plannedChanges, saveFolderMove } from "../kernel/folder-move.js";
 import { folderTitles, placeOf } from "../kernel/folders.js";
 import { draftManifests, markAhead } from "../kernel/git.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
+import { keepsRepository, withoutMark } from "../kernel/repository-draft.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
 import { AnyObject, Id, iso, ModelReviews, NullableId, Time, WorkspaceParams } from "./shared.js";
@@ -104,6 +106,12 @@ const DraftSummary = Type.Object({
   ),
   renamedFrom: Type.Optional(
     Type.String({ description: "The path the resource has now, when the draft renames it." }),
+  ),
+  keptInRepository: Type.Optional(
+    Type.Literal(true, {
+      description:
+        "A draft of a folder's move that keeps a resource the repository defines the repository's: it changes the path, and the references the move rewrote, and nothing else (decision 0031). Deployed, the resource stays `ownership: code`, and the repository's code is to say the new path.",
+    }),
   ),
   folder: Type.String({
     description:
@@ -207,6 +215,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         updated_at: Date;
         key: string;
         title: string | null;
+        body?: unknown;
       },
       of: { ownership: string; path: string } | undefined,
       titles: ReadonlyMap<string, string | null>,
@@ -220,9 +229,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       schemaVersion: row.schema_version,
       deleted: row.deleted,
       revision: row.revision,
+      ...(keepsRepository(row.body) ? { keptInRepository: true as const } : {}),
       change: row.deleted
         ? ("delete" as const)
-        : of?.ownership === "code"
+        : of?.ownership === "code" && !keepsRepository(row.body)
           ? ("take_over" as const)
           : of && of.path !== row.path
             ? ("rename" as const)
@@ -329,7 +339,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             about: describeChange(
               row.kind,
               deployed.get(row.key),
-              row.deleted ? undefined : (row.body as Record<string, unknown>),
+              row.deleted ? undefined : withoutMark(row.body as Record<string, unknown>),
             ),
           })),
         };
@@ -402,6 +412,27 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   },
                 ),
               ),
+              moved: Type.Optional(
+                Type.Array(
+                  Type.Object({
+                    kind: Type.String(),
+                    key: Type.String(),
+                    from: Type.String({ description: "The path the repository says." }),
+                    to: Type.String({ description: "The path it has in the console." }),
+                    file: Type.Optional(Type.String()),
+                    code: Type.Boolean({
+                      description: "Defined in TypeScript. Otherwise by a YAML file.",
+                    }),
+                    drafted: Type.Boolean({ description: "Moved by a draft not deployed yet." }),
+                  }),
+                  {
+                    description:
+                      "Resources the repository defines that the console moved with their folder " +
+                      "(decision 0031): the repository is to say the new path, with the key. " +
+                      "`volvel pull` lists the lines that say the old one.",
+                  },
+                ),
+              ),
               drafts: Type.Array(
                 Type.Object({
                   path: Type.String(),
@@ -471,7 +502,43 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("ownership", "=", "ui")
           .orderBy("path")
           .execute();
+        // Resources of the repository the console moved: deployed, and in drafts not yet deployed.
+        const code = await db
+          .selectFrom("resource")
+          .select(["key", "path", "kind", "meta"])
+          .where("workspace_id", "=", workspace.id)
+          .where("ownership", "=", "code")
+          .execute();
+        const pending = withDrafts
+          ? await db
+              .selectFrom("resource_draft")
+              .select(["key", "path", "body"])
+              .where("workspace_id", "=", workspace.id)
+              .execute()
+          : [];
+        const movedNow = new Map(
+          pending
+            .filter((draft) => keepsRepository(draft.body))
+            .map((draft) => [draft.key, draft.path]),
+        );
+        const moved = code.flatMap((row) => {
+          const to = movedNow.get(row.key) ?? row.path;
+          const from = row.meta.moved?.from ?? row.path;
+          if (from === to) return [];
+          return [
+            {
+              kind: row.kind,
+              key: row.key,
+              from,
+              to,
+              ...(row.meta.source?.file ? { file: row.meta.source.file } : {}),
+              code: row.meta.source?.generated !== false,
+              drafted: movedNow.has(row.key),
+            },
+          ];
+        });
         return {
+          ...(moved.length > 0 ? { moved } : {}),
           inCode: inCode
             .filter((row) => row.meta.inCode !== undefined)
             .map((row) => ({
@@ -584,7 +651,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           about: describeChange(
             row.kind,
             deployed?.body as Record<string, unknown> | undefined,
-            row.deleted ? undefined : (row.body as Record<string, unknown>),
+            row.deleted ? undefined : withoutMark(row.body as Record<string, unknown>),
           ),
           ...(problems ? { problems } : {}),
         };
@@ -735,9 +802,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ),
         },
         schema: {
-          summary: "Save, move and remove several pages of documentation at once",
+          summary: "Save, move and remove several drafts at once, or move a folder",
           description:
-            "For a change to the tree of pages that touches more than one: a folder renamed or " +
+            "With `move`, moves or renames a folder (decision 0031): one draft for each resource " +
+            "whose path is in the folder, of every kind, folder files included, each keeping its " +
+            "key, and one for each resource that names a moved path, rewritten: a field that names " +
+            "a resource, a table in a model's or a query's SQL, a link in a page of documentation. " +
+            "A resource the repository defines gets a draft that changes its path, and those " +
+            "references, and nothing else: it stays the repository's (`keptInRepository` on the " +
+            "draft). What it does is what `GET …/folders/<path>/move-effects?to=` says, worked " +
+            `out again in the same transaction: a draft or a resource in the way is a 409, and a ` +
+            `move of more than ${MOVE_LIMIT} changes is a 413 that says how many it needs. Deleting ` +
+            "one of the move's drafts deletes the others that are still as the move wrote them. " +
+            "Needs `resource:write`, and `code:write` when it re-saves code written in the console. " +
+            "Otherwise, for a change to the tree of pages that touches more than one: a folder renamed or " +
             "moved, a page put before another, a folder removed. Every change is made, or none " +
             "is: a revision that is not the draft's now refuses them all. Each is audited as the " +
             "save it is. A page is given whole, as `source`; `to` moves it, `deleted` removes it. " +
@@ -751,31 +829,45 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["authoring"],
           params: WorkspaceParams,
           body: Type.Object({
-            changes: Type.Array(
-              Type.Object({
-                path: Type.String({ maxLength: 255 }),
-                to: Type.Optional(Type.String({ maxLength: 255 })),
-                kind: Type.Optional(Type.String({ description: "`doc` when left out." })),
-                schemaVersion: Type.Optional(Type.Integer({ minimum: 1 })),
-                body: Type.Optional(AnyObject),
-                title: Type.Optional(
-                  Type.String({
-                    minLength: 1,
-                    maxLength: 200,
-                    description:
-                      "What people read, for a kind that is not a page: a folder's file (`<folder>/folder`) gives the folder's title here.",
+            move: Type.Optional(
+              Type.Object(
+                {
+                  from: Type.String({ maxLength: 255, description: "The folder's path." }),
+                  to: Type.String({
+                    maxLength: 255,
+                    description: "The path it is to have: a new name, a new place, or both.",
                   }),
-                ),
-                source: Type.Optional(Type.String()),
-                deleted: Type.Optional(Type.Boolean()),
-                revision: Type.Optional(Type.Integer({ minimum: 1 })),
-                create: Type.Optional(
-                  Type.Boolean({
-                    description: "A new one: refused as `path_taken` when the path is held.",
-                  }),
-                ),
-              }),
-              { minItems: 1, maxItems: 500 },
+                },
+                { description: "A folder to move. Given alone, without `changes`." },
+              ),
+            ),
+            changes: Type.Optional(
+              Type.Array(
+                Type.Object({
+                  path: Type.String({ maxLength: 255 }),
+                  to: Type.Optional(Type.String({ maxLength: 255 })),
+                  kind: Type.Optional(Type.String({ description: "`doc` when left out." })),
+                  schemaVersion: Type.Optional(Type.Integer({ minimum: 1 })),
+                  body: Type.Optional(AnyObject),
+                  title: Type.Optional(
+                    Type.String({
+                      minLength: 1,
+                      maxLength: 200,
+                      description:
+                        "What people read, for a kind that is not a page: a folder's file (`<folder>/folder`) gives the folder's title here.",
+                    }),
+                  ),
+                  source: Type.Optional(Type.String()),
+                  deleted: Type.Optional(Type.Boolean()),
+                  revision: Type.Optional(Type.Integer({ minimum: 1 })),
+                  create: Type.Optional(
+                    Type.Boolean({
+                      description: "A new one: refused as `path_taken` when the path is held.",
+                    }),
+                  ),
+                }),
+                { minItems: 1, maxItems: MOVE_LIMIT },
+              ),
             ),
           }),
           response: {
@@ -787,11 +879,42 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }) => {
         const { workspace, full, held } = await enter(ctx, params, "resource:write");
+        if ((body.move === undefined) === (body.changes === undefined)) {
+          throw badRequest("Give `changes`, or a folder to `move`: one of the two.");
+        }
+        if (body.move) {
+          const { from, to } = body.move;
+          // A move drafts resources of every kind, so it is for whoever may write any resource.
+          if (!full) throw forbidden("resource:write");
+          const planned = await plannedChanges(kernel, db, workspace, from, to);
+          if (
+            planned.changes.some(
+              (change) => !change.repository && isCodeKind(change.kind, change.body),
+            )
+          ) {
+            await mayWriteCode(ctx, workspace);
+          }
+          await requireStanding(
+            kernel,
+            ctx,
+            workspace,
+            planned.changes.map((change) => ({
+              kind: change.kind,
+              path: change.to,
+              body: change.body,
+            })),
+          );
+          const saved = await ctx.mutate((trx, audit) =>
+            saveFolderMove(kernel, trx, audit, workspace, ctx.principal, from, to),
+          );
+          return { paths: saved.paths };
+        }
+        const changes = body.changes ?? [];
         // The pages the batch saves: a folder's file is documentation's when its folder holds one.
-        const made = body.changes
+        const made = changes
           .filter((change) => (change.kind ?? "doc") === "doc" && !change.deleted)
           .map((change) => change.to ?? change.path);
-        for (const change of body.changes) {
+        for (const change of changes) {
           for (const path of [change.path, change.to].filter((one) => one !== undefined)) {
             movedPath(path);
             if (!full && (await screenAt(workspace, path, held)) === false) {
@@ -826,7 +949,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           kernel,
           ctx,
           workspace,
-          body.changes.map((change) => ({
+          changes.map((change) => ({
             kind: change.kind ?? "doc",
             path: change.path,
             body: change.body,
@@ -835,7 +958,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         const paths = await ctx.mutate(async (trx, audit) => {
           const out: string[] = [];
-          for (const change of body.changes) {
+          for (const change of changes) {
             // What is at a path is deleted as it is there: a deployed resource by a draft that
             // deletes it, and a draft alone (a new page, or one a rename moved here) by deleting
             // the draft. A renamed one keeps the path it is deployed at (#780).

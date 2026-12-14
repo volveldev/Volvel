@@ -154,6 +154,11 @@ export const ERROR_CODES = {
     "The console changed what this deploy would overwrite",
     "A resource owned as files was changed in the console since the repository last had it, or was made there, and this deploy would replace or remove it. The response lists each path. Run `volvel pull`, review, commit, and deploy again, or deploy with `--force` to overwrite it on purpose, which is audited.",
   ),
+  moved_back: code(
+    409,
+    "This deploy moves back what the console moved with its folder",
+    "The console moved a folder that holds resources this repository defines, and the repository still says their old paths. The response lists each one with the `path:` and `key:` to write, or the file to move. Change the repository, or deploy with `--allow-move <path>` for each one to move it back.",
+  ),
   incompatible_bundle: code(
     409,
     "The bundle was built for another version",

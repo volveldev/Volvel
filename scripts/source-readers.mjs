@@ -153,6 +153,7 @@ export const WHEN = {
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).
   "apps/control-plane/src/folders.test.ts": ["examples/fernhill/"],
+  "packages/cli/src/folder-move.test.ts": ["examples/fernhill/"],
   "apps/control-plane/src/planted-accounts.test.ts": ["packages/db/migrations/"],
   "packages/db/src/migrate.test.ts": ["packages/db/migrations/"],
   ...Object.fromEntries(

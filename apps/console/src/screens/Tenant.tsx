@@ -7,6 +7,7 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { useEditorKey } from "../kit/editorKey.ts";
 import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
+import { MoveFolderButton } from "../kit/MoveFolder.tsx";
 import { setOperatorAccess } from "../kit/OperatorStrip.tsx";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -1020,15 +1021,18 @@ function WorkspaceScreens({
             chips={{ label: "Kind", param: "kind", of: (row) => row.kind, name: kindWords }}
             action={
               workspace.data.type === "dev" ? (
-                <Menu
-                  label="New"
-                  align="end"
-                  items={EDITED_KINDS.map((kind) => ({
-                    label: `${kind[0]?.toUpperCase()}${kind.slice(1).replace("_", " ")}`,
-                    onSelect: () =>
-                      navigate(`/t/${tenantId}/workspaces/${workspaceId}/resources/new/${kind}`),
-                  }))}
-                />
+                <span className="flex flex-wrap items-center gap-2">
+                  <MoveFolderButton root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} />
+                  <Menu
+                    label="New"
+                    align="end"
+                    items={EDITED_KINDS.map((kind) => ({
+                      label: `${kind[0]?.toUpperCase()}${kind.slice(1).replace("_", " ")}`,
+                      onSelect: () =>
+                        navigate(`/t/${tenantId}/workspaces/${workspaceId}/resources/new/${kind}`),
+                    }))}
+                  />
+                </span>
               ) : undefined
             }
             columns={[
