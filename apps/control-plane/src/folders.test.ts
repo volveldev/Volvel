@@ -356,7 +356,9 @@ describe("the tree across kinds", () => {
     const paths = deep.body.items.map((item: Any) => item.path);
     expect(paths.length).toBe(8);
     expect(paths.slice(0, 2).sort()).toEqual(["handbook/feedback", "handbook/index"]);
-    expect(paths.some((path: string) => path.startsWith("handbook/front-desk/checking-in/"))).toBe(true);
+    expect(paths.some((path: string) => path.startsWith("handbook/front-desk/checking-in/"))).toBe(
+      true,
+    );
     const pages = await alice.get(`${ws(id)}/folders/handbook?deep=true&kind=doc`);
     expect(pages.body.items.every((item: Any) => item.kind === "doc")).toBe(true);
     const everything = await alice.get(`${ws(id)}/folders/?deep=true`);
