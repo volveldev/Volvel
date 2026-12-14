@@ -43,6 +43,8 @@ The console says "Committed what is deployed here to the branch." The commit is 
 
 The console says "Deployed what changed on the branch." A pull deploys, so it can be refused as a deploy is. It makes a new version of the workspace, whose message in **Deploy** reads "Pulled *commit* from *branch*".
 
+After the console moves a folder, a pull does not move its resources back to the old paths. A push writes their files at the new paths. See [Git sync](../../reference/screens/operate/git-sync).
+
 ## Settle a file changed on both sides
 
 When a resource changed on both sides, **Changed on both sides: choose for each** shows both versions. Push and **Push with drafts** are disabled.

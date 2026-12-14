@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { contentHash } from "./kernel/execution/basis.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
@@ -643,6 +644,138 @@ describe("seeing both sides, drafts and releases", () => {
     expect(checked.body).toMatchObject({ ok: true, problem: null });
     expect(checked.body.repository.verifiedAt).toEqual(expect.any(String));
   });
+});
+
+describe("a folder the console moved (decision 0031, #809)", () => {
+  test("a pull of a branch that still has the old paths moves nothing back: sync never builds the code", async () => {
+    const moves = (
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: "moves",
+        name: "Moves",
+        type: "dev",
+      })
+    ).body.id as string;
+    const mw = ws(moves);
+    const rows = async () =>
+      Object.fromEntries(
+        (
+          await t.db
+            .selectFrom("resource")
+            .select(["path", "key", "ownership", "meta"])
+            .where("workspace_id", "=", moves)
+            .execute()
+        ).map((row) => [row.path, row]),
+      );
+    // A script the repository's TypeScript defines, as `volvel deploy` brings it.
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.13.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        {
+          kind: "script",
+          schemaVersion: 1,
+          path: "inventory/quote",
+          ownership: "code",
+          source: { file: "src/scripts.ts", generated: false },
+          body: {
+            entry: "quote",
+            input: { type: "object" },
+            output: { type: "object" },
+            timeoutSeconds: 30,
+            retries: { limit: 0, delaySeconds: 0, backoff: false },
+            uses: { connections: [], secrets: [], variables: [] },
+          },
+        } as BundleManifest,
+      ],
+      code: "export const quote = { execute: async () => ({ quote: 1 }) };\n",
+    };
+    const uploaded = await alice.post(`${mw}/bundles`, {
+      ...unsigned,
+      digest: bundleDigest(unsigned),
+    });
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+    const deployed = await alice.post(`${mw}/deployments`, { bundleId: uploaded.body.id });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    // And one the console owns, in the same folder.
+    const saved = await alice.put(`${mw}/drafts/inventory/note`, {
+      kind: "script",
+      schemaVersion: 1,
+      body: scriptBody("export default async () => ({ note: 1 });\n"),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${mw}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.put(`${mw}/git`, { branch: "vx/moves" })).status).toBe(200);
+    expect((await alice.post(`${mw}/git/push`, {})).body.status).toBe("done");
+    const old = sh(["rev-parse", "vx/moves"], bare());
+
+    // The console moves the folder.
+    const moved = await alice.post(`${mw}/drafts/batch`, {
+      move: { from: "inventory", to: "stock" },
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await alice.post(`${mw}/changes/deploy`, {})).status).toBe(201);
+    expect((await rows())["stock/quote"]).toMatchObject({
+      key: "inventory/quote",
+      ownership: "code",
+      meta: { moved: { from: "inventory/quote" } },
+    });
+
+    // The branch still says the old paths. A pull takes nothing from it, and moves nothing back.
+    const pulled = await alice.post(`${mw}/git/pull`, {});
+    expect(pulled.body, JSON.stringify(pulled.body)).toMatchObject({
+      status: "nothing",
+      state: "ahead",
+      commit: old,
+    });
+    let now = await rows();
+    expect(Object.keys(now).sort()).toEqual(["stock/note", "stock/quote"]);
+
+    // A developer's change on the branch elsewhere is pulled, and the folder stays where it is.
+    sh(["fetch", "-q", "origin", "vx/moves"], clone);
+    sh(["checkout", "-q", "-B", "moves", "FETCH_HEAD"], clone);
+    const yaml = readFileSync(join(clone, "platform/inventory/note.script.yaml"), "utf8");
+    mkdirSync(join(clone, "platform/orders"), { recursive: true });
+    writeFileSync(
+      join(clone, "platform/orders/count.script.yaml"),
+      yaml
+        .split("\n")
+        .filter((line) => !line.startsWith("key:"))
+        .join("\n"),
+    );
+    writeFileSync(
+      join(clone, "platform/orders/count.script.ts"),
+      "export default async () => ({ count: 1 });\n",
+    );
+    sh(["add", "-A"], clone);
+    sh(
+      ["-c", "user.name=Dev", "-c", "user.email=dev@acme.example", "commit", "-q", "-m", "Count"],
+      clone,
+    );
+    sh(["push", "-q", "origin", "moves:vx/moves"], clone);
+    const again = await alice.post(`${mw}/git/pull`, {});
+    expect(again.body, JSON.stringify(again.body)).toMatchObject({
+      status: "done",
+      applied: ["platform/orders/count.script"],
+    });
+    now = await rows();
+    expect(Object.keys(now).sort()).toEqual(["orders/count", "stock/note", "stock/quote"]);
+    expect(now["stock/quote"]).toMatchObject({
+      key: "inventory/quote",
+      ownership: "code",
+      meta: { moved: { from: "inventory/quote" } },
+    });
+
+    // A push writes the console's file at the new path, and none for what the code defines.
+    expect((await alice.post(`${mw}/git/push`, {})).body.status).toBe("done");
+    const files = sh(["ls-tree", "-r", "--name-only", "vx/moves", "platform"], bare()).split("\n");
+    expect(files).toEqual([
+      "platform/orders/count.script.ts",
+      "platform/orders/count.script.yaml",
+      "platform/stock/note.script.ts",
+      "platform/stock/note.script.yaml",
+    ]);
+  }, 120_000);
 });
 
 describe("safety", () => {
