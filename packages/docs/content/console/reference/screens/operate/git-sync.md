@@ -78,7 +78,7 @@ When `volvel.yaml` moves the resources folder after the last sync, a file that i
 
 ### Files that differ
 
-When nothing is in conflict, **Files that differ** lists each file with a tag: **New here**, **Removed here**, **New there**, **Removed there**, **Changed here** or **Changed there**. A line under it explains **New here**: "a resource made in the console since the last sync, or one the repository's code defined that a draft took over. Code is not synced, so until then it had no file. A push adds the file to the branch; remove its definition from the code there, or a deploy from the repository takes it back." The row **Repository** gives the repository's address.
+When nothing is in conflict, **Files that differ** lists each file with a tag: **New here**, **Removed here**, **New there**, **Removed there**, **Changed here** or **Changed there**. A long path goes onto a second line before it is cut. Point at a cut path to see all of it. A line under it explains **New here**: "a resource made in the console since the last sync, or one the repository's code defined that a draft took over. Code is not synced, so until then it had no file. A push adds the file to the branch; remove its definition from the code there, or a deploy from the repository takes it back." The row **Repository** gives the repository's address.
 
 ### After the console moves a folder
 
@@ -92,7 +92,7 @@ If a file at an old path also changed on the branch, it shows under **Changed on
 
 ### Branches
 
-**Branches** lists each workspace of the tenant: its name, its branch, a tag **Follows** (a dev workspace) or **Release** (a production workspace), its state, and the last error in red. A workspace with no branch says "Follows none", or "No release branch" for a production workspace.
+**Branches** lists each workspace of the tenant: its name, its branch, a tag **Follows** (a dev workspace) or **Release** (a production workspace), its state, and the last error in red. On a narrow screen, such as a phone, the branch is under the name. A workspace with no branch says "Follows none", or "No release branch" for a production workspace.
 
 A workspace's state is `never` (followed, never synced), `synced`, `ahead`, `behind`, `conflict` or `error`. It is the state the last push, pull or deploy left, not a fresh comparison: a deploy makes it `ahead`, a push the branch refused `behind`, a pull that stopped at a conflict `conflict`, a failed push or pull `error`, and a developer's commit on the branch changes nothing here until the screen compares or someone pushes or pulls. The side panel shows the same state beside **Git sync**.
 

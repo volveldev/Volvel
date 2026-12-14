@@ -15,6 +15,7 @@ import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import {
   EmptyCanvas,
+  HistoryRow,
   KeyValues,
   PageHeader,
   Panel,
@@ -837,35 +838,38 @@ function LedgerStep({ root, workspace }: { root: string; workspace: Workspace })
         ) : (
           <Panel as="div" className="divide-y divide-line">
             {versions.map((row) => (
-              <div key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                <Mono className="w-12 shrink-0 text-ink">v{row.bundleVersion}</Mono>
-                <span className="min-w-[min(100%,8rem)] flex-1 truncate">
-                  {row.message ?? (row.promotedFromWorkspaceId ? "Promoted" : "No message")}
-                </span>
-                <span className="text-meta text-ink-subtle">
-                  {row.createdBy ?? "—"} · {ago(row.createdAt)}
-                  {(times.get(row.bundleId) ?? 1) > 1
+              <HistoryRow
+                key={row.id}
+                lead={
+                  <>
+                    <Mono className="w-12 shrink-0 text-ink">v{row.bundleVersion}</Mono>
+                    {(row.runningIn ?? []).map((one) => (
+                      <Tag key={one.id} tone={one.type === "production" ? "production" : "dev"}>
+                        Running in {one.name}
+                      </Tag>
+                    ))}
+                  </>
+                }
+                message={row.message ?? (row.promotedFromWorkspaceId ? "Promoted" : "No message")}
+                detail={`${row.createdBy ?? "—"}${
+                  (times.get(row.bundleId) ?? 1) > 1
                     ? ` · deployed ${times.get(row.bundleId)} times`
-                    : ""}
-                </span>
-                <span className="flex gap-1">
-                  {(row.runningIn ?? []).map((one) => (
-                    <Tag key={one.id} tone={one.type === "production" ? "production" : "dev"}>
-                      Running in {one.name}
-                    </Tag>
-                  ))}
-                </span>
-                {row.bundleId !== running ? (
-                  <DeployVersion
-                    running={runningBundle?.version ?? null}
-                    root={root}
-                    workspace={workspace}
-                    bundleId={row.bundleId}
-                    version={row.bundleVersion}
-                    onDone={reload}
-                  />
-                ) : null}
-              </div>
+                    : ""
+                }`}
+                when={ago(row.createdAt)}
+                actions={
+                  row.bundleId !== running ? (
+                    <DeployVersion
+                      running={runningBundle?.version ?? null}
+                      root={root}
+                      workspace={workspace}
+                      bundleId={row.bundleId}
+                      version={row.bundleVersion}
+                      onDone={reload}
+                    />
+                  ) : null
+                }
+              />
             ))}
           </Panel>
         )}
@@ -875,22 +879,24 @@ function LedgerStep({ root, workspace }: { root: string; workspace: Workspace })
           <SectionLabel>Not yet run here</SectionLabel>
           <Panel as="div" className="divide-y divide-line">
             {neverRun.map((one) => (
-              <div key={one.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-                <Mono className="w-12 shrink-0 text-ink">v{one.version}</Mono>
-                <span className="min-w-[min(100%,8rem)] flex-1 text-ink-muted">
-                  Uploaded {ago(one.createdAt)}, never run here
-                </span>
-                {one.active ? null : (
-                  <DeployVersion
-                    running={runningBundle?.version ?? null}
-                    root={root}
-                    workspace={workspace}
-                    bundleId={one.id}
-                    version={one.version}
-                    onDone={reload}
-                  />
-                )}
-              </div>
+              <HistoryRow
+                key={one.id}
+                lead={<Mono className="w-12 shrink-0 text-ink">v{one.version}</Mono>}
+                message="Uploaded, never run here"
+                when={ago(one.createdAt)}
+                actions={
+                  one.active ? null : (
+                    <DeployVersion
+                      running={runningBundle?.version ?? null}
+                      root={root}
+                      workspace={workspace}
+                      bundleId={one.id}
+                      version={one.version}
+                      onDone={reload}
+                    />
+                  )
+                }
+              />
             ))}
           </Panel>
         </section>

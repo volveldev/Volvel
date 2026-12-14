@@ -12,6 +12,7 @@ import {
   PageHeader,
   Panel,
   SectionLabel,
+  TaggedRow,
 } from "../kit/layout.tsx";
 import { Junction, Wire } from "../kit/motifs.tsx";
 import { Mono, Tag } from "../kit/status.tsx";
@@ -382,13 +383,12 @@ export function GitSync({
               <SectionLabel>Files that differ</SectionLabel>
               <Panel as="div" className="divide-y divide-line">
                 {compare.data.files.map((file) => (
-                  <div
+                  <TaggedRow
                     key={file.path}
-                    className="flex items-center justify-between gap-2 px-4 py-2"
-                  >
-                    <Mono className="truncate">{file.path}</Mono>
-                    <Tag tone={file.here ? "dev" : "neutral"}>{differenceLabel(file)}</Tag>
-                  </div>
+                    name={file.path}
+                    mono
+                    tags={<Tag tone={file.here ? "dev" : "neutral"}>{differenceLabel(file)}</Tag>}
+                  />
                 ))}
               </Panel>
               {compare.data.files.some((file) => file.change === "new_here") ? (
@@ -591,24 +591,31 @@ function GitBranches({ tenantRoot }: { tenantRoot: string }) {
       ) : (
         <Panel as="div" className="divide-y divide-line">
           {branches.data.items.map((one) => (
-            <div
+            <TaggedRow
               key={one.workspaceId}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2"
-            >
-              <span className="min-w-0 flex-1 truncate font-medium">{one.workspace}</span>
-              {one.branch ? (
-                <Mono>{one.branch}</Mono>
-              ) : (
-                <span className="text-ink-muted">
-                  {one.mode === "release" ? "No release branch" : "Follows none"}
-                </span>
-              )}
-              <Tag tone="neutral">{one.mode === "release" ? "Release" : "Follows"}</Tag>
-              {one.state ? <Tag tone="neutral">{one.state}</Tag> : null}
-              {one.lastError ? (
-                <span className="basis-full text-meta text-danger">{one.lastError}</span>
-              ) : null}
-            </div>
+              name={one.workspace}
+              strong
+              detail={
+                one.branch ? (
+                  <Mono>{one.branch}</Mono>
+                ) : (
+                  <span className="text-ink-muted">
+                    {one.mode === "release" ? "No release branch" : "Follows none"}
+                  </span>
+                )
+              }
+              tags={
+                <>
+                  <Tag tone="neutral">{one.mode === "release" ? "Release" : "Follows"}</Tag>
+                  {one.state ? <Tag tone="neutral">{one.state}</Tag> : null}
+                </>
+              }
+              note={
+                one.lastError ? (
+                  <span className="text-meta text-danger">{one.lastError}</span>
+                ) : null
+              }
+            />
           ))}
         </Panel>
       )}
