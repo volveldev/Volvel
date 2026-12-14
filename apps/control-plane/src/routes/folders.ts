@@ -114,6 +114,16 @@ const TreeQuery = Type.Object({
 
 const FolderParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
 
+const OneQuery = Type.Object({
+  ...TreeQuery.properties,
+  deep: Type.Optional(
+    Type.Boolean({
+      description:
+        "The items in the folder and in every folder under it, not only those directly in it: what a search of the folder looks through. Each item's path says its folder.",
+    }),
+  ),
+});
+
 const Place = Type.Object({
   where: Type.String({
     description: "A JSON pointer into its body, `SQL line 3, column 8`, or `a link`.",
@@ -406,10 +416,12 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "sub-folders, and its items in its order, each with whether a draft changes it. A " +
             "folder that is not there is a 404 that names it. A folder that was moved answers as " +
             "the folder it is now, while the old paths of what moved with it answer (90 days), " +
-            "with the headers a renamed resource's old path gives.",
+            "with the headers a renamed resource's old path gives. An empty path (`…/folders/`) " +
+            "answers the top of the workspace in the same shape: it has no file, its folders are " +
+            "the ones at the top, and its items are the resources in no folder.",
           tags: ["resources"],
           params: FolderParams,
-          querystring: TreeQuery,
+          querystring: OneQuery,
           response: {
             200: Type.Object(
               {
@@ -423,7 +435,8 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 ),
                 folders: Type.Array(Folder, { description: "Its sub-folders, in its order." }),
                 items: Type.Array(Item, {
-                  description: "What is directly in it, in its order. Its own file is not one.",
+                  description:
+                    "What is directly in it, in its order, or with `deep` what is under it at any depth. Its own file is not one.",
                 }),
               },
               {
@@ -438,12 +451,44 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         let path = params["*"];
         // A trailing slash, as an address may have it, is not part of the folder's path.
         while (path.endsWith("/")) path = path.slice(0, -1);
-        if (!pathPattern.test(path) || path.length > 255) {
+        if (path !== "" && (!pathPattern.test(path) || path.length > 255)) {
           throw badRequest("The folder path is not valid.");
         }
         const tree = await treeOf(ctx, params, query.drafts === true);
         const kinds = kindsOf(query);
         const shown = counted(tree, kinds);
+        const itemsOf = (folder: string) => {
+          const lists = query.deep
+            ? [...tree.items]
+                .filter(([at]) => folder === "" || at === folder || at.startsWith(`${folder}/`))
+                // Each folder's items stay together, in the order of the tree: the folder's own first.
+                .sort(([a], [b]) => (a === folder ? -1 : b === folder ? 1 : a < b ? -1 : 1))
+                .map(([, list]) => list)
+            : [tree.items.get(folder) ?? []];
+          return lists
+            .flat()
+            .filter((item) => kinds.length === 0 || kinds.includes(item.kind))
+            .map((item) => ({ ...item, ownership: item.ownership as "code" | "ui" }));
+        };
+        if (path === "") {
+          // The top of the workspace: not a folder, so it has no file, no title and no order.
+          return {
+            path: "",
+            name: "",
+            parent: "",
+            title: null,
+            description: null,
+            icon: null,
+            order: null,
+            key: null,
+            keptIn: null,
+            draft: false,
+            kinds: tree.top,
+            parents: [],
+            folders: shown.filter((one) => one.parent === ""),
+            items: itemsOf(""),
+          };
+        }
         const byPath = new Map(shown.map((folder) => [folder.path, folder]));
         let folder = byPath.get(path);
         if (!folder) {
@@ -460,17 +505,11 @@ export function folderRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (!parent) break;
           parents.unshift({ path: parent.path, title: parent.title });
         }
-        const items = (tree.items.get(found.path) ?? []).filter(
-          (item) => kinds.length === 0 || kinds.includes(item.kind),
-        );
         return {
           ...found,
           parents,
           folders: shown.filter((one) => one.parent === found.path),
-          items: items.map((item) => ({
-            ...item,
-            ownership: item.ownership as "code" | "ui",
-          })),
+          items: itemsOf(found.path),
         };
       },
     );
