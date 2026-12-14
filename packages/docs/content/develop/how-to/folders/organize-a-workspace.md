@@ -61,6 +61,8 @@ A resource is in the folder when its path starts with the folder's path. You can
 2. To move a folder into it, go back to **All resources**. Press the **⋯** of **Payments**, then **Move…**.
 3. In **Put it in**, select **Money (money)**. In **Name**, write `payments`. The dialog says "New path: money/payments" and "2 resources move: 1 folder and 1 trigger."
 4. Press **Move 2 resources**. The console says "Moved 2 resources from payments to money/payments in drafts. Deploy the drafts to make the move."
+
+   If a resource names a moved path, the move writes the new path in it, in the folder or outside it. For example, the flow `registrations/new-client` names the event `registrations/received` in its `tell` step. A move of `registrations` writes the new path of the event there. The dialog lists each resource outside the folder that it changes.
 :::
 ::::
 ::::tab{label=Repository}

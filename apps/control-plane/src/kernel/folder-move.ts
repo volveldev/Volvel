@@ -487,7 +487,7 @@ async function planOf(
     const moves = inFolder(entity.path);
     const before = bodyOf(entity);
     const places: MovePlace[] = [];
-    let { body, rewritten } = rewriteReferences(before, moved);
+    let { body, rewritten } = rewriteReferences(before, moved, { from, to });
     places.push(...rewritten.map(fromReference));
     const text = sqlOf(entity.kind, body);
     if (text !== undefined) {

@@ -29,3 +29,9 @@ An earlier try moved `registrations` into a new `front-office`. Its deploy was r
 
 - `volvel deploy` of the repository side: the console side made the same change in the sandbox.
 - The order step: its words were read from `kit/FolderActions.tsx:420`.
+
+## Run again for #828 (2026-12-14)
+
+- On a throwaway instance (http://localhost:8828) seeded by `examples/fernhill/setup/setup.mjs`, with the folder `front-office` drafted, **⋯** of **Registrations** › **Move…**, **Put it in** "Front office (front-office)", **Name** `registrations`: "3 resources move: 1 event, 1 flow and 1 folder." **Move 3 resources** saved the flow's draft with `tell` naming `front-office/registrations/received`. **Deploy 6 changes** was not grayed, and the deploy made version 5.
+- The dialog lists the fields it changes only for resources outside the folder. The page says so.
+
