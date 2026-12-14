@@ -780,3 +780,39 @@ export function SettingsRows({ label, children }: { label?: string; children: Re
     </Panel>
   );
 }
+
+/**
+ * One entry of a history list, in a panel with a rule between each: what it was (`lead`: a word,
+ * tags, a commit), its message, and when. In a row 36 rem wide or more, all are on one line and
+ * the message takes the width that is left. In a narrower row, such as on a phone, `lead` is the
+ * first line. The message and the time share the second line, and the message wraps to two lines
+ * before it is cut. So a tag in `lead` does not push the time to a line of its own, and the
+ * message keeps the width of the row (#841).
+ */
+export function HistoryRow({
+  lead,
+  message,
+  when,
+}: {
+  lead: ReactNode;
+  /** Its full text is the tooltip when the row cuts it. */
+  message?: string | null | undefined;
+  when: ReactNode;
+}) {
+  return (
+    <div className="@container px-4 py-2">
+      <div className="flex flex-col gap-1 @xl:flex-row @xl:items-center @xl:gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @xl:shrink-0">{lead}</div>
+        <div className="flex min-w-0 flex-1 items-start gap-3 @xl:items-center">
+          <span
+            className="line-clamp-2 min-w-0 flex-1 text-ink-muted [overflow-wrap:anywhere] @xl:line-clamp-1"
+            title={message ?? ""}
+          >
+            {message ?? ""}
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-meta text-ink-muted">{when}</span>
+        </div>
+      </div>
+    </div>
+  );
+}

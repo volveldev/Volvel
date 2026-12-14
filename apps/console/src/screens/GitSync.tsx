@@ -5,7 +5,14 @@ import { api, type Loaded, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
-import { EmptyCanvas, KeyValues, PageHeader, Panel, SectionLabel } from "../kit/layout.tsx";
+import {
+  EmptyCanvas,
+  HistoryRow,
+  KeyValues,
+  PageHeader,
+  Panel,
+  SectionLabel,
+} from "../kit/layout.tsx";
 import { Junction, Wire } from "../kit/motifs.tsx";
 import { Mono, Tag } from "../kit/status.tsx";
 import { Link } from "../router.tsx";
@@ -533,20 +540,25 @@ function GitHistory({ root, hold }: { root: string; hold?: Loaded<{ items: Opera
       ) : (
         <Panel as="div" className="divide-y divide-line">
           {operations.data.items.map((one) => (
-            <div key={one.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
-              <span className="w-16 shrink-0 font-medium">{KIND_WORDS[one.kind] ?? one.kind}</span>
-              <Tag tone={STATUS_TONE[one.status] ?? "neutral"}>{one.status}</Tag>
-              {one.commit ? <Mono>{one.commit.slice(0, 7)}</Mono> : null}
-              {warningsOf(one).length > 0 ? (
-                <Tag tone="attention">
-                  {warningsOf(one).length} warning{warningsOf(one).length === 1 ? "" : "s"}
-                </Tag>
-              ) : null}
-              <span className="min-w-0 flex-1 truncate text-ink-muted" title={one.message ?? ""}>
-                {one.message ?? ""}
-              </span>
-              <span className="text-meta text-ink-muted">{ago(one.createdAt)}</span>
-            </div>
+            <HistoryRow
+              key={one.id}
+              lead={
+                <>
+                  <span className="w-16 shrink-0 font-medium">
+                    {KIND_WORDS[one.kind] ?? one.kind}
+                  </span>
+                  <Tag tone={STATUS_TONE[one.status] ?? "neutral"}>{one.status}</Tag>
+                  {one.commit ? <Mono>{one.commit.slice(0, 7)}</Mono> : null}
+                  {warningsOf(one).length > 0 ? (
+                    <Tag tone="attention">
+                      {warningsOf(one).length} warning{warningsOf(one).length === 1 ? "" : "s"}
+                    </Tag>
+                  ) : null}
+                </>
+              }
+              message={one.message}
+              when={ago(one.createdAt)}
+            />
           ))}
         </Panel>
       )}
