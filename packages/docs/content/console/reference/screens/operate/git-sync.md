@@ -70,6 +70,12 @@ When `volvel.yaml` moves the resources folder after the last sync, a file that i
 
 When nothing is in conflict, **Files that differ** lists each file with a tag: **New here**, **Removed here**, **New there**, **Removed there**, **Changed here** or **Changed there**. A line under it explains **New here**: "a resource made in the console since the last sync, or one the repository's code defined that a draft took over. Code is not synced, so until then it had no file. A push adds the file to the branch; remove its definition from the code there, or a deploy from the repository takes it back." The row **Repository** gives the repository's address.
 
+### After the console moves a folder
+
+A pull does not move a resource back after the console moved its folder. A resource that the repository's TypeScript defines stays at its new path, because sync does not build code. A pull of a branch that still has the old paths takes nothing from those files. The next push writes the console's files at the new paths and removes the old files.
+
+If a file at an old path also changed on the branch, it shows under **Changed on both sides**. **Keep workspace** keeps the resource in the moved folder. **Take branch** puts that one resource back at its old path, and the rest of the folder stays at the new path.
+
 ### History
 
 **History** lists the last 50 pushes and pulls of this workspace, newest first: the kind (**Push**, **Pull** or **Release**, for the commit to a release branch after a promotion), the outcome tag (`done`, `nothing`, `refused`, `failed`), the commit's first seven characters, the message and when. Empty: "Nothing has been pushed or pulled here yet."
