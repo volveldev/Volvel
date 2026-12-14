@@ -16,6 +16,7 @@ import configure from "./shots/configure.mjs";
 import docs from "./shots/docs.mjs";
 import extensions from "./shots/extensions.mjs";
 import flows from "./shots/flows.mjs";
+import folders from "./shots/folders.mjs";
 import instance from "./shots/instance.mjs";
 import operate from "./shots/operate.mjs";
 import pipelines from "./shots/pipelines.mjs";
@@ -176,6 +177,7 @@ export const SHOTS = [
   ...docs,
   ...extensions,
   ...flows,
+  ...folders,
   ...instance,
   ...operate,
   ...pipelines,

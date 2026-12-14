@@ -51,3 +51,12 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-24. Wri
 | Dev rollback: button **Roll back**, "Version 13 is what runs here now." | `Execution.tsx:650-700`; run | second agent, 2026-11-23 | checked, run |
 | Release branch commit: "Promoted version N to *slug*" commit; "Committed to release/gprod." | `git.ts:1641`; run (local git server) | second agent, 2026-11-23 | checked, run |
 | Not run: the old-draft notice (needs a draft saved over a day ago), **Not yet run here** (needs a bundle uploaded and never run) | - | second agent, 2026-11-23 | not run, said here |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The **Moved folder** group: old path, "to", new path, the count; rows **Renamed**; the code-defined row's sentence; **Select all of the move of** *folder*; **Delete** *N* drafts, its question and words | `screens/Release.tsx:154-155,411-419,503-507,612-630` | writer (#768), 2026-12-13 | holds; ran |
+| The **Deleted folder** group, **Select all of the deletion of** *folder* | `screens/Release.tsx:640-670` | writer (#768), 2026-12-13 | holds |

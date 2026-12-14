@@ -3,4 +3,6 @@ schemaVersion: 1
 body:
   description: Guides for the folders of a repository, and the folder.yaml that gives each folder a title.
   order:
+    - organize-a-workspace
     - describe-a-folder
+    - move-a-folder-with-code

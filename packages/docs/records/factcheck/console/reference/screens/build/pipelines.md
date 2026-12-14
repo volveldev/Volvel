@@ -57,3 +57,18 @@ Lines are current at commit `7be4f4d5` plus the working tree of the #686 docs pa
 | The models at the top are one group, **Not in a pipeline**, with no **Open** | `pipelines/Lineage.tsx:594,680`; `screens/Pipelines.tsx` (`PipelineRows`) | writer (#686), 2026-12-10 | holds |
 | A pipeline's page is `pipeline-page`; the old link `pipeline-graph` is gone | `packages/docs/content/console/reference/screens/build/pipeline-page.md` | writer (#686), 2026-12-10 | holds |
 | The Sub-pipelines section (#764): a sub-pipeline is a row inside its parent's, after its models; the count of sub-pipelines; indent, two steps at most on a phone; a title with its path beside; a search opens the pipelines above what it finds; `?open=` kept through a reload | `screens/Pipelines.tsx` (`PipelineRows`, `childrenOf`), `pipelines/pipelineRows.ts`; `PipelinesList.test.tsx` (#764 test) | writer, run on the instance 2026-12-13 (revenue/forecast on Fernhill) | holds |
+
+### #768 part two, 2026-12-13, writer
+
+Lines are current at `origin/main` `19dcc7e0b`. Paths are under `apps/console/src` unless they start `packages/`, `apps/` or `examples/`. Checked on a throwaway instance (http://localhost:8768) seeded by `examples/fernhill/setup/setup.mjs` where the result says ran or walked. A second agent has not yet checked this section.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A pipeline is a folder of models; its optional `folder.yaml` gives the title and the description | decision 0031 §7; `apps/control-plane/src/kernel/pipelines.ts` | writer (#768), 2026-12-13 | holds |
+| **New pipeline**: the Name hint, **What it is for**, **Create draft and open**, saved as a draft of `folder.yaml`; the empty-folder refusal's words | `screens/Pipelines.tsx:930-975`; `packages/manifest/src/files.test.ts:962` | writer (#768), 2026-12-13 | holds |
+| The search matches a pipeline's path and description, and a model's path, what it reads and runs after, and the table it copies, spelled nearly so | `pipelines/pipelineRows.ts:389-401`; `screens/Pipelines.tsx:156-167` | writer (#768), 2026-12-13 | holds |
+| **Pipeline** column: the title (or the path), the path beside it, "N sub-pipelines", **Draft**, the description; a phone's shorter path | `screens/Pipelines.tsx:586-625` | writer (#768), 2026-12-13 | holds; the picture `console/pipelines-list` |
+| **Models** counts the pipeline's own models | `screens/Pipelines.tsx` (`StatusDots models={row.models}`) | writer (#768), 2026-12-13 | holds; walked (`revenue`: 3 models, Forecast 1) |
+| **Both**'s tooltip, "…, its folder.yaml among them" | `screens/Pipelines.tsx:748` | writer (#768), 2026-12-13 | holds |
+| The two empty states of a search and of a filter | `screens/Pipelines.tsx:362-378` | writer (#768), 2026-12-13 | holds |
+| The picture `console/pipelines-list` re-taken: Revenue open with its 3 models and Forecast | `packages/docs/shots/pipelines.mjs` | writer (#768), 2026-12-13 | holds; taken and looked at, light and dark |

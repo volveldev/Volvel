@@ -4,6 +4,12 @@
 
 ### For tenant developers
 
-- **The Fernhill example gives each of its folders a title.** Each folder of `examples/fernhill/platform/` has a `folder.yaml`, with a title, a description and an icon. Some also have an order. Folders that hold only scripts from `src/scripts.ts`, such as `agent/`, have one too. The example's README lists the folders with their titles.
-- **Fernhill's revenue pipeline has a sub-pipeline.** The folder `revenue/forecast` holds the model `revenue/forecast/next_month`. It reads the daily figures of `revenue` and says what each clinic will bill next month. The new `revenue/outlook` in the parent reads the forecast. A run of `revenue` runs all four models, each after the models that it reads.
-- **The documentation explains folders.** A new page, "Folders", says what a folder is, what `folder.yaml` holds, and how a folder of models makes a pipeline and its sub-pipelines. "Describe a pipeline in pipeline.yaml" is now "Describe a folder in folder.yaml", and its old address leads to it. The pages about pipelines say `folder.yaml` where they said `pipeline.yaml`.
+- **The documentation says how to organize a workspace in folders.** A new guide makes a folder,
+  gives it a title, a description, an icon and an order, and puts resources in it. Each step is
+  given for the console and for the repository.
+- **The documentation says how to move a folder that holds scripts from TypeScript.** The console
+  moves the folder. Then `volvel pull` lists each line of your code that says an old path, with
+  the path and the key to write there. The Folders page now says what a move does.
+- **The screen pages say what the folders add.** All resources shows the folder's page. Pipelines,
+  a pipeline's page and lineage show a pipeline's title from its `folder.yaml`. Each screen that
+  lists resources in folders says what the folder's **⋯** holds.
