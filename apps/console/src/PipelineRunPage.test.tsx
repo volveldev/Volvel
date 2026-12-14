@@ -155,6 +155,14 @@ test("what a run asked for, in words", () => {
   expect(askedFor({ ...whole, models: ["revenue/a", "revenue/forecast/b"] })).toBe(
     "the pipeline revenue and its sub-pipelines",
   );
+  // A backfill of a pipeline names it first, and its sub-pipelines when it ran them (#797).
+  expect(
+    askedFor({
+      ...whole,
+      models: ["revenue/a", "revenue/forecast/b"],
+      range: { from: "2026-03-01", to: "2026-03-31", slice: "day" },
+    }),
+  ).toBe("a backfill of the pipeline revenue and its sub-pipelines, 1 to 31 March 2026, by day");
   // A backfill says its range as the run log does (decision 0019 §7).
   expect(askedFor({ ...run, range: { from: "2026-03-01", to: "2026-03-31", slice: "day" } })).toBe(
     "a, as a backfill, 1 to 31 March 2026, by day",

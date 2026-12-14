@@ -178,11 +178,14 @@ export const sliceDays = (slice: { from: string; to: string }) =>
 export const modelRunName = (one: Pick<ModelRun, "path" | "slice">) =>
   one.slice ? `${one.path} ${sliceDays(one.slice)}` : one.path;
 
-/** What the run asked for, in words. */
 /** True when a model is directly in a folder, not in a folder under it. */
 const isOwnModel = (model: string, folder: string) =>
   model.startsWith(`${folder}/`) && !model.slice(folder.length + 1).includes("/");
 
+/**
+ * What the run asked for, in words. A pipeline's backfill names the pipeline first: "a backfill
+ * of the pipeline revenue and its sub-pipelines, 1 to 31 March 2026, by day" (#797).
+ */
 export function askedFor(
   run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh" | "range"> &
     Partial<Pick<PipelineRun, "pipeline">>,
@@ -202,6 +205,7 @@ export function askedFor(
           ? listOf(run.models)
           : run.model;
   // Every row read, and each table replaced whole (decision 0019 §5); or a backfill's slices (§6).
+  if (run.range && run.pipeline) return `a backfill of ${asked}, ${rangeWords(run.range)}`;
   if (run.range) return `${asked}, as a backfill, ${rangeWords(run.range)}`;
   return run.fullRefresh ? `${asked}, as a full refresh` : asked;
 }

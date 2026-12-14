@@ -18,7 +18,7 @@ By the end you will have run Fernhill's `vetbase/daily_visits` again over May 20
 ## Open the grid
 
 :::steps
-1. Open the model: **Build**, then **Pipelines**, then the arrow at the start of the `vetbase` row, **Show the models of vetbase**, then **Edit** beside `vetbase/daily_visits`. Press **Backfill…** in the header. (It is not on a phone. From a pipeline's page, the model's panel has **Run ▾**, then **Backfill…**, and the heading's **Run ▾** has it too: that one opens the pipeline's first model with **Rebuild what reads it, after** ticked and nothing picked.)
+1. Open the model: **Build**, then **Pipelines**, then the arrow at the start of the `vetbase` row, **Show the models of vetbase**, then **Edit** beside `vetbase/daily_visits`. Press **Backfill…** in the header. (It is not on a phone. From a pipeline's page, the model's panel has **Run ▾**, then **Backfill…**, and the heading's **Run ▾** has it too: that one backfills the whole pipeline. See [Backfill a whole pipeline](#backfill-a-whole-pipeline).)
 2. The sheet **Backfill vetbase/daily_visits** opens. It says "Runs the model again over months you pick, oldest first."
 :::
 
@@ -61,6 +61,16 @@ To rebuild what reads the model too, tick **Rebuild what reads it, after**. Each
 2. The console says "Started a backfill of vetbase/daily_visits, 1 month." with **Open the last**. With separate picks it says "Started 2 backfills of vetbase/daily_visits, 2 months. Each waits for the one before."
 3. Open **Operate**, then **Runs**, and set **Kind** to **Models**. The run says "Backfill, 1 to 31 May 2023, by month" and **Succeeded**.
 :::
+
+## Backfill a whole pipeline
+
+A sub-pipeline is a folder of models inside the pipeline's folder. On a pipeline's page, **Run ▾** in the heading has **Backfill…**. It is there when each model of the pipeline and of its sub-pipelines reads only new rows, and all are stored the same way.
+
+The sheet is **Backfill the pipeline *path***. You pick from the grid of its first model. The backfill runs each model of the pipeline and of its sub-pipelines over the days you pick, in one run.
+
+**What it will do** lists the slices, then the models. The models are in groups by pipeline and sub-pipeline, each group with its count. Each model says how often it runs. A model that a pause holds says "Paused with *folder*, so the backfill skips it". The models run in the order they read each other. The row limit of one run holds for each model in each slice. **Rebuild what reads them, after** adds the models outside the pipeline that read its models.
+
+The run's page says "Asked for a backfill of the pipeline revenue and its sub-pipelines", with the range. Its **List** and **Graph** group the model runs by pipeline.
 
 ## The result
 

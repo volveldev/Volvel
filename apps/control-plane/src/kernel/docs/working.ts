@@ -11,6 +11,8 @@ export interface WorkingResource extends ResourceLike {
   revision: number | null;
   /** What is deployed under a draft. */
   deployed?: Record<string, unknown>;
+  /** The path it is deployed at, when a draft renames it: deleting the draft keeps it there (#780). */
+  renamedFrom?: string;
 }
 
 export interface Working {
@@ -61,6 +63,7 @@ export async function workingDocs(db: Db, workspaceId: string): Promise<Working>
       file: one.meta.source && !one.meta.source.generated ? one.meta.source.file : null,
       revision: draft?.revision ?? null,
       ...(draft ? { deployed: one.body } : {}),
+      ...(draft && !draft.deleted && draft.path !== one.path ? { renamedFrom: one.path } : {}),
     });
   }
   for (const draft of drafted.values()) {

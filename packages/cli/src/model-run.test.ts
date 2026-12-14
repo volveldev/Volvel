@@ -527,6 +527,89 @@ test("--pipeline runs every model of a pipeline, and says it is the pipeline's r
   );
 });
 
+test("--pipeline with --from backfills the pipeline and its sub-pipelines, and names them (#797)", async () => {
+  const range = { from: "2026-03-01", to: "2026-03-02", slice: "day" };
+  startReply = {
+    status: 201,
+    body: {
+      pipelineRun: pipelineRun({
+        model: "revenue/daily",
+        models: ["revenue/daily", "revenue/forecast/next"],
+        pipeline: "revenue",
+        range,
+      }),
+    },
+  };
+  const slice = (at: number) => ({ at, from: `2026-03-0${at + 1}`, to: `2026-03-0${at + 1}` });
+  pipelineReads = [
+    {
+      modelRuns: [
+        modelRun("m1", "revenue/daily", "waiting", { slice: slice(0) }),
+        modelRun("m2", "revenue/daily", "waiting", { slice: slice(1) }),
+        modelRun("m3", "revenue/forecast/next", "waiting", { slice: slice(0) }),
+        modelRun("m4", "revenue/forecast/next", "waiting", { slice: slice(1) }),
+      ],
+    },
+  ];
+  const result = await cli([
+    "run",
+    "--pipeline",
+    "revenue",
+    "--from",
+    "2026-03-01",
+    "--until",
+    "2026-03-02",
+    "--no-wait",
+  ]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toEqual({
+    pipeline: "revenue",
+    range: { from: "2026-03-01", to: "2026-03-02" },
+  });
+  expect(result.out).toBe(
+    "Pipeline run pr1: a backfill of the pipeline revenue and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 models: revenue/daily, revenue/forecast/next, 4 runs.",
+  );
+});
+
+test("--pipeline with --check names the sub-pipelines the backfill covers (#797)", async () => {
+  startReply = {
+    status: 200,
+    body: {
+      plan: {
+        range: { from: "2026-03-01", to: "2026-03-02", slice: "day" },
+        slices: 2,
+        most: 366,
+        modelRuns: 4,
+        models: [
+          { path: "revenue/daily", pipeline: "revenue", slices: 2, paused: false, last: null },
+          {
+            path: "revenue/forecast/next",
+            pipeline: "revenue/forecast",
+            slices: 2,
+            paused: true,
+            last: null,
+          },
+        ],
+      },
+    },
+  };
+  const result = await cli([
+    "run",
+    "--pipeline",
+    "revenue",
+    "--from",
+    "2026-03-01",
+    "--until",
+    "2026-03-02",
+    "--check",
+  ]);
+  expect(result.code).toBe(0);
+  expect(result.out.split("\n")[0]).toBe(
+    "Would backfill the pipeline revenue and its sub-pipeline revenue/forecast, 1 to 2 March 2026, by day: 2 slices (at most 366), 4 model runs. Nothing was started.",
+  );
+  expect(result.out).toContain("revenue/forecast/next: 2 slices, paused, so skipped.");
+});
+
 test("--upstream and --pipeline are refused, in words, where they cannot go (#673)", async () => {
   const said = async (args: string[]) => {
     const result = await cli(["run", ...args]);
@@ -549,9 +632,6 @@ test("--upstream and --pipeline are refused, in words, where they cannot go (#67
   expect(await said(["--pipeline", "revenue", "--to", "a"])).toContain(
     "--pipeline and --to cannot be used together",
   );
-  expect(
-    await said(["--pipeline", "revenue", "--from", "2026-03-01", "--until", "2026-03-31"]),
-  ).toContain("--pipeline and --from cannot be used together");
   expect(await said(["--pipeline", "/"])).toContain("--pipeline needs the pipeline's path");
 });
 

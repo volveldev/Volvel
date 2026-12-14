@@ -222,11 +222,20 @@ const pathsWords = (paths: readonly string[]) => {
 export function backfillWords(
   model: string,
   range: BackfillRange,
-  plan: { slices: readonly Slice[]; order: readonly string[]; sliced: readonly string[] },
+  plan: {
+    slices: readonly Slice[];
+    order: readonly string[];
+    sliced: readonly string[];
+    /** `model` is a pipeline's path: a backfill of it and its sub-pipelines (#797). */
+    pipeline?: boolean | undefined;
+    /** The models a pause holds, so it skips them. */
+    paused?: readonly string[] | undefined;
+  },
 ): string {
   const n = plan.slices.length;
   const slices = `${n.toLocaleString("en-US")} ${n === 1 ? "slice" : "slices"} of ${GRAIN_WORDS[range.slice]}`;
   const days = range.from === range.to ? `on ${range.from}` : `from ${range.from} to ${range.to}`;
+  if (plan.pipeline) return pipelineBackfillWords(model, plan, { slices, days });
   const others = plan.sliced.filter((one) => one !== model);
   const once = plan.order.filter((one) => !plan.sliced.includes(one));
   const after = [
@@ -244,3 +253,56 @@ export function backfillWords(
     `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
   ].join(" ");
 }
+
+/** The folder a model is in: its path less its name. Empty at the top. */
+const folderOfPath = (path: string) =>
+  path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+
+/**
+ * A pipeline's backfill in words (#797, decision 0031 §7): the pipeline and its sub-pipelines, the
+ * slices, which models run each slice and which run once, and which a pause skips.
+ */
+function pipelineBackfillWords(
+  pipeline: string,
+  plan: {
+    slices: readonly Slice[];
+    order: readonly string[];
+    sliced: readonly string[];
+    paused?: readonly string[] | undefined;
+  },
+  said: { slices: string; days: string },
+): string {
+  const n = plan.slices.length;
+  const subs = [
+    ...new Set(plan.order.map(folderOfPath).filter((folder) => folder.startsWith(`${pipeline}/`))),
+  ].sort();
+  const what =
+    subs.length === 0
+      ? `the pipeline \`${pipeline}\``
+      : `the pipeline \`${pipeline}\` and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${pathsWords(subs)}`;
+  const paused = new Set(plan.paused ?? []);
+  const sliced = plan.sliced.filter((one) => !paused.has(one));
+  const once = plan.order.filter((one) => !plan.sliced.includes(one) && !paused.has(one));
+  const each = [
+    sliced.length > 0
+      ? `${pathsWords(sliced)} ${sliced.length === 1 ? "runs" : "run"} each slice${sliced.length > 1 ? ", in the order they read each other" : ""}`
+      : "",
+    once.length > 0
+      ? `${pathsWords(once)} ${once.length === 1 ? "runs" : "run"} once, after the last slice of what ${once.length === 1 ? "it reads" : "they read"}`
+      : "",
+  ].filter(Boolean);
+  const skipped = plan.order.filter((one) => paused.has(one));
+  const runs = sliced.length * n + once.length;
+  return [
+    `Backfill ${what} ${said.days}: ${said.slices}, each a run of its own, oldest first, that writes the rows of its days again.`,
+    ...(each.length > 0 ? [`${upperFirst(each.join("; "))}.`] : []),
+    ...(skipped.length > 0
+      ? [
+          `A pause holds ${pathsWords(skipped)}, so the backfill skips ${skipped.length === 1 ? "it" : "them"}.`,
+        ]
+      : []),
+    `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
+  ].join(" ");
+}
+
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

@@ -24,7 +24,9 @@ const ALLOWED: Record<string, number> = {
   // What is at the exact path a data source or connection would be drafted and bound at (#379): a
   // path that holds another kind is refused, never followed.
   "kernel/assistant/binding-tools.ts": 1,
-  "kernel/authoring.ts": 2,
+  // `deleteAt` (#780): what is deployed at the exact path a person deletes. Where nothing is, the
+  // draft there is deleted, and a renamed resource keeps its own path: never followed.
+  "kernel/authoring.ts": 3,
   // The connector declared at a binding's own path, to check the binding against it (#587); and
   // the pool declared there, to name it when a source only workers reach is refused (#593).
   "kernel/data/sources.ts": 2,

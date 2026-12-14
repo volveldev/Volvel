@@ -196,8 +196,18 @@ export function makeDeleteTools(
     if (!found) {
       const draft = await draftAt(asked);
       if (draft && !draft.deleted && draft.kind === kind) {
+        // A draft that renames a deployed one is only a draft here too: the deployed one keeps
+        // its path when the draft is deleted (#780).
+        const was = await db
+          .selectFrom("resource")
+          .select("path")
+          .where("workspace_id", "=", workspace.id)
+          .where("key", "=", draft.key)
+          .executeTakeFirst();
         throw conflict(
-          `The ${word} \`${asked}\` was never deployed: it is only a draft. Delete the draft instead.`,
+          was
+            ? `The ${word} \`${asked}\` is only a draft: it renames \`${was.path}\`. Delete the draft, and \`${was.path}\` stays as it is deployed.`
+            : `The ${word} \`${asked}\` was never deployed: it is only a draft. Delete the draft instead.`,
         );
       }
       throw notFound(`A ${word} \`${asked}\` deployed in \`${workspace.slug}\``);
@@ -212,6 +222,21 @@ export function makeDeleteTools(
       );
     }
     const draft = await draftAt(path);
+    // A draft that renames it is at its new path. Deleting it here would make a second draft of
+    // one resource, which the save refuses (#780): the rename draft is deleted first.
+    if (!draft) {
+      const moved = await db
+        .selectFrom("resource_draft")
+        .select("path")
+        .where("workspace_id", "=", workspace.id)
+        .where("key", "=", resource.key)
+        .executeTakeFirst();
+      if (moved) {
+        throw conflict(
+          `A draft renames the ${word} \`${path}\` to \`${moved.path}\`. Delete that draft first, then delete \`${path}\`.`,
+        );
+      }
+    }
     if (draft?.deleted) {
       throw conflict(
         `A draft already deletes the ${word} \`${path}\`. It is removed when someone deploys it.`,
