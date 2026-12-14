@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { useCurrent } from "./kit/current.ts";
 import {
   FolderPage,
   itemGroups,
@@ -249,7 +250,10 @@ test("New offers Folder first, then the kinds the console makes, each started in
   show(<FolderPage root={root} link={link} path="inventory" editable />);
   fireEvent.click(await screen.findByRole("button", { name: "New" }));
   const items = (await screen.findAllByRole("menuitem")).map((one) => one.textContent);
-  expect(items.slice(0, 3)).toEqual(["Folder", "Flow", "Script"]);
+  expect(items.slice(0, 4)).toEqual(["Folder", "Flow", "Script", "Page"]);
+  expect(newKinds(link, "handbook").find((one) => one.label === "Page")?.href).toBe(
+    `${link}/docs/new?in=handbook`,
+  );
   expect(newKinds(link, "inventory")[0]?.href).toBe(`${link}/flows/new?in=inventory`);
   expect(newKinds(link, "")[0]?.href).toBe(`${link}/flows/new`);
 });
@@ -313,4 +317,109 @@ test("the rules: names, the groups' order, and what a draft deletes", () => {
     "a/f",
     "a/gone",
   ]);
+});
+
+test("a sub-folder or an item that a draft deletes or moves stays, marked as the deploy review says it", async () => {
+  const STOCK = folder("inventory/stock", "Stock", { kinds: { script: count(2) } });
+  const OLD = folder("inventory/old", null, { kinds: { flow: count(1) } });
+  answers[`${api}/folders/inventory?drafts=true`] = () =>
+    Response.json({
+      ...INVENTORY,
+      parents: [],
+      folders: [ORDERS],
+      items: [item("flow", "inventory/reorder")],
+    });
+  answers[`${api}/folders/inventory?`] = () =>
+    Response.json({
+      ...INVENTORY,
+      parents: [],
+      folders: [ORDERS, STOCK, OLD],
+      items: [
+        item("flow", "inventory/reorder"),
+        item("event", "inventory/low", { draft: "rename" }),
+      ],
+    });
+  answers[`${api}/drafts`] = () =>
+    Response.json({
+      items: [
+        // inventory/stock moves to supplies/stock: two renames of one move.
+        {
+          kind: "script",
+          path: "supplies/stock/a",
+          key: "inventory/stock/a",
+          deleted: false,
+          revision: 1,
+          change: "rename",
+          renamedFrom: "inventory/stock/a",
+        },
+        {
+          kind: "script",
+          path: "supplies/stock/b",
+          key: "inventory/stock/b",
+          deleted: false,
+          revision: 1,
+          change: "rename",
+          renamedFrom: "inventory/stock/b",
+        },
+        {
+          kind: "flow",
+          path: "inventory/old/x",
+          key: "inventory/old/x",
+          deleted: true,
+          revision: 1,
+          change: "delete",
+        },
+        {
+          kind: "event",
+          path: "alerts/low",
+          key: "inventory/low",
+          deleted: false,
+          revision: 1,
+          change: "rename",
+          renamedFrom: "inventory/low",
+        },
+      ],
+    });
+  show(<FolderPage root={root} link={link} path="inventory" editable />);
+  const folders = (await screen.findByRole("heading", { name: /^Folders/ })).closest("section");
+  if (!folders) throw new Error("no folders");
+  await waitFor(() => expect(folders.textContent).toContain("Moving to supplies/stock"));
+  expect(within(folders).getByRole("link", { name: "Stock" }).getAttribute("href")).toBe(
+    `${link}/resources/f/supplies/stock`,
+  );
+  // The deleted one has no page in the drafts' view: its name is crossed out, with no link.
+  expect(within(folders).getByText("Removing")).toBeTruthy();
+  expect(within(folders).queryByRole("link", { name: "old" })).toBeNull();
+  expect(within(folders).getByText("old").className).toContain("line-through");
+  // No folder actions on what the drafts take away: its drafts are changed on Deploy.
+  expect(
+    within(folders).queryByRole("button", { name: "Actions for the folder inventory/stock" }),
+  ).toBeNull();
+  // An item that a draft renames out of the folder: marked with its new path, linked there.
+  const events = (await screen.findByRole("heading", { name: /^Events/ })).closest("section");
+  if (!events) throw new Error("no events");
+  expect(events.textContent).toContain("Moving to alerts/low");
+});
+
+test("the palette can pin the folder that is open (#767)", async () => {
+  let pinned: unknown;
+  function Probe() {
+    pinned = useCurrent()?.pin;
+    return null;
+  }
+  show(
+    <>
+      <FolderPage root={root} link={link} path="inventory" editable />
+      <Probe />
+    </>,
+  );
+  await screen.findByRole("heading", { level: 1, name: "Inventory" });
+  await waitFor(() =>
+    expect(pinned).toMatchObject({
+      kind: "folder",
+      ref: "inventory",
+      workspaceId: "w1",
+      title: "Inventory",
+    }),
+  );
 });

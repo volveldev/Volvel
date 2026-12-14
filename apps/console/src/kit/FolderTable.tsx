@@ -259,11 +259,7 @@ export function FolderTable<Row>({
   // The folder actions every folder has (#766): Edit details, Edit icon, Move, Rename, Remove
   // title and description, and Delete folder and everything in it. In a dev workspace, for
   // someone who may write its resources; the workspace is the shell's read, shared.
-  const root = setup.folders.root;
-  const manage = useFolderActions({ root: root ?? "", link: setup.link, onChanged: () => {} });
-  const workspace = useLoad<{ type: string }>(root ?? null);
-  const may = useMay(root ?? null, "resource:write");
-  const managing = workspace.data?.type === "dev" && may("resource:write");
+  const manage = useFolderManage(setup.folders.root, setup.link);
   const [param, setParam] = useUrlParam(setup.param ?? "closed", "");
   const closed = useMemo(() => new Set(param.split(",").filter(Boolean)), [param]);
   // What a person closed while the list is narrowed: forgotten when the narrowing changes.
@@ -329,7 +325,7 @@ export function FolderTable<Row>({
       ? "column"
       : "first";
   const menuOf = (node: FolderNode<Row>) => {
-    const items = folderMenu(node, setup, managing ? manage.menu : undefined);
+    const items = folderMenu(node, setup, manage.menu);
     return items.length > 0 ? (
       <Menu
         label={<MoreHorizontal aria-hidden="true" size={16} />}
@@ -496,7 +492,7 @@ export function FolderTable<Row>({
             ? (row) =>
                 row.type === "item"
                   ? (table.actions?.(row.row) ?? [])
-                  : folderMenu(row.node, setup, managing ? manage.menu : undefined)
+                  : folderMenu(row.node, setup, manage.menu)
             : undefined
         }
         detail={
@@ -507,9 +503,25 @@ export function FolderTable<Row>({
         checked={checked}
         onCheck={onCheck}
       />
-      {managing ? manage.dialogs : null}
+      {manage.dialogs}
     </div>
   );
+}
+
+/**
+ * The folder actions every folder offers (#766), for a screen that draws folders: in a dev
+ * workspace, for someone who may write its resources, `menu` gives them and `dialogs` draws them.
+ * Otherwise there are none. The workspace is the shell's read, shared.
+ */
+export function useFolderManage(
+  root: string | undefined,
+  link: string,
+): { menu: ((folder: FolderInfo) => MenuItem[]) | undefined; dialogs: ReactNode } {
+  const manage = useFolderActions({ root: root ?? "", link, onChanged: () => {} });
+  const workspace = useLoad<{ type: string }>(root ?? null);
+  const may = useMay(root ?? null, "resource:write");
+  const managing = workspace.data?.type === "dev" && may("resource:write");
+  return { menu: managing ? manage.menu : undefined, dialogs: managing ? manage.dialogs : null };
 }
 
 /** The id of a folder's node in a `Tree`: apart from the ids a screen gives its items. */
@@ -523,6 +535,8 @@ export function folderNodes<Row>(
   tree: Tree<Row>,
   itemNode: (row: Row) => TreeNode,
   noun: readonly [string, string],
+  /** A folder's ⋯: `folderMenu`, as a table's folders have it. */
+  menuOf?: (folder: FolderNode<Row>) => MenuItem[],
 ): TreeNode[] {
   const node = (folder: FolderNode<Row>): TreeNode => {
     const Icon = pageIconOf(folder.icon ?? undefined) ?? Folder;
@@ -538,6 +552,19 @@ export function folderNodes<Row>(
           {countWords(folder.count, noun)}
         </span>
       ),
+      ...(menuOf
+        ? {
+            actions: (
+              <Menu
+                label={<MoreHorizontal aria-hidden="true" size={14} />}
+                ariaLabel={`Actions for the folder ${folder.path}`}
+                items={menuOf(folder)}
+                align="end"
+                triggerClassName={MENU_LOOK}
+              />
+            ),
+          }
+        : {}),
       children: [...folder.folders.map(node), ...folder.items.map(itemNode)],
     };
   };

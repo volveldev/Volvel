@@ -31,7 +31,13 @@ import { type ApiError, api, type Loaded, useLoad } from "../api.ts";
 import type { CodeEditorHandle } from "../editor/CodeEditor.tsx";
 import { usePreference } from "../prefs.ts";
 import { Elapsed } from "./Elapsed.tsx";
-import { folderNodeId, folderNodes, useFolders } from "./FolderTable.tsx";
+import {
+  folderMenu,
+  folderNodeId,
+  folderNodes,
+  useFolderManage,
+  useFolders,
+} from "./FolderTable.tsx";
 import { foldersOf, folderTree } from "./folderTree.ts";
 import { count } from "./format.ts";
 import { formatCombo } from "./keys.ts";
@@ -257,6 +263,8 @@ export function TableBrowser({
       })
     : tables.map((table) => ({ table, columns: table.columns, byColumn: false }));
   const queryFolders = useFolders(root, saved ? "query" : null, true);
+  // A folder's ⋯ is the one every screen's folders have (#766): Open folder, then the actions.
+  const manage = useFolderManage(saved ? root : undefined, link);
   // A folder of saved queries is open until it is closed, as every kind's list is (#764): the
   // memory keeps the closed ones, apart from the tables opened.
   const savedFolders = [
@@ -346,6 +354,17 @@ export function TableBrowser({
           : {}),
     }),
     ["query", "queries"],
+    (node) =>
+      folderMenu(
+        node,
+        {
+          folders: queryFolders,
+          pathOf: (one: BrowserQuery) => one.path,
+          noun: ["query", "queries"],
+          link,
+        },
+        manage.menu,
+      ),
   );
 
   const choose = (id: string) => {
@@ -468,6 +487,7 @@ export function TableBrowser({
           Drag a table or column into the SQL.
         </p>
       ) : null}
+      {manage.dialogs}
     </div>
   );
 }

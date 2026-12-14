@@ -10,10 +10,15 @@
   each kind. The search looks through the folder at any depth. The search and the kind filter stay
   in the address.
 - **New starts things in the open folder.** **New** offers **Folder** first, then each kind that
-  the console makes. A new folder is a draft until you add something to it and deploy.
+  the console makes, and **Page** for a page of documentation. A new folder is a draft until you
+  add something to it and deploy.
+- **What a draft deletes or moves stays on the folder page, marked.** A sub-folder or a resource
+  shows "Removing", or "Moving to" and its new path, in the words of the Deploy screen.
+- **You can pin a folder in the palette.** On a folder's page, press Ctrl+K and select
+  **Pin to the palette**.
 - **A folder's ⋯ has the same actions everywhere.** On the folder page and in the folder tree of
-  each kind's screen, it offers **Edit details…**, **Edit icon…**, **Move…** and **Rename…**.
-  **Open folder** on a kind's screen opens the folder page.
+  each kind's screen and in **Saved queries**, it offers **Edit details…**, **Edit icon…**,
+  **Move…** and **Rename…**. **Open folder** on a kind's screen opens the folder page.
 - **You can remove a folder's title and description.** Select **Remove title and description**.
   The folder's `folder.yaml` is deleted when you deploy, and what is in the folder stays.
 - **You can delete a folder and everything in it.** Select **Delete folder and everything in it…**.

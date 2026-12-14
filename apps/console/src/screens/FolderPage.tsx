@@ -14,10 +14,13 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { type ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { useMay } from "../kit/Can.tsx";
+import { Current } from "../kit/current.ts";
 import { type DataColumn, DataTable } from "../kit/DataTable.tsx";
 import { FolderIcon, folderFilePath, useFolderActions } from "../kit/FolderActions.tsx";
 import { folderHref } from "../kit/FolderTable.tsx";
+import type { DraftListed } from "../kit/folderDelete.ts";
 import { byKindOrder, kindCounts, kindGroupTitle, kindNouns } from "../kit/folderKinds.ts";
+import { folderMoveOf } from "../kit/folderMoves.ts";
 import { type FolderInfo, folderFacts, folderOf, folderWords, nameOf } from "../kit/folderTree.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { EmptyCanvas, FilterChips, PageHeader } from "../kit/layout.tsx";
@@ -48,7 +51,15 @@ export interface FolderItem {
   title: string | null;
   ownership: "code" | "ui";
   draft: ItemDraft;
+  /** Shown as deployed while a draft renames it out of this folder: its new path. */
+  movingTo?: string | undefined;
 }
+
+/** Where a sub-folder goes when the drafts are deployed: deleted, or moved (to its new path). */
+export type FolderGoing = { mark: "removing" } | { mark: "moving"; to: string | undefined };
+
+/** A sub-folder as the page shows it: one that the drafts take away stays, marked. */
+export type ShownFolder = FolderInfo & { going?: FolderGoing };
 
 /** `GET …/folders/<path>`: one folder, or with an empty path the top of the workspace. */
 export interface FolderAnswer extends FolderInfo {
@@ -70,10 +81,52 @@ export const itemMark = (draft: ItemDraft): Mark | null =>
 export function shownItems(
   now: readonly FolderItem[],
   deployed: readonly FolderItem[] | undefined,
+  drafts: readonly DraftListed[] = [],
 ): FolderItem[] {
   const keys = new Set(now.map((item) => item.key));
-  const removed = (deployed ?? []).filter((item) => item.draft === "delete" && !keys.has(item.key));
-  return [...now, ...removed];
+  const draftOf = new Map(drafts.map((draft) => [draft.key, draft]));
+  const going = (deployed ?? []).flatMap((item): FolderItem[] => {
+    if (keys.has(item.key)) return [];
+    const draft = draftOf.get(item.key);
+    if (item.draft === "delete" || draft?.deleted) return [{ ...item, draft: "delete" }];
+    // Renamed out of this folder by a draft: it stays here, marked with where it goes.
+    if (draft && draft.path !== item.path)
+      return [{ ...item, draft: "rename", movingTo: draft.path }];
+    return [];
+  });
+  return [...now, ...going];
+}
+
+/**
+ * Where the drafts take a sub-folder that is deployed and is not in the folder as the drafts make
+ * it: the move that a draft renaming something in it belongs to, as the deploy review groups it
+ * (`kit/folderMoves.ts`), or else its deletion.
+ */
+export function folderGoing(folder: string, drafts: readonly DraftListed[]): FolderGoing {
+  let moved = false;
+  for (const draft of drafts) {
+    const from = draft.renamedFrom;
+    if (!from?.startsWith(`${folder}/`) || draft.deleted) continue;
+    moved = true;
+    const move = folderMoveOf(from, draft.path);
+    if (move && (move.from === folder || folder.startsWith(`${move.from}/`))) {
+      return { mark: "moving", to: `${move.to}${folder.slice(move.from.length)}` };
+    }
+  }
+  return moved ? { mark: "moving", to: undefined } : { mark: "removing" };
+}
+
+/** The sub-folders to show: as the drafts make them, then those the drafts take away, marked. */
+export function shownFolders(
+  now: readonly FolderInfo[],
+  deployed: readonly FolderInfo[] | undefined,
+  drafts: readonly DraftListed[],
+): ShownFolder[] {
+  const paths = new Set(now.map((one) => one.path));
+  const gone = (deployed ?? [])
+    .filter((one) => !paths.has(one.path))
+    .map((one) => ({ ...one, going: folderGoing(one.path, drafts) }));
+  return [...now, ...gone];
 }
 
 /** The items in one group for each kind, the groups in the order of the navigation. */
@@ -97,6 +150,8 @@ export function newKinds(link: string, folder: string): { label: string; href: s
   return [
     { label: "Flow", href: `${link}/flows/new${at}` },
     { label: "Script", href: `${link}/scripts/new${at}` },
+    // A page of documentation, started in the folder (the docs editor reads `?in=`, #766).
+    { label: "Page", href: `${link}/docs/new${at}` },
     ...EDITED_KINDS.map((kind) => ({
       label: kindName(kind),
       href: `${link}/resources/new/${kind}${at}`,
@@ -155,6 +210,8 @@ export function FolderPage({
   // Each resource's version, when it changed and where it is defined. Someone who reads only
   // some kinds may not list them: the page still draws, without those columns' values.
   const resources = useLoad<{ items: ResourceRow[] }>(`${root}/resources`);
+  // Where a draft renames what is here: a sub-folder or an item that moves away shows its new path.
+  const draftList = useLoad<{ items: DraftListed[] }>(editable ? `${root}/drafts` : null);
   const may = useMay(root, "resource:write", "trigger:write");
   const writable = editable && may("resource:write");
 
@@ -173,6 +230,7 @@ export function FolderPage({
     void tree.reload();
     void deployedTree.reload();
     void resources.reload();
+    void draftList.reload();
     if (searching) void deep.reload();
   };
   const folder = here.data;
@@ -205,6 +263,7 @@ export function FolderPage({
     }
   }, [folder, path, link]);
 
+  const workspaceId = root.split("/workspaces/")[1] ?? null;
   const title = path === "" ? "All resources" : folder ? folder.title || folder.name : nameOf(path);
   useTitleObject(path === "" ? undefined : title);
 
@@ -273,9 +332,10 @@ export function FolderPage({
     );
   }
 
-  const items = folder ? shownItems(folder.items, asDeployed.data?.items) : [];
+  const draftItems = draftList.data?.items ?? [];
+  const items = folder ? shownItems(folder.items, asDeployed.data?.items, draftItems) : [];
   const ofKind = (one: { kind: string }) => chosen === "all" || one.kind === chosen;
-  const folders = (folder?.folders ?? []).filter(
+  const folders = shownFolders(folder?.folders ?? [], asDeployed.data?.folders, draftItems).filter(
     (one) => chosen === "all" || (one.kinds[chosen]?.total ?? 0) > 0,
   );
 
@@ -432,7 +492,7 @@ export function FolderPage({
         whole
       />
     );
-  } else if (folder.items.length === 0 && folder.folders.length === 0 && items.length === 0) {
+  } else if (folders.length === 0 && items.length === 0 && chosen === "all") {
     body =
       path === "" ? (
         <EmptyCanvas
@@ -479,6 +539,31 @@ export function FolderPage({
   return (
     <section className="flex flex-1 flex-col gap-5" data-folder-page={path}>
       {header}
+      {folder && path !== "" ? (
+        // The palette offers Pin for this folder, and New folder here (#767).
+        <Current
+          object={{
+            heading: "This folder",
+            commands: writable
+              ? [
+                  {
+                    key: "new-folder",
+                    label: "New folder here",
+                    icon: FolderPlus,
+                    run: () => setCreating(true),
+                  },
+                ]
+              : [],
+            pin: {
+              kind: "folder",
+              ref: path,
+              id: folder.key ?? `${workspaceId}:${path}`,
+              workspaceId,
+              title,
+            },
+          }}
+        />
+      ) : null}
       {body}
       {actions.dialogs}
       <NewFolder
@@ -551,7 +636,7 @@ function Contents({
 }: {
   link: string;
   root: string;
-  folders: FolderInfo[];
+  folders: ShownFolder[];
   items: FolderItem[];
   facts: ReturnType<typeof folderFacts>;
   byKey: ReadonlyMap<string, ResourceRow>;
@@ -561,42 +646,67 @@ function Contents({
   /** A search's results: the paths are said whole, as the items come from many folders. */
   whole?: boolean;
 }) {
-  const folderColumns: DataColumn<FolderInfo>[] = [
+  // Where a sub-folder's row leads: its page, or for one a draft moves, its page at the new path.
+  // One that a draft deletes has no page in the drafts' view.
+  const hrefOf = (one: ShownFolder) =>
+    !one.going
+      ? folderHref(link, one.path)
+      : one.going.mark === "moving" && one.going.to
+        ? folderHref(link, one.going.to)
+        : undefined;
+  const folderColumns: DataColumn<ShownFolder>[] = [
     {
       header: "Folder",
-      cell: (one) => (
-        <span className="flex min-w-0 items-start gap-2">
-          <span className="mt-0.5 flex shrink-0">
-            <FolderIcon icon={one.icon} />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <Link
-                to={folderHref(link, one.path)}
-                className="min-w-0 font-medium text-ink no-underline hover:underline [overflow-wrap:anywhere]"
-              >
-                {one.title || one.name}
-              </Link>
-              {facts.draftOnly.has(one.path) || one.empty ? <DraftMark draft="new" /> : null}
-              {!facts.draftOnly.has(one.path) && !one.empty && one.draft ? (
-                <DraftMark draft="changed" />
+      cell: (one) => {
+        const to = hrefOf(one);
+        return (
+          <span className="flex min-w-0 items-start gap-2">
+            <span className="mt-0.5 flex shrink-0">
+              <FolderIcon icon={one.icon} />
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                {one.going?.mark === "removing" || !to ? (
+                  <span
+                    className={`min-w-0 font-medium text-ink-muted [overflow-wrap:anywhere] ${one.going?.mark === "removing" ? "line-through" : ""}`}
+                  >
+                    {one.title || one.name}
+                  </span>
+                ) : (
+                  <Link
+                    to={to}
+                    className="min-w-0 font-medium text-ink no-underline hover:underline [overflow-wrap:anywhere]"
+                  >
+                    {one.title || one.name}
+                  </Link>
+                )}
+                {one.going ? (
+                  <GoingMark going={one.going} />
+                ) : (
+                  <>
+                    {facts.draftOnly.has(one.path) || one.empty ? <DraftMark draft="new" /> : null}
+                    {!facts.draftOnly.has(one.path) && !one.empty && one.draft ? (
+                      <DraftMark draft="changed" />
+                    ) : null}
+                  </>
+                )}
+              </span>
+              {one.title && one.title !== one.path ? (
+                <Mono className="text-meta text-ink-subtle [overflow-wrap:anywhere]">
+                  {whole ? one.path : one.path}
+                </Mono>
               ) : null}
-            </span>
-            {one.title && one.title !== one.path ? (
-              <Mono className="text-meta text-ink-subtle [overflow-wrap:anywhere]">
-                {whole ? one.path : one.path}
-              </Mono>
-            ) : null}
-            {one.description ? (
-              <span className="text-meta text-ink-muted">{one.description}</span>
-            ) : null}
-            {/* What it holds, under its name: a column of its own broke words on a phone. */}
-            <span className="text-meta text-ink-muted">
-              {one.empty ? EMPTY_WORDS : kindCounts(totals(one))}
+              {one.description ? (
+                <span className="text-meta text-ink-muted">{one.description}</span>
+              ) : null}
+              {/* What it holds, under its name: a column of its own broke words on a phone. */}
+              <span className="text-meta text-ink-muted">
+                {one.empty ? EMPTY_WORDS : kindCounts(totals(one))}
+              </span>
             </span>
           </span>
-        </span>
-      ),
+        );
+      },
     },
   ];
   const groups = itemGroups(items);
@@ -610,16 +720,22 @@ function Contents({
               {folders.length}
             </span>
           </h2>
-          <DataTable<FolderInfo>
+          <DataTable<ShownFolder>
             label="Folders"
             framed
             columns={folderColumns}
             rows={folders}
             rowKey={(one) => one.path}
-            href={(one) => folderHref(link, one.path)}
-            onOpen={(one) => navigate(folderHref(link, one.path))}
+            href={hrefOf}
+            onOpen={(one) => {
+              const to = hrefOf(one);
+              if (to) navigate(to);
+            }}
             {...(writable || folders.some((one) => menuOf(one).length > 0)
-              ? { actions: (one: FolderInfo) => menuOf(one) }
+              ? {
+                  // What the drafts take away is changed by its drafts, on Deploy.
+                  actions: (one: ShownFolder) => (one.going ? [] : menuOf(one)),
+                }
               : {})}
             empty={{ title: "No folders" }}
           />
@@ -676,18 +792,24 @@ function ItemGroup({
           <span className="flex min-w-0 flex-col">
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               {item.draft === "delete" ? (
-                <span className="min-w-0 font-medium text-ink-muted line-through [overflow-wrap:anywhere]">
+                <span
+                  className={`min-w-0 font-medium text-ink-muted [overflow-wrap:anywhere] ${item.draft === "delete" ? "line-through" : ""}`}
+                >
                   {item.title || nameOf(item.path)}
                 </span>
               ) : (
                 <Link
-                  to={objectHref(link, item.kind, item.path)}
+                  to={objectHref(link, item.kind, item.movingTo ?? item.path)}
                   className="min-w-0 font-medium text-ink no-underline hover:underline [overflow-wrap:anywhere]"
                 >
                   {item.title || nameOf(item.path)}
                 </Link>
               )}
-              <DraftMark draft={mark} />
+              {item.movingTo !== undefined ? (
+                <GoingMark going={{ mark: "moving", to: item.movingTo }} />
+              ) : (
+                <DraftMark draft={mark} />
+              )}
             </span>
             <Mono className="text-meta text-ink-subtle [overflow-wrap:anywhere]">{item.path}</Mono>
           </span>
@@ -727,7 +849,7 @@ function ItemGroup({
             width: "w-28",
             cell: (item: FolderItem) => {
               const row = byKey.get(item.key);
-              return row && item.draft !== "delete" ? (
+              return row && item.draft !== "delete" && item.movingTo === undefined ? (
                 <ResourceIdentity root={root} link={link} row={row} onDone={reload} />
               ) : null;
             },
@@ -859,5 +981,24 @@ function NewFolder({
         <button type="submit" hidden />
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * The mark of what the drafts take away from this folder, in the deploy review's words:
+ * "Removing", or "Moving to" and the new path.
+ */
+function GoingMark({ going }: { going: FolderGoing }) {
+  if (going.mark === "removing") return <DraftMark draft="removed" />;
+  return (
+    <DraftMark draft="changed">
+      {going.to ? (
+        <>
+          Moving to <span className="font-mono">{going.to}</span>
+        </>
+      ) : (
+        "Moving"
+      )}
+    </DraftMark>
   );
 }

@@ -31,19 +31,21 @@ Its items come in one group for each kind, with the kind's name and count. The g
 
 At the top of the workspace, the folders come first, then the resources that are in no folder. The breadcrumb names the folder by its title.
 
+On a folder's page, the command palette (:kbd[Ctrl] :kbd[K]) offers **Pin to the palette**, which keeps the folder at the top of the palette. In a dev workspace, it also offers **New folder here**.
+
 ## Controls
 
 | Control | What it does |
 | --- | --- |
 | **Find a resource**, or **Find in** and the folder's title (its box says "Find by title, path or kind") | Keeps the folders under this one, at any depth, whose title or path matches what you type. It also keeps the resources under this folder whose title, path, kind or folder title matches. A word matches as typed or spelled nearly so. "*N* of *M*" says how many show. If nothing matches, the page says "No resources match “*text*”" with **Clear**. |
 | **Kind** chips | **All**, and one chip for each kind in the folder or under it, with its count. A chip keeps the groups of that kind, and the sub-folders that hold it. |
-| **New** | A menu. **Folder** makes a folder in this one. The kinds that the console makes follow: **Flow**, **Script**, **Connection**, **Connection group**, **Variable**, **Event**, **Schedule**, **Trigger** and **Data source**. A new resource starts in the open folder. Shown in a dev workspace, with `resource:write`. |
+| **New** | A menu. **Folder** makes a folder in this one. The kinds that the console makes follow: **Flow**, **Script**, **Page**, **Connection**, **Connection group**, **Variable**, **Event**, **Schedule**, **Trigger** and **Data source**. A new resource, or a new page of documentation, starts in the open folder. Shown in a dev workspace, with `resource:write`. |
 | **⋯** of a folder | The folder's actions. See [A folder's actions](#a-folders-actions). The page has one for its own folder, and each sub-folder has one. |
 | **Rename** on an item | Gives the resource a new path, as a draft. See [the resource editor](resource-editor). Shown in a dev workspace. |
 
 ## A folder's actions
 
-The **⋯** of a folder is the same on this page and in the folder tree of each kind's screen, such as **Flows** or **Scripts**. In a dev workspace, with `resource:write`, it has these actions, in this order:
+The **⋯** of a folder is the same on this page, in the folder tree of each kind's screen, such as **Flows** or **Scripts**, and in **Saved queries** on **Queries**. In a dev workspace, with `resource:write`, it has these actions, in this order:
 
 | Action | What it does |
 | --- | --- |
@@ -69,6 +71,6 @@ Nothing changes until you deploy the drafts. On [the Deploy screen](../operate/r
 | A folder that is not there | "There is no folder *path*", with **Open All resources**. A person also sees this for a folder that holds nothing they can read. |
 | An empty draft folder | "Nothing is in this folder", with "Empty. Add something to it before you deploy it." |
 | No resources in the workspace | "No resources yet". |
-| A draft | A folder or a resource that a draft makes is marked "Draft, never deployed". One that a draft changes is marked "Draft". One that a draft deletes is marked "Removing", with its title crossed out. |
+| A draft | A folder or a resource that a draft makes is marked "Draft, never deployed". One that a draft changes is marked "Draft". One that a draft deletes is marked "Removing", with its title crossed out. A sub-folder or a resource that a draft moves out of the folder is marked "Moving to" and its new path, and its title opens it there. These are the words of the Deploy screen. A sub-folder that the drafts take away has no actions. |
 
 In a production workspace the page shows what is deployed. **New** and the folder actions are not shown.
