@@ -16,6 +16,7 @@ export type RecentKind =
   | "trigger"
   | "schedule"
   | "app"
+  | "folder"
   | "run"
   | "flow_run"
   | "pipeline_run";
@@ -44,6 +45,9 @@ export function openedAt(
   path: string,
   query?: string | null,
 ): { kind: RecentKind; ref: string } | undefined {
+  // A folder's page (decision 0031): kept by the folder's own path.
+  const folder = /^\/t\/[^/]+\/workspaces\/[^/]+\/resources\/f\/(.+?)\/?$/.exec(path);
+  if (folder) return { kind: "folder", ref: decodeURIComponent(folder[1] as string) };
   const queries = /^\/t\/[^/]+\/workspaces\/[^/]+\/queries\/?$/.exec(path);
   if (queries) return query ? { kind: "query", ref: query } : undefined;
   const edited = /^\/t\/[^/]+\/workspaces\/[^/]+\/resources\/edit\/(trigger|schedule)\/(.+)$/.exec(

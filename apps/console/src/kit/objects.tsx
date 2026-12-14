@@ -20,6 +20,9 @@ export type EditedKind = (typeof EDITED_KINDS)[number];
 export const isEditedKind = (kind: string): kind is EditedKind =>
   (EDITED_KINDS as readonly string[]).includes(kind);
 
+/** The folder page of a folder (#766, decision 0031 section 10): `…/resources/f/<folder>`. */
+export const folderHref = (link: string, path: string) => `${link}/resources/f/${encodeURI(path)}`;
+
 /**
  * Where a thing lives in the console, by its kind and path: the page that is
  * its home. Every path, name and version shown anywhere links here.
@@ -66,9 +69,9 @@ export function objectHref(link: string, kind: string, path: string): string {
     // A pipeline opens its page (decision 0028). So does its file from before 0.13.
     case "pipeline":
       return `${link}/pipelines/p/${at}`;
-    // A folder's file (decision 0031, `<folder>/folder`) opens its folder's page (#766).
+    // A folder's file (decision 0031), at `<folder>/folder`, opens its folder's page.
     case "folder":
-      return `${link}/resources/f/${encodeURI(path.replace(/\/folder$/, ""))}`;
+      return folderHref(link, path.replace(/\/folder$/, ""));
     case "doc":
       return `${link}/docs/${at}`;
     // A dashboard the workspace keeps opens by its path, as its draft has no ID.

@@ -68,6 +68,7 @@ import { useWorkspaceTerms } from "../../help/glossary.tsx";
 import { useBrand } from "../../kit/brand.tsx";
 import { useNeeds } from "../../kit/Can.tsx";
 import { putOnDraftNow, readDraft } from "../../kit/draftApi.ts";
+import { foldersAbove } from "../../kit/folderTree.ts";
 import { listOf } from "../../kit/format.ts";
 import { IconPicker, isSiteIcon, SiteIcon } from "../../kit/IconPicker.tsx";
 import { useShortcut } from "../../kit/keys.ts";
@@ -76,7 +77,7 @@ import { PageHeader } from "../../kit/PageHeader.tsx";
 import { removeWords } from "../../kit/RemoveDraftButton.tsx";
 import { Code } from "../../kit/status.tsx";
 import { useTitleObject } from "../../kit/title.ts";
-import { navigate } from "../../router.tsx";
+import { navigate, useUrlParam } from "../../router.tsx";
 import {
   appFoldersOf,
   appFor,
@@ -197,12 +198,34 @@ export function Docs({
   // Changing it draws the tree afresh: every folder closed, or every folder open again.
   const [treeKey, setTreeKey] = useState({ n: 0, open: true });
   const rows = useMemo(() => (list.data ? rowsOf(list.data) : []), [list.data]);
+  // A folder asked for by the address (a breadcrumb's folder, #767): with no page open, the tree
+  // is opened at it, marks it and scrolls it into view, as a kind's folder tree does.
+  const [asked] = useUrlParam("folder");
+  const at = path ? undefined : asked?.replace(/\/+$/, "") || undefined;
+  const drawn = list.data !== undefined;
+  // Drawn afresh for each folder asked for, so one closed before opens.
+  useEffect(() => {
+    if (at) setTreeKey((before) => ({ ...before, n: before.n + 1 }));
+  }, [at]);
+  useEffect(() => {
+    if (!at || !drawn) return;
+    const frame = requestAnimationFrame(() =>
+      document
+        .querySelector(`[data-tree-id="${CSS.escape(folderId(at))}"]`)
+        ?.scrollIntoView({ block: "center" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [at, drawn]);
 
   if (list.error) return <ErrorState error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Pending of={list} />;
   const data = list.data;
   const first = data.pages.find((page) => page.state !== "removed");
-  const chosen = data.pages.find((page) => page.path === path) ?? (path ? undefined : first);
+  const atRow = at ? findRow(rows, folderId(at)) : undefined;
+  // At a folder: its own page, if it has one; else none, and the tree is where to choose.
+  const chosen = at
+    ? atRow?.page
+    : (data.pages.find((page) => page.path === path) ?? (path ? undefined : first));
   const pending = pendingOf(data);
   const changes = pending.count;
 
@@ -593,11 +616,13 @@ export function Docs({
     setEditing({ kind, parent });
   }
 
-  const selected = chosen
-    ? chosen.path.endsWith("/index")
-      ? folderId(chosen.path.slice(0, -"/index".length))
-      : chosen.path
-    : undefined;
+  const selected = at
+    ? folderId(at)
+    : chosen
+      ? chosen.path.endsWith("/index")
+        ? folderId(chosen.path.slice(0, -"/index".length))
+        : chosen.path
+      : undefined;
 
   return (
     <section className="flex flex-col gap-5">
@@ -689,7 +714,9 @@ export function Docs({
                 key={treeKey.n}
                 label="Pages"
                 nodes={nodes}
-                {...(treeKey.open ? {} : { defaultExpanded: [] })}
+                {...(treeKey.open
+                  ? {}
+                  : { defaultExpanded: at ? [...foldersAbove(`${at}/`), at].map(folderId) : [] })}
                 {...(selected ? { selected } : {})}
                 {...(editable
                   ? { canDrag: canGrab, canDrop: canMove, onMove: move, onRename: rename }
@@ -724,6 +751,10 @@ export function Docs({
               editable={editable}
               reload={list.reload}
             />
+          ) : at && !atRow ? (
+            <Notice tone="attention">
+              There is no folder at {at}. Choose a page from the list.
+            </Notice>
           ) : path ? (
             <Notice tone="attention">There is no page at {path}. Choose one from the list.</Notice>
           ) : (

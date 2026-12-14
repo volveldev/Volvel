@@ -346,16 +346,17 @@ test("pressing an area of the rail shows its sections and goes nowhere", () => {
 
 test("inside anything an editor has open, the section before it is a link back to its list", () => {
   // One address for each kind of editor the console has (`EDITORS` in nav.ts).
-  const open: [path: string, section: string, list: string][] = [
-    ["flows/edit/orders/handle", "Flows", "flows"],
-    ["flows/new", "Flows", "flows"],
-    ["scripts/edit/orders/check", "Scripts", "scripts"],
-    ["screens/home", "App Builder", "screens"],
-    ["extensions/mailer/new", "Extensions", "extensions"],
-    ["resources/edit/table/loans", "All resources", "resources"],
-    ["dashboards/0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee", "Dashboards", "dashboards"],
+  // The last is where a phone's one link back leads: the folder it is in, else the section.
+  const open: [path: string, section: string, list: string, back: string][] = [
+    ["flows/edit/orders/handle", "Flows", "flows", "orders"],
+    ["flows/new", "Flows", "flows", "Flows"],
+    ["scripts/edit/orders/check", "Scripts", "scripts", "orders"],
+    ["screens/home", "App Builder", "screens", "App Builder"],
+    ["extensions/mailer/new", "Extensions", "extensions", "Extensions"],
+    ["resources/edit/table/loans", "All resources", "resources", "All resources"],
+    ["dashboards/0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee", "Dashboards", "dashboards", "Dashboards"],
   ];
-  for (const [path, section, list] of open) {
+  for (const [path, section, list, phoneBack] of open) {
     const at = `/t/t1/workspaces/w2/${path}`;
     expect(whereIs(at, false).editor, at).toBe(true);
     show(
@@ -366,14 +367,76 @@ test("inside anything an editor has open, the section before it is a link back t
     const crumbs = screen.getByRole("navigation", { name: "Where you are" });
     const back = within(crumbs).getByRole("link", { name: section });
     expect(back.getAttribute("href"), at).toBe(`/t/t1/workspaces/w2/${list}`);
-    // And on a phone, where there is no room for the section, a way back in its place.
-    expect(
-      within(crumbs)
-        .getByRole("link", { name: `Back to ${section}` })
-        .getAttribute("href"),
-    ).toBe(`/t/t1/workspaces/w2/${list}`);
+    // And on a phone, where there is no room for the trail, one link back in its place: to the
+    // folder it is in, or its section.
+    const backTo = within(crumbs).getByRole("link", { name: /^Back to / });
+    expect(backTo.getAttribute("aria-label"), at).toBe(`Back to ${phoneBack}`);
     cleanup();
   }
+});
+
+test("the trail names each folder by its title, links it, folds a long one, and says the path in a tooltip (#767)", async () => {
+  answers["/api/v1/tenants/t1/workspaces/w2/folders?drafts=true"] = {
+    items: [
+      { path: "handbook", title: "Fernhill handbook" },
+      { path: "handbook/front-desk", title: "Front desk" },
+      { path: "handbook/front-desk/checking-in", title: "Checking in" },
+      { path: "inventory", title: "Inventory" },
+    ],
+  };
+  const ws = "/t/t1/workspaces/w2";
+  show(
+    <Shell me={me} path={`${ws}/flows/edit/inventory/reorder`} tenantId="t1" onSignOut={() => {}}>
+      <p>Screen</p>
+    </Shell>,
+  );
+  let crumbs = screen.getByRole("navigation", { name: "Where you are" });
+  // The folder by its title, leading to the Flows tree opened at it; the flow by its name.
+  const inventory = await within(crumbs).findByRole("link", { name: "Inventory" });
+  expect(inventory.getAttribute("href")).toBe(`${ws}/flows?folder=inventory`);
+  expect(inventory.getAttribute("title")).toBe("inventory");
+  const here = within(crumbs).getByText("reorder");
+  expect(here.getAttribute("aria-current")).toBe("page");
+  expect(here.getAttribute("title")).toBe("inventory/reorder");
+  // On a phone, one link back: to the folder.
+  expect(within(crumbs).getByRole("link", { name: "Back to Inventory" }).getAttribute("href")).toBe(
+    `${ws}/flows?folder=inventory`,
+  );
+  cleanup();
+
+  // A page three folders down: the first crumb and the last two are kept, and the folders
+  // between fold into "…", which opens a menu of them.
+  show(
+    <Shell
+      me={me}
+      path={`${ws}/docs/handbook/front-desk/checking-in/arrivals`}
+      tenantId="t1"
+      onSignOut={() => {}}
+    >
+      <p>Screen</p>
+    </Shell>,
+  );
+  crumbs = screen.getByRole("navigation", { name: "Where you are" });
+  await within(crumbs).findByRole("link", { name: "Checking in" });
+  const folders = [...crumbs.querySelectorAll("[data-crumb-folder]")];
+  expect(folders.map((one) => one.textContent)).toEqual([
+    "Fernhill handbook",
+    "Front desk",
+    "Checking in",
+  ]);
+  // The first two are folded: shown only in the menu of "…".
+  expect(folders.map((one) => one.className.includes("xl:flex"))).toEqual([false, false, true]);
+  const fold = crumbs.querySelector("[data-crumb-fold]") as HTMLElement;
+  expect(fold.className).toContain("xl:flex");
+  fireEvent.click(within(fold).getByRole("button", { name: "2 more folders" }));
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((one) => one.textContent),
+  ).toEqual(["Fernhill handbook", "Front desk"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Front desk" }));
+  expect(`${location.pathname}${location.search}`).toBe(`${ws}/docs?folder=handbook%2Ffront-desk`);
 });
 
 test("the search box names the shortcut for this computer, not a Mac's (SHL-04)", () => {

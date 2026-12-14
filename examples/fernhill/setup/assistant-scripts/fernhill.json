@@ -1587,6 +1587,56 @@
           "output": 40
         }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in inventory",
+      "events": [
+        { "type": "tool_call", "name": "list_resources", "input": { "query": "Inventory" } },
+        { "type": "usage", "input": 1900, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in inventory",
+      "events": [
+        {
+          "type": "text",
+          "text": "Inventory (`inventory`) holds what keeps the clinics stocked: the flow `inventory/reorder` that orders a low line, the event `inventory/low` that starts it, the schedule `inventory/half-hourly` that checks the stock, the variable `inventory/approval-threshold`, and the scripts the flow runs, such as `inventory/check` and `inventory/quote`.\n\nTo move or rename the folder, open its folder page and select Move in its menu. I do not move folders myself."
+        },
+        { "type": "usage", "input": 3100, "output": 80 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in the phone assistant folder",
+      "events": [
+        { "type": "tool_call", "name": "list_resources", "input": { "query": "Phone assistant" } },
+        { "type": "usage", "input": 1900, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in the phone assistant folder",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_resource",
+          "input": { "path": "{{list_resources.folders.0.file}}" }
+        },
+        { "type": "usage", "input": 2600, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in the phone assistant folder",
+      "events": [
+        {
+          "type": "text",
+          "text": "Phone assistant (`agent`) holds the scripts the phone line calls: `agent/find-client`, `agent/clinic-day` and `agent/low-stock`. Its title comes from its folder file, `agent/folder`."
+        },
+        { "type": "usage", "input": 3000, "output": 48 }
+      ]
     }
   ]
 }

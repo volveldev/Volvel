@@ -65,6 +65,33 @@ beforeEach(() => {
           ],
         });
       }
+      if (q === "nothing-here") return json({ items: [] });
+      if (q === "inventory") {
+        return json({
+          items: [
+            {
+              kind: "folder",
+              id: "f1",
+              ref: "inventory",
+              path: "inventory",
+              workspaceId: W,
+              workspaceSlug: "dev",
+              title: "Inventory",
+              hint: "Stock at each clinic",
+            },
+            {
+              kind: "flow",
+              id: "r3",
+              ref: "inventory/reorder",
+              path: "inventory/reorder",
+              workspaceId: W,
+              workspaceSlug: "dev",
+              title: "Reorder stock",
+              hint: "In Inventory",
+            },
+          ],
+        });
+      }
       if (q === "zeta") {
         const one = (kind: string, ref: string) => ({
           kind,
@@ -437,6 +464,8 @@ test("w-builder 1: the link of every kind of Recent item opens what it names", a
     ["doc", "guide/start"],
     ["variable", "region"],
     ["data_source", "crm"],
+    // A folder, by its own path, opens its folder page (decision 0031).
+    ["folder", "inventory/stock"],
   ] as const) {
     const href = pageOf(T, named(kind, ref));
     expect(openedAt(href), kind).toEqual({ kind, ref });
@@ -466,4 +495,52 @@ test("p31 fc: Start flow offers only a flow that has been deployed, as Run scrip
   fireEvent.keyDown(box, { key: "Enter" });
   await screen.findByText("orders/intake");
   expect(screen.queryByText("orders/draft-only")).toBeNull();
+});
+
+test("a folder is found by its title, with its path beside, and opens its folder page (decision 0031)", async () => {
+  palette();
+  type("inventory");
+  await screen.findByText("Inventory");
+  const [folder, flow] = screen.getAllByRole("option");
+  expect(folder?.textContent).toContain("Folder");
+  // The title, then the path in the code face beside it.
+  expect(folder?.querySelector("[data-path]")?.textContent).toBe("inventory");
+  expect(flow?.textContent).toContain("Reorder stock");
+  expect(flow?.querySelector("[data-path]")?.textContent).toBe("inventory/reorder");
+  // Its folder's title first in what is said of it.
+  expect(flow?.textContent).toContain("In Inventory");
+  press("Enter");
+  expect(location.pathname).toBe(`/t/${T}/workspaces/${W}/resources/f/inventory`);
+});
+
+test("a recent or a pinned folder keeps its title and path, and ⌘P pins a folder", async () => {
+  palette();
+  type("inventory");
+  await screen.findByText("Inventory");
+  press("p", { ctrlKey: true });
+  expect(JSON.parse(localStorage.getItem(`vx-pref:palette.pins:${T}`) ?? "[]")).toEqual([
+    expect.objectContaining({
+      kind: "folder",
+      ref: "inventory",
+      title: "Inventory",
+      path: "inventory",
+    }),
+  ]);
+  type("");
+  expect(await screen.findByText("Pinned")).toBeTruthy();
+  const pinned = screen.getAllByRole("option")[0];
+  expect(pinned?.textContent).toContain("Inventory");
+  expect(pinned?.querySelector("[data-path]")?.textContent).toBe("inventory");
+});
+
+test("a search with no match says so and offers the search of All resources (POLISH-001)", async () => {
+  palette();
+  type("nothing-here");
+  const offer = await screen.findByRole("option", { name: /Search All resources/ });
+  expect(screen.getAllByText("Nothing matches “nothing-here”.").length).toBeGreaterThan(0);
+  expect(offer.getAttribute("aria-selected")).toBe("true");
+  press("Enter");
+  expect(`${location.pathname}${location.search}`).toBe(
+    `/t/${T}/workspaces/${W}/resources?q=nothing-here`,
+  );
 });

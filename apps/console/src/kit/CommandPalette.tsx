@@ -50,7 +50,7 @@ import {
 } from "./keys.ts";
 import { useDelayed } from "./LoadState.tsx";
 import { moveActive } from "./listbox.ts";
-import { objectHref } from "./objects.tsx";
+import { folderHref, objectHref } from "./objects.tsx";
 import { type OwnedIn, ownedInWord } from "./ownership.ts";
 import { SCOPES, SHORTCUTS, type ShortcutId } from "./shortcuts.ts";
 import { Truncate } from "./Truncate.tsx";
@@ -73,7 +73,9 @@ export interface Found {
   workspaceSlug: string | null;
   title: string;
   hint: string | null;
-  /** For a model: where it is kept (#485). */
+  /** A resource's path, or a folder's own: shown beside its title when it has one. */
+  path?: string | undefined;
+  /** For a model or a folder: where it is kept (#485). */
   keptIn?: OwnedIn | undefined;
 }
 
@@ -81,6 +83,10 @@ export interface Found {
 interface Item {
   key: string;
   label: string;
+  /** A path, in the code face beside the label, when the label is a title (decision 0031). */
+  path?: string | undefined;
+  /** The label is a path itself, without a title: in the code face. */
+  mono?: boolean | undefined;
   where?: string | undefined;
   icon?: LucideIcon | undefined;
   section: string;
@@ -95,6 +101,8 @@ interface Item {
 /** The section of a failed search's Try again: first, with what failed said above it. */
 const FAILED_SECTION = "Search";
 const FAILED = "The search failed. What is typed may still be there; try again.";
+/** Said above the search of All resources, when nothing matches. */
+const nothingMatches = (text: string) => `Nothing matches “${text}”.`;
 
 const KIND_ICON: Record<string, LucideIcon> = {
   script: FileCode2,
@@ -186,6 +194,9 @@ export function pageOf(tenantId: string, found: Found): string {
   if (found.kind === "end_user") return `/t/${tenantId}/end-users?user=${found.id}`;
   const ws = `/t/${tenantId}/workspaces/${found.workspaceId}`;
   switch (found.kind) {
+    // A folder is found by its own path, and opens its folder page (decision 0031).
+    case "folder":
+      return folderHref(ws, found.ref);
     // Its page, where its runs, schedule and source are; ⌘↵ runs it, and Edit is one press there.
     case "script":
       return `${ws}/scripts/${found.ref}`;
@@ -207,7 +218,6 @@ export function pageOf(tenantId: string, found: Found): string {
     case "event":
     case "model":
     case "pipeline":
-    case "folder":
       return objectHref(ws, found.kind, found.ref);
     case "pipeline_run":
       return `${ws}/pipeline-runs/${found.id}`;
@@ -667,6 +677,8 @@ export function CommandPalette({
       return {
         key: `${section}-${one.kind}-${one.id}`,
         label: one.title,
+        path: one.path && one.path !== one.title ? one.path : undefined,
+        mono: one.path !== undefined && one.path === one.title,
         where: [
           KIND_LABEL[one.kind] ?? one.kind,
           one.keptIn ? ownedInWord(one.keptIn) : undefined,
@@ -689,6 +701,7 @@ export function CommandPalette({
           workspaceId: one.workspaceId,
           workspaceSlug: one.workspaceSlug,
           title: one.title,
+          ...(one.path ? { path: one.path } : {}),
         },
       };
     };
@@ -790,10 +803,36 @@ export function CommandPalette({
 
   // Lines grouped by section, in the sections' order. A failed search offers Try again first: an
   // option, so the arrows reach it and Enter asks again, with the focus kept in the search.
+  // Nothing matches: the search of All resources is offered, as an option the arrows reach.
+  const unmatched =
+    !failure &&
+    !searching &&
+    items.length === 0 &&
+    !picking &&
+    text !== "" &&
+    (mode === "all" || mode === "resources") &&
+    Boolean(tenantId && workspaceId);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `close` only calls `onClose`
   const ordered = useMemo(() => {
     const sorted = [...items].sort(
       (a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section),
     );
+    if (unmatched) {
+      return [
+        {
+          key: "search-resources",
+          label: `Search All resources for “${text}”`,
+          icon: Search,
+          section: FAILED_SECTION,
+          open: () => {
+            close();
+            navigate(
+              `/t/${tenantId}/workspaces/${workspaceId}/resources?q=${encodeURIComponent(text)}`,
+            );
+          },
+        },
+      ];
+    }
     if (!failure) return sorted;
     const retry: Item = {
       key: "search-again",
@@ -803,7 +842,7 @@ export function CommandPalette({
       open: () => setAgain((count) => count + 1),
     };
     return [retry, ...sorted];
-  }, [items, failure]);
+  }, [items, failure, unmatched, text, tenantId, workspaceId]);
 
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -866,7 +905,7 @@ export function CommandPalette({
           </label>
           {/* A listbox holds options only: a failed search is said here, and shown in the list. */}
           <p role="alert" className="sr-only">
-            {failure ? FAILED : ""}
+            {failure ? FAILED : unmatched ? nothingMatches(text) : ""}
           </p>
           <div
             id="command-results"
@@ -880,7 +919,7 @@ export function CommandPalette({
               <p className="m-0 px-3 py-6 text-center text-ink-muted">Searching…</p>
             ) : ordered.length === 0 ? (
               <p className="m-0 px-3 py-6 text-center text-ink-muted">
-                {text ? `Nothing matches “${text}”.` : "Type to find something."}
+                {text ? nothingMatches(text) : "Type to find something."}
               </p>
             ) : (
               groupsOf(ordered).map(([section, members]) => {
@@ -895,6 +934,11 @@ export function CommandPalette({
                     >
                       {section}
                     </div>
+                    {section === FAILED_SECTION && unmatched ? (
+                      <p className="m-0 mx-2 mb-1 px-3 py-2 text-body-sm text-ink-muted">
+                        {nothingMatches(text)}
+                      </p>
+                    ) : null}
                     {section === FAILED_SECTION && failure ? (
                       <p className="m-0 mx-2 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control bg-danger-soft px-3 py-2 text-body-sm text-danger">
                         <span>{FAILED}</span>
@@ -932,9 +976,20 @@ export function CommandPalette({
                             />
                           ) : null}
                           {/* The name keeps its room; what it is, and where, gives way. */}
-                          <Truncate mode="middle" className="max-w-[75%] shrink-0">
+                          <Truncate
+                            mode="middle"
+                            className={`${item.path ? "max-w-[50%]" : "max-w-[75%]"} shrink-0 ${item.mono ? "font-mono text-code" : ""}`}
+                          >
                             {item.label}
                           </Truncate>
+                          {item.path ? (
+                            <span
+                              data-path=""
+                              className="min-w-0 max-w-[40%] shrink truncate font-mono text-code-sm text-ink-muted"
+                            >
+                              {item.path}
+                            </span>
+                          ) : null}
                           {item.where ? (
                             <span className="min-w-0 flex-1 truncate text-meta text-ink-subtle">
                               {item.where}

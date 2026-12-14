@@ -1,22 +1,102 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { matcher, rank } from "@volvel/markup/fuzzy";
+import { FOLDER_KIND, folderOfFilePath, PIPELINE_KIND } from "@volvel/manifest";
+import { matcher, rank, rankPlaced } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
+import type { Db } from "../kernel/audit.js";
 import { runIdMatch } from "../kernel/execution/run-id.js";
 import { TAG_PATTERN } from "../kernel/execution/runs.js";
-import { READ_PERMISSION } from "../kernel/folders.js";
+import { folderOf, READ_PERMISSION } from "../kernel/folders.js";
 import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { keptInOf } from "../kernel/resources.js";
 import { pipelineRunTitleText } from "../kernel/run-title.js";
-import { listOf, nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
+import { escapeLike, listOf, nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
 import { Id, NoContent, NullableString } from "./shared.js";
 
 /** What each kind of resource is read with, as the folder tree reads it (#761). */
 const READ = READ_PERMISSION;
 const KINDS = Object.keys(READ);
+/** A folder's file names a folder and is found as the folder, not as an item (decision 0031). */
+const isFolderFileKind = (kind: string) => kind === FOLDER_KIND || kind === PIPELINE_KIND;
+const ITEM_KINDS = KINDS.filter((kind) => !isFolderFileKind(kind));
+/** How many of what is in a recent folder are looked at to see whether the member reads one. */
+const RECENT_FOLDER_LOOK = 50;
+/** How many folders found by title have what is in them found by that title too. */
+const FOLDERS_BY_TITLE = 20;
 const RUN_KINDS = ["run", "flow_run", "pipeline_run"];
+
+/** A folder, as search finds it: from its file when it has one. */
+interface Place {
+  workspaceId: string;
+  path: string;
+  /** Its file's ID. */
+  id: string | null;
+  title: string | null;
+  description: string | null;
+  keptIn: "repository" | "console" | null;
+}
+
+const placeKey = (workspaceId: string, path: string) => `${workspaceId}\n${path}`;
+
+/** Every folder a path is in, from the top: `a`, `a/b` for `a/b/c`. */
+function foldersAbove(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+/**
+ * The folders of a tenant that have a file, by workspace and path, with what the file says. A
+ * pipeline's file deployed before 0.13 is at the folder's own path.
+ */
+async function folderPlaces(
+  db: Db,
+  tenantId: string,
+  workspaceId?: string,
+): Promise<Map<string, Place>> {
+  const files = await db
+    .selectFrom("resource")
+    .select([
+      "id",
+      "workspace_id",
+      "kind",
+      "path",
+      "title",
+      "ownership",
+      "meta",
+      sql<string | null>`body->>'description'`.as("description"),
+    ])
+    .where("tenant_id", "=", tenantId)
+    .where("kind", "in", [FOLDER_KIND, PIPELINE_KIND])
+    .$if(workspaceId !== undefined, (select) =>
+      select.where("workspace_id", "=", workspaceId as string),
+    )
+    .execute();
+  const places = new Map<string, Place>();
+  for (const file of files) {
+    const path = file.kind === PIPELINE_KIND ? file.path : folderOfFilePath(file.path);
+    if (!path || path.startsWith("core/")) continue;
+    places.set(placeKey(file.workspace_id, path), {
+      workspaceId: file.workspace_id,
+      path,
+      id: file.id,
+      title: file.title || null,
+      description: file.description || null,
+      keptIn: keptInOf({
+        ownership: file.ownership,
+        meta: file.meta as { keptIn?: string } | null,
+      }),
+    });
+  }
+  return places;
+}
+
+/** Whether `test` holds for any of `items`, asked one at a time. */
+async function someAsync<T>(items: readonly T[], test: (item: T) => Promise<boolean>) {
+  for (const item of items) if (await test(item)) return true;
+  return false;
+}
 /** What each kind of run is read with, by its table, with the column its path is in. */
 const RUN_READ: Record<string, { permission: string; path: string }> = {
   run: { permission: "run:read", path: "script_path" },
@@ -26,21 +106,37 @@ const RUN_READ: Record<string, { permission: string; path: string }> = {
 
 const Result = Type.Object({
   kind: Type.String({
-    description: "A resource's kind, `run`, `flow_run`, `pipeline_run`, `member` or `end_user`.",
+    description:
+      "A resource's kind, `folder` for a folder (decision 0031), `run`, `flow_run`, `pipeline_run`, `member` or `end_user`.",
   }),
   id: Type.String(),
-  ref: Type.String({ description: "A resource's path, or a run's or a person's ID." }),
+  ref: Type.String({
+    description: "A resource's or a folder's path, or a run's or a person's ID.",
+  }),
   workspaceId: Type.Union([Id, Type.Null()]),
   workspaceSlug: NullableString,
-  title: Type.String(),
+  title: Type.String({
+    description: "What people read: a resource's or a folder's title, else its path.",
+  }),
   hint: Type.Union([Type.String(), Type.Null()], {
     description:
-      "More about it: a run's status, a person's email address, a resource's description.",
+      "More about it: a run's status, a person's email address, or for a resource or a folder, the folder it is in by its title (`In Inventory`) and its description.",
   }),
+  path: Type.Optional(
+    Type.String({ description: "A resource's path, or a folder's own path (`inventory`)." }),
+  ),
+  folder: Type.Optional(
+    Type.String({ description: 'The folder a resource or a folder is in, `""` at the top.' }),
+  ),
+  folderTitle: Type.Optional(
+    Type.Union([Type.String(), Type.Null()], {
+      description: "The title of that folder's `folder.yaml`, when it has one.",
+    }),
+  ),
   keptIn: Type.Optional(
     Type.Union([Type.Literal("repository"), Type.Literal("console")], {
       description:
-        "For a model or a folder's file: where it is kept, in the repository when it was last deployed from there (#485).",
+        "For a model or a folder: where it, or the folder's file, is kept, in the repository when it was last deployed from there (#485).",
     }),
   ),
 });
@@ -85,7 +181,7 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Find resources, runs and people by name",
           description:
-            "Resources by path (`#`), runs, flow runs and model runs by ID, an ID's first 8 or " +
+            "Resources and folders by title, path or the title of a folder they are in (`#`), runs, flow runs and model runs by ID, an ID's first 8 or " +
             "more characters, its last 8 (as Runs shows it) or a tag (`>`), and with `people`, members and end users by name or email (`@`). " +
             "Only what the caller may read; the current workspace first.",
           tags: ["identity"],
@@ -124,6 +220,10 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           workspaceSlug: string | null;
           title: string;
           hint: string | null;
+          path?: string;
+          folder?: string;
+          folderTitle?: string | null;
+          keptIn?: "repository" | "console";
         }[] = [];
 
         if (query.only === "people") {
@@ -240,45 +340,157 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (query.only === "runs") return { items: items.slice(0, limit) };
         }
 
-        // Resources by path, as typed or spelled nearly so: the database narrows them, and they are
-        // ranked as the console matches (#733), this workspace first.
+        // Resources and folders by title, path and the titles of the folders they are in, as
+        // typed or spelled nearly so (decision 0031, section 11): the database narrows them, and
+        // they are ranked by the one rule of `@volvel/markup/fuzzy` (#733), this workspace first.
         const current = query.workspace ?? "00000000-0000-0000-0000-000000000000";
-        const near = nearSearch(q, ["path"]);
+        const places = await folderPlaces(db, params.t);
+        // The folders whose titles match: what is in them is found by those titles too.
+        const titled = rankPlaced(
+          q,
+          [...places.values()].filter((one) => one.title),
+          (one) => ({ title: one.title, path: "" }),
+        ).slice(0, FOLDERS_BY_TITLE);
+        const near = nearSearch(q, ["path", "title"]);
+        const inTitled = titled.map(
+          (one) =>
+            sql<boolean>`(workspace_id = ${one.workspaceId}::uuid and path like ${`${escapeLike(one.path)}/%`})`,
+        );
         const candidates = await sql<{
           id: string;
           workspace_id: string;
           kind: string;
           path: string;
+          title: string | null;
           description: string | null;
           ownership: string;
           meta: { keptIn?: string } | null;
         }>`
-          select id, workspace_id, kind, path, body->>'description' as description, ownership, meta from resource
-          where tenant_id = ${params.t} and kind in (${sql.join(KINDS)}) and ${near.where}
+          select id, workspace_id, kind, path, title, body->>'description' as description, ownership, meta
+          from resource
+          where tenant_id = ${params.t} and kind in (${sql.join(ITEM_KINDS)})
+            and path not like 'core/%'
+            and (${sql.join([near.where, ...inTitled], sql` or `)})
           order by ${near.closeness} desc, (workspace_id = ${current}::uuid) desc, length(path), path
           limit ${SEARCH_CANDIDATES}
         `.execute(db);
-        const rows = hereFirst(rank(q, candidates.rows, ["path"]), current);
-        for (const row of rows) {
-          if (items.length >= limit) break;
+        type Row = (typeof candidates.rows)[number];
+        const titleOf = (workspaceId: string, folder: string) =>
+          places.get(placeKey(workspaceId, folder))?.title ?? null;
+        const titlesAbove = (workspaceId: string, path: string) =>
+          foldersAbove(path)
+            .map((folder) => titleOf(workspaceId, folder))
+            .filter(Boolean)
+            .join(" ");
+        // The folders: those with a file, and those the candidates are in. Listed before the
+        // resources, so a folder and a resource at its path that match alike keep the folder first.
+        const folders = new Map<string, Place>();
+        for (const one of places.values()) folders.set(placeKey(one.workspaceId, one.path), one);
+        for (const row of candidates.rows) {
+          for (const folder of foldersAbove(row.path)) {
+            const key = placeKey(row.workspace_id, folder);
+            if (!folders.has(key)) {
+              folders.set(key, {
+                workspaceId: row.workspace_id,
+                path: folder,
+                id: null,
+                title: null,
+                description: null,
+                keptIn: null,
+              });
+            }
+          }
+        }
+        type Candidate = { folder: Place } | { resource: Row };
+        const all: Candidate[] = [
+          ...[...folders.values()].map((folder) => ({ folder })),
+          ...candidates.rows.map((resource) => ({ resource })),
+        ];
+        const workspaceOf = (one: Candidate) =>
+          "folder" in one ? one.folder.workspaceId : one.resource.workspace_id;
+        const ranked = rankPlaced(q, all, (one) =>
+          "folder" in one
+            ? {
+                title: one.folder.title,
+                path: one.folder.path,
+                folderTitles: titlesAbove(one.folder.workspaceId, one.folder.path),
+              }
+            : {
+                title: one.resource.title,
+                path: one.resource.path,
+                folderTitles: titlesAbove(one.resource.workspace_id, one.resource.path),
+              },
+        );
+        const ordered = [
+          ...ranked.filter((one) => workspaceOf(one) === current),
+          ...ranked.filter((one) => workspaceOf(one) !== current),
+        ];
+        const readableRow = async (row: Row) => {
           const permission = READ[row.kind] as string;
-          const readable =
+          return (
             (await may(permission, row.workspace_id)) ||
             (row.kind === "interface" && (await may("resource:read", row.workspace_id))) ||
             // Someone bound to the resource alone may still read it.
-            (await may(permission, row.workspace_id, row.id));
-          if (!readable) continue;
+            (await may(permission, row.workspace_id, row.id))
+          );
+        };
+        /** "In Inventory": the folder a path is in, by its title, as the hint's first words. */
+        const placeWords = (workspaceId: string, path: string, more: string | null) => {
+          const folder = folderOf(path);
+          const words = [
+            folder ? `In ${titleOf(workspaceId, folder) ?? folder}` : null,
+            more || null,
+          ].filter(Boolean);
+          return words.length > 0 ? words.join(" · ") : null;
+        };
+        for (const one of ordered) {
+          if (items.length >= limit) break;
+          if ("folder" in one) {
+            const folder = one.folder;
+            // A folder is shown to whoever reads the workspace's resources, or reads a resource
+            // in it that the search found.
+            const readable =
+              (await may("resource:read", folder.workspaceId)) ||
+              (await someAsync(
+                candidates.rows.filter(
+                  (row) =>
+                    row.workspace_id === folder.workspaceId &&
+                    row.path.startsWith(`${folder.path}/`),
+                ),
+                readableRow,
+              ));
+            if (!readable) continue;
+            const parent = folderOf(folder.path);
+            items.push({
+              kind: "folder",
+              id: folder.id ?? `${folder.workspaceId}:${folder.path}`,
+              ref: folder.path,
+              path: folder.path,
+              workspaceId: folder.workspaceId,
+              workspaceSlug: slugOf.get(folder.workspaceId) ?? null,
+              title: folder.title ?? folder.path,
+              folder: parent,
+              folderTitle: parent ? titleOf(folder.workspaceId, parent) : null,
+              hint: placeWords(folder.workspaceId, folder.path, folder.description),
+              ...(folder.keptIn ? { keptIn: folder.keptIn } : {}),
+            });
+            continue;
+          }
+          const row = one.resource;
+          if (!(await readableRow(row))) continue;
+          const folder = folderOf(row.path);
           items.push({
             kind: row.kind,
             id: row.id,
             ref: row.path,
+            path: row.path,
             workspaceId: row.workspace_id,
             workspaceSlug: slugOf.get(row.workspace_id) ?? null,
-            title: row.path,
-            hint: row.description,
-            ...(row.kind === "model" || row.kind === "folder" || row.kind === "pipeline"
-              ? { keptIn: keptInOf(row) }
-              : {}),
+            title: row.title || row.path,
+            folder,
+            folderTitle: folder ? titleOf(row.workspace_id, folder) : null,
+            hint: placeWords(row.workspace_id, row.path, row.description),
+            ...(row.kind === "model" ? { keptIn: keptInOf(row) } : {}),
           });
         }
         // Secrets are kept apart from resources, and only their names are found: the list that
@@ -314,7 +526,10 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       ref: Type.String(),
       workspaceId: Id,
       workspaceSlug: Type.String(),
-      title: Type.String(),
+      title: Type.String({ description: "Its title, else its path or a run's name." }),
+      path: Type.Optional(
+        Type.String({ description: "A resource's path, or a folder's own path." }),
+      ),
       visitedAt: Type.String(),
     });
 
@@ -379,9 +594,40 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             });
             continue;
           }
+          if (row.kind === FOLDER_KIND) {
+            // A folder is there while something is in it (decision 0031): kept by its path.
+            const inside = await db
+              .selectFrom("resource")
+              .select(["id", "kind"])
+              .where("workspace_id", "=", row.workspace_id)
+              .where("path", "like", `${escapeLike(row.ref)}/%`)
+              .limit(RECENT_FOLDER_LOOK)
+              .execute();
+            if (inside.length === 0) continue;
+            const readable =
+              (await may("resource:read", row.workspace_id)) ||
+              (await someAsync(
+                inside.filter((one) => !isFolderFileKind(one.kind)),
+                async (one) => may(READ[one.kind] ?? "resource:read", row.workspace_id, one.id),
+              ));
+            if (!readable) continue;
+            const file = (await folderPlaces(db, query.tenant, row.workspace_id)).get(
+              placeKey(row.workspace_id, row.ref),
+            );
+            items.push({
+              kind: row.kind,
+              ref: row.ref,
+              workspaceId: row.workspace_id,
+              workspaceSlug: row.slug,
+              title: file?.title ?? row.ref,
+              path: row.ref,
+              visitedAt: row.visited_at.toISOString(),
+            });
+            continue;
+          }
           const resource = await db
             .selectFrom("resource")
-            .select("id")
+            .select(["id", "title"])
             .where("workspace_id", "=", row.workspace_id)
             .where("kind", "=", row.kind)
             .where("path", "=", row.ref)
@@ -399,7 +645,9 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ref: row.ref,
             workspaceId: row.workspace_id,
             workspaceSlug: row.slug,
-            title: row.ref,
+            // Its own title when it has one, with its path beside (decision 0031, section 11).
+            title: resource.title || row.ref,
+            path: row.ref,
             visitedAt: row.visited_at.toISOString(),
           });
         }

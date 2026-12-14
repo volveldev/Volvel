@@ -491,6 +491,17 @@ beforeAll(async () => {
     [{ type: "text", text: "The page is drafted." }],
   );
   say(
+    "title the inventory folder",
+    callOf("call_folder", "draft_resource", {
+      kind: "folder",
+      // A folder's own path is taken to mean its file, `inventory/folder`.
+      path: "inventory",
+      title: "Inventory",
+      body: { description: "Stock at each clinic.", icon: "package", order: ["reorder"] },
+    }),
+    [{ type: "text", text: "The folder's file is drafted." }],
+  );
+  say(
     "a stock dashboard",
     callOf("call_dashboard", "draft_resource", {
       kind: "dashboard",
@@ -1056,6 +1067,24 @@ describe("draft_resource: any kind with a draft", () => {
     expect(board.diff.reaches).toBeUndefined();
     expect((await decide("bea", other, board.id)).status).toBe(200);
     expect((await alice.get(`${ws()}/drafts/ops/stock`)).body.kind).toBe("dashboard");
+  }, 60_000);
+
+  test("a folder's file: its title, description, icon and order, linked to its folder's page (decision 0031)", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "title the inventory folder")).events);
+    expect(action.diff).toMatchObject({
+      kind: "folder",
+      file: "inventory/folder.yaml",
+      link: `/t/${tenant}/workspaces/${dev}/resources/f/inventory`,
+    });
+    expect(action.summary).toContain("folder file `inventory/folder`");
+    expect((await decide("bea", id, action.id)).status).toBe(200);
+    const saved = (await alice.get(`${ws()}/drafts/inventory/folder`)).body;
+    expect(saved).toMatchObject({
+      kind: "folder",
+      title: "Inventory",
+      body: { description: "Stock at each clinic.", icon: "package", order: ["reorder"] },
+    });
   }, 60_000);
 
   test("someone who may write only interfaces is offered those kinds alone, and another is never proposed", async () => {

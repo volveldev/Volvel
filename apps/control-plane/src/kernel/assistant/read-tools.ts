@@ -17,6 +17,10 @@ import { type JSONValue, leanSchema } from "@volvel/assistant";
 import { isRelayed } from "@volvel/db";
 import {
   type BundleManifest,
+  FOLDER_KIND,
+  folderFilePath,
+  folderOfFilePath,
+  PIPELINE_KIND,
   platformKinds,
   renderResourceFiles,
   sourceUser,
@@ -46,6 +50,7 @@ import { badRequest, forbiddenBecause, GuidedRefusal, HttpError, notFound } from
 import { redact } from "../execution/redact.js";
 import { listRuns, readableRun, runLogLines, shownPayloads } from "../execution/run-view.js";
 import { flowRunDetail, listFlowRuns } from "../flows/run-view.js";
+import { placeOf as folderPlaceOf, folderTitles } from "../folders.js";
 import { draftManifest } from "../git.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
@@ -71,6 +76,12 @@ export const NO_WORKER_GUIDANCE =
 const UNASKED = new Set(["created_at", "updated_at"]);
 /** The most resources, tables, runs and flow runs one list gives. */
 export const LIST_MAX = 200;
+
+/** Every folder a path is in, from the top: `a`, `a/b` for `a/b/c`. */
+function foldersAbove(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+}
 /** The most runs or flow runs one list gives, and how many it gives when not told. */
 export const RUNS_MAX = 50;
 export const RUNS_DEFAULT = 20;
@@ -539,7 +550,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "list_resources",
       effect: "read",
-      description: `Lists what is deployed in the workspace: scripts, flows, tables, apps, pages and the rest, each with its path, kind, title, may (run or start) when the person may run or start it here, whether the console or a repository manages it, and whether a draft is waiting to change it. Drafts of things not deployed yet are listed too. At most ${LIST_MAX}.`,
+      description: `Lists what is deployed in the workspace: scripts, flows, tables, apps, pages and the rest, each with its path, kind, title, folder, may (run or start) when the person may run or start it here, whether the console or a repository manages it, and whether a draft is waiting to change it. Drafts not deployed yet and folders are listed too. At most ${LIST_MAX}.`,
       inputSchema: object({
         kind: {
           type: "string",
@@ -549,7 +560,8 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         query: {
           type: "string",
           maxLength: 100,
-          description: "Only those whose path or title holds these letters, in any case.",
+          description:
+            "Only those whose path, title or folder's title holds these letters, in any case.",
         },
       }),
       call: async (input) => {
@@ -575,9 +587,22 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           workspace.id === current?.id
             ? await startable(caller, at(workspace), deployed)
             : new Set<string>();
+        // Each folder's title, as the drafts will make it (decision 0031, section 11).
+        const titles = await folderTitles(kernel.db, workspace.id, { drafts: true });
+        const isFile = (one: { kind: string }) =>
+          one.kind === FOLDER_KIND || one.kind === PIPELINE_KIND;
+        const placed = (path: string) => {
+          const place = folderPlaceOf(path, titles);
+          return place.folder === ""
+            ? {}
+            : {
+                folder: place.folder,
+                ...(place.folderTitle ? { folderTitle: place.folderTitle } : {}),
+              };
+        };
         const items = [
           ...deployed
-            .filter((row) => !row.path.startsWith("core/"))
+            .filter((row) => !row.path.startsWith("core/") && !isFile(row))
             .map((row) => {
               const draft = draftOf.get(row.key);
               return {
@@ -585,32 +610,69 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                 kind: row.kind,
                 ...(runnable.has(row.id) ? { may: row.kind === "script" ? "run" : "start" } : {}),
                 ...(row.title ? { title: row.title } : {}),
+                ...placed(row.path),
                 managedIn: row.ownership === "ui" ? "console" : "repository",
                 draft: draft ? (draft.deleted ? "removes it" : "changes it") : "none",
               };
             }),
           ...drafts
-            .filter((draft) => !keys.has(draft.key) && !draft.deleted)
+            .filter((draft) => !keys.has(draft.key) && !draft.deleted && !isFile(draft))
             .map((draft) => ({
               path: draft.path,
               kind: draft.kind,
               ...(draft.title ? { title: draft.title } : {}),
+              ...placed(draft.path),
               managedIn: "console",
               draft: "new: not deployed yet",
             })),
-        ]
+        ];
+        // The folders of what is listed, and those a file names: a folder is said by its title
+        // with its path, and its file is read and drafted at `<folder>/folder`.
+        const files = new Set(
+          [...deployed, ...drafts.filter((draft) => !draft.deleted)]
+            .filter(isFile)
+            .map((one) => (one.kind === PIPELINE_KIND ? one.path : folderOfFilePath(one.path)))
+            .filter((one): one is string => one !== undefined),
+        );
+        const folderPaths = new Set<string>();
+        for (const item of items) {
+          for (const folder of foldersAbove(item.path)) folderPaths.add(folder);
+        }
+        if (kind === undefined) for (const folder of files) folderPaths.add(folder);
+        const holds = (text: string | null | undefined) =>
+          query !== undefined && (text ?? "").toLowerCase().includes(query);
+        const titlesAbove = (path: string) =>
+          foldersAbove(path).map((folder) => titles.get(folder) ?? null);
+        const folders = [...folderPaths]
+          .filter((path) => !path.startsWith("core/"))
+          .map((path) => ({
+            path,
+            ...(titles.get(path) ? { title: titles.get(path) as string } : {}),
+            ...(files.has(path) ? { file: folderFilePath(path) } : {}),
+          }))
+          .filter(
+            (folder) =>
+              query === undefined ||
+              holds(folder.path) ||
+              holds(folder.title) ||
+              titlesAbove(folder.path).some(holds),
+          )
+          .sort((a, b) => a.path.localeCompare(b.path));
+        const found = items
           .filter(
             (item) =>
               query === undefined ||
-              item.path.toLowerCase().includes(query) ||
-              (item.title ?? "").toLowerCase().includes(query),
+              holds(item.path) ||
+              holds(item.title) ||
+              titlesAbove(item.path).some(holds),
           )
           .sort((a, b) => a.path.localeCompare(b.path));
         return fitList(
           {
             workspace: workspace.slug,
-            resources: items.slice(0, LIST_MAX),
-            ...(items.length > LIST_MAX ? { more: true } : {}),
+            ...(folders.length > 0 ? { folders: folders.slice(0, LIST_MAX) } : {}),
+            resources: found.slice(0, LIST_MAX),
+            ...(found.length > LIST_MAX || folders.length > LIST_MAX ? { more: true } : {}),
           },
           "resources",
         ) as unknown as JSONValue;

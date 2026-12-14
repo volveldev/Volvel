@@ -272,12 +272,18 @@ export function score(query: string, text: string): number {
   return scoreWords(wordsOf(query), [prepare(text)]);
 }
 
-function scoreWords(words: string[], texts: Prepared[]): number {
+function scoreWords(
+  words: string[],
+  texts: Prepared[],
+  weights?: readonly number[] | undefined,
+): number {
   if (words.length === 0) return 1;
   let total = 0;
   for (const word of words) {
     let best = 0;
-    for (const text of texts) best = Math.max(best, wordOrPartsScore(word, text));
+    texts.forEach((text, at) => {
+      best = Math.max(best, wordOrPartsScore(word, text) * (weights?.[at] ?? 1));
+    });
     if (best === 0) return 0;
     total += best;
   }
@@ -299,15 +305,21 @@ const textOf = <T>(item: T, field: Field<T>): string => {
 
 /**
  * A matcher for one query, to be asked of many items: the query is folded once. Gives each item's
- * score, 0 for no match.
+ * score, 0 for no match. `weights`, one for each field, scales what a match in that field scores
+ * (1 when left out): a word counts for the field where it scores most once weighed.
  */
-export function matcher<T>(query: string, fields: readonly Field<T>[]): (item: T) => number {
+export function matcher<T>(
+  query: string,
+  fields: readonly Field<T>[],
+  weights?: readonly number[],
+): (item: T) => number {
   const words = wordsOf(query);
   if (words.length === 0) return () => 1;
   return (item) =>
     scoreWords(
       words,
       fields.map((field) => prepare(textOf(item, field))),
+      weights,
     );
 }
 
@@ -315,8 +327,13 @@ export function matcher<T>(query: string, fields: readonly Field<T>[]): (item: T
  * The items that match a query, best first; of two that score the same, the one first in `items`
  * first. For a list shown as search results. An empty query gives every item in its order.
  */
-export function rank<T>(query: string, items: readonly T[], fields: readonly Field<T>[]): T[] {
-  const scoreOf = matcher(query, fields);
+export function rank<T>(
+  query: string,
+  items: readonly T[],
+  fields: readonly Field<T>[],
+  weights?: readonly number[],
+): T[] {
+  const scoreOf = matcher(query, fields, weights);
   if (wordsOf(query).length === 0) return [...items];
   const scored: { item: T; score: number; at: number }[] = [];
   items.forEach((item, at) => {
@@ -325,6 +342,46 @@ export function rank<T>(query: string, items: readonly T[], fields: readonly Fie
   });
   scored.sort((a, b) => b.score - a.score || a.at - b.at);
   return scored.map((one) => one.item);
+}
+
+/**
+ * How much a match in the title of a folder that a thing is in counts, beside a match in the
+ * thing's own title or its path, which count the same (decision 0031, section 11). Less, so that
+ * "inventory" finds the folder titled Inventory first, then what is in it: the folder matches by
+ * its own title and path (1.99), `inventory/reorder` by a part of its path (1.85), and a thing
+ * found only by its folder's title scores at most 1.99 × 0.8 = 1.59.
+ */
+export const FOLDER_TITLE_WEIGHT = 0.8;
+
+/** A thing in the workspace's folders, as search finds it (decision 0031, section 11). */
+export interface Placed {
+  /** Its own title, when it has one. */
+  title?: string | null | undefined;
+  /** Its path; a folder's own path for a folder. */
+  path: string;
+  /** The titles of the folders it is in, from the top, joined by spaces. */
+  folderTitles?: string | null | undefined;
+}
+
+const PLACED_WEIGHTS = [1, 1, FOLDER_TITLE_WEIGHT];
+const placedFields = <T>(place: (item: T) => Placed): Field<T>[] => [
+  (item) => place(item).title,
+  (item) => place(item).path,
+  (item) => place(item).folderTitles,
+];
+
+/**
+ * The one rule for finding things in folders, for every search that shows them (POLISH-002): a
+ * title and a path weigh the same, and the titles of the folders it is in weigh
+ * {@link FOLDER_TITLE_WEIGHT}. Gives a thing's score, 0 for no match.
+ */
+export function placedMatcher<T>(query: string, place: (item: T) => Placed): (item: T) => number {
+  return matcher(query, placedFields(place), PLACED_WEIGHTS);
+}
+
+/** The things that match a query by {@link placedMatcher}, best first, as {@link rank} orders. */
+export function rankPlaced<T>(query: string, items: readonly T[], place: (item: T) => Placed): T[] {
+  return rank(query, items, placedFields(place), PLACED_WEIGHTS);
 }
 
 /**

@@ -47,6 +47,7 @@ import {
   useCommandKey,
 } from "./kit/CommandPalette.tsx";
 import { ErrorBoundary } from "./kit/ErrorBoundary.tsx";
+import { type FolderInfo, folderFacts } from "./kit/folderTree.ts";
 import { formatCombo, isMac, openShortcuts, useShortcut } from "./kit/keys.ts";
 import { LiveIndicator } from "./kit/LiveIndicator.tsx";
 import { useWide, WIDE } from "./kit/layout.tsx";
@@ -55,6 +56,14 @@ import { OperatorMark, OperatorStrip } from "./kit/OperatorStrip.tsx";
 import { ReadOnlyStrip } from "./kit/ReadOnly.tsx";
 import { EnvTag, StatePill, Tag } from "./kit/status.tsx";
 import { pageTitle, useNamedObject } from "./kit/title.ts";
+import {
+  type Crumb,
+  folderCrumbHref,
+  folderCrumbs,
+  foldTrail,
+  objectLabel,
+  placeAt,
+} from "./kit/trail.ts";
 import { useBleeding } from "./kit/workbench.ts";
 import {
   AREA_ICON,
@@ -471,40 +480,62 @@ function ReleasePath({ counts }: { counts: WorkspaceCounts }) {
 }
 
 /**
- * The end of the breadcrumb: the section, and what is open in it. The last
- * crumb is the page itself; the section before it leads back to its list.
+ * The end of the breadcrumb: the section, the folders what is open is in, by their titles
+ * (decision 0031, section 11), and what is open. The last crumb is the page itself; each before it
+ * is a link. Every screen's trail is this one (POLISH-013).
+ *
+ * - From 1280 px, a trail of four or more keeps the first crumb and the last two, and folds the
+ *   folders between into "…", which opens a menu of them (`foldTrail`). When room is short, the
+ *   section and the folders are cut first.
+ * - Below 1280 px the header has the workspace and its state too, so the trail is one link back,
+ *   to the folder it is in or else the section, and what is open.
+ * - A folder's crumb says its path in a tooltip, and so does the open object's.
  */
 function Crumbs({
   section,
   href,
   object,
+  objectPath,
+  folders = [],
 }: {
   section: string;
   href: string | undefined;
   object: string | undefined;
+  /** The open object's path, in its tooltip. */
+  objectPath?: string | undefined;
+  folders?: readonly Crumb[];
 }) {
   const sep = <ChevronRight aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />;
+  const parent = folders.at(-1);
+  const back = parent
+    ? { to: parent.href, label: parent.label }
+    : href
+      ? { to: href, label: section }
+      : undefined;
+  const { folded } = foldTrail<Crumb | string>([section, ...folders, object ?? ""]);
+  const isFolded = (crumb: Crumb) => folded.includes(crumb);
+  const linkLook =
+    "truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline";
   return (
     <ol className="m-0 flex min-w-0 list-none items-center gap-1.5 p-0">
-      {object && href ? (
-        // On a phone there is room for what is open and a way back to its list.
-        <li className="flex items-center md:hidden">
+      {object && back ? (
+        // Below 1280 px there is room for what is open and a way back to where it is.
+        <li className="flex items-center xl:hidden">
           <Link
-            to={href}
-            aria-label={`Back to ${section}`}
+            to={back.to}
+            aria-label={`Back to ${back.label}`}
             className="flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-surface hover:text-ink"
           >
             <ChevronLeft aria-hidden="true" size={16} />
           </Link>
         </li>
       ) : null}
-      <li className={`min-w-0 items-center gap-1.5 ${object ? "hidden md:flex" : "flex"}`}>
+      <li
+        className={`min-w-[2.5rem] shrink-[2] items-center gap-1.5 ${object ? "hidden xl:flex" : "flex"}`}
+      >
         {sep}
         {object && href ? (
-          <Link
-            to={href}
-            className="truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline"
-          >
+          <Link to={href} className={linkLook}>
             {section}
           </Link>
         ) : (
@@ -513,10 +544,37 @@ function Crumbs({
           </span>
         )}
       </li>
+      {folded.length > 0 ? (
+        <li data-crumb-fold="" className="hidden shrink-0 items-center gap-1.5 xl:flex">
+          {sep}
+          <Menu
+            label={<span aria-hidden="true">…</span>}
+            ariaLabel={`${folded.length} more ${folded.length === 1 ? "folder" : "folders"}`}
+            items={(folded as Crumb[]).map((crumb) => ({
+              label: crumb.label,
+              onSelect: () => navigate(crumb.href),
+            }))}
+            triggerClassName="flex h-5 items-center rounded-control border border-line-control px-1.5 text-ink-muted hover:bg-surface hover:text-ink"
+          />
+        </li>
+      ) : null}
+      {folders.map((crumb) => (
+        <li
+          key={crumb.path}
+          data-crumb-folder={crumb.path}
+          className={`min-w-[2.5rem] items-center gap-1.5 ${isFolded(crumb) ? "hidden" : "hidden xl:flex"}`}
+        >
+          {sep}
+          <Link to={crumb.href} title={crumb.path} className={`max-w-48 ${linkLook}`}>
+            {crumb.label}
+          </Link>
+        </li>
+      ))}
       {object ? (
-        <li className="flex min-w-0 items-center gap-1.5">
-          <span className="hidden md:flex">{sep}</span>
-          <span aria-current="page" className="truncate font-medium" title={object}>
+        // What is open gives way last.
+        <li className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-1.5">
+          <span className="hidden xl:flex">{sep}</span>
+          <span aria-current="page" className="truncate font-medium" title={objectPath ?? object}>
             {object}
           </span>
         </li>
@@ -789,6 +847,7 @@ export function Shell({
   );
   const workspace = workspaces.data?.items.find((candidate) => candidate.id === workspaceId);
   const [openedQuery] = useQueryValue("query");
+  const [openedFolder] = useQueryValue("folder");
   const opened = openedAt(path, openedQuery);
   useRecordRecent(tenantId ?? undefined, workspaceId ?? undefined, opened?.kind, opened?.ref);
   const wsCounts = useLoad<WorkspaceCounts>(
@@ -907,6 +966,25 @@ export function Shell({
     opened?.ref ??
     (fresh ? `New ${fresh[1]}` : undefined) ??
     (unnamed && /^[0-9a-f-]{36}$/.test(unnamed) ? "…" : unnamed);
+  // The folders what is open is in, by their titles (decision 0031, section 11).
+  const place = workspaceId ? placeAt(path, openedQuery, openedFolder) : undefined;
+  const inFolders = Boolean(place && (place.folder || place.path.includes("/")));
+  const folderAnswer = useLoad<{ items: FolderInfo[] }>(
+    inFolders && workspace
+      ? `/tenants/${tenantId}/workspaces/${workspaceId}/folders${workspace.type === "dev" ? "?drafts=true" : ""}`
+      : null,
+  );
+  const facts = useMemo(
+    () => folderFacts(folderAnswer.data?.items, undefined),
+    [folderAnswer.data],
+  );
+  const folderTrail =
+    place && workspaceId
+      ? folderCrumbs(place, facts, (folder) =>
+          folderCrumbHref(`/t/${tenantId}/workspaces/${workspaceId}`, where.section ?? "", folder),
+        )
+      : [];
+  const shownObject = place ? objectLabel(place, named, facts) : object;
   const title = pageTitle([
     object,
     here ?? AREA_LABEL[where.area],
@@ -1193,7 +1271,8 @@ export function Shell({
                 <>
                   <Link
                     to={`/t/${tenantId}`}
-                    className="hidden truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline min-[1440px]:inline"
+                    // The tenant's name gives way before where the person is.
+                    className="hidden min-w-[3rem] shrink-[4] truncate text-ink-muted no-underline underline-offset-2 hover:text-ink hover:underline min-[1440px]:inline"
                   >
                     {tenant?.name ?? "Tenant"}
                   </Link>
@@ -1259,7 +1338,15 @@ export function Shell({
                       </span>
                     </span>
                   ) : null}
-                  {here ? <Crumbs section={here} href={sectionHref} object={object} /> : null}
+                  {here ? (
+                    <Crumbs
+                      section={here}
+                      href={sectionHref}
+                      object={shownObject}
+                      objectPath={place?.path}
+                      folders={folderTrail}
+                    />
+                  ) : null}
                 </>
               ) : tenantId ? (
                 <>
