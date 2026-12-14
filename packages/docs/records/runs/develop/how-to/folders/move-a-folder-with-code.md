@@ -27,6 +27,13 @@
 - The list of the console's review has 17 lines, `volvel pull` lists 9: the review also lists lines that name a resource the console keeps (`inventory/reorder`). The page quotes each as it is.
 - On **Deploy**, the drafts that change the code-defined interfaces `screens/operations` and `screens/performance` say that they move with their folder; they do not. Filed as #830. The page quotes the words of a moved script only.
 
+## Run again for #829 (2026-12-14)
+
+- On a throwaway instance (http://localhost:8828) seeded by `examples/fernhill/setup/setup.mjs`, `inventory` was moved to `stock` (`POST …/drafts/batch {move}`) and deployed (version 5). In a scratch copy of `examples/fernhill`, with no `.platform/pulled.json`, `volvel pull --tenant fernhill --workspace sandbox` listed the 18 lines as the page shows them, then the five files of `platform/inventory/` as `moved in the console to stock/…. Delete this file`, and exited 1. The docs folder files were not listed.
+- `volvel pull … --force` said `removed  platform/inventory/…` for the five files. A third pull exited 0 and listed the lines again.
+- The review (`GET …/move-effects/inventory?to=stock`, before the move) listed 17 lines. The pull lists those 17 and `apps/front-desk/Stock.tsx:99`: the review reads the TypeScript that a deploy carries for its scripts, and an app's own code is not in it.
+- The seed could not reach this machine's MySQL and SQL Server, so `platform/vetsupply/` and `platform/lab/` were not in the console, and the pull kept them as `not in the console`. They were deleted from the scratch copy before the third pull.
+
 ## Not run
 
 - The steps at 768 and 390 px: the dialog and the Deploy screen were read at 1440 px only.

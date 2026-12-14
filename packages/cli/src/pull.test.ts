@@ -45,7 +45,11 @@ describe("a pull of files the repository keeps outside platform/", () => {
       { drafts: [{ path: "lending/limit", revision: 3 }] },
     );
     expect(kept.kept).toEqual([
-      { path: "/src/lending/limit.variable.yaml", why: "changed here since it was pulled" },
+      {
+        path: "/src/lending/limit.variable.yaml",
+        why: "changed here since it was pulled",
+        force: true,
+      },
     ]);
     expect(read("src/lending/limit.variable.yaml")).toBe(limit("7"));
     // The draft was not taken, so a deploy of this repository must not clear it.
@@ -198,5 +202,99 @@ describe("a pull of a folder's file (decision 0031)", () => {
     } finally {
       rmSync(other, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a pull after a folder's move in the console (#829)", () => {
+  const made: string[] = [];
+  afterAll(() => {
+    for (const one of made) rmSync(one, { recursive: true, force: true });
+  });
+  const event = "schemaVersion: 1\nbody: {}\n";
+  /** A repository of its own for each test: what one pull remembers is not another's. */
+  const repository = () => {
+    const own = mkdtempSync(join(tmpdir(), "vx-pull-moved-"));
+    made.push(own);
+    const folder = join(own, "platform");
+    const write = (path: string, content: string) => {
+      mkdirSync(dirname(join(own, path)), { recursive: true });
+      writeFileSync(join(own, path), content);
+    };
+    const go = (
+      files: { path: string; content: string }[],
+      options: {
+        force?: boolean;
+        elsewhere?: { path: string; content: string; resource?: string }[];
+        moved?: Map<string, string>;
+      } = {},
+    ) =>
+      pullInto(
+        folder,
+        pulledFile(own),
+        "ws-1",
+        files,
+        options.force === true,
+        [],
+        { directory: own, files: options.elsewhere ?? [] },
+        options.moved,
+      );
+    return { folder, write, go };
+  };
+
+  test("a docs folder's file that the workspace keeps elsewhere is not said to be missing from the console", async () => {
+    const { folder, write, go } = repository();
+    const file = "schemaVersion: 1\nbody:\n  title: Handbook\n";
+    write("platform/docs/handbook/folder.yaml", file);
+    const report = await go([], {
+      elsewhere: [
+        { path: "platform/docs/handbook/folder.yaml", content: file, resource: "handbook/folder" },
+      ],
+    });
+    expect(report.kept).toEqual([]);
+    expect(report.unchanged).toBe(1);
+    expect(existsSync(join(folder, "docs/handbook/folder.yaml"))).toBe(true);
+  });
+
+  test("a file at a moved resource's old path is said as moved, and --force removes it", async () => {
+    const { folder, write, go } = repository();
+    // Written by hand, never pulled: before the fix, "not in the console", and --force did nothing.
+    write("platform/inventory/low.event.yaml", event);
+    write("platform/mine/new.event.yaml", event);
+    const moved = new Map([["inventory/low", "stock/low"]]);
+    const files = [{ path: "stock/low.event.yaml", content: event }];
+    const first = await go(files, { moved });
+    expect(first.written).toEqual([{ path: "stock/low.event.yaml", how: "new" }]);
+    expect(first.kept).toEqual([
+      {
+        path: "inventory/low.event.yaml",
+        why: "moved in the console to stock/low. Delete this file",
+        force: true,
+      },
+      {
+        path: "mine/new.event.yaml",
+        why: "not in the console: a deploy of this folder would add it",
+        force: false,
+      },
+    ]);
+    expect(existsSync(join(folder, "inventory/low.event.yaml"))).toBe(true);
+
+    const forced = await go(files, { moved, force: true });
+    expect(forced.removed).toEqual(["inventory/low.event.yaml"]);
+    expect(existsSync(join(folder, "inventory/low.event.yaml"))).toBe(false);
+    // What the repository wrote and the console never had stays, --force or not.
+    expect(forced.kept.map((one) => one.path)).toEqual(["mine/new.event.yaml"]);
+    expect(existsSync(join(folder, "mine/new.event.yaml"))).toBe(true);
+  });
+
+  test("a file at an old path is not said as moved when the console has nothing at the new one", async () => {
+    const { write, go } = repository();
+    write("platform/old/gone.event.yaml", event);
+    const report = await go([], { moved: new Map([["old/gone", "elsewhere/gone"]]), force: true });
+    expect(report.removed).toEqual([]);
+    expect(report.kept).toContainEqual({
+      path: "old/gone.event.yaml",
+      why: "not in the console: a deploy of this folder would add it",
+      force: false,
+    });
   });
 });
