@@ -6,6 +6,7 @@
  * are tested without one.
  */
 
+import { counted } from "../kit/format.ts";
 import { type ModelStatus, pipelineStatusOf } from "../kit/pipelines.tsx";
 import { FRAME, framedPipelines, parentOf, runPipelines, treeOrder } from "./frames.ts";
 import type { PipelineNode } from "./graph.ts";
@@ -52,6 +53,20 @@ export function pipelineTrail(path: string, pipelines: readonly TitledPipeline[]
     names.push(title || (names.length === 0 ? here : (parts[at - 1] as string)));
   }
   return names.join(" › ");
+}
+
+/**
+ * What a group of a pipeline holds, as every screen that groups by pipeline says it (#817): its own
+ * models, with its sub-pipelines counted apart, so the groups of a run add up to the run.
+ * "3 models and 1 sub-pipeline", "1 model", "2 sub-pipelines". A sub-pipeline's models are said on
+ * its own group.
+ */
+export function heldWords(models: number, subPipelines: number): string {
+  const parts = [
+    models > 0 || subPipelines === 0 ? counted(models, "model") : null,
+    subPipelines > 0 ? counted(subPipelines, "sub-pipeline") : null,
+  ].filter(Boolean);
+  return parts.join(" and ");
 }
 
 // ----- A parent's page -----
@@ -139,6 +154,13 @@ export function pageEntries(
   });
 }
 
+/** What a sub-pipeline's group on its parent's page holds: its own models and its sub-pipelines. */
+export const pageGroupWords = (group: PageGroup): string =>
+  heldWords(
+    group.entries.filter((one) => one.kind === "model").length,
+    group.entries.filter((one) => one.kind === "group").length,
+  );
+
 /** The id a group's card is found by on the page, as a model's card is found by its path. */
 export const groupCardId = (path: string): string => `group:${path}`;
 
@@ -195,10 +217,19 @@ export interface RunGroup<T> {
   items: T[];
   /** Its sub-pipelines that have models in the run, in the order of the tree. */
   groups: RunGroup<T>[];
-  /** Every model of the run in it and under it. */
+  /** Every model of the run in it and under it: what the run's own total counts. */
   count: number;
   /** How deep it is: 0 at the top. */
   depth: number;
+}
+
+/**
+ * What a group of a run holds (#817): its own models and its sub-pipelines, apart. `keyOf` names
+ * a model, so a model that runs more than once in the run (a backfill's slices) counts once.
+ */
+export function runGroupWords<T>(group: RunGroup<T>, keyOf?: (item: T) => string): string {
+  const own = keyOf ? new Set(group.items.map(keyOf)).size : group.items.length;
+  return heldWords(own, group.groups.length);
 }
 
 /**
@@ -248,6 +279,8 @@ export interface GroupBox {
   path: string;
   name: string;
   count: number;
+  /** What its frame says it holds: its own models and its sub-pipelines (#817). */
+  held: string;
   depth: number;
   x: number;
   y: number;
@@ -299,6 +332,7 @@ export function groupBoxes(
       path: group.path,
       name: group.name,
       count: group.count,
+      held: runGroupWords(group),
       depth: group.depth,
       x: left,
       y: topAt,

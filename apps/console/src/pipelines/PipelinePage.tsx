@@ -116,6 +116,7 @@ import {
   type PageEntry,
   type PageGroup,
   pageEntries,
+  pageGroupWords,
   pipelineName,
   treeRow,
 } from "./subPipelines.ts";
@@ -1418,9 +1419,7 @@ function GroupCard({
         <span className="ps-12 break-all font-mono text-code-sm text-ink-subtle">{group.path}</span>
       ) : null}
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1 ps-12">
-        <span className="text-ink-muted">
-          Sub-pipeline · {counted(group.models.length, "model")}
-        </span>
+        <span className="text-ink-muted">Sub-pipeline · {pageGroupWords(group)}</span>
         {status ? (
           <StatePill state={status.status}>
             {status.status === "fresh" || group.models.length === 1
@@ -1752,7 +1751,7 @@ function ModelList({
                       </span>
                     ) : null}
                     <span className="text-meta text-ink-muted">
-                      Sub-pipeline · {counted(group.models.length, "model")}
+                      Sub-pipeline · {pageGroupWords(group)}
                     </span>
                   </span>
                 </span>

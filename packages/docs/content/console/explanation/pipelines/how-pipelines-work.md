@@ -34,7 +34,7 @@ A backfill of a pipeline covers its sub-pipelines in the same way, in one run sl
 
 A pause of a pipeline holds its sub-pipelines too. A sub-pipeline can have a pause of its own. When you resume the parent, that pause stays.
 
-The run's plan lists the models by pipeline and sub-pipeline, with a count for each, and says which models a pause skips. The run's page groups the model runs in the same way. On the parent's page, each sub-pipeline is a group in the models' column, which opens in place.
+The run's plan lists the models by pipeline and sub-pipeline, and says which models a pause skips. Each group counts its own models and its sub-pipelines apart, for example "3 models and 1 sub-pipeline". The sub-pipeline's group counts its models, so the groups add up to the run. The run's page groups the model runs in the same way. On the parent's page, each sub-pipeline is a group in the models' column, which opens in place.
 
 ## Where a model's rows come from
 

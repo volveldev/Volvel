@@ -6,11 +6,14 @@ import type { PipelineRow } from "./pipelineRows.ts";
 import {
   anchorsOf,
   groupBoxes,
+  heldWords,
   listEntries,
   type PageEntry,
   pageEntries,
+  pageGroupWords,
   pipelineTrail,
   runGroups,
+  runGroupWords,
   treeOrder,
   treeRow,
 } from "./subPipelines.ts";
@@ -255,9 +258,9 @@ describe("a run's groups", () => {
       pipelines,
       "revenue",
     );
-    expect(boxes.map((one) => [one.path, one.name, one.count, one.depth])).toEqual([
-      ["revenue", "Revenue", 3, 0],
-      ["revenue/forecast", "Forecast", 1, 1],
+    expect(boxes.map((one) => [one.path, one.name, one.count, one.held, one.depth])).toEqual([
+      ["revenue", "Revenue", 3, "2 models and 1 sub-pipeline", 0],
+      ["revenue/forecast", "Forecast", 1, "1 model", 1],
     ]);
     const [outer, inner] = boxes;
     if (!outer || !inner) throw new Error("expected two frames");
@@ -266,6 +269,94 @@ describe("a run's groups", () => {
     expect(outer.x + outer.width).toBeGreaterThan(inner.x + inner.width);
     // One pipeline alone: nothing to frame.
     expect(groupBoxes([card("a/b", "a", 0, 0), card("a/c", "a", 300, 0)])).toEqual([]);
+  });
+});
+
+describe("what a group holds (#817)", () => {
+  const named = <T>(groups: ReturnType<typeof runGroups<T>>): Record<string, string> =>
+    Object.fromEntries(
+      groups.flatMap((one) => [
+        [one.path, runGroupWords(one)],
+        ...Object.entries(named(one.groups)),
+      ]),
+    );
+
+  test("one rule: own models, with sub-pipelines counted apart", () => {
+    expect(heldWords(3, 1)).toBe("3 models and 1 sub-pipeline");
+    expect(heldWords(1, 0)).toBe("1 model");
+    expect(heldWords(0, 2)).toBe("2 sub-pipelines");
+    expect(heldWords(0, 0)).toBe("0 models");
+  });
+
+  test("a parent with own models and a sub-pipeline: the groups add up to the run", () => {
+    const run = [
+      { path: "revenue/daily", pipeline: "revenue" },
+      { path: "revenue/outlook", pipeline: "revenue" },
+      { path: "revenue/summary", pipeline: "revenue" },
+      { path: "revenue/forecast/next_month", pipeline: "revenue/forecast" },
+    ];
+    const groups = runGroups(run, (one) => one.pipeline, pipelines, "revenue");
+    expect(named(groups)).toEqual({
+      revenue: "3 models and 1 sub-pipeline",
+      "revenue/forecast": "1 model",
+    });
+    // The run's own total stays the whole count.
+    expect(groups[0]?.count).toBe(4);
+  });
+
+  test("a parent with only sub-pipelines", () => {
+    const run = [
+      { path: "revenue/forecast/next", pipeline: "revenue/forecast" },
+      { path: "revenue/eu/daily", pipeline: "revenue/eu" },
+    ];
+    const groups = runGroups(run, (one) => one.pipeline, pipelines, "revenue");
+    expect(named(groups)).toEqual({
+      revenue: "2 sub-pipelines",
+      "revenue/eu": "1 model",
+      "revenue/forecast": "1 model",
+    });
+    expect(groups[0]?.count).toBe(2);
+  });
+
+  test("three levels deep: each level counts its own and its next level", () => {
+    const run = [
+      { path: "revenue/daily", pipeline: "revenue" },
+      { path: "revenue/forecast/base", pipeline: "revenue/forecast" },
+      { path: "revenue/forecast/next", pipeline: "revenue/forecast" },
+      { path: "revenue/forecast/far/year", pipeline: "revenue/forecast/far" },
+    ];
+    const groups = runGroups(run, (one) => one.pipeline, pipelines, "revenue");
+    expect(named(groups)).toEqual({
+      revenue: "1 model and 1 sub-pipeline",
+      "revenue/forecast": "2 models and 1 sub-pipeline",
+      "revenue/forecast/far": "1 model",
+    });
+    expect(groups[0]?.count).toBe(4);
+  });
+
+  test("a model that runs more than once in a run counts once", () => {
+    const runs = [
+      { path: "revenue/daily", pipeline: "revenue" },
+      { path: "revenue/daily", pipeline: "revenue" },
+      { path: "revenue/forecast/next", pipeline: "revenue/forecast" },
+    ];
+    const [top] = runGroups(runs, (one) => one.pipeline, pipelines, "revenue");
+    if (!top) throw new Error("expected a group");
+    expect(runGroupWords(top, (one) => one.path)).toBe("1 model and 1 sub-pipeline");
+  });
+
+  test("a parent's page says the same of each sub-pipeline's group", () => {
+    const forecast = entries.find(
+      (one): one is Extract<PageEntry, { kind: "group" }> => one.kind === "group",
+    );
+    if (!forecast) throw new Error("expected the forecast group");
+    expect(forecast.path).toBe("revenue/forecast");
+    expect(pageGroupWords(forecast)).toBe("2 models and 1 sub-pipeline");
+    const far = forecast.entries.find(
+      (one): one is Extract<PageEntry, { kind: "group" }> => one.kind === "group",
+    );
+    if (!far) throw new Error("expected the far group");
+    expect(pageGroupWords(far)).toBe("1 model");
   });
 });
 

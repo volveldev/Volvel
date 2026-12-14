@@ -21,6 +21,7 @@ Rewritten for #676, when a pipeline's page replaced the pipeline graph at the sa
 | States: Loading the pipeline, the error, runs not read, No pipeline, Add its first model | PP:380-410, PP:797, PP:815 | writer, 2026-12-10 | holds |
 | Statuses follow the stream and are read every 10 s while it is down | PP:168 | writer, 2026-12-10 | holds |
 | The picture `console/pipeline-graph` is the revenue pipeline's page | `packages/docs/shots/pipelines.mjs` | writer, 2026-12-10 | holds |
+| A closed sub-pipeline group says "Sub-pipeline · 2 models and 1 sub-pipeline": its own models and its own sub-pipelines, apart | `pipelines/subPipelines.ts` (`pageGroupWords`); `pipelines/PipelinePage.tsx` (`GroupCard`, the list's group row) | writer, 2026-12-13 (#817) | holds |
 
 ## Edits for #686 (renamed from pipeline-graph)
 
