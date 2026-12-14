@@ -93,8 +93,9 @@ export default [
   shot("console/model-access", `${DAILY}?tab=access`, [{ text: "A reader sees a row when its" }], {
     mask: RAIL,
   }),
-  // New model (#678): the kind cards, over the page of supplies, which is kept in the console.
-  shot("console/model-new", "pipelines/p/supplies", [{ role: "heading", name: "supplies" }], {
+  // New model (#678): the kind cards, over the page of supplies, which is kept in the console. The
+  // page is headed by the folder's title (#768).
+  shot("console/model-new", "pipelines/p/supplies", [{ role: "heading", name: "Supplies" }], {
     steps: [
       { click: { role: "button", name: /^Model$/ } },
       { role: "dialog", name: "New model in supplies" },
