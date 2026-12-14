@@ -247,6 +247,29 @@ test("moving inventory to stock: the review, one batch, one deploy, and the repo
   expect(home.meta.moved).toBeUndefined();
 }, 240_000);
 
+test("moving registrations: the flow's tell step names the event at its new path, and the move deploys (#828)", async () => {
+  const review = (await maya.get(
+    `${ws}/move-effects/registrations?to=front-office/registrations`,
+  )) as Any;
+  expect(review.status, JSON.stringify(review.body)).toBe(200);
+  const flow = (review.body.moves as Any[]).find((one) => one.path === "registrations/new-client");
+  expect(flow.places).toContainEqual({
+    where: "/nodes/tell/with/events/0",
+    from: "registrations/received",
+    to: "front-office/registrations/received",
+  });
+  const moved = await maya.post(`${ws}/drafts/batch`, {
+    move: { from: "registrations", to: "front-office/registrations" },
+  });
+  expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+  const deployed = await maya.post(`${ws}/changes/deploy`, {});
+  expect(deployed.status, JSON.stringify(deployed.body)).toBeLessThan(300);
+  const after = await resource("front-office/registrations/new-client");
+  expect((after as Any).body.nodes.tell.with.events).toEqual([
+    "front-office/registrations/received",
+  ]);
+}, 240_000);
+
 test("a file that names a moved path in quotes is listed, with what to write", async () => {
   const dir = await mkdtemp(join(tmpdir(), "volvel-moved-"));
   try {

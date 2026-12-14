@@ -977,7 +977,7 @@ async function setAsideMove(
     const before = byKey.get(draft.key);
     if (!before || draft.deleted || draft.path !== before.path || moved.has(draft.path)) continue;
     const body = before.body as Record<string, unknown>;
-    let { body: written } = rewriteReferences(body, moved);
+    let { body: written } = rewriteReferences(body, moved, move);
     const text = written.sql;
     if ((before.kind === "model" || before.kind === "query") && typeof text === "string") {
       written = {
