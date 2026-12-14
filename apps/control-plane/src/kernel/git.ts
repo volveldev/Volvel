@@ -864,6 +864,18 @@ const changedHere =
       : sides.mine[path] !== link.synced_files[path];
 
 /**
+ * Whether a push writes a file: the workspace has it otherwise than the branch, and the branch
+ * has not changed it since the last sync (`base`). On a branch that is not there yet, every file
+ * the workspace has. The one rule for what a push writes and for what the comparison counts as
+ * changed here: a file the console's deploy renamed, a `pipeline.yaml` that became a
+ * `folder.yaml`, is written although it says what it said (#840).
+ */
+const pushWrites =
+  (sides: Pick<Sides, "theirs" | "mine">, base: Record<string, string>, exists: boolean) =>
+  (path: string): boolean =>
+    sides.theirs[path] !== sides.mine[path] && (!exists || sides.theirs[path] === base[path]);
+
+/**
  * The files of the last sync as they are named under the folder in force now. When the
  * repository's `volvel.yaml` moves the folder, a file that only moved with it is the same
  * file, and is not changed on the branch.
@@ -1097,12 +1109,14 @@ export async function push(
       // becomes what the workspace has. A resource file kept anywhere else that the workspace
       // does not have is somebody's work, and is left for a pull to bring in.
       const mayRemove = (path: string) => tip.exists || path.startsWith(`${repository.folder}/`);
+      // What the comparison counts as changed here, by the same rule.
+      const writes = pushWrites(sides, base, tip.exists);
       const changes = [
         ...sides.mineFiles
-          .filter((file) => theirs[file.path] !== local[file.path])
+          .filter((file) => writes(file.path))
           .map((file) => ({ path: file.path, content: file.content as string | null })),
         ...Object.keys(theirs)
-          .filter((path) => local[path] === undefined && mayRemove(path))
+          .filter((path) => local[path] === undefined && writes(path) && mayRemove(path))
           .map((path) => ({ path, content: null })),
       ];
       const left = Object.keys(theirs).filter(
@@ -1436,18 +1450,21 @@ export async function pull(
           );
         }
       }
-      // For a resource kept as "mine", the branch's version is now the base, so the next push replaces it.
-      const after = await checksums(merged);
+      // What the workspace has now, read as the next comparison and push will read it. For a
+      // resource kept as "mine", the branch's version is now the base, so the next push replaces
+      // it. A file the deploy wrote elsewhere, a pipeline.yaml that is a folder.yaml now, is one
+      // the next push writes too (#840).
+      const stillActive = await activeConsoleManaged(kernel, db, workspace.id);
+      const now = await sidesOf(stillActive, repository);
       // The files of saved drafts that an earlier push put on the branch are left there, as a push leaves them.
       const drafted = await draftedFiles(kernel, db, workspace, repository, sides);
-      const apart = Object.keys({ ...after, ...theirs }).filter(
-        (path) => after[path] !== theirs[path] && !drafted.has(path),
+      const writes = pushWrites(now, theirs, true);
+      const apart = Object.keys({ ...now.mine, ...theirs }).filter(
+        (path) => writes(path) && !drafted.has(path),
       );
       const ahead = apart.length > 0;
-      // What the workspace says now, read as the next comparison will read it. A file it still
-      // says differently from the branch reads as changed here, which a pull must not hide.
-      const stillActive = await activeConsoleManaged(kernel, db, workspace.id);
-      const said = (await sidesOf(stillActive, repository)).said;
+      // A file the workspace still has differently from the branch reads as changed here, which a pull must not hide.
+      const said = now.said;
       for (const path of apart) said[path] = "";
       // Each resource whose files are the branch's is in step with the repository now.
       const apartFiles = new Set(apart);
@@ -1666,6 +1683,8 @@ export async function compareWithBranch(
     // As a pull sees it: a resource changed on both sides is in conflict, whichever of its
     // files each side changed.
     const here = changedHere(sides, synced);
+    // A file a push writes is changed here, so Push counts what Files that differ lists (#840).
+    const writes = pushWrites(sides, base, tip.exists);
     const resources = (which: (path: string) => boolean) =>
       new Set(paths.filter(which).map((path) => sides.resourceOf(path)));
     const [touchedHere, changedThere] = [
@@ -1680,7 +1699,7 @@ export async function compareWithBranch(
       files.push({
         path,
         resource,
-        here: here(path),
+        here: here(path) || writes(path),
         branch: tip.exists && theirs[path] !== base[path],
         conflict,
         change:
