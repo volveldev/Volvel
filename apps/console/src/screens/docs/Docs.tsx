@@ -71,7 +71,7 @@ import { putOnDraftNow, readDraft } from "../../kit/draftApi.ts";
 import { foldersAbove } from "../../kit/folderTree.ts";
 import { listOf } from "../../kit/format.ts";
 import { FolderIcon, IconPicker } from "../../kit/IconPicker.tsx";
-import { useShortcut } from "../../kit/keys.ts";
+import { formatCombo, useShortcut } from "../../kit/keys.ts";
 import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
 import { removeWords } from "../../kit/RemoveDraftButton.tsx";
@@ -101,6 +101,7 @@ import {
   resolvers,
   rowsOf,
   setOf,
+  stepOf,
   treeOf,
 } from "./model.ts";
 import { ServedAfter, ServedEyebrow } from "./Served.tsx";
@@ -216,6 +217,15 @@ export function Docs({
     );
     return () => cancelAnimationFrame(frame);
   }, [at, drawn]);
+  // A row moved up or down keeps the focus (#837): once the list is drawn again in its new order,
+  // it is the row that has it, whether the move was made by its menu or by its keys.
+  const stepped = useRef<{ id: string; from: DocsList }>(undefined);
+  useEffect(() => {
+    const was = stepped.current;
+    if (!was || list.data === undefined || list.data === was.from) return;
+    stepped.current = undefined;
+    document.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(was.id)}"]`)?.focus();
+  }, [list.data]);
 
   if (list.error) return <ErrorState error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Pending of={list} />;
@@ -305,10 +315,17 @@ export function Docs({
     const what = findRow(rows, dragged)?.title ?? from;
     const into = findRow(rows, folderId(place.folder))?.title ?? place.folder;
     const sameFolder = from.split("/").slice(0, -1).join("/") === place.folder;
-    void apply(plan, sameFolder ? `Put ${what} in its new place.` : `Moved ${what} into ${into}.`, {
-      after: follow,
-      follows: true,
-    }).then(report);
+    return apply(
+      plan,
+      sameFolder ? `Put ${what} in its new place.` : `Moved ${what} into ${into}.`,
+      {
+        after: follow,
+        follows: true,
+      },
+    ).then((problem) => {
+      report(problem);
+      return problem;
+    });
   };
 
   const canMove = (dragged: string, target: string, position: DropPosition) => {
@@ -329,6 +346,37 @@ export function Docs({
     if (row.kind === "page") return movable(row.page);
     // A folder moves with everything in it, so all of it must be the console's.
     return row.path.includes("/") && everyMovable(row);
+  };
+
+  /**
+   * Move up and Move down, from a row's menu or by Alt and an arrow key (#837): the drag's own move,
+   * before the row above or after the row below, so it saves the same draft of the folder's order.
+   * One at a time: the next waits for the list to be drawn in the order the last one left.
+   */
+  const step = (id: string, by: -1 | 1) => {
+    const to = stepOf(rows, id, by);
+    if (!to || stepped.current || !canGrab(id) || !canMove(id, to.target, to.position)) return;
+    stepped.current = { id, from: data };
+    void move(id, to.target, to.position).then((problem) => {
+      if (problem) stepped.current = undefined;
+    });
+  };
+
+  /** A row's Move up or Move down: not there for a top-level folder, as drag has no grip there. */
+  const stepItem = (row: DocRow, by: -1 | 1) => {
+    const kept = canGrab(row.id)
+      ? undefined
+      : "Something in it is kept in the repository or is to be removed.";
+    return {
+      label: by < 0 ? "Move up" : "Move down",
+      keys: formatCombo(by < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"),
+      disabled: kept !== undefined || stepOf(rows, row.id, by) === undefined,
+      ...(kept ? { description: kept } : {}),
+      onSelect: () => step(row.id, by),
+      // The moved row has the focus once the menu closes, as it has after Alt and an arrow.
+      focusAfter: () =>
+        document.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(row.id)}"]`),
+    };
   };
 
   const rename = (id: string) => {
@@ -541,6 +589,7 @@ export function Docs({
         onSelect: () => rename(row.id),
       },
       { label: "Move to…", onSelect: () => setMoving(row) },
+      ...(row.path.includes("/") ? [stepItem(row, -1), stepItem(row, 1)] : []),
       { label: "Duplicate", onSelect: () => duplicate(row) },
       ...(row.kind === "folder" ? [{ label: "Edit icon…", onSelect: () => editIcon(row) }] : []),
       ...(row.kind === "folder" && !row.path.includes("/") && !row.site
@@ -719,7 +768,13 @@ export function Docs({
                   : { defaultExpanded: at ? [...foldersAbove(`${at}/`), at].map(folderId) : [] })}
                 {...(selected ? { selected } : {})}
                 {...(editable
-                  ? { canDrag: canGrab, canDrop: canMove, onMove: move, onRename: rename }
+                  ? {
+                      canDrag: canGrab,
+                      canDrop: canMove,
+                      onMove: move,
+                      onRename: rename,
+                      onStep: step,
+                    }
                   : {})}
                 onSelect={(id) => {
                   if (id.startsWith(NEW_ROW)) return;
@@ -734,7 +789,8 @@ export function Docs({
             {editable ? (
               <p className="m-0 flex items-center gap-1.5 border-line border-t px-3 py-2 text-meta text-ink-muted">
                 <GripVertical aria-hidden="true" size={14} />
-                Drag to reorder or move into a folder. F2 renames.
+                Drag to reorder or move into a folder. {formatCombo("Alt+ArrowUp")} and{" "}
+                {formatCombo("Alt+ArrowDown")} move a row up and down. F2 renames.
               </p>
             ) : null}
           </Panel>

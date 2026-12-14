@@ -58,7 +58,9 @@ const OPEN_AFTER_MS = 600;
  * or into one that holds others. A line says "between", a filled row says
  * "into", and a closed row held over for a moment opens. A drag is a
  * pointer's way only, so whoever gives `onMove` gives the same move another
- * way too, for the keyboard and for a touch screen.
+ * way too, for the keyboard and for a touch screen. With `onStep`, Alt and Up
+ * or Down on a row move it a place among the rows beside it, as a list's rows
+ * that are put in order by hand move (`useSortable`).
  */
 export function Tree({
   label,
@@ -70,6 +72,7 @@ export function Tree({
   canDrop,
   onMove,
   onRename,
+  onStep,
   expanded,
   onExpandedChange,
   clickToggles = false,
@@ -103,6 +106,8 @@ export function Tree({
   onMove?: (dragged: string, target: string, position: DropPosition) => void;
   /** F2 on a row. */
   onRename?: (id: string) => void;
+  /** Alt and Up (`-1`) or Alt and Down (`1`) on a row: move it a place up or down in its folder. */
+  onStep?: (id: string, by: -1 | 1) => void;
 }) {
   const base = useId();
   // The row being dragged, and where it would go if it were let go now.
@@ -193,6 +198,11 @@ export function Tree({
     const at = rows.indexOf(row);
     const branch = row.node.children !== undefined;
     const open = branch && !closed.has(row.node.id);
+    if (onStep && event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      onStep(row.node.id, event.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         focus(rows[at + 1]?.node.id);

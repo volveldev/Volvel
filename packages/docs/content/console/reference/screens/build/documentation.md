@@ -55,6 +55,7 @@ A page that is to be removed has a **Keep** button in place of the pencil and th
 | **New page here**, **New folder here** | A folder | Opens a new row inside it. |
 | **Rename** (F2) | Always | Edits the title and the file name together. |
 | **Move to…** | Always | Opens the move dialog. |
+| **Move up** (Alt+↑), **Move down** (Alt+↓) | A page, or a folder that is not top-level | Moves the row one place up or down in its folder. See [Moving up and down](#moving-up-and-down). |
 | **Duplicate** | Always | Makes a copy named "<title> (copy)" and its file name with `-copy`. |
 | **Edit icon…** | A folder | Opens a grid of the icons a site can draw, each with its name, a search by name, and **No icon**. The folder's icon now is selected. **Save** writes the icon in the folder's `folder.yaml`, and **Cancel** changes nothing. The tree shows the icon in place of the folder icon. A site draws the icon of a folder directly in its own folder, on its home page and in its menu of collections. For any other folder the dialog says "A docs site does not draw the icon of this folder. The console shows it in the folder tree and on its folder page." See [give a folder an icon](../../../how-to/docs/give-a-folder-an-icon). |
 | **Publish as a site…** | A top-level folder that is not a site. Detail: "Top-level folders only". | Opens the publish dialog. |
@@ -86,7 +87,13 @@ Each folder has a file, `folder.yaml`, beside its pages. It holds the folder's t
 
 ### Dragging
 
-A row has a grip. Drag it onto a folder to put it inside, or between two rows to put it there. A folder that is held over for a moment opens. The footer of the panel says "Drag to reorder or move into a folder. F2 renames." These are refused: a row onto itself, a folder into itself or into a folder under it, and a row beside a top-level row (a page goes in a folder). A top-level folder cannot be dragged, and neither can a folder holding a page that is repository-owned or to be removed. The message says "Put <title> in its new place." for the same folder and "Moved <title> into <folder>." otherwise.
+A row has a grip. Drag it onto a folder to put it inside, or between two rows to put it there. A folder that is held over for a moment opens. The footer of the panel says "Drag to reorder or move into a folder. Alt+↑ and Alt+↓ move a row up and down. F2 renames." On a Mac, the keys show as ⌥↑ and ⌥↓. These are refused: a row onto itself, a folder into itself or into a folder under it, and a row beside a top-level row (a page goes in a folder). A top-level folder cannot be dragged, and neither can a folder holding a page that is repository-owned or to be removed. The message says "Put <title> in its new place." for the same folder and "Moved <title> into <folder>." otherwise.
+
+### Moving up and down
+
+Focus a row and press :kbd[Alt] :kbd[↑] or :kbd[Alt] :kbd[↓], or select **Move up** or **Move down** in the row's menu. The menu shows the keys beside each item. The row goes before the row above it, or after the row below it, in the same folder. The console saves the same draft of the folder's `folder.yaml` as a drag does. The message says "Put <title> in its new place." The row keeps the focus.
+
+**Move up** is turned off for the first row of a folder, and **Move down** for the last. A page that is to be removed stays at the end of its folder, and a row does not move past it. A top-level folder has neither item, because the top level is in order by name. A folder that a drag cannot move has both items turned off. Each says "Something in it is kept in the repository or is to be removed."
 
 Every change to the tree is saved as drafts at once and says what it did, with an **Undo** that puts the pages back ("Undone."). A move or rename that changes the page that is open follows it to its new address.
 

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { changelogFor, type DocsList, pendingOf, rowsOf } from "./model.js";
+import { changelogFor, type DocsList, pendingOf, rowsOf, stepOf } from "./model.js";
 
 test("an app a draft removes is a change a deploy carries, beside the pages removed with it", () => {
   const list = {
@@ -94,4 +94,39 @@ test("the tree names a folder by its file's title, orders it by the file's order
   expect(desk).toMatchObject({ kind: "folder", title: "Front desk" });
   expect(desk?.children?.map((one) => one.title)).toEqual(["Beta", "Alpha"]);
   expect(pendingOf(list).paths).toEqual(["handbook/desk/folder"]);
+});
+
+test("Move up and Move down take a row before the row above it or after the row below it in its folder, and nowhere past its ends (#837)", () => {
+  const page = (path: string, state = "deployed") => ({
+    path,
+    state,
+    file: null,
+    source: `---\ntitle: ${path.split("/").at(-1)}\n---\n`,
+  });
+  const list = {
+    apps: [],
+    removedApps: [],
+    pages: [
+      page("handbook/index"),
+      page("handbook/a"),
+      page("handbook/b"),
+      page("handbook/c"),
+      page("handbook/old", "removed"),
+      page("handbook/team/index"),
+      page("other/index"),
+    ],
+    folders: [],
+    tables: [],
+  } as unknown as DocsList;
+  const rows = rowsOf(list);
+  expect(stepOf(rows, "handbook/b", -1)).toEqual({ target: "handbook/a", position: "before" });
+  expect(stepOf(rows, "handbook/b", 1)).toEqual({ target: "handbook/c", position: "after" });
+  expect(stepOf(rows, "handbook/a", -1)).toBeUndefined();
+  expect(stepOf(rows, "handbook/c", 1)).toEqual({ target: "dir:handbook/team", position: "after" });
+  // The last in the order: the page a draft removes is drawn after it but is not in the order.
+  expect(stepOf(rows, "dir:handbook/team", 1)).toBeUndefined();
+  expect(stepOf(rows, "handbook/old", -1)).toBeUndefined();
+  // A top-level folder is listed by name.
+  expect(stepOf(rows, "dir:other", -1)).toBeUndefined();
+  expect(stepOf(rows, "dir:handbook", 1)).toBeUndefined();
 });
