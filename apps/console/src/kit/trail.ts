@@ -19,12 +19,18 @@ const IN_WORKSPACE = /^\/t\/[^/]+\/workspaces\/[^/]+\/(.+)$/;
 
 /**
  * The path of what an address opens, for the trail. Undefined for a page that is in no folder: a
- * list, a run, a setting.
+ * list, a run, a setting. `openAt` is the address's `?folder=`: Documentation opened at a folder
+ * shows that folder's own page, so the trail is that folder's.
  */
-export function placeAt(address: string, query?: string | null): Place | undefined {
+export function placeAt(
+  address: string,
+  query?: string | null,
+  openAt?: string | null,
+): Place | undefined {
   const rest = IN_WORKSPACE.exec(address)?.[1];
   if (!rest) return undefined;
   const decoded = (text: string) => decodeURIComponent(text).replace(/\/+$/, "");
+  if (rest === "docs" && openAt) return { path: openAt.replace(/\/+$/, ""), folder: true };
   const folder = /^(?:resources\/f|pipelines\/p)\/(.+)$/.exec(rest)?.[1];
   if (folder) return { path: decoded(folder), folder: true };
   const item =

@@ -847,6 +847,7 @@ export function Shell({
   );
   const workspace = workspaces.data?.items.find((candidate) => candidate.id === workspaceId);
   const [openedQuery] = useQueryValue("query");
+  const [openedFolder] = useQueryValue("folder");
   const opened = openedAt(path, openedQuery);
   useRecordRecent(tenantId ?? undefined, workspaceId ?? undefined, opened?.kind, opened?.ref);
   const wsCounts = useLoad<WorkspaceCounts>(
@@ -966,7 +967,7 @@ export function Shell({
     (fresh ? `New ${fresh[1]}` : undefined) ??
     (unnamed && /^[0-9a-f-]{36}$/.test(unnamed) ? "…" : unnamed);
   // The folders what is open is in, by their titles (decision 0031, section 11).
-  const place = workspaceId ? placeAt(path, openedQuery) : undefined;
+  const place = workspaceId ? placeAt(path, openedQuery, openedFolder) : undefined;
   const inFolders = Boolean(place && (place.folder || place.path.includes("/")));
   const folderAnswer = useLoad<{ items: FolderInfo[] }>(
     inFolders && workspace

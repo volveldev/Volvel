@@ -52,6 +52,12 @@ test("what an address opens, for the trail: a folder's page, a pipeline's, or an
   });
   expect(placeAt(`${ws}/dashboards/at/ops/stock`)).toEqual({ path: "ops/stock", folder: false });
   expect(placeAt(`${ws}/queries`, "reports/fees")).toEqual({ path: "reports/fees", folder: false });
+  // Documentation opened at a folder shows that folder's page: the trail is the folder's.
+  expect(placeAt(`${ws}/docs`, null, "handbook/front-desk")).toEqual({
+    path: "handbook/front-desk",
+    folder: true,
+  });
+  expect(placeAt(`${ws}/flows`, null, "inventory")).toBeUndefined();
   // A list, a run and a page outside a workspace are in no folder.
   expect(placeAt(`${ws}/flows`)).toBeUndefined();
   expect(placeAt(`${ws}/runs/r1`)).toBeUndefined();
