@@ -69,6 +69,7 @@ import { useBrand } from "../../kit/brand.tsx";
 import { useNeeds } from "../../kit/Can.tsx";
 import { putOnDraftNow, readDraft } from "../../kit/draftApi.ts";
 import { listOf } from "../../kit/format.ts";
+import { IconPicker, isSiteIcon, SiteIcon } from "../../kit/IconPicker.tsx";
 import { useShortcut } from "../../kit/keys.ts";
 import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
@@ -190,6 +191,7 @@ export function Docs({
   const [editing, setEditing] = useState<Editing>();
   const [filter, setFilter] = useState("");
   const [moving, setMoving] = useState<DocRow>();
+  const [iconOf, setIconOf] = useState<DocRow>();
   const [publishing, setPublishing] = useState<DocRow>();
   const [asking, setAsking] = useState<DocRow>();
   // Changing it draws the tree afresh: every folder closed, or every folder open again.
@@ -438,28 +440,15 @@ export function Docs({
     if (kept) list.reload();
   };
 
-  /** A folder's icon, kept in its folder.yaml with its title and order. */
-  const editIcon = async (row: DocRow) => {
-    await ask.prompt({
-      title: `Edit the icon of ${row.title}`,
-      text: "The site shows the icon beside the folder. Save writes it in the folder's folder.yaml.",
-      label: "Icon",
-      hint: "Type the name of an icon, such as book-open. Leave it empty for no icon.",
-      placeholder: "book-open",
-      // Before 0.13 the icon was on the folder's own page: it moves into the file when saved.
-      initial: String(row.folder?.icon ?? frontmatterOf(row.page?.source ?? "")?.icon ?? ""),
-      required: false,
-      maxLength: 40,
-      action: "Save",
-      submit: (icon) =>
-        apply(
-          planFolderIcon(treeOf(data), row.path, icon),
-          icon.trim() === ""
-            ? `${row.title} has no icon now.`
-            : `${row.title} has the icon ${icon.trim()} now.`,
-        ),
-    });
-  };
+  /** A folder's icon, kept in its folder.yaml with its title and order: picked from the site's icons. */
+  const editIcon = (row: DocRow) => setIconOf(row);
+  const saveIcon = (row: DocRow, icon: string | undefined) =>
+    apply(
+      planFolderIcon(treeOf(data), row.path, icon ?? ""),
+      icon === undefined
+        ? `${row.title} has no icon now.`
+        : `${row.title} has the icon ${icon} now.`,
+    );
 
   const duplicate = async (row: DocRow) => {
     report(
@@ -530,9 +519,7 @@ export function Docs({
       },
       { label: "Move to…", onSelect: () => setMoving(row) },
       { label: "Duplicate", onSelect: () => duplicate(row) },
-      ...(row.kind === "folder"
-        ? [{ label: "Edit icon…", onSelect: () => void editIcon(row) }]
-        : []),
+      ...(row.kind === "folder" ? [{ label: "Edit icon…", onSelect: () => editIcon(row) }] : []),
       ...(row.kind === "folder" && !row.path.includes("/") && !row.site
         ? [
             {
@@ -744,6 +731,14 @@ export function Docs({
           )}
         </div>
       )}
+      <IconPicker
+        open={iconOf !== undefined}
+        title={iconOf ? `Edit the icon of ${iconOf.title}` : "Edit icon"}
+        value={iconOf ? folderIconOf(iconOf) : undefined}
+        onClose={() => setIconOf(undefined)}
+        onSave={(icon) => (iconOf ? saveIcon(iconOf, icon) : undefined)}
+        note={iconOf && !drawnBySite(data, iconOf.path) ? NOT_DRAWN : undefined}
+      />
       <MoveDialog
         row={moving}
         rows={rows}
@@ -902,6 +897,25 @@ async function send(root: string, changes: readonly Change[]) {
   await api.post(`${root}/drafts/batch`, {
     changes: batchOf(changes, (path) => revision.get(path)),
   });
+}
+
+/** Said in the icon picker of a folder whose icon no docs site draws. */
+export const NOT_DRAWN =
+  "A docs site does not draw the icon of this folder. The console shows it in the folder tree.";
+
+/**
+ * Whether a docs site draws a folder's icon: only for a folder directly inside the folder a site
+ * serves, on its home page and in its menu of collections (`badge` in `@volvel/docs-site`).
+ */
+export const drawnBySite = (list: DocsList, folder: string) =>
+  list.apps.some(
+    (app) => folder.startsWith(`${app.docs}/`) && !folder.slice(app.docs.length + 1).includes("/"),
+  );
+
+/** A folder's icon: its file's, or before 0.13 its own page's, until the file has one. */
+export function folderIconOf(row: DocRow): string | undefined {
+  const icon = row.folder?.icon ?? frontmatterOf(row.page?.source ?? "")?.icon;
+  return typeof icon === "string" && icon.trim() !== "" ? icon : undefined;
 }
 
 /** What applying a plan does besides saving it. */
@@ -1155,7 +1169,12 @@ function toNodes(options: {
       id: row.id,
       label: row.title,
       icon: folder ? (
-        <Folder aria-hidden size={16} className="shrink-0 text-ink-muted" />
+        isSiteIcon(folderIconOf(row)) ? (
+          // The icon the site draws beside the folder, as it draws it.
+          <SiteIcon name={folderIconOf(row) as string} className="text-ink-muted" />
+        ) : (
+          <Folder aria-hidden size={16} className="shrink-0 text-ink-muted" />
+        )
       ) : (
         <File aria-hidden size={16} className="shrink-0 text-ink-muted" />
       ),

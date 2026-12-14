@@ -5,6 +5,7 @@
 // `generate()` gives every file as text. It needs the packages built
 // (`tsc -b`) and nothing else: no database and no network.
 import { FRONTMATTER_SCHEMA } from "@volvel/docs-engine";
+import { DOCS_ICON_NAMES } from "@volvel/docs-site";
 import {
   ERROR_CODES,
   fileSchemas,
@@ -345,6 +346,12 @@ function docsSyntax() {
         ),
         "",
         "Before 0.13, a folder's `index.md` said `pages:` and `icon:`. They are now `order` and `icon` in `folder.yaml`. Run `volvel upgrade` to move them.",
+        "",
+        "### The icons a folder can take",
+        "",
+        `A docs site draws ${DOCS_ICON_NAMES.length} icons. The \`icon\` of a \`folder.yaml\` is one of these names. In the console, **Edit icon…** in a folder's menu shows the same icons in a grid. A site draws the icon of each folder directly in its own folder, on its home page and in its menu of collections. If the name is not in the list, the site does not draw it, and shows \`book-open\` as for a folder with no icon. \`volvel build\` and a deploy then show a warning that names the nearest name in the list.`,
+        "",
+        DOCS_ICON_NAMES.map((name) => `\`${name}\``).join(", "),
       ].join("\n"),
     ),
   );

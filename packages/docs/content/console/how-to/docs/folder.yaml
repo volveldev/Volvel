@@ -6,6 +6,7 @@ body:
   order:
     - resolve-a-draft-conflict
     - move-rename-or-delete-a-page
+    - give-a-folder-an-icon
     - publish-a-folder-as-a-site
     - give-a-page-a-type-and-subjects
     - ask-readers-whether-a-page-helped

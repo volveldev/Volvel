@@ -13,7 +13,7 @@ import { forgetHelp } from "../../help/content.ts";
 import { applyInEditor, type DraftProposal, openEditorFor } from "../../kit/proposals.tsx";
 import { answer, show } from "../../testing.tsx";
 import { DocEditor } from "./DocEditor.tsx";
-import { Docs, deletePageWords } from "./Docs.tsx";
+import { Docs, deletePageWords, NOT_DRAWN } from "./Docs.tsx";
 import {
   type DocRow,
   type DocsApp,
@@ -476,11 +476,17 @@ describe("the Documentation screen", () => {
     expect(changes.find((one) => one.path === "handbook/support/index")?.source).toBe("Words.\n");
   });
 
-  test("a folder's icon is edited from its menu, and saved in its file", async () => {
+  test("a folder's icon is selected from the site's icons from its menu, and saved in its file", async () => {
     docs();
     fireEvent.click(await screen.findByRole("button", { name: "More for Customer support" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Edit icon/ }));
-    expect(await answer("Save", "life-buoy")).toContain("folder.yaml");
+    const dialog = await screen.findByRole("dialog", { name: "Edit the icon of Customer support" });
+    const icons = within(dialog).getByRole("listbox", { name: "Icons" });
+    expect(
+      within(icons).getByRole("option", { name: "No icon" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(within(icons).getByRole("option", { name: "life-buoy" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(batches()).toHaveLength(1));
     expect(batches()[0]?.body?.changes).toEqual([
       {
@@ -492,6 +498,42 @@ describe("the Documentation screen", () => {
         revision: 2,
       },
     ]);
+  });
+
+  test("the picker says when a docs site does not draw the folder's icon: only a folder directly in a site's folder is drawn", async () => {
+    routes[`GET /api/v1${root}/docs`] = () => {
+      const before = list();
+      before.pages.push(page("handbook/support/policy/index", "Policy"));
+      return [200, before];
+    };
+    docs();
+    const open = async (title: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: `More for ${title}` }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: /Edit icon/ }));
+      return screen.findByRole("dialog", { name: `Edit the icon of ${title}` });
+    };
+    // Customer support is a collection of the site: its icon is drawn, and nothing is said.
+    let dialog = await open("Customer support");
+    expect(within(dialog).queryByText(NOT_DRAWN)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // A folder inside it is not drawn by the site, and the picker says so.
+    fireEvent.click(await row("Customer support"));
+    dialog = await open("Policy");
+    expect(within(dialog).getByText(NOT_DRAWN)).toBeTruthy();
+  });
+
+  test("a folder whose file names an icon the site draws shows it in the tree", async () => {
+    routes[`GET /api/v1${root}/docs`] = () => {
+      const before = list();
+      before.folders = (before.folders ?? []).map((one) =>
+        one.path === "handbook/support" ? { ...one, icon: "headset" } : one,
+      );
+      return [200, before];
+    };
+    docs();
+    const support = await row("Customer support");
+    expect(support.querySelector("svg.icon")).toBeTruthy();
   });
 
   test("F2 renames the page that is open when focus is not in the tree", async () => {

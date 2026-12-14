@@ -2,11 +2,15 @@ import { describe, expect, test } from "vitest";
 import {
   buildApp,
   checkPageAmong,
+  checkWorkspaceDocs,
   FOLDER_IN_INDEX,
   foldersOf,
+  ICON_UNKNOWN,
   moveFolderFrontmatter,
+  nearestName,
   planFolderIcon,
   readFolderFile,
+  workspaceDocsWarnings,
   writeFolderFile,
 } from "./index.js";
 
@@ -169,5 +173,72 @@ describe("a folder's icon, set from the console", () => {
     expect(cleared).toMatchObject({ changes: [{ folder: { title: "Desk" } }] });
     expect(planFolderIcon(pages, "handbook/desk", "Not A Name")).toHaveProperty("problem");
     expect(planFolderIcon(pages, "handbook/nowhere", "book")).toHaveProperty("problem");
+  });
+});
+
+describe("a folder's icon that a site cannot draw", () => {
+  const icons = ["book", "book-open", "refresh-cw", "life-buoy"];
+  const doc = (path: string, source: string) => ({ kind: "doc", path, body: { source } });
+  const app = { path: "help", title: "Help", docs: "handbook" };
+  const resources = (icon: string) => [
+    { kind: "app", path: "help", body: { title: "Help", docs: "handbook" } },
+    doc("handbook/index", "---\ntitle: Handbook\n---\n\nHi.\n"),
+    doc("handbook/desk/index", "Words.\n"),
+    doc("handbook/desk/a", "---\ntitle: Alpha\n---\n\nA.\n"),
+    { kind: "folder", path: "handbook/desk/folder", title: "Front desk", body: { icon } },
+  ];
+
+  test("is warned of where it is written, with the nearest name, and the site still builds without it", () => {
+    const { set, issues } = buildApp(app, resources("boook"), { icons });
+    expect(issues).toEqual([
+      {
+        path: "handbook/desk/folder",
+        line: 1,
+        column: 1,
+        code: ICON_UNKNOWN,
+        message:
+          "handbook/desk/folder.yaml says icon: boook. A docs site has no icon of that name, so it does not draw it. The nearest name is book.",
+        severity: "warning",
+        kind: "folder",
+      },
+    ]);
+    // A warning stops nothing: the folder is there, and draws whatever its name is.
+    expect(set.nav.collections.find((one) => one.id === "desk")?.title).toBe("Front desk");
+    expect(
+      workspaceDocsWarnings(resources("boook"), { icons }).some((one) =>
+        one.startsWith(
+          "handbook/desk/folder (folder): handbook/desk/folder.yaml says icon: boook.",
+        ),
+      ),
+    ).toBe(true);
+    expect(checkWorkspaceDocs(resources("boook"), { icons })).toEqual([]);
+  });
+
+  test("an icon in the list, or no list, says nothing", () => {
+    expect(buildApp(app, resources("book-open"), { icons }).issues).toEqual([]);
+    expect(buildApp(app, resources("boook")).issues).toEqual([]);
+  });
+
+  test("the editor's check of the folder's own page says it too", () => {
+    const { issues } = checkPageAmong("desk/index", "Words.\n", [], {
+      root: "handbook",
+      folder: { title: "Front desk", icon: "repeat" },
+      icons,
+    });
+    expect(issues).toEqual([
+      expect.objectContaining({
+        code: ICON_UNKNOWN,
+        severity: "warning",
+        message: expect.stringContaining(
+          "handbook/desk/folder.yaml says icon: repeat. A docs site has no icon of that name",
+        ),
+      }),
+    ]);
+  });
+
+  test("the nearest name is the closest spelling", () => {
+    expect(nearestName("lifebuoy", icons)).toBe("life-buoy");
+    expect(nearestName("Book", icons)).toBe("book");
+    expect(nearestName("x", [])).toBeUndefined();
   });
 });

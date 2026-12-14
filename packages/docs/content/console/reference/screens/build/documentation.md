@@ -56,7 +56,7 @@ A page that is to be removed has a **Keep** button in place of the pencil and th
 | **Rename** (F2) | Always | Edits the title and the file name together. |
 | **Move to…** | Always | Opens the move dialog. |
 | **Duplicate** | Always | Makes a copy named "<title> (copy)" and its file name with `-copy`. |
-| **Edit icon…** | A folder | Asks for the name of an icon, such as `book-open`, and saves it in the folder's `folder.yaml`. Leave it empty for no icon. The site shows the icon beside the folder. |
+| **Edit icon…** | A folder | Opens a grid of the icons a site can draw, each with its name, a search by name, and **No icon**. The folder's icon now is selected. **Save** writes the icon in the folder's `folder.yaml`, and **Cancel** changes nothing. The tree shows the icon in place of the folder icon. A site draws the icon of a folder directly in its own folder, on its home page and in its menu of collections. For any other folder the dialog says "A docs site does not draw the icon of this folder. The console shows it in the folder tree." See [give a folder an icon](../../../how-to/docs/give-a-folder-an-icon). |
 | **Publish as a site…** | A top-level folder that is not a site. Detail: "Top-level folders only". | Opens the publish dialog. |
 | **Turn on page feedback…** | A site that does not ask | Opens the feedback dialog. Detail: "Ask readers whether a page helped". |
 | **Turn off page feedback…** | A site that asks | Asks first; keeps the table and its answers. Detail: "Stop asking readers". |

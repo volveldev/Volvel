@@ -3,7 +3,13 @@ import { diataxisIssues, effectiveType } from "./diataxis.js";
 import { type DocEntry, type DocIssue, readPage } from "./page.js";
 import type { AboutKind, FolderInfo } from "./schema.js";
 import { ABOUT_KINDS } from "./schema.js";
-import { crossIssues, FOLDER_IN_INDEX, folderInIndexMessage } from "./set.js";
+import {
+  crossIssues,
+  FOLDER_IN_INDEX,
+  folderInIndexMessage,
+  ICON_UNKNOWN,
+  iconUnknownMessage,
+} from "./set.js";
 
 /**
  * What is known of a page without its text: enough to check another page's
@@ -43,6 +49,8 @@ export interface AmongOptions {
   folder?: FolderInfo | undefined;
   /** The folder the app's pages are under in the workspace, for the words of a warning: `handbook`. */
   root?: string;
+  /** The icons a site can draw. Given, a folder's own page warns of its folder file's icon when it is not one. */
+  icons?: Iterable<string>;
 }
 
 /**
@@ -82,6 +90,22 @@ export function checkPageAmong(
         column: 1,
         code: FOLDER_IN_INDEX,
         message: folderInIndexMessage(inWorkspace, key),
+        severity: "warning",
+      });
+    }
+    // The folder's file names an icon no site can draw: said on its own page, where it is edited.
+    const icon = options.folder?.icon;
+    if (icon && options.icons && !new Set(options.icons).has(icon)) {
+      issues.push({
+        path,
+        line: 1,
+        column: 1,
+        code: ICON_UNKNOWN,
+        message: iconUnknownMessage(
+          inWorkspace === "" ? "folder.yaml" : `${inWorkspace}/folder.yaml`,
+          icon,
+          options.icons,
+        ),
         severity: "warning",
       });
     }

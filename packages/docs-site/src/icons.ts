@@ -116,6 +116,32 @@ const SHAPES: Record<string, string> = {
 /** The names a folder's `icon` may take and be drawn. */
 export const DOCS_ICON_NAMES: readonly string[] = Object.keys(SHAPES);
 
+/** One element of an icon's shape: its tag, such as `path`, and its attributes. */
+export interface IconPart {
+  tag: string;
+  attributes: Record<string, string>;
+}
+
+/**
+ * An icon's shape as elements, for a renderer that builds them itself (the console, in React)
+ * rather than writing the markup in. Empty for a name it does not know.
+ */
+export function iconParts(name: string | undefined): IconPart[] {
+  const shape = name === undefined ? undefined : SHAPES[name];
+  if (shape === undefined) return [];
+  return [...shape.matchAll(/<([a-z]+)((?:\s+[a-z][a-z0-9-]*="[^"]*")*)\s*\/>/g)].map(
+    (element) => ({
+      tag: element[1] as string,
+      attributes: Object.fromEntries(
+        [...(element[2] ?? "").matchAll(/([a-z][a-z0-9-]*)="([^"]*)"/g)].map((one) => [
+          one[1] as string,
+          one[2] as string,
+        ]),
+      ),
+    }),
+  );
+}
+
 /** An icon as inline SVG, or nothing for a name it does not know. Drawn in the color of the text around it. */
 export function icon(name: string | undefined, size = 16): string {
   const shape = name === undefined ? undefined : SHAPES[name];

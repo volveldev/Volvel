@@ -18,6 +18,10 @@
     "./export": {
       "types": "./dist/export.d.ts",
       "default": "./dist/export.js"
+    },
+    "./icons": {
+      "types": "./dist/icons.d.ts",
+      "default": "./dist/icons.js"
     }
   },
   "files": [

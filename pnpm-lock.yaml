@@ -65,6 +65,9 @@ importers:
       '@volvel/docs-engine':
         specifier: workspace:*
         version: link:../../packages/docs-engine
+      '@volvel/docs-site':
+        specifier: workspace:*
+        version: link:../../packages/docs-site
       '@volvel/markup':
         specifier: workspace:*
         version: link:../../packages/markup
