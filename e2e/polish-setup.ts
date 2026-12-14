@@ -320,6 +320,24 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
     create: true,
     body: { description: "Counts each patient's visits each morning, then picks the busiest." },
   });
+  // A sub-pipeline of `clinic` (#763, #769): a titled folder of models inside the pipeline's
+  // folder, measured on its parent's page with its group open.
+  await call(page, "PUT", `${W}/drafts/clinic/regulars/returning`, {
+    kind: "model",
+    schemaVersion: 1,
+    create: true,
+    body: {
+      description: "The patients who came back more than once.",
+      sql: 'select name, visits from "clinic/visit_counts" where visits > 1',
+    },
+  });
+  await call(page, "PUT", `${W}/drafts/clinic/regulars/folder`, {
+    kind: "folder",
+    schemaVersion: 1,
+    create: true,
+    title: "Regular patients",
+    body: { description: "The patients who come back." },
+  });
   await call(page, "PUT", `${W}/drafts/billing/late-fee`, {
     kind: "variable",
     schemaVersion: 1,
@@ -527,6 +545,11 @@ export const screens = (ctx: Polish) => [
   // Lineage, a pipeline's page and the model editor (#677, #676, #679).
   ["lineage", `${ctx.ws}/pipelines?view=lineage`],
   ["a pipeline's page", `${ctx.ws}/pipelines/p/clinic`],
+  // A parent pipeline's page with its sub-pipeline's group open in place (#763, #769).
+  [
+    "a parent pipeline's page, its sub-pipeline open",
+    `${ctx.ws}/pipelines/p/clinic?open=clinic/regulars`,
+  ],
   ["the model editor", `${ctx.ws}/pipelines/edit/clinic/visit_counts`],
   ["release", `${ctx.ws}/release`],
   ["tables", `${ctx.ws}/tables`],
@@ -574,6 +597,9 @@ export const screens = (ctx: Polish) => [
   // tenant's flows `refunds/approve` and `refunds/review` are in the folder `refunds`.
   ["resources", `${ctx.ws}/resources`],
   ["a folder page", `${ctx.ws}/resources/f/refunds`],
+  // A kind's screen shows the workspace's folder tree, filtered to its kind (#764), opened at a
+  // folder as a breadcrumb leads there (#767).
+  ["a kind's folder tree, opened at a folder", `${ctx.ws}/flows?folder=refunds`],
   ["workspace approvals", `${ctx.ws}/approvals`],
   ["git sync", `${ctx.ws}/git`],
   ["secrets", `${ctx.ws}/secrets`],

@@ -27,9 +27,12 @@
   "flow-foreach-drawer.spec.ts": 32,
   "flow-starts.spec.ts": 25,
   "flow-test-run.spec.ts": 24,
+  "folder-files.spec.ts": 6,
+  "folders.spec.ts": 78,
   "import-passwords.spec.ts": 30,
   "keyboard.spec.ts": 73,
   "lifecycle.spec.ts": 35,
+  "list-search.spec.ts": 15,
   "loop.spec.ts": 67,
   "model-editor.spec.ts": 61,
   "paging.spec.ts": 10,
@@ -53,10 +56,10 @@
   "pipelines-fernhill.spec.ts": 24,
   "pipelines-incremental.spec.ts": 26,
   "pipelines-ingestion.spec.ts": 70,
-  "pipelines-partitions.spec.ts": 45,
   "pipelines-json.spec.ts": 12,
-  "pipelines-list.spec.ts": 29,
   "pipelines-lineage.spec.ts": 45,
+  "pipelines-list.spec.ts": 29,
+  "pipelines-partitions.spec.ts": 45,
   "pipelines.spec.ts": 35,
   "polish-behaviour.spec.ts": 31,
   "polish-layout.spec.ts": 788,
@@ -74,6 +77,5 @@
   "views.spec.ts": 17,
   "wide.spec.ts": 35,
   "widget-dev.spec.ts": 4,
-  "widget-frame.spec.ts": 46,
-  "list-search.spec.ts": 15
+  "widget-frame.spec.ts": 46
 }
