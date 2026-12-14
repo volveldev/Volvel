@@ -203,6 +203,8 @@ test("a repository with a pipeline.yaml and a docs index.md's pages: deploys and
   await page.reload();
   await expect(warned).toContainText(PIPELINE_WARNING);
   await expect(page.getByText("2 warnings", { exact: true })).toBeVisible();
+  // The pull's deploy made the pipeline.yaml a folder.yaml: Push counts the rename it lists (#840).
+  await expect(page.getByRole("button", { name: "Push 2 changes" })).toBeEnabled();
 
   // volvel upgrade writes each folder's folder.yaml, keeping the pipeline file's comment.
   const upgraded = await volvel(["upgrade"], env, dir);

@@ -1352,6 +1352,30 @@ describe("safety", () => {
     });
     // The comparison reads the branch as it is now, and says the same.
     expect((await alice.get(`${ws()}/git/compare`)).body.warnings).toEqual([renameIt]);
+    // What differs is what a push writes (#840): the console's deploy made the file a
+    // folder.yaml, and the rename is two changes here, so the console's Push counts them.
+    const renamedHere = async () => {
+      const compared = (await alice.get(`${ws()}/git/compare`)).body;
+      return {
+        ahead: compared.ahead,
+        behind: compared.behind,
+        files: compared.files.map((file: { path: string; change: string; here: boolean }) => [
+          file.path,
+          file.change,
+          file.here,
+        ]),
+      };
+    };
+    const renamed = {
+      ahead: 2,
+      behind: 0,
+      files: [
+        ["platform/stock/folder.yaml", "new_here", true],
+        ["platform/stock/pipeline.yaml", "removed_here", true],
+      ],
+    };
+    expect(await renamedHere()).toEqual(renamed);
+    expect((await alice.get(`${ws()}/git`)).body.state).toBe("ahead");
     const lastOperation = async () => (await alice.get(`${ws()}/git/operations`)).body.items[0];
     expect(await lastOperation()).toMatchObject({
       kind: "pull",
@@ -1367,6 +1391,8 @@ describe("safety", () => {
       kind: "folder",
       body: { description: "Stock." },
     });
+    // A pull of the same branch again changes none of it.
+    expect(await renamedHere()).toEqual(renamed);
     const pushed = await alice.post(`${ws()}/git/push`, {});
     // The push renamed it, so the branch it leaves has nothing to say.
     expect(pushed.body, JSON.stringify(pushed.body)).toMatchObject({
@@ -1425,6 +1451,47 @@ describe("safety", () => {
       status: "done",
       warnings: [],
     });
+  });
+
+  test("a docs folder's index.md with pages:, moved into a folder.yaml in the console, is counted and pushed (#840)", async () => {
+    const index = "---\ntitle: Guide\npages:\n  - second\n  - first\n---\n\nHow it goes.\n";
+    commitOnBranch(
+      {
+        "platform/guide.app.yaml": "schemaVersion: 1\nbody:\n  title: Guide\n  docs: guide\n",
+        "platform/docs/guide/index.md": index,
+        "platform/docs/guide/first.md": "---\ntitle: First\n---\n\nStart here.\n",
+        "platform/docs/guide/second.md": "---\ntitle: Second\n---\n\nThen here.\n",
+      },
+      "A guide whose order is in index.md",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    // Pulled as it is written: nothing differs until the order changes here.
+    expect((await alice.get(`${ws()}/git/compare`)).body).toMatchObject({ ahead: 0, files: [] });
+    // The console's docs tree moves pages: into the folder's file at the next change to the order.
+    const reordered = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        {
+          path: "guide/folder",
+          kind: "folder",
+          schemaVersion: 1,
+          body: { order: ["first", "second"] },
+        },
+        { path: "guide/index", source: "---\ntitle: Guide\n---\n\nHow it goes.\n" },
+      ],
+    });
+    expect(reordered.status, JSON.stringify(reordered.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const compared = (await alice.get(`${ws()}/git/compare`)).body;
+    const listed = compared.files.map((file: { path: string }) => file.path);
+    expect(listed).toContain("platform/docs/guide/index.md");
+    expect(listed.filter((path: string) => path.endsWith("guide/folder.yaml"))).toHaveLength(1);
+    expect(compared.files.every((file: { here: boolean }) => file.here)).toBe(true);
+    expect(compared.ahead).toBe(listed.length);
+    // The push writes what Files that differ listed, and nothing else.
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    expect(sh(["diff", "--name-only", "vx/dev~1", "vx/dev"], bare()).split("\n")).toEqual(listed);
+    expect(sh(["show", "vx/dev:platform/docs/guide/index.md"], bare())).not.toContain("pages:");
+    expect((await alice.get(`${ws()}/git/compare`)).body).toMatchObject({ ahead: 0, files: [] });
   });
 
   test("disconnecting leaves the repository as it is", async () => {
