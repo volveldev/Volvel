@@ -12,9 +12,9 @@
   palette says so and offers **Search All resources** for the same words.
 - **The breadcrumb shows each folder by its title.** It is between the section and the page. Each
   folder is a link: to the folder page, to the pipeline's page in **Pipelines**, or to the
-  section's list, opened at that folder. Hold the pointer over a folder to see its path. A long
-  trail shows the first item and the last two, and **…** opens a menu of the rest.
-  On a narrow screen, the trail is one link back, to the folder or to the section.
+  section's list or its tree of pages, opened at that folder. Hold the pointer over a folder to
+  see its path. A long trail shows the first item and the last two, and **…** opens a menu of the
+  rest. On a narrow screen, the trail is one link back, to the folder or to the section.
 - **A pipeline's page shows the pipeline's title, with its path beside it.**
 - **The AI assistant knows your folders.** `list_resources` lists the folders with their titles,
   and gives the folder of each resource. Its `query` also matches a folder's title. The assistant

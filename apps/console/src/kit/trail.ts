@@ -36,8 +36,12 @@ export function placeAt(address: string, query?: string | null): Place | undefin
   return opened && opened.kind !== "folder" ? { path: opened.ref, folder: false } : undefined;
 }
 
-/** The screens that draw the workspace's folders as a tree (#764), which `?folder=` opens at. */
+/**
+ * The screens that draw the workspace's folders as a tree (#764), and Documentation's tree of
+ * pages: `?folder=` opens each at that folder.
+ */
 const TREE_SECTIONS = new Set([
+  "docs",
   "scripts",
   "flows",
   "screens",

@@ -436,7 +436,7 @@ test("the trail names each folder by its title, links it, folds a long one, and 
       .map((one) => one.textContent),
   ).toEqual(["Fernhill handbook", "Front desk"]);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Front desk" }));
-  expect(location.pathname).toBe(`${ws}/resources/f/handbook/front-desk`);
+  expect(`${location.pathname}${location.search}`).toBe(`${ws}/docs?folder=handbook%2Ffront-desk`);
 });
 
 test("the search box names the shortcut for this computer, not a Mac's (SHL-04)", () => {

@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { forgetHelp } from "../../help/content.ts";
 import { applyInEditor, type DraftProposal, openEditorFor } from "../../kit/proposals.tsx";
+import { navigate } from "../../router.tsx";
 import { answer, show } from "../../testing.tsx";
 import { DocEditor } from "./DocEditor.tsx";
 import { Docs, deletePageWords, NOT_DRAWN } from "./Docs.tsx";
@@ -285,6 +286,48 @@ describe("the Documentation screen", () => {
     expect(location.pathname).toBe(`${link}/docs/handbook/support/index`);
     fireEvent.click(await row("Ops"));
     expect(location.pathname).toBe(`${link}/docs/handbook/support/index`);
+  });
+
+  test("?folder= opens the tree at that folder, marks it, scrolls it into view and shows its own page (#767)", async () => {
+    const scrolled: Element[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+    ) {
+      scrolled.push(this);
+    });
+    history.replaceState(null, "", `${link}/docs?folder=handbook%2Fsupport`);
+    docs();
+    const support = await row("Customer support");
+    await waitFor(() => expect(support.getAttribute("aria-selected")).toBe("true"));
+    expect((await row("Questions")).getAttribute("aria-selected")).not.toBe("true");
+    // The folder's own page is shown, not the first page there is.
+    expect(await screen.findByText("Words.")).toBeTruthy();
+    await waitFor(() =>
+      expect(scrolled.map((one) => one.getAttribute("data-tree-id"))).toContain(
+        "dir:handbook/support",
+      ),
+    );
+
+    // Every folder closed but the one asked for, and those above it: one asked for next opens,
+    // with every folder above it.
+    fireEvent.click(screen.getByRole("button", { name: "Close every folder" }));
+    expect(await row("Refund an order")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("treeitem", { name: /^Closing checklist/ })).toBeNull(),
+    );
+    act(() => navigate(`${link}/docs?folder=handbook%2Fops%2Fclosing`));
+    expect(await row("Closing checklist")).toBeTruthy();
+    expect((await row("Customer support")).getAttribute("aria-selected")).not.toBe("true");
+    // A folder with no page of its own: the tree is where to choose one.
+    expect(await screen.findByText("Choose a page from the list, or make one.")).toBeTruthy();
+
+    act(() => navigate(`${link}/docs?folder=handbook%2Fnowhere`));
+    expect(
+      await screen.findByText(
+        "There is no folder at handbook/nowhere. Choose a page from the list.",
+      ),
+    ).toBeTruthy();
+    scroll.mockRestore();
   });
 
   test("says when a page takes a name the product's own help has", async () => {

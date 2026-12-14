@@ -62,16 +62,16 @@ test("each folder above is a crumb, by its title, with its path", () => {
   const place = { path: "handbook/front-desk/checking-in/arrivals", folder: false };
   const crumbs = folderCrumbs(place, facts, (one) => folderCrumbHref(ws, "docs", one));
   expect(crumbs).toEqual([
-    { label: "Fernhill handbook", path: "handbook", href: `${ws}/resources/f/handbook` },
+    { label: "Fernhill handbook", path: "handbook", href: `${ws}/docs?folder=handbook` },
     {
       label: "Front desk",
       path: "handbook/front-desk",
-      href: `${ws}/resources/f/handbook/front-desk`,
+      href: `${ws}/docs?folder=handbook%2Ffront-desk`,
     },
     {
       label: "Checking in",
       path: "handbook/front-desk/checking-in",
-      href: `${ws}/resources/f/handbook/front-desk/checking-in`,
+      href: `${ws}/docs?folder=handbook%2Ffront-desk%2Fchecking-in`,
     },
   ]);
   // A folder with no title is named by the last part of its path.
@@ -95,8 +95,8 @@ test("a folder's crumb leads to its page, a pipeline's, or the screen's tree ope
   expect(folderCrumbHref(ws, "flows", "inventory")).toBe(`${ws}/flows?folder=inventory`);
   expect(folderCrumbHref(ws, "scripts", "agent/tools")).toBe(`${ws}/scripts?folder=agent%2Ftools`);
   expect(folderCrumbHref(ws, "pipelines", "revenue")).toBe(`${ws}/pipelines/p/revenue`);
-  // Documentation keeps its own tree: its folders lead to their folder pages.
-  expect(folderCrumbHref(ws, "docs", "handbook")).toBe(`${ws}/resources/f/handbook`);
+  // Documentation's tree of pages is opened at the folder too.
+  expect(folderCrumbHref(ws, "docs", "handbook")).toBe(`${ws}/docs?folder=handbook`);
 });
 
 test("the open object is named by the page, else by its folder's title or its last part", () => {
