@@ -1,5 +1,12 @@
 import { MAX_AT_ONCE } from "@volvel/manifest";
-import { CheckboxField, Dialog, NumberField, Popover, SegmentedControl } from "@volvel/ui";
+import {
+  CheckboxField,
+  Dialog,
+  iconClassesOf,
+  NumberField,
+  Popover,
+  SegmentedControl,
+} from "@volvel/ui";
 import { ChevronRight, Clock, Ellipsis, Repeat, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useWide, WIDE } from "../../kit/layout.tsx";
@@ -435,7 +442,7 @@ export function StepOptionsRow(props: StepOptionsProps) {
                 type="button"
                 aria-label="Close the options"
                 onClick={() => setOpen(false)}
-                className="border border-line-control flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className={iconClassesOf("quiet", "medium")}
               >
                 <X aria-hidden="true" size={16} />
               </button>

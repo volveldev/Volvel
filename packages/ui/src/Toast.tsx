@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { iconClassesOf } from "./Button.tsx";
 
 export type ToastTone = "plain" | "info" | "success" | "danger";
 
@@ -224,7 +225,7 @@ export function ToastProvider({
       <button
         type="button"
         aria-label="Dismiss"
-        className="flex size-6 shrink-0 items-center justify-center rounded-inner text-ink-muted hover:bg-sunken hover:text-ink"
+        className={iconClassesOf("quiet", "tiny")}
         onClick={() => dismiss(toast.id)}
       >
         <X aria-hidden="true" size={14} />

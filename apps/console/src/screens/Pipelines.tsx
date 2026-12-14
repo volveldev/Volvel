@@ -1,5 +1,13 @@
 import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
-import { Button, Dialog, EmptyState, SegmentedControl, TextAreaField, TextField } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  iconClassesOf,
+  SegmentedControl,
+  TextAreaField,
+  TextField,
+} from "@volvel/ui";
 import { ChevronRight, Pencil, Plus, Table2, Workflow } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -508,7 +516,7 @@ function PipelineRows({
             aria-controls={id}
             aria-label={`${open ? "Hide" : "Show"} the models of ${name}`}
             onClick={onToggle}
-            className="border border-line-control inline-flex size-7 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "small")}
           >
             <ChevronRight
               aria-hidden="true"

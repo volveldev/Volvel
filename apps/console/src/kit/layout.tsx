@@ -1,4 +1,4 @@
-import { Panel, SideSheet } from "@volvel/ui";
+import { iconClassesOf, Panel, SideSheet } from "@volvel/ui";
 import { CircleAlert, X } from "lucide-react";
 import {
   cloneElement,
@@ -393,7 +393,7 @@ function DockedInspector({
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="border border-line-control flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          className={iconClassesOf("quiet", "small")}
         >
           <X aria-hidden="true" size={16} />
         </button>

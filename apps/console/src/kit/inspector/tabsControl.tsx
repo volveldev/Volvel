@@ -5,7 +5,15 @@
  * title when it is added and never changes, so what is placed on it stays there.
  */
 import { childrenOf } from "@volvel/manifest";
-import { Button, Dialog, MoveButtons, SelectField, TextField, useFlip } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  IconButton,
+  MoveButtons,
+  SelectField,
+  TextField,
+  useFlip,
+} from "@volvel/ui";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import type { Env } from "./controls.tsx";
@@ -104,10 +112,9 @@ export function TabsControl({ env, field }: { env: Env; field: string }) {
                 count={tabs.length}
                 onMove={(by) => move(at, by)}
               />
-              <Button
+              <IconButton
                 size="small"
-                variant="quiet"
-                aria-label={`Remove the tab ${tab.title}`}
+                label={`Remove the tab ${tab.title}`}
                 disabled={tabs.length <= 1}
                 tooltip={tabs.length <= 1 ? "Tabs hold at least one tab." : undefined}
                 onClick={() => {
@@ -119,7 +126,7 @@ export function TabsControl({ env, field }: { env: Env; field: string }) {
                 }}
               >
                 <X aria-hidden="true" size={14} />
-              </Button>
+              </IconButton>
             </div>
             <span className="text-meta text-ink-muted">
               {held(tab.id) === 0

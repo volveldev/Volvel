@@ -1,4 +1,4 @@
-import { Button } from "@volvel/ui";
+import { IconButton } from "@volvel/ui";
 import { Redo2, Undo2 } from "lucide-react";
 import { keysOf } from "./keys.ts";
 
@@ -20,28 +20,26 @@ export function UndoRedo({
 }) {
   return (
     <span className="flex items-center gap-1">
-      <Button
+      <IconButton
         size="small"
-        variant="quiet"
-        aria-label={history.undoLabel ? `Undo ${history.undoLabel}` : "Undo"}
+        label={history.undoLabel ? `Undo ${history.undoLabel}` : "Undo"}
         tooltip={history.undoLabel ? `Undo ${history.undoLabel}` : "Nothing to undo"}
         keys={keysOf("undo")}
         disabled={!history.undoLabel}
         onClick={history.undo}
       >
         <Undo2 aria-hidden="true" size={16} />
-      </Button>
-      <Button
+      </IconButton>
+      <IconButton
         size="small"
-        variant="quiet"
-        aria-label={history.redoLabel ? `Redo ${history.redoLabel}` : "Redo"}
+        label={history.redoLabel ? `Redo ${history.redoLabel}` : "Redo"}
         tooltip={history.redoLabel ? `Redo ${history.redoLabel}` : "Nothing to redo"}
         keys={keysOf("redo")}
         disabled={!history.redoLabel}
         onClick={history.redo}
       >
         <Redo2 aria-hidden="true" size={16} />
-      </Button>
+      </IconButton>
     </span>
   );
 }

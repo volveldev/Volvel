@@ -1,6 +1,7 @@
 import {
   Button,
   CodeField,
+  IconButton,
   MultiSelectField,
   NumberField,
   SegmentedControl,
@@ -225,17 +226,14 @@ function Section({
           {readOnly || opener === null
             ? null
             : (opener ?? (
-                <Button
+                <IconButton
                   data-pencil=""
                   size="small"
-                  variant="quiet"
-                  className="w-7 shrink-0 px-0"
-                  aria-label={`Change ${title.toLowerCase()}`}
-                  tooltip={`Change ${title.toLowerCase()}`}
+                  label={`Change ${title.toLowerCase()}`}
                   onClick={onOpen}
                 >
                   <Pencil aria-hidden="true" size={14} />
-                </Button>
+                </IconButton>
               ))}
         </div>
       )}
@@ -654,17 +652,14 @@ function Reach({
             {error ? <span className="text-meta text-danger">{error}</span> : null}
           </div>
           {readOnly ? null : (
-            <Button
+            <IconButton
               data-pencil=""
               size="small"
-              variant="quiet"
-              className="w-7 shrink-0 px-0"
-              aria-label="Change what it can reach"
-              tooltip="Change what it can reach"
+              label="Change what it can reach"
               onClick={() => setOpen("reach")}
             >
               <Pencil aria-hidden="true" size={14} />
-            </Button>
+            </IconButton>
           )}
         </div>
       )}

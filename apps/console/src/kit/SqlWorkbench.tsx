@@ -8,7 +8,15 @@
  * with the member's other settings, so a reload finds them as they were (POLISH-006, F10).
  */
 import * as fuzzy from "@volvel/markup/fuzzy";
-import { type GridColumn, Menu, type TabItem, Tabs, Tree, type TreeNode } from "@volvel/ui";
+import {
+  type GridColumn,
+  iconClassesOf,
+  Menu,
+  type TabItem,
+  Tabs,
+  Tree,
+  type TreeNode,
+} from "@volvel/ui";
 import {
   ChevronDown,
   Database,
@@ -476,7 +484,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-expanded={over}
             title={over ? "Hide the tables" : "Show the tables"}
             onClick={() => setOver(!over)}
-            className="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "medium")}
           >
             {over ? (
               <PanelLeftClose aria-hidden="true" size={16} />
@@ -489,7 +497,7 @@ export function WorkbenchFrame({ browser, children }: { browser: ReactNode; chil
             aria-label="Find a table or column"
             title="Find a table or column"
             onClick={() => setOver(true)}
-            className="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            className={iconClassesOf("quiet", "medium")}
           >
             <Search aria-hidden="true" size={16} />
           </button>

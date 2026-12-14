@@ -1,4 +1,4 @@
-import { Grid, type GridColumn, type GridSort } from "@volvel/ui";
+import { Grid, type GridColumn, type GridSort, iconClassesOf } from "@volvel/ui";
 import { ListFilter } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { count } from "./format.ts";
@@ -94,9 +94,7 @@ export function ReadTable<Row extends Record<string, unknown>>({
               if (filtering) setTyped({});
               setFiltering(!filtering);
             }}
-            className={`inline-flex size-7 items-center justify-center rounded-control hover:bg-sunken hover:text-ink ${
-              filtering ? "bg-selected text-ink" : "text-ink-muted"
-            }`}
+            className={iconClassesOf("quiet", "small")}
           >
             <ListFilter aria-hidden="true" size={16} />
           </button>

@@ -17,7 +17,15 @@ import {
   type RelativeRange,
   widgetTables,
 } from "@volvel/manifest";
-import { Button, Dialog, MoveButtons, SelectField, TextField, useFlip } from "@volvel/ui";
+import {
+  Button,
+  Dialog,
+  IconButton,
+  MoveButtons,
+  SelectField,
+  TextField,
+  useFlip,
+} from "@volvel/ui";
 import { Plus, Search, X } from "lucide-react";
 import { useState } from "react";
 import { notify } from "../../ask.tsx";
@@ -210,10 +218,9 @@ export function FiltersControl({
                   count={own.length}
                   onMove={(by) => move(at, by)}
                 />
-                <Button
+                <IconButton
                   size="small"
-                  variant="quiet"
-                  aria-label={`Remove ${name}`}
+                  label={`Remove ${name}`}
                   disabled={own.length <= 1}
                   tooltip={
                     own.length <= 1
@@ -223,7 +230,7 @@ export function FiltersControl({
                   onClick={() => remove(filter)}
                 >
                   <X aria-hidden="true" size={14} />
-                </Button>
+                </IconButton>
               </div>
               {filter.type === "search" ? (
                 <p className="m-0 text-body-sm text-ink-muted">

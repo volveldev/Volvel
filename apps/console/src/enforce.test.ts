@@ -953,6 +953,7 @@ test("the flow picker's folder uses design tokens only, never a literal colour",
  * - a link's look (`text-action` or `underline`): an action in a sentence, drawn as a link;
  * - what it is said by its role: a tab, an option, a menu item, a switch or a radio, a toggle
  *   (`aria-pressed`), one of a segmented set (`aria-selected`), or a drag handle (`cursor-grab`);
+ * - an icon-only button's look (`iconClassesOf(…)`, #788): no outline at rest, by the owner's ask;
  * - or `button-look:` in a comment in its tag, or on a line just
  *   before it, saying why it is none of those: a row of a list, a part of a chip or a field that
  *   carries the outline, a column's heading.
@@ -967,6 +968,8 @@ test("every hand-made button looks like a button, or says what else it is (#736)
   // A button's edge stands out 3:1 against canvas, surface and raised (WCAG 1.4.11): `line-control`
   // for a ghost, `line-button` for a secondary, or a tone. `line` and `line-strong` do not.
   const weak = /(?<![\w:[\]-])border-line(?:-strong)?(?![\w-])/;
+  // An icon-only button has no outline at rest (#788): the kit's look for it.
+  const iconLook = /\biconClassesOf\(/;
   const said =
     /\brole=["{](?:"|\x60)?(?:tab|option|menuitem\w*|switch|radio|checkbox|treeitem|gridcell)\b|aria-pressed|aria-selected|aria-checked|cursor-grab/;
   // `const name = "…"` or `` const name = `…` ``, so a class held in a name is read through it:
@@ -979,7 +982,11 @@ test("every hand-made button looks like a button, or says what else it is (#736)
       const from = (one.index as number) + one[0].length;
       const end = text.indexOf(";\n", from);
       const value = text.slice(from, end === -1 ? from : end);
-      if (/^\s*["\x60]|^\s*\w+\s*===/.test(value) && !/=>|\(/.test(value)) {
+      // Or the icon-only look, held in a name (`const button = iconClassesOf("quiet", "small")`).
+      if (
+        (/^\s*["\x60]|^\s*\w+\s*===/.test(value) && !/=>|\(/.test(value)) ||
+        /^\s*iconClassesOf\(/.test(value)
+      ) {
         held.set(one[1] as string, value);
       }
     }
@@ -1014,6 +1021,7 @@ test("every hand-made button looks like a button, or says what else it is (#736)
       if (before.includes("button-look:")) continue;
       if (weak.test(tag)) found.push(`${path.slice(here.length)}:${line} (an edge under 3:1)`);
       if (outline.test(tag) || fill.test(tag) || link.test(tag) || said.test(tag)) continue;
+      if (iconLook.test(tag)) continue;
       found.push(`${path.slice(here.length)}:${line}`);
     }
     // A menu's trigger is a button too: its own look (`triggerClassName`) is held to the same.
@@ -1026,10 +1034,73 @@ test("every hand-made button looks like a button, or says what else it is (#736)
         found.push(
           `${path.slice(here.length)}:${text.slice(0, at.index).split("\n").length} (a menu, an edge under 3:1)`,
         );
-      if (outline.test(look) || fill.test(look) || link.test(look)) continue;
+      if (outline.test(look) || fill.test(look) || link.test(look) || iconLook.test(look)) continue;
       found.push(
         `${path.slice(here.length)}:${text.slice(0, at.index).split("\n").length} (a menu)`,
       );
+    }
+  }
+  expect(found).toEqual([]);
+});
+
+/**
+ * An icon-only button is drawn by the kit's `IconButton` (#788): square, with no outline at rest,
+ * and with a name it cannot be drawn without (`label`, which is its `aria-label` and its tooltip).
+ * So a `<Button>` whose only children are icons is refused, and so is a hand-made `<button>` whose
+ * only children are icons and that has no name (`aria-label` or `aria-labelledby`), or that has an
+ * outline at rest, but for the one the owner keeps (the flow canvas's + on an edge).
+ */
+test("an icon-only button is an IconButton, and has a name (#788)", () => {
+  // What is left of a button's children when its icons are taken away: nothing, when it shows only
+  // icons. An icon is a component of one tag (`<X aria-hidden … />`), or a choice of two.
+  const onlyIcons = (body: string) =>
+    body
+      .replace(/<[A-Z]\w*(?:\s[^<>]*?)?\/>/g, "")
+      .replace(/\{\s*[\w.!]+\s*\?\s*\(?\s*\)?\s*:\s*\(?\s*\)?\s*\}/g, "")
+      .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+      .trim() === "";
+  const tagEnd = (text: string, from: number) => {
+    let depth = 0;
+    for (let end = from; end < text.length; end += 1) {
+      const c = text[end];
+      if (c === "{") depth += 1;
+      else if (c === "}") depth -= 1;
+      else if (c === ">" && depth === 0 && text[end - 1] !== "=") return end;
+    }
+    return text.length;
+  };
+  // An edge at rest: `border`, or a side of it, not `border-0` or `border-transparent`.
+  const outlined = /(?<![\w:[\]-])border(?:-[xytrblse])?(?:-[1-8])?(?![\w-])/;
+  // The one icon-only button the owner keeps outlined (2026-12-13, #788): the flow canvas's round
+  // + on an edge ("Add a step between …"). It sits on a line, not a surface: its ring makes it
+  // read as a control.
+  const OUTLINED_BY_THE_OWNER = [{ file: "screens/FlowCanvasParts.tsx", mark: "vx-edge-add" }];
+  const found: string[] = [];
+  for (const path of files(here)) {
+    const text = readFileSync(path, "utf8");
+    for (const tag of ["Button", "button"]) {
+      for (const at of text.matchAll(new RegExp(`<${tag}\\b`, "g"))) {
+        const open = tagEnd(text, at.index as number);
+        if (text[open - 1] === "/") continue;
+        const close = text.indexOf(`</${tag}>`, open);
+        if (close === -1 || !onlyIcons(text.slice(open + 1, close))) continue;
+        const attributes = text.slice(at.index, open);
+        const line = text.slice(0, at.index).split("\n").length;
+        if (tag === "Button") found.push(`${path.slice(here.length)}:${line} (use IconButton)`);
+        // A drag handle hidden from a screen reader (`aria-hidden`) is the pointer's: the row is the keyboard's.
+        else if (!/aria-label(?:ledby)?=|aria-hidden="true"/.test(attributes))
+          found.push(`${path.slice(here.length)}:${line} (an icon-only button with no name)`);
+        // A hand-made icon-only button has no outline at rest either: it takes `iconClassesOf`.
+        // An option of a set (`aria-pressed`, `role`) says it is chosen by its edge.
+        else if (
+          outlined.test(attributes) &&
+          !/\biconClassesOf\(|aria-pressed|aria-selected|\brole=/.test(attributes) &&
+          !OUTLINED_BY_THE_OWNER.some(
+            (one) => path.endsWith(one.file) && attributes.includes(one.mark),
+          )
+        )
+          found.push(`${path.slice(here.length)}:${line} (an icon-only button with an outline)`);
+      }
     }
   }
   expect(found).toEqual([]);

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { Button } from "./Button.tsx";
+import { Button, IconButton } from "./Button.tsx";
 import { TilePicker } from "./drawer/Choices.tsx";
 
 // Phase 28, K1: in forced colors (Windows high contrast) every fill is gone, so what is chosen must
@@ -59,4 +59,15 @@ test("a solid button keeps an edge in forced colors, and a disabled one says so 
   // A disabled one is drawn by the stylesheet, once, for every button.
   expect(css).toContain("border: 2px solid GrayText");
   expect(screen.getByText("Off").hasAttribute("disabled")).toBe(true);
+});
+
+test("an icon-only button keeps a ButtonText edge in forced colors, though it has none at rest (#788)", () => {
+  render(
+    <IconButton label="Close">
+      <span aria-hidden="true">x</span>
+    </IconButton>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(close.className).toContain("border-transparent");
+  expect(close.className).toContain("forced-colors:border-[ButtonText]");
 });

@@ -147,6 +147,23 @@ describe.each([
   });
 });
 
+// An icon-only button has no outline at rest (#788). Its icon (`ink-muted`) says it is a button;
+// pointed at, open or pressed it gets the ghost's edge (`line-control`); focused, the focus ring.
+// Each stands out 3:1 or more against canvas, surface and raised (WCAG 1.4.11).
+describe.each(["light", "dark"] as const)("an icon-only button in the %s theme", (scheme) => {
+  const values = tokens(scheme);
+  test.each(["canvas", "surface", "raised"])("each of its states stands out on %s", (ground) => {
+    for (const mark of ["ink-muted", "line-control", "focus"]) {
+      const ratio = contrastRatio(values[mark] as string, values[ground] as string) as number;
+      expect({ mark, ground, ratio: Number(ratio.toFixed(2)) }).toEqual({
+        mark,
+        ground,
+        ratio: expect.toSatisfy((r: number) => r >= CONTRAST_NEEDED.edge),
+      });
+    }
+  });
+});
+
 describe("text on a colour its author chose", () => {
   test("black or white, whichever reads better, always reaches what text needs", async () => {
     const { readableOn } = await import("./Badge.tsx");

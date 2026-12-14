@@ -6,6 +6,7 @@ import {
   DrawerHeader,
   DrawerPanel,
   DrawerTabs,
+  iconClassesOf,
   Menu,
   PAGE_ICONS,
   pageIconOf,
@@ -101,7 +102,7 @@ export function PageSettings({
             <Menu
               ariaLabel={`More about ${page.title}`}
               align="end"
-              triggerClassName="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-control border border-line-control hover:bg-sunken"
+              triggerClassName={iconClassesOf("quiet", "medium")}
               label={<Ellipsis aria-hidden="true" size={16} />}
               items={[
                 {
