@@ -14,6 +14,7 @@ import {
   keyOf,
   movedFile,
   ontoWritten,
+  pagesOnlyFolders,
   parseRepositoryConfig,
   parseRepositoryFiles,
   platformKinds,
@@ -973,17 +974,19 @@ async function sidesOf(
       if (remote.has(path)) theirKey.set(path, keyOf(manifest));
     }
   }
+  // A folder of pages only keeps its file beside its pages: that is worked out from all of them (#846).
+  const placed = { ...options, pagesOnly: pagesOnlyFolders(manifests) };
   const myKey = new Map<string, string>();
   const mineFiles: ResourceFile[] = [];
   const saidFiles: ResourceFile[] = [];
   const problems: string[] = [];
   for (const manifest of manifests) {
     if (manifest.path.startsWith("core/")) continue;
-    let files = renderRepositoryFiles([manifest], platformKinds, options);
+    let files = renderRepositoryFiles([manifest], platformKinds, placed);
     saidFiles.push(...files);
     const theirs = there.get(keyOf(manifest));
     if (theirs) {
-      const said = renderRepositoryFiles([theirs], platformKinds, options);
+      const said = renderRepositoryFiles([theirs], platformKinds, placed);
       if (JSON.stringify(said) === JSON.stringify(files)) {
         // A file that moves as it is read, a pipeline.yaml that is a folder.yaml now (decision
         // 0031), keeps its author's text in its new place.
@@ -1016,7 +1019,8 @@ async function sidesOf(
       myKey.set(file.path, keyOf(manifest));
       mineFiles.push(file);
     }
-    if (!named.has(keyOf(manifest))) named.set(keyOf(manifest), stemOf(fileOf(manifest, folder)));
+    if (!named.has(keyOf(manifest)))
+      named.set(keyOf(manifest), stemOf(fileOf(manifest, folder, placed.pagesOnly)));
   }
   mineFiles.sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
@@ -1465,6 +1469,7 @@ export async function pull(
       const ahead = apart.length > 0;
       // A file the workspace still has differently from the branch reads as changed here, which a pull must not hide.
       const said = now.said;
+      const stillPagesOnly = pagesOnlyFolders(stillActive);
       for (const path of apart) said[path] = "";
       // Each resource whose files are the branch's is in step with the repository now.
       const apartFiles = new Set(apart);
@@ -1475,6 +1480,7 @@ export async function pull(
               renderRepositoryFiles([manifest], platformKinds, {
                 folder: repository.folder,
                 roots: repository.config.roots,
+                pagesOnly: stillPagesOnly,
               }).some((file) => apartFiles.has(file.path)),
             )
             .map(keyOf),

@@ -472,14 +472,44 @@ function renderOne(
 }
 
 /**
+ * The folders that hold only pages of documentation: at least one page, at any depth, and no
+ * resource of another kind but folders' files. The file of such a folder is kept beside its pages,
+ * under the docs root (decision 0031): `docs/guide/folder.yaml`. Every other folder's file is in
+ * the resource folder: `inventory/folder.yaml`. Worked out from every resource of a workspace or a
+ * repository, since one resource alone does not say what its folder holds.
+ */
+export function pagesOnlyFolders(
+  resources: readonly { kind: string; path: string }[],
+): ReadonlySet<string> {
+  const pages = new Set<string>();
+  const others = new Set<string>();
+  for (const { kind, path } of resources) {
+    if (kind === FOLDER_KIND || kind === PIPELINE_KIND || path.startsWith("core/")) continue;
+    const parts = path.split("/");
+    for (let at = 1; at < parts.length; at += 1) {
+      (kind === DOC_KIND ? pages : others).add(parts.slice(0, at).join("/"));
+    }
+  }
+  return new Set([...pages].filter((folder) => !others.has(folder)));
+}
+
+/**
  * The name of a resource's file, relative to the folder the console writes to:
  * `<path>.<kind>.yaml`; for a page of documentation `docs/<path>.md`; and for a folder's file
- * `<folder>/folder.yaml`, whose path is `<folder>/folder`. The one place that says it, for the
- * files written, the files looked for and the reference.
+ * `<folder>/folder.yaml`, whose path is `<folder>/folder`, or `docs/<folder>/folder.yaml` beside
+ * its pages when the folder is one of `pagesOnly` (`pagesOnlyFolders`). The one place that says
+ * it, for the files written, the files looked for and the reference.
  */
-export function resourceFileName(kind: string, path: string): string {
+export function resourceFileName(
+  kind: string,
+  path: string,
+  pagesOnly: ReadonlySet<string> = new Set(),
+): string {
   if (kind === DOC_KIND) return `docs/${path}.md`;
-  if (kind === FOLDER_KIND) return `${path}.yaml`;
+  if (kind === FOLDER_KIND) {
+    const folder = folderOfFilePath(path);
+    return folder !== undefined && pagesOnly.has(folder) ? `docs/${path}.yaml` : `${path}.yaml`;
+  }
   return `${path}.${kind}.yaml`;
 }
 
@@ -493,13 +523,20 @@ const byPath = (a: ResourceFile, b: ResourceFile) =>
 export function renderResourceFiles(
   manifests: readonly BundleManifest[],
   kinds: readonly KindDefinition[],
+  /** The folders of pages only, of all the resources (`pagesOnlyFolders`). Left out, of these. */
+  pagesOnly: ReadonlySet<string> = pagesOnlyFolders(manifests),
 ): ResourceFile[] {
   return (
     manifests
       // The platform's own nodes are added again on every compose. They are not the repository's.
       .filter((manifest) => !manifest.path.startsWith("core/"))
       .flatMap((manifest) =>
-        renderOne(manifest, kinds, resourceFileName(manifest.kind, manifest.path), false),
+        renderOne(
+          manifest,
+          kinds,
+          resourceFileName(manifest.kind, manifest.path, pagesOnly),
+          false,
+        ),
       )
       .sort(byPath)
   );
@@ -546,7 +583,12 @@ function pathFromPlace(stem: string, roots: readonly string[]): string | undefin
  * Where a resource's YAML file is kept in a repository, from the repository's
  * root: where it was found, or in the folder the console writes to.
  */
-export function fileOf(manifest: BundleManifest, folder: string): string {
+export function fileOf(
+  manifest: BundleManifest,
+  folder: string,
+  /** The folders of pages only (`pagesOnlyFolders`): a new file of one is kept beside its pages. */
+  pagesOnly: ReadonlySet<string> = new Set(),
+): string {
   const found = manifest.source && !manifest.source.generated ? manifest.source.file : undefined;
   if (manifest.kind === DOC_KIND) {
     return found?.endsWith(".md")
@@ -562,7 +604,7 @@ export function fileOf(manifest: BundleManifest, folder: string): string {
   const named = `.${manifest.kind}.yaml`;
   return found?.endsWith(named)
     ? found
-    : `${folder}/${resourceFileName(manifest.kind, manifest.path)}`;
+    : `${folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
 }
 
 /**
@@ -730,13 +772,19 @@ function lay(document: Document, node: unknown, value: unknown, top = false): No
 export function renderRepositoryFiles(
   manifests: readonly BundleManifest[],
   kinds: readonly KindDefinition[],
-  options: { folder: string; roots: readonly string[] },
+  options: {
+    folder: string;
+    roots: readonly string[];
+    /** The folders of pages only, of all the resources (`pagesOnlyFolders`). Left out, of these. */
+    pagesOnly?: ReadonlySet<string> | undefined;
+  },
 ): ResourceFile[] {
   const roots = [...new Set([options.folder, ...options.roots])];
+  const pagesOnly = options.pagesOnly ?? pagesOnlyFolders(manifests);
   return manifests
     .filter((manifest) => !manifest.path.startsWith("core/"))
     .flatMap((manifest) => {
-      const file = fileOf(manifest, options.folder);
+      const file = fileOf(manifest, options.folder, pagesOnly);
       // A folder's file says no path: where it is says it, under a root or a docs root.
       if (manifest.kind === DOC_KIND || manifest.kind === FOLDER_KIND) {
         return renderOne(manifest, kinds, file, false);
@@ -1237,6 +1285,7 @@ export function parseRepositoryFiles(
     yaml.set(name, { ...file, resource, kind, stem: name });
   }
   const found = new Map<string, string>();
+  const folderFilesRead = new Map<BundleManifest, string>();
   const parsed = read(yaml, sources, problems, {
     roots,
     pages: [...pages.values()],
@@ -1250,14 +1299,33 @@ export function parseRepositoryFiles(
     note: (manifest, file) => {
       found.set(manifest.key ?? manifest.path, file.path);
       // A pipeline.yaml where the console writes is written back as the folder.yaml it becomes.
-      const written = `${options.folder}/${resourceFileName(manifest.kind, manifest.path)}`;
       const asRead =
         manifest.kind === FOLDER_KIND && file.path.endsWith(`/${PIPELINE_FILE}`)
           ? `${file.path.slice(0, -PIPELINE_FILE.length)}${FOLDER_FILE}`
           : file.path;
-      if (asRead !== written) manifest.source = { file: file.path, generated: false };
+      // Where a folder's file goes depends on all that its folder holds: it is settled below.
+      if (manifest.kind === FOLDER_KIND) folderFilesRead.set(manifest, asRead);
+      else if (asRead !== `${options.folder}/${resourceFileName(manifest.kind, manifest.path)}`)
+        manifest.source = { file: file.path, generated: false };
     },
   });
+  // A folder's file where the console writes it is the console's: beside its pages for a folder of
+  // pages only, else in the resource folder. One in the resource folder for a folder of pages only
+  // is where the console wrote it before (#846): it is the console's too, and moves beside its
+  // pages at the next push. Anywhere else, it is the repository's, and stays where it is.
+  const pagesOnly = pagesOnlyFolders(parsed.manifests);
+  for (const [manifest, asRead] of folderFilesRead) {
+    const places = [
+      `${options.folder}/${resourceFileName(manifest.kind, manifest.path)}`,
+      `${options.folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`,
+    ];
+    if (!places.includes(asRead)) {
+      manifest.source = {
+        file: found.get(manifest.key ?? manifest.path) ?? asRead,
+        generated: false,
+      };
+    }
+  }
   // A source with no resource beside it is only somebody's TypeScript, unless it is where the console writes.
   return {
     manifests: parsed.manifests,

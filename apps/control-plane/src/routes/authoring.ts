@@ -5,6 +5,7 @@ import {
   type FlowBody,
   type InterfaceBody,
   PATH_PATTERN,
+  pagesOnlyFolders,
   platformKinds,
   RESOURCE_FOLDER,
   renderRepositoryFiles,
@@ -476,9 +477,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ? await draftManifests(kernel, db, workspace)
           : await activeConsoleManaged(kernel, db, workspace.id);
         // A resource the repository keeps outside the console's folder is written back where it is.
+        // A folder of pages only keeps its file beside its pages: worked out from every resource.
+        const pagesOnly = pagesOnlyFolders(manifests);
         const files = renderResourceFiles(
           manifests.filter((manifest) => manifest.source === undefined),
           platformKinds,
+          pagesOnly,
         );
         const roots = (query.roots ?? "").split(",").filter(Boolean);
         const elsewhere = manifests
@@ -487,6 +491,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             renderRepositoryFiles([manifest], platformKinds, {
               folder: RESOURCE_FOLDER,
               roots,
+              pagesOnly,
             }).map((file) => ({ ...file, resource: manifest.path })),
           )
           .sort((a, b) => (a.path < b.path ? -1 : 1));

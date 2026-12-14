@@ -12,6 +12,7 @@ import {
   isResourceFile,
   movedFile,
   ontoWritten,
+  pagesOnlyFolders,
   parseRepositoryConfig,
   parseRepositoryFiles,
   parseResourceFiles,
@@ -1011,5 +1012,111 @@ describe("a folder's file (decision 0031)", () => {
     });
     const table = model("vetbase/visits");
     expect(asFolderFile(table)).toBe(table);
+  });
+});
+
+describe("a docs folder's file is kept beside its pages (decision 0031, #846)", () => {
+  const kinds = new Set(platformKinds.map((kind) => kind.kind));
+  const at = (kind: string, path: string, body: Record<string, unknown> = {}): BundleManifest => ({
+    kind,
+    schemaVersion: 1,
+    path,
+    ownership: "ui",
+    body,
+  });
+  const page = (path: string) => at("doc", path, { source: "# A page\n" });
+
+  test("a folder of pages only is one whose every item, at any depth, is a page", () => {
+    expect(
+      [
+        ...pagesOnlyFolders([
+          page("guide/index"),
+          page("guide/start/first"),
+          at("folder", "guide/folder"),
+          at("folder", "guide/start/folder"),
+          page("handbook/index"),
+          at("table", "handbook/desk/rota"),
+          at("table", "inventory"),
+          at("model", "inventory/counts"),
+          at("folder", "inventory/folder"),
+        ]),
+      ].sort(),
+    ).toEqual(["guide", "guide/start"]);
+    // A folder that holds nothing but its own file holds no pages.
+    expect([...pagesOnlyFolders([at("folder", "empty/folder")])]).toEqual([]);
+  });
+
+  test("the console writes its file under the docs root, and any other folder's file in the resource folder", () => {
+    const only = new Set(["guide"]);
+    expect(resourceFileName("folder", "guide/folder", only)).toBe("docs/guide/folder.yaml");
+    expect(resourceFileName("folder", "inventory/folder", only)).toBe("inventory/folder.yaml");
+    // With nothing known of the folder, it is the resource folder, as before.
+    expect(resourceFileName("folder", "guide/folder")).toBe("guide/folder.yaml");
+    expect(fileOf(at("folder", "guide/folder"), "platform", only)).toBe(
+      "platform/docs/guide/folder.yaml",
+    );
+    const workspace = [
+      page("guide/index"),
+      at("folder", "guide/folder", { order: ["index"] }),
+      at("table", "inventory"),
+      at("model", "inventory/counts", { sql: "select 1 as one" }),
+      at("folder", "inventory/folder", { title: "Inventory" }),
+    ];
+    const names = (files: { path: string }[]) =>
+      files.map((file) => file.path).filter((path) => path.endsWith("folder.yaml"));
+    // Rendered with the others, each knows what its folder holds.
+    expect(names(renderResourceFiles(workspace, platformKinds))).toEqual([
+      "docs/guide/folder.yaml",
+      "inventory/folder.yaml",
+    ]);
+    expect(
+      names(renderRepositoryFiles(workspace, platformKinds, { folder: "platform", roots: [] })),
+    ).toEqual(["platform/docs/guide/folder.yaml", "platform/inventory/folder.yaml"]);
+    // Rendered one at a time, it is told.
+    expect(
+      renderRepositoryFiles([workspace[1] as BundleManifest], platformKinds, {
+        folder: "platform",
+        roots: [],
+        pagesOnly: pagesOnlyFolders(workspace),
+      }).map((file) => file.path),
+    ).toEqual(["platform/docs/guide/folder.yaml"]);
+  });
+
+  test("a file in either place the console writes is the console's, and one elsewhere stays where it is", () => {
+    const folder = "schemaVersion: 1\nbody:\n  order: [index]\n";
+    const pages = [
+      { path: "platform/docs/guide/index.md", content: "---\ntitle: Guide\n---\n\nHi.\n" },
+      { path: "platform/docs/mixed/index.md", content: "---\ntitle: Mixed\n---\n\nHi.\n" },
+      {
+        path: "platform/mixed/rota.table.yaml",
+        content: "schemaVersion: 1\nbody:\n  columns:\n    who:\n      type: text\n",
+      },
+    ];
+    const read = (place: string, mixed = "platform/mixed/folder.yaml") =>
+      parseRepositoryFiles(
+        [...pages, { path: place, content: folder }, { path: mixed, content: folder }],
+        { folder: "platform", roots: [], kinds },
+      );
+    const sourceOf = (parsed: ReturnType<typeof read>, path: string) =>
+      parsed.manifests.find((manifest) => manifest.path === path)?.source?.file;
+    // Beside its pages, where the console writes it now.
+    const beside = read("platform/docs/guide/folder.yaml");
+    expect(beside.problems).toEqual([]);
+    expect(sourceOf(beside, "guide/folder")).toBeUndefined();
+    // In the resource folder, where the console wrote it before: still the console's, so the next
+    // write moves it beside its pages.
+    const before = read("platform/guide/folder.yaml");
+    expect(before.problems).toEqual([]);
+    expect(sourceOf(before, "guide/folder")).toBeUndefined();
+    expect(
+      renderRepositoryFiles(before.manifests, platformKinds, { folder: "platform", roots: [] })
+        .map((file) => file.path)
+        .filter((path) => path.endsWith("folder.yaml")),
+    ).toEqual(["platform/docs/guide/folder.yaml", "platform/mixed/folder.yaml"]);
+    // A folder that holds more than pages has its file in the resource folder. One a developer
+    // keeps beside its pages is theirs, and stays there.
+    expect(sourceOf(before, "mixed/folder")).toBeUndefined();
+    const kept = read("platform/docs/guide/folder.yaml", "platform/docs/mixed/folder.yaml");
+    expect(sourceOf(kept, "mixed/folder")).toBe("platform/docs/mixed/folder.yaml");
   });
 });

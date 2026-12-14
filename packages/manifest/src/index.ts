@@ -113,6 +113,7 @@ export {
   type ParsedResources,
   PIPELINE_FILE,
   PIPELINE_KIND,
+  pagesOnlyFolders,
   parseRepositoryConfig,
   parseRepositoryFiles,
   parseResourceFiles,

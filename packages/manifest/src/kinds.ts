@@ -2289,7 +2289,7 @@ export const modelKind: KindDefinition = {
  * for people to read in place of the path. It is kept in the folder as `folder.yaml`, and its
  * resource path is `<folder>/folder`: `inventory/folder.yaml` is the resource `inventory/folder`,
  * since the folder's own path is often another resource's (the table `inventory`). A folder of
- * pages keeps it beside them, under the docs root. A folder file over an empty folder is refused
+ * pages only keeps it beside them, under the docs root (`pagesOnlyFolders`). A folder file over an empty folder is refused
  * at deploy. It replaces a pipeline's `pipeline.yaml` (decision 0027): a folder of models is a
  * pipeline, and its folder file says what the pipeline is.
  */
@@ -2299,7 +2299,7 @@ export const folderKind: KindDefinition = {
   body: {
     type: "object",
     description:
-      "What a folder is called and holds. A folder is a part of a path: `inventory/reorder` is in the folder `inventory`. Its optional file, `folder.yaml` in that folder, gives it a title (the file's `title`), a description, an icon and an order. The file's path is `<folder>/folder`, so no other resource's path can end in `folder`. A `folder.yaml` in a folder with nothing in it is refused, and so is one at the top of the workspace, which is not a folder. A folder of models is a pipeline, and its `folder.yaml` says what the pipeline is.",
+      "What a folder is called and holds. A folder is a part of a path: `inventory/reorder` is in the folder `inventory`. Its optional file, `folder.yaml` in that folder, gives it a title (the file's `title`), a description, an icon and an order. The file's path is `<folder>/folder`, so no other resource's path can end in `folder`. A folder that holds only pages keeps its `folder.yaml` beside them, under the docs root: `docs/guide/folder.yaml`. A `folder.yaml` in a folder with nothing in it is refused, and so is one at the top of the workspace, which is not a folder. A folder of models is a pipeline, and its `folder.yaml` says what the pipeline is.",
     properties: {
       description: {
         ...aboutIt,

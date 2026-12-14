@@ -24,6 +24,8 @@ A folder is a part of a resource's path: `revenue/daily_by_clinic` is in the fol
 
 The file is named `folder.yaml`, and it is kept in the folder it names: `platform/revenue/folder.yaml` names the folder `revenue`. Its resource path is `revenue/folder`. Its fields are on [the folder kind](../../reference/kinds/folder).
 
+A folder that holds only pages keeps its file beside its pages, under the docs root. For example, `platform/docs/guide/folder.yaml` names the folder of pages `guide`. The console writes the file there too.
+
 :::steps
 1. Make the file `platform/revenue/folder.yaml`:
 
@@ -101,6 +103,8 @@ A pull in [Git sync](../../../console/reference/screens/operate/git-sync#warning
    It says "Renamed 1 pipeline.yaml file to folder.yaml", and lists each file. The body stays the same.
 3. If you want a title, add `title:` to each renamed file. Then run `volvel build` again. The warning is gone.
 :::
+
+Before 0.13.0, the console wrote the file of a folder of pages in the resource folder, as `platform/guide/folder.yaml`. That file still works. `volvel upgrade` also moves it beside its pages, to `platform/docs/guide/folder.yaml`, with the same text. It says "Moved the folder.yaml of 1 docs folder beside its pages", and lists each move. If you do not run the command, the next push from Git sync moves the file.
 
 ## The result
 
