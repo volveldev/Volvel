@@ -33,7 +33,7 @@ Below the header, a notice appears when pages take a term or a topic the product
 
 ## The tree of pages
 
-The panel above the tree has a box labeled **Filter pages**, which keeps the rows whose title matches, and a button that reads **Close every folder** or **Open every folder**. The tree is labeled **Pages**. Folders open and close; a folder with a page of its own (its `index.md`) opens that page when chosen. From the keyboard, :kbd[↑] and :kbd[↓] move between rows, :kbd[←] and :kbd[→] close and open a folder, :kbd[Enter] chooses a row, and :kbd[F2] renames the row that has the focus.
+The panel above the tree has a box labeled **Filter pages**, which keeps the rows whose title matches, and a button that reads **Close every folder** or **Open every folder**. The tree is labeled **Pages**. Folders open and close; a folder with a page of its own (its `index.md`) opens that page when chosen. The tree is one stop of :kbd[Tab]. :kbd[Tab] goes to the row that is open, or to the row that last had the focus. From the keyboard, :kbd[↑] and :kbd[↓] move between rows, :kbd[←] and :kbd[→] close and open a folder, :kbd[Home] and :kbd[End] go to the first and last row, :kbd[Enter] chooses a row, and :kbd[F2] renames the row that has the focus. :kbd[Shift] :kbd[F10], or the menu key, opens the row's menu. On a page, :kbd[→] goes to the row's buttons, and :kbd[←] or :kbd[Esc] goes back to the row.
 
 Each row shows:
 
@@ -44,7 +44,7 @@ Each row shows:
 | Draft mark | A pen icon, with its words for a screen reader and as a tooltip: **Draft · not deployed** (the page changed since the deploy), **New · not deployed**, **To be removed**. A deployed page has none. |
 | Badge | **Site** on a top-level folder that is published; **Site, not published** on one whose site is switched off; **repository** on a page kept in the repository's own folder. |
 | Rename (pencil) | Labeled **Rename <title>**. Opens the row to edit. |
-| **More for <title>** | The row's menu, below. It opens with :kbd[Enter] on the button. |
+| **More for <title>** | The row's menu, below. It opens with :kbd[Shift] :kbd[F10] on the row. |
 
 A page that is to be removed has a **Keep** button in place of the pencil and the menu.
 
@@ -87,7 +87,7 @@ Each folder has a file, `folder.yaml`, beside its pages. It holds the folder's t
 
 ### Dragging
 
-A row has a grip. Drag it onto a folder to put it inside, or between two rows to put it there. A folder that is held over for a moment opens. The footer of the panel says "Drag to reorder or move into a folder. Alt+↑ and Alt+↓ move a row up and down. F2 renames." On a Mac, the keys show as ⌥↑ and ⌥↓. These are refused: a row onto itself, a folder into itself or into a folder under it, and a row beside a top-level row (a page goes in a folder). A top-level folder cannot be dragged, and neither can a folder holding a page that is repository-owned or to be removed. The message says "Put <title> in its new place." for the same folder and "Moved <title> into <folder>." otherwise.
+A row has a grip. Drag it onto a folder to put it inside, or between two rows to put it there. A folder that is held over for a moment opens. The footer of the panel says "Drag to reorder or move into a folder. Alt+↑ and Alt+↓ move a row up and down. F2 renames it, and Shift+F10 opens its menu." On a Mac, the keys show as ⌥↑ and ⌥↓. These are refused: a row onto itself, a folder into itself or into a folder under it, and a row beside a top-level row (a page goes in a folder). A top-level folder cannot be dragged, and neither can a folder holding a page that is repository-owned or to be removed. The message says "Put <title> in its new place." for the same folder and "Moved <title> into <folder>." otherwise.
 
 ### Moving up and down
 

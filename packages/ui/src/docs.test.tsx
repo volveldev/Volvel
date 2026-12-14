@@ -194,6 +194,54 @@ describe("a tree", () => {
     );
   });
 
+  test("is one Tab stop: a row's buttons are reached by Right and its menu by Shift+F10, not by Tab (#844)", () => {
+    const opened = vi.fn();
+    const renamed = vi.fn();
+    const withActions = (node: TreeNode): TreeNode => ({
+      ...node,
+      actions: (
+        <>
+          <button type="button" onClick={() => renamed(node.id)}>
+            Rename {node.label}
+          </button>
+          <button type="button" aria-haspopup="menu" onClick={() => opened(node.id)}>
+            More for {node.label}
+          </button>
+        </>
+      ),
+      ...(node.children ? { children: node.children.map(withActions) } : {}),
+    });
+    render(<Tree label="Pages" nodes={nodes.map(withActions)} selected="faq" />);
+    const stops = [...document.querySelectorAll<HTMLElement>("button, [tabindex]")].filter(
+      (one) => one.tabIndex >= 0,
+    );
+    expect(stops.map((one) => one.textContent)).toEqual([expect.stringMatching(/^Questions/)]);
+    const refunds = screen.getByRole("treeitem", { name: /^Refunds/ });
+    refunds.focus();
+    // Right on a row with nothing to open goes to its buttons, Right again to the next.
+    press("ArrowRight");
+    expect(document.activeElement?.textContent).toBe("Rename Refunds");
+    press("ArrowRight");
+    expect(document.activeElement?.textContent).toBe("More for Refunds");
+    press("ArrowLeft");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(refunds);
+    press("ArrowRight");
+    press("ArrowRight");
+    press("Escape");
+    expect(document.activeElement).toBe(refunds);
+    // Shift+F10, or the menu key, opens the row's menu.
+    fireEvent.keyDown(refunds, { key: "F10", shiftKey: true });
+    expect(opened).toHaveBeenLastCalledWith("support/refunds");
+    fireEvent.keyDown(screen.getByRole("treeitem", { name: /^Support/ }), { key: "ContextMenu" });
+    expect(opened).toHaveBeenLastCalledWith("support");
+    // Right on an open folder still steps into it.
+    screen.getByRole("treeitem", { name: /^Support/ }).focus();
+    press("ArrowRight");
+    expect(document.activeElement?.getAttribute("data-tree-id")).toBe("support/refunds");
+    expect(renamed).not.toHaveBeenCalled();
+  });
+
   test("with onStep, Alt and Up or Down on a row asks to move it, and keeps the focus where it is", () => {
     const onStep = vi.fn();
     render(<Tree label="Pages" nodes={nodes} onStep={onStep} />);

@@ -790,7 +790,8 @@ export function Docs({
               <p className="m-0 flex items-center gap-1.5 border-line border-t px-3 py-2 text-meta text-ink-muted">
                 <GripVertical aria-hidden="true" size={14} />
                 Drag to reorder or move into a folder. {formatCombo("Alt+ArrowUp")} and{" "}
-                {formatCombo("Alt+ArrowDown")} move a row up and down. F2 renames.
+                {formatCombo("Alt+ArrowDown")} move a row up and down. F2 renames it, and Shift+F10
+                opens its menu.
               </p>
             ) : null}
           </Panel>
