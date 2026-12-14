@@ -4,6 +4,387 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.13.0, released 2026-12-14
+
+### For operators
+
+- **After the upgrade, a run of a pipeline runs its sub-pipelines too.** A sub-pipeline is a folder
+  of models inside a pipeline's folder. A retry of a run made before 0.13 also runs them, because
+  a retry runs what the pipeline holds at the time of the retry. Tell the people who run pipelines
+  by hand or from CI before you upgrade.
+
+- **A folder's pause moves with the folder.** When a deploy moves every resource out of a folder,
+  the folder's pause and the assistant's settings for the folder move to the new path.
+- **A rollback to a version from before a move asks first.** It would put the moved resources back
+  at their old paths. The console names how many, and the rollback goes on only when you select
+  **Roll back**.
+
+- **If a tenant's work writes during its deletion, the deletion no longer fails with a 500
+  error.** Before, the deletion and the instance's write of figures, once a minute, sometimes
+  waited for each other. Postgres then stopped the deletion with "deadlock detected". Now the
+  figures of a tenant that is being deleted wait for the next write.
+- **A deletion that meets a write tries once more, then refuses with a 409 error.** The error
+  says "Work in this tenant was still writing, so nothing was deleted. Try again in a minute."
+  The deletion of a workspace does the same. Nothing is deleted, and you can send the request
+  again.
+- **A cancel of a pipeline run that ended a moment before answers with the run.** Before, it
+  answered with a 500 error. The Fernhill example's `setup.mjs --reset` now cancels the
+  tenant's pipeline runs too, before it deletes the tenant.
+
+On a phone, more lists of the console are easy to read:
+
+- **Git sync**, **Files that differ**: a long path goes onto a second line before it is cut. Point at a cut path to see all of it. Its tag stays at the end of the first line.
+- **Git sync**, **Branches**: the name of each workspace has the width of the row. The branch is under the name.
+- **Deploy**, **Versions** and **Not yet run here**: the version, its tags and its button are the first line. The message and the time are the second line, and the author is the third. On a wide screen, each version is one line, as before.
+
+### For tenant developers
+
+- **A folder can have a `folder.yaml`, which gives it a title, a description, an icon and an order.**
+  The file is optional, and it is kept in the folder that it names, such as
+  `platform/inventory/folder.yaml`. It is a resource of the new kind `folder`, and its path is
+  `inventory/folder`. A deploy refuses a `folder.yaml` in a folder with nothing in it, and a
+  `folder.yaml` at the top of `platform/`.
+- **`folder.yaml` replaces `pipeline.yaml`.** In 0.13, `volvel build` and `volvel deploy` still
+  read a `pipeline.yaml` as the folder's `folder.yaml`, and they show a warning. Run
+  `volvel upgrade` to rename each `pipeline.yaml` to `folder.yaml`. It says how many files it
+  renamed, and `volvel upgrade --dry-run` lists them first. A folder with both files is refused.
+  From 0.14, a `pipeline.yaml` is refused.
+- **No other resource can have a path that ends in `folder`.** That path is for a folder's file.
+  A deploy refuses a query, a model or another resource at a path such as `reports/folder`.
+  Give it another name before you upgrade.
+- **The instance reads older bundles as before.**
+  When the instance starts after the upgrade, it makes each deployed pipeline's file the
+  `folder.yaml` of its folder. The console then works with no deploy first. A bundle from a 0.12
+  CLI, a rollback and a promotion of an older version deploy a pipeline's file as the folder's
+  `folder.yaml`. Drafts of a pipeline's file become drafts of its `folder.yaml`. `volvel pull` and
+  git sync write `folder.yaml`, and the first push after the upgrade removes `pipeline.yaml` in the
+  same commit.
+
+- **`GET …/folders` gives the folders of a workspace, with their titles, for every kind.**
+  A folder is a part of a path, such as `inventory` for `inventory/reorder`. Each folder in the
+  answer has the title, the description, the icon and the order that its `folder.yaml` gives it.
+  It also has the number of resources of each kind in it and under it, deployed and in drafts.
+  Add `?kind=script,flow` to get only the folders that hold those kinds. Add `?drafts=true` to get
+  the tree as it will be after you deploy your drafts.
+- **`GET …/folders/<path>` gives one folder, with its sub-folders and its items in its order.**
+  Each item has its kind, path, key and title. It also says which one manages it, the console or
+  the repository, and what its draft changes. A folder that you moved answers at its old path for
+  90 days, as a renamed resource does.
+- **The answers show only what you can read.** A folder that holds nothing that you can read is
+  not in the answer. The counts include only what you can read.
+- **Each resource and each draft now has its `folder` and its `folderTitle`.** `GET …/resources`
+  and the draft list give the folder that each one is in, and the title of that folder.
+
+- **A docs folder says its title, description, icon and order in its `folder.yaml`.** The file is
+  beside the folder's pages, such as `platform/docs/handbook/front-desk/folder.yaml`. The order of
+  the pages is now `order:` in that file. Before 0.13, the folder's `index.md` said these, and the
+  order was `pages:`.
+- **An `index.md` can leave out its title.** Then it takes the title and the description of its
+  folder's `folder.yaml`. A title that the page gives stays on the page. Any other page still needs
+  a title.
+- **Run `volvel upgrade` to move what each `index.md` says of its folder.** It moves `pages:`,
+  `icon:`, the title and the description into the `folder.yaml` beside it, and says how many
+  folders it moved. If the `folder.yaml` already has another title or description, the page keeps
+  its own. `volvel upgrade --dry-run` lists the files first.
+- **In 0.13, an `index.md` with `pages:` or `icon:` still orders and marks its folder, with a
+  warning.** If the folder has a `folder.yaml`, the build reads the order and the icon from that
+  file only. `volvel build`, a deploy and the page editor show the warning. For example:
+  "handbook/index.md says pages:. Folder order is now in handbook/folder.yaml. Run volvel upgrade
+  to move it."
+- **The warning for a name the order does not find is now `order_unknown`.** It was
+  `pages_unknown`. It names the `folder.yaml` that lists the name.
+- **The Documentation screen writes each folder's `folder.yaml`.** The tree shows a folder by the
+  title in its file. A drag, a rename or a delete writes the new order in the file. If the folder's
+  `index.md` still says `pages:` or `icon:`, the same change moves them into the file. **New
+  folder** saves the folder's `folder.yaml` with its title, and an empty `index.md`. A folder's
+  menu has **Edit icon…**, which saves the icon in its `folder.yaml`.
+
+- **A run of a pipeline now runs its sub-pipelines too.** For example, `revenue/forecast` is a
+  sub-pipeline of `revenue`. A run of `revenue` runs every deployed model in `revenue` and in each
+  folder under it, in one pipeline run. The models run in the order they read each other, across
+  all of the folders. Before 0.13, the run took only the models directly in the folder.
+- **A retry of an older run of a pipeline runs its sub-pipelines too.** A run made before 0.13 ran
+  only the models directly in its folder. Its retry now runs the sub-pipelines with them.
+- **A folder whose models are all in folders under it is a pipeline.** `GET …/models/graph` and
+  `GET …/models/status` list it. Each pipeline now says its `parent` and its `children`, and its
+  `title` from its `folder.yaml`.
+- **The status names the folder whose pause holds a model.** A model with `pausedBy: "folder"`
+  has `pausedByFolder`, the path of the nearest paused folder above it. A pause of a pipeline
+  holds its sub-pipelines. A sub-pipeline's own pause stays when its parent resumes.
+- **The check of a run says each model's pipeline.** `POST …/models/run` with `check: true` gives
+  each model its `pipeline` and `heldBy`, the pause that holds it. The plan's `pipelines` lists the
+  pipelines of the run with their titles. The assistant's card for a run of a pipeline lists its
+  models by pipeline and sub-pipeline.
+- **The plan of a run and its page group the models by pipeline and sub-pipeline.** The plan of
+  **Run the pipeline** lists the models in groups, with a count for each, and says which models a
+  pause skips. Its button says how many models run, such as **Run 7 models**. The run's page
+  groups the model runs in the same way, in the list and on the graph.
+- **A parent pipeline's page shows each sub-pipeline as a group that opens.** The group shows the
+  sub-pipeline's title, its number of models and its worst status. It opens in place, in the
+  graph and in the list. A sub-pipeline whose parent is paused says "Paused with its parent", with
+  a link to the parent.
+- **Lineage puts each sub-pipeline's lane under its parent's.** The lane shows the parent's title
+  before its own, such as "Revenue › Forecast".
+
+- **The lists of each kind show the workspace's folders.** A folder is a part of a path: the
+  script `inventory/check` is in the folder `inventory`. Each folder is a row, with its title, its
+  path and how many items it holds. These lists show folders: Flows, Scripts, App Builder, Apps,
+  Extensions, Tables, Queries, Data sources, Dashboards, Connections, Variables and Triggers. A
+  folder that holds nothing of the list's kind is not shown. The items in no folder come last.
+- **A folder opens and closes in place.** The folders are open at first. Click a folder's row to
+  close it, or use the arrow keys: Right opens a folder, and Left closes it or goes to the folder
+  above it. The address keeps the closed folders, so a reload or Back keeps them.
+- **A search finds an item by the title of its folder too.** The list shows what the search finds
+  in its folders, opened. Clear the search to see the folders as they were.
+- **A folder's ⋯ menu has Open folder and New … here.** New … here starts a new item with the
+  folder's path, such as **New script here**.
+- **Pipelines shows sub-pipelines inside their parents.** A sub-pipeline is a row inside its
+  parent's row, after the parent's models. Open the parent to see it. A pipeline with a title in
+  its `folder.yaml` shows the title, with its path beside it.
+
+- **You can move or rename a folder in the console, with everything in it.**
+  On a pipeline's page, open **⋯** and select **Rename** or **Move**. On **All resources**, select
+  **Move a folder**. Before anything is saved, the dialog shows what moves, what names a moved path,
+  and which lines of the repository's code to change. The move is one set of drafts, and one
+  deploy makes it. Each resource keeps its key and its history, and its old path works for 90 days.
+- **A move changes at most 500 things.** A bigger move is refused, and the dialog says how many
+  changes it needs. A move is also refused when a resource is already at a new path, or when a
+  draft deletes a resource in the folder.
+- **On the Deploy screen, a moved folder is one group.** Its resources are under it, each as a
+  rename. **Delete drafts** on the group deletes the whole move. **Old paths** on **All resources**
+  has a chip for each moved folder.
+- **A resource that your TypeScript defines moves with its folder, and stays the repository's.**
+  `volvel pull` lists each line of code that says an old path, and what to write:
+  `path: "<new path>", key: "<key>"`. Until the code says the new path, `volvel deploy` is refused
+  with the code `moved_back`, so that it does not move the resource back. To put a resource back at
+  its old path, deploy with `--allow-move <old path>`.
+
+- **All resources is now the page of a folder.** The top of the workspace is at `resources`, and a
+  folder is at `resources/f/<folder>`, such as `resources/f/inventory`. The page shows the
+  folder's title, path and description, its sub-folders, and then its resources in one group for
+  each kind. The search looks through the folder at any depth. The search and the kind filter stay
+  in the address.
+- **New starts things in the open folder.** **New** offers **Folder** first, then each kind that
+  the console makes, and **Page** for a page of documentation. A new folder is a draft until you
+  add something to it and deploy.
+- **What a draft deletes or moves stays on the folder page, marked.** A sub-folder or a resource
+  shows "Removing", or "Moving to" and its new path, in the words of the Deploy screen.
+- **You can pin a folder in the palette.** On a folder's page, press Ctrl+K and select
+  **Pin to the palette**.
+- **A folder's ⋯ has the same actions everywhere.** On the folder page and in the folder tree of
+  each kind's screen and in **Saved queries**, it offers **Edit details…**, **Edit icon…**,
+  **Move…** and **Rename…**. **Open folder** on a kind's screen opens the folder page.
+- **You can remove a folder's title and description.** Select **Remove title and description**.
+  The folder's `folder.yaml` is deleted when you deploy, and what is in the folder stays.
+- **You can delete a folder and everything in it.** Select **Delete folder and everything in it…**.
+  The dialog lists each resource first, and you type the folder's path to confirm. It saves one
+  set of drafts. A resource that your TypeScript defines stays, and the dialog says to delete it
+  in the repository.
+- **On the Deploy screen, a deleted folder is one group.** Its resources are under it.
+  **Delete N drafts** on the group deletes all of its drafts, and each resource stays as it is
+  deployed.
+- **`GET …/folders/` answers the top of the workspace**, and `?deep=true` lists what is under a
+  folder at any depth.
+
+- **Search and the command palette find folders by their titles.** A folder's title comes from its
+  `folder.yaml`. Search finds the folder first, then what is in it. A result shows its title, and
+  its path beside it in code type. A resource in a folder says the folder's title first: "In
+  Inventory". Select a folder to open its folder page.
+- **The palette keeps a folder in Recent, and you can pin a folder.** When nothing matches, the
+  palette says so and offers **Search All resources** for the same words.
+- **The breadcrumb shows each folder by its title.** It is between the section and the page. Each
+  folder is a link: to the folder page, to the pipeline's page in **Pipelines**, or to the
+  section's list or its tree of pages, opened at that folder. Hold the pointer over a folder to
+  see its path. A long trail shows the first item and the last two, and **…** opens a menu of the
+  rest. On a narrow screen, the trail is one link back, to the folder or to the section.
+- **A pipeline's page shows the pipeline's title, with its path beside it.**
+- **The AI assistant knows your folders.** `list_resources` lists the folders with their titles,
+  and gives the folder of each resource. Its `query` also matches a folder's title. The assistant
+  says a folder by its title and its path: Inventory (`inventory`). It can draft a folder's file,
+  with a title, a description, an icon and an order. It does not move a folder. It tells you to
+  move the folder on its folder page.
+- **`GET …/search` returns folders and titles.** A folder has the kind `folder`, and its `ref` is
+  its path. Each resource and folder has `path`, `folder` and `folderTitle`. Its `title` is its own
+  title. Without a title, `title` is its path. Its `hint` starts with the folder's title, "In
+  Inventory". `GET /me/recent-items` keeps a folder and gives each item's `path`.
+
+- **The documentation says how to organize a workspace in folders.** A new guide makes a folder,
+  gives it a title, a description, an icon and an order, and puts resources in it. Each step is
+  given for the console and for the repository.
+- **The documentation says how to move a folder that holds scripts from TypeScript.** The console
+  moves the folder. Then `volvel pull` lists each line of your code that says an old path, with
+  the path and the key to write there. The Folders page now says what a move does.
+- **The screen pages say what the folders add.** All resources shows the folder's page. Pipelines,
+  a pipeline's page and lineage show a pipeline's title from its `folder.yaml`. Each screen that
+  lists resources in folders says what the folder's **⋯** holds.
+
+- **Delete on a pipeline or a page that is only renamed in a draft deletes the draft.**
+  Before, it said that the resource was not found. Now the draft is deleted, and the pipeline or
+  the page keeps the path that it is deployed at. A copy of each draft stays in its history. The
+  dialog says this before you select **Delete**. To delete the deployed one, open it at its
+  deployed path and delete it there.
+- **A draft that deletes a resource at a path where nothing is deployed is refused with a reason.**
+  `PUT …/drafts/<path>` with `deleted: true` answers 409, and says which deployed path the draft
+  renames. `POST …/drafts/batch` deletes the draft there. A second draft of a renamed resource at
+  its deployed path is refused in the same way. The assistant's `delete_resource` says the same.
+
+- **Reset widths is on the left of a list's toolbar in the console.** After you change the width of
+  a column, it shows before the search and the filters. Before, it was under the list, on the
+  right, and on a long list you had to scroll to find it. A list with no toolbar shows it on a
+  line above the headings. The columns of a model show it there too.
+
+- **A button that shows only an icon has no outline at rest.** Examples are the ⋯ menus,
+  **Close** (✕), copy, the panel toggles and the row actions. This is true in the console and in
+  the actions of an app. When you point at the button, when its menu is open, or when it is on,
+  it shows its outline. A button with words keeps its outline. In Windows high contrast mode,
+  every button has an outline.
+- **`IconButton` in `@volvel/ui` draws an icon-only button.** Its `label` is required. The label
+  is the name of the button for a screen reader, and its tooltip. For the trigger of a menu, use
+  `iconClassesOf()`. It gives the same look.
+
+- **A table heading's filter and ⋯ menu no longer cover the column's name or its ⓘ.** In an app
+  table, the two buttons now have their own room after the ⓘ. When they show, the heading does not
+  move. In a column of numbers, they are at the start of the heading. They have the look of the
+  other icon-only buttons: no outline until you point at them.
+
+- **A picture in the documentation opens the same way each time.** Before, a picture that was opened a second time moved up and to the side. The close button and the words under the picture did not show. Now each press shows the whole picture in the middle of the window, with the close button and its words. This fix is in Volvel's `/docs` and in each docs app.
+- **The page behind an open picture does not scroll.** The closed picture goes back to the place of the small picture.
+
+- **A backfill of a pipeline now covers its sub-pipelines, as a run of it does.** A sub-pipeline is
+  a folder of models inside a pipeline's folder. The backfill is one pipeline run, cut into the
+  slices of its range. Each model that reads by a timestamp or a date runs each slice. Each other
+  model runs once, after the last slice of what it reads. A model of a paused sub-pipeline is
+  skipped.
+- **`POST …/models/run` takes `pipeline` with `range`.** Before 0.13, a pipeline with a range was
+  refused. A pipeline with no model that reads by a timestamp or a date is still refused, in
+  words. A retry of the backfill keeps its range.
+- **`volvel run --pipeline <path> --from <day> --until <day>` backfills a pipeline.** Its output
+  names the sub-pipelines that the run covers, as the output of `volvel run --pipeline` now does.
+  `--check` names them too.
+- **Backfill… on a pipeline's page backfills the whole pipeline.** Before 0.13, it backfilled the
+  first model of the pipeline and the models that read it. Now **What it will do** lists every
+  model, grouped by pipeline and sub-pipeline, with a count for each, and says which models a
+  pause skips. The run's page says "Asked for a backfill of the pipeline revenue and its
+  sub-pipelines", with the range.
+- **The assistant can backfill a pipeline.** Its card names the sub-pipelines, the slices, the
+  models that a pause skips, and the models of each pipeline.
+
+- **You select a docs folder's icon from the icons a site can draw.** On the Documentation screen,
+  **Edit icon…** in a folder's menu opens a grid of the icons, each with its name. You can search by
+  name, or select **No icon**. **Save** writes the icon in the folder's `folder.yaml` as a draft.
+  The tree shows the folder with its icon. A site draws the icon of each folder directly in its own
+  folder: on its home page and in its menu of collections. For any other folder, the grid says that
+  a docs site does not draw its icon.
+- **A `folder.yaml` with an icon that a site cannot draw gets a warning.** `volvel build`, a deploy
+  and the page editor of the folder's `index.md` show it. The warning names the nearest icon in the
+  list, for example: "handbook/front-desk/folder.yaml says icon: lifebuoy. A docs site has no icon of
+  that name, so it does not draw it. The nearest name is life-buoy." The site still builds, and
+  shows the folder with its usual `book-open` icon.
+- **The reference lists the names of the icons.** See "A folder's file" in the reference for
+  documentation.
+
+- **The console's help panel stays still while a picture in it is open.** Before, the help behind an open picture scrolled with the wheel or by touch. Now the wheel, touch, the keys and a scroll bar do not move it. Nothing moves to the side. After the picture closes, the help is at the same place. The docs sites use the same rule.
+- **Escape closes the picture and leaves the help panel open.** Before, Escape closed the picture and the help panel together. Now the focus goes back to the small picture, and a second Escape closes the help panel.
+
+- **A pull in Git sync does not move a folder back after the console moved it.** A resource that
+  your TypeScript defines stays at its new path, because Git sync does not build code. A branch
+  that still has the old paths gives nothing to a pull. The next push writes the files at the new
+  paths. If a file at an old path also changed on the branch, the pull asks you to select a side.
+  **Take branch** puts that one resource back at its old path.
+
+- **On the graph of a pipeline run, each sub-pipeline's frame holds only its own models.** The
+  graph puts the parent's models above or below the frame, and no card covers the frame's title.
+  The models still run from left to right in the order they read each other. A line from a model
+  outside the frame goes to the frame's edge. This is also true for a backfill, and for a run
+  with sub-pipelines inside sub-pipelines.
+
+- **A run of a whole pipeline is named by the pipeline, not by its first model.** The name is the
+  title in the pipeline's `folder.yaml`, with the pipeline's path beside it, for example "Sales
+  (sales)". A pipeline with no title is named by its path. A run of one model, or of models you
+  select, keeps the name of its first model.
+- **The same name is used in each place that names a run.** These places are the run's page, its
+  breadcrumb, **Runs** and its panel, the **Runs** tab of a pipeline, the failure alerts, the
+  assistant's card, `volvel run` and `volvel runs <id>`. A run keeps the title that its pipeline
+  had at the start of the run. If you rename the pipeline later, the name of the earlier run does not
+  change.
+- **The search of Runs finds a run of a pipeline by the pipeline's title and path.** The API gives
+  `pipelineTitle` on a pipeline run, and `pipeline` with `pipelineTitle` on each model run in
+  `GET …/activity`.
+
+- **A group of a pipeline counts its own models, and counts its sub-pipelines apart.** Before, the
+  group of a parent pipeline also counted the models of its sub-pipelines. For example, `revenue`
+  said "4 models" and its sub-pipeline `revenue/forecast` said "1 model", in a run of 4 models.
+  Now `revenue` says "3 models and 1 sub-pipeline", and the groups add up to the run. The same
+  words show in the run's confirmation, the run's page and its graph, and the backfill sheet. They
+  also show on the sub-pipeline groups of a parent's page. The run's total, such as **Run 4
+  models**, still counts every model.
+
+- **A folder's icon from a docs site now shows on every screen that lists folders.**
+  Before, an icon such as `credit-card` showed only on the folder's page. The folder rows of
+  **Scripts**, **Flows**, **Triggers** and the other screens showed a plain folder, and so did the
+  tree of **Saved queries**. Now these places use one rule. The **Documentation** tree shows only an
+  icon that a docs site can draw.
+
+- **A folder move writes the new path in every field that names a moved resource.** Before, the
+  move did not change a flow step's `with` lists, such as the event of a `tell` step. The deploy
+  of such a move was refused. The move now also changes these fields: the flows that a step may
+  start (`allow`), the table of a form field (`x-row-of`), and the path in a widget's step that
+  starts a flow or a script.
+- **A move of a folder of pages changes the app that serves them.** An app's `docs` says the new
+  folder.
+
+- **After a folder moves in the console, `volvel pull` lists every line of your code that says an old path.**
+  It lists the same lines as the move's review. A line can name a resource that your TypeScript
+  defines, or a resource of the console, such as an event. If the pull keeps files, it lists the
+  lines too.
+- **`volvel pull` says when a file is at the old path of a moved resource.** It says
+  `moved in the console to <new path>. Delete this file`. Run the pull again with `--force` to
+  delete these files. If `--force` changes no kept file, the pull does not tell you to use it.
+- **`volvel pull` does not keep the `folder.yaml` files of a docs folder.** Before, it listed them
+  as `not in the console`.
+
+- **A folder's move says what it changes in a resource outside the folder that your code defines.**
+  The move keeps the path of that resource. It changes only the paths in it that name what moves.
+  On **Deploy**, the row of that resource now says so. It does not say that the resource moves.
+  The dialog of the move lists these resources under **Change the repository's code**. Write the
+  new paths in your code too.
+
+- **A pull in Git sync warns about an old `pipeline.yaml` or a `pages:` list, as `volvel deploy`
+  does.** The warnings use the same words as the command line. While the branch has such a file,
+  a notice on the Git sync screen lists the warnings, also after a reload. **History** keeps the
+  warnings of each push and pull. To remove them, run `volvel upgrade` in the repository and
+  commit the result.
+
+- **You can move a page or a folder up and down on the Documentation tree with the keyboard.**
+  Focus a row and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on a Mac). The row's ⋯ menu also has
+  **Move up** and **Move down**, with the same keys beside them. Each move saves the same draft
+  of the folder's `folder.yaml` that a drag saves, and the row keeps the focus. A top-level
+  folder has no **Move up** or **Move down**, because the top level is in order by name.
+
+- **In Git sync, Push counts a `pipeline.yaml` that a pull made a `folder.yaml`.** After a pull of
+  a branch with an old `pipeline.yaml`, the workspace keeps the folder's file as `folder.yaml`.
+  **Files that differ** listed the new and the old file, but the button said **Push 0 changes**
+  and was turned off. Now the button counts each file that the list shows, and the
+  push writes `folder.yaml` and removes `pipeline.yaml`.
+
+- **On a phone, Git sync's History shows each message.** On a narrow screen, each row of
+  **History** has two lines. The first line has the kind, the outcome, the commit and a tag such
+  as **2 warnings**. The second line has the message and the time. A long message wraps to two
+  lines before it is cut. On a wider screen, a row stays on one line.
+
+- **A tree in the console is one stop of the Tab key.** Tab goes to the open row, or to the row
+  that last had the focus. The arrow keys move between rows and open and close folders. A row's
+  buttons are no longer stops of Tab. Press Shift+F10, or the menu key, to open a row's ⋯ menu.
+  On a row with nothing to open, → goes to its buttons, and ← or Esc goes back to the row. This
+  is the same in the Documentation tree and in **Saved queries** and the table browser on
+  **Queries**.
+
+- **The console writes the `folder.yaml` of a folder of pages beside its pages.** A folder that
+  holds only pages keeps its file under the docs root, as `platform/docs/guide/folder.yaml`.
+  Before, the console wrote it in the resource folder, as `platform/guide/folder.yaml`. That file
+  still works. `volvel upgrade` moves it beside its pages, and the next push from Git sync moves
+  it too.
+
 ## 0.12.4, released 2026-12-13
 
 ### For operators
