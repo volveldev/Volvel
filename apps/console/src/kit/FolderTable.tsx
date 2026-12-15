@@ -335,7 +335,9 @@ function FolderCell<Row>({
               event.stopPropagation();
               onToggle(event);
             }}
-            className={`flex min-w-0 items-center gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus ${here ? "bg-selected" : ""}`}
+            // As wide as its longest word, so a title breaks only between words (#872), but never
+            // so wide that the ⋯ beside it is pushed past the cell; the path gives way first.
+            className={`flex min-w-[min(min-content,calc(100%-2.5rem))] items-center gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus ${here ? "bg-selected" : ""}`}
           >
             <ChevronRight
               aria-hidden="true"
@@ -343,8 +345,8 @@ function FolderCell<Row>({
               className={`shrink-0 text-ink-subtle transition-transform motion-turn ${open ? "rotate-90" : ""}`}
             />
             <FolderIcon icon={node.icon} open={open} className="text-ink-muted" />
-            {/* A name wraps at its spaces; a word is broken only when it cannot fit at all, so it
-                never draws past a narrow cell at a phone's width (F14). */}
+            {/* A name wraps at its spaces; a word is broken only when it is wider than the line
+                less the ⋯, so it never draws past a narrow cell at a phone's width (F14). */}
             <span className="min-w-0 font-medium [overflow-wrap:break-word]">{node.title}</span>
           </button>
           {/* Its path beside the title, in the code face (a folder named by its path says it once). */}
