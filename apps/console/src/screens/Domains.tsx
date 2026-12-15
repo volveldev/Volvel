@@ -7,6 +7,7 @@ import { DataTable } from "../kit/DataTable.tsx";
 import { type ChallengeRecord, DnsRecord } from "../kit/DnsRecord.tsx";
 import { Loading } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Code, StatePill } from "../kit/status.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { useOpenRow } from "../kit/useOpenRow.ts";
@@ -539,10 +540,15 @@ export function Domains({ base }: { base: string }) {
             {
               header: "",
               align: "end",
+              // Details shows on hover and on focus, as every list's row actions (#860).
               cell: (row) => (
-                <Button size="small" onClick={() => setShown(row)}>
-                  Details<span className="sr-only"> of {row.hostname}</span>
-                </Button>
+                <RowActionsCell>
+                  <RowStrip label={row.hostname}>
+                    <Button size="small" onClick={() => setShown(row)}>
+                      Details<span className="sr-only"> of {row.hostname}</span>
+                    </Button>
+                  </RowStrip>
+                </RowActionsCell>
               ),
             },
           ]}

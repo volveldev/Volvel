@@ -27,7 +27,7 @@ A note above the list says "N runs are waiting for a person." ("1 run is waiting
 | Column | What it shows |
 | --- | --- |
 | **Flow** | The flow's path, as a link, and its description ("No description" when it has none). |
-| **Started by** | One line for each start the flow has: **By hand**, **Schedule**, **Webhook**, **Event** or **Form**, and after a dot the start's detail. "Nothing yet" when it has none. A narrow window drops this column. |
+| **Started by** | One line for each start the flow has. The first line says it: **By hand**, **Webhook**, **Event** or **Form**, and after a dot the start's detail, such as the event's name. A schedule is a sentence in the words of [Pipelines](pipelines): "Mondays at 09:00", "Every hour at :00 on weekdays", with its time zone after a comma when it is not UTC. A cron line that has no sentence shows **Schedule** and the line. Each next line goes on from the first: "and by hand", "and by an event". "Nothing yet" when it has none. A narrow window drops this column. |
 | **Steps** | A small chain, with the number of steps as its tooltip. A narrow window drops this column. |
 | **Last run** | The state of the last run and how long ago it was, then "N in 24 hours", and "· N failed" and "· N waiting" when there are any. "Never" when the flow has not run. |
 | **State** | **vN** for the deployed version, **Draft** when a saved draft differs from it, **Removing** when the draft removes the flow. |

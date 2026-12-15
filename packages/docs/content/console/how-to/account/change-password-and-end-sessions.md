@@ -17,7 +17,7 @@ You sign in with a password. If your organization's sign-in is the only way you 
 2. Type **Current password**, then **New password** (at least 12 characters) and **New password again**.
 3. Press **Change password**.
 4. Under **Sessions**, read the list: each row is a device, an address and when it signed in. The one you are using is marked **This session**.
-5. To end one, press **End** on its row and confirm "End this session?". To end every other one, press **End other sessions** and confirm "End all other sessions?".
+5. To end one, open the **⋯** on its row, select **End** and confirm "End this session?". To end every other one, press **End other sessions** and confirm "End all other sessions?".
 :::
 
 ### The result

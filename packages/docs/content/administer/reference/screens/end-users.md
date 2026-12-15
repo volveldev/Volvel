@@ -81,7 +81,7 @@ The **Groups** tab lists groups of end users. Its description line reads "Sort t
 | **Key** | The key, with the tag **Identity provider** for a group a provider made. |
 | **What it is for** | The description, and "Filled by sign-in: <values>". |
 | **People** | How many end users are in it. |
-| (buttons) | **People**, **Rename**, **Describe**, **Sign-in values**, **Delete**. |
+| (buttons) | **People** and **Rename**, which show when you point at the row or move to it with the keys, and a **⋯** with **Describe**, **Sign-in values** and **Delete**. |
 
 **Create group** takes **Name** ("Any name on one line, such as Front desk.") and **What it is for**. "It gets a key from its name. The key is what code and a table's rules refer to, and never changes. The name can be changed later." **People** opens "Who is in <group>", with **Add an end user** and **Remove from group**, as for [Groups](groups). **Rename** warns "A rule that holds the old name stops matching its people: have rows hold the key." **Sign-in values** work as for members' groups: at most 50. **Delete** asks "The group <name> is deleted. Its people lose what it was given, and rows ruled by it are shown to nobody in it." **Rename**, **Sign-in values** and **Delete** are off for a group an identity provider made.
 

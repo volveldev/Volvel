@@ -24,10 +24,11 @@ import {
   Stepper,
 } from "../kit/layout.tsx";
 import { consoleLink } from "../kit/objects.tsx";
+import { RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Code, lookUp, Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { CreateDialog, Page, RemoveButton, when } from "../ListScreen.tsx";
+import { CreateDialog, Page, RemoveButton, removeItem, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK } from "../router.tsx";
 import { GiveAccess } from "./GiveAccess.tsx";
 
@@ -1064,17 +1065,23 @@ export function DatabaseLocations() {
             ...(description ? { description } : {}),
           }),
       }}
+      // Edit shows on hover and on focus; Remove, for a location no tenant uses, is in the ⋯ (#860).
       rowActions={(row, reload) => (
-        <>
+        <RowStrip
+          label={row.name}
+          menu={[
+            removeItem({
+              confirm: `Remove "${row.name}" from this instance? Nothing in that database is touched.`,
+              run: () => api.delete(`/instance/database-locations/${row.name}`),
+              onDone: reload,
+              ...(row.tenants > 0
+                ? { disabled: "Tenants keep their data here: move them first." }
+                : {}),
+            }),
+          ]}
+        >
           <EditLocation row={row} onDone={reload} />
-          {row.tenants > 0 ? null : (
-            <RemoveButton
-              confirm={`Remove "${row.name}" from this instance? Nothing in that database is touched.`}
-              run={() => api.delete(`/instance/database-locations/${row.name}`)}
-              onDone={reload}
-            />
-          )}
-        </>
+        </RowStrip>
       )}
       inspect={{
         title: (row) => row.name,

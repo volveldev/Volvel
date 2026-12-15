@@ -12,7 +12,7 @@ An operator cannot see inside a tenant without a grant that is time-limited, has
 
 :::steps
 1. Open **Operator access**. Each row is a grant: **Operator**, **Reason**, **Access level**, **Opened** and **Status**.
-2. A grant that is active says "until <time>". To end it now, press **End access** and confirm "End <email>'s access now?".
+2. A grant that is active says "until <time>". To end it now, open the **⋯** on its row, select **End access** and confirm "End <email>'s access now?".
 :::
 
 A grant ends by itself at its end time. The tenant's audit log has `access_grant.opened`, `access_grant.revoked` and, for every request under a grant, `operator.access`. You need `access_grant:read` to see the list and `access_grant:write` to end a grant.

@@ -71,7 +71,10 @@ test("item 24: a list's row actions wrap inside a column that keeps room, and ne
       )}
     />,
   );
-  const header = await screen.findByRole("columnheader", { name: "Actions" });
+  // The column has no heading, as a folder list's ⋯ has none (#860), and keeps its room.
+  await screen.findByText("A");
+  const header = [...document.querySelectorAll("th")].at(-1) as HTMLElement;
+  expect(header.textContent).toBe("");
   expect(header.className).toContain("w-[14rem]");
   const actions = document.querySelector("[data-row-actions]") as HTMLElement;
   expect(actions.className).toContain("flex-wrap");
@@ -230,7 +233,10 @@ test("round 5: the room a table has decides which tiers of columns it shows, and
       rowActions={() => <button type="button">Disable</button>}
     />,
   );
-  const header = await screen.findByRole("columnheader", { name: "Actions" });
+  // The actions column has no heading (#860): it is the last.
+  await screen.findByText("A");
+  const header = [...document.querySelectorAll("th")].at(-1) as HTMLElement;
+  expect(header.textContent).toBe("");
   expect(header.className).not.toMatch(/hidden|sm:table-cell|lg:table-cell/);
   vi.unstubAllGlobals();
 });

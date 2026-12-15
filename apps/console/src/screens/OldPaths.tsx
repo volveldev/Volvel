@@ -1,8 +1,9 @@
 import { api, useLoad } from "../api.ts";
 import { groupFolderMoves } from "../kit/folderMoves.ts";
+import { RowStrip } from "../kit/rowActions.tsx";
 import { Code } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { ListScreen, RemoveButton } from "../ListScreen.tsx";
+import { ListScreen, removeItem } from "../ListScreen.tsx";
 
 interface Alias {
   path: string;
@@ -61,14 +62,19 @@ export function OldPaths({ root, canEnd }: { root: string; canEnd: boolean }) {
       {...(canEnd
         ? {
             rowActions: (row: Alias, reload: () => void) => (
-              <RemoveButton
-                label="End now"
-                confirm={`Stop ${row.path} answering for ${row.now}? Whatever still calls the old path will fail.`}
-                run={() => api.delete(`${root}/aliases/${row.path}`)}
-                onDone={() => {
-                  reload();
-                  aliases.reload();
-                }}
+              <RowStrip
+                label={row.path}
+                menu={[
+                  removeItem({
+                    label: "End now",
+                    confirm: `Stop ${row.path} answering for ${row.now}? Whatever still calls the old path will fail.`,
+                    run: () => api.delete(`${root}/aliases/${row.path}`),
+                    onDone: () => {
+                      reload();
+                      aliases.reload();
+                    },
+                  }),
+                ]}
               />
             ),
           }

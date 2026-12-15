@@ -8,6 +8,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, SectionLabel } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
 import { LoadMore } from "../kit/paged.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -176,26 +177,32 @@ export function Provisioning({
             {
               header: "",
               align: "end",
+              // Revoke is in the ⋯, which shows on hover and on focus (#860).
               cell: (row) => (
-                <Button
-                  size="small"
-                  variant="danger"
-                  onClick={async () => {
-                    const sure = await ask.confirm({
-                      title: `Revoke the token “${row.name}”?`,
-                      text: "Pushes made with it are refused from now on. Whatever was pushed stays as it is.",
-                      action: "Revoke",
-                      danger: true,
-                    });
-                    if (!sure) return;
-                    await api.delete(`${root}/tokens/${row.id}`).then(() => {
-                      notify.success("Revoked. The directory can no longer use that token.");
-                      state.reload();
-                    }, notify.error);
-                  }}
-                >
-                  Revoke
-                </Button>
+                <RowActionsCell>
+                  <RowStrip
+                    label={row.name}
+                    menu={[
+                      {
+                        label: "Revoke",
+                        danger: true,
+                        onSelect: async () => {
+                          const sure = await ask.confirm({
+                            title: `Revoke the token “${row.name}”?`,
+                            text: "Pushes made with it are refused from now on. Whatever was pushed stays as it is.",
+                            action: "Revoke",
+                            danger: true,
+                          });
+                          if (!sure) return;
+                          await api.delete(`${root}/tokens/${row.id}`).then(() => {
+                            notify.success("Revoked. The directory can no longer use that token.");
+                            state.reload();
+                          }, notify.error);
+                        },
+                      },
+                    ]}
+                  />
+                </RowActionsCell>
               ),
             },
           ]}

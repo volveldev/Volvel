@@ -16,6 +16,7 @@ import {
   Closing,
   CodeField,
   ComboboxField,
+  classesOf,
   DateField,
   Dialog,
   EmptyState,
@@ -85,6 +86,7 @@ import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/propos
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
+import { RowStrip } from "../kit/rowActions.tsx";
 import {
   boundAs,
   byWorkers,
@@ -111,7 +113,7 @@ import {
   WorkerWaitScope,
   workerFailure,
 } from "../kit/WorkerWait.tsx";
-import { CreateDialog, Page, RemoveButton } from "../ListScreen.tsx";
+import { askToRemove, CreateDialog, Page, RemoveButton } from "../ListScreen.tsx";
 import { DerivedPartitions } from "../pipelines/DerivedPartitions.tsx";
 import {
   DerivedFacts,
@@ -4363,36 +4365,31 @@ export function Sources({ root, link }: { root: string; link: string }) {
             row.bound ? <HealthCell health={row.health} notChecked={notCheckedWords(row)} /> : "",
         },
       ]}
+      // Connect, or Change for one to set up again, stays in view: the source is not used until
+      // then. The rest shows on hover and on focus, with Remove from here in the ⋯ (#860).
       rowActions={(row, reload) => (
-        <span className="inline-flex flex-wrap items-center gap-2">
-          {row.defined ? (
-            declare.can ? (
-              <Link
-                to={`${link}/resources/edit/data_source/${row.path}`}
-                aria-label={`Edit ${row.path}`}
-                className="text-action"
-              >
-                Edit
-              </Link>
-            ) : (
-              <Button
-                size="small"
-                disabled
-                aria-label={`Edit ${row.path}`}
-                {...(declare.reason ? { tooltip: declare.reason } : {})}
-              >
-                Edit
-              </Button>
-            )
-          ) : null}
-          {row.bound ? (
-            // The list's column of actions says where they sit and wraps them (kit/rowActions.tsx).
-            <SourceActions root={root} row={row} onDone={reload} />
-          ) : (
-            <ConnectSource root={root} row={row} onDone={reload} />
-          )}
-        </span>
+        <SourceRowActions root={root} link={link} row={row} declare={declare} onDone={reload} />
       )}
+      chips={[
+        {
+          value: "not-set-up",
+          label: "Not set up",
+          keeps: (row) => !row.bound,
+          none: "Every data source is set up",
+        },
+        {
+          value: "failing",
+          label: "Failing",
+          keeps: sourceFailing,
+          none: "No data source is failing",
+        },
+        {
+          value: "breaks",
+          label: "Breaks an extract",
+          keeps: (row) => (findingsOf.get(row.path) ?? 0) > 0,
+          none: "No change in a data source breaks an extract",
+        },
+      ]}
       empty={{
         title: "No data sources yet",
         text: "Connect a PostgreSQL, MySQL or SQL Server database you already have. Its tables can then be browsed here and used by scripts.",
@@ -4489,6 +4486,84 @@ export function Sources({ root, link }: { root: string; link: string }) {
 }
 
 /** Test, Change and Remove from here of a bound data source: the list's row and the source's own page share them. */
+/** A source whose last check failed: not one that no worker took, which says nothing new. */
+const sourceFailing = (row: SourceBinding) =>
+  row.bound &&
+  row.health !== null &&
+  row.health !== undefined &&
+  !row.health.ok &&
+  row.health.state !== "unknown";
+
+/** A data source's row actions in the list: a `RowStrip` (#860). */
+function SourceRowActions({
+  root,
+  link,
+  row,
+  declare,
+  onDone,
+}: {
+  root: string;
+  link: string;
+  row: SourceBinding;
+  declare: { can: boolean; reason?: string | undefined };
+  onDone: () => void;
+}) {
+  const need = useSourceWrite(root);
+  // A link where it may be followed, so it opens in a new tab too; else switched off, with why.
+  const edit = row.defined ? (
+    declare.can ? (
+      <Link
+        to={`${link}/resources/edit/data_source/${row.path}`}
+        aria-label={`Edit ${row.path}`}
+        className={`${classesOf("secondary", "small")} no-underline`}
+      >
+        Edit
+      </Link>
+    ) : (
+      <Button
+        size="small"
+        disabled
+        aria-label={`Edit ${row.path}`}
+        {...(declare.reason ? { tooltip: declare.reason } : {})}
+      >
+        Edit
+      </Button>
+    )
+  ) : null;
+  if (!row.bound)
+    return (
+      <RowStrip label={row.path} shown={<ConnectSource root={root} row={row} onDone={onDone} />}>
+        {edit}
+      </RowStrip>
+    );
+  const change = <ChangeSource root={root} row={row} onDone={onDone} need={need} />;
+  return (
+    <RowStrip
+      label={row.path}
+      shown={row.setUpAgain ? change : null}
+      menu={[
+        {
+          label: "Remove from here",
+          danger: true,
+          disabled: !need.can,
+          ...(need.reason ? { description: need.reason } : {}),
+          onSelect: () =>
+            void askToRemove({
+              label: "Remove from here",
+              confirm: `Remove "${row.path}" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes.`,
+              run: () => api.delete(`${root}/data-source-bindings/${row.path}`),
+              onDone,
+            }),
+        },
+      ]}
+    >
+      {edit}
+      <TestSource root={root} row={row} onDone={onDone} need={need} />
+      {row.setUpAgain ? null : change}
+    </RowStrip>
+  );
+}
+
 function SourceActions({
   root,
   row,

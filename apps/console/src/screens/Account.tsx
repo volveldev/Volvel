@@ -8,9 +8,10 @@ import { keepPlace } from "../kit/focus.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { KeyValues, Panel, SectionLabel } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { CopyButton, type FormField, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { CopyButton, type FormField, ListScreen, Page, removeItem } from "../ListScreen.tsx";
 
 export interface KeyRow {
   id: string;
@@ -493,11 +494,15 @@ export function Sessions() {
               {
                 header: "",
                 align: "end",
+                // End is in the ⋯, which shows on hover and on focus (#860).
                 cell: (row) =>
                   row.id === mine ? null : (
-                    <Button variant="danger" size="small" onClick={() => end(row)}>
-                      End
-                    </Button>
+                    <RowActionsCell>
+                      <RowStrip
+                        label={deviceOf(row.userAgent)}
+                        menu={[{ label: "End", danger: true, onSelect: () => void end(row) }]}
+                      />
+                    </RowActionsCell>
                   ),
               },
             ]}
@@ -541,11 +546,16 @@ export function Account() {
           }}
           rowActions={(row, reload) =>
             row.revokedAt ? null : (
-              <RemoveButton
-                label="Revoke"
-                confirm={`Revoke the key "${row.name}"? Anything using it stops working.`}
-                run={() => api.delete(`/api-keys/${row.id}`)}
-                onDone={reload}
+              <RowStrip
+                label={row.name}
+                menu={[
+                  removeItem({
+                    label: "Revoke",
+                    confirm: `Revoke the key "${row.name}"? Anything using it stops working.`,
+                    run: () => api.delete(`/api-keys/${row.id}`),
+                    onDone: reload,
+                  }),
+                ]}
               />
             )
           }

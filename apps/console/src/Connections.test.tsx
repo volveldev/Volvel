@@ -143,7 +143,8 @@ test("the list says what each connection's last Test found, and what needs a mem
   expect(await screen.findByText("HTTP 401: answered 401.")).toBeTruthy();
   expect(screen.getByText("Reached")).toBeTruthy();
   expect(screen.getByText(/^87 ms · tested/)).toBeTruthy();
-  expect(screen.getByText("Needs reconnecting")).toBeTruthy();
+  // Once in the row, and once as a chip of the list's filter (#860).
+  expect(within(screen.getByRole("treegrid")).getByText("Needs reconnecting")).toBeTruthy();
   expect(screen.getByText("Not set up here")).toBeTruthy();
   // Reconnect is the OAuth connection's first action, and goes to its provider.
   fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));

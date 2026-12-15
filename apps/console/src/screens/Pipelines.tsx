@@ -19,6 +19,7 @@ import {
   RunsUnknown,
   writeModeSentence,
 } from "../kit/pipelines.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { SearchBox } from "../kit/SearchBox.tsx";
 import { Code, DraftMark, lookUp, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
@@ -264,15 +265,18 @@ export function Pipelines({
       case LIVES:
         return <LivesIn row={row} />;
       case ACTIONS:
+        // Open shows on hover and on focus, as every list's row actions (#860).
         return (
-          <Button
-            size="small"
-            className="max-sm:hidden"
-            aria-label={`Open ${node.title}`}
-            onClick={() => navigate(pipelineHref(link, row.folder))}
-          >
-            Open
-          </Button>
+          <RowStrip label={node.title}>
+            <Button
+              size="small"
+              className="max-sm:hidden"
+              aria-label={`Open ${node.title}`}
+              onClick={() => navigate(pipelineHref(link, row.folder))}
+            >
+              Open
+            </Button>
+          </RowStrip>
         );
       default:
         return undefined;
@@ -519,18 +523,23 @@ export function Pipelines({
             // On a phone only the ⋯ stays: a tap on the row opens the model, and Open pipeline is
             // in the folder's menu.
             narrowWidth: "max-sm:w-10",
+            // Edit shows on hover and on focus, as every list's row actions (#860).
             cell: (one) =>
               editOf(one) && writable ? (
-                <Button
-                  size="small"
-                  variant="quiet"
-                  className="max-sm:hidden"
-                  onClick={() => navigate(hrefOf(one))}
-                  aria-label={`Edit ${one.path}`}
-                >
-                  <Pencil aria-hidden="true" size={14} />
-                  Edit
-                </Button>
+                <RowActionsCell>
+                  <RowStrip label={one.path}>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      className="max-sm:hidden"
+                      onClick={() => navigate(hrefOf(one))}
+                      aria-label={`Edit ${one.path}`}
+                    >
+                      <Pencil aria-hidden="true" size={14} />
+                      Edit
+                    </Button>
+                  </RowStrip>
+                </RowActionsCell>
               ) : null,
           },
         ]}

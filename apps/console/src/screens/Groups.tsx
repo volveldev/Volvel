@@ -7,9 +7,10 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { focusFirstInvalid } from "../kit/focus.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
 import { usePagedList } from "../kit/paged.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Code, Mono, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { CreateDialog, RemoveButton } from "../ListScreen.tsx";
+import { CreateDialog, removeItem } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import { type Framed, toolbarOf } from "./Members.tsx";
 
@@ -296,61 +297,69 @@ export function Groups({ base, framed }: { base: string; framed?: Framed }) {
             header: "",
             align: "end",
             cell: (row) => (
-              <span className="inline-flex flex-wrap justify-end gap-1">
-                <Button size="small" onClick={() => setOpenId(row.id)}>
-                  Members
-                </Button>
-                <Button
-                  size="small"
-                  onClick={async () => {
-                    const name = await ask.prompt({
-                      title: `Rename ${row.name}`,
-                      text: `Its key, ${row.key}, stays: access given to it, and code that names it by key, is not touched.`,
-                      label: "Name",
-                      initial: row.name,
-                      action: "Rename",
-                    });
-                    if (!name || name === row.name) return;
-                    try {
-                      await api.patch(`${base}/groups/${row.id}`, { name });
-                      groups.reload();
-                    } catch (error) {
-                      notify.error(error);
-                    }
-                  }}
-                  disabled={row.managedBy === "provider"}
+              <RowActionsCell>
+                <RowStrip
+                  label={row.name}
+                  menu={[
+                    {
+                      label: "Describe",
+                      onSelect: () => describeGroup(`${base}/groups/${row.id}`, row, groups.reload),
+                      ...(row.managedBy === "provider"
+                        ? {
+                            disabled: true,
+                            description: "An identity provider made this group. Change it there.",
+                          }
+                        : {}),
+                    },
+                    {
+                      label: "Sign-in values",
+                      onSelect: () =>
+                        fillFromSignIn(`${base}/groups/${row.id}`, row, groups.reload),
+                      ...(row.managedBy === "provider"
+                        ? {
+                            disabled: true,
+                            description: "An identity provider made this group. Change it there.",
+                          }
+                        : {}),
+                    },
+                    removeItem({
+                      label: "Delete",
+                      confirm: `The group ${row.name} is deleted, and access given to it is removed.`,
+                      run: () => api.delete(`${base}/groups/${row.id}`),
+                      onDone: groups.reload,
+                      ...(row.managedBy === "provider"
+                        ? { disabled: "An identity provider made this group. Remove it there." }
+                        : {}),
+                    }),
+                  ]}
                 >
-                  Rename
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() => describeGroup(`${base}/groups/${row.id}`, row, groups.reload)}
-                  disabled={row.managedBy === "provider"}
-                >
-                  Describe
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() => fillFromSignIn(`${base}/groups/${row.id}`, row, groups.reload)}
-                  disabled={row.managedBy === "provider"}
-                  {...(row.managedBy === "provider"
-                    ? { title: "An identity provider made this group. Change it there." }
-                    : {})}
-                >
-                  Sign-in values
-                </Button>
-                <RemoveButton
-                  label="Delete"
-                  disabled={
-                    row.managedBy === "provider"
-                      ? "An identity provider made this group. Remove it there."
-                      : undefined
-                  }
-                  confirm={`The group ${row.name} is deleted, and access given to it is removed.`}
-                  run={() => api.delete(`${base}/groups/${row.id}`)}
-                  onDone={groups.reload}
-                />
-              </span>
+                  <Button size="small" onClick={() => setOpenId(row.id)}>
+                    Members
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={async () => {
+                      const name = await ask.prompt({
+                        title: `Rename ${row.name}`,
+                        text: `Its key, ${row.key}, stays: access given to it, and code that names it by key, is not touched.`,
+                        label: "Name",
+                        initial: row.name,
+                        action: "Rename",
+                      });
+                      if (!name || name === row.name) return;
+                      try {
+                        await api.patch(`${base}/groups/${row.id}`, { name });
+                        groups.reload();
+                      } catch (error) {
+                        notify.error(error);
+                      }
+                    }}
+                    disabled={row.managedBy === "provider"}
+                  >
+                    Rename
+                  </Button>
+                </RowStrip>
+              </RowActionsCell>
             ),
           },
         ]}
@@ -459,64 +468,64 @@ export function EndUserGroups({ base, framed }: { base: string; framed?: Framed 
             header: "",
             align: "end",
             cell: (row) => (
-              <span className="inline-flex flex-wrap justify-end gap-1">
-                <Button size="small" onClick={() => setOpenId(row.id)}>
-                  People
-                </Button>
-                <Button
-                  size="small"
-                  onClick={async () => {
-                    const name = await ask.prompt({
-                      title: `Rename ${row.name}`,
-                      text: "Access given to the group, and rules that name it by its key, are not touched. A rule that holds the old name stops matching its people: have rows hold the key.",
-                      label: "Name",
-                      initial: row.name,
-                      action: "Rename",
-                    });
-                    if (!name || name.trim() === row.name) return;
-                    try {
-                      await api.patch(`${base}/end-user-groups/${row.id}`, { name: name.trim() });
-                      groups.reload();
-                    } catch (error) {
-                      notify.error(error);
-                    }
-                  }}
-                  disabled={row.managedBy === "provider"}
+              <RowActionsCell>
+                <RowStrip
+                  label={row.name}
+                  menu={[
+                    {
+                      label: "Describe",
+                      onSelect: () =>
+                        describeGroup(`${base}/end-user-groups/${row.id}`, row, groups.reload),
+                    },
+                    {
+                      label: "Sign-in values",
+                      onSelect: () =>
+                        fillFromSignIn(`${base}/end-user-groups/${row.id}`, row, groups.reload),
+                      ...(row.managedBy === "provider"
+                        ? {
+                            disabled: true,
+                            description: "An identity provider made this group. Change it there.",
+                          }
+                        : {}),
+                    },
+                    removeItem({
+                      label: "Delete",
+                      confirm: `The group ${row.name} is deleted. Its people lose what it was given, and rows ruled by it are shown to nobody in it.`,
+                      run: () => api.delete(`${base}/end-user-groups/${row.id}`),
+                      onDone: groups.reload,
+                      ...(row.managedBy === "provider"
+                        ? { disabled: "An identity provider made this group. Remove it there." }
+                        : {}),
+                    }),
+                  ]}
                 >
-                  Rename
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() =>
-                    describeGroup(`${base}/end-user-groups/${row.id}`, row, groups.reload)
-                  }
-                >
-                  Describe
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() =>
-                    fillFromSignIn(`${base}/end-user-groups/${row.id}`, row, groups.reload)
-                  }
-                  disabled={row.managedBy === "provider"}
-                  {...(row.managedBy === "provider"
-                    ? { title: "An identity provider made this group. Change it there." }
-                    : {})}
-                >
-                  Sign-in values
-                </Button>
-                <RemoveButton
-                  label="Delete"
-                  disabled={
-                    row.managedBy === "provider"
-                      ? "An identity provider made this group. Remove it there."
-                      : undefined
-                  }
-                  confirm={`The group ${row.name} is deleted. Its people lose what it was given, and rows ruled by it are shown to nobody in it.`}
-                  run={() => api.delete(`${base}/end-user-groups/${row.id}`)}
-                  onDone={groups.reload}
-                />
-              </span>
+                  <Button size="small" onClick={() => setOpenId(row.id)}>
+                    People
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={async () => {
+                      const name = await ask.prompt({
+                        title: `Rename ${row.name}`,
+                        text: "Access given to the group, and rules that name it by its key, are not touched. A rule that holds the old name stops matching its people: have rows hold the key.",
+                        label: "Name",
+                        initial: row.name,
+                        action: "Rename",
+                      });
+                      if (!name || name.trim() === row.name) return;
+                      try {
+                        await api.patch(`${base}/end-user-groups/${row.id}`, { name: name.trim() });
+                        groups.reload();
+                      } catch (error) {
+                        notify.error(error);
+                      }
+                    }}
+                    disabled={row.managedBy === "provider"}
+                  >
+                    Rename
+                  </Button>
+                </RowStrip>
+              </RowActionsCell>
             ),
           },
         ]}

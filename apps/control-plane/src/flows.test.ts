@@ -3075,6 +3075,8 @@ describe("layout, isolation and guards", () => {
       nodeCount: 8,
       triggers: ["event", "manual", "schedule", "webhook"],
     });
+    // A schedule's cron line, for the list to say as a sentence; a UTC one names no zone (#860).
+    expect(many.starts).toContainEqual({ type: "schedule", detail: "0 2 * * *" });
     expect(many.lastRun.status).toBe("succeeded");
   });
 

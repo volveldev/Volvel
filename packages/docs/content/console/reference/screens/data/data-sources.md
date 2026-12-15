@@ -11,11 +11,11 @@ The **Data sources** screen lists the databases outside Volvel that a workspace 
 
 The screen is reached from **Data**, then **Data sources**. F1 (**Help for this page**) opens the help topic `data-sources`. A source's own page has no topic of its own. The declaration says which kind of database it is, its `connector`: `postgres` (PostgreSQL), `mysql` (MySQL 8.4 and later) or `sqlserver` (SQL Server 2017 and later). Its connection here is made for that kind.
 
-::screenshot{name=console/data-sources-list alt="The Data sources screen: one source with its purpose, where it points, who uses it, its password and its health, with Edit, Test, Change and Remove from here on its row."}
+::screenshot{name=console/data-sources-list alt="The Data sources screen: one source with its purpose, where it points, who uses it, its password and its health."}
 
 ## The list
 
-The list fills the work area, as [Scripts](../build/scripts) does. **Declare source** and **Connect database** are beside the title, and a search box is above the list. The ⓘ beside the title says what the list is. The list is a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Secret** give way; **Source**, **Health** and the actions stay.
+The list fills the work area, as [Scripts](../build/scripts) does. **Declare source** and **Connect database** are beside the title. A search box and the chips **All**, **Not set up**, **Failing** and **Breaks an extract**, each with its count, are above the list. **Failing** keeps the sources whose last check failed; a source that no worker checked is not failing. **Breaks an extract** keeps the sources with a change that breaks an extract. The choice is in the address (`show`). The ⓘ beside the title says what the list is. The list is a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Secret** give way; **Source**, **Health** and the actions stay.
 
 | Column | What it shows |
 | --- | --- |
@@ -35,6 +35,8 @@ The list shows the data sources in the workspace's folders. A folder is a part o
 The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the data sources that match in their folders, and it finds a data source by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](../build/resources#a-folders-page), and **Declare source in** and the folder's title. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](../build/resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
 
 ### Row actions
+
+**Connect**, and **Set up again**, stay in view: the source is not used until then. The other actions show when you point at the row or move the focus to it, and on a touch screen all the time. **Remove from here** is in the row's **⋯**. The actions are not Tab stops: move to a row with the arrow keys, then along its actions with :kbd[→] and :kbd[←].
 
 | Action | Shown for | What it does |
 | --- | --- | --- |

@@ -30,7 +30,7 @@ The list's description is "Values are encrypted with this tenant's own key. A va
 | Control | What it does |
 | --- | --- |
 | **New secret** | Opens a dialog, "A name already in use is refused. To change a secret's value, open it and replace it.", with **Name** (hint "Letters, digits and underscores."; for example `STRIPE_API_KEY`) and **Value** (hidden as it is typed), **Cancel** and **New secret**. A message follows: "The secret X is made. Name it in a script's uses to read it." with **Open X**. |
-| **Delete** (row) | Asks "Delete the secret X? Anything that uses it will fail." and lists what uses it ("Used by 1: stock/reorder."). It deletes the secret and its value. Nothing deployed is changed: a run that reads it fails until a secret of that name is made again. |
+| **Delete** (in the row's **⋯**) | Asks "Delete the secret X? Anything that uses it will fail." and lists what uses it ("Used by 1: stock/reorder."). It deletes the secret and its value. Nothing deployed is changed: a run that reads it fails until a secret of that name is made again. |
 
 A name starts with a letter or an underscore, has letters, digits and underscores, and is at most 127 characters. A value is 1 to 65,536 characters. A name in use is refused: "A secret named X is already here. Replace its value from its page." The address `?setup=<name>` opens **New secret** with the name filled in; a refused deploy links here that way.
 

@@ -15,14 +15,14 @@ The screen is reached from **Configure**, then **Connections**. F1 (**Help for t
 
 ## The list
 
-The list fills the work area, as [Scripts](../build/scripts) does. Above it are one button and a search box. The ⓘ beside the title says what the list is. The list is a table.
+The list fills the work area, as [Scripts](../build/scripts) does. Above it are one button, a search box and the chips **All**, **Not set up**, **Failing** and **Needs reconnecting**, each with its count. **Failing** keeps the connections whose last test failed. **Needs reconnecting** keeps the OAuth 2.0 connections whose provider asks to connect again. The choice is in the address (`show`). The ⓘ beside the title says what the list is. The list is a table.
 
 | Control | What it does |
 | --- | --- |
 | **New connection** | Opens the sheet [below](#the-sheet) to set up a connection that nothing has set up yet, or to declare a new one. In a production workspace the button reads **Set up a connection**. |
-| **Test** (row) | Has one of the workspace's workers try the connection and keeps what it found as the row's health. Shown for a connection that is set up here and, for an OAuth 2.0 connection, connected. |
-| **Change** (row) | Opens the sheet with the connection's settings. A connection that is not set up here has **Set up** in its place. |
-| **Remove from here** (row) | Asks "Remove X from here? Scripts that use it will fail until it is set up again.", then removes what was set up here: the address, the settings and the credential. The declaration stays. The question lists what uses the connection ("Used by 2: a and b."). |
+| **Test** (row) | Shows, with **Change** and the row's **⋯**, when you point at the row or move the focus to it. Has one of the workspace's workers try the connection and keeps what it found as the row's health. Shown for a connection that is set up here and, for an OAuth 2.0 connection, connected. |
+| **Change** (row) | Opens the sheet with the connection's settings. A connection that is not set up here has **Set up** in its place, which stays in view. |
+| **Remove from here** (row, in the **⋯**) | Asks "Remove X from here? Scripts that use it will fail until it is set up again.", then removes what was set up here: the address, the settings and the credential. The declaration stays. The question lists what uses the connection ("Used by 2: a and b."). |
 
 In a production workspace a new connection cannot be declared: **Set up a connection** is for one that is declared and waits. When every connection is set up the button says, in a message, "Nothing waits to be set up here. A connection is declared in a dev workspace and arrives here with a promotion." and opens nothing.
 
@@ -128,7 +128,7 @@ Under the list the screen shows **Connection groups**: "A group holds many conne
 | **Add a member** | Opens the sheet **Add a member**, described "To <group>. It is used from the next run, with no deploy." |
 | **Open the draft** | For a group that is a draft and never deployed: opens its editor. No member can be added until a deploy. |
 | **Change** (row) | Opens **Change <key>** with what the member holds. |
-| **Remove** (row) | Asks "Remove?" with `Scripts that ask <group> for "<key>" will fail until it is added again.` |
+| **Remove** (in the row's **⋯**; **Change** shows when you point at the row or move to it with the keys) | Asks "Remove?" with `Scripts that ask <group> for "<key>" will fail until it is added again.` |
 
 The columns are **Key**, **Name**, **Points to** (`baseUrl`, `host` or `url`) and **Credential** (**Set** or **None**).
 

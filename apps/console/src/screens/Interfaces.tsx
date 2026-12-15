@@ -1,4 +1,5 @@
-import { Button, Dialog, Notice, TextField } from "@volvel/ui";
+import { Button, Dialog, type MenuItem, Notice, TextField } from "@volvel/ui";
+import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
@@ -6,10 +7,12 @@ import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
+import { nameOf } from "../kit/folderTree.ts";
 import { ago } from "../kit/format.ts";
-import { OwnName } from "../kit/objects.tsx";
-import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { DraftMark, Mono, Tag } from "../kit/status.tsx";
+import { useRemoveDraft } from "../kit/RemoveDraftButton.tsx";
+import { RowStrip, useRowActionColumns } from "../kit/rowActions.tsx";
+import { DraftMark, Tag } from "../kit/status.tsx";
+import { Truncate } from "../kit/Truncate.tsx";
 import { Link, navigate } from "../router.tsx";
 import { type Listed, slug, slugTyping } from "./builder/data.ts";
 import { NAME_MAX } from "./builder/names.ts";
@@ -54,6 +57,90 @@ export function Interfaces({
       Create app
     </Button>
   ) : undefined;
+  const columns = useRowActionColumns<Listed>(
+    [
+      {
+        header: "App",
+        wide: true,
+        cell: (row) => (
+          <span className="flex min-w-0 flex-col">
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              {/* In its folder, its own name: the folder row says the rest (#858). */}
+              {editable ? (
+                <Link
+                  to={`${link}/screens/${row.path}`}
+                  {...(nameOf(row.path) !== row.path ? { title: row.path } : {})}
+                  className="min-w-0 font-mono text-code text-ink no-underline"
+                >
+                  <Truncate mode="middle">{nameOf(row.path)}</Truncate>
+                </Link>
+              ) : (
+                <code
+                  {...(nameOf(row.path) !== row.path ? { title: row.path } : {})}
+                  className="min-w-0 font-mono text-code text-ink"
+                >
+                  <Truncate mode="middle">{nameOf(row.path)}</Truncate>
+                </code>
+              )}
+              <AppDraftMark row={row} />
+            </span>
+            <span className="truncate text-meta text-ink-subtle">{row.title}</span>
+          </span>
+        ),
+      },
+      {
+        header: "Pages",
+        priority: 2,
+        cell: (row) => <PagesCell row={row} />,
+      },
+      {
+        header: "State",
+        cell: (row) =>
+          row.deployed ? (
+            <span title="Published: deployed here">
+              <Tag tone="live">{row.version ? `v${row.version}` : "Published"}</Tag>
+            </span>
+          ) : (
+            <span className="whitespace-nowrap text-attention">Not published</span>
+          ),
+      },
+      {
+        header: "Address",
+        priority: 3,
+        cell: (row) => {
+          const url = apps.data?.items.find((app) => app.path === row.app)?.url;
+          return url ? (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              title={url}
+              className="inline-flex max-w-full min-w-0 items-center gap-1 font-mono text-code text-action"
+            >
+              <span className="min-w-0 break-all">{shortAddress(url)}</span>
+              <ArrowUpRight aria-hidden="true" size={14} className="shrink-0" />
+            </a>
+          ) : (
+            <span className="text-ink-muted">
+              {row.app ? "Once it is published" : "No app serves it"}
+            </span>
+          );
+        },
+      },
+    ],
+    editable
+      ? (row) => (
+          <AppActions
+            root={root}
+            link={link}
+            row={row}
+            onRename={() => setRenaming(row)}
+            onDone={() => list.reload()}
+          />
+        )
+      : undefined,
+    { can: may.can, reload: list.reload },
+  );
 
   return (
     <>
@@ -88,150 +175,16 @@ export function Interfaces({
         onRetry={list.reload}
         loading={!list.data && !list.error}
         rowKey={(row) => row.path}
+        // A row opens the app in the builder, as its Open does.
+        {...(editable
+          ? { onSelect: (row: Listed) => navigate(`${link}/screens/${row.path}`) }
+          : {})}
         empty={{
           title: "No apps made here yet",
           text: "Make one over a table of this workspace. Tables are under Data.",
           ...(create ? { action: create } : {}),
         }}
-        columns={[
-          {
-            header: "App",
-            cell: (row) => (
-              <span className="flex flex-col gap-0.5">
-                {editable ? (
-                  <Link to={`${link}/screens/${row.path}`} className="font-medium text-action">
-                    {row.title}
-                  </Link>
-                ) : (
-                  <span className="font-medium">{row.title}</span>
-                )}
-                {/* In its folder, its own name: the folder row says the rest (#858). */}
-                <code className="font-mono text-code break-all text-ink-muted">
-                  <OwnName path={row.path} />
-                </code>
-              </span>
-            ),
-          },
-          {
-            header: "Pages",
-            priority: 2,
-            cell: (row) => (
-              <span className="flex flex-col">
-                <Mono>{row.pages ?? "—"}</Mono>
-                {row.tables && row.tables.length > 0 ? (
-                  <span className="text-meta break-words text-ink-subtle">
-                    reads {row.tables.join(", ")}
-                  </span>
-                ) : null}
-              </span>
-            ),
-          },
-          {
-            header: "State",
-            cell: (row) => (
-              <span className="flex flex-wrap items-center gap-1.5">
-                {row.deployed ? (
-                  <span title="Published means deployed here">
-                    <Tag tone="live">Published{row.version ? ` v${row.version}` : ""}</Tag>
-                  </span>
-                ) : (
-                  <span title="Not published means not deployed here yet">
-                    <DraftMark draft="new">Not published</DraftMark>
-                  </span>
-                )}
-                {row.removing ? (
-                  <DraftMark draft="removed" />
-                ) : row.draft && row.deployed ? (
-                  <DraftMark draft="changed">Edits not published</DraftMark>
-                ) : null}
-                {row.editedAt ? (
-                  <span className="text-meta text-ink-subtle">edited {ago(row.editedAt)}</span>
-                ) : null}
-              </span>
-            ),
-          },
-          {
-            header: "Address",
-            priority: 3,
-            cell: (row) => {
-              const url = apps.data?.items.find((app) => app.path === row.app)?.url;
-              return url ? (
-                <a href={url} target="_blank" rel="noreferrer" className="break-all text-action">
-                  {url}
-                </a>
-              ) : (
-                <span className="text-ink-muted">
-                  {row.app ? "Once it is published" : "No app serves it"}
-                </span>
-              );
-            },
-          },
-          ...(editable
-            ? [
-                {
-                  header: "",
-                  cell: (row: Listed) => (
-                    <span className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        size="small"
-                        disabled={
-                          cannotRename({
-                            ownership: row.ownership ?? "console",
-                            path: row.path,
-                          }) !== undefined
-                        }
-                        {...(cannotRename({
-                          ownership: row.ownership ?? "console",
-                          path: row.path,
-                        })
-                          ? {
-                              tooltip: cannotRename({
-                                ownership: row.ownership ?? "console",
-                                path: row.path,
-                              }) as string,
-                            }
-                          : {})}
-                        onClick={() => setRenaming(row)}
-                      >
-                        Rename
-                      </Button>
-                      {row.draft && row.deployed && !row.removing && row.ownership !== "code" ? (
-                        <RemoveDraftButton
-                          root={root}
-                          kind="interface"
-                          path={row.path}
-                          noun="app"
-                          size="small"
-                          state="draft"
-                          also={row.app ? [{ kind: "app", path: row.app }] : []}
-                          onDone={() => list.reload()}
-                        />
-                      ) : null}
-                      <RemoveDraftButton
-                        root={root}
-                        kind="interface"
-                        path={row.path}
-                        noun="app"
-                        size="small"
-                        state={
-                          row.removing
-                            ? "removed"
-                            : row.ownership === "code"
-                              ? "repository"
-                              : row.deployed
-                                ? "deployed"
-                                : "draft"
-                        }
-                        also={row.app ? [{ kind: "app", path: row.app }] : []}
-                        then={`The app's address stops serving it once that is deployed.${row.draft && row.deployed ? " The edits not published are replaced by the removal; to delete only them, use Delete draft." : ""}`}
-                        onDone={() => list.reload()}
-                      />
-                    </span>
-                  ),
-                },
-              ]
-            : []),
-        ]}
+        columns={columns}
       />
       <RenameApp
         root={root}
@@ -325,6 +278,142 @@ export function Interfaces({
         </form>
       </Dialog>
     </>
+  );
+}
+
+/** The mark beside an app's name: a draft, never published or with edits, or one that removes it. */
+function AppDraftMark({ row }: { row: Listed }) {
+  if (row.removing) return <DraftMark draft="removed" />;
+  if (!row.draft && row.deployed) return null;
+  const edited = row.editedAt ? `, edited ${ago(row.editedAt)}` : "";
+  return (
+    <span title={`${row.deployed ? "Edits not published" : "Not published yet"}${edited}`}>
+      <DraftMark draft="changed">Draft</DraftMark>
+    </span>
+  );
+}
+
+/**
+ * An app's address, short: its host and its own last part, with the tenant and workspace between
+ * them as "…" (board 6): `fly.volvel.dev/apps/…/my-account`. The whole address is its tooltip.
+ */
+export function shortAddress(url: string): string {
+  try {
+    const { host, pathname } = new URL(url);
+    const parts = pathname.split("/").filter(Boolean);
+    if (parts.length <= 2) return `${host}${pathname.replace(/\/$/, "")}`;
+    return `${host}/${parts[0]}/…/${parts.at(-1)}`;
+  } catch {
+    return url;
+  }
+}
+
+/** "4 pages · 4 tables", or "1 page · reads appointments" when it reads one table. */
+function PagesCell({ row }: { row: Listed }) {
+  const tables = row.tables ?? [];
+  return (
+    <span className="text-ink">
+      {row.pages === undefined ? "—" : `${row.pages} ${row.pages === 1 ? "page" : "pages"}`}
+      {tables.length === 1 ? (
+        <span className="text-ink-subtle"> · reads {tables[0]}</span>
+      ) : tables.length > 1 ? (
+        <span className="text-ink-subtle" title={`Reads ${tables.join(", ")}`}>
+          {" "}
+          · {tables.length} tables
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * An app's row actions (#860, board 6): **Open** and **Rename** on hover and on focus, and a ⋯
+ * with **Delete draft** and **Delete** in red. One that the repository manages shows Rename
+ * switched off, with its reason in a tooltip.
+ */
+function AppActions({
+  root,
+  link,
+  row,
+  onRename,
+  onDone,
+}: {
+  root: string;
+  link: string;
+  row: Listed;
+  onRename: () => void;
+  onDone: () => void;
+}) {
+  const also = row.app ? [{ kind: "app", path: row.app }] : [];
+  const repository = row.ownership === "code";
+  const dropDraft = useRemoveDraft({
+    root,
+    kind: "interface",
+    path: row.path,
+    noun: "app",
+    state: "draft",
+    also,
+    onDone,
+  });
+  const remove = useRemoveDraft({
+    root,
+    kind: "interface",
+    path: row.path,
+    noun: "app",
+    state: row.removing
+      ? "removed"
+      : repository
+        ? "repository"
+        : row.deployed
+          ? "deployed"
+          : "draft",
+    also,
+    // biome-ignore lint/suspicious/noThenProperty: useRemoveDraft's own name for what follows its words
+    then: `The app's address stops serving it once that is deployed.${row.draft && row.deployed ? " The edits not published are replaced by the removal. To delete only them, use Delete draft." : ""}`,
+    onDone,
+  });
+  const why = cannotRename({ ownership: row.ownership ?? "console", path: row.path });
+  const menu: MenuItem[] = [
+    // Edits over what is published: thrown away, and the published app stays.
+    ...(row.draft && row.deployed && !row.removing && !repository
+      ? [
+          {
+            label: dropDraft.words.button,
+            danger: true,
+            disabled: dropDraft.busy,
+            onSelect: () => void dropDraft.run(),
+          },
+        ]
+      : []),
+    remove.offered
+      ? {
+          label: remove.words.button,
+          danger: !row.removing,
+          disabled: remove.busy,
+          onSelect: () => void remove.run(),
+        }
+      : {
+          label: "Delete",
+          danger: true,
+          disabled: true,
+          description: "Managed in the repository: the app is removed there.",
+          onSelect: () => {},
+        },
+  ];
+  return (
+    <RowStrip label={row.path} menu={menu}>
+      <Button size="small" onClick={() => navigate(`${link}/screens/${row.path}`)}>
+        Open
+      </Button>
+      <Button
+        size="small"
+        disabled={why !== undefined}
+        {...(why ? { tooltip: why } : {})}
+        onClick={onRename}
+      >
+        Rename
+      </Button>
+    </RowStrip>
   );
 }
 

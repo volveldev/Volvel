@@ -9,11 +9,12 @@ import { FilterChips, Inspector, KeyValues, SectionLabel } from "../kit/layout.t
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
 import { consoleLink, kindName, objectHref } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
-import { CreateDialog, RemoveButton } from "../ListScreen.tsx";
+import { CreateDialog, RemoveButton, removeItem } from "../ListScreen.tsx";
 import { Link, navigate, useQueryValue, useUrlParam } from "../router.tsx";
 import { AccessReleases } from "./AccessReleases.tsx";
 import { DirectGrantNote, GiveAccess } from "./GiveAccess.tsx";
@@ -682,15 +683,23 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
           {
             header: "",
             align: "end",
+            // Remove is in the ⋯, which shows on hover and on focus (#860).
             cell: (row) =>
               row.managedByResource ? (
                 <OwnershipTag place="repository" />
               ) : (
-                <RemoveButton
-                  confirm={`Remove the ${row.roleName} role from ${row.principalLabel}?`}
-                  run={() => api.delete(`${base}/bindings/${row.id}`)}
-                  onDone={bindings.reload}
-                />
+                <RowActionsCell>
+                  <RowStrip
+                    label={`${row.roleName} for ${row.principalLabel}`}
+                    menu={[
+                      removeItem({
+                        confirm: `Remove the ${row.roleName} role from ${row.principalLabel}?`,
+                        run: () => api.delete(`${base}/bindings/${row.id}`),
+                        onDone: bindings.reload,
+                      }),
+                    ]}
+                  />
+                </RowActionsCell>
               ),
           },
         ]}

@@ -21,7 +21,7 @@ The title is **Database locations**. The description reads "Databases, other tha
 | --- | --- |
 | **Register database** | Opens the dialog below. It is also the button in the empty state. |
 | **Edit** | In each row. Opens the dialog "Edit location". |
-| **Remove** | In each row, only while no tenant keeps tables there. Asks `Remove "NAME" from this instance? Nothing in that database is touched.` |
+| **Remove** | In the **⋯** of each row. It is off while a tenant keeps tables there, with "Tenants keep their data here: move them first." Asks `Remove "NAME" from this instance? Nothing in that database is touched.` |
 
 The list has no search box. The columns. **For**, **Database** and **Tenants** give way on a narrow window.
 

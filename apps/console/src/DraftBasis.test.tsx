@@ -148,7 +148,9 @@ describe("the app list", () => {
       },
     ];
     show(<Interfaces root={root} link={link} editable />);
-    fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
+    // Delete draft is in the row's ⋯ (#860), above Delete.
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for screens/shop" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete draft" }));
     expect(await answer("Delete draft")).toContain("goes back to its deployed version");
     await waitFor(() =>
       expect(sent("DELETE").map((call) => call.url)).toContain(`${api}/drafts/screens/shop`),

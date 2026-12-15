@@ -206,7 +206,8 @@ test("CFG-26: someone who may only read connections is offered no change, and to
   show(<Connections root={root} />);
   expect(await screen.findByText("shop")).toBeTruthy();
   await needsSaid("connection:write");
-  for (const name of ["New connection", "Change", "Remove from here", "Test"]) {
+  // Remove from here is in the row's ⋯ (#860), which is switched off with the rest.
+  for (const name of ["New connection", "Change", "Actions for shop", "Test"]) {
     expect(unavailable(name)).toBe(true);
   }
 });
@@ -216,9 +217,12 @@ test("CFG-26: with connection:write and resource:write a connection is offered e
   routes[`GET ${root}/connection-bindings`] = () => [200, { items: [connection] }];
   routes[`GET ${root}/references`] = () => [200, { items: [] }];
   show(<Connections root={root} />);
-  for (const name of ["New connection", "Change", "Remove from here", "Test"]) {
+  for (const name of ["New connection", "Change", "Test"]) {
     expect(await screen.findByRole("button", { name })).toBeTruthy();
   }
+  // Remove from here is in the row's ⋯ (#860).
+  fireEvent.click(screen.getByRole("button", { name: "Actions for shop" }));
+  expect(await screen.findByRole("menuitem", { name: "Remove from here" })).toBeTruthy();
   cleanup();
   allowedAre(["connection:write", "run:read"]);
   show(<Connections root={root} />);
@@ -237,12 +241,15 @@ test("CFG-26: a variable's controls follow variable:write", async () => {
   expect(await screen.findByText("region")).toBeTruthy();
   await needsSaid("variable:write");
   expect(unavailable("Set variable")).toBe(true);
-  expect(unavailable("Use default")).toBe(true);
+  // Use default is in the row's ⋯ (#860), which is switched off with the rest.
+  expect(unavailable("Actions for region")).toBe(true);
+  expect(unavailable("Change")).toBe(true);
   cleanup();
   allowedAre(["variable:write"]);
   show(<Variables root={root} />);
   expect(await screen.findByRole("button", { name: "Set variable" })).toBeTruthy();
-  expect(await screen.findByRole("button", { name: "Use default" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Actions for region" }));
+  expect(await screen.findByRole("menuitem", { name: "Use default" })).toBeTruthy();
 });
 
 test("CFG-26: the secrets list and a secret's page follow secret:write", async () => {
@@ -271,4 +278,33 @@ test("CFG-26: the secrets list and a secret's page follow secret:write", async (
   show(<SecretPage root={root} link="/t/t1/workspaces/w1" name="KEY" />);
   expect(await screen.findByText(/Encrypted/)).toBeTruthy();
   expect(unavailable("Replace the value")).toBe(true);
+});
+
+test("#860: Variables says a default's value with the word default, a value of several lines by its first, and its chips narrow the list", async () => {
+  allowedAre(["variable:write"]);
+  routes[`GET ${root}/variable-values`] = () => [
+    200,
+    {
+      items: [
+        { path: "exam-fee", description: "The exam fee", default: "6500", value: null },
+        { path: "footer", description: "", default: null, value: "Fernhill\nVeterinary Group" },
+      ],
+    },
+  ];
+  routes[`GET ${root}/references`] = () => [200, { items: [] }];
+  show(<Variables root={root} />);
+  const fee = (await screen.findByText("exam-fee")).closest("tr") as HTMLElement;
+  expect(within(fee).getByText("6500")).toBeTruthy();
+  expect(within(fee).getByText("default")).toBeTruthy();
+  // Set stays in view, and opens the drawer.
+  expect(within(fee).getByRole("button", { name: "Set" }).closest(".vx-row-strip")).toBeNull();
+  const footer = screen.getByText("footer").closest("tr") as HTMLElement;
+  expect(within(footer).getByText("Fernhill …")).toBeTruthy();
+  expect(within(footer).getByTitle("Fernhill Veterinary Group")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /Uses default/ }));
+  await waitFor(() => expect(screen.queryByText("footer")).toBeNull());
+  expect(screen.getByText("exam-fee")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /Set here/ }));
+  expect(await screen.findByText("footer")).toBeTruthy();
+  expect(screen.queryByText("exam-fee")).toBeNull();
 });

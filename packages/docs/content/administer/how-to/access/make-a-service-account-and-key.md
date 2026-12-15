@@ -30,7 +30,7 @@ There is no rotate action and a key has no scope of its own.
 :::steps
 1. Make a new key on the same account, as above.
 2. Change the program to use the new key.
-3. Press **Revoke** on the old key and confirm. It stops working at once.
+3. Open the **⋯** on the old key, select **Revoke** and confirm. It stops working at once.
 :::
 
 ### Things to know

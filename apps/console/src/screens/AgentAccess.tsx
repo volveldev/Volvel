@@ -4,6 +4,7 @@ import { api, useLoad } from "../api.ts";
 import { InputForm } from "../InputDialog.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { CopyButton } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 
@@ -131,10 +132,15 @@ export function AgentAccess({ base, account }: { base: string; account: string }
               {
                 header: "",
                 align: "end",
+                // Try shows on hover and on focus, as every list's row actions (#860).
                 cell: (row) => (
-                  <Button size="small" onClick={() => setTrying(row)}>
-                    Try
-                  </Button>
+                  <RowActionsCell>
+                    <RowStrip label={row.name}>
+                      <Button size="small" onClick={() => setTrying(row)}>
+                        Try
+                      </Button>
+                    </RowStrip>
+                  </RowActionsCell>
                 ),
               },
             ]}

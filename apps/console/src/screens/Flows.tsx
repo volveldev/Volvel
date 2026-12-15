@@ -32,7 +32,7 @@ import { Current } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { nameOf } from "../kit/folderTree.ts";
-import { ago } from "../kit/format.ts";
+import { ago, zoneWords } from "../kit/format.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, HeadNote, Inspector, KeyValues, Panel } from "../kit/layout.tsx";
 import { Junction } from "../kit/motifs.tsx";
@@ -53,6 +53,7 @@ import { FlowCanvas } from "./FlowCanvas.tsx";
 import { TriggersOf } from "./ObjectPages.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
 import { detailSummary } from "./Operate.tsx";
+import { scheduleLine, scheduleSaid } from "./scheduleWords.ts";
 
 type FlowStatus = "running" | "succeeded" | "failed" | "cancelled";
 interface FlowRow {
@@ -65,7 +66,8 @@ interface FlowRow {
   draft: "changed" | "removed" | null;
   /** `code` when the repository manages it, and it is changed and removed there. */
   ownership?: string;
-  starts: { type: string; detail: string | null }[];
+  /** A schedule's `detail` is its cron line, and `timezone` its zone when it is not UTC. */
+  starts: { type: string; detail: string | null; timezone?: string }[];
   runs: { lastDay: number; failedLastDay: number; waiting: number };
 }
 
@@ -206,17 +208,28 @@ export function Flows({
           header: "Started by",
           priority: 3,
           cell: (row) => (
-            <span className="flex flex-col text-ink-muted">
-              {row.starts.length === 0
-                ? "Nothing yet"
-                : row.starts.map((one) => (
-                    <span key={`${one.type}-${one.detail}`} className="truncate">
-                      {STARTED_BY[one.type] ?? one.type}
-                      {one.detail ? (
-                        <span className="font-mono text-code text-ink-subtle"> · {one.detail}</span>
+            <span className="flex flex-col">
+              {row.starts.length === 0 ? (
+                <span className="text-ink-muted">Nothing yet</span>
+              ) : (
+                row.starts.map((one, index) => {
+                  const said = startSaid(one, index > 0);
+                  return (
+                    <span
+                      key={`${one.type}-${one.detail}`}
+                      className={`truncate ${index === 0 ? "text-ink" : "text-ink-subtle"}`}
+                    >
+                      {said.words}
+                      {said.detail ? (
+                        <span className="font-mono text-code text-ink-subtle">
+                          {" "}
+                          · {said.detail}
+                        </span>
                       ) : null}
                     </span>
-                  ))}
+                  );
+                })
+              )}
             </span>
           ),
         },
@@ -348,13 +361,19 @@ export function Flows({
                 {open.starts.length === 0 ? (
                   <span className="text-ink-subtle">No trigger yet.</span>
                 ) : (
-                  open.starts.map((one) => (
-                    <span key={`${one.type}-${one.detail}`} className="flex items-center gap-2">
-                      <Junction kind="here" size={5} />
-                      {STARTED_BY[one.type] ?? one.type}
-                      {one.detail ? <Mono className="text-ink-subtle">{one.detail}</Mono> : null}
-                    </span>
-                  ))
+                  open.starts.map((one) => {
+                    // Each on its own line, so each says itself in full.
+                    const said = startSaid(one, false);
+                    return (
+                      <span key={`${one.type}-${one.detail}`} className="flex items-center gap-2">
+                        <Junction kind="here" size={5} />
+                        {said.words}
+                        {said.detail ? (
+                          <Mono className="text-ink-subtle">{said.detail}</Mono>
+                        ) : null}
+                      </span>
+                    );
+                  })
                 )}
               </div>
               {open.lastRun ? (
@@ -380,6 +399,29 @@ export const flowPage = (
   editable: boolean,
 ) =>
   row.version === null && editable ? `${link}/flows/edit/${row.path}` : `${link}/flows/${row.path}`;
+
+/**
+ * How a flow starts, as the Started by column says it (#860, board 3): a schedule as a sentence,
+ * in the Pipelines screen's words ("Mondays at 09:00", "Every hour at :00 on weekdays"), not as
+ * cron. A second start and the ones after it are the rest of the sentence: "and by hand". A cron
+ * line with no words for it is shown as itself.
+ */
+export function startSaid(
+  one: { type: string; detail: string | null; timezone?: string | undefined },
+  after: boolean,
+): { words: string; detail?: string } {
+  if (one.type === "schedule" && one.detail && !scheduleLine(one.detail).cron) {
+    const zone = one.timezone && one.timezone !== "UTC" ? `, ${zoneWords(one.timezone)}` : "";
+    const said = scheduleSaid(one.detail);
+    return {
+      words: `${after ? `and ${said}` : said.charAt(0).toUpperCase() + said.slice(1)}${zone}`,
+    };
+  }
+  const words = after
+    ? `and ${STARTED_ON[one.type] ?? one.type}`
+    : (STARTED_BY[one.type] ?? one.type);
+  return one.detail ? { words, detail: one.detail } : { words };
+}
 
 /** A flow's size as a short chain of junctions. */
 function StepChain({ count }: { count: number }) {

@@ -35,3 +35,26 @@ export async function answer(action: string, text?: string): Promise<string> {
   fireEvent.click(await within(dialog).findByRole("button", { name: action }));
   return said;
 }
+
+/**
+ * Opens a row's ⋯ and finds the item called `item` in it (#860): the row's actions that delete,
+ * remove, revoke or end are there. `row` names the row as its ⋯ does ("Actions for <row>"); without
+ * it, each row's ⋯ is opened in turn until one holds the item. The item is returned, not chosen.
+ */
+export async function rowMenuItem(item: string, row?: string): Promise<HTMLElement> {
+  const triggers = row
+    ? [await screen.findByRole("button", { name: `Actions for ${row}` })]
+    : await screen.findAllByRole("button", { name: /^Actions for (?!the folder )/ });
+  for (const trigger of triggers) {
+    fireEvent.click(trigger);
+    await screen.findAllByRole("menuitem");
+    const found =
+      screen.queryByRole("menuitem", { name: item }) ??
+      screen
+        .queryAllByRole("menuitem")
+        .find((one) => one.textContent?.trim().startsWith(item) === true);
+    if (found) return found;
+    fireEvent.keyDown(trigger, { key: "Escape" });
+  }
+  throw new Error(`No row's ⋯ holds "${item}".`);
+}

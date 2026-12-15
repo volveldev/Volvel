@@ -4,9 +4,10 @@ import { ask, notify } from "../ask.tsx";
 import { ListCollection } from "../kit/ListCollection.tsx";
 import { KeyValues } from "../kit/layout.tsx";
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
+import { RowStrip } from "../kit/rowActions.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { RemoveButton } from "../ListScreen.tsx";
+import { removeItem } from "../ListScreen.tsx";
 import { AuditTable } from "./Audit.tsx";
 
 const OPERATOR_ROLE = "00000000-0000-7000-8000-000000000001";
@@ -24,12 +25,38 @@ interface MemberRow {
  * What an operator can do to a member from the row. The route refuses a reset link for the
  * operator's own account, so the row says where to change one's own password instead.
  */
+// The reset link and Enable show on hover and on focus; Disable is in the ⋯, in red (#860).
 function MemberRowActions({ row, onDone }: { row: MemberRow; onDone: () => void }) {
   const me = useLoad<Me>("/me");
   const yourself = me.data?.principal.id === row.id;
+  const toggle = () => void toggleMember(row, onDone);
   return (
-    <>
-      {row.disabled ? null : yourself ? (
+    <RowStrip
+      label={row.email}
+      menu={
+        row.disabled
+          ? undefined
+          : [
+              {
+                label: "Disable",
+                danger: true,
+                onSelect: toggle,
+                // The server refuses it; the item says why in place of a choice that can only fail.
+                ...(yourself
+                  ? {
+                      disabled: true,
+                      description: "You cannot disable your own account.",
+                    }
+                  : {}),
+              },
+            ]
+      }
+    >
+      {row.disabled ? (
+        <Button size="small" onClick={toggle}>
+          Enable
+        </Button>
+      ) : yourself ? (
         <span className="text-meta text-ink-subtle">
           Change your own password on the Account screen.
         </span>
@@ -40,51 +67,35 @@ function MemberRowActions({ row, onDone }: { row: MemberRow; onDone: () => void 
           needs={{ base: "/instance", permission: "member:write", what: "the members" }}
         />
       )}
-      <ToggleMember row={row} onDone={onDone} />
-    </>
+    </RowStrip>
   );
 }
 
-function ToggleMember({ row, onDone }: { row: MemberRow; onDone: () => void }) {
-  const me = useLoad<Me>("/me");
-  // The server refuses it; the row says so in place of a button that can only fail.
-  if (!row.disabled && me.data?.principal.id === row.id) {
-    return <span className="text-meta text-ink-subtle">You cannot disable your own account.</span>;
+async function toggleMember(row: MemberRow, onDone: () => void) {
+  if (!row.disabled) {
+    const sure = await ask.confirm({
+      title: `Disable ${row.email}?`,
+      text: "They can sign in nowhere, in any tenant: their sessions end now and their API keys stop working. The account and what it holds are kept. A tenant where they are the only admin is left with none until an operator opens access to it: the next message names those tenants.",
+      action: "Disable",
+      danger: true,
+    });
+    if (!sure) return;
   }
-  return (
-    <Button
-      size="small"
-      {...(row.disabled ? {} : { variant: "danger" as const })}
-      onClick={async () => {
-        if (!row.disabled) {
-          const sure = await ask.confirm({
-            title: `Disable ${row.email}?`,
-            text: "They can sign in nowhere, in any tenant: their sessions end now and their API keys stop working. The account and what it holds are kept. A tenant where they are the only admin is left with none until an operator opens access to it: the next message names those tenants.",
-            action: "Disable",
-            danger: true,
-          });
-          if (!sure) return;
-        }
-        await api
-          .patch<{ tenantsWithoutAdmin?: { id: string; name: string }[] }>(`/members/${row.id}`, {
-            disabled: !row.disabled,
-          })
-          .then((done) => {
-            const left = done?.tenantsWithoutAdmin ?? [];
-            if (left.length > 0) {
-              notify.success(
-                `${row.email} is disabled. These tenants now have no admin: ${left.map((one) => one.name).join(", ")}. An operator can open access to each from its page.`,
-              );
-            } else {
-              notify.success(`${row.email} is ${row.disabled ? "enabled" : "disabled"}.`);
-            }
-            onDone();
-          }, notify.error);
-      }}
-    >
-      {row.disabled ? "Enable" : "Disable"}
-    </Button>
-  );
+  await api
+    .patch<{ tenantsWithoutAdmin?: { id: string; name: string }[] }>(`/members/${row.id}`, {
+      disabled: !row.disabled,
+    })
+    .then((done) => {
+      const left = done?.tenantsWithoutAdmin ?? [];
+      if (left.length > 0) {
+        notify.success(
+          `${row.email} is disabled. These tenants now have no admin: ${left.map((one) => one.name).join(", ")}. An operator can open access to each from its page.`,
+        );
+      } else {
+        notify.success(`${row.email} is ${row.disabled ? "enabled" : "disabled"}.`);
+      }
+      onDone();
+    }, notify.error);
 }
 
 export function InstanceMembers() {
@@ -232,15 +243,18 @@ export function Operators() {
       rowActions={(row, reload) => {
         const yourself = me.data?.principal.email === row.memberEmail;
         return (
-          <RemoveButton
-            {...(yourself ? { label: "Remove yourself" } : {})}
-            confirm={
-              yourself
-                ? "Remove yourself as an operator? You lose the Instance area at once, and another operator has to add you back."
-                : `Remove ${row.memberEmail} as an operator?`
-            }
-            run={() => api.delete(`/bindings/${row.id}`)}
-            onDone={reload}
+          <RowStrip
+            label={row.memberEmail}
+            menu={[
+              removeItem({
+                label: yourself ? "Remove yourself" : "Remove",
+                confirm: yourself
+                  ? "Remove yourself as an operator? You lose the Instance area at once, and another operator has to add you back."
+                  : `Remove ${row.memberEmail} as an operator?`,
+                run: () => api.delete(`/bindings/${row.id}`),
+                onDone: reload,
+              }),
+            ]}
           />
         );
       }}

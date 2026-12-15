@@ -9,7 +9,7 @@ import { GiveAccess } from "./screens/GiveAccess.tsx";
 import { EndUserGroups, Groups } from "./screens/Groups.tsx";
 import { AccessList, MemberList } from "./screens/Members.tsx";
 import { Roles } from "./screens/Roles.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, rowMenuItem, show } from "./testing.tsx";
 
 const base = "/tenants/t1";
 type Reply = [number, unknown];
@@ -350,15 +350,12 @@ test("ACC-11: a group an identity provider made cannot be deleted from the list"
           ]
         : undefined,
   );
+  // Delete is in the row's ⋯, shown off with the reason (#860).
   show(<Groups base={base} />);
-  expect(
-    ((await screen.findByRole("button", { name: "Delete" })) as HTMLButtonElement).disabled,
-  ).toBe(true);
+  expect((await rowMenuItem("Delete")).getAttribute("aria-disabled")).toBe("true");
   cleanup();
   show(<EndUserGroups base={base} />);
-  expect(
-    ((await screen.findByRole("button", { name: "Delete" })) as HTMLButtonElement).disabled,
-  ).toBe(true);
+  expect((await rowMenuItem("Delete")).getAttribute("aria-disabled")).toBe("true");
 });
 
 test("ACC-25: a person changes their own password, and is told when it was refused", async () => {

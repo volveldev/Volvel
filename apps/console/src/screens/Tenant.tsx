@@ -9,6 +9,7 @@ import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
 import { setOperatorAccess } from "../kit/OperatorStrip.tsx";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
+import { RowStrip } from "../kit/rowActions.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import {
@@ -17,6 +18,7 @@ import {
   ListScreen,
   Page,
   RemoveButton,
+  removeItem,
   when,
 } from "../ListScreen.tsx";
 import { NewModelRoute, useNewModelRequest } from "../pipelines/newModel.ts";
@@ -1100,13 +1102,18 @@ function WorkspaceScreens({
             }),
           }}
           rowActions={(row, reload) => (
-            <RemoveButton
-              label="Delete"
-              confirm={`Delete the secret ${row.name}? Anything that uses it will fail.`}
-              affected={usersOf(secretUses(row.name))}
-              usesUnread={secretUses.failed || !secretUses.loaded}
-              run={() => api.delete(`${root}/secrets/${row.name}`)}
-              onDone={reload}
+            <RowStrip
+              label={row.name}
+              menu={[
+                removeItem({
+                  label: "Delete",
+                  confirm: `Delete the secret ${row.name}? Anything that uses it will fail.`,
+                  affected: usersOf(secretUses(row.name)),
+                  usesUnread: secretUses.failed || !secretUses.loaded,
+                  run: () => api.delete(`${root}/secrets/${row.name}`),
+                  onDone: reload,
+                }),
+              ]}
             />
           )}
         />
@@ -1230,11 +1237,16 @@ function ServiceAccountPage({ base, id }: { base: string; id: string }) {
                 }}
                 rowActions={(row, reload) =>
                   row.revokedAt ? null : (
-                    <RemoveButton
-                      label="Revoke"
-                      confirm={`Revoke the key "${row.name}"?`}
-                      run={() => api.delete(`${keys}/${row.id}`)}
-                      onDone={reload}
+                    <RowStrip
+                      label={row.name}
+                      menu={[
+                        removeItem({
+                          label: "Revoke",
+                          confirm: `Revoke the key "${row.name}"?`,
+                          run: () => api.delete(`${keys}/${row.id}`),
+                          onDone: reload,
+                        }),
+                      ]}
                     />
                   )
                 }
@@ -1500,11 +1512,16 @@ function OperatorAccess({ base, operator }: { base: string; operator: boolean })
       }}
       rowActions={(row, reload) =>
         row.active ? (
-          <RemoveButton
-            label="End access"
-            confirm={`End ${grantFor(row)}'s access now?`}
-            run={() => api.delete(`${base}/access-grants/${row.id}`)}
-            onDone={reload}
+          <RowStrip
+            label={grantFor(row)}
+            menu={[
+              removeItem({
+                label: "End access",
+                confirm: `End ${grantFor(row)}'s access now?`,
+                run: () => api.delete(`${base}/access-grants/${row.id}`),
+                onDone: reload,
+              }),
+            ]}
           />
         ) : null
       }

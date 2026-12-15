@@ -5,6 +5,7 @@ import {
   ComboboxField,
   Dialog,
   EmptyState,
+  type MenuItem,
   Notice,
   type Option,
   pastLimit,
@@ -726,19 +727,8 @@ function ListFrame({
 }
 
 /** A row action that asks before it removes something. */
-export function RemoveButton({
-  label = "Remove",
-  confirm: question,
-  run,
-  onDone,
-  affected,
-  usesUnread = false,
-  typeToConfirm,
-  disabled,
-}: {
+interface RemoveAsk {
   label?: string;
-  /** Why it cannot be done now, shown as the button's title; the button is then off. */
-  disabled?: string | undefined;
   confirm: string;
   run: () => Promise<unknown>;
   onDone: () => void;
@@ -748,6 +738,69 @@ export function RemoveButton({
   usesUnread?: boolean | undefined;
   /** For what cannot be undone: the name to type before the action is offered. */
   typeToConfirm?: string | undefined;
+}
+
+/**
+ * Asks before removing, then removes: what `RemoveButton` does when pressed, for a ⋯ menu's item
+ * too (#860). `opener` is where the focus goes back to.
+ */
+export async function askToRemove(
+  {
+    label = "Remove",
+    confirm: question,
+    run,
+    onDone,
+    affected,
+    usesUnread = false,
+    typeToConfirm,
+  }: RemoveAsk,
+  opener?: HTMLElement | null,
+): Promise<void> {
+  const settle = keepPlace(opener ?? null);
+  const text = usesUnread
+    ? `${question} What uses it could not be read, so what it affects is not listed here.`
+    : affected?.length
+      ? `${question} Used by ${affected.length}: ${listed(affected)}.`
+      : question;
+  const options = { title: `${label}?`, text, action: label, danger: true };
+  const sure = typeToConfirm
+    ? await ask.typeToConfirm({ ...options, expected: typeToConfirm })
+    : await ask.confirm(options);
+  if (!sure) return;
+  try {
+    await run();
+    onDone();
+    settle();
+  } catch (error) {
+    notify.error(error);
+  }
+}
+
+/**
+ * A ⋯ menu's item that asks before removing, then removes (#860): a row's Delete, Revoke or End
+ * access, last in its strip's menu and in red.
+ */
+export function removeItem({
+  disabled,
+  ...remove
+}: RemoveAsk & {
+  /** Why it cannot be done now: the item is shown off, with this under it. */
+  disabled?: string | undefined;
+}): MenuItem {
+  return {
+    label: remove.label ?? "Remove",
+    danger: true,
+    ...(disabled !== undefined ? { disabled: true, description: disabled } : {}),
+    onSelect: () => void askToRemove(remove),
+  };
+}
+
+export function RemoveButton({
+  disabled,
+  ...remove
+}: RemoveAsk & {
+  /** Why it cannot be done now, shown as the button's title; the button is then off. */
+  disabled?: string | undefined;
 }) {
   return (
     <Button
@@ -755,28 +808,9 @@ export function RemoveButton({
       size="small"
       disabled={disabled !== undefined}
       {...(disabled !== undefined ? { title: disabled } : {})}
-      onClick={async (event) => {
-        const settle = keepPlace(event.currentTarget);
-        const text = usesUnread
-          ? `${question} What uses it could not be read, so what it affects is not listed here.`
-          : affected?.length
-            ? `${question} Used by ${affected.length}: ${listed(affected)}.`
-            : question;
-        const options = { title: `${label}?`, text, action: label, danger: true };
-        const sure = typeToConfirm
-          ? await ask.typeToConfirm({ ...options, expected: typeToConfirm })
-          : await ask.confirm(options);
-        if (!sure) return;
-        try {
-          await run();
-          onDone();
-          settle();
-        } catch (error) {
-          notify.error(error);
-        }
-      }}
+      onClick={(event) => void askToRemove(remove, event.currentTarget)}
     >
-      {label}
+      {remove.label ?? "Remove"}
     </Button>
   );
 }

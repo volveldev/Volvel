@@ -15,28 +15,29 @@ A flow does not read a variable. A flow step that runs a script gives it what th
 
 The screen is reached from **Configure**, then **Variables**. F1 (**Help for this page**) opens the help topic `configure-variables`.
 
-::screenshot{name=console/configure-variables alt="The Variables screen: a table of variables with what reads each, what it is for, and its value here, which is a set value, Empty, or Default followed by the default."}
+::screenshot{name=console/configure-variables alt="The Variables screen: a table of variables with what reads each, what it is for, and its value here, which is a set value, Empty, or the default followed by the word default."}
 
 ## The list
 
-The list fills the work area, as [Scripts](../build/scripts) does. Above it are a **Set variable** button and a search box. The ⓘ beside the title has the description "Settings a script reads at run time. Each workspace can set its own value. Without one, the default from the repository applies." The list is a table.
+The list fills the work area, as [Scripts](../build/scripts) does. Above it are a **Set variable** button, a search box and the chips **All**, **Set here** and **Uses default**, each with its count. **Set here** keeps the variables with a value in this workspace, and **Uses default** keeps those without one. The choice is in the address (`show`). The ⓘ beside the title has the description "Settings a script reads at run time. Each workspace can set its own value. Without one, the default from the repository applies." The list is a table.
 
 | Column | What it shows |
 | --- | --- |
 | **Variable** | The path, as a link to the variable's page. A variable that is a draft and never deployed links to its editor and has **Draft, never deployed**. **Draft** and **Removing** mark a change that waits for a deploy. **Arrives with the next promotion** marks one a linked dev workspace declares and this workspace does not have yet: it has no page. |
 | **Read by** | Up to three scripts and trigger sources that read it, then "and N more". "Nothing deployed uses it", "Could not be read" or "Reading…" when there is nothing to say. |
 | **For** | What it is for, from its description. |
-| **Value here** | The value set in this workspace; **Empty** for a set value of no characters; "Default: …" (or "Default: none") when no value is set here and the default applies. |
+| **Value here** | The value set in this workspace; **Empty** for a set value of no characters; the default and the word "default" after it when no value is set here; "Not set" when there is no value and no default. A value of several lines shows its first line and "…". The whole value is the tooltip, and the **Set** sheet shows it. |
 
 ### Controls
 
 | Control | What it does |
 | --- | --- |
 | **Set variable** | Opens a dialog with **Variable**, a list of the variables here (and of those a promotion brings), each with its description as a hint, and **Value**, optional: "Leave it empty to give the variable an empty value." The message afterward is "Set X in this workspace." or "Set X to an empty value in this workspace." |
-| **Set** or **Change** (row) | Opens a sheet titled **Set X** or **Change X**. Its description is the variable's. **Value** is a field of several lines that starts with the value held now. Its hint is "The default is X. It applies when no value is set here." or "No default is declared, so a script reading it without a value here gets nothing." **Cancel** and **Save**. The message afterward is "X is set in this workspace." |
-| **Use default** (row) | Asks "Clear the value of X in this workspace?" and removes the value. The default applies again. Shown for a variable that has a value here. |
+| **Set** or **Change** (row) | Stays in view on each row. It opens a sheet titled **Set X** or **Change X**. Its description is the variable's. **Value** is a field of several lines that starts with the value held now. Its hint is "The default is X. It applies when no value is set here." or "No default is declared, so a script reading it without a value here gets nothing." **Cancel** and **Save**. The message afterward is "X is set in this workspace." |
+| **Open** (row) | Opens the variable's page, or the editor of one that is a draft and never deployed. It shows when you point at the row or move the focus to it. A variable that arrives with the next promotion has none. |
+| **Use default** (row, in the **⋯**) | Asks "Clear the value of X in this workspace?" and removes the value. The default applies again. Shown for a variable that has a value here. The **⋯** shows when you point at the row or move the focus to it. |
 
-A variable that is a draft and never deployed, or is being removed, has no **Set** or **Change**.
+A variable that is a draft and never deployed, or is being removed, has no **Set** or **Change**. The actions of a row are not Tab stops: move to a row with the arrow keys, then along its actions with :kbd[→] and :kbd[←].
 
 Select a row to open its inspector beside the list (`?item=`). On a phone, it opens as a sheet. The inspector is headed **Variable** and titled with the variable's path. It shows the description, **Value here**, **Default** and **Read by**. Its button, **Open variable**, opens the variable's page. For a variable that is a draft and never deployed, the button is **Open editor**. For one that arrives with the next promotion, it is **Set** or **Change**, which opens the sheet.
 

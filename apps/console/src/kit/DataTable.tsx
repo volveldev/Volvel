@@ -280,6 +280,16 @@ export interface DataTableProps<Row> {
   actionsOnHover?: boolean | undefined;
 }
 
+/**
+ * A row's actions in a cell (`kit/rowActions.tsx`), in order: the controls a person can press, in
+ * their column or under a phone's name.
+ */
+const actionsIn = (cell: HTMLElement): HTMLElement[] => [
+  ...cell.querySelectorAll<HTMLElement>(
+    "[data-row-actions] button:not(:disabled), [data-row-actions] a[href]",
+  ),
+];
+
 /** What a list adds to a row's `<tr>`: its motion's classes and style, and a drag's ref and marks. */
 export interface RowLook {
   className?: string | undefined;
@@ -430,7 +440,11 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         // (a folder's own button, beside its row's hover actions, #858).
         const main = cell?.querySelector<HTMLElement>("[data-main]");
         const inner = cell?.querySelectorAll<HTMLElement>("a,button,input");
-        (main ?? (inner?.length === 1 ? inner[0] : cell))?.focus();
+        // A column of row actions lends it to its first action: Left and Right go on among them.
+        const action = cell?.querySelector<HTMLElement>('[data-row-actions=""]')
+          ? actionsIn(cell)[0]
+          : undefined;
+        (main ?? action ?? (inner?.length === 1 ? inner[0] : cell))?.focus();
       });
     },
     [shown.length, virtual, virtualizer],
@@ -500,9 +514,27 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         }
         return move(row - 1);
       case "ArrowRight":
-        return move(row, Math.min(column + 1, width - 1));
-      case "ArrowLeft":
-        return move(row, Math.max(column - 1, 0));
+      case "ArrowLeft": {
+        // In a column of row actions, Left and Right go from one action to the next before they
+        // leave the cell (#860): a row's strip holds several buttons, none of them a Tab stop.
+        const cell = target.closest<HTMLElement>("[data-cell]");
+        const controls = cell ? actionsIn(cell) : [];
+        const at = controls.indexOf(target);
+        const next = controls[at + (letter === "ArrowRight" ? 1 : -1)];
+        if ((at >= 0 || target === cell) && next) {
+          event.preventDefault();
+          next.focus();
+          return;
+        }
+        // The last action of the row's last cell: the row ends there.
+        if (at >= 0 && letter === "ArrowRight" && column >= width - 1) {
+          event.preventDefault();
+          return;
+        }
+        return letter === "ArrowRight"
+          ? move(row, Math.min(column + 1, width - 1))
+          : move(row, Math.max(column - 1, 0));
+      }
       case "Home":
         return event.ctrlKey || event.metaKey ? move(0, column) : move(row, 0);
       case "End":

@@ -52,7 +52,7 @@ The list shows newest first, 50 at a time. Press **Show more files** for the res
 :::steps
 1. Find the file. Its **Delete** button is grayed out while **Named by** names a row, with the tooltip "A row still names this file. Change the row first."
 2. To free one, change the row: replace or remove the file in the inspector, or delete the row (see [Work with a table's rows](table-rows)).
-3. Press **Delete** on the file's line. The console asks "Delete" the file's name "?" and says "The file is gone for good. Nothing that names it is left: no row holds it."
+3. Open the **⋯** on the file's line and select **Delete**. The console asks "Delete" the file's name "?" and says "The file is gone for good. Nothing that names it is left: no row holds it."
 4. Press **Delete**. The console says "… was deleted."
 :::
 

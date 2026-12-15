@@ -256,10 +256,9 @@ describe("where it is used", () => {
     ];
     routes[`GET ${api}/apps`] = () => [200, { items: [] }];
     show(<Interfaces root={root} link={link} editable />);
-    const table = await screen.findByRole("table", { name: "Apps" }).catch(() => undefined);
-    fireEvent.click(
-      await (table ? within(table) : screen).findByRole("button", { name: "Delete" }),
-    );
+    // Delete is in the row's ⋯ (#860).
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for screens/shop" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(await answer("Delete")).toContain("stops serving it");
     await waitFor(() => expect(sent("PUT")).toHaveLength(2));
     expect(sent("PUT").map((call) => [call.url, (call.body as { kind: string }).kind])).toEqual([
