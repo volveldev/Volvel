@@ -1998,9 +1998,10 @@ export function Tables({ root, link }: { root: string; link: string }) {
             );
           },
         },
+        // A phone keeps the name and the rows: the name needs the room more than this does.
         {
           header: "Who sees rows",
-          priority: 2,
+          priority: 3,
           cell: (row) => (
             <span
               className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink-muted"
@@ -4334,9 +4335,10 @@ export function Sources({ root, link }: { root: string; link: string }) {
               <StatePill state="unbound" />
             ),
         },
+        // A tablet keeps where a source points and its health: what uses it is in its inspector.
         {
           header: "Used by",
-          priority: 2,
+          priority: 3,
           cell: (row) => (
             <UsedBy
               uses={sourceUses(row.path)}
