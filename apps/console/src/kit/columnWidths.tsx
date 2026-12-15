@@ -57,14 +57,91 @@ export function useKeptWidths(table: string) {
     },
     [kept, keep],
   );
+  /** Sets several at once: every column's drawn width, when one is resized (#861). */
+  const setMany = useCallback(
+    (some: Readonly<Record<string, number>>) => {
+      const next: Record<string, number> = { ...(kept?.widths ?? {}) };
+      for (const [column, width] of Object.entries(some)) next[column] = Math.round(width);
+      keep({ ...(kept ?? {}), widths: next });
+    },
+    [kept, keep],
+  );
   const reset = useCallback(() => {
     const rest: KeptColumns = { ...(kept ?? {}) };
     delete (rest as { widths?: unknown }).widths;
     keep(Object.keys(rest).length > 0 ? rest : undefined);
   }, [kept, keep]);
-  return { widths, set, reset, any: Object.keys(widths).length > 0 };
+  return { widths, set, setMany, reset, any: Object.keys(widths).length > 0 };
 }
 const NONE: Readonly<Record<string, number>> = Object.freeze({});
+
+/** How wide a cell is drawn, in whole pixels, rounded down. */
+export function drawnWidth(cell: Element): number {
+  const box = cell.getBoundingClientRect().width;
+  return Math.floor(box > 0 ? box : cell instanceof HTMLElement ? cell.offsetWidth : 0);
+}
+
+/**
+ * How wide a row's cells are drawn, side by side, in whole pixels. Each edge is rounded where it
+ * is, so no cell moves by more than half a pixel, and the last is rounded down, so they add up to
+ * no more than the room they had: pinned, they draw what was drawn. A cell not shown is 0.
+ */
+export function drawnWidths(cells: readonly Element[]): number[] {
+  const boxes = cells.map((cell) => cell.getBoundingClientRect());
+  const shown = boxes.filter((box) => box.width > 0);
+  if (shown.length === 0) return cells.map(drawnWidth);
+  const origin = Math.min(...shown.map((box) => box.left));
+  const last = boxes.lastIndexOf(shown[shown.length - 1] as DOMRect);
+  return boxes.map((box, at) =>
+    box.width > 0
+      ? (at === last ? Math.floor(box.right - origin) : Math.round(box.right - origin)) -
+        Math.round(box.left - origin)
+      : 0,
+  );
+}
+
+/**
+ * Resizing one column moves only the edge that is dragged (#861). A table that is as wide as its
+ * box gives the room a column takes or leaves to the columns that have no width of their own, on
+ * both sides of it. So when a person starts to resize a column, every column shown is pinned at
+ * the width it is drawn: the columns on its left stay where they are, the ones on its right move
+ * with the edge, and the table is as wide as its columns. Wider than its box, it scrolls
+ * sideways; narrower, the room is left at its right end. A drag, a key and a double click to fit
+ * all do this.
+ *
+ * `measure` gives the drawn width of each column shown, by its key.
+ */
+export function usePinnedResize(
+  kept: ReturnType<typeof useKeptWidths>,
+  measure: () => Record<string, number>,
+) {
+  const [live, setLive] = useState<Record<string, number> | undefined>();
+  const pinned = useRef<Record<string, number> | undefined>(undefined);
+  const latest = useRef(measure);
+  latest.current = measure;
+  const { setMany } = kept;
+  /** While dragging (`done` false), and once at the end, a key or a fit (`done` true). */
+  const resize = useCallback(
+    (column: string, width: number, done: boolean) => {
+      const base = pinned.current ?? latest.current();
+      if (done) {
+        pinned.current = undefined;
+        setLive(undefined);
+        setMany({ ...base, [column]: width });
+      } else {
+        pinned.current = base;
+        setLive({ ...base, [column]: width });
+      }
+    },
+    [setMany],
+  );
+  /** A drag that ends where it started changes nothing. */
+  const cancel = useCallback(() => {
+    pinned.current = undefined;
+    setLive(undefined);
+  }, []);
+  return { live, resize, cancel };
+}
 
 let canvas: CanvasRenderingContext2D | null | undefined;
 /** How wide a text is drawn in a font, in pixels; an estimate where nothing can measure. */
@@ -155,6 +232,7 @@ export function ResizeHandle({
   width,
   onResize,
   onFit,
+  onCancel,
 }: {
   /** The column's heading, for its name. */
   heading: string;
@@ -163,6 +241,8 @@ export function ResizeHandle({
   /** Called while dragging (`done` false) and once at the end (`done` true). */
   onResize: (width: number, done: boolean) => void;
   onFit: () => void;
+  /** Called when a drag ends where it started. */
+  onCancel?: () => void;
 }) {
   const self = useRef<HTMLDivElement | null>(null);
   const [drawn, setDrawn] = useState<number | undefined>();
@@ -187,7 +267,8 @@ export function ResizeHandle({
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    const from = self.current?.parentElement?.offsetWidth ?? now;
+    const cell = self.current?.parentElement;
+    const from = (cell ? drawnWidth(cell) : 0) || now;
     going.current = { x: event.clientX, from, min: minimum(), to: from };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
@@ -203,6 +284,7 @@ export function ResizeHandle({
     going.current = undefined;
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     if (drag.to !== drag.from) onResize(drag.to, true);
+    else onCancel?.();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const by = event.shiftKey ? BIG_STEP : STEP;

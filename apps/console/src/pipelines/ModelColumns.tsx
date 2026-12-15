@@ -11,6 +11,7 @@ import { iconClassesOf, Menu, Panel, Popover, SelectField } from "@volvel/ui";
 import { Check, ChevronDown, CircleDashed, CircleDot, KeyRound, Lock, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
+  drawnWidths,
   headingMinimum,
   MAX_COLUMN,
   MIN_COLUMN,
@@ -18,6 +19,7 @@ import {
   ResetWidths,
   ResizeHandle,
   useKeptWidths,
+  usePinnedResize,
 } from "../kit/columnWidths.tsx";
 import { counted } from "../kit/format.ts";
 import { Code } from "../kit/status.tsx";
@@ -454,17 +456,31 @@ export function useColumnsTab(props: ColumnsTabProps): {
   const tests = body.tests ?? [];
   // The widths a person gives the columns, kept for them for every model's table (#735).
   const widths = useKeptWidths("model-columns");
-  const [dragged, setDragged] = useState<{ key: string; width: number } | undefined>();
   const tableRef = useRef<HTMLTableElement | null>(null);
+  // Every column at the width it is drawn: pinned when one is resized (#861).
+  const {
+    live: dragged,
+    resize,
+    cancel,
+  } = usePinnedResize(widths, () => {
+    const out: Record<string, number> = {};
+    const drawn = drawnWidths([...(tableRef.current?.querySelectorAll("thead th") ?? [])]);
+    drawn.forEach((width, at) => {
+      const key = HEADINGS[at]?.key;
+      if (key && width > 0) out[key] = width;
+    });
+    return out;
+  });
   const fitColumn = (at: number) => {
     const table = tableRef.current;
     const key = HEADINGS[at]?.key;
     if (!table || !key) return;
     const heading = table.querySelectorAll("thead th")[at];
     const cells = [...table.querySelectorAll(`tbody tr[data-column-row] > :nth-child(${at + 1})`)];
-    widths.set(
+    resize(
       key,
       Math.max(heading ? headingMinimum(heading) : MIN_COLUMN, naturalWidth(cells, MAX_COLUMN)),
+      true,
     );
   };
   // With a width set, the others keep what they had: their share of the tab, and the room
@@ -473,7 +489,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
   const anySet = dragged !== undefined || widths.any;
   const widthAt = (at: number): number | undefined => {
     const key = HEADINGS[at]?.key ?? "";
-    const set = dragged?.key === key ? dragged.width : widths.widths[key];
+    const set = dragged?.[key] ?? widths.widths[key];
     if (set !== undefined || !anySet) return set;
     const share = Number(
       (narrow ? NARROW_COLUMNS : WIDE_COLUMNS)[at]?.match(/w-\[(\d+)%\]/)?.[1] ?? 0,
@@ -481,6 +497,9 @@ export function useColumnsTab(props: ColumnsTabProps): {
     return Math.round(share > 0 ? Math.max(MIN_COLUMN, ((width ?? 900) * share) / 100) : 200);
   };
   const setTotal = anySet ? HEADINGS.reduce((sum, _, at) => sum + (widthAt(at) ?? 0), 0) : 0;
+  // Every column has a width a person set: the table is as wide as they are, so a column narrowed
+  // leaves room at the right end and moves no other edge (#861).
+  const pinned = HEADINGS.every(({ key }) => (dragged?.[key] ?? widths.widths[key]) !== undefined);
 
   const fromBuilt = columns === undefined && built !== undefined && built.length > 0;
   const rows: Row[] = useMemo(() => {
@@ -882,7 +901,7 @@ export function useColumnsTab(props: ColumnsTabProps): {
       aria-label="Its columns"
       className="w-full table-fixed border-collapse text-body-sm"
       // Widths a person set wider than the tab make the table scroll sideways in it (#735).
-      style={setTotal > 0 ? { minWidth: setTotal } : undefined}
+      style={pinned ? { width: setTotal } : setTotal > 0 ? { minWidth: setTotal } : undefined}
     >
       {/* What it holds takes the room the others leave; a narrower tab gives them more of it. */}
       <colgroup>
@@ -906,14 +925,10 @@ export function useColumnsTab(props: ColumnsTabProps): {
               {heading.key === "shown" ? shownAsHead : heading.name}
               <ResizeHandle
                 heading={heading.name}
-                width={widths.widths[heading.key]}
-                onResize={(width, done) => {
-                  if (done) {
-                    setDragged(undefined);
-                    widths.set(heading.key, width);
-                  } else setDragged({ key: heading.key, width });
-                }}
+                width={dragged?.[heading.key] ?? widths.widths[heading.key]}
+                onResize={(width, done) => resize(heading.key, width, done)}
                 onFit={() => fitColumn(at)}
+                onCancel={cancel}
               />
             </th>
           ))}
