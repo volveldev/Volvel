@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { show } from "../testing.tsx";
-import { FolderTable, folderNodes, useFolders } from "./FolderTable.tsx";
+import { FolderTable, useFolders } from "./FolderTable.tsx";
 import { foldersAbove } from "./folderTree.ts";
 
 const root = "/tenants/t1/workspaces/w1";
@@ -180,31 +180,6 @@ test("a folder's row draws its icon by the folder page's rule, a site's icon too
   expect(icon(/^Inventory, folder/)).toBe("folder-open");
   fireEvent.click(inventory);
   await waitFor(() => expect(icon(/^Inventory, folder/)).toBe("folder"));
-});
-
-test("a tree's folder (Saved queries) draws its icon by the same rule (#826)", () => {
-  const node = (path: string, icon: string | null) => ({
-    path,
-    name: path,
-    title: path,
-    icon,
-    description: null,
-    draft: false,
-    folders: [],
-    items: [],
-    count: 0,
-    under: [],
-  });
-  const nodes = folderNodes<Row>(
-    { folders: [node("billing", "credit-card"), node("stock", null)], top: [] },
-    (row) => ({ id: row.path, label: row.path }),
-    ["query", "queries"],
-  );
-  const drawn = nodes.map((one) => {
-    show(<span data-testid={one.id}>{one.icon}</span>);
-    return screen.getByTestId(one.id).querySelector("svg")?.getAttribute("data-icon");
-  });
-  expect(drawn).toEqual(["credit-card", "folder"]);
 });
 
 test("the folders closed are kept for the session, so a reload keeps the tree as it was (#858)", async () => {
@@ -492,4 +467,46 @@ test("in production no row can be moved, and Shift+F10 opens a folder's menu (#8
   expect(screen.queryAllByRole("button", { name: /^Reorder / })).toHaveLength(0);
   fireEvent.keyDown(inventory, { key: "F10", shiftKey: true });
   expect(await screen.findByRole("menu")).toBeTruthy();
+});
+
+test("a folder that is more than a folder fills its row's columns, and an empty one is listed (#872)", async () => {
+  function Cells() {
+    const folders = useFolders(root, "script", true);
+    return (
+      <FolderTable<Row>
+        folders={{
+          folders,
+          pathOf: (row) => row.path,
+          all,
+          noun: ["script", "scripts"],
+          link,
+          // Inventory says its own facts; the others are folders as every list has them.
+          folderCell: (node, column) =>
+            node.path === "inventory" ? `inventory's column ${column}` : undefined,
+          shownFolders: ["empty"],
+        }}
+        label="Scripts"
+        rowKey={(row) => row.path}
+        rows={all}
+        empty={{ title: "No scripts yet" }}
+        columns={[
+          { header: "Script", cell: (row) => <span>{row.path}</span> },
+          { header: "Uses", cell: () => "Nothing outside" },
+          { header: "Last run", cell: () => "Never" },
+        ]}
+      />
+    );
+  }
+  show(<Cells />);
+  const inventory = await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
+  const row = inventory.closest("tr") as HTMLElement;
+  // Its own words in place of the summary, and in a column a folder leaves empty.
+  expect(within(row).getByText("inventory's column 1")).toBeTruthy();
+  expect(within(row).getByText("inventory's column 2")).toBeTruthy();
+  expect(within(row).queryByText(/3 scripts$/)).toBeNull();
+  // Billing keeps its summary.
+  const billing = screen.getByRole("button", { name: /^Billing, folder, 1 script/ });
+  expect(within(billing.closest("tr") as HTMLElement).getByText("1 script")).toBeTruthy();
+  // A folder that holds none of the rows is listed when asked for.
+  expect(screen.getByRole("button", { name: "empty, folder, 0 scripts" })).toBeTruthy();
 });

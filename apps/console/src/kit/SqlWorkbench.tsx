@@ -31,17 +31,11 @@ import { type ApiError, api, type Loaded, useLoad } from "../api.ts";
 import type { CodeEditorHandle } from "../editor/CodeEditor.tsx";
 import { usePreference } from "../prefs.ts";
 import { Elapsed } from "./Elapsed.tsx";
-import {
-  folderMenu,
-  folderNodeId,
-  folderNodes,
-  useFolderManage,
-  useFolders,
-} from "./FolderTable.tsx";
-import { foldersOf, folderTree } from "./folderTree.ts";
+import { type Folders, FolderTable, useFolders } from "./FolderTable.tsx";
+import { nameOf } from "./folderTree.ts";
 import { count } from "./format.ts";
 import { formatCombo } from "./keys.ts";
-import { ErrorState, LoadState } from "./LoadState.tsx";
+import { ErrorState } from "./LoadState.tsx";
 import { useWide, WIDE } from "./layout.tsx";
 import { ReadTable } from "./ReadTable.tsx";
 import { SplitPane } from "./SplitPane.tsx";
@@ -158,7 +152,6 @@ export function useWorkbenchMemory(root: string, screen: "queries" | "model") {
 const TABLE = "t:";
 const COLUMN = "c:";
 const SOURCE = "s:";
-const SAVED = "q:";
 /** Kept in the memory for a folder of saved queries that was closed. */
 const CLOSED = "closed:";
 const SEP = "\u0000";
@@ -263,32 +256,17 @@ export function TableBrowser({
       })
     : tables.map((table) => ({ table, columns: table.columns, byColumn: false }));
   const queryFolders = useFolders(root, saved ? "query" : null, true);
-  // A folder's ⋯ is the one every screen's folders have (#766): Open folder, then the actions.
-  const manage = useFolderManage(saved ? root : undefined, link);
-  // A folder of saved queries is open until it is closed, as every kind's list is (#764): the
-  // memory keeps the closed ones, apart from the tables opened.
-  const savedFolders = [
-    ...foldersOf(saved?.of.data?.items ?? [], (one: BrowserQuery) => one.path),
-  ].map(folderNodeId);
-  const closedFolder = (id: string) => `${CLOSED}${id}`;
-  const openFolders = savedFolders.filter((id) => !memory.open.includes(closedFolder(id)));
   const opened = term
     ? [
         ...memory.open,
         ...matched.filter((one) => one.byColumn).map((one) => TABLE + one.table.name),
-        // What a search finds in a folder is shown in it, opened.
-        ...savedFolders,
       ]
-    : [...memory.open, ...openFolders];
+    : memory.open;
   const keepOpen = (next: string[]) => {
-    const folders = new Set(savedFolders);
-    const tables = next.filter((id) => !folders.has(id));
-    // What a search opened is not kept: only what was opened by hand.
-    const kept = tables.filter((id) => memory.open.includes(id) || !opened.includes(id));
-    const closed = term
-      ? memory.open.filter((id) => id.startsWith(CLOSED))
-      : savedFolders.filter((id) => !next.includes(id)).map(closedFolder);
-    memory.setOpen([...kept.filter((id) => !id.startsWith(CLOSED)), ...closed]);
+    // What a search opened is not kept: only what was opened by hand. Folders of saved queries
+    // were kept here as `closed:` before the shared list kept them (#872): they are let go.
+    const kept = next.filter((id) => memory.open.includes(id) || !opened.includes(id));
+    memory.setOpen(kept.filter((id) => !id.startsWith(CLOSED)));
   };
 
   const tableNode = (one: (typeof matched)[number]): TreeNode => ({
@@ -333,45 +311,12 @@ export function TableBrowser({
     };
   });
 
-  // Saved queries in the workspace's folders (#764): a search opens the folders to what it finds.
+  // Saved queries in the workspace's folders, on the shared folder list (#764, #872).
   const queries = (saved?.of.data?.items ?? []).filter(
     (one) => !term || has(one.path) || has(one.title ?? "") || has(queryFolders.wordsOf(one.path)),
   );
-  const savedTree = folderTree(queries, (one) => one.path, queryFolders, {
-    all: saved?.of.data?.items,
-  });
-  const savedNodes: TreeNode[] = folderNodes(
-    savedTree,
-    (one) => ({
-      id: SAVED + one.path,
-      label: one.title ?? one.path,
-      icon: <FileText aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />,
-      ...(one.draft ? { badge: <DraftMark draft={one.draft} /> } : {}),
-      ...(one.renamedFrom
-        ? { detail: `${one.path}, renamed from ${one.renamedFrom} once deployed` }
-        : one.title
-          ? { detail: one.path }
-          : {}),
-    }),
-    ["query", "queries"],
-    (node) =>
-      folderMenu(
-        node,
-        {
-          folders: queryFolders,
-          pathOf: (one: BrowserQuery) => one.path,
-          noun: ["query", "queries"],
-          link,
-        },
-        manage.menu,
-      ),
-  );
 
   const choose = (id: string) => {
-    if (id.startsWith(SAVED)) {
-      saved?.onOpen(id.slice(SAVED.length));
-      return;
-    }
     if (!onInsert) return;
     if (id.startsWith(COLUMN)) onInsert(sqlName(id.slice(COLUMN.length).split(SEP)[1] ?? ""));
     else if (id.startsWith(TABLE)) onInsert(sqlName(id.slice(TABLE.length)));
@@ -384,14 +329,13 @@ export function TableBrowser({
       onExpandedChange={keepOpen}
       clickToggles
       dense
-      mono={!label.startsWith("Saved")}
+      mono
       onSelect={(id) => choose(id)}
-      {...(saved?.current ? { selected: SAVED + saved.current } : {})}
     />
   );
 
   const nothing = tables.length === 0;
-  const found = own.length + built.length + sourceNodes.length + savedNodes.length > 0;
+  const found = own.length + built.length + sourceNodes.length + queries.length > 0;
   let body: ReactNode;
   if (schema.data === undefined && schema.error) {
     body = (
@@ -432,29 +376,14 @@ export function TableBrowser({
         {sourceNodes.length > 0 ? (
           <Section title="Data sources">{tree("Data sources", sourceNodes)}</Section>
         ) : null}
-        {saved ? (
-          savedNodes.length > 0 ? (
-            <Section title="Saved queries">{tree("Saved queries", savedNodes)}</Section>
-          ) : !term || saved.of.data === undefined ? (
-            // Loading, failed or none: each said, never "none" while they load (POLISH-002).
-            <Section title="Saved queries">
-              <div className="px-2">
-                <LoadState
-                  of={saved.of}
-                  what="saved queries"
-                  isEmpty={(data) => data.items.length === 0}
-                  empty={
-                    <p className="m-0 text-body-sm text-ink-muted">
-                      None yet. A query that is saved can be run by name, by anyone who may read its
-                      tables.
-                    </p>
-                  }
-                >
-                  {() => null}
-                </LoadState>
-              </div>
-            </Section>
-          ) : null
+        {saved && (queries.length > 0 || !term) ? (
+          <SavedQueries
+            saved={saved}
+            rows={queries}
+            narrowed={Boolean(term)}
+            folders={queryFolders}
+            link={link}
+          />
         ) : null}
       </>
     );
@@ -487,8 +416,88 @@ export function TableBrowser({
           Drag a table or column into the SQL.
         </p>
       ) : null}
-      {manage.dialogs}
     </div>
+  );
+}
+
+/**
+ * Queries' saved queries, under the tables (#872): the shared folder list every kind has
+ * (`FolderTable`), in one column that fits the browser's width. Its folders open and close with
+ * the same motion and keys, Your order | A–Z and Expand all are over it, and a query opens in the
+ * editor beside it.
+ */
+function SavedQueries({
+  saved,
+  rows,
+  narrowed,
+  folders,
+  link,
+}: {
+  saved: NonNullable<Parameters<typeof TableBrowser>[0]["saved"]>;
+  rows: BrowserQuery[];
+  narrowed: boolean;
+  folders: Folders;
+  link: string;
+}) {
+  return (
+    <section className="flex flex-col gap-0.5" aria-label="Saved queries">
+      <h2 className="m-0 px-2 pt-3 pb-1 text-label text-ink-subtle uppercase">Saved queries</h2>
+      <div data-saved-queries="" className="-mx-1">
+        <FolderTable<BrowserQuery>
+          label="Saved queries"
+          id="saved-queries"
+          density="compact"
+          folders={{
+            folders,
+            pathOf: (one) => one.path,
+            all: saved.of.data?.items,
+            noun: ["query", "queries"],
+            link,
+          }}
+          narrowed={narrowed}
+          columns={[
+            {
+              header: "Query",
+              cell: (one) => (
+                <span className="flex min-w-0 flex-col" title={one.path}>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FileText aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />
+                    <span className={`min-w-0 truncate ${one.title ? "" : "font-mono text-code"}`}>
+                      {one.title ?? nameOf(one.path)}
+                    </span>
+                    {one.draft ? (
+                      <span className="shrink-0">
+                        <DraftMark draft={one.draft} />
+                      </span>
+                    ) : null}
+                  </span>
+                  {/* A title says its path under it, and a rename what it was. */}
+                  {one.renamedFrom || one.title ? (
+                    <span className="truncate ps-5 text-meta text-ink-subtle">
+                      {one.renamedFrom
+                        ? `${one.path}, renamed from ${one.renamedFrom} once deployed`
+                        : one.path}
+                    </span>
+                  ) : null}
+                </span>
+              ),
+            },
+          ]}
+          rows={saved.of.data ? rows : undefined}
+          rowKey={(one) => one.path}
+          selected={saved.current}
+          onOpen={(one) => saved.onOpen(one.path)}
+          loading={saved.of.data === undefined && !saved.of.error}
+          error={saved.of.data === undefined ? saved.of.error : undefined}
+          onRetry={saved.of.reload}
+          empty={
+            <p className="m-0 px-3 py-2 text-body-sm text-ink-muted">
+              None yet. A query that is saved can be run by name, by anyone who may read its tables.
+            </p>
+          }
+        />
+      </div>
+    </section>
   );
 }
 

@@ -276,11 +276,10 @@ test("a question is asked of two tables in SQL, with the editor offering what th
   const asked = page.getByRole("dialog");
   await asked.getByRole("textbox").fill("reports/fees");
   await asked.getByRole("button", { name: "Save" }).click();
-  await expect(
-    page
-      .getByRole("tree", { name: "Saved queries" })
-      .getByRole("treeitem", { name: /reports\/fees/ }),
-  ).toBeVisible();
+  // In its folder, on the shared folder list (#872), it shows its own name.
+  const saved = page.getByRole("treegrid", { name: "Saved queries" });
+  await expect(saved.getByRole("button", { name: /^reports, folder/ })).toBeVisible();
+  await expect(saved.getByText("fees", { exact: true })).toBeVisible();
   await expect(page.getByText("Draft, never deployed").first()).toBeVisible();
 });
 

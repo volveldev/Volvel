@@ -1,25 +1,17 @@
 import { FOLDER_KIND, folderFilePath, PATH_PATTERN } from "@volvel/manifest";
-import {
-  Button,
-  Dialog,
-  EmptyState,
-  iconClassesOf,
-  SegmentedControl,
-  TextAreaField,
-  TextField,
-} from "@volvel/ui";
-import { ChevronRight, Pencil, Plus, Table2, Workflow } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useId, useState } from "react";
+import { Button, Dialog, SegmentedControl, TextAreaField, TextField } from "@volvel/ui";
+import { Network, Pencil, Plus, Table2, Workflow } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { useMay, useNeeds } from "../kit/Can.tsx";
-import { FolderTools } from "../kit/FolderTable.tsx";
-import { countWords, type FolderOrder, foldersAbove, phonePath } from "../kit/folderTree.ts";
+import { CollectionView } from "../kit/CollectionView.tsx";
+import { useWhileHidden } from "../kit/DataTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
+import { countWords, type FolderNode, foldersAbove, nameOf } from "../kit/folderTree.ts";
 import { counted, fullTime, soonWords } from "../kit/format.ts";
-import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
-import { PageHeader } from "../kit/PageHeader.tsx";
 import {
   type ModelStatus,
   ModelStatusPill,
@@ -29,6 +21,7 @@ import {
 } from "../kit/pipelines.tsx";
 import { SearchBox } from "../kit/SearchBox.tsx";
 import { Code, DraftMark, lookUp, OwnershipTag, StatePill } from "../kit/status.tsx";
+import { Truncate } from "../kit/Truncate.tsx";
 import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import { openNewModel } from "../pipelines/newModel.ts";
 import {
@@ -46,15 +39,13 @@ import {
   pipelineNeedsAttention,
   pipelineRows,
 } from "../pipelines/pipelineRows.ts";
-import { usePreference } from "../prefs.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 
 type PipelineFilter = "all" | "attention" | "drafts";
 
-/** A pipeline's key in the address (`?open=`): its path, and `~` for the models in none. */
-const keyOf = (row: PipelineRow) => row.folder || "~";
-const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+/** A model in the list: a row in its pipeline's folder. */
+type ModelItem = PipelineModel & { folder: string };
 
 /** A pipeline's path, as the resources' paths are written. */
 const PIPELINE_PATH = new RegExp(PATH_PATTERN);
@@ -62,29 +53,20 @@ const PIPELINE_PATH = new RegExp(PATH_PATTERN);
 /** The repository's way to write a pipeline, for the empty list. */
 const DOCS = "/docs/develop/how-to/pipelines/write-a-model-in-the-repository";
 
-/*
- * The table's columns, one grid for a pipeline's row and its models' rows, so they line up. Its
- * width, not the window's, decides the layout (#675):
- * - 64rem and wider: every column;
- * - 36rem to 64rem: Next run and Lives in fold into the row's second line;
- * - narrower: each pipeline is a card, its facts each on a line of their own under its name.
- */
-const GRID =
-  "grid grid-cols-[2rem_minmax(0,1fr)_auto] gap-x-3 @xl:grid-cols-[2rem_minmax(8rem,2fr)_minmax(5.5rem,1fr)_minmax(6rem,1fr)_minmax(5.5rem,1fr)_auto] @5xl:grid-cols-[2rem_minmax(13rem,1.6fr)_minmax(9rem,1.4fr)_minmax(8rem,1.1fr)_minmax(6.5rem,0.8fr)_minmax(7rem,1fr)_8.5rem_5.5rem]";
-/** A cell that is a line of the card when narrow, and a column from 36rem. */
-const LINE = "col-start-2 @xl:col-start-auto";
-/** A cell that folds into the second line between 36rem and 64rem. */
-const FOLDS = "col-start-2 @5xl:col-auto";
-/** The last cell, Open or Edit: beside the name when narrow, at the end of the first line wider. */
-const LAST =
-  "col-start-3 row-start-1 justify-self-end @xl:col-start-6 @5xl:col-start-auto @5xl:row-start-auto";
-/** A cell's column name, said in the cell where the column has no heading in view. */
-const SAID = "text-ink-subtle @5xl:sr-only";
+/** The columns, by place: a pipeline's row fills them with its own facts (`folderCell`). */
+const WHAT = 1;
+const STARTS = 2;
+const LAST = 3;
+const NEXT = 4;
+const LIVES = 5;
+const ACTIONS = 6;
 
 /**
- * Build › Pipelines (#405, #675): is every pipeline up to date, and what runs next? One row per
- * pipeline. Its chevron opens its models right under it, in the order they run, and only the rows
- * below move; Open goes to the pipeline. Which pipelines are open is kept in the address.
+ * Build › Pipelines (#405, #675, #872): is every pipeline up to date, and what runs next? The
+ * shared folder list every kind has (`CollectionView`, `FolderTable`): each pipeline is a folder
+ * row that says what its card said (what it is for, its models and their status, what starts it,
+ * its last and next run, where it lives) and opens in place to its models, then its
+ * sub-pipelines. Its Open goes to the pipeline's page.
  */
 export function Pipelines({
   root,
@@ -103,6 +85,7 @@ export function Pipelines({
   // change marked, as the Flows and Scripts lists show their drafts.
   const graph = useLoad<ListGraph>(`${root}/models/graph${editable ? "?drafts=true" : ""}`);
   const deployed = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
+  const folders = useFolders(root, "model", editable);
   // Each model's runs (#401), live on the workspace's stream; polled only while it is down. A
   // person who may not read model runs sees the pipelines without their health.
   const streaming = useStreamConnected();
@@ -124,10 +107,6 @@ export function Pipelines({
   const filter: PipelineFilter =
     filterParam === "attention" || filterParam === "drafts" ? filterParam : "all";
   const [search, setSearch] = useUrlParam("q", "");
-  const [openParam, setOpen] = useUrlParam("open", "");
-  const opened = new Set(openParam.split(",").filter(Boolean));
-  // A pipeline a search or a filter opens is closed again by its chevron until they change.
-  const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // New pipeline on lineage comes here with `?new=pipeline` (#677): the dialog opens at once.
   const [asked, setAsked] = useUrlParam("new", "");
   const [making, setMaking] = useState(asked === "pipeline");
@@ -135,8 +114,6 @@ export function Pipelines({
   useEffect(() => {
     if (asked) setAsked(undefined);
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new search or filter opens what it finds again
-  useEffect(() => setShut(new Set()), [search, filter]);
 
   const items =
     graph.data && deployed.data
@@ -152,81 +129,31 @@ export function Pipelines({
         })
       : undefined;
   const all = items ?? [];
+  const byFolder = new Map(all.map((row) => [row.folder, row]));
+  const models: ModelItem[] = all.flatMap((row) =>
+    row.models.map((one) => ({ ...one, folder: row.folder })),
+  );
   const words = search.trim().toLowerCase();
-  // What a search or the filter finds inside a pipeline: its models, marked, and the pipeline opened.
-  const marked = new Set<string>();
-  const found = new Set<string>();
-  const rows = all.filter((row) => {
-    if (filter === "drafts" && row.drafted === 0) return false;
-    if (filter === "attention" && (unknown || !pipelineNeedsAttention(row))) return false;
+  // What a search or the filter finds: a pipeline found as a whole shows every model it has (that
+  // the filter keeps), else the models found in it. A pipeline found with no model to show is its
+  // folder row alone, as an empty pipeline is.
+  const shownRows: ModelItem[] = [];
+  const shownFolders: string[] = [];
+  const found: PipelineRow[] = [];
+  for (const row of all) {
+    if (filter === "drafts" && row.drafted === 0) continue;
+    if (filter === "attention" && (unknown || !pipelineNeedsAttention(row))) continue;
+    const whole = !words || pipelineMatches(row, words);
     const hits = row.models.filter(
       (one) =>
-        (filter !== "attention" || needsAttention(one)) && (!words || modelMatches(one, words)),
+        (filter !== "attention" || needsAttention(one)) && (whole || modelMatches(one, words)),
     );
-    const inside = Boolean(words) || filter === "attention";
-    if (inside) for (const one of hits) marked.add(one.path);
-    if (hits.length > 0 && inside) found.add(keyOf(row));
-    return !words || pipelineMatches(row, words) || hits.length > 0;
-  });
-  // The pipelines in the workspace's folders (#764): a sub-pipeline is a row under its parent's,
-  // which opens in place. What a search or a filter finds is shown with the pipelines above it,
-  // opened to it.
-  const known = new Set(all.map((row) => row.folder));
-  const narrowing = Boolean(words) || filter !== "all";
-  const shownRows = new Set(rows.map((row) => row.folder));
-  for (const row of rows) {
-    for (const above of foldersAbove(`${row.folder}/x`).slice(0, -1)) {
-      if (!known.has(above)) continue;
-      shownRows.add(above);
-      if (narrowing) found.add(above);
-    }
+    if (!whole && hits.length === 0) continue;
+    found.push(row);
+    for (const one of hits) shownRows.push({ ...one, folder: row.folder });
+    if (hits.length === 0 && row.folder !== "") shownFolders.push(row.folder);
   }
-  const nested = all.filter((row) => shownRows.has(row.folder));
-  /** The nearest pipeline above a pipeline, if any: its parent row. */
-  const parentRow = (folder: string) =>
-    folder === ""
-      ? undefined
-      : foldersAbove(`${folder}/x`)
-          .slice(0, -1)
-          .reverse()
-          .find((above) => known.has(above));
-  const titles = new Map((graph.data?.pipelines ?? []).map((one) => [one.path, one.title ?? null]));
-  // Your order | A–Z, as on every folder list (#858): A–Z sorts each level by name, for this
-  // person only.
-  const [kept, keep] = usePreference<string>("folders.order:pipelines", "yours");
-  const order: FolderOrder = kept === "az" ? "az" : "yours";
-  const nameOfRow = (row: PipelineRow) => titles.get(row.folder) || folderName(row.folder);
-  const childrenOf = (folder: string | undefined) =>
-    nested
-      .filter((row) => parentRow(row.folder) === folder)
-      // The models in no pipeline come last, as the items at the top of every kind's list do.
-      .sort(
-        (a, b) =>
-          (a.folder === "" ? 1 : 0) - (b.folder === "" ? 1 : 0) ||
-          (order === "az" ? byName.compare(nameOfRow(a), nameOfRow(b)) : 0),
-      );
-  const isOpen = (key: string) => opened.has(key) || (found.has(key) && !shut.has(key));
-  // Expand all and Collapse all, the one button that says what it will do next (#858).
-  const anyClosed = nested.some((row) => !isOpen(keyOf(row)));
-  const openAll = (open: boolean) => {
-    if (open) {
-      setShut(new Set());
-      setOpen(nested.map(keyOf).join(",") || undefined);
-    } else {
-      setShut(new Set(found));
-      setOpen(undefined);
-    }
-  };
-  const toggle = (key: string) => {
-    if (isOpen(key)) {
-      if (found.has(key)) setShut(new Set([...shut, key]));
-      opened.delete(key);
-    } else {
-      setShut(new Set([...shut].filter((one) => one !== key)));
-      opened.add(key);
-    }
-    setOpen([...opened].join(",") || undefined);
-  };
+  const narrowed = Boolean(words) || filter !== "all";
   const error = graph.error ?? deployed.error;
   const reload = () => {
     graph.reload();
@@ -235,8 +162,8 @@ export function Pipelines({
   };
 
   const pipelines = all.filter((row) => row.folder !== "");
-  const models = all.flatMap((row) => row.models.filter((one) => one.draft !== "removed"));
-  const health = unknown ? undefined : pipelineStatusOf(models.map((one) => one.status));
+  const live = models.filter((one) => one.draft !== "removed");
+  const health = unknown ? undefined : pipelineStatusOf(live.map((one) => one.status));
   const next = all
     .filter((row) => !row.paused && row.next && "at" in row.next)
     .map((row) => ({ row, at: (row.next as { at: string }).at }))
@@ -262,217 +189,418 @@ export function Pipelines({
         {children}
       </fieldset>
     ) : null;
+  /** The nearest pipeline above a pipeline, if any: a sub-pipeline is in its parent's (#764). */
+  const parentOf = (folder: string) =>
+    foldersAbove(`${folder}/-`)
+      .slice(0, -1)
+      .reverse()
+      .find((above) => byFolder.has(above));
+  const editOf = (one: ModelItem) => editable && one.draft !== "removed";
+  const hrefOf = (one: ModelItem) =>
+    editOf(one) ? objectHref(link, "model", one.path) : pipelineHref(link, one.folder, one.path);
+
+  /** A pipeline's own facts in its folder row's columns: what its card said (#872). */
+  const pipelineCell = (node: FolderNode<ModelItem>, column: number): ReactNode | undefined => {
+    const row = byFolder.get(node.path);
+    if (!row) return undefined;
+    const subPipelines = pipelines.filter((one) => parentOf(one.folder) === row.folder).length;
+    switch (column) {
+      case WHAT:
+        return (
+          <span data-folder-summary="" className="flex min-w-0 flex-col gap-0.5">
+            {row.description ? (
+              <span className="text-ink-muted [overflow-wrap:anywhere]">{row.description}</span>
+            ) : null}
+            <span className="text-meta text-ink-subtle">
+              <StatusDots
+                models={row.models}
+                unknown={unknown}
+                more={[
+                  subPipelines > 0
+                    ? countWords(subPipelines, ["sub-pipeline", "sub-pipelines"])
+                    : "",
+                  row.drafted > 0 ? countWords(row.drafted, ["draft", "drafts"]) : "",
+                ]}
+                after={
+                  // When it runs next, here while its column is not shown (a tablet).
+                  unknown || row.models.length === 0 ? null : (
+                    <WhileHidden priority={3}> · {nextWords(row)}</WhileHidden>
+                  )
+                }
+              />
+            </span>
+            {/* What starts it and where it lives, here while their columns are not shown. */}
+            <Folded starts={row.starts} lives={<LivesIn row={row} />} />
+            {row.models.length === 0 && subPipelines === 0 && writable ? (
+              <span>
+                <Button
+                  size="small"
+                  aria-label={`New model in ${node.title}`}
+                  onClick={() => openNewModel({ pipeline: row.folder })}
+                >
+                  <Plus aria-hidden="true" size={14} />
+                  Model
+                </Button>
+              </span>
+            ) : null}
+          </span>
+        );
+      case STARTS:
+        return row.starts.length > 0 ? (
+          <span className="flex min-w-0 flex-col text-ink-muted">
+            {row.starts.map((one) => (
+              <span key={one} className="[overflow-wrap:anywhere]">
+                {one}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="text-ink-subtle">—</span>
+        );
+      case LAST:
+        return <PipelineLast row={row} unknown={unknown} />;
+      case NEXT:
+        return <NextRun row={row} unknown={unknown} />;
+      case LIVES:
+        return <LivesIn row={row} />;
+      case ACTIONS:
+        return (
+          <Button
+            size="small"
+            className="max-sm:hidden"
+            aria-label={`Open ${node.title}`}
+            onClick={() => navigate(pipelineHref(link, row.folder))}
+          >
+            Open
+          </Button>
+        );
+      default:
+        return undefined;
+    }
+  };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-line border-b px-4 py-3 md:px-6">
-        <PageHeader
-          title="Pipelines"
-          description="Each pipeline is a set of models that build tables from other tables. Open one to see its models in order."
-          meta={
-            items && all.length > 0 ? (
-              <PipelineFacts
-                pipelines={pipelines.length}
-                models={models.length}
-                health={health}
-                next={next ? { name: folderName(next.row.folder), at: next.at } : undefined}
+    <>
+      <CollectionView<ModelItem>
+        title="Pipelines"
+        description="Each pipeline is a set of models that build tables from other tables. Open one to see its models in order."
+        actions={
+          <>
+            {viewSwitch ?? (
+              <SegmentedControl<"list" | "lineage">
+                label="View"
+                value="list"
+                options={[
+                  { value: "list", label: "List" },
+                  { value: "lineage", label: "Lineage" },
+                ]}
+                onChange={(view) => {
+                  if (view === "lineage") navigate(lineageHref(link));
+                }}
               />
-            ) : undefined
-          }
-          actions={
-            <>
-              {viewSwitch ?? (
-                <SegmentedControl<"list" | "lineage">
-                  label="View"
-                  value="list"
-                  options={[
-                    { value: "list", label: "List" },
-                    { value: "lineage", label: "Lineage" },
-                  ]}
-                  onChange={(view) => {
-                    if (view === "lineage") navigate(lineageHref(link));
-                  }}
+            )}
+            {offer(
+              <>
+                {newPipeline}
+                {newModel}
+              </>,
+            )}
+          </>
+        }
+        toolbar={
+          <div className="flex flex-col gap-3">
+            {line}
+            {items && all.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta">
+                <PipelineFacts
+                  pipelines={pipelines.length}
+                  models={live.length}
+                  health={health}
+                  next={next ? { name: folderName(next.row.folder), at: next.at } : undefined}
                 />
-              )}
-              {offer(
-                <>
-                  {newPipeline}
-                  {newModel}
-                </>,
-              )}
-            </>
-          }
-          toolbar={
-            <div className="flex flex-col gap-3">
-              {line}
-              <div className="flex flex-wrap items-center gap-3">
-                <SearchBox
-                  label="Find a pipeline, model or table"
-                  placeholder="Find a pipeline, model or table"
-                  value={search}
-                  onChange={setSearch}
-                  {...(items ? { count: { shown: rows.length, of: pipelines.length } } : {})}
-                  width="w-80"
-                />
-                <FilterChips<PipelineFilter>
-                  label="Show"
-                  value={filter}
-                  onChange={(value) => setFilter(value === "all" ? undefined : value)}
-                  options={[
-                    { value: "all", label: "All", count: items ? pipelines.length : null },
-                    ...(unknown
-                      ? []
-                      : [
-                          {
-                            value: "attention" as const,
-                            label: "Needs attention",
-                            count: items ? all.filter(pipelineNeedsAttention).length : null,
-                          },
-                        ]),
-                    {
-                      value: "drafts",
-                      label: "Has drafts",
-                      count: items ? all.filter((row) => row.drafted > 0).length : null,
-                    },
-                  ]}
-                />
-                {items && nested.length > 0 ? (
-                  <span className="ms-auto">
-                    <FolderTools
-                      order={order}
-                      onOrder={(next) => keep(next === "yours" ? undefined : next)}
-                      anyClosed={anyClosed}
-                      onAll={openAll}
-                      label="Pipelines"
-                    />
-                  </span>
-                ) : null}
               </div>
-              {unknown && runner.error ? (
-                <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
-              ) : null}
+            ) : null}
+            <div className="flex flex-wrap items-center gap-3">
+              <SearchBox
+                label="Find a pipeline, model or table"
+                placeholder="Find a pipeline, model or table"
+                value={search}
+                onChange={setSearch}
+                {...(items
+                  ? {
+                      count: {
+                        shown: found.filter((row) => row.folder !== "").length,
+                        of: pipelines.length,
+                      },
+                    }
+                  : {})}
+                width="w-80"
+              />
+              <FilterChips<PipelineFilter>
+                label="Show"
+                value={filter}
+                onChange={(value) => setFilter(value === "all" ? undefined : value)}
+                options={[
+                  { value: "all", label: "All", count: items ? pipelines.length : null },
+                  ...(unknown
+                    ? []
+                    : [
+                        {
+                          value: "attention" as const,
+                          label: "Needs attention",
+                          count: items ? all.filter(pipelineNeedsAttention).length : null,
+                        },
+                      ]),
+                  {
+                    value: "drafts",
+                    label: "Has drafts",
+                    count: items ? all.filter((row) => row.drafted > 0).length : null,
+                  },
+                ]}
+              />
             </div>
-          }
-        />
-      </div>
-      <div className="@container min-h-0 flex-1 overflow-y-auto px-4 pb-6 md:px-6">
-        {error && !items ? (
-          <div className="pt-4">
-            <ErrorState error={error} what="the pipelines" onRetry={reload} />
+            {unknown && runner.error ? (
+              <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
+            ) : null}
           </div>
-        ) : !items ? (
-          <div className="pt-4">
-            <Loading what="the pipelines" />
-          </div>
-        ) : all.length === 0 ? (
-          <div className="pt-4">
-            <EmptyState
-              title="No pipelines yet"
-              action={
-                writable ? (
+        }
+        folders={{
+          folders,
+          pathOf: (one) => one.path,
+          all: models,
+          noun: ["model", "models"],
+          // Said under a pipeline's title where its columns are not shown (a phone): what else
+          // it holds, and when it runs next.
+          summary: (under, node) => {
+            const row = byFolder.get(node.path);
+            const drafts = row ? row.drafted : under.filter((one) => one.draft !== null).length;
+            const subs = row
+              ? pipelines.filter((one) => parentOf(one.folder) === row.folder).length
+              : 0;
+            return (
+              [
+                subs > 0 ? countWords(subs, ["sub-pipeline", "sub-pipelines"]) : "",
+                drafts > 0 ? countWords(drafts, ["draft", "drafts"]) : "",
+                row && !unknown ? nextWords(row) : "",
+                row ? livesWords(row) : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined
+            );
+          },
+          link,
+          folderCell: pipelineCell,
+          shownFolders: narrowed ? shownFolders : pipelines.map((row) => row.folder),
+          // After Open folder and New model in …, before the edits (#859's order): with Open
+          // folder, the ways to the pipeline's own pages. Kept where a folder cannot be edited.
+          more: (node) =>
+            byFolder.has(node.path)
+              ? [
+                  {
+                    label: "Open pipeline",
+                    icon: <Network aria-hidden="true" size={16} />,
+                    onSelect: () => navigate(pipelineHref(link, node.path)),
+                  },
+                ]
+              : [],
+          ...(writable
+            ? {
+                newHere: {
+                  label: "New model here",
+                  start: (folder: string) => openNewModel({ pipeline: folder }),
+                },
+              }
+            : {}),
+        }}
+        narrowed={narrowed}
+        label="Pipelines"
+        columns={[
+          {
+            header: "Pipeline",
+            wide: "tablet",
+            width: "w-[16rem]",
+            cell: (one) => (
+              <span className="flex min-w-0 items-center gap-2">
+                <Table2 aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />
+                {/* In its pipeline, a model shows its own name: the folder row says the rest. */}
+                <Link
+                  to={hrefOf(one)}
+                  title={one.path}
+                  className={`min-w-0 font-mono text-code no-underline hover:underline ${one.draft === "removed" ? "text-ink-subtle line-through" : "text-ink"}`}
+                >
+                  <Truncate mode="middle">{nameOf(one.path)}</Truncate>
+                </Link>
+                <DraftMark draft={one.draft} />
+              </span>
+            ),
+          },
+          {
+            header: "What it does",
+            priority: 2,
+            cell: (one) => (
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-ink-muted [overflow-wrap:anywhere]">
+                  {one.writeMode
+                    ? writeModeSentence(one.writeMode, {
+                        key: one.mergeKey,
+                        reads: one.incremental,
+                        stored: one.stored,
+                        copies: one.copies !== null,
+                      })
+                    : "A draft removes it."}
+                </span>
+                <Folded
+                  starts={modelStartWords(one)}
+                  lives={<OwnershipTag place={one.place} short />}
+                />
+              </span>
+            ),
+          },
+          {
+            header: "Starts",
+            priority: 3,
+            width: "w-44",
+            cell: (one) => (
+              <span className="flex min-w-0 flex-col text-ink-muted">
+                {modelStartWords(one).map((words) => (
+                  <span key={words} className="[overflow-wrap:anywhere]">
+                    {words}
+                  </span>
+                ))}
+              </span>
+            ),
+          },
+          {
+            header: "Last run",
+            width: "w-36",
+            cell: (one) =>
+              unknown ? (
+                <span className="text-ink-subtle">Not known</span>
+              ) : one.draft === "new" ? (
+                <span className="text-ink-subtle">Not deployed</span>
+              ) : (
+                <span className="flex flex-col items-start gap-1">
+                  <span className="flex flex-wrap items-center gap-x-2">
+                    <ModelStatusPill status={one.status} built={one.built} />
+                    <When at={one.lastAt} />
+                  </span>
+                  {/* Its tests, as its last run left them. */}
+                  <Tests model={one} unknown={unknown} />
+                </span>
+              ),
+          },
+          {
+            header: "Next run",
+            priority: 3,
+            width: "w-32",
+            cell: (one) =>
+              unknown ? (
+                <span className="text-ink-subtle">Not known</span>
+              ) : one.pausedBy ? (
+                <span className="text-ink-muted">Paused</span>
+              ) : one.nextRuns[0] ? (
+                <When at={one.nextRuns[0]} />
+              ) : one.waitsForInputs ? (
+                <span className="text-ink-muted">On the next change</span>
+              ) : (
+                <span className="text-ink-subtle">Only by hand</span>
+              ),
+          },
+          {
+            header: "Lives in",
+            priority: 3,
+            width: "w-32",
+            cell: (one) => <OwnershipTag place={one.place} short />,
+          },
+          {
+            header: "",
+            align: "end",
+            width: "w-28",
+            // On a phone only the ⋯ stays: a tap on the row opens the model, and Open pipeline is
+            // in the folder's menu.
+            narrowWidth: "max-sm:w-10",
+            cell: (one) =>
+              editOf(one) && writable ? (
+                <Button
+                  size="small"
+                  variant="quiet"
+                  className="max-sm:hidden"
+                  onClick={() => navigate(hrefOf(one))}
+                  aria-label={`Edit ${one.path}`}
+                >
+                  <Pencil aria-hidden="true" size={14} />
+                  Edit
+                </Button>
+              ) : null,
+          },
+        ]}
+        rows={items ? shownRows : undefined}
+        rowKey={(one) => one.path}
+        onSelect={(one) => navigate(hrefOf(one))}
+        table={{ href: hrefOf }}
+        error={error && !items ? error : undefined}
+        onRetry={reload}
+        loading={!items && !error}
+        empty={
+          all.length === 0
+            ? {
+                title: "No pipelines yet",
+                text: editable ? (
+                  <>
+                    Or write <Code>{"<pipeline>/<model>.model.yaml"}</Code> in the repository and
+                    run <Code>volvel deploy</Code>. <a href={DOCS}>How to write a model</a>
+                  </>
+                ) : (
+                  <>
+                    Pipelines reach a production workspace by promotion from its dev workspace, or
+                    with <Code>volvel deploy</Code>. <a href={DOCS}>How to write a model</a>
+                  </>
+                ),
+                action: writable ? (
                   <div className="flex flex-wrap gap-2">
                     {newPipeline}
                     {newModel}
                   </div>
-                ) : undefined
+                ) : (
+                  <span hidden />
+                ),
               }
-            >
-              {editable ? (
-                <>
-                  Or write <Code>{"<pipeline>/<model>.model.yaml"}</Code> in the repository and run{" "}
-                  <Code>volvel deploy</Code>. <a href={DOCS}>How to write a model</a>
-                </>
-              ) : (
-                <>
-                  Pipelines reach a production workspace by promotion from its dev workspace, or
-                  with <Code>volvel deploy</Code>. <a href={DOCS}>How to write a model</a>
-                </>
-              )}
-            </EmptyState>
-          </div>
-        ) : rows.length === 0 ? (
-          <div className="pt-4">
-            <EmptyState
-              title={words ? `No pipelines match “${search.trim()}”` : "No pipeline matches"}
-              action={
-                <Button
-                  onClick={() => {
-                    setSearch(undefined);
-                    setFilter(undefined);
-                  }}
-                >
-                  Show every pipeline
-                </Button>
+            : {
+                title: words ? `No pipelines match “${search.trim()}”` : "No pipeline matches",
+                text: words
+                  ? "No pipeline, model or table has a name near it. Check the spelling, or try fewer words."
+                  : filter === "attention"
+                    ? "No model needs attention: none failed, and none is behind."
+                    : "No pipeline has a draft.",
+                action: (
+                  <Button
+                    onClick={() => {
+                      setSearch(undefined);
+                      setFilter(undefined);
+                    }}
+                  >
+                    Show every pipeline
+                  </Button>
+                ),
               }
-            >
-              {words
-                ? "No pipeline, model or table has a name near it. Check the spelling, or try fewer words."
-                : filter === "attention"
-                  ? "No model needs attention: none failed, and none is behind."
-                  : "No pipeline has a draft."}
-            </EmptyState>
-          </div>
-        ) : (
-          <div className="min-w-0">
-            {/* The columns' names, for the eye: each cell says its own to a screen reader. */}
-            <div
-              aria-hidden="true"
-              className={`${GRID} sticky top-0 layer-sticky hidden border-line border-b bg-canvas py-2 text-meta text-ink-subtle @xl:grid`}
-            >
-              <span />
-              <span>Pipeline</span>
-              <span>Models</span>
-              <span>Starts</span>
-              <span>Last run</span>
-              <span className="hidden @5xl:block">Next run</span>
-              <span className="hidden @5xl:block">Lives in</span>
-              <span />
-            </div>
-            <ul aria-label="Pipelines" className="m-0 list-none p-0">
-              {(() => {
-                const draw = (row: PipelineRow, depth: number): ReactNode => {
-                  const subs = row.folder === "" ? [] : childrenOf(row.folder);
-                  return (
-                    <PipelineRows
-                      key={keyOf(row)}
-                      row={row}
-                      title={titles.get(row.folder) ?? null}
-                      depth={depth}
-                      link={link}
-                      editable={editable}
-                      writable={writable}
-                      unknown={unknown}
-                      open={isOpen(keyOf(row))}
-                      onToggle={() => toggle(keyOf(row))}
-                      marked={marked}
-                      subPipelines={subs.length}
-                    >
-                      {subs.map((one) => draw(one, depth + 1))}
-                    </PipelineRows>
-                  );
-                };
-                return childrenOf(undefined).map((row) => draw(row, 0));
-              })()}
-            </ul>
-          </div>
-        )}
-      </div>
+        }
+      />
       {editable ? (
         <NewPipeline
           open={making}
           root={root}
           taken={all.map((row) => row.folder)}
           onClose={() => setMaking(false)}
-          onMade={(path) => {
+          onMade={() => {
             setMaking(false);
             setSearch(undefined);
             setFilter(undefined);
-            setOpen([...new Set([...opened, path])].join(","));
             graph.reload();
+            void folders.reload?.();
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -529,11 +657,31 @@ function When({ at }: { at: string | null }) {
   );
 }
 
-/** One dot per model, colored by its status, beside how many models a pipeline has. */
-function StatusDots({ models, unknown }: { models: PipelineModel[]; unknown: boolean }) {
+/**
+ * One dot per model, colored by its status, beside how many models a pipeline has, and what else
+ * it holds ("1 sub-pipeline", "2 drafts").
+ */
+function StatusDots({
+  models,
+  unknown,
+  more = [],
+  after,
+}: {
+  models: PipelineModel[];
+  unknown: boolean;
+  more?: readonly string[];
+  /** Said after the words, before the dots. */
+  after?: ReactNode;
+}) {
+  const said = [models.length === 0 ? "No models" : counted(models.length, "model"), ...more]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span>{models.length === 0 ? "No models" : counted(models.length, "model")}</span>
+      <span>
+        {said}
+        {after}
+      </span>
       {unknown || models.length === 0 ? null : (
         <span className="inline-flex flex-wrap gap-1" aria-hidden="true">
           {models.map((one) => (
@@ -549,217 +697,19 @@ function StatusDots({ models, unknown }: { models: PipelineModel[]; unknown: boo
   );
 }
 
-/** A pipeline's row, and its models' rows under it, opened in place. */
-function PipelineRows({
-  row,
-  title,
-  depth,
-  subPipelines,
-  children,
-  link,
-  editable,
-  writable,
-  unknown,
-  open,
-  onToggle,
-  marked,
-}: {
-  row: PipelineRow;
-  /** The title its `folder.yaml` gives it, shown with its path beside (decision 0031). */
-  title: string | null;
-  /** How many pipelines it is under: a sub-pipeline is indented under its parent (#764). */
-  depth: number;
-  /** How many sub-pipelines it has, which open in place after its own models. */
-  subPipelines: number;
-  children: ReactNode;
-  link: string;
-  editable: boolean;
-  writable: boolean;
-  unknown: boolean;
-  open: boolean;
-  onToggle: () => void;
-  marked: ReadonlySet<string>;
-}) {
-  const id = useId();
-  const name = title || folderName(row.folder);
-  const hasPage = row.folder !== "";
+/** A pipeline's last run: its worst model's status and when its last run ended. */
+function PipelineLast({ row, unknown }: { row: PipelineRow; unknown: boolean }) {
+  if (unknown) return <span className="text-ink-subtle">Not known</span>;
+  if (!row.paused && !row.health) return <span className="text-ink-subtle">Not run</span>;
   return (
-    <li className={depth === 0 ? "border-line border-b" : "border-line border-t"}>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the chevron's button is the row's keyboard path; a press elsewhere on the row is the mouse's shortcut to it */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: the same: the button is what the keyboard and a screen reader use */}
-      <div
-        // A press anywhere on the row opens it too; its links and buttons do what they say.
-        onClick={(event) => {
-          if (!(event.target as HTMLElement).closest("a, button, input")) onToggle();
-        }}
-        className={`${GRID} cursor-pointer items-start gap-y-1.5 py-3 hover:bg-sunken/60 @xl:items-center`}
-      >
-        <span className="flex items-center">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
-            aria-label={`${open ? "Hide" : "Show"} the ${subPipelines > 0 ? "models and sub-pipelines" : "models"} of ${name}`}
-            onClick={onToggle}
-            className={iconClassesOf("quiet", "small")}
-          >
-            <ChevronRight
-              aria-hidden="true"
-              size={16}
-              className={`transition-transform motion-fast ${open ? "rotate-90" : ""}`}
-            />
-          </button>
-        </span>
-        <span
-          data-depth={depth}
-          style={{ "--depth": depth, "--phone-depth": Math.min(depth, 2) } as CSSProperties}
-          className="flex min-w-0 flex-col gap-0.5 ps-[calc(var(--phone-depth)*1rem)] sm:ps-[calc(var(--depth)*1.25rem)]"
-        >
-          <span className="flex min-w-0 items-start gap-2">
-            <Workflow aria-hidden="true" size={14} className="mt-[3px] shrink-0 text-action" />
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              {hasPage ? (
-                <>
-                  <Link
-                    to={pipelineHref(link, row.folder)}
-                    className={`min-w-0 text-ink no-underline [overflow-wrap:anywhere] hover:underline ${title ? "font-medium" : "font-mono text-code"}`}
-                  >
-                    {name}
-                  </Link>
-                  {title ? (
-                    <>
-                      <span className="hidden min-w-0 font-mono text-code text-ink-subtle [overflow-wrap:anywhere] sm:inline">
-                        {row.folder}
-                      </span>
-                      <span className="min-w-0 font-mono text-code text-ink-subtle [overflow-wrap:anywhere] sm:hidden">
-                        {phonePath(row.folder, depth)}
-                      </span>
-                    </>
-                  ) : null}
-                  {subPipelines > 0 ? (
-                    <span className="text-meta text-ink-subtle">
-                      {countWords(subPipelines, ["sub-pipeline", "sub-pipelines"])}
-                    </span>
-                  ) : null}
-                </>
-              ) : (
-                <span className="text-ink-muted">{name}</span>
-              )}
-              {row.fileDraft || row.drafted > 0 ? (
-                <DraftMark
-                  draft={row.fileDraft === "new" && row.models.length === 0 ? "new" : true}
-                />
-              ) : null}
-            </span>
-          </span>
-          {row.description ? (
-            <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
-              {row.description}
-            </span>
-          ) : null}
-        </span>
-        <span className={LINE}>
-          <span className="sr-only">Models: </span>
-          <StatusDots models={row.models} unknown={unknown} />
-        </span>
-        <span className={`${LINE} flex min-w-0 flex-col text-ink-muted`}>
-          {row.starts.length > 0 ? (
-            row.starts.map((one) => (
-              <span key={one} className="[overflow-wrap:anywhere]">
-                <span className={`${SAID} @xl:sr-only`}>Starts </span>
-                {one}
-              </span>
-            ))
-          ) : (
-            <span className="text-ink-subtle">
-              <span className={`${SAID} @xl:sr-only`}>Starts </span>—
-            </span>
-          )}
-        </span>
-        <span
-          className={`${LINE} flex flex-wrap items-center gap-x-2 @xl:flex-col @xl:items-start`}
-        >
-          <span className={`${SAID} @xl:sr-only`}>Last run</span>
-          {unknown ? (
-            <span className="text-ink-subtle">Not known</span>
-          ) : row.paused ? (
-            <>
-              <StatePill state="paused" />
-              <When at={row.lastAt} />
-            </>
-          ) : row.health ? (
-            <>
-              <ModelStatusPill status={row.health.status} />
-              <When at={row.lastAt} />
-            </>
-          ) : (
-            <span className="text-ink-subtle">Not run</span>
-          )}
-        </span>
-        <span className={`${FOLDS} @xl:col-[2/span_2] flex flex-wrap items-baseline gap-x-2`}>
-          <span className={SAID}>Next run</span>
-          <NextRun row={row} unknown={unknown} />
-        </span>
-        <span className={`${FOLDS} @xl:col-[4/span_2] flex flex-wrap items-center gap-x-2`}>
-          <span className={SAID}>Lives in</span>
-          <LivesIn row={row} />
-        </span>
-        <span className={LAST}>
-          {hasPage ? (
-            <Button size="small" onClick={() => navigate(pipelineHref(link, row.folder))}>
-              Open
-            </Button>
-          ) : null}
-        </span>
-      </div>
-      <div
-        id={id}
-        // The models slide open under the row: only the rows below move (POLISH-008).
-        className={`grid transition-[grid-template-rows] motion-base ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
-        inert={!open}
-        aria-hidden={!open}
-      >
-        <ul
-          aria-label={`The models of ${name}`}
-          className="m-0 min-h-0 list-none overflow-hidden p-0"
-        >
-          {row.models.length === 0 && subPipelines > 0 ? null : row.models.length === 0 ? (
-            <li className={`${GRID} border-line border-t bg-sunken/40 py-3`}>
-              <span />
-              <span className="flex flex-wrap items-center gap-3 text-ink-muted @xl:col-span-4">
-                Add its first model.
-                {writable ? (
-                  <Button
-                    size="small"
-                    aria-label={`New model in ${name}`}
-                    onClick={() => openNewModel({ pipeline: row.folder })}
-                  >
-                    <Plus aria-hidden="true" size={14} />
-                    Model
-                  </Button>
-                ) : null}
-              </span>
-            </li>
-          ) : (
-            row.models.map((one) => (
-              <ModelRow
-                key={one.path}
-                model={one}
-                folder={row.folder}
-                link={link}
-                editable={editable}
-                writable={writable}
-                unknown={unknown}
-                marked={marked.has(one.path)}
-                depth={depth}
-              />
-            ))
-          )}
-          {/* Its sub-pipelines, each a row that opens in place, under its models (#764). */}
-          {children}
-        </ul>
-      </div>
-    </li>
+    <span className="flex flex-wrap items-center gap-x-2">
+      {row.paused ? (
+        <StatePill state="paused" />
+      ) : row.health ? (
+        <ModelStatusPill status={row.health.status} />
+      ) : null}
+      <When at={row.lastAt} />
+    </span>
   );
 }
 
@@ -771,6 +721,44 @@ function NextRun({ row, unknown }: { row: PipelineRow; unknown: boolean }) {
   if (row.next && "at" in row.next) return <When at={row.next.at} />;
   if (row.next) return <span className="text-ink-muted">On the next change</span>;
   return <span className="text-ink-subtle">Only by hand</span>;
+}
+
+/** What shows only while the table does not show the columns of a priority. */
+function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; children: ReactNode }) {
+  return <span className={useWhileHidden(priority)}>{children}</span>;
+}
+
+/**
+ * What starts a row and where it lives, in its What it does cell while the Starts and Lives in
+ * columns are not shown (a tablet): nothing a row says is only in a hidden column.
+ */
+function Folded({ starts, lives }: { starts: readonly string[]; lives: ReactNode }) {
+  return (
+    <WhileHidden priority={3}>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-subtle">
+        {starts.length > 0 ? <span>Starts: {starts.join(", ")}</span> : null}
+        {lives}
+      </span>
+    </WhileHidden>
+  );
+}
+
+/** When a pipeline runs next, in a few words for its summary on a phone. */
+function nextWords(row: PipelineRow): string {
+  if (row.paused) return "paused";
+  if (row.models.length === 0) return "";
+  if (row.next && "at" in row.next) return `next ${soonWords(row.next.at)}`;
+  return row.next ? "runs on the next change" : "only by hand";
+}
+
+/** Where a pipeline lives, in a few words for its summary on a phone. */
+function livesWords(row: PipelineRow): string {
+  if (row.models.length === 0 && !row.file) return "";
+  return row.livesIn === "both"
+    ? "in the repository and the console"
+    : row.livesIn === "repository"
+      ? "in the repository"
+      : "in the console";
 }
 
 /** Where a pipeline lives: its file's place and its models', or Both, saying which are where. */
@@ -786,103 +774,6 @@ export function LivesIn({ row }: { row: PipelineRow }) {
       <OwnershipTag place={row.livesIn} short />
       {said ? <span className="sr-only">: {said}</span> : null}
     </span>
-  );
-}
-
-/** One model under its pipeline: what it does, what starts it, its last run and its tests. */
-function ModelRow({
-  model,
-  folder,
-  link,
-  editable,
-  writable,
-  unknown,
-  marked,
-  depth,
-}: {
-  model: PipelineModel;
-  /** How many pipelines its own is under: it is indented with its pipeline (#764). */
-  depth: number;
-  folder: string;
-  link: string;
-  editable: boolean;
-  writable: boolean;
-  unknown: boolean;
-  marked: boolean;
-}) {
-  const edits = editable && model.draft !== "removed";
-  const to = edits ? objectHref(link, "model", model.path) : pipelineHref(link, folder, model.path);
-  return (
-    <li
-      data-marked={marked ? "" : undefined}
-      className={`${GRID} items-start gap-y-1 border-line border-t py-2 text-body-sm @xl:items-center ${marked ? "bg-action-soft/60" : "bg-sunken/40"}`}
-    >
-      <span />
-      <span
-        style={{ "--depth": depth, "--phone-depth": Math.min(depth, 2) } as CSSProperties}
-        className="ms-[calc(var(--phone-depth)*1rem)] flex min-w-0 items-start gap-2 pl-2 sm:ms-[calc(var(--depth)*1.25rem)] @xl:pl-5"
-      >
-        <Table2 aria-hidden="true" size={14} className="mt-[3px] shrink-0 text-ink-subtle" />
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <Link
-            to={to}
-            className={`min-w-0 font-mono text-code no-underline [overflow-wrap:anywhere] hover:underline ${model.draft === "removed" ? "text-ink-subtle line-through" : "text-ink"}`}
-          >
-            {model.path}
-          </Link>
-          <DraftMark draft={model.draft} />
-        </span>
-      </span>
-      <span className={`${LINE} text-ink-muted [overflow-wrap:anywhere]`}>
-        <span className="sr-only">What it does: </span>
-        {model.writeMode
-          ? writeModeSentence(model.writeMode, {
-              key: model.mergeKey,
-              reads: model.incremental,
-              stored: model.stored,
-              copies: model.copies !== null,
-            })
-          : "A draft removes it."}
-      </span>
-      <span className={`${LINE} flex min-w-0 flex-col text-ink-muted`}>
-        {modelStartWords(model).map((one) => (
-          <span key={one} className="[overflow-wrap:anywhere]">
-            <span className={`${SAID} @xl:sr-only`}>Starts </span>
-            {one}
-          </span>
-        ))}
-      </span>
-      <span className={`${LINE} flex flex-wrap items-center gap-x-2 @xl:flex-col @xl:items-start`}>
-        <span className={`${SAID} @xl:sr-only`}>Last run</span>
-        {unknown ? (
-          <span className="text-ink-subtle">Not known</span>
-        ) : model.draft === "new" ? (
-          <span className="text-ink-subtle">Not deployed</span>
-        ) : (
-          <>
-            <ModelStatusPill status={model.status} built={model.built} />
-            <When at={model.lastAt} />
-          </>
-        )}
-      </span>
-      <span className={`${FOLDS} @xl:col-[2/span_4]`}>
-        <Tests model={model} unknown={unknown} />
-      </span>
-      <span className="hidden @5xl:block" />
-      <span className={LAST}>
-        {edits && writable ? (
-          <Button
-            size="small"
-            variant="quiet"
-            onClick={() => navigate(to)}
-            aria-label={`Edit ${model.path}`}
-          >
-            <Pencil aria-hidden="true" size={14} />
-            Edit
-          </Button>
-        ) : null}
-      </span>
-    </li>
   );
 }
 
