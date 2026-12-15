@@ -34,7 +34,7 @@ The list has a description line ("Code this workspace runs. Each script declares
 
 | Column | What it shows |
 | --- | --- |
-| **Script** | The path, a **Draft** pill (**Draft, never deployed** when nothing is deployed yet), and the description or "No description". |
+| **Script** | The script's own name in its folder, such as `check`, a **Draft** pill (**Draft, never deployed** when nothing is deployed yet), and the description or "No description". |
 | **Uses** | The connections the script uses and its tables (as "table name"), or "Nothing outside". |
 | **Last run** | The state of the last run and when it was. From two failures in a row it adds "N in a row"; the streak counts each script's latest 20 finished runs. "Never run" when there is none. The cell links to the run. |
 | **Source** | **Platform** for a script whose path starts with `core/`, **Console**, or **Repository**. |
@@ -45,7 +45,7 @@ A narrow window drops **Uses** first, then **Last run**.
 
 The list shows the scripts in the workspace's folders. A folder is a part of a path: the script `inventory/check` is in the folder `inventory`. Each folder is a row with its icon, its title, its path and the number of scripts in it. A folder without a title shows the last part of its path. A folder that holds no scripts is not in the list. The scripts that are in no folder come last.
 
-The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the scripts that match in their folders, and it finds a script by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](resources#a-folders-page), and **New script in** and the folder's title. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
+The folders are open at first. Press a folder's row to close it or open it. With :kbd[Alt], a click also opens or closes the folders in it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The list keeps the closed folders for this browser tab, so a reload keeps them closed. Over the list, **Your order** and **A–Z** set the order of the scripts in each folder. **A–Z** changes your view only. **Expand all** or **Collapse all** opens or closes every folder. A search shows the scripts that match in their folders, and it finds a script by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](resources#a-folders-page), and **New script in** and the folder's title. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
 
 ### The inspector
 

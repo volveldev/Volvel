@@ -26,17 +26,17 @@ The screen has a title, **Extensions**, and a description line: "Connectors and 
 | --- | --- |
 | **New connector** | Opens the [extension editor](extension-editor) on a new connector. The primary button. Shown in a dev workspace only. |
 | **New trigger source** | Opens the editor on a new trigger source. Shown in a dev workspace only. |
-| A row's path | A link, in code type, to the editor for that extension. |
+| A row's name | A link, in code type, to the editor for that extension. |
 
 The buttons are shown to everyone who sees the screen in a dev workspace. What a person may do when they press one is decided when the draft is saved: see Permissions.
 
 ## The list
 
-The list is a table named **Extensions**, sorted by path. It holds both kinds together.
+The list is a table named **Extensions**. It holds both kinds together.
 
 | Column | What it shows |
 | --- | --- |
-| **Extension** | The path, as a link to the editor. |
+| **Extension** | The extension's own name in its folder, such as `shop`, as a link to the editor. |
 | **What it is** | **Connector**, **Trigger source for a webhook** or **Trigger source for a schedule**. A trigger source whose mode is `poll` is a trigger source for a schedule. |
 | **What it does** | The extension's description. Empty when it has none. |
 | **State** | **Deployed**, **Draft** or **From the repository**. |
@@ -47,7 +47,7 @@ A row for a draft reads the draft itself, not what is deployed under the same pa
 
 The list shows the extensions in the workspace's folders. A folder is a part of a path: the extension `billing/stripe` is in the folder `billing`. Each folder is a row with its icon, its title, its path and the number of extensions in it. A folder without a title shows the last part of its path. A folder that holds no extensions is not in the list. The extensions that are in no folder come last.
 
-The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the extensions that match in their folders, and it finds an extension by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](resources#a-folders-page), and **New connector in** and **New trigger source in**, each with the folder's title. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
+The folders are open at first. Press a folder's row to close it or open it. With :kbd[Alt], a click also opens or closes the folders in it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The list keeps the closed folders for this browser tab, so a reload keeps them closed. Over the list, **Your order** and **A–Z** set the order of the extensions in each folder. **A–Z** changes your view only. **Expand all** or **Collapse all** opens or closes every folder. A search shows the extensions that match in their folders, and it finds an extension by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](resources#a-folders-page), and **New connector in** and **New trigger source in**, each with the folder's title. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
 
 ## States
 
