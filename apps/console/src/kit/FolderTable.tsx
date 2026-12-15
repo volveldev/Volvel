@@ -322,9 +322,12 @@ function FolderCell<Row>({
           6 scripts, draft". What else the row shows is beside it, not in it, so the visible
           words are always part of the name (axe: label-content-name-mismatch). */}
       <span className="flex min-w-0 flex-col">
-        {/* The title, its path and Draft are one group; the ⋯ goes under them when the line has no
-            room for both, so the title is never squeezed to break inside a word (#872). */}
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        {/* The title, its path and Draft are one group. Where a pointer can hover, the ⋯ shows only
+            on hover and on focus, and takes no room: it sits over the end of the line, on a fade
+            (`.vx-folder-menu`, #879), so a hidden control never adds an empty line. On a touch
+            screen it is always in view, and goes under the group when the line has no room for
+            both, so the title is never squeezed to break inside a word (#872, #875). */}
+        <span className="relative flex min-w-0 flex-wrap items-center gap-x-2">
           <span className="flex min-w-0 max-w-full grow items-center gap-x-2">
             <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
               type="button"
@@ -369,12 +372,12 @@ function FolderCell<Row>({
                 deployed" left no room for the ⋯ beside it, and the ⋯ went under it, making the row
                 taller than the other folders' (#879). Its name says "draft" too (folderLabel). */}
             {node.draft ? (
-              <span className="shrink-0">
+              <span className="flex shrink-0">
                 <DraftMark draft />
               </span>
             ) : null}
           </span>
-          {menu ? <span className="ms-auto shrink-0">{menu}</span> : null}
+          {menu ? <span className="vx-folder-menu ms-auto shrink-0">{menu}</span> : null}
         </span>
         {/* What it holds, under the title while the column that says it is not shown. */}
         {summaryPriority === 1 ? null : (
