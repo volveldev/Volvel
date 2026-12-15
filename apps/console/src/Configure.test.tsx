@@ -132,14 +132,20 @@ test("CFG-07, CFG-22: a connection's page changes where it points, and says the 
   expect(location.pathname).toBe("/");
 });
 
-test("CFG-07: the list opens the connection a page names with ?item=", async () => {
+test("CFG-07: the list sets up the connection a link names with ?setup=, and ?item= opens its inspector", async () => {
   routes[`GET ${root}/connection-bindings`] = () => [200, { items: [needsReconnect] }];
   routes[`GET ${root}/connectors`] = () => [200, { items: [] }];
   routes[`GET ${root}/references`] = () => [200, { items: [] }];
-  history.replaceState(null, "", `${link}/connections?item=drive`);
+  history.replaceState(null, "", `${link}/connections?setup=drive`);
   show(<Connections root={root} />);
   const sheet = await screen.findByRole("dialog");
   expect(within(sheet).getByText(/Set up drive/)).toBeTruthy();
+  cleanup();
+  // As on every list, `item` is the row open in the inspector beside the list (#855).
+  history.replaceState(null, "", `${link}/connections?item=drive`);
+  show(<Connections root={root} />);
+  const inspector = await screen.findByRole("dialog");
+  expect(within(inspector).getByRole("button", { name: "Open connection" })).toBeTruthy();
 });
 
 test("CFG-08: a drafted connection says so in the list, and one nothing declares says so", async () => {

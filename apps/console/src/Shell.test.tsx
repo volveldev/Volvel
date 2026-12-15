@@ -77,9 +77,10 @@ test("an address says which area and screen it is, and whether it is an editor",
   });
   // A dashboard looked at has its section's help, not the editor's.
   expect(whereIs("/t/t1/workspaces/w1/dashboards/d1", false).help).toBe("data-dashboards");
-  // A table's own screen fills the window; the list of tables is a page.
+  // A table's own screen fills the window, and so does the list of tables, as Scripts does (#855).
   expect(whereIs("/t/t1/workspaces/w1/tables/orders", false).workbench).toBe(true);
-  expect(whereIs("/t/t1/workspaces/w1/tables", false).workbench).toBe(false);
+  for (const list of ["tables", "sources", "connections", "variables"])
+    expect(whereIs(`/t/t1/workspaces/w1/${list}`, false).workbench).toBe(true);
   expect(whereIs("/t/t1/roles", false)).toMatchObject({ area: "tenant", section: "members" });
   // Every tab of Members & access lays itself out edge to edge, or one of them is inset (r-narrow 3).
   for (const tab of ACCESS_TABS) {

@@ -15,7 +15,7 @@ The screen is reached from **Data**, then **Data sources**. F1 (**Help for this 
 
 ## The list
 
-The list has a description line, **Declare source** and **Connect database** beside the title, and a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Secret** give way; **Source**, **Health** and the actions stay.
+The list fills the work area, as [Scripts](../build/scripts) does. **Declare source** and **Connect database** are beside the title, and a search box is above the list. The ⓘ beside the title says what the list is. The list is a table. On a narrow window the columns **For**, **Points to**, **Used by** and **Secret** give way; **Source**, **Health** and the actions stay.
 
 | Column | What it shows |
 | --- | --- |
@@ -25,6 +25,8 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Used by** | Up to three resources that use it (scripts and code models that declare it, and extracts that copy one of its tables), each a link, then "and N more" linking to the source's page. "Nothing deployed uses it", "Reading…", or "Could not be read". |
 | **Secret** | What the source keeps sealed for how it signs in: **Password stored**, **Client secret stored** or **Certificate stored**; **None** when it is connected without one; **None needed** for the worker's Azure identity; empty when it is not connected. The secret itself is never shown. |
 | **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. A source reached by workers only shows **Not checked** while no worker of its pool is online ("No worker of the "<pool>" pool online since <time>", or "…has ever connected"), or when no worker took its last check: not checked is not failing. A failure found before is said under it, as "Failing before: <reason>". |
+
+Select a row to open its inspector beside the list (`?item=`). On a phone, it opens as a sheet. The inspector is headed **Data source** and titled with the source's path. It shows the description, **Kind**, **Points to**, and for a connected source **Read by**, **Health** and **Secret**, then **Used by**. Its button, **Open data source**, opens the source's page. A source that is not connected has no page, so its button is **Connect**.
 
 ### Folders
 

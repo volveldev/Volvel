@@ -47,6 +47,7 @@ export function CollectionView<Row>({
   needs,
   folders,
   narrowed,
+  after,
 }: {
   title: string;
   description?: ReactNode;
@@ -86,6 +87,11 @@ export function CollectionView<Row>({
   folders?: FolderSetup<Row> | undefined;
   /** A search or a filter shows less than the list has: the folders open to what it shows. */
   narrowed?: boolean;
+  /**
+   * A part of the screen under the list, in the list's own scrolling pane: Connections keeps its
+   * connection groups there.
+   */
+  after?: ReactNode;
 }) {
   const { can, line } = useNeeds(needs);
   const offered =
@@ -168,6 +174,7 @@ export function CollectionView<Row>({
           ) : (
             <DataTable {...list} />
           )}
+          {after}
         </MasterDetail>
       </div>
     </ResetWidthsHost>

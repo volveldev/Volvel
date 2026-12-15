@@ -19,7 +19,7 @@ The screen is reached from **Configure**, then **Variables**. F1 (**Help for thi
 
 ## The list
 
-The list has the description "Settings a script reads at run time. Each workspace can set its own value. Without one, the default from the repository applies.", a **Set variable** button and a table.
+The list fills the work area, as [Scripts](../build/scripts) does. Above it are a **Set variable** button and a search box. The ⓘ beside the title has the description "Settings a script reads at run time. Each workspace can set its own value. Without one, the default from the repository applies." The list is a table.
 
 | Column | What it shows |
 | --- | --- |
@@ -37,6 +37,8 @@ The list has the description "Settings a script reads at run time. Each workspac
 | **Use default** (row) | Asks "Clear the value of X in this workspace?" and removes the value. The default applies again. Shown for a variable that has a value here. |
 
 A variable that is a draft and never deployed, or is being removed, has no **Set** or **Change**.
+
+Select a row to open its inspector beside the list (`?item=`). On a phone, it opens as a sheet. The inspector is headed **Variable** and titled with the variable's path. It shows the description, **Value here**, **Default** and **Read by**. Its button, **Open variable**, opens the variable's page. For a variable that is a draft and never deployed, the button is **Open editor**. For one that arrives with the next promotion, it is **Set** or **Change**, which opens the sheet.
 
 The address `?setup=<path>` opens **Set variable** with that variable chosen. A refused deploy or promotion links here that way.
 

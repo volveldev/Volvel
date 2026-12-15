@@ -95,9 +95,12 @@ test("Data › Tables lists a derived table with its tag, and its page says what
   ).newPage();
   await signInAs(page, "operator");
   await page.goto(`${link}/tables`);
-  const row = page.getByRole("row").filter({ hasText: LONG });
+  // In its folder, the table shows its own name, the whole path in its title (#855).
+  const own = LONG.split("/").at(-1) as string;
+  const row = page.getByRole("row").filter({ hasText: own });
   await expect(row.getByText("Derived", { exact: true })).toBeVisible();
-  await row.getByRole("link", { name: LONG }).click();
+  await expect(row.getByRole("link", { name: own })).toHaveAttribute("title", LONG);
+  await row.getByRole("link", { name: own }).click();
 
   await expect(page.getByRole("heading", { level: 1, name: LONG })).toBeVisible();
   const facts = page.getByRole("region", { name: "About this derived table" });

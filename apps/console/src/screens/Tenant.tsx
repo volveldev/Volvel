@@ -35,7 +35,7 @@ import { Sources, SourceView, Tables, TableView, WorkspaceRowPicker } from "./Da
 import { Domains } from "./Domains.tsx";
 import { EndUsers } from "./EndUsers.tsx";
 import { TenantExport, WorkspaceSettings } from "./Environments.tsx";
-import { ConnectionGroups, Connections, Scripts, Variables, Workers } from "./Execution.tsx";
+import { Connections, Scripts, Variables, Workers } from "./Execution.tsx";
 import { Files } from "./Files.tsx";
 import { FolderPage } from "./FolderPage.tsx";
 import { GitSync } from "./GitSync.tsx";
@@ -971,10 +971,8 @@ function WorkspaceScreens({
       ) : tab === "connections" && rest ? (
         <ConnectionPage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} path={rest} />
       ) : tab === "connections" ? (
-        <div className="flex flex-col gap-8">
-          <Connections root={root} production={workspace.data.type === "production"} />
-          <ConnectionGroups root={root} />
-        </div>
+        // Its connection groups are under the list, in its scrolling pane.
+        <Connections root={root} production={workspace.data.type === "production"} />
       ) : tab === "variables" && rest ? (
         <VariablePage root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} path={rest} />
       ) : tab === "variables" ? (

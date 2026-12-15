@@ -14,20 +14,22 @@ Nothing is dropped by a deploy. What leaves a definition is retired and its data
 
 The screen is reached from **Data**, then **Tables**. F1 (**Help for this page**) opens the help topic `data-tables`, also from a table's page and from the **Files** screen.
 
-::screenshot{name=console/tables-list alt="The Tables screen: a list of tables with what each holds, where it is managed, who sees its rows, and its column and row counts."}
+::screenshot{name=console/tables-list alt="The Tables screen: a list of tables in their folders, each with its name and description, who sees its rows, and its column and row counts."}
 
 ## The Tables list
 
-The list has a description line, a **Create table** button and a table with these columns. A column that does not fit on a narrow window gives way; **Table** and **Rows** stay.
+The list fills the work area, as [Scripts](../build/scripts) does. Above it are a **Create table** button, a search box and the **Show** filter. The ⓘ beside the title says what the list is. The list is a table with these columns. A column that does not fit on a narrow window gives way. **Table** and **Rows** stay.
 
 | Column | What it shows |
 | --- | --- |
-| **Table** | The table's name, as a link to its page. A retired table has a **retired** pill after the name, and a table a model builds has a **Derived** tag. |
-| **What it holds** | The table's description. |
-| **Managed in** | **Files** or **Code**. A retired table says how it was managed. |
-| **Who sees rows** | **Everyone with access**, **Each person sees their own rows (column)**, or **By N rules**. |
+| **Table** | The table's name, as a link to its page, and its description under it. A table in a folder shows its own name, and the whole path is in the name's tooltip. A retired table has a **retired** pill after the name, a table with a draft has the draft's mark, and a table a model builds has a **Derived** tag. |
+| **Who sees rows** | A lock, and **Everyone**, **Own rows**, **No rule** or **N rules**. The tooltip says it in full: **Everyone with access**, **Each person sees their own rows (column)**, **Only the all-rows permission** or **By N rules**. |
 | **Columns** | How many columns the table has, not counting `id`, `created_at` and `updated_at`. |
 | **Rows** | How many rows it holds. |
+
+The **Show** filter has the chips **All**, **Derived** and **With rules**, each with its count. **With rules** shows the tables where not every member sees every row: a table with rules, or a table of each person's own rows. The search finds a table by its name, its description and the titles of its folders. The address keeps the search (`?q=`) and the chip (`?show=`).
+
+Select a row to open its inspector beside the list (`?item=`). On a phone, it opens as a sheet. The inspector is headed **Table** and titled with the table's name. It shows the description, **Who sees rows** in full, **Columns**, **Rows**, **Managed in** (**Files** or **Code**, and for a retired table how it was managed) and, for a derived table, **Built by**. Its button, **Open table**, opens the table's page.
 
 Two retired tables can have had one name. The list opens the one you chose by its ID.
 

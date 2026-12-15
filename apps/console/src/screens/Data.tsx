@@ -44,7 +44,7 @@ import {
   utcOf,
   ValueChip,
 } from "@volvel/ui";
-import { Download, Ellipsis, Keyboard } from "lucide-react";
+import { Download, Ellipsis, Keyboard, Lock } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -62,6 +62,7 @@ import { type Needs, useMay, useNeeds } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
+import { FolderCollection } from "../kit/FolderCollection.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { count, counted } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
@@ -69,7 +70,7 @@ import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
-import { Inspector, useWide } from "../kit/layout.tsx";
+import { Inspector, KeyValues, useWide } from "../kit/layout.tsx";
 import { ownershipSentence, ownershipWord } from "../kit/ownership.ts";
 import {
   DerivedNote,
@@ -109,7 +110,7 @@ import {
   WorkerWaitScope,
   workerFailure,
 } from "../kit/WorkerWait.tsx";
-import { CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { CreateDialog, Page, RemoveButton } from "../ListScreen.tsx";
 import { DerivedPartitions } from "../pipelines/DerivedPartitions.tsx";
 import {
   DerivedFacts,
@@ -1894,12 +1895,49 @@ interface TableSummary extends MaybeDerived {
   draft?: "new" | "changed" | "removed" | null;
 }
 
+/** Who sees a table's rows, in a word or two for its row in the list: the whole is its title. */
+export function policyShort(policy: { type: string; rules?: unknown[] }): string {
+  if (policy.type === "owner") return "Own rows";
+  if (policy.type === "rules") {
+    const rules = policy.rules?.length ?? 0;
+    return rules === 0 ? "No rule" : `${rules} ${rules === 1 ? "rule" : "rules"}`;
+  }
+  return "Everyone";
+}
+
+/** A table's page: a retired one by its ID, and a draft at its definition. */
+const tableHref = (link: string, row: TableSummary) =>
+  `${link}/tables/${row.name}${row.status === "retired" && row.id ? `?id=${row.id}` : row.status === "draft" ? "?view=definition" : ""}`;
+
+/** The table's state beside its name: retired, or what a draft does to it, and derived. */
+function TableMarks({ row }: { row: TableSummary }) {
+  return (
+    <>
+      {/* The pill keeps its word whole: it is the name that gives way. */}
+      {row.status === "retired" ? (
+        <span className="shrink-0">
+          <StatePill state="retired" />
+        </span>
+      ) : row.draft ? (
+        <span className="shrink-0">
+          <DraftMark draft={row.draft} />
+        </span>
+      ) : null}
+      {isDerived(row) ? (
+        <span className="shrink-0">
+          <DerivedTag />
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export function Tables({ root, link }: { root: string; link: string }) {
   // A derived table is made by a model (kind `model`), so its folder holds a model and no table
   // (#854). A folder with only models shows no row here: the tree is drawn from the tables listed.
   const folders = useFolders(root, "table,model", true);
   return (
-    <ListScreen<TableSummary>
+    <FolderCollection<TableSummary>
       title="Tables"
       folders={{
         folders,
@@ -1914,6 +1952,21 @@ export function Tables({ root, link }: { root: string; link: string }) {
         noun: "tables",
         fields: ["name", "description"],
       }}
+      chips={[
+        {
+          value: "derived",
+          label: "Derived",
+          keeps: isDerived,
+          none: "No derived tables",
+        },
+        {
+          // Rules, or each person's own rows: not every member sees every row.
+          value: "rules",
+          label: "With rules",
+          keeps: (row) => row.policy.type !== "open",
+          none: "No tables with rules",
+        },
+      ]}
       needs={{ base: root, permission: "resource:write", what: "this workspace's tables" }}
       description="The data this workspace keeps. A table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
       path={`${root}/tables?drafts=true`}
@@ -1921,56 +1974,78 @@ export function Tables({ root, link }: { root: string; link: string }) {
       columns={[
         {
           header: "Table",
-          // The list is table-layout: fixed, so widths are the only say a column has. A name is not cut:
-          // the longest real ones (purchase_orders, supplier_contacts) fit.
-          width: "w-[12rem]",
-          cell: (row) => (
-            // A state too long to sit beside the name goes under it: neither is cut to nothing.
-            <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-              <Link
-                to={`${link}/tables/${row.name}${row.status === "retired" && row.id ? `?id=${row.id}` : row.status === "draft" ? "?view=definition" : ""}`}
-                className="min-w-0 truncate font-medium text-action"
-              >
-                {row.name}
-              </Link>
-              {/* The pill keeps its word whole: it is the name that gives way. */}
-              {row.status === "retired" ? (
-                <span className="shrink-0">
-                  <StatePill state="retired" />
+          cell: (row) => {
+            // In its folder, a table shows its own name: the folder row above says the rest (#855).
+            const own = row.name.split("/").at(-1) ?? row.name;
+            return (
+              <span className="flex min-w-0 flex-col">
+                {/* A state too long to sit beside the name goes under it: neither is cut to nothing. */}
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <Link
+                    to={tableHref(link, row)}
+                    {...(own !== row.name ? { title: row.name } : {})}
+                    className="min-w-0 font-mono text-code text-ink no-underline [overflow-wrap:anywhere]"
+                  >
+                    {own}
+                  </Link>
+                  <TableMarks row={row} />
                 </span>
-              ) : row.draft ? (
-                <span className="shrink-0">
-                  <DraftMark draft={row.draft} />
-                </span>
-              ) : null}
-              {isDerived(row) ? (
-                <span className="shrink-0">
-                  <DerivedTag />
-                </span>
-              ) : null}
-            </span>
-          ),
+                {row.description ? (
+                  <span className="text-meta text-ink-subtle">
+                    <TermText>{row.description}</TermText>
+                  </span>
+                ) : null}
+              </span>
+            );
+          },
         },
+        // A phone keeps the name and the rows: the name needs the room more than this does.
         {
-          header: "What it holds",
-          priority: 2,
-          // The words get the room the short columns leave: at 1440 they were four lines in a quarter.
-          width: "w-[34%]",
-          cell: (row) => (
-            <span className="text-ink-muted">
-              {row.description ? <TermText>{row.description}</TermText> : null}
-            </span>
-          ),
-        },
-        {
-          header: "Managed in",
+          header: "Who sees rows",
           priority: 3,
-          cell: (row) => ownershipWord(row.managedIn),
+          cell: (row) => (
+            <span
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-ink-muted"
+              title={policyText(row.policy)}
+            >
+              <Lock aria-hidden="true" size={14} className="shrink-0" />
+              {policyShort(row.policy)}
+            </span>
+          ),
         },
-        { header: "Who sees rows", priority: 3, cell: (row) => policyText(row.policy) },
-        { header: "Columns", priority: 2, cell: (row) => row.columnCount, align: "end" },
+        { header: "Columns", priority: 3, cell: (row) => row.columnCount, align: "end" },
         { header: "Rows", cell: (row) => count(row.rowCount), align: "end" },
       ]}
+      inspect={{
+        eyebrow: "Table",
+        title: (row) => row.name,
+        body: (row) => (
+          <div className="flex flex-col gap-4">
+            {row.status === "retired" || row.draft || isDerived(row) ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <TableMarks row={row} />
+              </span>
+            ) : null}
+            <p className="m-0 text-ink-muted">
+              {row.description ? <TermText>{row.description}</TermText> : "No description."}
+            </p>
+            <KeyValues
+              rows={[
+                { label: "Who sees rows", value: policyText(row.policy) },
+                { label: "Columns", value: String(row.columnCount), mono: true },
+                { label: "Rows", value: count(row.rowCount), mono: true },
+                { label: "Managed in", value: ownershipWord(row.managedIn) },
+                ...(row.builtBy ? [{ label: "Built by", value: row.builtBy, mono: true }] : []),
+              ]}
+            />
+          </div>
+        ),
+        footer: (row) => (
+          <Button variant="primary" onClick={() => navigate(tableHref(link, row))}>
+            Open table
+          </Button>
+        ),
+      }}
       empty={{
         title: "No tables yet",
         text: "Write a <path>.table.yaml file in your repository's resources folder (or use defineTable in code) and deploy it, or create one here to try things out.",
@@ -4152,8 +4227,21 @@ export function Sources({ root, link }: { root: string; link: string }) {
     what: "this workspace's data sources",
   });
   const folders = useFolders(root, "data_source", true);
+  /** What the list says of the changes in a source that break an extract (#597). */
+  const findings = (row: SourceBinding) =>
+    (findingsOf.get(row.path) ?? 0) > 0 ? (
+      <Link
+        to={`${link}/sources/${row.path}`}
+        className="text-body-sm text-danger underline"
+        data-source-findings={findingsOf.get(row.path)}
+      >
+        {findingsOf.get(row.path) === 1
+          ? "A change breaks an extract"
+          : `${count(findingsOf.get(row.path) ?? 0)} changes break extracts`}
+      </Link>
+    ) : null;
   return (
-    <ListScreen<SourceBinding>
+    <FolderCollection<SourceBinding>
       title="Data sources"
       folders={{
         folders,
@@ -4205,17 +4293,7 @@ export function Sources({ root, link }: { root: string; link: string }) {
               {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
               <Tag tone="neutral">{sourceConnector(formConnector(row)).title}</Tag>
               {/* A change in it breaks an extract (#597): the page says which, and what to do. */}
-              {(findingsOf.get(row.path) ?? 0) > 0 ? (
-                <Link
-                  to={`${link}/sources/${row.path}`}
-                  className="text-body-sm text-danger underline"
-                  data-source-findings={findingsOf.get(row.path)}
-                >
-                  {findingsOf.get(row.path) === 1
-                    ? "A change breaks an extract"
-                    : `${count(findingsOf.get(row.path) ?? 0)} changes break extracts`}
-                </Link>
-              ) : null}
+              {findings(row)}
             </span>
           ),
         },
@@ -4258,9 +4336,10 @@ export function Sources({ root, link }: { root: string; link: string }) {
               <StatePill state="unbound" />
             ),
         },
+        // A tablet keeps where a source points and its health: what uses it is in its inspector.
         {
           header: "Used by",
-          priority: 2,
+          priority: 3,
           cell: (row) => (
             <UsedBy
               uses={sourceUses(row.path)}
@@ -4314,6 +4393,62 @@ export function Sources({ root, link }: { root: string; link: string }) {
       empty={{
         title: "No data sources yet",
         text: "Connect a PostgreSQL, MySQL or SQL Server database you already have. Its tables can then be browsed here and used by scripts.",
+      }}
+      inspect={{
+        eyebrow: "Data source",
+        title: (row) => row.path,
+        body: (row) => (
+          <div className="flex flex-col gap-4">
+            {row.arrives || findingsOf.get(row.path) ? (
+              <span className="flex flex-wrap items-center gap-2">
+                {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
+                {findings(row)}
+              </span>
+            ) : null}
+            <p className="m-0 text-ink-muted">
+              {row.description ? <TermText>{row.description}</TermText> : "No description."}
+            </p>
+            <KeyValues
+              rows={[
+                { label: "Kind", value: sourceConnector(formConnector(row)).title },
+                {
+                  label: "Points to",
+                  value: row.bound ? sourcePointsTo(row) : <StatePill state="unbound" />,
+                },
+                ...(row.bound
+                  ? [
+                      { label: "Read by", value: <SourceReachedBy row={row} link={link} /> },
+                      {
+                        label: "Health",
+                        value: <HealthCell health={row.health} notChecked={notCheckedWords(row)} />,
+                      },
+                      { label: "Secret", value: storedSecretWords(row) },
+                    ]
+                  : []),
+                {
+                  label: "Used by",
+                  value: (
+                    <UsedBy
+                      uses={sourceUses(row.path)}
+                      failed={sourceUses.failed}
+                      loaded={sourceUses.loaded}
+                      link={link}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </div>
+        ),
+        // A source set up here has a page; one that is not is connected first.
+        footer: (row, reload) =>
+          row.bound ? (
+            <Button variant="primary" onClick={() => navigate(`${link}/sources/${row.path}`)}>
+              Open data source
+            </Button>
+          ) : (
+            <ConnectSource root={root} row={row} onDone={reload} />
+          ),
       }}
       // The one form every place that binds a source draws (kit/SourceForm.tsx, POLISH-013).
       create={connectConfig(
