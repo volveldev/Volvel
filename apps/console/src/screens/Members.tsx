@@ -1,6 +1,6 @@
 import { Button, SelectField } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { api, useLoad, useLoadOf } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
@@ -223,7 +223,8 @@ export function MemberList({ base, framed }: { base: string; framed?: Framed }) 
   const rows = members.items;
   const listed = members.items?.find((row) => row.id === selected);
   // A link to someone past the pages loaded opens them all the same: they are read by themselves.
-  const alone = useLoad<Member>(
+  // Closed, it gives nothing: a read kept from before would keep the panel open (#856).
+  const alone = useLoadOf<Member>(
     selected && members.items && !listed ? `${base}/members/${selected}` : null,
   );
   const chosen = listed ?? alone.data;

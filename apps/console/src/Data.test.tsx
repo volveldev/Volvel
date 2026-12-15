@@ -3904,3 +3904,54 @@ test("#854: a folder of derived tables shows its title, because the screen asks 
     true,
   );
 });
+
+test("#856: the inspector of a row that left the page shown closes, and asks first when it has edits", async () => {
+  const later = { ...rows[0], id: "r3", number: "B-3" };
+  routes[`GET /api/v1${root}/rows/orders`] = (_body, url) =>
+    url.searchParams.get("cursor")
+      ? [200, { items: [later], nextCursor: null }]
+      : [200, { items: rows, nextCursor: "NTA" }];
+  routes[`GET /api/v1${root}/row/r1/orders`] = () => [200, rows[0]];
+  // A wide screen: the inspector is beside the grid, so Next stays in reach.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("min-width"),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  navigate("/t/t1/workspaces/w1/tables/orders");
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  const value = () =>
+    (
+      screen.queryByLabelText("number", {
+        selector: "input[name=number]",
+      }) as HTMLInputElement | null
+    )?.value;
+  fireEvent.click(await screen.findByText("A-1"));
+  await waitFor(() => expect(value()).toBe("A-1"));
+  fireEvent.input(screen.getByLabelText("number", { selector: "input[name=number]" }), {
+    target: { value: "A-1 changed" },
+  });
+  // On the next page, the row chosen is read by its ID, and stays shown with what was typed.
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText("B-3");
+  await waitFor(() =>
+    expect(calls.some((call) => call.url === `/api/v1${root}/row/r1/orders`)).toBe(true),
+  );
+  expect(value()).toBe("A-1 changed");
+  // The edit is asked about before closing: Stay keeps it open.
+  const close = () => {
+    const buttons = screen.getAllByRole("button", { name: "Close" });
+    fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+  };
+  close();
+  expect(await answer("Stay")).toContain("Your changes to this row are not saved.");
+  await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
+  expect(value()).toBe("A-1 changed");
+  // Leave closes it, and the address loses the row.
+  close();
+  await answer("Leave");
+  await waitFor(() => expect(value()).toBeUndefined());
+  expect(new URLSearchParams(location.search).get("row")).toBeNull();
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});

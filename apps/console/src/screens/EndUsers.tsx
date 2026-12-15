@@ -1,6 +1,6 @@
 import { Button, Closing, Dialog, Notice, SelectField } from "@volvel/ui";
 import { useState } from "react";
-import { type ApiError, api, useLoad } from "../api.ts";
+import { type ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
@@ -275,7 +275,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
 
   const listed = rows.find((row) => row.id === selected);
   // A link to someone past the pages loaded opens them all the same: they are read by themselves.
-  const alone = useLoad<EndUser>(
+  // Closed, it gives nothing: a read kept from before would keep the panel open (#856).
+  const alone = useLoadOf<EndUser>(
     selected && page.data && !listed ? `${base}/end-users/${selected}` : null,
   );
   const chosen = listed ?? alone.data;

@@ -208,6 +208,26 @@ test("Members & access keeps one tab per old address, and a member opens beside 
   expect(within(inspector).getByRole("button", { name: "Suspend" })).toBeTruthy();
 });
 
+test("#856: a member read alone, past the pages loaded, closes with Close", async () => {
+  routes[`GET ${base}/members`] = () => ({
+    items: [{ id: "m1", name: "Ada", email: "ada@acme.test", createdAt: "2026-11-01T00:00:00Z" }],
+  });
+  routes[`GET ${base}/members/m9`] = () => ({
+    id: "m9",
+    name: "Zed",
+    email: "zed@acme.test",
+    createdAt: "2026-11-01T00:00:00Z",
+  });
+  history.replaceState(null, "", "/t/t1/members?member=m9");
+  show(<MembersAndAccess base={base} tenantId="t1" tab="members" />);
+  const inspector = await screen.findByRole("complementary", { name: "Member" });
+  expect(within(inspector).getByText("zed@acme.test")).toBeTruthy();
+  fireEvent.click(within(inspector).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Member" })).toBeNull());
+  expect(new URLSearchParams(location.search).get("member")).toBeNull();
+  history.replaceState(null, "", "/");
+});
+
 test("the access tab narrows by who holds the role", async () => {
   routes[`GET ${base}/bindings`] = () => ({
     items: [
