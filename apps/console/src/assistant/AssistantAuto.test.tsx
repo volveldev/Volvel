@@ -343,6 +343,38 @@ describe("a question from the assistant (#288)", () => {
     expect(within(region).getByRole("textbox", { name: "Your answer" })).toBeTruthy();
   });
 
+  test("a long answer wraps inside its button and keeps to the card's width (#864)", async () => {
+    const long = `${"A public API read by a connection and a code step, ".repeat(3)}`.slice(0, 120);
+    expect(long).toHaveLength(120);
+    conversation([
+      question({
+        diff: { kind: "question", question: "Where from?", choices: [long, "A file"] } as never,
+      }),
+    ]);
+    await opened();
+    const region = await card();
+    expect(within(region).getByRole("group", { name: "Answers to select" })).toBeTruthy();
+    // happy-dom draws no layout: the browser test in e2e/assistant.spec.ts measures it in a
+    // 340 px panel. Here, the classes that let it wrap win over the shared button's one line.
+    const classes = within(region)
+      .getByRole("button", { name: long.trim() })
+      .className.split(/\s+/);
+    for (const one of [
+      "max-w-full",
+      "whitespace-normal!",
+      "h-auto!",
+      "justify-start!",
+      "text-left",
+      "[overflow-wrap:anywhere]",
+    ]) {
+      expect(classes).toContain(one);
+    }
+    // Buttons elsewhere stay on one line.
+    expect(within(region).getByRole("button", { name: "Answer" }).className).not.toMatch(
+      /whitespace-normal/,
+    );
+  });
+
   test("a choice is sent as the answer", async () => {
     conversation([question()]);
     await opened();

@@ -87,7 +87,7 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
     case "waiting":
       if ((detail.questions ?? 0) > 0) {
         return detail.questions === (detail.waiting ?? 1)
-          ? "The assistant asked you a question, and waits for your answer. Choose one, or write your own."
+          ? "The assistant asked you a question, and waits for your answer. Select one, or write your own."
           : "The assistant asked you a question, and proposed a change that waits for you. Answer, and press Do it or Don't on the change.";
       }
       return (detail.waiting ?? 1) > 1

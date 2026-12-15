@@ -1399,6 +1399,85 @@ test("in Auto, drafts are saved by themselves with Undo, while a start and an ap
   await page.context().close();
 });
 
+for (const width of [1440, 390]) {
+  test(`#864: at ${width} px a long suggested answer wraps inside its button, and the question card does not scroll sideways @fernhill @builder @assistant`, async ({
+    browser,
+  }) => {
+    const { page, where } = await as(browser, "maya", width);
+    const panel = await newChat(page, `${where.console}/runs`);
+    if (width === 1440) {
+      // The docked panel at its narrowest, 340 px: the question card is about 300 px wide.
+      const edge = page.getByRole("separator", { name: "Resize the panel" });
+      await edge.focus();
+      for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowRight");
+      await expect(edge).toHaveAttribute("aria-valuenow", "340");
+    }
+    // The tool takes answers of 100 characters at most (`CHOICE_MAX`): two of the script's are
+    // nearly that, and wider than the card on one line.
+    await ask(panel, "Where do the prices come from?");
+    const question = logOf(panel).getByRole("region", { name: "A question from the assistant" });
+    await expect(question).toContainText("Where do the supplier's prices come from?");
+    // The note under the card, in the console's verb list.
+    await expect(logOf(panel).getByText(/Select one, or write your own\./)).toBeVisible();
+    const long = question.getByRole("button", { name: /^A public API, such as a price service/ });
+    const short = question.getByRole("button", { name: "A file", exact: true });
+    await expect(long).toBeVisible();
+
+    const measured = await question.evaluate((card) => {
+      const box = card.getBoundingClientRect();
+      const buttons = [...card.querySelectorAll("fieldset button")].map((one) => {
+        const at = one.getBoundingClientRect();
+        return { text: one.textContent ?? "", left: at.left, right: at.right, height: at.height };
+      });
+      const sideways = [card, ...card.querySelectorAll("*")].filter(
+        (el) =>
+          el.scrollWidth > el.clientWidth + 1 &&
+          /(auto|scroll)/.test(getComputedStyle(el).overflowX),
+      );
+      return {
+        left: box.left,
+        right: box.right,
+        width: box.width,
+        buttons,
+        sideways: sideways.length,
+        cardScrolls: card.scrollWidth > card.clientWidth + 1,
+      };
+    });
+    expect(measured.width).toBeLessThanOrEqual(width === 1440 ? 340 : 390);
+    // Each answer keeps inside the card; the long ones are on more lines, the short one on one.
+    for (const one of measured.buttons) {
+      expect(one.left).toBeGreaterThanOrEqual(measured.left - 0.5);
+      expect(one.right).toBeLessThanOrEqual(measured.right + 0.5);
+    }
+    const [first] = measured.buttons;
+    expect(first?.height).toBeGreaterThan(40);
+    expect(measured.buttons.at(-1)?.height).toBeLessThan(34);
+    expect(measured.sideways).toBe(0);
+    expect(measured.cardScrolls).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    // Its words read from the left.
+    await expect(long).toHaveCSS("text-align", "left");
+    await expect(short).toBeVisible();
+
+    // The question waits through a reload, and is answered by the keyboard: Tab to it, then Enter.
+    await page.reload();
+    const again = logOf(panelOf(page)).getByRole("region", {
+      name: "A question from the assistant",
+    });
+    await expect(again).toContainText("Where do the supplier's prices come from?");
+    const answer = again.getByRole("button", { name: /^I'll load it into a table first/ });
+    await again.getByRole("button", { name: /^A public API, such as a price service/ }).focus();
+    await page.keyboard.press("Tab");
+    await expect(answer).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(again).toContainText("You answered: I'll load it into a table first");
+    await expect(logOf(panelOf(page)).getByText("Thanks. I will plan it that way.")).toBeVisible();
+    await page.context().close();
+  });
+}
+
 /** What scrolls on the page: the panel's own regions, and the page itself. */
 const scrolling = (page: Page) =>
   page.evaluate(() => {
