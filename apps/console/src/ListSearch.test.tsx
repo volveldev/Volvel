@@ -95,15 +95,15 @@ const query = () => new URLSearchParams(location.search).get("q");
 
 test("Scripts: a typo finds a script by path or description, and the address keeps it", async () => {
   show(<Scripts root={root} link={link} editable />);
-  await screen.findByRole("link", { name: "reminders/send" });
+  await screen.findByRole("link", { name: "send" });
   type("Find a script", "invoce");
-  expect(screen.getByRole("link", { name: "invoices/export" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "reminders/send" })).toBeNull();
+  expect(screen.getByRole("link", { name: "export" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "send" })).toBeNull();
   expect(screen.getByText("1 of 3")).toBeTruthy();
   expect(query()).toBe("invoce");
   // By its description.
   type("Find a script", "stock");
-  expect(screen.getByRole("link", { name: "inventory/count" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "count" })).toBeTruthy();
   // The box is the one `/` puts the cursor in.
   expect(box("Find a script").hasAttribute("data-search")).toBe(true);
 });
@@ -114,28 +114,29 @@ test("Scripts: a search kept in the address is there after a reload, and nothing
   expect(await screen.findByText("No scripts match “zzqq”")).toBeTruthy();
   expect((box("Find a script") as HTMLInputElement).value).toBe("zzqq");
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  expect(await screen.findByRole("link", { name: "reminders/send" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "send" })).toBeTruthy();
   expect(query()).toBeNull();
 });
 
 test("Scripts: Esc in the box clears it", async () => {
   show(<Scripts root={root} link={link} editable />);
-  await screen.findByRole("link", { name: "reminders/send" });
+  await screen.findByRole("link", { name: "send" });
   type("Find a script", "invoices");
   fireEvent.keyDown(box("Find a script"), { key: "Escape" });
   expect((box("Find a script") as HTMLInputElement).value).toBe("");
-  expect(screen.getByRole("link", { name: "reminders/send" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "send" })).toBeTruthy();
 });
 
 test("Triggers: found by name, by what they start and by their kind", async () => {
   show(<TriggersWorkbench root={root} link={link} workspacePaused={false} production={false} />);
-  await screen.findByText("reminders/hourly");
+  // In its folder, a trigger shows its own name, its path in its tooltip (#858).
+  await screen.findByTitle("reminders/hourly");
   type("Find a trigger", "chase unpaid");
-  expect(screen.getByText("invoices/paid")).toBeTruthy();
-  expect(screen.queryByText("reminders/hourly")).toBeNull();
+  expect(screen.getByTitle("invoices/paid")).toBeTruthy();
+  expect(screen.queryByTitle("reminders/hourly")).toBeNull();
   type("Find a trigger", "webhok");
-  expect(screen.getByText("intake/form")).toBeTruthy();
-  expect(screen.queryByText("invoices/paid")).toBeNull();
+  expect(screen.getByTitle("intake/form")).toBeTruthy();
+  expect(screen.queryByTitle("invoices/paid")).toBeNull();
   type("Find a trigger", "zzqq");
   expect(screen.getByText("No triggers match “zzqq”")).toBeTruthy();
   expect(query()).toBe("zzqq");

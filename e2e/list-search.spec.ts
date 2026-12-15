@@ -70,35 +70,36 @@ test("Scripts are found by a search with a typo, kept through a reload, and clea
 
   await page.goto(`${L}/scripts`);
   const main = page.locator("main");
-  await expect(main.getByRole("link", { name: "reminders/send" })).toBeVisible();
+  // In its folder, a script shows its own name (#858).
+  await expect(main.getByRole("link", { name: "send", exact: true })).toBeVisible();
   // `/` puts the cursor in the list's own box, not the palette.
   await page.locator("body").press("/");
   const box = page.getByRole("searchbox", { name: "Find a script" });
   await expect(box).toBeFocused();
   await page.keyboard.type("invoce");
-  await expect(main.getByRole("link", { name: "invoices/export" })).toBeVisible();
-  await expect(main.getByRole("link", { name: "reminders/send" })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "export", exact: true })).toBeVisible();
+  await expect(main.getByRole("link", { name: "send", exact: true })).toHaveCount(0);
   await expect(main.getByText("1 of 2")).toBeVisible();
   await expect(page).toHaveURL(/[?&]q=invoce/);
 
   // A reload keeps the search.
   await page.reload();
   await expect(box).toHaveValue("invoce");
-  await expect(main.getByRole("link", { name: "invoices/export" })).toBeVisible();
-  await expect(main.getByRole("link", { name: "reminders/send" })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "export", exact: true })).toBeVisible();
+  await expect(main.getByRole("link", { name: "send", exact: true })).toHaveCount(0);
 
   // Nothing found says so, and Clear shows every script.
   await box.fill("zzqq");
   await expect(main.getByText("No scripts match “zzqq”")).toBeVisible();
   await main.getByRole("button", { name: "Clear" }).click();
-  await expect(main.getByRole("link", { name: "reminders/send" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "send", exact: true })).toBeVisible();
 
   // Esc empties the box.
   await box.fill("reminders");
-  await expect(main.getByRole("link", { name: "invoices/export" })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "export", exact: true })).toHaveCount(0);
   await box.press("Escape");
   await expect(box).toHaveValue("");
-  await expect(main.getByRole("link", { name: "invoices/export" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "export", exact: true })).toBeVisible();
 });
 
 test("a folder is found by its title in the palette and a list, and named by it in the breadcrumb @operate", async ({
@@ -163,7 +164,10 @@ test("a folder is found by its title in the palette and a list, and named by it 
   await page.goto(`${L}/flows`);
   await page.locator("body").press("/");
   await page.keyboard.type("Inventory");
-  await expect(main.getByRole("link", { name: "stockroom/reorder" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "reorder", exact: true })).toHaveAttribute(
+    "title",
+    "stockroom/reorder",
+  );
 
   // The breadcrumb names the folder by its title, with its path in a tooltip, and leads to the
   // Flows tree opened at it.

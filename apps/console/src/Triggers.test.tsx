@@ -63,7 +63,7 @@ test("a trigger named in the address opens, and choosing another changes the add
   expect(await screen.findByRole("button", { name: "Pause this trigger" })).toBeTruthy();
   expect(screen.getByText("schedule trigger")).toBeTruthy();
 
-  fireEvent.click(screen.getByText("inventory/reorder", { selector: "span" }));
+  fireEvent.click(screen.getByTitle("inventory/reorder"));
   expect(new URLSearchParams(location.search).get("trigger")).toBe("inventory/reorder#nightly");
   expect(await screen.findByText("schedule trigger · node nightly")).toBeTruthy();
 });

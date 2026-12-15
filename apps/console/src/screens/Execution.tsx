@@ -9,6 +9,7 @@ import {
   Panel,
   saveText,
 } from "@volvel/ui";
+import { Plug, Table2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
@@ -19,12 +20,13 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { FolderCollection } from "../kit/FolderCollection.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
+import { nameOf } from "../kit/folderTree.ts";
 import { ago, between, count, duration } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { CopyableValue, OneTimeSecret } from "../kit/OneTimeSecret.tsx";
-import { consoleLink, ObjectLink } from "../kit/objects.tsx";
+import { consoleLink, ObjectLink, OwnName } from "../kit/objects.tsx";
 import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
@@ -34,6 +36,8 @@ import {
   Code,
   DraftMark,
   Mono,
+  type NameChip,
+  NameChips,
   OwnershipTag,
   type RunState,
   StatePill,
@@ -206,8 +210,19 @@ export function Scripts({
   const missing = (["resource:write", "run:write", "binding:write"] as const).find(
     (permission) => !may(permission),
   );
-  const reaches = (row: ScriptRow) =>
-    [...row.uses.connections, ...row.uses.tables.map((table) => `table ${table}`)].join(", ");
+  // What a script reaches, as chips: its tables, then its connections (#858).
+  const reaches = (row: ScriptRow): NameChip[] => [
+    ...row.uses.tables.map((name) => ({
+      name,
+      what: "table",
+      icon: <Table2 aria-hidden="true" size={14} />,
+    })),
+    ...row.uses.connections.map((name) => ({
+      name,
+      what: "connection",
+      icon: <Plug aria-hidden="true" size={14} />,
+    })),
+  ];
 
   return (
     <CollectionView<ScriptRow>
@@ -217,6 +232,11 @@ export function Scripts({
         pathOf: (row) => row.path,
         all: list.data?.items,
         noun: ["script", "scripts"],
+        // "2 scripts · 1 draft" (#858).
+        summary: (under) => {
+          const drafts = under.filter((row) => row.draft === true).length;
+          return drafts > 0 ? `${drafts} draft${drafts === 1 ? "" : "s"}` : undefined;
+        },
         link,
         ...(editable
           ? {
@@ -277,11 +297,13 @@ export function Scripts({
           cell: (row) => (
             <span className="flex min-w-0 flex-col">
               <span className="flex min-w-0 items-center gap-2">
+                {/* In its folder, a script shows its own name: the folder row says the rest (#858). */}
                 <Link
                   to={`${link}/scripts/${row.path}`}
+                  {...(nameOf(row.path) !== row.path ? { title: row.path } : {})}
                   className="min-w-0 font-mono text-code text-ink no-underline"
                 >
-                  <Truncate mode="middle">{row.path}</Truncate>
+                  <Truncate mode="middle">{nameOf(row.path)}</Truncate>
                 </Link>
                 <DraftMark
                   draft={row.draft ? (row.deployed === false ? "new" : "changed") : null}
@@ -296,9 +318,12 @@ export function Scripts({
         {
           header: "Uses",
           priority: 3,
-          cell: (row) => (
-            <span className="text-ink-muted">{reaches(row) || "Nothing outside"}</span>
-          ),
+          cell: (row) =>
+            reaches(row).length > 0 ? (
+              <NameChips chips={reaches(row)} />
+            ) : (
+              <span className="text-ink-muted">Nothing outside</span>
+            ),
         },
         {
           header: "Last run",
@@ -1072,11 +1097,16 @@ export function Connections({ root, production = false }: { root: string; produc
             header: "Connection",
             cell: (row) => (
               <span className="inline-flex flex-wrap items-center gap-2">
+                {/* In its folder, its own name: the folder row says the rest (#858). */}
                 {row.arrives ? (
                   // Not deployed here yet: it has no page.
-                  <Code>{row.path}</Code>
+                  <Code>
+                    <OwnName path={row.path} />
+                  </Code>
                 ) : (
-                  <ObjectLink link={consoleLink(root)} kind="connection" path={row.path} />
+                  <ObjectLink link={consoleLink(root)} kind="connection" path={row.path}>
+                    <OwnName path={row.path} />
+                  </ObjectLink>
                 )}
                 {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
                 <DraftMark draft={row.draft} />
@@ -1243,12 +1273,16 @@ export function Variables({ root, editable = false }: { root: string; editable?:
                     to={`${consoleLink(root)}/resources/edit/variable/${row.path}`}
                     className="font-mono text-code text-action"
                   >
-                    {row.path}
+                    <OwnName path={row.path} />
                   </Link>
                 ) : row.arrives ? (
-                  <Code>{row.path}</Code>
+                  <Code>
+                    <OwnName path={row.path} />
+                  </Code>
                 ) : (
-                  <ObjectLink link={consoleLink(root)} kind="variable" path={row.path} />
+                  <ObjectLink link={consoleLink(root)} kind="variable" path={row.path}>
+                    <OwnName path={row.path} />
+                  </ObjectLink>
                 )}
                 {row.draft ? (
                   <DraftMark draft={row.draft} />

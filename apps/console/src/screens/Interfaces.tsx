@@ -1,14 +1,15 @@
-import { Button, Dialog, EmptyState, Notice, TextField } from "@volvel/ui";
+import { Button, Dialog, Notice, TextField } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
+import { CollectionView } from "../kit/CollectionView.tsx";
 import { putDraft } from "../kit/draftApi.ts";
-import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { ago } from "../kit/format.ts";
+import { OwnName } from "../kit/objects.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { DraftMark, Mono, Tag } from "../kit/status.tsx";
-import { Page } from "../ListScreen.tsx";
 import { Link, navigate } from "../router.tsx";
 import { type Listed, slug, slugTyping } from "./builder/data.ts";
 import { NAME_MAX } from "./builder/names.ts";
@@ -55,36 +56,43 @@ export function Interfaces({
   ) : undefined;
 
   return (
-    <Page
-      title="App Builder"
-      description="Apps over this workspace's tables, built without code: tables, cards, charts and forms, where choosing a row in one decides what another shows. A change is saved as you make it, and reaches people only when it is published."
-      action={create}
-    >
-      {editable ? may.line : null}
-      {editable ? null : (
-        <Notice tone="plain">
-          Apps are built in a dev workspace and promoted. Here they can be opened.
-        </Notice>
-      )}
-      <FolderTable<Listed>
+    <>
+      <CollectionView<Listed>
+        title="App Builder"
+        description="Apps over this workspace's tables, built without code: tables, cards, charts and forms, where choosing a row in one decides what another shows. A change is saved as you make it, and reaches people only when it is published."
+        actions={create}
+        toolbar={
+          editable ? (
+            may.line
+          ) : (
+            <Notice tone="plain">
+              Apps are built in a dev workspace and promoted. Here they can be opened.
+            </Notice>
+          )
+        }
         folders={{
           folders,
           pathOf: (row) => row.path,
+          all: list.data?.items,
           noun: ["app", "apps"],
+          // "4 apps · 1 not published" (#858).
+          summary: (under) => {
+            const unpublished = under.filter((row) => !row.deployed).length;
+            return unpublished > 0 ? `${unpublished} not published` : undefined;
+          },
           link,
         }}
-        variant="static"
-        framed
         label="Apps"
         rows={list.data?.items}
         error={list.error}
         onRetry={list.reload}
+        loading={!list.data && !list.error}
         rowKey={(row) => row.path}
-        empty={
-          <EmptyState title="No apps made here yet" action={create}>
-            Make one over a table of this workspace. Tables are under Data.
-          </EmptyState>
-        }
+        empty={{
+          title: "No apps made here yet",
+          text: "Make one over a table of this workspace. Tables are under Data.",
+          ...(create ? { action: create } : {}),
+        }}
         columns={[
           {
             header: "App",
@@ -97,7 +105,10 @@ export function Interfaces({
                 ) : (
                   <span className="font-medium">{row.title}</span>
                 )}
-                <code className="font-mono text-code break-all text-ink-muted">{row.path}</code>
+                {/* In its folder, its own name: the folder row says the rest (#858). */}
+                <code className="font-mono text-code break-all text-ink-muted">
+                  <OwnName path={row.path} />
+                </code>
               </span>
             ),
           },
@@ -313,7 +324,7 @@ export function Interfaces({
           </div>
         </form>
       </Dialog>
-    </Page>
+    </>
   );
 }
 

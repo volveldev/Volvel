@@ -1,7 +1,6 @@
 import {
   Button,
   checkValue,
-  EmptyState,
   type JsonSchema,
   Kbd,
   Notice,
@@ -20,18 +19,19 @@ import { CodeEditor, type CodeEditorHandle, type Marker } from "../editor/CodeEd
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { inputErrors, withoutMasked } from "../InputDialog.tsx";
+import { CollectionView } from "../kit/CollectionView.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
-import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { startPathIn } from "../kit/folderTree.ts";
 import { keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
-import { ProductionNotice } from "../kit/objects.tsx";
+import { OwnName, ProductionNotice } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
@@ -41,7 +41,6 @@ import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts"
 import { SchemaReading } from "../kit/SchemaReading.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
 import { DraftMark, StatePill } from "../kit/status.tsx";
-import { Page } from "../ListScreen.tsx";
 import { usePreference } from "../prefs.ts";
 import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
@@ -1446,10 +1445,10 @@ export function Extensions({
   const error = resources.error ?? drafts.error;
   const folders = useFolders(root, "connector,trigger_source", editable);
   return (
-    <Page
+    <CollectionView<ExtensionRow>
       title="Extensions"
       description="Connectors and trigger sources of this workspace's own. A connector says how a kind of connection reaches an outside system. A trigger source stands between the outside and what a trigger starts."
-      action={
+      actions={
         editable ? (
           <span className="flex gap-2">
             <Button onClick={() => navigate(`${link}/extensions/trigger_source/new`)}>
@@ -1461,83 +1460,73 @@ export function Extensions({
           </span>
         ) : undefined
       }
-    >
-      {error ? <Notice tone="danger">{error.message}</Notice> : null}
-      {resources.data && drafts.data ? (
-        <FolderTable<ExtensionRow>
-          folders={{
-            folders,
-            pathOf: (row) => row.path,
-            noun: ["extension", "extensions"],
-            link,
-            ...(editable
-              ? {
-                  newHere: [
-                    {
-                      label: "New connector here",
-                      start: (folder) =>
-                        navigate(
-                          `${link}/extensions/connector/new?in=${encodeURIComponent(folder)}`,
-                        ),
-                    },
-                    {
-                      label: "New trigger source here",
-                      start: (folder) =>
-                        navigate(
-                          `${link}/extensions/trigger_source/new?in=${encodeURIComponent(folder)}`,
-                        ),
-                    },
-                  ],
-                }
-              : {}),
-          }}
-          variant="static"
-          framed
-          label="Extensions"
-          rows={[...rows.values()].sort((a, b) => a.path.localeCompare(b.path))}
-          rowKey={(row) => row.path}
-          empty={
-            <EmptyState title="No extensions yet">
-              HTTP and mail connections need none. Write a connector when an outside system wants
-              more than an address and a key, and a trigger source when a sender signs its requests
-              in a way of its own, or has to be asked what is new.
-            </EmptyState>
-          }
-          columns={[
-            {
-              header: "Extension",
-              cell: (row) => (
-                <Link
-                  to={`${link}/${CODE_KINDS[row.kind].edit}/${row.path}`}
-                  className="font-mono text-code text-action"
-                >
-                  {row.path}
-                </Link>
-              ),
-            },
-            {
-              header: "What it is",
-              priority: 3,
-              cell: (row) => <DraftText root={root} row={row} part="detail" />,
-            },
-            {
-              header: "What it does",
-              priority: 2,
-              cell: (row) => (
-                <span className="text-ink-muted">
-                  <DraftText root={root} row={row} part="description" />
-                </span>
-              ),
-            },
-            {
-              header: "State",
-              cell: (row) => <StatePill state={row.state} />,
-            },
-          ]}
-        />
-      ) : error ? null : (
-        <Loading />
-      )}
-    </Page>
+      folders={{
+        folders,
+        pathOf: (row) => row.path,
+        noun: ["extension", "extensions"],
+        link,
+        ...(editable
+          ? {
+              newHere: [
+                {
+                  label: "New connector here",
+                  start: (folder) =>
+                    navigate(`${link}/extensions/connector/new?in=${encodeURIComponent(folder)}`),
+                },
+                {
+                  label: "New trigger source here",
+                  start: (folder) =>
+                    navigate(
+                      `${link}/extensions/trigger_source/new?in=${encodeURIComponent(folder)}`,
+                    ),
+                },
+              ],
+            }
+          : {}),
+      }}
+      label="Extensions"
+      rows={
+        resources.data && drafts.data
+          ? [...rows.values()].sort((a, b) => a.path.localeCompare(b.path))
+          : undefined
+      }
+      error={error}
+      rowKey={(row) => row.path}
+      empty={{
+        title: "No extensions yet",
+        text: "HTTP and mail connections need none. Write a connector when an outside system wants more than an address and a key, and a trigger source when a sender signs its requests in a way of its own, or has to be asked what is new.",
+      }}
+      columns={[
+        {
+          header: "Extension",
+          cell: (row) => (
+            <Link
+              to={`${link}/${CODE_KINDS[row.kind].edit}/${row.path}`}
+              className="font-mono text-code text-action"
+            >
+              <OwnName path={row.path} />
+            </Link>
+          ),
+        },
+        {
+          header: "What it is",
+          priority: 3,
+          cell: (row) => <DraftText root={root} row={row} part="detail" />,
+        },
+        {
+          header: "What it does",
+          priority: 2,
+          cell: (row) => (
+            <span className="text-ink-muted">
+              <DraftText root={root} row={row} part="description" />
+            </span>
+          ),
+        },
+        {
+          header: "State",
+          cell: (row) => <StatePill state={row.state} />,
+        },
+      ]}
+    />
   );
 }

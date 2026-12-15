@@ -45,9 +45,9 @@ afterEach(() => {
 
 test("a flow that is only a draft opens in the editor, where it can be seen (FLW-12)", async () => {
   show(<Flows root={root} link={link} editable />);
-  const draftOnly = await screen.findByRole("link", { name: "orders/new" });
+  const draftOnly = await screen.findByRole("link", { name: "new" });
   expect(draftOnly.getAttribute("href")).toBe(`${link}/flows/edit/orders/new`);
-  expect(screen.getByRole("link", { name: "orders/sync" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "sync" }).getAttribute("href")).toBe(
     `${link}/flows/orders/sync`,
   );
 });
@@ -69,14 +69,14 @@ test("every kind of start, and a retry, has words to be shown by (FLW-17)", () =
 test("the search forgives a typo, and keeps the list's own order (#733)", async () => {
   history.replaceState(null, "", "/?q=ordr%2Fsnyc");
   show(<Flows root={root} link={link} editable />);
-  expect(await screen.findByRole("link", { name: "orders/sync" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "orders/new" })).toBeNull();
+  expect(await screen.findByRole("link", { name: "sync" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "new" })).toBeNull();
   // A word both share keeps both, in the list's order.
   history.replaceState(null, "", "/?q=ordrs");
   cleanup();
   show(<Flows root={root} link={link} editable />);
-  const sync = await screen.findByRole("link", { name: "orders/sync" });
-  const made = screen.getByRole("link", { name: "orders/new" });
+  const sync = await screen.findByRole("link", { name: "sync" });
+  const made = screen.getByRole("link", { name: "new" });
   expect(sync.compareDocumentPosition(made) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 

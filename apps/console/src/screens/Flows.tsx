@@ -31,6 +31,7 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { Current } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
+import { nameOf } from "../kit/folderTree.ts";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, HeadNote, Inspector, KeyValues, Panel } from "../kit/layout.tsx";
@@ -106,6 +107,17 @@ export function Flows({
         pathOf: (row) => row.path,
         all: list.data?.items,
         noun: ["flow", "flows"],
+        // How the flows in a closed folder start: "1 flow · event, by hand" (#858).
+        summary: (under) => {
+          const ways = [
+            ...new Set(
+              under.flatMap((row) =>
+                row.starts.map((one) => (STARTED_BY[one.type] ?? one.type).toLowerCase()),
+              ),
+            ),
+          ];
+          return ways.length > 0 ? ways.join(", ") : undefined;
+        },
         link,
         ...(editable
           ? {
@@ -176,11 +188,13 @@ export function Flows({
           wide: true,
           cell: (row) => (
             <span className="flex min-w-0 flex-col">
+              {/* In its folder, a flow shows its own name: the folder row says the rest (#858). */}
               <Link
                 to={flowPage(link, row, editable)}
+                {...(nameOf(row.path) !== row.path ? { title: row.path } : {})}
                 className="min-w-0 font-mono text-code text-ink no-underline"
               >
-                <Truncate mode="middle">{row.path}</Truncate>
+                <Truncate mode="middle">{nameOf(row.path)}</Truncate>
               </Link>
               <span className="truncate text-meta text-ink-subtle">
                 {row.description || "No description"}

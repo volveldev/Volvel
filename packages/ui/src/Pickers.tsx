@@ -1,10 +1,12 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { iconClassesOf } from "./Button.tsx";
 
 export interface SegmentOption<Value extends string> {
   value: Value;
   label: string;
+  /** An icon drawn before the label, hidden from screen readers: Your order's and A–Z's (#858). */
+  icon?: ReactNode;
   /** A count shown after the label, such as how many are in that state. */
   count?: number;
   disabled?: boolean;
@@ -53,6 +55,7 @@ export function SegmentedControl<Value extends string>({
               onChange={() => onChange(option.value)}
               className="sr-only"
             />
+            {option.icon}
             {option.label}
             {option.count !== undefined ? (
               <span className="text-meta text-ink-muted tabular-nums">{option.count}</span>

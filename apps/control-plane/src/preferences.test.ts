@@ -102,6 +102,13 @@ describe("a member's own settings", () => {
       (await alice.put("/me/preferences/operator.strip", { value: { hidden: tenant } })).status,
     ).toBe(204);
     expect((await alice.put("/me/preferences/seen:Runs", { value: true })).status).toBe(400);
+    // A folder list's order, Your order or A–Z, kept per list (#858).
+    expect((await alice.put("/me/preferences/folders.order:scripts", { value: "az" })).status).toBe(
+      204,
+    );
+    expect((await alice.put("/me/preferences/folders.order:Scripts", { value: "az" })).status).toBe(
+      400,
+    );
   });
 });
 

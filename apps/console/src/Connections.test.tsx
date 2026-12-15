@@ -367,7 +367,10 @@ test("WLK-17a: at a phone's width the health, used-by and kind cells keep room, 
   }
   const health = document.querySelector("[data-health]");
   expect(health?.className).toContain("min-w-0");
-  const kind = screen.getAllByText("HTTP")[0]?.closest("td")?.firstElementChild;
+  const kind = screen
+    .getAllByText("HTTP")[0]
+    ?.closest("td")
+    ?.querySelector(".vx-fold-body")?.firstElementChild;
   expect(kind?.className).toContain("whitespace-nowrap");
 });
 

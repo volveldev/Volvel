@@ -219,3 +219,108 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
 :root[data-moving-slot="se"] * {
   cursor: nwse-resize !important;
 }
+
+/*
+ * A folder list (#858, board 4). A row's actions (its drag handle and ⋯) show on hover and on
+ * focus; on a screen with no hover, always.
+ */
+.vx-row-strip {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+tr:hover .vx-row-strip,
+tr:focus-within .vx-row-strip,
+tr[data-dragging] .vx-row-strip,
+tr:has(.vx-row-strip [aria-expanded="true"]) .vx-row-strip {
+  opacity: 1;
+}
+@media (hover: none) {
+  .vx-row-strip {
+    opacity: 1;
+  }
+}
+/*
+ * A folder opens over 180 ms, easing out: each row's cells grow from nothing to their height (one
+ * grid row, 0fr to 1fr, so nothing is measured), and what they hold fades in and rises 4 px, 20 ms
+ * apart for the first 8 rows. It closes over 140 ms, easing in, all at once. At rest a cell's box
+ * draws nothing. Under reduced motion none of it plays (tokens.css stops every animation).
+ */
+.vx-fold,
+.vx-fold-body {
+  display: contents;
+}
+.vx-fold-in > td,
+.vx-fold-out > td {
+  overflow: hidden;
+}
+.vx-fold-in > td > .vx-fold,
+.vx-fold-out > td > .vx-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.vx-fold-in > td > .vx-fold > .vx-fold-body,
+.vx-fold-out > td > .vx-fold > .vx-fold-body {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+}
+.vx-fold-in > td {
+  animation: vx-fold-pad-in 180ms var(--ease-out) both;
+}
+.vx-fold-in > td > .vx-fold {
+  animation: vx-fold-grow-in 180ms var(--ease-out) both;
+}
+.vx-fold-in > td > .vx-fold > .vx-fold-body {
+  animation: vx-fold-rise 180ms var(--ease-out) both;
+  animation-delay: calc(var(--vx-stagger, 0) * 20ms);
+}
+.vx-fold-out > td {
+  animation: vx-fold-pad-out 140ms var(--ease-in) both;
+}
+.vx-fold-out > td > .vx-fold {
+  animation: vx-fold-grow-out 140ms var(--ease-in) both;
+}
+.vx-fold-out > td > .vx-fold > .vx-fold-body {
+  animation: vx-fold-fade-out 140ms var(--ease-in) both;
+}
+.vx-fold-out {
+  border-bottom-color: transparent;
+}
+@keyframes vx-fold-pad-in {
+  from {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+@keyframes vx-fold-grow-in {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes vx-fold-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes vx-fold-pad-out {
+  to {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+@keyframes vx-fold-grow-out {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes vx-fold-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-row-strip {
+    transition: none;
+  }
+}

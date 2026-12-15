@@ -6,6 +6,7 @@ import {
   folderLabel,
   folderTree,
   folderWords,
+  movedOrder,
   NO_FOLDERS,
   phonePath,
   startPathIn,
@@ -104,6 +105,78 @@ describe("the folders of a kind's screen (#764)", () => {
       sorted: true,
     });
     expect(shape(tree)).toEqual(["[inventory] 2", "  inventory/low", "  inventory/check"]);
+  });
+
+  test("A–Z sorts each folder by name, folders first, by title, and the top too (#858)", () => {
+    const facts = folderFacts(
+      [
+        info("stock", { title: "Zebra", order: ["reorder", "audit"] }),
+        info("billing", { title: "Accounts", order: ["send"] }),
+        info("stock/orders", { title: "Orders" }),
+        info("stock/alerts", { title: "Alerts" }),
+      ],
+      undefined,
+    );
+    const shown = rows(
+      "stock/reorder",
+      "stock/audit",
+      "stock/orders/place",
+      "stock/alerts/low",
+      "billing/send",
+      "billing/chase",
+      "top-b",
+      "top-a",
+    );
+    expect(shape(folderTree(shown, pathOf, facts, { order: "az" }))).toEqual([
+      "[Accounts] 2",
+      "  billing/chase",
+      "  billing/send",
+      "[Zebra] 4",
+      "  [Alerts] 1",
+      "    stock/alerts/low",
+      "  [Orders] 1",
+      "    stock/orders/place",
+      "  stock/audit",
+      "  stock/reorder",
+      "top-a",
+      "top-b",
+    ]);
+    // Your order keeps the folders' `order:` and the screen's order at the top.
+    expect(shape(folderTree(shown, pathOf, facts, { order: "yours" }))).toEqual([
+      "[Accounts] 2",
+      "  billing/send",
+      "  billing/chase",
+      "[Zebra] 4",
+      "  [Alerts] 1",
+      "    stock/alerts/low",
+      "  [Orders] 1",
+      "    stock/orders/place",
+      "  stock/reorder",
+      "  stock/audit",
+      "top-b",
+      "top-a",
+    ]);
+  });
+
+  test("a folder holds every item it has, at any depth, for its summary (#858)", () => {
+    const tree = folderTree(rows("a/one"), pathOf, NO_FOLDERS, {
+      all: rows("a/one", "a/two", "a/b/three"),
+    });
+    expect(tree.folders[0]?.under.map(pathOf)).toEqual(["a/one", "a/two", "a/b/three"]);
+  });
+
+  test("a name moved in a list takes the places the list's names had in order:, others stay (#858)", () => {
+    // The folder's order names a flow (`sync`) the Scripts list does not show.
+    expect(movedOrder(["sync", "low", "check"], ["low", "check"], "low", 1)).toEqual([
+      "sync",
+      "check",
+      "low",
+    ]);
+    // Names the order leaves out come after it, as shown, and are written once moved.
+    expect(movedOrder(["orders"], ["low", "check"], "low", 1)).toEqual(["orders", "check", "low"]);
+    expect(movedOrder(null, ["a", "b", "c"], "c", 0)).toEqual(["c", "a", "b"]);
+    // A move nowhere changes nothing.
+    expect(movedOrder(["a", "b"], ["a", "b"], "a", 0)).toEqual(["a", "b"]);
   });
 
   test("a folder without a title is named by the last part of its path", () => {

@@ -444,6 +444,11 @@ html[data-theme="dark"] {
   transition-duration: 180ms;
   transition-timing-function: var(--ease-out);
 }
+/* A folder's chevron turning as it opens and closes (#858): 150 ms. */
+@utility motion-turn {
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
 @utility motion-slow {
   transition-duration: 240ms;
   transition-timing-function: var(--ease-out);

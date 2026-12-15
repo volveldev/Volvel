@@ -13,7 +13,8 @@ import { type CSSProperties, type ReactNode, useEffect, useId, useState } from "
 import { api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { useMay, useNeeds } from "../kit/Can.tsx";
-import { countWords, foldersAbove, phonePath } from "../kit/folderTree.ts";
+import { FolderTools } from "../kit/FolderTable.tsx";
+import { countWords, type FolderOrder, foldersAbove, phonePath } from "../kit/folderTree.ts";
 import { counted, fullTime, soonWords } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips } from "../kit/layout.tsx";
@@ -45,6 +46,7 @@ import {
   pipelineNeedsAttention,
   pipelineRows,
 } from "../pipelines/pipelineRows.ts";
+import { usePreference } from "../prefs.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 
@@ -52,6 +54,7 @@ type PipelineFilter = "all" | "attention" | "drafts";
 
 /** A pipeline's key in the address (`?open=`): its path, and `~` for the models in none. */
 const keyOf = (row: PipelineRow) => row.folder || "~";
+const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 /** A pipeline's path, as the resources' paths are written. */
 const PIPELINE_PATH = new RegExp(PATH_PATTERN);
@@ -187,13 +190,33 @@ export function Pipelines({
           .slice(0, -1)
           .reverse()
           .find((above) => known.has(above));
+  const titles = new Map((graph.data?.pipelines ?? []).map((one) => [one.path, one.title ?? null]));
+  // Your order | A–Z, as on every folder list (#858): A–Z sorts each level by name, for this
+  // person only.
+  const [kept, keep] = usePreference<string>("folders.order:pipelines", "yours");
+  const order: FolderOrder = kept === "az" ? "az" : "yours";
+  const nameOfRow = (row: PipelineRow) => titles.get(row.folder) || folderName(row.folder);
   const childrenOf = (folder: string | undefined) =>
     nested
       .filter((row) => parentRow(row.folder) === folder)
       // The models in no pipeline come last, as the items at the top of every kind's list do.
-      .sort((a, b) => (a.folder === "" ? 1 : 0) - (b.folder === "" ? 1 : 0));
-  const titles = new Map((graph.data?.pipelines ?? []).map((one) => [one.path, one.title ?? null]));
+      .sort(
+        (a, b) =>
+          (a.folder === "" ? 1 : 0) - (b.folder === "" ? 1 : 0) ||
+          (order === "az" ? byName.compare(nameOfRow(a), nameOfRow(b)) : 0),
+      );
   const isOpen = (key: string) => opened.has(key) || (found.has(key) && !shut.has(key));
+  // Expand all and Collapse all, the one button that says what it will do next (#858).
+  const anyClosed = nested.some((row) => !isOpen(keyOf(row)));
+  const openAll = (open: boolean) => {
+    if (open) {
+      setShut(new Set());
+      setOpen(nested.map(keyOf).join(",") || undefined);
+    } else {
+      setShut(new Set(found));
+      setOpen(undefined);
+    }
+  };
   const toggle = (key: string) => {
     if (isOpen(key)) {
       if (found.has(key)) setShut(new Set([...shut, key]));
@@ -313,6 +336,17 @@ export function Pipelines({
                     },
                   ]}
                 />
+                {items && nested.length > 0 ? (
+                  <span className="ms-auto">
+                    <FolderTools
+                      order={order}
+                      onOrder={(next) => keep(next === "yours" ? undefined : next)}
+                      anyClosed={anyClosed}
+                      onAll={openAll}
+                      label="Pipelines"
+                    />
+                  </span>
+                ) : null}
               </div>
               {unknown && runner.error ? (
                 <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />

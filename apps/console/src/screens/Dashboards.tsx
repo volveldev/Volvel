@@ -25,10 +25,11 @@ import { ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
 import { useHelpTopic } from "../help/store.ts";
 import { useNeeds } from "../kit/Can.tsx";
+import { CollectionView } from "../kit/CollectionView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { isDraftClash, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useEvery } from "../kit/every.ts";
-import { FolderTable, useFolders } from "../kit/FolderTable.tsx";
+import { useFolders } from "../kit/FolderTable.tsx";
 import { useHistory } from "../kit/history.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -188,94 +189,89 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
     </Button>
   ) : undefined;
   return (
-    <Page
+    <CollectionView<ListRow>
       title="Dashboards"
       description="Questions asked of this workspace's tables, and their answers drawn: figures, charts, tables and pivots. Build a question from menus, use a query the workspace keeps, or write SQL. Everyone who looks at a dashboard sees the rows they may read."
-      {...(action ? { action } : {})}
-    >
-      {may.line}
-      {list.error ? (
-        <ErrorState what="dashboards" error={list.error} onRetry={list.reload} />
-      ) : !list.data || (drafts.loading && !drafts.data && !drafts.error) ? (
-        <Loading what="dashboards" />
-      ) : (
-        <FolderTable<ListRow>
-          folders={{
-            folders,
-            // A member's own dashboard has no path: it is in no folder.
-            pathOf: (row) => (row.kind === "resource" ? (row.path ?? "") : ""),
-            noun: ["dashboard", "dashboards"],
-            link,
-          }}
-          variant="static"
-          framed
-          label="Dashboards"
-          rows={withDrafts(list.data.items, drafts.data?.items ?? [])}
-          rowKey={(row) => row.id}
-          empty={
-            <EmptyState title="No dashboards yet" action={action}>
-              {mayCreate
-                ? "Make one to keep an eye on the tables you care about."
-                : "Making one takes the dashboard:write permission, which your role does not have here. Ask whoever manages roles in this tenant."}
-            </EmptyState>
-          }
-          columns={[
-            {
-              header: "Dashboard",
-              cell: (row) => (
-                <span className="flex min-w-0 flex-col">
-                  <span className="inline-flex flex-wrap items-center gap-2">
-                    <Link
-                      to={
-                        row.kind === "resource" && row.path
-                          ? resourceAddress(link, row.path)
-                          : `${link}/dashboards/${row.id}`
-                      }
-                      className="font-medium text-action"
-                    >
-                      {row.title}
-                    </Link>
-                    {row.kind === "resource" ? <Tag>Resource</Tag> : null}
-                    <DraftMark draft={row.draft} />
-                  </span>
-                  {row.renamedFrom ? (
-                    <span className="text-meta text-ink-muted">
-                      Renamed from {row.renamedFrom}, once deployed.
-                    </span>
-                  ) : null}
-                  {row.description ? (
-                    <span className="text-meta text-ink-muted">{row.description}</span>
-                  ) : null}
+      actions={action}
+      toolbar={may.line}
+      folders={{
+        folders,
+        // A member's own dashboard has no path: it is in no folder.
+        pathOf: (row) => (row.kind === "resource" ? (row.path ?? "") : ""),
+        noun: ["dashboard", "dashboards"],
+        link,
+      }}
+      label="Dashboards"
+      rows={
+        list.data && !(drafts.loading && !drafts.data && !drafts.error)
+          ? withDrafts(list.data.items, drafts.data?.items ?? [])
+          : undefined
+      }
+      error={list.error}
+      onRetry={list.reload}
+      rowKey={(row) => row.id}
+      empty={{
+        title: "No dashboards yet",
+        text: mayCreate
+          ? "Make one to keep an eye on the tables you care about."
+          : "Making one takes the dashboard:write permission, which your role does not have here. Ask whoever manages roles in this tenant.",
+        ...(action ? { action } : {}),
+      }}
+      columns={[
+        {
+          header: "Dashboard",
+          cell: (row) => (
+            <span className="flex min-w-0 flex-col">
+              <span className="inline-flex flex-wrap items-center gap-2">
+                <Link
+                  to={
+                    row.kind === "resource" && row.path
+                      ? resourceAddress(link, row.path)
+                      : `${link}/dashboards/${row.id}`
+                  }
+                  className="font-medium text-action"
+                >
+                  {row.title}
+                </Link>
+                {row.kind === "resource" ? <Tag>Resource</Tag> : null}
+                <DraftMark draft={row.draft} />
+              </span>
+              {row.renamedFrom ? (
+                <span className="text-meta text-ink-muted">
+                  Renamed from {row.renamedFrom}, once deployed.
                 </span>
-              ),
-            },
-            {
-              header: "Whose",
-              priority: 2,
-              cell: (row) =>
-                row.kind === "resource" ? "The workspace's" : row.mine ? "Yours" : row.owner,
-            },
-            {
-              header: "Seen by",
-              priority: 3,
-              cell: (row) =>
-                row.kind === "resource" || row.shared ? (
-                  "Everyone here"
-                ) : row.sharedWith && row.sharedWith.length > 0 ? (
-                  row.sharedWith.map((group) => group.name).join(", ")
-                ) : (
-                  <span className="text-ink-muted">Only you</span>
-                ),
-            },
-            {
-              header: "Changed",
-              priority: 3,
-              cell: (row) => (row.draft === "new" ? "" : <Time value={row.updatedAt} mode="ago" />),
-            },
-          ]}
-        />
-      )}
-    </Page>
+              ) : null}
+              {row.description ? (
+                <span className="text-meta text-ink-muted">{row.description}</span>
+              ) : null}
+            </span>
+          ),
+        },
+        {
+          header: "Whose",
+          priority: 2,
+          cell: (row) =>
+            row.kind === "resource" ? "The workspace's" : row.mine ? "Yours" : row.owner,
+        },
+        {
+          header: "Seen by",
+          priority: 3,
+          cell: (row) =>
+            row.kind === "resource" || row.shared ? (
+              "Everyone here"
+            ) : row.sharedWith && row.sharedWith.length > 0 ? (
+              row.sharedWith.map((group) => group.name).join(", ")
+            ) : (
+              <span className="text-ink-muted">Only you</span>
+            ),
+        },
+        {
+          header: "Changed",
+          priority: 3,
+          cell: (row) => (row.draft === "new" ? "" : <Time value={row.updatedAt} mode="ago" />),
+        },
+      ]}
+    />
   );
 }
 

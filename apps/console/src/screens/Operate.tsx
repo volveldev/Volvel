@@ -19,6 +19,7 @@ import { type CollectionColumn, CollectionView } from "../kit/CollectionView.tsx
 import { Current } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
+import { nameOf } from "../kit/folderTree.ts";
 import { ago, stamp } from "../kit/format.ts";
 import { FilterChips, HeadNote, Inspector, KeyValues, NextStep } from "../kit/layout.tsx";
 import { triggerKey } from "../kit/objects.tsx";
@@ -380,8 +381,12 @@ export function TriggersWorkbench({
       wide: true,
       cell: (row) => (
         <span className="flex min-w-0 flex-col">
-          <span className="flex min-w-0 font-mono text-code">
-            <Truncate mode="middle">{row.path}</Truncate>
+          {/* In its folder, its own name: the folder row says the rest (#858). */}
+          <span
+            className="flex min-w-0 font-mono text-code"
+            {...(nameOf(row.path) !== row.path ? { title: row.path } : {})}
+          >
+            <Truncate mode="middle">{nameOf(row.path)}</Truncate>
             {row.node ? <span className="shrink-0 text-ink-subtle">#{row.node}</span> : null}
           </span>
           <span className="text-meta text-ink-subtle">
