@@ -237,8 +237,8 @@ test("a folder is found by its title in All resources' search and in the palette
 test("Move inventory to stock: the review lists the flow and the lines of src/scripts.ts, one deploy moves it, and the old address opens the new folder @fernhill @builder", async () => {
   await page.goto(`${L}/resources/f/inventory`);
   await main().getByRole("button", { name: "Actions for the folder inventory" }).click();
-  await page.getByRole("menuitem", { name: "Move…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Move inventory" });
+  await page.getByRole("menuitem", { name: /^Move or rename…/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Move or rename inventory" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("stock");
   await expect(dialog.getByText("New path:")).toContainText("stock");
   const review = dialog.getByTestId("move-review");

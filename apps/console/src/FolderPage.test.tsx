@@ -277,17 +277,14 @@ test("New folder asks for a name and a title, and saves a draft folder file", as
   );
 });
 
-test("a folder's ⋯ has its actions, the destructive ones last", async () => {
+test("a folder's ⋯ has five actions at most, and Delete folder last says what goes with it (#859)", async () => {
   show(<FolderPage root={root} link={link} path="inventory" editable />);
   fireEvent.click(await screen.findByRole("button", { name: "Actions for the folder inventory" }));
   const items = (await screen.findAllByRole("menuitem")).map((one) => one.textContent);
   expect(items).toEqual([
-    "Edit details…",
-    "Edit icon…",
-    "Move…",
-    "Rename…",
-    "Remove title and description",
-    "Delete folder and everything in it…",
+    "Edit folder…Title, description, icon, order",
+    "Move or rename…inventory",
+    "Delete folder…1 flow, 3 scripts, 1 event",
   ]);
 });
 

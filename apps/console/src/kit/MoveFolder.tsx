@@ -129,7 +129,8 @@ export function MoveFolder({
   /** The workspace's console address. */
   link: string;
   from?: string | undefined;
-  mode?: "move" | "rename";
+  /** What the title says: Move, Rename, or both, as a folder's ⋯ offers it (#859). */
+  mode?: "move" | "rename" | "both";
   onClose: () => void;
   onMoved?: ((to: string) => void) | undefined;
 }) {
@@ -219,7 +220,7 @@ export function MoveFolder({
   if (parent !== "" && !options.some((one) => one.value === parent)) {
     options.push({ value: parent, label: parent });
   }
-  const label = mode === "rename" ? "Rename" : "Move";
+  const label = mode === "rename" ? "Rename" : mode === "both" ? "Move or rename" : "Move";
   return (
     <Dialog
       open={open}

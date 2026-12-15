@@ -262,6 +262,17 @@ export function movedOrder(
   return whole.map((one) => (shown.has(one) ? (next[at++] as string) : one));
 }
 
+/**
+ * A folder's whole order after some of its names are put in a new order (#859): the names of one
+ * kind, ordered on their own. Each of them takes a place one of them had, in the new order. The
+ * other names keep their places.
+ */
+export function orderWithin(whole: readonly string[], next: readonly string[]): string[] {
+  const shown = new Set(next);
+  let at = 0;
+  return whole.map((one) => (shown.has(one) ? (next[at++] as string) : one));
+}
+
 /** Where the folder lists of this tab keep which folders are closed (#858): forgotten on sign-out. */
 export const FOLDERS_KEPT = "vx-folders:";
 
