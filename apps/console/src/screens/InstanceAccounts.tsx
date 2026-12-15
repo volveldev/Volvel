@@ -8,9 +8,10 @@ import { ListCollection } from "../kit/ListCollection.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { KeyValues, SectionLabel } from "../kit/layout.tsx";
 import { ObjectPage } from "../kit/ObjectPage.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { ListScreen, RemoveButton } from "../ListScreen.tsx";
+import { ListScreen, RemoveButton, removeItem } from "../ListScreen.tsx";
 import { Link, match, navigate } from "../router.tsx";
 import { type KeyRow, keyColumns, keyExpiryField, newKeyBody, showNewKey } from "./Account.tsx";
 import { NotFound } from "./NotFound.tsx";
@@ -249,14 +250,19 @@ function InstanceAccountPage({ id }: { id: string }) {
               }}
               rowActions={(row, reload) =>
                 row.revokedAt ? null : (
-                  <RemoveButton
-                    label="Revoke"
-                    confirm={`Revoke the key "${row.name}"?`}
-                    run={() => api.delete(`${keys}/${row.id}`)}
-                    onDone={() => {
-                      reload();
-                      account.reload();
-                    }}
+                  <RowStrip
+                    label={row.name}
+                    menu={[
+                      removeItem({
+                        label: "Revoke",
+                        confirm: `Revoke the key "${row.name}"?`,
+                        run: () => api.delete(`${keys}/${row.id}`),
+                        onDone: () => {
+                          reload();
+                          account.reload();
+                        },
+                      }),
+                    ]}
                   />
                 )
               }
@@ -414,15 +420,25 @@ function TenantsLetIn({
             },
             {
               header: "",
+              align: "end",
+              // End access is in the ⋯, which shows on hover and on focus (#860).
               cell: (row) => (
-                <fieldset disabled={!mayEnd} className="contents">
-                  <RemoveButton
-                    label="End access"
-                    confirm={`End ${account.name}'s access to ${row.tenant.name} now?`}
-                    run={() => api.delete(`/tenants/${row.tenant.id}/access-grants/${row.id}`)}
-                    onDone={onChanged}
-                  />
-                </fieldset>
+                <RowActionsCell>
+                  <fieldset disabled={!mayEnd} className="contents">
+                    <RowStrip
+                      label={row.tenant.name}
+                      menu={[
+                        removeItem({
+                          label: "End access",
+                          confirm: `End ${account.name}'s access to ${row.tenant.name} now?`,
+                          run: () =>
+                            api.delete(`/tenants/${row.tenant.id}/access-grants/${row.id}`),
+                          onDone: onChanged,
+                        }),
+                      ]}
+                    />
+                  </fieldset>
+                </RowActionsCell>
               ),
             },
           ]}

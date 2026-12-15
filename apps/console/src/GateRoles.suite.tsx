@@ -286,6 +286,8 @@ const FAMILIES: Family[] = [
   {
     family: "Connection groups: Remove a member",
     control: "Remove",
+    // In the row's ⋯ (#860).
+    role: "menuitem",
     route: "DELETE connection-group-members (connection:write at the workspace)",
     scopes: WORKSPACE,
     serves: (has) => has("connection:write"),

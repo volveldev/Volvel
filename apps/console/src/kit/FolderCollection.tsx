@@ -125,8 +125,6 @@ export function FolderCollection<Row>({
   const allColumns = useRowActionColumns<Row>(columns, rowActions, {
     can,
     reload: list.reload,
-    // A row's actions are a strip that shows on hover and on focus (#860).
-    strip: true,
   });
   const createButton = create ? (
     <Button

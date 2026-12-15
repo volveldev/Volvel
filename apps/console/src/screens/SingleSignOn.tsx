@@ -27,6 +27,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Stepper } from "../kit/layout.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { SecretField } from "../kit/SecretField.tsx";
 import { Mono, StatePill, Tag } from "../kit/status.tsx";
@@ -1263,27 +1264,36 @@ function People({ root }: { root: string }) {
           },
           {
             header: "",
+            align: "end",
+            // Untie is in the ⋯, which shows on hover and on focus (#860).
             cell: (row) => (
-              <Button
-                onClick={async () => {
-                  const sure = await ask.confirm({
-                    title: `Untie ${row.email ?? row.subject}?`,
-                    text: "For when this person's identity at the provider was replaced. Their next sign-in ties them again by email, under the rules of a first sign-in.",
-                    action: "Untie",
-                    danger: true,
-                  });
-                  if (!sure) return;
-                  try {
-                    await api.delete(`${root}/links/${row.id}`);
-                    notify.success("Untied. Their next sign-in ties them again by email.");
-                    list.reload();
-                  } catch (error) {
-                    notify.error(error);
-                  }
-                }}
-              >
-                Untie
-              </Button>
+              <RowActionsCell>
+                <RowStrip
+                  label={row.email ?? row.subject}
+                  menu={[
+                    {
+                      label: "Untie",
+                      danger: true,
+                      onSelect: async () => {
+                        const sure = await ask.confirm({
+                          title: `Untie ${row.email ?? row.subject}?`,
+                          text: "For when this person's identity at the provider was replaced. Their next sign-in ties them again by email, under the rules of a first sign-in.",
+                          action: "Untie",
+                          danger: true,
+                        });
+                        if (!sure) return;
+                        try {
+                          await api.delete(`${root}/links/${row.id}`);
+                          notify.success("Untied. Their next sign-in ties them again by email.");
+                          list.reload();
+                        } catch (error) {
+                          notify.error(error);
+                        }
+                      },
+                    },
+                  ]}
+                />
+              </RowActionsCell>
             ),
           },
         ]}

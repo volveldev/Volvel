@@ -48,51 +48,61 @@ export function RowStrip({
 }
 
 /**
- * The column of actions every list with row actions has (ListCollection and ListScreen both draw
- * it from here, so they cannot drift apart).
+ * The cell that holds a row's actions, for a table that draws its own column of them (Approvals, a
+ * connection group's members): pressing an action is not choosing the row, and on a phone the
+ * strip is always in view (#860).
+ */
+export function RowActionsCell({
+  children,
+  under,
+  className = "",
+}: {
+  children: ReactNode;
+  /** The actions sit under the row's name, where they are always in view. */
+  under?: boolean;
+  className?: string;
+}) {
+  const roomy = useWide(640);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the buttons inside take the keyboard
+    <span
+      data-row-actions={roomy && !under ? "" : "under"}
+      // A button wider than the cell breaks its words over two lines rather than run past it (#364).
+      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${roomy && !under ? "justify-end" : "justify-start"} ${className}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The column of actions every list with row actions has: ListCollection, ListScreen and
+ * FolderCollection all draw it from here, so they cannot drift apart. Its cell holds a `RowStrip`
+ * (#860): it has no heading, as a folder list's ⋯ has none, and what is in the strip shows on hover
+ * and on focus.
  *
- * On a phone a row keeps what says what it is, and its actions sit under that, where they are
- * seen at first view; a column of them past the right edge would be reached only by a sideways
- * scroll nobody is told about. The first column then keeps room for the buttons beside it (it is
- * `wide`) and the buttons wrap, starting at the left, inside it. From a tablet up the actions are
- * the last column. It is of the first tier: it keeps room for two buttons side by side and is
- * never the column that is dropped. A column of the second or third tier is, when the room the
- * table has is too small for it, and the buttons wrap inside it, never past the table.
+ * On a phone a row keeps what says what it is, and its actions sit under that, always in view; a
+ * column of them past the right edge would be reached only by a sideways scroll nobody is told
+ * about. The first column then keeps room for the buttons beside it (it is `wide`) and the buttons
+ * wrap, starting at the left, inside it. From a tablet up the actions are the last column, of the
+ * first tier: it keeps its room and is never the column that is dropped.
  */
 export function useRowActionColumns<Row>(
   columns: DataColumn<Row>[],
   rowActions: ((row: Row, reload: () => void) => ReactNode) | undefined,
-  {
-    can,
-    reload,
-    strip = false,
-  }: {
-    can: boolean;
-    reload: () => void;
-    /**
-     * The actions are a `RowStrip` (#860): the column has no heading, as a folder list's ⋯ has
-     * none, and its folder rows' ⋯ sits in it.
-     */
-    strip?: boolean;
-  },
+  { can, reload }: { can: boolean; reload: () => void },
 ): DataColumn<Row>[] {
   const roomy = useWide(640);
   const [first, ...rest] = columns;
   if (!rowActions || !first) return columns;
-  const actionsOf = (one: Row) => (
-    // Pressing an action is not choosing the row.
-    // biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the buttons inside take the keyboard
-    <span
-      data-row-actions={roomy ? "" : "under"}
-      // A button wider than the cell breaks its words over two lines rather than run past it (#364).
-      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${roomy ? "justify-end" : "justify-start"}`}
-      onClick={(event) => event.stopPropagation()}
-    >
+  const actionsOf = (one: Row, under = false) => (
+    <RowActionsCell under={under}>
       <fieldset disabled={!can} className="contents">
         {rowActions(one, reload)}
       </fieldset>
-    </span>
+    </RowActionsCell>
   );
   if (!roomy) {
     // No column of actions at all: the table is not made wider for one, and nothing is left for a
@@ -105,26 +115,12 @@ export function useRowActionColumns<Row>(
         cell: (one) => (
           <>
             {first.cell(one)}
-            <div className="mt-2">{actionsOf(one)}</div>
+            <div className="mt-2">{actionsOf(one, true)}</div>
           </>
         ),
       },
       ...rest,
     ];
   }
-  // A strip has no heading, as a folder list's ⋯ has none (#860). It keeps the same room.
-  if (strip) return [first, ...rest, { header: "", align: "end", wide: true, cell: actionsOf }];
-  return [
-    first,
-    ...rest,
-    {
-      header: "Actions",
-      align: "end",
-      // Always shown: the other columns give way to it (they are measured against the room the
-      // table has), never it to them. Room for two buttons side by side; past that they wrap
-      // inside the cell, never past the table.
-      wide: true,
-      cell: actionsOf,
-    },
-  ];
+  return [first, ...rest, { header: "", align: "end", wide: true, cell: (one) => actionsOf(one) }];
 }

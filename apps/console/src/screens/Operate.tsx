@@ -26,6 +26,7 @@ import { ago, stamp } from "../kit/format.ts";
 import { FilterChips, HeadNote, Inspector, KeyValues, NextStep } from "../kit/layout.tsx";
 import { triggerKey } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { DraftMark, Mono, type RunState, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -1500,7 +1501,13 @@ export function ApprovalsQueue({
             header: "",
             priority: 2,
             align: "end",
-            cell: (row) => <Link to={runLinkOf(row)}>Open the run</Link>,
+            cell: (row) => (
+              <RowActionsCell>
+                <RowStrip label={row.title}>
+                  <Link to={runLinkOf(row)}>Open the run</Link>
+                </RowStrip>
+              </RowActionsCell>
+            ),
           },
         ]}
         rows={others}
@@ -1613,16 +1620,19 @@ export function ApprovalsQueue({
             header: "",
             priority: 2,
             align: "end",
+            // Approve and Reject show on hover and on focus, as every list's row actions (#860).
+            // Side by side where the column has room; one over the other on a phone (#364).
             cell: (row) => (
-              // Side by side where the column has room; one over the other on a phone (#364).
-              <span className="inline-flex flex-wrap justify-end gap-2">
-                <Button size="small" variant="primary" onClick={() => decide(row, "approve")}>
-                  Approve
-                </Button>
-                <Button size="small" onClick={() => decide(row, "reject")}>
-                  Reject
-                </Button>
-              </span>
+              <RowActionsCell>
+                <RowStrip label={row.title}>
+                  <Button size="small" variant="primary" onClick={() => decide(row, "approve")}>
+                    Approve
+                  </Button>
+                  <Button size="small" onClick={() => decide(row, "reject")}>
+                    Reject
+                  </Button>
+                </RowStrip>
+              </RowActionsCell>
             ),
           },
         ]}

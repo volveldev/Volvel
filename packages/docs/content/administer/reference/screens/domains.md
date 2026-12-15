@@ -23,7 +23,7 @@ The screen opens with two paragraphs: a hostname serves one app at its root, or 
 | **Serves** | "The portal and every app", or the app's path, with "in" and the workspace's name. |
 | **State** | **On** or **Off**, and **Verified**, **Not verified**, or **Verified, record gone**. |
 | **Last check** | "Passed <time>", the reason the last check failed, "Not checked yet", or "Verified <time>; record gone since <time>". |
-| **Details** | Opens the hostname's sheet. |
+| **Details** | Shows when you point at the row or move to it with the keys. Opens the hostname's sheet. |
 
 The empty state is "No hostnames yet": "Every app already has an address on this instance. Add a hostname when the client wants one of their own for an app."
 

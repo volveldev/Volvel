@@ -11,7 +11,7 @@ An approval is a flow step that waits for a person to say yes or no. The **Appro
 
 The screen is reached from **Operate**, then **Approvals**. F1 (**Help for this page**) opens the help topic `operate-approvals`. The tenant-wide list, for approvals a flow surfaces to the whole tenant, is a separate screen: see [Approvals across workspaces](../../../../administer/reference/screens/approvals).
 
-::screenshot{name=console/operate-approvals alt="The Approvals screen: three chips with counts, and a list with the question, how long it has waited, who decides, and Approve and Reject buttons on each row."}
+::screenshot{name=console/operate-approvals alt="The Approvals screen: three chips with counts, and a list with the question, how long it has waited, who decides, and Approve and Reject on the row that the pointer is on."}
 
 ## Controls
 
@@ -34,7 +34,7 @@ The chip is kept in the address as `?show=` (`waiting`, `others` or `decided`).
 | **Decision** | The question (the step's title), the first fields of its detail, then the flow's path and the workspace. |
 | **Waiting** | How long it has waited. |
 | **Who decides** | Who the step names ("the Practice managers group", and so on) or "Anyone who may approve". |
-| Buttons | **Approve** and **Reject**. |
+| Buttons | **Approve** and **Reject**. They show when you point at the row or move to it with the keys, and always on a touch screen. |
 
 - **Approve** asks "Approve “*title*”?" with **Note (optional)**, then says "Approved “*title*”. The flow goes on." with **Open the run**.
 - **Reject** asks "Reject “*title*”?" with **Why is it rejected?**, which is required: **Reject** stays disabled until a reason is typed. It then says "Rejected “*title*”. Rejecting takes the flow down its refused path, or fails the flow if it has none." The server refuses a rejection without a reason on every route.

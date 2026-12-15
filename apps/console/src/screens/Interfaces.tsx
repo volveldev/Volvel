@@ -139,7 +139,7 @@ export function Interfaces({
           />
         )
       : undefined,
-    { can: may.can, reload: list.reload, strip: true },
+    { can: may.can, reload: list.reload },
   );
 
   return (

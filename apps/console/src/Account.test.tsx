@@ -6,7 +6,7 @@ import { Account } from "./screens/Account.tsx";
 import { InstanceMembers, Operators } from "./screens/Instance.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Tenants } from "./screens/Tenants.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, rowMenuItem, show } from "./testing.tsx";
 
 type Handler = (body: unknown, headers: Headers) => [number, unknown];
 let routes: Record<string, Handler>;
@@ -265,7 +265,8 @@ test("disabling a member from the list asks first, and does not open the inspect
     return [200, {}];
   };
   show(<InstanceMembers />);
-  fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
+  // Disable is in the row's ⋯ (#860).
+  fireEvent.click(await rowMenuItem("Disable", "bob@acme.example"));
   await answer("Disable");
   expect(await screen.findByText("Disabled")).toBeTruthy();
   expect(screen.queryByRole("complementary")).toBeNull();
@@ -397,13 +398,14 @@ test("a person sees where they are signed in, ends one session, and ends the oth
   expect(inPanel.getByText("Safari on macOS")).toBeTruthy();
   expect(inPanel.getByText("10.0.0.9")).toBeTruthy();
   expect(inPanel.getByText("This session")).toBeTruthy();
-  // The one in use is ended by signing out, so it has no End of its own.
-  expect(inPanel.getAllByRole("button", { name: "End" })).toHaveLength(1);
+  // The one in use is ended by signing out, so it has no End of its own. End is in the row's ⋯
+  // (#860).
+  expect(inPanel.getAllByRole("button", { name: /^Actions for / })).toHaveLength(1);
 
-  fireEvent.click(inPanel.getByRole("button", { name: "End" }));
+  fireEvent.click(await rowMenuItem("End"));
   expect(await answer("Cancel")).toContain("Safari on macOS is signed out");
   expect(calls.some((call) => call.url.endsWith("/revoke-session"))).toBe(false);
-  fireEvent.click(inPanel.getByRole("button", { name: "End" }));
+  fireEvent.click(await rowMenuItem("End"));
   await answer("End session");
   await waitFor(() => expect(inPanel.queryByText("Safari on macOS")).toBeNull());
   expect(calls.find((call) => call.url.endsWith("/revoke-session"))?.body).toEqual({
@@ -613,11 +615,13 @@ test("your own row on All members offers no Disable and says why (INS-27)", asyn
     },
   ];
   show(<InstanceMembers />);
-  const mine = (await screen.findAllByText("ada@ops.example"))[0]?.closest("tr") as HTMLElement;
+  await screen.findAllByText("ada@ops.example");
   const theirs = screen.getAllByText("bob@acme.example")[0]?.closest("tr") as HTMLElement;
-  await within(theirs).findByRole("button", { name: "Disable" });
-  expect(within(mine).queryByRole("button", { name: "Disable" })).toBeNull();
-  expect(within(mine).getByText(/You cannot disable your own account/)).toBeTruthy();
+  // Disable is in the row's ⋯ (#860): on your own row it is off, and says why.
+  expect(within(theirs).getByRole("button", { name: "Actions for bob@acme.example" })).toBeTruthy();
+  const own = await rowMenuItem("Disable", "ada@ops.example");
+  expect(own.getAttribute("aria-disabled")).toBe("true");
+  expect(own.textContent).toMatch(/You cannot disable your own account/);
 });
 
 test("removing yourself as an operator says it is you (INS-27)", async () => {
@@ -643,13 +647,16 @@ test("removing yourself as an operator says it is you (INS-27)", async () => {
     },
   ];
   show(<Operators />);
-  const mine = (await screen.findByText("ada@ops.example")).closest("tr") as HTMLElement;
-  const theirs = screen.getByText("bo@ops.example").closest("tr") as HTMLElement;
-  await waitFor(() =>
-    expect(within(mine).getByRole("button", { name: "Remove yourself" })).toBeTruthy(),
-  );
-  expect(within(theirs).getByRole("button", { name: "Remove" })).toBeTruthy();
-  fireEvent.click(within(mine).getByRole("button", { name: "Remove yourself" }));
+  // Remove is in the row's ⋯ (#860); on your own row it says it is you, once who you are is read.
+  await screen.findByText("ada@ops.example");
+  const yourself = await waitFor(() => rowMenuItem("Remove yourself", "ada@ops.example"));
+  fireEvent.keyDown(yourself, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  const theirs = await rowMenuItem("Remove", "bo@ops.example");
+  expect(theirs.textContent?.trim()).toBe("Remove");
+  fireEvent.keyDown(theirs, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  fireEvent.click(await rowMenuItem("Remove yourself", "ada@ops.example"));
   expect(await screen.findByText(/Remove yourself as an operator\?/)).toBeTruthy();
 });
 

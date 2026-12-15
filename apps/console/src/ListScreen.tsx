@@ -5,6 +5,7 @@ import {
   ComboboxField,
   Dialog,
   EmptyState,
+  type MenuItem,
   Notice,
   type Option,
   pastLimit,
@@ -773,6 +774,25 @@ export async function askToRemove(
   } catch (error) {
     notify.error(error);
   }
+}
+
+/**
+ * A ⋯ menu's item that asks before removing, then removes (#860): a row's Delete, Revoke or End
+ * access, last in its strip's menu and in red.
+ */
+export function removeItem({
+  disabled,
+  ...remove
+}: RemoveAsk & {
+  /** Why it cannot be done now: the item is shown off, with this under it. */
+  disabled?: string | undefined;
+}): MenuItem {
+  return {
+    label: remove.label ?? "Remove",
+    danger: true,
+    ...(disabled !== undefined ? { disabled: true, description: disabled } : {}),
+    onSelect: () => void askToRemove(remove),
+  };
 }
 
 export function RemoveButton({

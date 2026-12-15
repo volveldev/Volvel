@@ -39,7 +39,7 @@ A member's email and name do not follow a later push; an end user's do. A direct
 
 ## Revoke a token
 
-Press **Revoke** in the token's row. "Revoke the token "<name>"?" says pushes made with it are refused from now on and what was pushed stays as it is. The row's **Status** shows **expired** after its expiry, and the token is refused.
+Open the **⋯** in the token's row and select **Revoke**. "Revoke the token "<name>"?" says pushes made with it are refused from now on and what was pushed stays as it is. The row's **Status** shows **expired** after its expiry, and the token is refused.
 
 ## The result
 

@@ -25,7 +25,7 @@ Each person in the group holds the role from their next request. A member's **Vi
 
 ### Fill a group from sign-in values
 
-When people sign in through an identity provider that sends groups, the group can fill itself. On the group's row press **Sign-in values** and type one value per line, as the provider names it. Someone whose sign-in says one of the values is put in the group when they sign in. A group takes up to 50 values. Leave it empty to fill the group by hand only.
+When people sign in through an identity provider that sends groups, the group can fill itself. On the group's row open the **⋯** and select **Sign-in values** and type one value per line, as the provider names it. Someone whose sign-in says one of the values is put in the group when they sign in. A group takes up to 50 values. Leave it empty to fill the group by hand only.
 
 ### Rename, describe and delete
 

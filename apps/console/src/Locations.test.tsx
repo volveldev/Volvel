@@ -110,6 +110,9 @@ test("round 5: a tablet keeps the Database column, which is where a location is;
   expect(await header("Database")).toContain("sm:table-cell");
   expect(await header("For")).toContain("lg:table-cell");
   expect(await header("Tenants")).toContain("lg:table-cell");
-  // Its actions are never the column that is dropped.
-  expect(await header("Actions")).not.toMatch(/hidden|table-cell/);
+  // Its actions are never the column that is dropped. The column has no heading (#860).
+  await header("Tenants");
+  const actions = [...document.querySelectorAll("th")].at(-1) as HTMLElement;
+  expect(actions.textContent).toBe("");
+  expect(actions.className).not.toMatch(/hidden|table-cell/);
 });

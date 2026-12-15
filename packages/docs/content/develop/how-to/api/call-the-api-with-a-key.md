@@ -39,7 +39,7 @@ By the end you will have made a key, read your own account with it, and revoked 
      "$VOLVEL_URL/api/v1/tenants/$TENANT/workspaces"
    ```
 
-5. Revoke the key when it is not needed. In **Account**, press **Revoke** on its row and press **Revoke** again to confirm. The row stays in the list and its status changes to **Revoked**. The key stops working at once. Through the API, `DELETE /api/v1/api-keys/<key id>` does the same and answers 204.
+5. Revoke the key when it is not needed. In **Account**, open the **⋯** on its row, select **Revoke**, and press **Revoke** again to confirm. The row stays in the list and its status changes to **Revoked**. The key stops working at once. Through the API, `DELETE /api/v1/api-keys/<key id>` does the same and answers 204.
 :::
 
 ### Make the key through the API

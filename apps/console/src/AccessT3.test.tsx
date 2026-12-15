@@ -8,7 +8,7 @@ import { AttributesDialog, EndUserGroups, Groups } from "./screens/Groups.tsx";
 import { MemberList } from "./screens/Members.tsx";
 import { OfferToAgent } from "./screens/OfferToAgent.tsx";
 import { Tenant } from "./screens/Tenant.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, rowMenuItem, show } from "./testing.tsx";
 
 const base = "/tenants/t1";
 type Reply = [number, unknown];
@@ -227,7 +227,7 @@ test("ACC-MP8: a group can say what it is for when made and afterwards", async (
     name: "Finance",
     description: "The money people",
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Describe" }));
+  fireEvent.click(await rowMenuItem("Describe"));
   await answer("Save", "Front desk staff");
   await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
   expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
@@ -531,7 +531,7 @@ test("ACC-MP13: what fills a group at sign-in is shown, and changed from the row
   );
   show(<Groups base={base} />);
   expect(await screen.findByText("Filled by sign-in: finance, ops")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Sign-in values" }));
+  fireEvent.click(await rowMenuItem("Sign-in values"));
   const dialog = await screen.findByRole("dialog");
   expect((within(dialog).getByRole("textbox") as HTMLTextAreaElement).value).toBe("finance\nops");
   await answer("Save", "ops\n staff \n");

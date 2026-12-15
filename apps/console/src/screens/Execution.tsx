@@ -30,7 +30,7 @@ import { consoleLink, ObjectLink, OwnName } from "../kit/objects.tsx";
 import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
-import { RowStrip } from "../kit/rowActions.tsx";
+import { RowStrip, useRowActionColumns } from "../kit/rowActions.tsx";
 import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import {
@@ -46,7 +46,7 @@ import {
 } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
-import { askToRemove, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { askToRemove, CreateDialog, ListScreen, Page, removeItem } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK, useQueryValue, useUrlParam } from "../router.tsx";
 import { useStreamConnected, useStreamEvents } from "../stream.ts";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
@@ -2203,14 +2203,19 @@ export function Workers({ base }: { base: string }) {
           }}
           rowActions={(row, reload) =>
             row.revokedAt ? null : (
-              <RemoveButton
-                label="Revoke"
-                confirm={`Revoke "${row.name}"? A worker using it stops.`}
-                run={() => api.delete(`${base}/worker-credentials/${row.id}`)}
-                onDone={() => {
-                  reload();
-                  pools.reload();
-                }}
+              <RowStrip
+                label={row.name}
+                menu={[
+                  removeItem({
+                    label: "Revoke",
+                    confirm: `Revoke "${row.name}"? A worker using it stops.`,
+                    run: () => api.delete(`${base}/worker-credentials/${row.id}`),
+                    onDone: () => {
+                      reload();
+                      pools.reload();
+                    },
+                  }),
+                ]}
               />
             )
           }
@@ -2231,6 +2236,75 @@ interface ConnectionGroup {
   draft?: "new" | "changed" | "removed" | null;
   /** False: nothing declares the group any more, and its members were left behind. */
   declared?: boolean;
+}
+
+/**
+ * A group's members. Change shows on hover and on focus, and Remove is in the ⋯ (#860), as on every
+ * other list.
+ */
+function GroupMembers({
+  root,
+  group,
+  can,
+  onChange,
+  reload,
+}: {
+  root: string;
+  group: ConnectionGroup;
+  can: boolean;
+  onChange: (member: GroupMember) => void;
+  reload: () => void;
+}) {
+  const columns = useRowActionColumns<GroupMember>(
+    [
+      { header: "Key", cell: (member) => <Code>{member.key}</Code> },
+      {
+        header: "Name",
+        priority: 2,
+        cell: (member) => <span className="text-ink-muted">{member.label}</span>,
+      },
+      {
+        header: "Points to",
+        truncate: true,
+        cell: (member) =>
+          String(member.config.baseUrl ?? member.config.host ?? member.config.url ?? ""),
+      },
+      {
+        header: "Credential",
+        priority: 2,
+        cell: (member) => (member.hasCredential ? "Set" : "None"),
+      },
+    ],
+    (member) => (
+      <RowStrip
+        label={member.key}
+        menu={[
+          removeItem({
+            confirm: `Scripts that ask ${group.path} for "${member.key}" will fail until it is added again.`,
+            run: () => api.delete(`${root}/connection-group-members/${member.key}/${group.path}`),
+            onDone: reload,
+          }),
+        ]}
+      >
+        {group.declared === false ? null : (
+          <Button size="small" onClick={() => onChange(member)}>
+            Change
+          </Button>
+        )}
+      </RowStrip>
+    ),
+    { can, reload },
+  );
+  return (
+    <DataTable<GroupMember>
+      variant="static"
+      label={`Members of ${group.path}`}
+      rows={group.members}
+      rowKey={(member) => member.key}
+      empty={null}
+      columns={columns}
+    />
+  );
 }
 
 /**
@@ -2316,58 +2390,12 @@ export function ConnectionGroups({ root }: { root: string }) {
               No members yet. A script that asks this group for a key will fail until one is added.
             </p>
           ) : (
-            <DataTable<(typeof group.members)[number]>
-              variant="static"
-              label={`Members of ${group.path}`}
-              rows={group.members}
-              rowKey={(member) => member.key}
-              empty={null}
-              columns={[
-                { header: "Key", cell: (member) => <Code>{member.key}</Code> },
-                {
-                  header: "Name",
-                  priority: 2,
-                  cell: (member) => <span className="text-ink-muted">{member.label}</span>,
-                },
-                {
-                  header: "Points to",
-                  truncate: true,
-                  cell: (member) =>
-                    String(member.config.baseUrl ?? member.config.host ?? member.config.url ?? ""),
-                },
-                {
-                  header: "Credential",
-                  priority: 2,
-                  cell: (member) => (member.hasCredential ? "Set" : "None"),
-                },
-                {
-                  key: "remove",
-                  header: "",
-                  align: "end",
-                  cell: (member) => (
-                    <span className="flex flex-wrap justify-end gap-2">
-                      {group.declared === false ? null : (
-                        <Button
-                          size="small"
-                          disabled={!may.can}
-                          {...(may.reason ? { title: may.reason } : {})}
-                          onClick={() => setEditing({ group, member })}
-                        >
-                          Change
-                        </Button>
-                      )}
-                      <RemoveButton
-                        disabled={may.can ? undefined : may.reason}
-                        confirm={`Scripts that ask ${group.path} for "${member.key}" will fail until it is added again.`}
-                        run={() =>
-                          api.delete(`${root}/connection-group-members/${member.key}/${group.path}`)
-                        }
-                        onDone={groups.reload}
-                      />
-                    </span>
-                  ),
-                },
-              ]}
+            <GroupMembers
+              root={root}
+              group={group}
+              can={may.can}
+              onChange={(member) => setEditing({ group, member })}
+              reload={groups.reload}
             />
           )}
         </Panel>

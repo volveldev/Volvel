@@ -7,7 +7,7 @@ import { Sources } from "./screens/Data.tsx";
 import { Promotion, WorkspaceControls, type WorkspaceSummary } from "./screens/Environments.tsx";
 import { ConnectionGroups, Connections, Variables } from "./screens/Execution.tsx";
 import { ConnectionPage, VariablePage } from "./screens/ObjectPages.tsx";
-import { show } from "./testing.tsx";
+import { rowMenuItem, show } from "./testing.tsx";
 
 /**
  * What a person meets when they set up what a workspace talks to: connections, groups,
@@ -227,9 +227,10 @@ test("CFG-10: the members of a group nothing declares are listed, with Remove an
   ];
   show(<ConnectionGroups root={root} />);
   expect(await screen.findByText("Not declared")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Add a member" })).toBeNull();
+  // Remove is in the row's ⋯ (#860).
+  expect(await rowMenuItem("Remove", "east")).toBeTruthy();
 });
 
 const dev: WorkspaceSummary = {

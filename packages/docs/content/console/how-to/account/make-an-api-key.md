@@ -26,7 +26,7 @@ The key is listed with its first characters and its last four, **Last used** "Ne
 
 ### Revoke a key
 
-Press **Revoke** on the key's row and confirm "Revoke the key "<name>"? Anything using it stops working." A revoked key stays in the list, marked **Revoked**.
+Open the **⋯** on the key's row, select **Revoke** and confirm "Revoke the key "<name>"? Anything using it stops working." A revoked key stays in the list, marked **Revoked**.
 
 ### If it does not work
 

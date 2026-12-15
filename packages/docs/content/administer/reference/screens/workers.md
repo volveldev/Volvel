@@ -73,7 +73,7 @@ The credential is shown once, with **Copy the credential**, **Done**, and the co
 | **Created** | How long ago. |
 | **Status** | **active** or **revoked**. |
 
-An active credential has **Revoke**. It asks 'Revoke "<name>"? A worker using it stops.' The empty state is "No standalone workers": "You only need one to run scripts inside your own network."
+An active credential has **Revoke** in its **⋯**. It asks 'Revoke "<name>"? A worker using it stops.' The empty state is "No standalone workers": "You only need one to run scripts inside your own network."
 
 ## States
 

@@ -17,7 +17,7 @@ The people who run the instance are operators. An operator is not a member of a 
 | **Access level** | The built-in role the grant gives, in code style. Hidden on a narrow window. |
 | **Opened** | How long ago. Hidden on a narrow window. |
 | **Status** | **Active** with "until <time>", or **Ended**. |
-| (end) | **End access** on an active grant. |
+| (end) | A **⋯** with **End access**, on an active grant. |
 
 **End access** asks "End <email>'s access now?" and ends the grant. A grant also ends by itself at its end time. Removing an operator, or disabling their account, ends their open grants.
 

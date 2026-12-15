@@ -16,7 +16,7 @@ The tab is reached from **Members & access**, then **Groups** (address `/groups`
 | **Name** | The group's name, its description under it, and "Filled by sign-in: <values>" when it has sign-in values. |
 | **Key** | The group's key in code style, with the tag **Identity provider** when a provider made the group. Hidden on a narrow window. |
 | **Created** | How long ago. Hidden on a narrow window. |
-| (buttons) | **Members**, **Rename**, **Describe**, **Sign-in values** and **Delete**. |
+| (buttons) | **Members** and **Rename**, which show when you point at the row or move to it with the keys, and a **⋯** with **Describe**, **Sign-in values** and **Delete**. |
 
 The key is made from the name when the group is made and never changes. Code and files that name a group by key keep working when the group is renamed.
 

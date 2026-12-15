@@ -7,6 +7,7 @@ import { useNeeds } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { bytes } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Page } from "../ListScreen.tsx";
 
@@ -255,24 +256,29 @@ export function Files({ root }: { root: string }) {
               {
                 header: "",
                 align: "end",
+                // Delete is in the ⋯, which shows on hover and on focus (#860).
                 cell: (row) => (
-                  <Button
-                    size="small"
-                    variant="danger"
-                    disabled={row.namedBy.length > 0 || !may.can}
-                    aria-label={`Delete ${row.name}`}
-                    {...(row.namedBy.length > 0 || may.reason
-                      ? {
-                          tooltip:
-                            row.namedBy.length > 0
-                              ? "A row still names this file. Change the row first."
-                              : (may.reason as string),
-                        }
-                      : {})}
-                    onClick={() => void remove(row)}
-                  >
-                    Delete
-                  </Button>
+                  <RowActionsCell>
+                    <RowStrip
+                      label={row.name}
+                      menu={[
+                        {
+                          label: "Delete",
+                          danger: true,
+                          onSelect: () => void remove(row),
+                          ...(row.namedBy.length > 0 || !may.can
+                            ? {
+                                disabled: true,
+                                description:
+                                  row.namedBy.length > 0
+                                    ? "A row still names this file. Change the row first."
+                                    : may.reason,
+                              }
+                            : {}),
+                        },
+                      ]}
+                    />
+                  </RowActionsCell>
                 ),
               },
             ]}

@@ -128,7 +128,7 @@ Under the list the screen shows **Connection groups**: "A group holds many conne
 | **Add a member** | Opens the sheet **Add a member**, described "To <group>. It is used from the next run, with no deploy." |
 | **Open the draft** | For a group that is a draft and never deployed: opens its editor. No member can be added until a deploy. |
 | **Change** (row) | Opens **Change <key>** with what the member holds. |
-| **Remove** (row) | Asks "Remove?" with `Scripts that ask <group> for "<key>" will fail until it is added again.` |
+| **Remove** (in the row's **⋯**; **Change** shows when you point at the row or move to it with the keys) | Asks "Remove?" with `Scripts that ask <group> for "<key>" will fail until it is added again.` |
 
 The columns are **Key**, **Name**, **Points to** (`baseUrl`, `host` or `url`) and **Credential** (**Set** or **None**).
 

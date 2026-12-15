@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { OldPaths } from "./screens/OldPaths.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, rowMenuItem, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 let items: object[];
@@ -51,7 +51,8 @@ test("an old path says where the resource is now and until when it answers, and 
   expect(screen.getByText("lending/requests/file")).toBeTruthy();
   expect(screen.getByText("Never")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "End now" }));
+  // End now is in the row's ⋯ (#860).
+  fireEvent.click(await rowMenuItem("End now"));
   await answer("End now");
   await waitFor(() => expect(deleted).toEqual([`/api/v1${root}/aliases/requests/submit`]));
   await waitFor(() => expect(screen.queryByText("requests/submit")).toBeNull());

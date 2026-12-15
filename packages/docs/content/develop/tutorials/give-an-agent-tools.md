@@ -68,4 +68,4 @@ You will have a service account that an agent can sign in as, one script offered
 - A tool, `run_agent__clinic_day`, that an agent sees and calls, and a refusal for the rest of the workspace.
 - A way to try a tool as the account before an agent does, from the console.
 
-To stop the agent, press **Revoke** on its key in **Keys**.
+To stop the agent, open the **⋯** on its key in **Keys** and select **Revoke**.

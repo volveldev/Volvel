@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Provisioning } from "./screens/Provisioning.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, rowMenuItem, show } from "./testing.tsx";
 
 const root = "/tenants/t1/provisioning/p1";
 let calls: { method: string; url: string; body: unknown }[];
@@ -98,7 +98,8 @@ test("the address, the tokens and what was pushed are shown, and a new token onc
     body: { name: "Okta" },
   });
 
-  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  // Revoke is in the row's ⋯ (#860).
+  fireEvent.click(await rowMenuItem("Revoke"));
   expect(await answer("Revoke")).toContain("Entra");
   await screen.findByText("No tokens yet");
   expect(calls.some((call) => call.method === "DELETE" && call.url.endsWith("/tokens/k1"))).toBe(
