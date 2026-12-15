@@ -147,7 +147,93 @@ test("an event whose listeners are all paused does not say that nothing listens 
   expect((await screen.findAllByText("Listeners are paused")).length).toBeGreaterThan(0);
   expect(screen.getByText("2 triggers, all paused")).toBeTruthy();
   expect(screen.getByText(/is paused, so none of them started anything/)).toBeTruthy();
-  expect(screen.queryByText("Nothing listens")).toBeNull();
+  // Only the filter chip says it, not the event's row.
+  expect(
+    screen.queryAllByText("Nothing listens").filter((one) => one.getAttribute("role") !== "radio"),
+  ).toEqual([]);
+});
+
+test("each event is its own row, with its moment to the second and a summary of its data (#857)", async () => {
+  const today = new Date();
+  today.setHours(9, 14, 7, 0);
+  const later = new Date(today.getTime() + 3000);
+  routes[`${root}/events`] = () => [
+    200,
+    {
+      items: [
+        event({
+          id: "e2",
+          name: "appointments/checked-in",
+          occurredAt: later.toISOString(),
+          payload: {
+            pet: "Poppy",
+            clinic: "northside",
+            appointment: "0193b2c4-1111-7000-8000-000000000001",
+          },
+        }),
+        event({
+          id: "e1",
+          name: "appointments/checked-in",
+          occurredAt: today.toISOString(),
+          payload: {
+            pet: "Mochi",
+            clinic: "northside",
+            appointment: "0193b2c4-1111-7000-8000-000000000002",
+          },
+        }),
+      ],
+      nextCursor: null,
+    },
+  ];
+  show(<EventsWorkbench root={root} link={link} />);
+  // Never grouped: two rows of one name, told apart by their times and their data.
+  expect(await screen.findAllByText("Today")).toHaveLength(2);
+  expect(screen.getAllByText("appointments/checked-in")).toHaveLength(2);
+  expect(screen.getByText("09:14:07")).toBeTruthy();
+  expect(screen.getByText("09:14:10")).toBeTruthy();
+  // Under a wide screen the time's column is narrow, its day over its hour, so the name keeps the room.
+  expect(screen.getByRole("columnheader", { name: "When" }).className).toContain("max-xl:w-24");
+  expect(screen.getByRole("columnheader", { name: "When" }).className).not.toContain(
+    "max-sm:w-auto",
+  );
+  // The ID, which says least, comes last.
+  expect(
+    screen.getAllByText(
+      "pet Poppy · clinic northside · appointment 0193b2c4-1111-7000-8000-000000000001",
+    ).length,
+  ).toBeGreaterThan(0);
+});
+
+test("the toolbar narrows the log as Runs' does, and the address keeps it (#857)", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    const url = new URL(address, "http://console.test");
+    if (url.pathname.endsWith("/events")) asked.push(url.search);
+    return new Response(JSON.stringify({ items: [], nextCursor: null }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  history.replaceState(null, "", "/?started=none&source=script&when=1&name=orders%2Fplaced");
+  show(<EventsWorkbench root={root} link={link} />);
+  expect(await screen.findByText("No events match")).toBeTruthy();
+  const last = new URLSearchParams(asked.at(-1));
+  expect(last.get("started")).toBe("none");
+  expect(last.get("source")).toBe("script");
+  expect(last.get("name")).toBe("orders/placed");
+  expect(Date.now() - Date.parse(last.get("from") ?? "")).toBeGreaterThan(3_500_000);
+  expect(screen.getByRole("radio", { name: "Nothing listens" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  expect((screen.getByRole("combobox", { name: "When" }) as HTMLSelectElement).value).toBe("1");
+  fireEvent.click(screen.getByRole("radio", { name: "Started a run" }));
+  expect(new URLSearchParams(location.search).get("started")).toBe("run");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Stop showing only events named orders/placed" }),
+  );
+  expect(new URLSearchParams(location.search).get("name")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show every event" }));
+  expect(location.search).toBe("");
 });
 
 test("what an event started shows the state the server gives, as a flow waiting for a person (OPS-24)", async () => {

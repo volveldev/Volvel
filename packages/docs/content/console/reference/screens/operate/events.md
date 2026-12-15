@@ -1,27 +1,32 @@
 ---
 title: Events
 topic: operate-events
-description: "Every control, state and permission of the Events screen: the log of published events, its filter, the inspector with what each event started, and Publish an event."
+description: "Every control, state and permission of the Events screen: the log of published events, its filters, the inspector with what each event started, and Publish an event."
 subjects: [events]
 moved_from:
   - operate/events
 ---
 
-The **Events** screen is the log of what has been published in one workspace, newest first. An event has a name, a payload and a publisher. Triggers and flows listen for an event by name, and the log shows how many triggers listened and what each one started.
+The **Events** screen is the log of what has been published in one workspace, newest first. Each event has its own row, as each run has on [Runs](runs). Events of one name are not put together. An event has a name, a payload and a publisher. Triggers and flows listen for an event by name, and the log shows how many triggers listened and what each one started.
 
 The screen is reached from **Operate**, then **Events**. F1 (**Help for this page**) opens the help topic `operate-events`. An event that is declared has a page of its own with the button **Publish it**.
 
-::screenshot{name=console/operate-events alt="The Events screen: a filter by event name, the Publish an event button, and a list of events with when, name, publisher and what each started, with one event's details open beside it."}
+::screenshot{name=console/operate-events alt="The Events screen: a search by event name, filters, the Publish an event button, and a list of events with when, name, data, publisher and what each started, with one event's details open beside it."}
 
 ## Controls
 
 | Control | What it does |
 | --- | --- |
 | **Publish an event** | Opens the dialog described below. Needs `event:write`. |
-| **Exact event name** | A box with the placeholder "Event, e.g. orders/placed". The name must be exactly the event's. Kept in the address as `?name=`. |
-| **Show** | Applies the name. |
-| **Show every event** | Appears when a name is applied; clears it. |
-| **Saved views** | The bookmark menu of the [Runs](runs) screen: it keeps the name filter. Your own, up to 50 for this list. |
+| **Search event names** | A box with the placeholder "Event name, e.g. orders/placed". It finds the events whose name holds the text, in any case. The list changes when you stop typing. Kept in the address as `?q=`. |
+| **Source** | **From anywhere** (the default), **From a script**, **From the API** or **From Volvel**. Kept in the address as `?source=`. |
+| **When** | **Last hour**, **Last 24 hours**, **Last 7 days**, **Between…** or **Everything kept** (the default). The same control as on [Runs](runs). |
+| **From**, **To** | Shown only under **Between…**. Date and time fields in your own time zone. **From** starts at 24 hours ago when you select **Between…**. An empty **To** means until now. If **To** is before **From**, the screen says "The end is before the start." and asks for nothing. |
+| **Started** | **All**, **Started a run** or **Nothing listens**. **Nothing listens** shows the events that started nothing and that no trigger that is turned on listens for, paused or not. Kept in the address as `?started=`. |
+| **Named** *name* ✕ | Shown when the list has only the events of one name, as a link from an event's page asks. ✕ removes it. Kept in the address as `?name=`. |
+| **From** *script* ✕ | Shown when the list has only the events of one script. ✕ removes it. Kept in the address as `?script=`. |
+| **Show every event** | Shown when a search or a filter is set. It removes all of them. |
+| **Saved views** | The bookmark menu of the [Runs](runs) screen: it keeps the search, the filters and the window. Your own, up to 50 for this list. |
 
 ### The list
 
@@ -29,8 +34,9 @@ A page holds 100 events. The foot says "Showing the first N events." with **Load
 
 | Column | Shows |
 | --- | --- |
-| **When** | How long ago. |
-| **Event** | The name. |
+| **When** | The time to the second, in your own time zone: "Today 09:14:07", "Yesterday 23:02:51" or "Dec 14, 09:14:07". The tooltip gives the time in UTC and how long ago. |
+| **Event** | The name. On a phone, the data is under the name, on up to two lines. |
+| **Data** | The first four fields of the payload on one line, as `key value`: "pet Poppy · clinic northside". A value that is an ID comes after the others. A long line is cut, and the tooltip gives all of it. Not shown on a phone, where the data is under the name. |
 | **From** | The script that published it, or **A script**, **The API** or **Volvel**. |
 | **Started** | "N run(s)", or "Nothing" when triggers listened and none started anything, or "Nothing listens" when no trigger listens, or "Listeners are paused" when the triggers that listen are all held. |
 
@@ -41,6 +47,7 @@ Choosing a row puts the event's ID in the address (`?item=`) and opens it. An ID
 - **Published by**: the script's run, linked, or **A script**, **The API**, **Volvel**.
 - **Listening**: how many triggers would start something now: "2 triggers", "1 trigger", "2 triggers, all paused" or "1 trigger, and 1 paused". Only triggers that are on are counted.
 - **Event ID**.
+- **Show only** *name*: shows only the events of this name. **Show only from** *script*: shows only the events of this script.
 - A notice when nothing listens: "No flow or script listens for *name* here." or "Every trigger that listens for *name* here is paused, so none of them started anything."
 - **What it started**: each run, linked, with its real state.
 - **Payload**: the payload as published, masked by the event's schema.
@@ -70,7 +77,8 @@ A platform event is stored only when an event trigger of the workspace listens f
 
 | State | What the screen shows |
 | --- | --- |
-| Empty | "No events yet" (or "No *name* events yet" when a name is applied) with "Declare an event with defineEvent, and publish it from a script with ctx.events.publish." (A `<path>.event.yaml` file declares one too.) |
+| Empty | "No events yet" with "Declare an event in a <path>.event.yaml file in your repository's resources folder, or with defineEvent in code, and publish it from a script with ctx.events.publish." |
+| No match | "No events match" with "No event here matches the search and the filters. Select Show every event to see them all." |
 | Error | The error with a retry. |
 | Loading more | **Load more** reads the next 100. |
 

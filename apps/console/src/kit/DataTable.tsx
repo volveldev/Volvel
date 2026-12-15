@@ -58,6 +58,12 @@ export interface DataColumn<Row> {
   /** A width class, such as `w-40`, for columns whose content has a known size. */
   width?: string;
   /**
+   * The width under a breakpoint, such as `max-lg:w-24`, for a column whose content is drawn
+   * narrower there (a log's time, its day over its hour). Without it a phone's columns share the
+   * row (`max-sm:w-auto`).
+   */
+  narrowWidth?: string;
+  /**
    * A path or a name that must stay readable: the column keeps 14rem at every width, and the
    * table scrolls sideways before it is squeezed to a few characters. `"tablet"` keeps it from a
    * tablet up only, where a phone needs the room for the state beside it; either way the tiers of
@@ -734,7 +740,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                         : undefined
                     }
                     // A width asked for is for a table with room: on a phone the columns take what they need, or the one beside it is squeezed.
-                    className={`${resizable ? "relative" : ""} px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} max-sm:w-auto` : ""} ${shownAt(column.priority)} ${
+                    className={`${resizable ? "relative" : ""} px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} ${column.narrowWidth ?? "max-sm:w-auto"}` : ""} ${shownAt(column.priority)} ${
                       column.align === "end" ? "text-right" : ""
                     } ${edges}`}
                   >

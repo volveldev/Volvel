@@ -40,3 +40,14 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build, `pnpm docs:check` passes. Second agent, 2026-11-24. The quotes are in `apps/console/src/screens/Operate.tsx` and `PublishEvent.tsx` as written today (a8 is changing them). Holds for this build.
+
+## The log reads as Runs (#857, 2026-12-14)
+
+Checked by: the writer of #857, read from the code and run on a Fernhill throwaway instance.
+
+| Claim | Source | Result |
+| --- | --- | --- |
+| Search event names, Source (From anywhere, From a script, From the API, From Volvel), When and Between, Started chips (All, Started a run, Nothing listens), Named and From chips, Show every event. | apps/console/src/screens/Operate.tsx (`EventsWorkbench`), apps/console/src/kit/TimeWindow.tsx | holds as run |
+| `?q=` holds the text in any case; `?started=none` is no run started and no trigger turned on for the name. | apps/control-plane/src/routes/flows.ts (`GET …/events`); flows.test.ts "the events log is narrowed…" | holds as read |
+| When to the second ("Today 09:14:07"), tooltip with UTC and how long ago; the same on Runs' Started. | apps/console/src/kit/format.ts (`logTime`, `fullTime`), kit/Time.tsx | holds as run |
+| Data: first four fields as `key value`, IDs last, cut with the whole in the tooltip, under the name on a phone. | apps/console/src/screens/Operate.tsx (`payloadSummary`) | holds as run |

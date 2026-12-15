@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { newId } from "@volvel/db";
 import {
   type Bundle,
   type BundleManifest,
@@ -2763,6 +2764,79 @@ describe("events and triggers", () => {
     const denied = await ended((await publish("orders/secret")).body.id);
     expect(denied.status).toBe("failed");
     expect(denied.error.message).toContain('a declared use of the event "orders/secret"');
+  });
+
+  test("the events log is narrowed by time, name, source and what each one started", async () => {
+    // A run of the publisher: an event from a script, which the flow listens for.
+    const run = (
+      await alice.post(`${ws()}/runs`, {
+        script: "publisher",
+        input: { event: "orders/placed", payload: { id: "o-log", total: 150 } },
+      })
+    ).body.id;
+    await until(
+      async () => (await alice.get(`${ws()}/runs/${run}`)).body,
+      (r) => r.status === "succeeded",
+    );
+    // An event nothing listens for, from a week ago, from Volvel itself.
+    const old = new Date(Date.now() - 7 * 86_400_000);
+    // Its ID is new, so it is on the first page however many events the suite made before.
+    const quiet = newId();
+    await t.db
+      .insertInto("event")
+      .values({
+        id: quiet,
+        tenant_id: tenant,
+        workspace_id: dev,
+        name: "platform/nobody-listens",
+        payload: JSON.stringify({}),
+        source_type: "platform",
+        source_id: null,
+        occurred_at: old,
+      })
+      .execute();
+    const ids = async (query: string) =>
+      (await alice.get(`${ws()}/events?limit=200&${query}`)).body.items.map((e: Any) => e.id);
+    const fromScript = (await alice.get(`${ws()}/events?run=${run}`)).body.items[0].id;
+
+    expect(await ids("source=script")).toContain(fromScript);
+    expect(await ids("source=script")).not.toContain(quiet);
+    expect(await ids("source=platform")).toContain(quiet);
+    expect(await ids("script=publisher")).toContain(fromScript);
+    expect(await ids("script=sink")).toEqual([]);
+    // A part of the name, in any case.
+    expect(await ids("q=NOBODY")).toEqual([quiet]);
+    // The window.
+    const day = new Date(Date.now() - 86_400_000).toISOString();
+    expect(await ids(`from=${day}`)).toContain(fromScript);
+    expect(await ids(`from=${day}`)).not.toContain(quiet);
+    expect(await ids(`to=${day}`)).toContain(quiet);
+    expect(await ids(`to=${day}`)).not.toContain(fromScript);
+    // What each started: the flow listens for orders/placed, and nothing for the other.
+    await until(
+      () => ids("started=run"),
+      (found) => found.includes(fromScript),
+    );
+    expect(await ids("started=run")).not.toContain(quiet);
+    expect(await ids("started=none")).toContain(quiet);
+    expect(await ids("started=none")).not.toContain(fromScript);
+    // An event that started nothing, but that a trigger listens for, is not "nothing listens".
+    const deep = await t.db.transaction().execute((trx) =>
+      publishEvent(t.kernel, trx, {
+        tenantId: tenant,
+        workspaceId: dev,
+        name: "orders/placed",
+        payload: { id: "deep-log", total: 1 },
+        source: { type: "api" },
+        depth: 10,
+      }),
+    );
+    expect(await ids("started=none")).not.toContain(deep.event.id);
+    expect(await ids("started=run")).not.toContain(deep.event.id);
+    // Rows are never merged: each event is its own row.
+    const all = (await alice.get(`${ws()}/events?limit=200`)).body.items;
+    expect(new Set(all.map((e: Any) => e.id)).size).toBe(all.length);
+    await t.db.deleteFrom("event").where("id", "=", quiet).execute();
   });
 
   test("a publish that rolls back starts nothing", async () => {

@@ -50,6 +50,27 @@ export function stamp(value: When): string {
   return `${day(date)} ${hm(date)}:${pad(date.getSeconds())}`;
 }
 
+/**
+ * A moment in a log, to the second in the reader's clock (#857): "Today 09:14:07",
+ * "Yesterday 23:02:51", "Dec 14, 09:14:07", and "Dec 14, 2025, 09:14:07" in another year.
+ * Rows written seconds apart are told apart by it. `fullTime` is its tooltip, with how long ago.
+ */
+export function logTime(value: When, now: When = Date.now()): string {
+  const date = at(value);
+  const midnight = (one: Date) => new Date(one.getFullYear(), one.getMonth(), one.getDate());
+  const days = Math.round((midnight(at(now)).getTime() - midnight(date).getTime()) / 86_400_000);
+  const time = `${hm(date)}:${pad(date.getSeconds())}`;
+  if (days === 0) return `Today ${time}`;
+  if (days === 1) return `Yesterday ${time}`;
+  const sameYear = date.getFullYear() === at(now).getFullYear();
+  const dayWords = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  }).format(date);
+  return `${dayWords}, ${time}`;
+}
+
 /** "16:38:54" for a time today, "2026-11-16 16:38:54" for any other day. */
 export function clock(value: When, now: When = Date.now()): string {
   const date = at(value);

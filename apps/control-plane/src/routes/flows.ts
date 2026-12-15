@@ -1799,9 +1799,35 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           params: WorkspaceParams,
           querystring: Type.Object({
             ...PageQuery.properties,
-            name: Type.Optional(Type.String()),
+            name: Type.Optional(Type.String({ description: "Only events of this exact name." })),
+            q: Type.Optional(
+              Type.String({ description: "Only events whose name holds this text, in any case." }),
+            ),
             run: Type.Optional(Id),
             id: Type.Optional(Id),
+            from: Type.Optional(
+              Type.String({ format: "date-time", description: "Only events from this time on." }),
+            ),
+            to: Type.Optional(
+              Type.String({ format: "date-time", description: "Only events up to this time." }),
+            ),
+            source: Type.Optional(
+              Type.Union([Type.Literal("script"), Type.Literal("api"), Type.Literal("platform")], {
+                description: "Only events published by a script, through the API, or by Volvel.",
+              }),
+            ),
+            script: Type.Optional(
+              Type.String({
+                description: "Only events published by runs of the script at this path.",
+              }),
+            ),
+            started: Type.Optional(
+              Type.Union([Type.Literal("run"), Type.Literal("none")], {
+                description:
+                  "`run`: only events that started a run. `none`: only events that started nothing " +
+                  "and that no trigger here listens for, paused or not.",
+              }),
+            ),
           }),
           response: { 200: pageOf(Event) },
         },
@@ -1810,6 +1836,29 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const args = pageArgs(query);
         let select = db.selectFrom("event").selectAll().where("workspace_id", "=", params.w);
         if (query.name) select = select.where("name", "=", query.name);
+        if (query.q?.trim())
+          select = select.where(
+            sql<boolean>`strpos(lower(name), ${query.q.trim().toLowerCase()}) > 0`,
+          );
+        if (query.from) select = select.where("occurred_at", ">=", new Date(query.from));
+        if (query.to) select = select.where("occurred_at", "<=", new Date(query.to));
+        if (query.source) select = select.where("source_type", "=", query.source);
+        if (query.script)
+          select = select.where("source_type", "=", "script").where(
+            sql<boolean>`exists (select 1 from run r where r.id = event.source_id
+              and r.workspace_id = ${params.w} and r.script_path = ${query.script})`,
+          );
+        // What an event started is found as the list finds it below: by the eventId the run keeps.
+        const startedSome = sql<boolean>`(exists (select 1 from run r where r.trigger_detail ? 'eventId'
+            and r.trigger_detail->>'eventId' = event.id::text and r.flow_run_id is null)
+          or exists (select 1 from flow_run f where f.trigger_detail ? 'eventId'
+            and f.trigger_detail->>'eventId' = event.id::text))`;
+        if (query.started === "run") select = select.where(startedSome);
+        if (query.started === "none")
+          select = select.where(sql<boolean>`not ${startedSome}`).where(
+            sql<boolean>`not exists (select 1 from trigger_state t where t.workspace_id = event.workspace_id
+              and t.type = 'event' and t.enabled and t.event_name = event.name)`,
+          );
         // One event by its ID: a link to one that the page does not reach.
         if (query.id) select = select.where("id", "=", query.id);
         // What one script run published.
