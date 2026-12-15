@@ -13,19 +13,27 @@ A change made in the workbench is saved as a draft that the workspace's builders
 
 The screen is reached from **Build**, then **App Builder**. F1 (**Help for this page**) opens the help topic `build-screens`. The workbench and the preview have a help topic of their own, `build-screens-editor`.
 
-::screenshot{name=console/app-builder-list alt="The App Builder list: a Create app button and a table of apps with their pages, state and address, and the Rename button with Delete, or Delete draft for an app that is not published."}
+::screenshot{name=console/app-builder-list alt="The App Builder list: a Create app button and a table of apps with their pages, state and address."}
 
 ## The list
 
-The screen has a description line, a **Create app** button and a table named **Apps**. In a production workspace the screen has a notice instead of the button: "Apps are built in a dev workspace and promoted. Here they can be opened." There the list has no **Rename**, **Delete** or **Delete draft**, and the name of an app is plain text, not a link to the workbench.
+The screen has a description line, a **Create app** button and a table named **Apps**. In a production workspace the screen has a notice instead of the button: "Apps are built in a dev workspace and promoted. Here they can be opened." There the rows have no actions, and the name of an app is plain text, not a link to the workbench.
 
 | Column | What it shows |
 | --- | --- |
-| **App** | The app's name, as a link to the workbench, and under it its path, such as `screens/operations`. The link is not drawn in a production workspace. |
-| **Pages** | How many pages the app has, and under it "reads" and the tables its widgets read. |
-| **State** | See the table below. |
-| **Address** | The address the app is served at, as a link that opens in a new tab. Before it is published it reads "Once it is published". An interface with no app that serves it reads "No app serves it". |
-| (no heading) | **Rename**, and **Delete** or **Delete draft**. See below. |
+| **App** | The app's own name in its folder, such as `operations`, as a link to the workbench, with its whole path as the tooltip. Its title is under it. A **Draft** mark follows the name when the app has edits that are not published, or is not published at all. The tooltip of the mark says which, and when the draft was last saved. **Removing** follows it when a draft removes the app. The link is not drawn in a production workspace. |
+| **Pages** | How many pages the app has, then the tables its widgets read: "1 page · reads appointments" for one table, "4 pages · 4 tables" for more, with the tables in the tooltip. |
+| **State** | The version that is published, such as `v1`, or **Not published**. |
+| **Address** | The address the app is served at, short: its host, `apps`, "…" and the app's own part, such as `fly.volvel.dev/apps/…/my-account`. It is a link that opens in a new tab, and the whole address is its tooltip. Before it is published it reads "Once it is published". An interface with no app that serves it reads "No app serves it". |
+| (no heading) | The row's actions. See below. |
+
+### Row actions
+
+In a dev workspace, a row's actions show when you point at the row or move the focus to it. On a touch screen they show all the time. They are **Open**, which opens the workbench, **Rename**, and a **⋯** menu. Pressing the row opens the workbench too.
+
+The **⋯** has **Delete draft**, in red, for an app with edits that are not published: it deletes the edits and keeps the published app. It then has **Delete** for an app that is published, **Delete draft** for one that never was, or **Keep this app** for one that a draft removes. For an app the repository manages, **Rename** is off, and its tooltip says to change the path or the title in the code. **Delete** is off in the menu, with "Managed in the repository: the app is removed there."
+
+The actions are not Tab stops. Move to a row with the arrow keys, then to its actions with :kbd[End] or :kbd[→]. :kbd[→] and :kbd[←] move from one action to the next. :kbd[Shift+F10] opens the **⋯**.
 
 ### Folders
 
@@ -35,15 +43,12 @@ The folders are open at first. Press a folder's row to close it or open it. With
 
 ### States of an app
 
-A row can show more than one of these.
-
 | State | What it means |
 | --- | --- |
-| **Published v1** | The app is deployed in this workspace, at this version. Its tooltip reads "Published means deployed here". |
-| **Not published** | The app is not deployed here yet. Its tooltip reads "Not published means not deployed here yet". |
-| **Edits not published** | The app is deployed and has a draft that differs. |
-| **Being removed** | A draft that removes the app is waiting to be deployed. |
-| "edited 1h ago" | When the draft was last saved. |
+| `v1` in **State** | The app is deployed in this workspace, at this version. Its tooltip reads "Published: deployed here". |
+| **Not published** in **State** | The app is not deployed here yet. |
+| **Draft** beside the name | The app has a draft. Its tooltip says "Edits not published" for an app that is deployed, or "Not published yet", and when the draft was last saved. |
+| **Removing** beside the name | A draft that removes the app is waiting to be deployed. |
 
 ## Make an app
 
@@ -66,15 +71,15 @@ If the address is already used by another resource or draft, the **Address** fie
 
 ## Remove, Discard draft and Keep this app
 
-The button at the end of a row depends on where the app stands. Each one asks first and says what it will do.
+The items of a row's **⋯** depend on where the app stands. Each one asks first and says what it will do.
 
-| The row | The button | What it does |
+| The row | The item | What it does |
 | --- | --- | --- |
-| Deployed, with edits not published | **Delete draft**, next to **Delete** | Asks "Delete this draft?": "The app goes back to its deployed version. One that was never deployed is not created. A copy of the draft stays in its history." Press **Delete draft**. The edits are thrown away and the deployed app is untouched. |
-| Deployed | **Delete** | Asks "Delete this app?": "This saves a draft that deletes it. Nothing changes until that draft is deployed. The app's address stops serving it once that is deployed." If the app also has edits not published the text goes on: "The edits not published are replaced by the removal; to delete only them, use Delete draft." Press **Delete**. The interface and its app are drafted for removal together, and the row shows **Being removed**. |
+| Deployed, with edits not published | **Delete draft**, above **Delete** | Asks "Delete this draft?": "The app goes back to its deployed version. One that was never deployed is not created. A copy of the draft stays in its history." Press **Delete draft**. The edits are thrown away and the deployed app is untouched. |
+| Deployed | **Delete** | Asks "Delete this app?": "This saves a draft that deletes it. Nothing changes until that draft is deployed. The app's address stops serving it once that is deployed." If the app also has edits not published the text goes on: "The edits not published are replaced by the removal; to delete only them, use Delete draft." Press **Delete**. The interface and its app are drafted for removal together, and the row shows **Removing**. |
 | Never published | **Delete draft** | Asks the same question as above. Because nothing was ever deployed, the app is gone from the list. |
-| **Being removed** | **Keep this app** | Asks "Keep this app?": "This throws away the draft that removes it. The app stays as it was last deployed." Press **Keep this app**. The draft that removed the app is deleted, and so is any draft of its edits that the removal had replaced: the row goes back to the published version with no **Edits not published**. |
-| Managed in the repository | The text "Managed in the repository: the app is removed there." | No button: the console cannot remove an app the repository manages. |
+| **Removing** | **Keep this app** | Asks "Keep this app?": "This throws away the draft that removes it. The app stays as it was last deployed." Press **Keep this app**. The draft that removed the app is deleted, and so is any draft of its edits that the removal had replaced: the row goes back to the published version with no **Draft** mark. |
+| Managed in the repository | **Delete**, off, with "Managed in the repository: the app is removed there." | Nothing: the console does not remove an app the repository manages. |
 
 A removal is a draft like any other. The app is served until the draft is deployed from the **Deploy** screen, and it can be taken back with **Keep this app** until then.
 
@@ -84,7 +89,7 @@ A removal is a draft like any other. The app is served until the draft is deploy
 | --- | --- |
 | Empty | "No apps made here yet", with the text "Make one over a table of this workspace. Tables are under Data." and **Create app**. A production workspace with no apps shows the same text without the button. |
 | Not loaded | The list's error state, with a retry. |
-| Read only | A line says "You can see this workspace's apps, not change it. It needs resource:write, or interface:write alone." and whom to ask. **Create app** is disabled, and **Rename**, **Delete** and **Delete draft** stay enabled: the server refuses them when the draft is saved. |
+| Read only | A line says "You can see this workspace's apps, not change it. It needs resource:write, or interface:write alone." and whom to ask. **Create app** and the actions of the rows are disabled. |
 | Production | The notice "Apps are built in a dev workspace and promoted. Here they can be opened." No buttons that change an app. |
 
 ## Permissions
@@ -92,7 +97,7 @@ A removal is a draft like any other. The app is served until the draft is deploy
 | Action | Needs |
 | --- | --- |
 | See the list | `resource:read` in the workspace, or `interface:read` alone. |
-| **Create app**, **Rename**, **Delete**, **Delete draft**, **Keep this app** | `resource:write` in the workspace, or `interface:write` alone. The screen disables only **Create app**; the other buttons are refused when the draft is saved. |
+| **Create app**, **Rename**, **Delete**, **Delete draft**, **Keep this app** | `resource:write` in the workspace, or `interface:write` alone. Without it, the screen disables them. |
 | Open the workbench | The list's permission to read. To change anything there you need the write permission above, in a dev workspace. See [the workbench](app-builder-editor). |
 
 The built-in role App maintainer holds `interface:*`, `workspace:read`, `table:read`, `data:read`, `data:write`, `app:read`, `dashboard:read` and `dashboard:write`. It has `interface:write` and not `resource:write`, so it makes, publishes and removes these apps, and nothing else of the workspace. See the [permissions reference](../../../../administer/reference/permissions).

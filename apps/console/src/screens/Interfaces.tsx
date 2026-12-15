@@ -95,15 +95,13 @@ export function Interfaces({
       },
       {
         header: "State",
-        // Room for "Not published" on one line.
-        width: "w-[9rem]",
         cell: (row) =>
           row.deployed ? (
             <span title="Published: deployed here">
               <Tag tone="live">{row.version ? `v${row.version}` : "Published"}</Tag>
             </span>
           ) : (
-            <span className="text-attention">Not published</span>
+            <span className="whitespace-nowrap text-attention">Not published</span>
           ),
       },
       {

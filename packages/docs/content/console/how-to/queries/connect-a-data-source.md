@@ -51,7 +51,7 @@ A source can instead be declared in the repository with `defineDataSource`: see 
 
 ## Remove it from a workspace
 
-Press **Remove from here** and confirm "Remove from here?": "Remove "<path>" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes." The declaration stays. The source goes back to **Not set up here**, and **Connect** sets it up again. To take away the declaration too, open it with **Edit** and press **Remove**, then deploy.
+Open the row's **⋯**, select **Remove from here** and confirm "Remove from here?": "Remove "<path>" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes." The declaration stays. The source goes back to **Not set up here**, and **Connect** sets it up again. To take away the declaration too, open it with **Edit** and press **Remove**, then deploy.
 
 ## From a terminal or CI
 

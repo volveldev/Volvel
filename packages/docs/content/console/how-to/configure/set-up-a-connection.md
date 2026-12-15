@@ -46,7 +46,7 @@ The test is kept as the row's **Health**: **Reached**, with how long ago. It is 
 
 ## Change or remove a connection
 
-Press **Change** on the row, or **Change where it points** on the connection's page. The sheet is titled **Set up stock-prices** and holds what is set. Change what you need and press **Save again**. If you change the address so that its origin differs, and type no new credential, a notice says "The address changed. Saving removes the stored token or key, which was given for the old one: enter it again to keep using this connection." Press **Remove from here** to take the settings and the credential out of this workspace. The declaration stays, and scripts that use the connection fail until it is set up again.
+Press **Change** on the row, or **Change where it points** on the connection's page. The sheet is titled **Set up stock-prices** and holds what is set. Change what you need and press **Save again**. If you change the address so that its origin differs, and type no new credential, a notice says "The address changed. Saving removes the stored token or key, which was given for the old one: enter it again to keep using this connection." On the list, open the row's **⋯** and select **Remove from here** to take the settings and the credential out of this workspace. The declaration stays, and scripts that use the connection fail until it is set up again.
 
 ## In a production workspace
 
