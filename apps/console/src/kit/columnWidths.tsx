@@ -159,16 +159,79 @@ export function textWidth(text: string, font: string): number {
   return canvas.measureText(text).width;
 }
 
-/** The text a cell shows in full: a value cut in its middle keeps its whole in `data-full`. */
-function fullText(cell: Element): string {
-  const full = cell.querySelector<HTMLElement>("[data-full]")?.dataset.full;
-  if (full) return full;
-  let text = "";
-  for (const node of cell.childNodes) {
-    if (node instanceof HTMLElement && node.dataset.detail !== undefined) continue;
-    text += node.textContent ?? "";
+/**
+ * The pieces of text a cell draws, each with its own font: a name in mono is measured in mono.
+ * What is not drawn (a line shown only while another column is hidden, #876), a detail and what a
+ * cell cuts on purpose are left out.
+ */
+function drawnTexts(cell: Element): { text: string; font: string; cut: boolean; around: number }[] {
+  const out: { text: string; font: string; cut: boolean; around: number }[] = [];
+  const fonts = new Map<Element, { font: string; cut: boolean; around: number } | null>();
+  const inside = (found: Element | null) => found !== null && cell.contains(found);
+  const walker = cell.ownerDocument.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || !node.textContent) continue;
+    let look = fonts.get(parent);
+    if (look === undefined) {
+      const style = getComputedStyle(parent);
+      look =
+        (parent.checkVisibility ? !parent.checkVisibility() : false) ||
+        inside(parent.closest("[data-detail]"))
+          ? null
+          : {
+              font: style.font || `${style.fontSize} ${style.fontFamily}`,
+              // Cut on purpose, or said only to a screen reader: no word of it needs the room.
+              cut: style.textOverflow === "ellipsis" || inside(parent.closest(".sr-only")),
+              around: around(parent, cell),
+            };
+      fonts.set(parent, look);
+    }
+    if (look !== null) out.push({ text: node.textContent, ...look });
   }
-  return text.trim();
+  return out;
+}
+
+/**
+ * The room a text's boxes take beside it inside the cell: the padding and border of each box
+ * around it that is not plain inline text, such as a button's, and an icon beside it in a row and
+ * the gap.
+ */
+function around(element: Element, cell: Element): number {
+  let sum = 0;
+  for (let at: Element | null = element; at && at !== cell; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    // An icon beside the text in a row (a button's, a state's) is beside each of its words.
+    if (style.display.endsWith("flex") && style.flexDirection.startsWith("row")) {
+      const icons = [...at.children].filter((one) => !one.textContent?.trim());
+      sum += icons.reduce((total, one) => total + one.getBoundingClientRect().width, 0);
+      sum += icons.length * (Number.parseFloat(style.columnGap) || 0);
+    }
+    if (style.display === "inline") continue;
+    sum +=
+      (Number.parseFloat(style.paddingLeft) || 0) +
+      (Number.parseFloat(style.paddingRight) || 0) +
+      (Number.parseFloat(style.borderLeftWidth) || 0) +
+      (Number.parseFloat(style.borderRightWidth) || 0);
+  }
+  return sum;
+}
+
+/** How wide a cell's text is on one line: a value cut in its middle counts whole (`data-full`). */
+function lineWidth(cell: Element, font: string): number {
+  const full = cell.querySelector<HTMLElement>("[data-full]")?.dataset.full;
+  if (full) return textWidth(full, font);
+  const pieces = drawnTexts(cell);
+  const sum = pieces.reduce((total, one) => total + textWidth(one.text, one.font), 0);
+  // Spaces at the ends of the cell are not drawn.
+  const first = pieces[0];
+  const last = pieces.at(-1);
+  const ends =
+    (first && /^\s/.test(first.text) ? textWidth(" ", first.font) : 0) +
+    (last && /\s$/.test(last.text) ? textWidth(" ", last.font) : 0);
+  // An icon beside the text, a button's padding: the most any piece has around it.
+  const beside = pieces.reduce((most, one) => Math.max(most, one.around), 0);
+  return Math.max(0, sum - ends) + beside;
 }
 
 const padding = (style: CSSStyleDeclaration) =>
@@ -188,9 +251,30 @@ export function naturalWidth(cells: readonly Element[], cap = MAX_NATURAL): numb
       font = style.font || `${style.fontSize} ${style.fontFamily}`;
       pad = padding(style);
     }
-    widest = Math.max(widest, textWidth(fullText(cell), font));
+    widest = Math.max(widest, lineWidth(cell, font));
   }
   return Math.min(cap, Math.ceil(widest + pad + 16));
+}
+
+/**
+ * The width the longest word in the cells needs, with the cell's padding (#876): a column narrower
+ * than that breaks the word inside it. A word ends at a space or after a hyphen, and where two
+ * pieces of text meet, such as at a `<wbr>` (`Breakable` puts one after a path's slash). What is
+ * not drawn (a line shown only while another column is hidden) and what a cell cuts on purpose
+ * are not counted.
+ */
+export function longestWord(cells: readonly Element[], cap = MAX_NATURAL): number {
+  let widest = 0;
+  for (const cell of cells.slice(0, 100)) {
+    const pad = padding(getComputedStyle(cell));
+    for (const { text, font, cut, around } of drawnTexts(cell)) {
+      if (cut) continue;
+      for (const word of text.split(/\s+|(?<=-)/)) {
+        if (word) widest = Math.max(widest, textWidth(word, font) + around + pad);
+      }
+    }
+  }
+  return Math.min(cap, Math.ceil(widest));
 }
 
 /**

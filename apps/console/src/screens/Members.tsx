@@ -663,12 +663,20 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
             header: "Who",
             cell: (row) => (
               <span className="flex min-w-0 flex-col">
-                <span className="font-medium">{row.principalLabel}</span>
+                <span className="font-medium">
+                  <Breakable>{row.principalLabel}</Breakable>
+                </span>
                 <span className="text-meta text-ink-subtle">
                   {row.instance
                     ? "Service account of the instance"
                     : (KIND_LABEL[row.principalType] ?? row.principalType)}
                 </span>
+                {/* Under the name, where it has room at every width (#876). */}
+                {row.managedByResource ? (
+                  <span className="mt-1">
+                    <OwnershipTag place="repository" />
+                  </span>
+                ) : null}
               </span>
             ),
           },
@@ -685,9 +693,7 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
             align: "end",
             // Remove is in the ⋯, which shows on hover and on focus (#860).
             cell: (row) =>
-              row.managedByResource ? (
-                <OwnershipTag place="repository" />
-              ) : (
+              row.managedByResource ? null : (
                 <RowActionsCell>
                   <RowStrip
                     label={`${row.roleName} for ${row.principalLabel}`}

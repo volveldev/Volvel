@@ -4,12 +4,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import {
   BIG_STEP,
   drawnWidths,
+  longestWord,
   MIN_COLUMN,
   ResetWidthsHost,
   ResetWidthsSlot,
   STEP,
 } from "./kit/columnWidths.tsx";
 import { classWidth, contentWidths, type DataColumn, DataTable } from "./kit/DataTable.tsx";
+import { RowActionsCell } from "./kit/rowActions.tsx";
 import { dropWaitingPreferences, readPreference, resetPreferences } from "./prefs.ts";
 
 /** A console table's columns are resized, and keep their widths per person (#735). */
@@ -325,6 +327,56 @@ describe("a console table's column widths", () => {
   });
 });
 
+test("a column that holds only a row's actions is as wide as they are, with no handle, and the others share the rest (#876)", () => {
+  // The actions measure 40 px; each cell is drawn, with no padding on the test page.
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const width = this.hasAttribute("data-fit") ? 40 : 200;
+      return {
+        width,
+        height: 20,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: 20,
+        x: 0,
+        y: 0,
+      } as DOMRect;
+    });
+  const rects = vi
+    .spyOn(Element.prototype, "getClientRects")
+    .mockImplementation(() => [{}] as unknown as DOMRectList);
+  render(
+    <DataTable
+      id="resources"
+      label="Resources"
+      columns={[
+        ...COLUMNS,
+        {
+          header: "",
+          align: "end",
+          wide: true,
+          cell: () => (
+            <RowActionsCell>
+              <button type="button">More</button>
+            </RowActionsCell>
+          ),
+        },
+      ]}
+      rows={ROWS}
+      rowKey={(row) => row.id}
+      empty={{ title: "None" }}
+    />,
+  );
+  const last = [...document.querySelectorAll<HTMLElement>("thead th")].at(-1) as HTMLElement;
+  expect(last.style.width).toBe("40px");
+  expect(last.querySelector("[role=separator]")).toBeNull();
+  expect(screen.getAllByRole("separator")).toHaveLength(2);
+  rect.mockRestore();
+  rects.mockRestore();
+});
+
 describe("drawn widths", () => {
   test("each edge stays within half a pixel, and the widths add up to no more than was drawn", () => {
     const cell = (left: number, width: number) => {
@@ -375,6 +427,34 @@ describe("default widths by content", () => {
         500,
       ),
     ).toEqual({});
+  });
+
+  test("a column's narrowest is its longest word: a word ends at a space, a hyphen or a <wbr>, and a line not drawn is not counted (#876)", () => {
+    const cell = (html: string) => {
+      const td = document.createElement("td");
+      td.innerHTML = html;
+      document.body.append(td);
+      return td;
+    };
+    // Where nothing can measure a text, each character is 7 px.
+    expect(longestWord([cell("PAYFERN_SIGNING_SECRET")])).toBe(22 * 7);
+    expect(longestWord([cell("payments/<wbr>payfern"), cell("sub-pipeline")])).toBe(9 * 7);
+    expect(
+      longestWord([
+        cell(
+          '08:33:15 by admin@example.com <span style="display: none">averyveryverylongwordthatishidden</span>',
+        ),
+      ]),
+    ).toBe(17 * 7);
+    // A word in a button needs the button's padding and border beside it.
+    expect(
+      longestWord([
+        cell(
+          '<button style="display: inline-block; padding: 0 8px; border: 1px solid">Rename</button>',
+        ),
+      ]),
+    ).toBe(6 * 7 + 18);
+    document.body.replaceChildren();
   });
 
   test("a width class is read as the room it asks for", () => {

@@ -3,6 +3,7 @@ import { useLoad } from "../api.ts";
 import { Link } from "../router.tsx";
 import { Pending } from "./LoadState.tsx";
 import { kindName, objectHref } from "./objects.tsx";
+import { Breakable } from "./Truncate.tsx";
 
 export interface Reference {
   target: { kind: string; name: string };
@@ -64,7 +65,13 @@ export function UsedBy({
       {users.slice(0, 3).map((by, index) => (
         <span key={by.path}>
           {index > 0 ? ", " : ""}
-          {link ? <Link to={objectHref(link, by.kind, by.path)}>{by.path}</Link> : by.path}
+          {link ? (
+            <Link to={objectHref(link, by.kind, by.path)}>
+              <Breakable>{by.path}</Breakable>
+            </Link>
+          ) : (
+            <Breakable>{by.path}</Breakable>
+          )}
         </span>
       ))}
       {users.length > 3 ? (

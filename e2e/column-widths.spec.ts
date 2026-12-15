@@ -1,5 +1,6 @@
 import { pageAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
+import { brokenWords, pastCells } from "./measure.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -66,10 +67,12 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
     (response) =>
       response.url().includes("/me/preferences/columns") && response.request().method() === "PUT",
   );
-  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
-  await expect.poll(() => widthOf(page, "Email")).toBeGreaterThan(from + 600);
+  // Four steps: the email column starts as wide as its longest address (#876), and the widest a
+  // column is made is 960 px.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => widthOf(page, "Email")).toBeGreaterThan(from + 300);
   expect(await edgesOf(page, "Name")).toEqual(name);
-  expect(Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(from + 600);
+  expect(Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(from + 300);
   expect(await pageOverflows(page)).toBe(false);
   expect((await kept).status()).toBe(204);
 
@@ -112,5 +115,74 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(handle).toBeHidden();
   expect(await pageOverflows(page)).toBe(false);
+  await page.context().close();
+});
+
+test("@access @fernhill no word in a list's cells breaks inside it, nothing runs past its cell, and a column of row actions is as wide as they are, at 1440, 768 and 390 px (#876)", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const page = await pageAs(browser, "maya", { viewport: { width: 1440, height: 900 } });
+  const read = async (path: string) => (await page.context().request.get(`/api/v1${path}`)).json();
+  const tenants = await read("/tenants");
+  const tenant = (tenants.items ?? tenants).find((one: { slug: string }) => one.slug === TENANT);
+  const workspaces = await read(`/tenants/${tenant.id}/workspaces`);
+  const sandbox = (workspaces.items ?? workspaces).find(
+    (one: { slug: string }) => one.slug === (process.env.E2E_FERNHILL_SANDBOX ?? "sandbox"),
+  );
+  const ws = `/t/${tenant.id}/workspaces/${sandbox.id}`;
+  // Secrets has PAYFERN_SIGNING_SECRET, used by payments/payfern and set by an email; Access has
+  // emails, role keys such as decides_approvals, and bindings kept in the repository; End users ›
+  // Groups and Connections have row actions that show on hover.
+  const lists = [
+    ["Secrets", `${ws}/secrets`, "PAYFERN_SIGNING_SECRET"],
+    ["Access", `/t/${tenant.id}/access`, "decides_approvals"],
+    ["End-user groups", `/t/${tenant.id}/end-user-groups`, "hilltop"],
+    ["Connections", `${ws}/connections`, "supplier"],
+  ] as const;
+  const found: string[] = [];
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, path, shows] of lists) {
+      await page.goto(path);
+      await expect(page.locator("main table tbody").getByText(shows).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      // The widths settle once the table has measured what its cells hold.
+      await page.waitForTimeout(500);
+      for (const word of await brokenWords(page)) found.push(`${name} at ${width}: ${word}`);
+      for (const one of await pastCells(page))
+        found.push(`${name} at ${width}, past its cell: ${one}`);
+      // A column of row actions is as wide as they are: a ⋯ alone, with the cell's padding, is
+      // under 80 px. Actions that show only on hover do not make a row taller than a line of text.
+      const strips = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("main tbody [data-fit]")].map((one) => ({
+          cell: Math.round((one.closest("td") as HTMLElement).getBoundingClientRect().width),
+          own: Math.round(one.getBoundingClientRect().width),
+          high: Math.round(one.getBoundingClientRect().height),
+          // On a phone the buttons are always in view, one over the other: they are the row's.
+          hidden: one.getAttribute("data-row-actions") !== "under",
+        })),
+      );
+      for (const strip of strips) {
+        if (strip.cell > strip.own + 56)
+          found.push(
+            `${name} at ${width}: an actions cell of ${strip.cell} px holds ${strip.own} px`,
+          );
+        if (strip.hidden && strip.high > 20)
+          found.push(`${name} at ${width}: actions ${strip.high} px high`);
+      }
+    }
+  }
+  expect(found).toEqual([]);
+
+  // On a phone, Used by and Last set give way, and what they say is under the secret's name.
+  await page.goto(lists[0][1]);
+  const row = page.locator("main table tbody tr").first();
+  await expect(row.getByText("PAYFERN_SIGNING_SECRET")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("columnheader", { name: "Used by" })).toBeHidden();
+  await expect(page.getByRole("columnheader", { name: "Last set" })).toBeHidden();
+  await expect(row.getByText(/^Last set /)).toBeVisible();
+  await expect(row.getByRole("link", { name: "payments/payfern" })).toBeVisible();
   await page.context().close();
 });

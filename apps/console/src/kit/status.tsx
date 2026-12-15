@@ -34,6 +34,7 @@ import {
 import type { ReactNode } from "react";
 import { clock } from "./format.ts";
 import { type OwnedIn, ownedInWord } from "./ownership.ts";
+import { Breakable } from "./Truncate.tsx";
 
 /**
  * What a run, a flow run or a step is doing, as the server says it (`state`):
@@ -375,7 +376,12 @@ export function Code({ children, wrap = false }: { children: ReactNode; wrap?: b
 
 /** Counts, durations, identifiers and versions are set in the code face, so columns line up. */
 export function Mono({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <span className={`font-mono text-code ${className}`}>{children}</span>;
+  // A key such as `decides_approvals` wraps after its underscores, never inside a word (#876).
+  return (
+    <span className={`font-mono text-code ${className}`}>
+      {typeof children === "string" ? <Breakable>{children}</Breakable> : children}
+    </span>
+  );
 }
 
 /** One name a row reaches, as a chip: a table, a connection. */

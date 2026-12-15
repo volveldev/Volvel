@@ -4,6 +4,7 @@ import { ApiError, api, isOperator, type Me, useLoad } from "../api.ts";
 import { notify } from "../ask.tsx";
 import { Can, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
+import { WhileHidden } from "../kit/DataTable.tsx";
 import { useEditorKey } from "../kit/editorKey.ts";
 import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
@@ -11,7 +12,7 @@ import { setOperatorAccess } from "../kit/OperatorStrip.tsx";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { RowStrip } from "../kit/rowActions.tsx";
 import { Time } from "../kit/Time.tsx";
-import { Truncate } from "../kit/Truncate.tsx";
+import { Breakable, Truncate } from "../kit/Truncate.tsx";
 import {
   type CreateConfig,
   CreateDialog,
@@ -1039,41 +1040,61 @@ function WorkspaceScreens({
           description="Values are encrypted with this tenant's own key. A value can be replaced but never read back here."
           path={`${root}/secrets`}
           rowKey={(row) => row.name}
-          columns={[
-            {
-              header: "Name",
-              cell: (row) => (
-                <ObjectLink
-                  link={`/t/${tenantId}/workspaces/${workspaceId}`}
-                  kind="secret"
-                  path={row.name}
-                />
-              ),
-            },
-            {
-              header: "Used by",
-              cell: (row) => (
-                <UsedBy
-                  uses={secretUses(row.name)}
-                  failed={secretUses.failed}
-                  loaded={secretUses.loaded}
-                  link={`/t/${tenantId}/workspaces/${workspaceId}`}
-                  all={`/t/${tenantId}/workspaces/${workspaceId}/secrets/${row.name}?tab=used-by`}
-                />
-              ),
-            },
-            {
-              header: "Last set",
-              cell: (row) => (
-                <span>
-                  {when(row.updatedAt)}
-                  {row.updatedBy ? (
-                    <span className="text-ink-muted"> by {row.updatedBy}</span>
-                  ) : null}
-                </span>
-              ),
-            },
-          ]}
+          columns={(() => {
+            const usedBy = (row: { name: string }) => (
+              <UsedBy
+                uses={secretUses(row.name)}
+                failed={secretUses.failed}
+                loaded={secretUses.loaded}
+                link={`/t/${tenantId}/workspaces/${workspaceId}`}
+                all={`/t/${tenantId}/workspaces/${workspaceId}/secrets/${row.name}?tab=used-by`}
+              />
+            );
+            const lastSet = (row: { updatedAt: string; updatedBy?: string | null }) => (
+              <>
+                {when(row.updatedAt)}
+                {row.updatedBy ? (
+                  <span className="text-ink-muted">
+                    {" "}
+                    by <Breakable>{row.updatedBy}</Breakable>
+                  </span>
+                ) : null}
+              </>
+            );
+            return [
+              {
+                header: "Name",
+                // On a phone Used by and Last set give way to the name (#876): what they say is
+                // under it.
+                cell: (row) => (
+                  <>
+                    <ObjectLink
+                      link={`/t/${tenantId}/workspaces/${workspaceId}`}
+                      kind="secret"
+                      path={row.name}
+                    />
+                    <WhileHidden priority={2}>
+                      <span className="mt-1 flex flex-col gap-0.5 text-meta">
+                        {secretUses.loaded &&
+                        !secretUses.failed &&
+                        secretUses(row.name).length > 0 ? (
+                          <span className="flex flex-wrap items-baseline gap-x-1">
+                            <span className="text-ink-subtle">Used by</span>
+                            {usedBy(row)}
+                          </span>
+                        ) : (
+                          usedBy(row)
+                        )}
+                        <span className="text-ink-subtle">Last set {lastSet(row)}</span>
+                      </span>
+                    </WhileHidden>
+                  </>
+                ),
+              },
+              { header: "Used by", priority: 2, cell: usedBy },
+              { header: "Last set", priority: 2, cell: (row) => <span>{lastSet(row)}</span> },
+            ];
+          })()}
           empty={{
             title: "No secrets yet",
             text: "Store API keys and passwords here. Resources refer to a secret by its name.",

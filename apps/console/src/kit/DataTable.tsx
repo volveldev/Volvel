@@ -29,6 +29,7 @@ import { useRestoredScroll } from "../router.tsx";
 import {
   drawnWidths,
   headingMinimum,
+  longestWord,
   MAX_COLUMN,
   MIN_COLUMN,
   naturalWidth,
@@ -112,13 +113,16 @@ const SHOWN_BESIDE = { 1: "", 2: "hidden xl:table-cell", 3: "hidden 2xl:table-ce
 /** The width, in rem, that each tier of columns needs: 7 for a column, 14 for a `wide` one, and the check and actions columns. */
 export function tableMinimums<Row>(
   columns: DataColumn<Row>[],
-  extras: { checking: boolean; actions: boolean },
+  extras: { checking: boolean; actions: boolean; fits?: Record<string, number> },
 ): [number, number, number] {
   return ([1, 2, 3] as const).map((level) => {
-    const units = columns
-      .filter((column) => (column.priority ?? 1) <= level)
+    const shown = columns.filter((column) => (column.priority ?? 1) <= level);
+    // A column as wide as what it holds (a row's actions, #876) needs that, in rem.
+    const fitted = shown.reduce((sum, column) => sum + (extras.fits?.[columnKey(column)] ?? 0), 0);
+    const units = shown
+      .filter((column) => extras.fits?.[columnKey(column)] === undefined)
       .reduce((sum, column) => sum + (column.wide ? 2 : 1), 0);
-    return units * 7 + (extras.checking ? 2.5 : 0) + (extras.actions ? 3 : 0);
+    return units * 7 + fitted + (extras.checking ? 2.5 : 0) + (extras.actions ? 3 : 0);
   }) as [number, number, number];
 }
 
@@ -339,6 +343,15 @@ export function useWhileHidden(priority: 1 | 2 | 3 | undefined): string {
   if (fit !== undefined) return level <= fit ? "hidden" : "";
   if (beside) return level === 2 ? "xl:hidden" : "2xl:hidden";
   return level === 2 ? "sm:hidden" : "lg:hidden";
+}
+
+/**
+ * What a cell shows only while the columns of a priority are hidden: what a column says, kept in
+ * the row (under its name) on a screen too narrow for the column. Nothing is only in a hidden
+ * column (POLISH-005).
+ */
+export function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; children: ReactNode }) {
+  return <span className={useWhileHidden(priority)}>{children}</span>;
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>) {
@@ -577,7 +590,17 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   // The width its columns need where they are shown, so no cell runs under the next and an action
   // column is never cut off. Where the box can be measured, the tier shown is the one that fits
   // it (`fittingTier`); before that, and where nothing is measured, the window's width decides.
-  const mins = tableMinimums(columns, { checking, actions: actions !== undefined });
+  // A column of a row's actions is as wide as what it holds (#876): measured below, in pixels.
+  const [fits, setFits] = useState<Record<string, number>>({});
+  const remNow =
+    typeof document === "undefined"
+      ? 16
+      : Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const mins = tableMinimums(columns, {
+    checking,
+    actions: actions !== undefined,
+    fits: Object.fromEntries(Object.entries(fits).map(([key, px]) => [key, px / remNow])),
+  });
   const minimums: Record<string, string> = {};
   mins.forEach((rem, index) => {
     minimums[`--table-min-${index + 1}`] = `${rem}rem`;
@@ -634,16 +657,25 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   const { live, resize, cancel } = usePinnedResize(sized, measure);
   // biome-ignore lint/correctness/useExhaustiveDependencies: byContent is read from the drawn table, not the hook
   useLayoutEffect(() => {
-    if (!resizable || room === undefined || !rows || rows.length === 0) {
+    // Columns take the room what they hold needs at every width (#876); a person sets widths only
+    // where there is room to (`resizable`).
+    if (room === undefined || !rows || rows.length === 0) {
       setByContent((was) => (Object.keys(was).length === 0 ? was : {}));
       return;
     }
     let fixed = (checking ? 40 : 0) + (actions ? 48 : 0);
     const wants: { key: string; natural: number; min: number }[] = [];
+    const words: Record<string, number> = {};
     for (const column of visible) {
       const key = columnKey(column);
-      const set = sized.widths[key];
-      const asked = column.wide === true ? undefined : classWidth(column, rem);
+      const fitted = fits[key];
+      if (fitted !== undefined) {
+        fixed += fitted;
+        continue;
+      }
+      const set = resizable ? sized.widths[key] : undefined;
+      // On a narrow screen a width class is not asked for (`max-sm:w-auto`): what it holds decides.
+      const asked = column.wide === true || !resizable ? undefined : classWidth(column, rem);
       if (set !== undefined || asked !== undefined) {
         fixed += set ?? asked ?? 0;
         continue;
@@ -658,8 +690,26 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         held.current[key] ?? 0,
       );
       wants.push({ key, natural: Math.max(min, naturalWidth(cells)), min });
+      words[key] = longestWord(cells);
     }
-    const next = contentWidths(wants, room - fixed);
+    // No column is made narrower than its longest word, so no word breaks inside it (#876), when
+    // the words fit side by side. When they do not, each column gets the same part of what its
+    // longest word needs beyond its heading, so the room short is shared and not taken from one
+    // column. When even the headings do not fit, the table lays itself out, as before.
+    const whole = wants.map((one) => {
+      const word = Math.max(one.min, words[one.key] ?? 0);
+      return { key: one.key, min: word, natural: Math.max(one.natural, word) };
+    });
+    const headings = wants.reduce((sum, one) => sum + one.min, 0);
+    const beyond = whole.reduce((sum, one, index) => sum + one.min - (wants[index]?.min ?? 0), 0);
+    const part = beyond > 0 ? Math.max(0, Math.min(1, (room - fixed - headings) / beyond)) : 1;
+    const shared = whole.map((one, index) => {
+      const heading = wants[index]?.min ?? 0;
+      return { ...one, min: Math.floor(heading + (one.min - heading) * part) };
+    });
+    // On a narrow screen the columns are sized by what they hold only when its words fit; when
+    // they do not, they share the row as before.
+    const next = !resizable && part < 1 ? {} : contentWidths(shared, room - fixed);
     setByContent((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, [
     resizable,
@@ -673,12 +723,46 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     offset,
     rem,
     cellsOf,
+    fits,
     // Measured again once the widths are drawn, for a cell they made run out (it settles: what is
     // learned only grows).
     byContent,
   ]);
+  // A column whose every cell holds a row's actions (`RowActionsCell`, marked `data-fit`) is as
+  // wide as the widest of them, at every width (#876): a ⋯ alone takes the ⋯'s room, and the
+  // columns beside it get the rest. A column with anything else in it is sized as before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when what is drawn changes
+  useLayoutEffect(() => {
+    const next: Record<string, number> = {};
+    for (const column of visible) {
+      const { cells } = cellsOf(offset + columns.indexOf(column));
+      let widest = 0;
+      let only = true;
+      for (const cell of cells) {
+        if (cell.getClientRects().length === 0) continue;
+        const own = cell.querySelector<HTMLElement>("[data-fit]");
+        if (!own) {
+          if (cell.textContent?.trim() || cell.querySelector("button, a, input, svg, img")) {
+            only = false;
+            break;
+          }
+          continue;
+        }
+        const style = getComputedStyle(cell);
+        widest = Math.max(
+          widest,
+          own.getBoundingClientRect().width +
+            (Number.parseFloat(style.paddingLeft) || 0) +
+            (Number.parseFloat(style.paddingRight) || 0),
+        );
+      }
+      if (only && widest > 0) next[columnKey(column)] = Math.ceil(widest);
+    }
+    setFits((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+  }, [rows, visible, columns, offset, cellsOf, room, density]);
   const widthOf = (key: string): number | undefined =>
-    !resizable ? undefined : (live?.[key] ?? sized.widths[key] ?? byContent[key]);
+    fits[key] ??
+    (!resizable ? byContent[key] : (live?.[key] ?? sized.widths[key] ?? byContent[key]));
   const fitColumn = (column: DataColumn<Row>) => {
     const { heading, cells } = cellsOf(offset + columns.indexOf(column));
     const min = heading ? headingMinimum(heading) : MIN_COLUMN;
@@ -690,8 +774,12 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     resizable &&
     visible.length > 0 &&
     visible.every(
-      (column) => (live?.[columnKey(column)] ?? sized.widths[columnKey(column)]) !== undefined,
-    );
+      (column) =>
+        (fits[columnKey(column)] ??
+          live?.[columnKey(column)] ??
+          sized.widths[columnKey(column)]) !== undefined,
+    ) &&
+    visible.some((column) => fits[columnKey(column)] === undefined);
   // Set widths wider than the box make the table scroll sideways in it, never the page.
   const setTotal =
     resizable && (sized.any || live)
@@ -871,7 +959,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                     ) : (
                       column.header
                     )}
-                    {resizable ? (
+                    {resizable && fits[columnKey(column)] === undefined ? (
                       <ResizeHandle
                         heading={column.header}
                         // Only a width the person set: else the handle says what the column draws.

@@ -14,3 +14,11 @@ vi.mock("@xyflow/react", async (original) => ({
   ...(await original<typeof import("@xyflow/react")>()),
   MiniMap: () => null,
 }));
+
+// A browser draws `<wbr>` (a place a long name may wrap, `Breakable`) inline, so a link's name has
+// no space in it; the test page draws it as a block and puts one there. Drawn as a browser does.
+if (typeof document !== "undefined") {
+  const style = document.createElement("style");
+  style.textContent = "wbr { display: inline; }";
+  document.head.append(style);
+}
