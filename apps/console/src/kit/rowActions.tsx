@@ -9,6 +9,10 @@ import { useWide } from "./layout.tsx";
  * the rest, at the row's end, as on a folder list's ⋯ (#858). A button that a row needs before it
  * works, such as **Set** or **Connect**, goes in `shown`: it stays in view. On a screen with no
  * hover, and under the name on a phone, the strip is always in view.
+ *
+ * In a column of actions the `shown` buttons start at the column's left edge and the strip ends at
+ * its right edge, so **Set** and **Change** line up from row to row whatever each row's strip
+ * holds (#879).
  */
 export function RowStrip({
   shown,
@@ -27,10 +31,13 @@ export function RowStrip({
 }) {
   const more = menu && menu.length > 0;
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+    <span data-row-strip="" className="inline-flex flex-wrap items-center justify-end gap-1.5">
       {shown}
       {children || more ? (
-        <span data-strip="" className="vx-row-strip inline-flex flex-wrap items-center gap-1">
+        <span
+          data-strip=""
+          className="vx-row-strip ms-auto inline-flex flex-wrap items-center gap-1"
+        >
           {children}
           {more ? (
             <Menu
@@ -73,7 +80,9 @@ export function RowActionsCell({
       data-row-actions={roomy && column ? "" : "under"}
       // In a column of its own (#876): on one line, and the column is as wide as this is
       // (`DataTable` measures `data-fit`). It is a line of text high, so buttons that show only on
-      // hover and on focus do not make the row taller; they sit over the row's padding.
+      // hover and on focus do not make the row taller; they sit over the row's padding. It fills
+      // the column, so a `RowStrip`'s buttons that stay in view start at the same place in every
+      // row (#879); `DataTable` measures it at the width it needs.
       data-fit={column ? "" : undefined}
       // A button wider than the cell breaks its words over two lines rather than run past it
       // (#364), between its words and not inside one (#876).
@@ -81,7 +90,7 @@ export function RowActionsCell({
       // and the column as wide as the widest of them.
       className={
         column && roomy
-          ? `ml-auto flex h-5 w-max items-center justify-end gap-2 [&_button]:[overflow-wrap:normal] ${className}`
+          ? `ml-auto flex h-5 w-max min-w-full items-center justify-end gap-2 [&_[data-row-strip]]:flex-1 [&_button]:[overflow-wrap:normal] ${className}`
           : column
             ? `ml-auto flex w-min flex-wrap items-center justify-end gap-1 [&>span]:justify-end [&_button]:h-auto [&_button]:min-h-7 [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${className}`
             : `flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 justify-start ${className}`

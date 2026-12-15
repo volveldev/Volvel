@@ -64,6 +64,54 @@ test("a description read in another browser is folded once the settings arrive, 
   expect(screen.getByRole("button", { name: "About Runs" })).toBeTruthy();
 });
 
+/** The member's settings, answered when the test says. */
+function settingsLater() {
+  let answer: (response: Response) => void = () => {};
+  vi.stubGlobal("fetch", (address: string) =>
+    String(address).endsWith("/me/preferences")
+      ? new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+      : Promise.resolve(new Response(null, { status: 204 })),
+  );
+  const loading = loadPreferences();
+  return (items: { key: string; value: unknown }[]) =>
+    act(async () => {
+      answer(Response.json({ items }));
+      await loading;
+    });
+}
+
+const SAID = "Scripts and flows that ran here.";
+
+test("a description read in another browser never shows and then folds (#879)", async () => {
+  const arrive = settingsLater();
+  show(header());
+  // Not known yet: folded, as on most visits.
+  expect(screen.queryByText(SAID)).toBeNull();
+  await arrive([{ key: "seen:runs", value: true }]);
+  expect(screen.queryByText(SAID)).toBeNull();
+});
+
+test("a first visit shows the description once the settings arrive, and keeps it (#879)", async () => {
+  const arrive = settingsLater();
+  show(header());
+  expect(screen.queryByText(SAID)).toBeNull();
+  await arrive([]);
+  expect(screen.getByText(SAID)).toBeTruthy();
+  expect(readPreference("seen:runs", false)).toBe(true);
+});
+
+test("a list this browser read stays folded on a reload, before the server has heard (#879)", async () => {
+  localStorage.setItem("vx-pref:seen:runs", "true");
+  const arrive = settingsLater();
+  show(header());
+  expect(screen.queryByText(SAID)).toBeNull();
+  // The mark had not reached the server yet: the page stays as it was drawn.
+  await arrive([]);
+  expect(screen.queryByText(SAID)).toBeNull();
+});
+
 test("operator access is a strip that hides to a mark, and comes back from it", async () => {
   const end = vi.fn(async () => {});
   show(

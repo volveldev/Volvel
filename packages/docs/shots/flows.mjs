@@ -24,13 +24,8 @@ const shot = (name, address, ready, extra = {}) => ({
 
 export default [
   shot("console/flows-list", "flows", [{ role: "heading", level: 1, name: "Flows" }], {
-    // The list's description folds once the member's reading of it has loaded, and a page that
-    // opens before that keeps it for the visit: the screen is left and come back to, then a row is chosen.
+    // The scene marks the list's description read, so it is folded from the first paint (#879).
     steps: [
-      { click: { role: "link", name: "Scripts" } },
-      { role: "heading", level: 1, name: "Scripts" },
-      { click: { role: "link", name: "Flows" } },
-      { role: "heading", level: 1, name: "Flows" },
       { focus: "td[data-cell='3:0']" },
       { press: "Enter" },
       { role: "button", name: "Delete" },

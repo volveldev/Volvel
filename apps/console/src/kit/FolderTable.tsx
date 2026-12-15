@@ -365,9 +365,12 @@ function FolderCell<Row>({
                 <span className="sm:hidden">{phonePath(node.path, depth)}</span>
               </span>
             ) : null}
+            {/* "Draft", as an item's draft is marked on the board: the longer "Draft, never
+                deployed" left no room for the ⋯ beside it, and the ⋯ went under it, making the row
+                taller than the other folders' (#879). Its name says "draft" too (folderLabel). */}
             {node.draft ? (
               <span className="shrink-0">
-                <DraftMark draft="new" />
+                <DraftMark draft />
               </span>
             ) : null}
           </span>

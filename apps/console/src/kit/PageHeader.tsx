@@ -202,20 +202,23 @@ export function PageHeader({
 /**
  * Whether a member has read a list's description. It is marked read the first
  * time it is shown, and stays shown for the whole of that visit: it folds on
- * the next one, never under the reader's eyes. Whether this is the first time
- * is decided once the member's settings are here: a list read in another
- * browser is not shown again because this one had not heard yet.
+ * the next one, never under the reader's eyes (#879). Whether this is the
+ * first time is decided at once when this browser has read the list, and
+ * otherwise once the member's settings are here: a list read in another
+ * browser is not shown again because this one had not heard yet. Until it is
+ * decided the description is folded, so it never shows and then folds; on a
+ * first visit it shows when the settings arrive.
  */
 export function useSeen(key: string | undefined, has: boolean): [boolean] {
   const [seen, setSeen] = usePreference<boolean>(`seen:${key ?? "none"}`, false);
   const waiting = usePreferencesWaiting();
   const first = useRef<boolean | undefined>(undefined);
-  if (first.current === undefined && !waiting) first.current = !seen;
+  if (first.current === undefined && (seen || !waiting)) first.current = !seen;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `waiting` ending is when `first` is decided, so it runs again then
   useEffect(() => {
     if (key && has && first.current) setSeen(true);
   }, [key, has, setSeen, waiting]);
-  return [first.current === undefined ? seen : seen && !first.current];
+  return [first.current !== true];
 }
 
 /** The ⓘ beside a list's title that holds what the list is for, and leads to the page's help. */
