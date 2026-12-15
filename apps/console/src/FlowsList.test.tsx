@@ -2,7 +2,7 @@
 import { cleanup, configure, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FLOW_START_TYPES, STARTED_BY, STARTED_ON } from "./kit/starts.ts";
-import { Flows, FlowView } from "./screens/Flows.tsx";
+import { Flows, FlowView, startSaid } from "./screens/Flows.tsx";
 import { show } from "./testing.tsx";
 
 configure({ asyncUtilTimeout: 15_000 });
@@ -56,6 +56,27 @@ test("a form start is said in words, not as the raw word (FLW-17)", async () => 
   show(<Flows root={root} link={link} editable />);
   expect(await screen.findByText("Form")).toBeTruthy();
   expect(screen.queryByText("form")).toBeNull();
+});
+
+test("#860: a schedule is said as a sentence in the Pipelines screen's words, and a second start follows it", () => {
+  const schedule = { type: "schedule", detail: "0 9 * * 1" };
+  expect(startSaid(schedule, false)).toEqual({ words: "Mondays at 09:00" });
+  expect(startSaid({ type: "manual", detail: null }, true)).toEqual({ words: "and by hand" });
+  expect(startSaid({ type: "schedule", detail: "0 6 * * 1-5" }, false).words).toBe(
+    "Weekdays at 06:00",
+  );
+  expect(startSaid({ ...schedule, timezone: "America/Los_Angeles" }, false).words).toMatch(
+    /^Mondays at 09:00, /,
+  );
+  // A line with no words for it is shown as itself, beside the kind of start.
+  expect(startSaid({ type: "schedule", detail: "0 9 1,15 * *" }, false)).toEqual({
+    words: "Schedule",
+    detail: "0 9 1,15 * *",
+  });
+  expect(startSaid({ type: "event", detail: "appointment.booked" }, true)).toEqual({
+    words: "and by an event",
+    detail: "appointment.booked",
+  });
 });
 
 test("every kind of start, and a retry, has words to be shown by (FLW-17)", () => {

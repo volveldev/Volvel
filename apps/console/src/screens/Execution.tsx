@@ -30,6 +30,7 @@ import { consoleLink, ObjectLink, OwnName } from "../kit/objects.tsx";
 import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
+import { RowStrip } from "../kit/rowActions.tsx";
 import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import {
@@ -45,7 +46,7 @@ import {
 } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
-import { CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { askToRemove, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK, useQueryValue, useUrlParam } from "../router.tsx";
 import { useStreamConnected, useStreamEvents } from "../stream.ts";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
@@ -1164,29 +1165,71 @@ export function Connections({ root, production = false }: { root: string; produc
           title: "No connections yet",
           text: "A connection is an external system a script talks to: an API, a mail server, an account at an OAuth provider. Set one up here before deploying the bundle that uses it.",
         }}
+        // Set up stays in view: the connection is not used until then. Test and Change show on hover
+        // and on focus, with Remove from here in the ⋯ (#860).
         rowActions={(row, reloadList) => {
           const done = () => reloadList();
           return (
-            <span className="contents">
+            <RowStrip
+              label={row.path}
+              shown={
+                row.bound ? null : (
+                  <Button size="small" onClick={() => setEditing({ row })}>
+                    Set up
+                  </Button>
+                )
+              }
+              menu={
+                row.bound
+                  ? [
+                      {
+                        label: "Remove from here",
+                        danger: true,
+                        onSelect: () =>
+                          void askToRemove({
+                            label: "Remove from here",
+                            confirm: `Remove ${row.path} from here? Scripts that use it will fail until it is set up again.`,
+                            affected: usersOf(connectionUses(row.path)),
+                            usesUnread: connectionUses.failed || !connectionUses.loaded,
+                            run: () => api.delete(`${root}/connection-bindings/${row.path}`),
+                            onDone: done,
+                          }),
+                      },
+                    ]
+                  : undefined
+              }
+            >
               {row.bound && (!row.oauth || row.oauth.status === "connected") && may("run:read") ? (
                 <TestConnection root={root} path={row.path} onDone={done} />
               ) : null}
-              <Button size="small" onClick={() => setEditing({ row })}>
-                {row.bound ? "Change" : "Set up"}
-              </Button>
               {row.bound ? (
-                <RemoveButton
-                  label="Remove from here"
-                  confirm={`Remove ${row.path} from here? Scripts that use it will fail until it is set up again.`}
-                  affected={usersOf(connectionUses(row.path))}
-                  usesUnread={connectionUses.failed || !connectionUses.loaded}
-                  run={() => api.delete(`${root}/connection-bindings/${row.path}`)}
-                  onDone={done}
-                />
+                <Button size="small" onClick={() => setEditing({ row })}>
+                  Change
+                </Button>
               ) : null}
-            </span>
+            </RowStrip>
           );
         }}
+        chips={[
+          {
+            value: "not-set-up",
+            label: "Not set up",
+            keeps: (row) => !row.bound,
+            none: "Every connection is set up",
+          },
+          {
+            value: "failing",
+            label: "Failing",
+            keeps: (row) => row.bound && row.health !== null && !row.health.ok,
+            none: "No connection is failing",
+          },
+          {
+            value: "reconnect",
+            label: "Needs reconnecting",
+            keeps: (row) => row.oauth?.status === "needs_reconnect",
+            none: "No connection needs reconnecting",
+          },
+        ]}
       />
       <Closing subject={editing}>
         {(editing, shown) => (
@@ -1312,14 +1355,21 @@ export function Variables({ root, editable = false }: { root: string; editable?:
           },
           {
             header: "Value here",
-            cell: (row) =>
-              row.value === "" ? (
-                <span className="text-ink-muted">Empty</span>
-              ) : row.value !== null ? (
-                <Code>{row.value}</Code>
-              ) : (
-                <span className="text-ink-muted">Default: {row.default ?? "none"}</span>
-              ),
+            cell: (row) => <ValueHere row={row} />,
+          },
+        ]}
+        chips={[
+          {
+            value: "set",
+            label: "Set here",
+            keeps: (row) => row.value !== null,
+            none: "No variable is set here",
+          },
+          {
+            value: "default",
+            label: "Uses default",
+            keeps: (row) => row.value === null,
+            none: "No variable uses its default",
           },
         ]}
         empty={{ title: "No variables yet" }}
@@ -1422,22 +1472,42 @@ export function Variables({ root, editable = false }: { root: string; editable?:
               ? `Set ${path} to an empty value in this workspace.`
               : `Set ${path} in this workspace.`,
         }}
+        // Set stays in view and opens the drawer, where a value of several lines is written (owner,
+        // #860). Open and the ⋯ show on hover and on focus.
         rowActions={(row, reload) => (
-          <span className="contents">
-            {row.draft === "new" || row.draft === "removed" ? null : (
-              <Button size="small" onClick={() => setEditing({ row, reload })}>
-                {row.value !== null ? "Change" : "Set"}
+          <RowStrip
+            label={row.path}
+            shown={
+              row.draft === "new" || row.draft === "removed" ? null : (
+                <Button size="small" onClick={() => setEditing({ row, reload })}>
+                  {row.value !== null ? "Change" : "Set"}
+                </Button>
+              )
+            }
+            menu={
+              row.value !== null
+                ? [
+                    {
+                      label: "Use default",
+                      danger: true,
+                      onSelect: () =>
+                        void askToRemove({
+                          label: "Use default",
+                          confirm: `Clear the value of ${row.path} in this workspace?`,
+                          run: () => api.delete(`${root}/variable-values/${row.path}`),
+                          onDone: reload,
+                        }),
+                    },
+                  ]
+                : undefined
+            }
+          >
+            {row.arrives && !row.draft ? null : (
+              <Button size="small" onClick={() => navigate(pageOf(row))}>
+                Open
               </Button>
             )}
-            {row.value !== null ? (
-              <RemoveButton
-                label="Use default"
-                confirm={`Clear the value of ${row.path} in this workspace?`}
-                run={() => api.delete(`${root}/variable-values/${row.path}`)}
-                onDone={reload}
-              />
-            ) : null}
-          </span>
+          </RowStrip>
         )}
       />
       <Closing subject={editing}>
@@ -1452,6 +1522,26 @@ export function Variables({ root, editable = false }: { root: string; editable?:
         )}
       </Closing>
     </>
+  );
+}
+
+/**
+ * A variable's value here (#860, board 6): the value, or its default marked "default". A value of
+ * several lines shows its first, and the whole value in its tooltip and in the drawer.
+ */
+function ValueHere({ row }: { row: VariableRow }) {
+  if (row.value === "") return <span className="text-ink-muted">Empty</span>;
+  const value = row.value ?? row.default;
+  if (value === null) return <span className="text-ink-muted">Not set</span>;
+  const lines = value.split("\n");
+  return (
+    <span title={value}>
+      <code className="font-mono text-code break-all text-ink">
+        {lines[0]}
+        {lines.length > 1 ? " …" : ""}
+      </code>
+      {row.value === null ? <span className="text-meta text-ink-subtle"> default</span> : null}
+    </span>
   );
 }
 

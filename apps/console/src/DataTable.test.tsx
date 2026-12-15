@@ -58,6 +58,54 @@ test("arrow keys move one focus through the cells, and Enter opens the row", asy
   expect(grid.querySelectorAll('[tabindex="0"]').length).toBe(1);
 });
 
+test("#860: in a column of row actions, Right and Left go from one action to the next before they leave the cell", async () => {
+  render(
+    <DataTable
+      label="Apps"
+      columns={[
+        ...COLUMNS,
+        {
+          header: "",
+          cell: (row) => (
+            <span data-row-actions="">
+              <button type="button" tabIndex={-1}>
+                Open {row.name}
+              </button>
+              <button type="button" tabIndex={-1}>
+                Rename {row.name}
+              </button>
+            </span>
+          ),
+        },
+      ]}
+      rows={ROWS}
+      rowKey={(row) => row.id}
+      onOpen={() => {}}
+      empty={{ title: "None" }}
+    />,
+  );
+  const grid = screen.getByRole("grid", { name: "Apps" });
+  (grid.querySelector('[tabindex="0"]') as HTMLElement).focus();
+  const press = async (key: string) => {
+    fireEvent.keyDown(document.activeElement as Element, { key });
+    await act(frame);
+  };
+  await press("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("3 s");
+  // Into the cell of actions: its first action takes the focus.
+  await press("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("Open alpha");
+  await press("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("Rename alpha");
+  // Past the last, the row ends: the focus stays.
+  await press("ArrowRight");
+  expect(document.activeElement?.textContent).toBe("Rename alpha");
+  await press("ArrowLeft");
+  expect(document.activeElement?.textContent).toBe("Open alpha");
+  await press("ArrowLeft");
+  expect(document.activeElement?.textContent).toBe("3 s");
+});
+
 test("a sortable header cycles ascending, descending, none, and says so", () => {
   expect(nextSort(undefined, "took")).toEqual({ key: "took", dir: "asc" });
   expect(nextSort({ key: "took", dir: "asc" }, "took")).toEqual({ key: "took", dir: "desc" });

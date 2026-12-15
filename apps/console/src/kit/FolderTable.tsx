@@ -968,11 +968,11 @@ export function FolderTable<Row>({
       }
     : undefined;
 
-  // The rows' buttons (a folder's, a handle, a ⋯) are reached by the arrow keys, not by Tab: the
-  // list keeps one Tab stop (#844). Done after each draw, as a row's buttons are the screen's.
+  // The rows' buttons (a folder's, a handle, a ⋯, a row's actions, #860) are reached by the arrow
+  // keys, not by Tab: the list keeps one Tab stop (#844). Done after each draw, as a row's buttons are the screen's.
   useEffect(() => {
     for (const one of box.current?.querySelectorAll<HTMLElement>(
-      "tbody [data-folder], tbody .vx-row-strip button, tbody button.vx-row-strip",
+      "tbody [data-folder], tbody .vx-row-strip button, tbody button.vx-row-strip, tbody [data-row-actions] button, tbody [data-row-actions] a",
     ) ?? []) {
       one.tabIndex = -1;
     }

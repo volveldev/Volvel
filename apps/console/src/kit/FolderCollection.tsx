@@ -67,7 +67,7 @@ export function FolderCollection<Row>({
    * `create`, it stands before that button, for a second way in.
    */
   action?: ReactNode;
-  /** A last column of actions on each row. */
+  /** A last column of actions on each row: a `RowStrip`, which shows on hover and on focus. */
   rowActions?: (row: Row, reload: () => void) => ReactNode;
   /** What changing the list takes: without it, the controls to change are greyed with the reason. */
   needs?: Needs;
@@ -122,7 +122,12 @@ export function FolderCollection<Row>({
   }, [setup, create, setupField, setSetup]);
 
   const { can, line, reason } = useNeeds(needs);
-  const allColumns = useRowActionColumns<Row>(columns, rowActions, { can, reload: list.reload });
+  const allColumns = useRowActionColumns<Row>(columns, rowActions, {
+    can,
+    reload: list.reload,
+    // A row's actions are a strip that shows on hover and on focus (#860).
+    strip: true,
+  });
   const createButton = create ? (
     <Button
       variant="primary"

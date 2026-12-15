@@ -208,8 +208,10 @@ test("a workspace that is not a dev workspace lists its apps and builds none", a
   ];
   show(<Interfaces root={root} link="/t/t1/workspaces/w1" editable={false} />);
   expect(
-    (await screen.findByRole("link", { name: /apps\/acme\/main\/sales/ })).getAttribute("href"),
+    (await screen.findByRole("link", { name: "vx.example/apps/…/sales" })).getAttribute("href"),
   ).toBe("https://vx.example/apps/acme/main/sales/");
+  // Short, as board 6 says it; the whole address is its tooltip (#860).
+  expect(screen.getByTitle("https://vx.example/apps/acme/main/sales/")).toBeTruthy();
   expect(screen.getByText("Published")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Create app" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Sales" })).toBeNull();
@@ -647,4 +649,64 @@ test("an app is renamed in its interface and its app, as one draft, and its addr
   expect(changes[0].body.pages).toEqual(body().pages);
   expect(changes[1].body.interface).toBe("screens/sales");
   expect(changes.some((one: Any) => "to" in one)).toBe(false);
+});
+
+test("#860: an app's row says its pages, its state and its draft, and its actions are a strip with Delete draft in its ⋯", async () => {
+  routes[`GET ${api}/interfaces`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "screens/front-desk-board",
+          title: "Front desk board",
+          deployed: false,
+          draft: true,
+          removing: false,
+          app: "front-desk-board",
+          pages: 1,
+          tables: ["appointments"],
+        },
+        {
+          path: "screens/operations",
+          title: "Clinic operations",
+          deployed: true,
+          draft: false,
+          removing: false,
+          ownership: "code",
+          app: "operations",
+          pages: 17,
+          version: 1,
+          tables: ["a", "b", "c"],
+        },
+      ],
+    },
+  ];
+  show(<Interfaces root={root} link="/t/t1/workspaces/w1" editable />);
+  const draft = (await screen.findByText("Front desk board")).closest("tr") as HTMLElement;
+  // Its own name in its folder, its title under it, and a Draft mark.
+  expect(within(draft).getByRole("link", { name: "front-desk-board" })).toBeTruthy();
+  expect(within(draft).getByText("Draft")).toBeTruthy();
+  expect(draft.textContent).toContain("1 page · reads appointments");
+  expect(within(draft).getByText("Not published")).toBeTruthy();
+  expect(draft.textContent).toContain("Once it is published");
+  // No button is drawn always: Open and Rename are in the strip that shows on hover and focus.
+  const strip = draft.querySelector(".vx-row-strip") as HTMLElement;
+  expect(within(strip).getByRole("button", { name: "Open" })).toBeTruthy();
+  expect(within(strip).getByRole("button", { name: "Rename" })).toBeTruthy();
+  expect(within(draft).queryByRole("button", { name: "Delete draft" })).toBeNull();
+  fireEvent.click(
+    within(strip).getByRole("button", { name: "Actions for screens/front-desk-board" }),
+  );
+  expect((await screen.findByRole("menuitem", { name: "Delete draft" })).className).toContain(
+    "text-danger",
+  );
+
+  const published = screen.getByText("Clinic operations").closest("tr") as HTMLElement;
+  expect(published.textContent).toContain("17 pages · 3 tables");
+  expect(within(published).getByText("v1")).toBeTruthy();
+  expect(within(published).queryByText("Draft")).toBeNull();
+  // The repository's: Rename is off, with its reason in a tooltip, not a paragraph in the row.
+  const rename = within(published).getByRole("button", { name: "Rename" }) as HTMLButtonElement;
+  expect(rename.disabled).toBe(true);
+  expect(published.textContent).not.toContain("Managed in the repository");
 });

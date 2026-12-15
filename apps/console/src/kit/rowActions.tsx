@@ -1,6 +1,51 @@
+import { iconClassesOf, Menu, type MenuItem } from "@volvel/ui";
+import { MoreHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DataColumn } from "./DataTable.tsx";
 import { useWide } from "./layout.tsx";
+
+/**
+ * A row's actions that show on hover and on focus only (F9, #860): a few quiet buttons and a ⋯ of
+ * the rest, at the row's end, as on a folder list's ⋯ (#858). A button that a row needs before it
+ * works, such as **Set** or **Connect**, goes in `shown`: it stays in view. On a screen with no
+ * hover, and under the name on a phone, the strip is always in view.
+ */
+export function RowStrip({
+  shown,
+  children,
+  menu,
+  label,
+}: {
+  /** Buttons that stay in view, before the strip. */
+  shown?: ReactNode;
+  /** Quiet buttons that show on hover and on focus: Open, Rename. */
+  children?: ReactNode;
+  /** The ⋯ menu's items: the rest, with what deletes or removes last and in red. */
+  menu?: MenuItem[] | undefined;
+  /** The row's name, for the ⋯'s name: "Actions for screens/front-desk". */
+  label: string;
+}) {
+  const more = menu && menu.length > 0;
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+      {shown}
+      {children || more ? (
+        <span data-strip="" className="vx-row-strip inline-flex flex-wrap items-center gap-1">
+          {children}
+          {more ? (
+            <Menu
+              label={<MoreHorizontal aria-hidden="true" size={16} />}
+              ariaLabel={`Actions for ${label}`}
+              items={menu}
+              align="end"
+              triggerClassName={iconClassesOf("quiet", "small")}
+            />
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 /**
  * The column of actions every list with row actions has (ListCollection and ListScreen both draw
@@ -17,7 +62,19 @@ import { useWide } from "./layout.tsx";
 export function useRowActionColumns<Row>(
   columns: DataColumn<Row>[],
   rowActions: ((row: Row, reload: () => void) => ReactNode) | undefined,
-  { can, reload }: { can: boolean; reload: () => void },
+  {
+    can,
+    reload,
+    strip = false,
+  }: {
+    can: boolean;
+    reload: () => void;
+    /**
+     * The actions are a `RowStrip` (#860): the column has no heading, as a folder list's ⋯ has
+     * none, and its folder rows' ⋯ sits in it.
+     */
+    strip?: boolean;
+  },
 ): DataColumn<Row>[] {
   const roomy = useWide(640);
   const [first, ...rest] = columns;
@@ -27,7 +84,7 @@ export function useRowActionColumns<Row>(
     // biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row
     // biome-ignore lint/a11y/useKeyWithClickEvents: the buttons inside take the keyboard
     <span
-      data-row-actions
+      data-row-actions={roomy ? "" : "under"}
       // A button wider than the cell breaks its words over two lines rather than run past it (#364).
       className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${roomy ? "justify-end" : "justify-start"}`}
       onClick={(event) => event.stopPropagation()}
@@ -55,6 +112,8 @@ export function useRowActionColumns<Row>(
       ...rest,
     ];
   }
+  // A strip has no heading, as a folder list's ⋯ has none (#860). It keeps the same room.
+  if (strip) return [first, ...rest, { header: "", align: "end", wide: true, cell: actionsOf }];
   return [
     first,
     ...rest,

@@ -185,7 +185,9 @@ test("CFG-16: until what uses a connection is read, the list says it is reading,
   show(<Connections root={root} />);
   expect(await screen.findByText("Reading…")).toBeTruthy();
   expect(screen.queryByText("Nothing deployed uses it")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Remove from here" }));
+  // Remove from here is in the row's ⋯ (#860).
+  fireEvent.click(screen.getByRole("button", { name: "Actions for shop" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from here" }));
   expect(await answerText()).toMatch(/could not be read/);
   answer([500, { status: 500, detail: "The database is busy." }]);
   await waitFor(() => expect(screen.getByText("Could not be read")).toBeTruthy());

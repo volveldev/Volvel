@@ -228,6 +228,8 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
   opacity: 0;
   transition: opacity 120ms var(--ease-out);
 }
+/* On a phone a row's actions sit under its name, where they are seen at first view (#860). */
+[data-row-actions="under"] .vx-row-strip,
 tr:hover .vx-row-strip,
 tr:focus-within .vx-row-strip,
 tr[data-dragging] .vx-row-strip,

@@ -199,6 +199,8 @@ const FAMILIES: Family[] = [
   {
     family: "Data sources: Remove from here",
     control: "Remove from here",
+    // In the row's ⋯ (#860).
+    role: "menuitem",
     route: "DELETE data-source-bindings (data_source:write at the workspace)",
     scopes: WORKSPACE,
     serves: (has) => has("data_source:write"),
@@ -606,12 +608,19 @@ export function gateRolesSuite(part: number) {
           });
           show(family.draw());
           if (family.role === "menuitem") {
-            // A row's menu: the item is there when it is offered, and left out when it is not.
-            const menu = await screen.findByRole("button", { name: /^Actions for/ });
+            // A row's menu: the item is offered when it may be used, and left out or switched off
+            // when it may not. A menu switched off as a whole offers nothing in it.
+            const rowMenu = { name: /^Actions for (?!the folder )/ };
+            await screen.findAllByRole("button", rowMenu);
             await settled();
+            const [menu] = screen.getAllByRole("button", rowMenu);
+            if (!menu || !offered(menu)) {
+              expect(allowed).toBe(false);
+              return;
+            }
             fireEvent.click(menu);
-            await screen.findAllByRole("menuitem", { name: "Open" });
-            expect(screen.queryAllByRole("menuitem", { name: family.control }).length > 0).toBe(
+            await screen.findAllByRole("menuitem");
+            expect(screen.queryAllByRole("menuitem", { name: family.control }).some(offered)).toBe(
               allowed,
             );
             return;

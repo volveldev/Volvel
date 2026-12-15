@@ -2183,10 +2183,11 @@ test("cfg2: the page of a data source has Test, Change and Unbind, as its list r
 test("WLK-09d: the buttons of a source's row wrap on a phone instead of widening the page", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [bound] }];
   show(<Sources root={root} link="/t/t1/workspaces/w1" />);
-  const unbind = await screen.findByRole("button", { name: "Remove from here" });
-  expect(unbind.parentElement?.className).toMatch(/flex-wrap/);
+  // Remove from here is in the row's ⋯ (#860); Test and Change are in its strip, which wraps.
+  const test = await screen.findByRole("button", { name: "Test" });
+  expect(test.parentElement?.className).toMatch(/flex-wrap/);
   // Round 5: no stacking or right alignment of its own; the list's column says where they sit.
-  expect(unbind.parentElement?.className).not.toMatch(/max-sm:/);
+  expect(test.parentElement?.className).not.toMatch(/max-sm:/);
 });
 
 test("#855: Tables shows a table's own name in its folder, who sees its rows in a word, and its chips narrow the list", async () => {

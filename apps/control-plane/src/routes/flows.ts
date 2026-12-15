@@ -466,6 +466,9 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     Type.Object({
                       type: Type.String(),
                       detail: NullableString,
+                      timezone: Type.Optional(
+                        Type.String({ description: "A schedule's IANA time zone, when not UTC." }),
+                      ),
                     }),
                     {
                       description:
@@ -575,8 +578,21 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ownership,
             starts: Object.values(body.nodes ?? {}).flatMap((node) => {
               if (node.type !== "trigger") return [];
-              const trigger = node.trigger as { type: string; event?: string; cron?: string };
-              return [{ type: trigger.type, detail: trigger.event ?? trigger.cron ?? null }];
+              const trigger = node.trigger as {
+                type: string;
+                event?: string;
+                cron?: string;
+                timezone?: string;
+              };
+              return [
+                {
+                  type: trigger.type,
+                  detail: trigger.event ?? trigger.cron ?? null,
+                  ...(trigger.timezone && trigger.timezone !== "UTC"
+                    ? { timezone: trigger.timezone }
+                    : {}),
+                },
+              ];
             }),
             runs: {
               lastDay: Number(count?.day ?? 0),
