@@ -693,15 +693,23 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       words[key] = longestWord(cells);
     }
     // No column is made narrower than its longest word, so no word breaks inside it (#876), when
-    // the words fit side by side; when they do not, the headings alone are kept, as before.
+    // the words fit side by side. When they do not, each column gets the same part of what its
+    // longest word needs beyond its heading, so the room short is shared and not taken from one
+    // column. When even the headings do not fit, the table lays itself out, as before.
     const whole = wants.map((one) => {
-      const word = words[one.key] ?? 0;
-      return { key: one.key, min: Math.max(one.min, word), natural: Math.max(one.natural, word) };
+      const word = Math.max(one.min, words[one.key] ?? 0);
+      return { key: one.key, min: word, natural: Math.max(one.natural, word) };
     });
-    const next = contentWidths(
-      whole.reduce((sum, one) => sum + one.min, 0) <= room - fixed ? whole : wants,
-      room - fixed,
-    );
+    const headings = wants.reduce((sum, one) => sum + one.min, 0);
+    const beyond = whole.reduce((sum, one, index) => sum + one.min - (wants[index]?.min ?? 0), 0);
+    const part = beyond > 0 ? Math.max(0, Math.min(1, (room - fixed - headings) / beyond)) : 1;
+    const shared = whole.map((one, index) => {
+      const heading = wants[index]?.min ?? 0;
+      return { ...one, min: Math.floor(heading + (one.min - heading) * part) };
+    });
+    // On a narrow screen the columns are sized by what they hold only when its words fit; when
+    // they do not, they share the row as before.
+    const next = !resizable && part < 1 ? {} : contentWidths(shared, room - fixed);
     setByContent((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, [
     resizable,
