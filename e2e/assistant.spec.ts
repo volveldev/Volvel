@@ -1441,6 +1441,16 @@ for (const width of [1440, 390]) {
         buttons,
         sideways: sideways.length,
         cardScrolls: card.scrollWidth > card.clientWidth + 1,
+        placeholderCut: (() => {
+          const input = card.querySelector("input") as HTMLInputElement;
+          const style = getComputedStyle(input);
+          const pen = document.createElement("canvas").getContext("2d");
+          if (!pen) return false;
+          pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const room =
+            input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return pen.measureText(input.placeholder).width > room + 0.5;
+        })(),
       };
     });
     expect(measured.width).toBeLessThanOrEqual(width === 1440 ? 340 : 390);
@@ -1454,6 +1464,8 @@ for (const width of [1440, 390]) {
     expect(measured.buttons.at(-1)?.height).toBeLessThan(34);
     expect(measured.sideways).toBe(0);
     expect(measured.cardScrolls).toBe(false);
+    // The field keeps its whole placeholder: Answer goes under it in a narrow card.
+    expect(measured.placeholderCut).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

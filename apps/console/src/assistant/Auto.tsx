@@ -302,7 +302,9 @@ export function QuestionCard({
                 disabled={answering || held}
                 onChange={(event) => setOwn(event.target.value)}
                 placeholder={choices.length > 0 ? "Or write your own answer" : "Your answer"}
-                className="h-control min-w-0 flex-1 basis-40 rounded-control border border-line bg-canvas px-3 text-body-sm text-ink placeholder:text-ink-subtle focus:border-line-strong"
+                // 224 px at least on its row, the whole placeholder (#864): in a narrow card,
+                // Answer and Don't answer go under the field rather than cut its words.
+                className="h-control min-w-0 flex-1 basis-56 rounded-control border border-line bg-canvas px-3 text-body-sm text-ink placeholder:text-ink-subtle focus:border-line-strong"
               />
               <Button
                 type="submit"
