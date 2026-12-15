@@ -999,17 +999,6 @@ export function EventsWorkbench({
               to={until}
               onChange={setUrl}
             />
-            <span className="ml-auto">
-              <ViewsMenu
-                tenantId={root.split("/tenants/")[1]?.split("/")[0] ?? ""}
-                workspaceId={root.split("/workspaces/")[1]?.split("/")[0]}
-                list="events"
-                omit={["item"]}
-              />
-            </span>
-          </div>
-          {backwards ? <Notice tone="danger">The end is before the start.</Notice> : null}
-          <div className="flex flex-wrap items-center gap-3">
             <FilterChips
               label="Started"
               value={started}
@@ -1039,7 +1028,16 @@ export function EventsWorkbench({
                 Show every event
               </Button>
             ) : null}
+            <span className="ml-auto">
+              <ViewsMenu
+                tenantId={root.split("/tenants/")[1]?.split("/")[0] ?? ""}
+                workspaceId={root.split("/workspaces/")[1]?.split("/")[0]}
+                list="events"
+                omit={["item"]}
+              />
+            </span>
           </div>
+          {backwards ? <Notice tone="danger">The end is before the start.</Notice> : null}
         </div>
       }
       columns={[
