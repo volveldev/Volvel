@@ -284,64 +284,84 @@ test("every old address of the pipeline graph has a place now (#677)", () => {
   expect(graphAddressNow(link, "")).toBe(`${link}/pipelines?view=lineage`);
 });
 
-test("one row per pipeline, its models' count and what starts it; the models in none are a group of their own", async () => {
+/** A pipeline's folder row in the shared list: its button opens and closes it in place. */
+const folderButton = (name: RegExp | string) =>
+  screen.findByRole("button", {
+    name: typeof name === "string" ? new RegExp(`^${name}, folder`) : name,
+  });
+
+test("each pipeline is a folder row of the shared list, with its models' count and what starts it (#872)", async () => {
   show(<Pipelines root={root} link={link} editable />);
-  const sales = await screen.findByRole("link", { name: "sales" });
-  expect(sales.getAttribute("href")).toBe(`${link}/pipelines/p/sales`);
-  expect(screen.getByText("Not in a pipeline")).toBeTruthy();
-  expect(screen.getAllByText("4 models").length).toBeGreaterThan(0);
+  const list = await screen.findByRole("treegrid", { name: "Pipelines" });
+  const sales = await folderButton("sales");
+  expect(sales.getAttribute("aria-label")).toBe("sales, folder, 4 models");
+  const row = sales.closest("tr") as HTMLElement;
+  expect(within(row).getByText(/^4 models · 3 drafts$/)).toBeTruthy();
   expect(screen.getAllByText(/Every day at 06:00/).length).toBeGreaterThan(0);
-  expect(screen.queryByText(/folder/i)).toBeNull();
+  // Its page is a button away, and in its menu.
+  fireEvent.click(within(row).getByRole("button", { name: "Open sales" }));
+  expect(location.pathname).toBe(`${link}/pipelines/p/sales`);
+  // The models in no pipeline are at the top, after the folders, as every list's are.
+  expect(within(list).getByRole("link", { name: "top_customers" })).toBeTruthy();
   // In a dev workspace the graph is asked for as the drafts will make it.
   expect(asked).toContain(`${api}/models/graph?drafts=true`);
   expect(asked).toContain(`${api}/resources?kind=model`);
 });
 
-test("the chevron opens a pipeline's models under its row, and the address keeps which are open", async () => {
+test("a pipeline's ⋯ has the folder's actions in #859's order, with Open pipeline after New model in it", async () => {
   show(<Pipelines root={root} link={link} editable />);
-  const button = await screen.findByRole("button", { name: "Show the models of sales" });
-  expect(button.getAttribute("aria-expanded")).toBe("false");
-  const models = screen.getByRole("list", { name: "The models of sales", hidden: true });
-  expect(models.closest("[inert]")).toBeTruthy();
-  fireEvent.click(button);
-  expect(
-    screen.getByRole("button", { name: "Hide the models of sales" }).getAttribute("aria-expanded"),
-  ).toBe("true");
-  expect(new URLSearchParams(location.search).get("open")).toBe("sales");
-  const open = screen.getByRole("list", { name: "The models of sales" });
-  expect(within(open).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(open).getByRole("link", { name: "sales/daily_revenue" }).getAttribute("href")).toBe(
-    `${link}/pipelines/edit/sales/daily_revenue`,
+  await folderButton("sales");
+  fireEvent.click(screen.getByRole("button", { name: "Actions for the folder sales" }));
+  const items = (await screen.findAllByRole("menuitem")).map((one) =>
+    (one.textContent ?? "").replace(/(…|Title|sales\/).*$/, "$1"),
   );
-  expect(within(open).getByRole("button", { name: "Edit sales/daily_revenue" })).toBeTruthy();
-  // A model a draft removes has no editor to open: it opens on its pipeline's page.
-  expect(within(open).getByRole("link", { name: "sales/gone" }).getAttribute("href")).toBe(
-    `${link}/pipelines/p/sales?model=sales%2Fgone`,
-  );
-  expect(within(open).getByText("Removing")).toBeTruthy();
-  expect(within(open).getByText("Draft, never deployed")).toBeTruthy();
-  cleanup();
-  // A shared link with ?open= opens it.
-  history.replaceState(null, "", "/?open=sales,~");
-  show(<Pipelines root={root} link={link} editable />);
-  expect(
-    (await screen.findByRole("button", { name: "Hide the models of sales" })).getAttribute(
-      "aria-expanded",
-    ),
-  ).toBe("true");
-  expect(screen.getByRole("button", { name: "Hide the models of Not in a pipeline" })).toBeTruthy();
+  expect(items.slice(0, 3)).toEqual(["Open folder", "New model in sales", "Open pipeline"]);
+  const edits = items.slice(3);
+  if (edits.length) expect(edits[0]).toMatch(/^Edit folder…/);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Open pipeline/ }));
+  expect(location.pathname).toBe(`${link}/pipelines/p/sales`);
 });
 
-test("a search opens the pipeline a model or table is found in, and marks it", async () => {
+test("a pipeline opens in place to its models, each by its own name, and closes as every folder does", async () => {
+  show(<Pipelines root={root} link={link} editable />);
+  const sales = await folderButton("sales");
+  expect(sales.getAttribute("aria-expanded")).toBe("true");
+  const list = screen.getByRole("treegrid", { name: "Pipelines" });
+  const daily = within(list).getByRole("link", { name: "daily_revenue" });
+  expect(daily.getAttribute("href")).toBe(`${link}/pipelines/edit/sales/daily_revenue`);
+  expect(daily.closest("tr")?.getAttribute("aria-level")).toBe("2");
+  expect(within(list).getByRole("button", { name: "Edit sales/daily_revenue" })).toBeTruthy();
+  // A model a draft removes has no editor to open: it opens on its pipeline's page.
+  expect(within(list).getByRole("link", { name: "gone" }).getAttribute("href")).toBe(
+    `${link}/pipelines/p/sales?model=sales%2Fgone`,
+  );
+  expect(within(list).getByText("Removing")).toBeTruthy();
+  expect(within(list).getByText("Draft, never deployed")).toBeTruthy();
+  fireEvent.click(sales);
+  await waitFor(() =>
+    expect(within(list).queryByRole("link", { name: "daily_revenue" })).toBeNull(),
+  );
+  expect(sales.getAttribute("aria-expanded")).toBe("false");
+  // The folders closed are kept for the session, as on every list, not in the address.
+  expect(location.search).toBe("");
+  cleanup();
+  show(<Pipelines root={root} link={link} editable />);
+  expect((await folderButton("sales")).getAttribute("aria-expanded")).toBe("false");
+  // Expand all opens it again.
+  fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+  expect(await screen.findByRole("link", { name: "daily_revenue" })).toBeTruthy();
+});
+
+test("a search opens the pipeline a model or table is found in, and shows only what it finds", async () => {
   history.replaceState(null, "", "/?q=new_one");
   show(<Pipelines root={root} link={link} editable />);
-  const open = await screen.findByRole("list", { name: "The models of sales" });
-  expect(
-    within(open).getByRole("link", { name: "sales/new_one" }).closest("[data-marked]"),
-  ).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "new_one" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "daily_revenue" })).toBeNull();
   expect(screen.queryByRole("link", { name: "top_customers" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Hide the models of sales" }));
-  expect(screen.getByRole("button", { name: "Show the models of sales" })).toBeTruthy();
+  const sales = await folderButton("sales");
+  expect(sales.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(sales);
+  await waitFor(() => expect(sales.getAttribute("aria-expanded")).toBe("false"));
 });
 
 test("the list finds a pipeline by its description, and says where it lives", async () => {
@@ -389,18 +409,17 @@ test("Needs attention counts the pipelines with a model failing or behind, and o
   const chip = await screen.findByRole("radio", { name: /Needs attention/ });
   await vi.waitFor(() => expect(chip.textContent).toContain("1"));
   fireEvent.click(chip);
-  const open = await screen.findByRole("list", { name: "The models of sales" });
-  expect(
-    within(open).getByRole("link", { name: "sales/daily_revenue" }).closest("[data-marked]"),
-  ).toBeTruthy();
-  expect(screen.queryByText("Not in a pipeline")).toBeNull();
+  // The pipeline, opened on the model that needs attention, and nothing else.
+  expect(await screen.findByRole("link", { name: "daily_revenue" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("link", { name: "by_region" })).toBeNull());
+  expect(screen.queryByRole("link", { name: "top_customers" })).toBeNull();
 });
 
 test("a paused pipeline says Paused for its last run and its next", async () => {
   status = { runsAtOnce: 2, pausedFolders: ["sales"], models: [] };
   show(<Pipelines root={root} link={link} editable />);
-  await screen.findByRole("link", { name: "sales" });
-  expect(screen.getAllByText("Paused").length).toBe(2);
+  const row = (await folderButton("sales")).closest("tr") as HTMLElement;
+  await waitFor(() => expect(within(row).getAllByText("Paused").length).toBe(2));
 });
 
 test("without the permission to read model runs, no status is shown, rather than Never built (#494)", async () => {
@@ -423,14 +442,14 @@ test("without the permission to read model runs, no status is shown, rather than
     return json({ items: [] });
   });
   show(<Pipelines root={root} link={link} editable />);
-  await screen.findByRole("link", { name: "sales" });
+  await folderButton("sales");
   expect(await screen.findByText(/Each model's status and last run are not shown/)).toBeTruthy();
   expect(screen.queryByText("Never built")).toBeNull();
   expect(screen.getAllByText("Not known").length).toBeGreaterThan(0);
   expect(screen.queryByRole("radio", { name: /Needs attention/ })).toBeNull();
 });
 
-test("New pipeline saves the draft of its folder.yaml and opens it in place, with its first model to add", async () => {
+test("New pipeline saves the draft of its folder.yaml and lists it, with its first model to add", async () => {
   show(<Pipelines root={root} link={link} editable />);
   fireEvent.click(await screen.findByRole("button", { name: "New pipeline" }));
   const dialog = await screen.findByRole("dialog");
@@ -462,10 +481,11 @@ test("New pipeline saves the draft of its folder.yaml and opens it in place, wit
       create: true,
     },
   });
-  expect(new URLSearchParams(location.search).get("open")).toBe("lab");
-  const open = await screen.findByRole("list", { name: "The models of lab" });
-  expect(within(open).getByText(/Add its first model/)).toBeTruthy();
-  expect(within(open).getByRole("button", { name: "New model in lab" })).toBeTruthy();
+  // Listed at once, empty, with the way to its first model.
+  const lab = await folderButton("lab");
+  const row = lab.closest("tr") as HTMLElement;
+  expect(within(row).getByText(/No models/)).toBeTruthy();
+  expect(within(row).getByRole("button", { name: "New model in lab" })).toBeTruthy();
 });
 
 test("without resource:write nothing offers a new model or pipeline (#494)", async () => {
@@ -477,7 +497,7 @@ test("without resource:write nothing offers a new model or pipeline (#494)", asy
     return served(address, init);
   });
   show(<Pipelines root={root} link={link} editable />);
-  await screen.findByRole("link", { name: "sales" });
+  await folderButton("sales");
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(
     screen.queryByRole("button", { name: "Edit sales/daily_revenue", hidden: true }),
@@ -508,7 +528,7 @@ test("a production workspace reads its pipelines as deployed, and offers no New 
   expect(asked).toContain(`${api}/models/graph`);
 });
 
-test("a sub-pipeline is a row in its parent's, which opens in place; a search opens both (#764)", async () => {
+test("a sub-pipeline is a folder in its parent's, which opens in place; a search opens both (#764)", async () => {
   graph = [model("sales/daily_revenue"), model("sales/forecast/next_month")];
   resources = [deployed("sales/daily_revenue"), deployed("sales/forecast/next_month")];
   pipelines = [
@@ -516,31 +536,18 @@ test("a sub-pipeline is a row in its parent's, which opens in place; a search op
     { ...vetbase, path: "sales/forecast", description: "", parent: "sales", title: "Forecast" },
   ];
   show(<Pipelines root={root} link={link} editable />);
-  const sales = await screen.findByRole("button", {
-    name: "Show the models and sub-pipelines of sales",
-  });
-  expect(screen.getByText("1 sub-pipeline")).toBeTruthy();
-  // The sub-pipeline is inside its parent's row, closed with it, not a row of its own at the top.
-  const top = screen.getByRole("list", { name: "Pipelines" });
-  expect(top.querySelectorAll(":scope > li")).toHaveLength(1);
-  const forecast = screen.getByRole("button", {
-    name: "Show the models of Forecast",
-    hidden: true,
-  });
-  expect(forecast.closest("[inert]")).toBeTruthy();
+  const sales = await folderButton("sales");
+  const row = sales.closest("tr") as HTMLElement;
+  expect(within(row).getAllByText(/1 sub-pipeline/).length).toBeGreaterThan(0);
+  const forecast = await folderButton(/^forecast, folder|^Forecast, folder/);
+  expect(forecast.closest("tr")?.getAttribute("aria-level")).toBe("2");
+  // Closing the parent hides it with its models.
   fireEvent.click(sales);
-  expect(forecast.closest("[inert]")).toBeNull();
-  // Its title, with its path beside.
-  expect(screen.getByRole("link", { name: "Forecast" }).getAttribute("href")).toBe(
-    `${link}/pipelines/p/sales/forecast`,
-  );
+  await waitFor(() => expect(screen.queryByRole("link", { name: "next_month" })).toBeNull());
+  expect(screen.queryByRole("button", { name: /^forecast, folder|^Forecast, folder/ })).toBeNull();
   cleanup();
   history.replaceState(null, "", "/?q=next_month");
   show(<Pipelines root={root} link={link} editable />);
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Hide the models and sub-pipelines of sales" }),
-    ).toBeTruthy(),
-  );
-  expect(screen.getByRole("button", { name: "Hide the models of Forecast" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "next_month" })).toBeTruthy();
+  expect((await folderButton("sales")).getAttribute("aria-expanded")).toBe("true");
 });

@@ -117,12 +117,18 @@ export type FolderOrder = "yours" | "az";
  * - `all`: every row the screen has, which each folder's count is taken from. `rows` when absent.
  * - `sorted`: the person sorted the list by a column, so `order:` does not move the items.
  * - `order`: `az` sorts each folder's sub-folders by title and its items by name, the top's too.
+ * - `folders`: folders shown though they hold none of the rows: an empty pipeline (#872).
  */
 export function folderTree<Row>(
   rows: readonly Row[],
   pathOf: (row: Row) => string,
   facts: FolderFacts,
-  options: { all?: readonly Row[] | undefined; sorted?: boolean; order?: FolderOrder } = {},
+  options: {
+    all?: readonly Row[] | undefined;
+    sorted?: boolean;
+    order?: FolderOrder;
+    folders?: readonly string[] | undefined;
+  } = {},
 ): Tree<Row> {
   const az = options.order === "az";
   const nodes = new Map<string, FolderNode<Row>>();
@@ -154,6 +160,9 @@ export function folderTree<Row>(
       for (const above of foldersAbove(pathOf(row))) node(above);
       node(folder).items.push(row);
     }
+  }
+  for (const path of options.folders ?? []) {
+    if (path !== "") for (const above of foldersAbove(`${path}/-`)) node(above);
   }
   for (const row of options.all ?? rows) {
     for (const above of foldersAbove(pathOf(row))) {

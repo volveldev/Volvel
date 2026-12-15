@@ -4,7 +4,6 @@ import {
   Menu,
   type MenuItem,
   SegmentedControl,
-  type TreeNode,
   useSortable,
 } from "@volvel/ui";
 import {
@@ -66,7 +65,6 @@ import {
   movedOrder,
   nameOf,
   phonePath,
-  type Tree,
   type TreeRow,
   treeRows,
 } from "./folderTree.ts";
@@ -128,9 +126,9 @@ export interface FolderSetup<Row> {
   noun: readonly [string, string];
   /**
    * What a folder holds, said after its count in the list's first data column (#858): "1 draft"
-   * makes "2 scripts · 1 draft". Given every item in the folder, at any depth.
+   * makes "2 scripts · 1 draft". Given every item in the folder, at any depth, and the folder.
    */
-  summary?: ((under: readonly Row[]) => string | undefined) | undefined;
+  summary?: ((under: readonly Row[], folder: FolderNode<Row>) => string | undefined) | undefined;
   /** The workspace's address in the console, for Open folder. */
   link: string;
   /** New … here: the kind's way to make an item, started in the folder. One for each kind it lists. */
@@ -139,6 +137,14 @@ export interface FolderSetup<Row> {
   more?: ((folder: FolderNode<Row>) => MenuItem[]) | undefined;
   /** The key of the list's open folders and order, when a screen has two lists. */
   param?: string;
+  /**
+   * A folder row's own content in a column after the first, where the folder is more than a
+   * folder: a pipeline's schedule, last run and status (#872). `undefined` leaves the column as
+   * every folder has it: its summary, its ⋯ or nothing.
+   */
+  folderCell?: ((folder: FolderNode<Row>, column: number) => ReactNode | undefined) | undefined;
+  /** Folders shown though they hold none of the rows: a pipeline with no models yet (#872). */
+  shownFolders?: readonly string[] | undefined;
 }
 
 /**
@@ -346,7 +352,9 @@ function FolderCell<Row>({
             <span
               data-folder-path=""
               title={node.path}
-              className="min-w-0 truncate font-mono text-code text-ink-subtle"
+              // The path takes only the room the title leaves, so the title keeps its words whole
+              // and the path is cut first (#872).
+              className="min-w-0 max-w-max shrink grow basis-0 truncate font-mono text-code text-ink-subtle"
             >
               <span className="max-sm:hidden">{node.path}</span>
               <span className="sm:hidden">{phonePath(node.path, depth)}</span>
@@ -565,9 +573,10 @@ export function FolderTable<Row>({
             all: setup.all,
             sorted: table.sort !== undefined,
             order,
+            folders: setup.shownFolders,
           })
         : undefined,
-    [rows, pathOf, facts, setup.all, table.sort, order],
+    [rows, pathOf, facts, setup.all, table.sort, order, setup.shownFolders],
   );
   const everyFolder = useMemo(() => {
     const out: string[] = [];
@@ -819,7 +828,7 @@ export function FolderTable<Row>({
   const summaryPriority: 1 | 2 | 3 | undefined | "none" =
     summaryColumn < 0 ? "none" : (columns[summaryColumn]?.priority ?? 1);
   const summaryOf = (node: FolderNode<Row>) => {
-    const more = setup.summary?.(node.under);
+    const more = setup.summary?.(node.under, node);
     return `${countWords(node.count, noun)}${more ? ` · ${more}` : ""}`;
   };
   const checking = table.checked !== undefined && table.onCheck !== undefined;
@@ -887,12 +896,15 @@ export function FolderTable<Row>({
           </Fold>
         );
       }
+      const own = setup.folderCell?.(row.node, index);
       if (index === summaryColumn) {
         return (
           <Fold>
-            <span data-folder-summary="" className="text-ink-muted">
-              {summaryOf(row.node)}
-            </span>
+            {own ?? (
+              <span data-folder-summary="" className="text-ink-muted">
+                {summaryOf(row.node)}
+              </span>
+            )}
           </Fold>
         );
       }
@@ -901,13 +913,14 @@ export function FolderTable<Row>({
           <Fold>
             {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row */}
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: the menu takes the keyboard */}
-            <span className="flex justify-end" onClick={stop}>
+            <span className="flex items-center justify-end gap-1" onClick={stop}>
+              {own}
               {menuOf(row.node)}
             </span>
           </Fold>
         );
       }
-      return null;
+      return own === undefined ? null : <Fold>{own}</Fold>;
     },
   }));
 
@@ -1207,52 +1220,4 @@ export function useFolderManage(
   const may = useMay(root ?? null, "resource:write");
   const managing = workspace.data?.type === "dev" && may("resource:write");
   return { menu: managing ? manage.menu : undefined, dialogs: managing ? manage.dialogs : null };
-}
-
-/** The id of a folder's node in a `Tree`: apart from the ids a screen gives its items. */
-export const folderNodeId = (path: string) => `folder:${path}`;
-
-/**
- * The same folders for a screen drawn as a `Tree` (Queries' side pane, #764): each folder a node
- * that opens, with its icon, its title, its path in the code face and how many it holds.
- */
-export function folderNodes<Row>(
-  tree: Tree<Row>,
-  itemNode: (row: Row) => TreeNode,
-  noun: readonly [string, string],
-  /** A folder's ⋯: `folderMenu`, as a table's folders have it. */
-  menuOf?: (folder: FolderNode<Row>) => MenuItem[],
-): TreeNode[] {
-  const node = (folder: FolderNode<Row>): TreeNode => {
-    return {
-      id: folderNodeId(folder.path),
-      label: folder.title,
-      icon: <FolderIcon icon={folder.icon} size={14} className="text-ink-subtle" />,
-      ...(folder.draft ? { badge: <DraftMark draft="new" /> } : {}),
-      detail: <span className="font-mono text-code-sm">{folder.path}</span>,
-      trailing: (
-        <span className="shrink-0 text-meta text-ink-subtle">
-          {" "}
-          {countWords(folder.count, noun)}
-        </span>
-      ),
-      ...(menuOf
-        ? {
-            actions: (
-              <Menu
-                label={<MoreHorizontal aria-hidden="true" size={14} />}
-                ariaLabel={`Actions for the folder ${folder.path}`}
-                items={menuOf(folder)}
-                wide
-                align="end"
-                // A tree's row actions look as the Documentation tree's do.
-                triggerClassName={iconClassesOf("quiet", "tiny")}
-              />
-            ),
-          }
-        : {}),
-      children: [...folder.folders.map(node), ...folder.items.map(itemNode)],
-    };
-  };
-  return [...tree.folders.map(node), ...tree.top.map(itemNode)];
 }

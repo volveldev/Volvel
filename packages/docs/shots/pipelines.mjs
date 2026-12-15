@@ -34,12 +34,12 @@ const DAILY = "pipelines/edit/revenue/daily_by_clinic";
 const RAIL = [...TIMES, "[data-rail-status]"];
 
 export default [
-  // The list, with revenue's models open in place (#675), and its sub-pipeline Forecast as a row
-  // under them (#764).
-  shot("console/pipelines-list", "pipelines?view=list&open=revenue", [
-    { role: "link", name: "Revenue" },
-    { text: "revenue/clinic_summary" },
-    { role: "link", name: "Forecast" },
+  // The list on the shared folder list (#872): revenue open in place, with its sub-pipeline
+  // Forecast as a folder in it (#764), then its models.
+  shot("console/pipelines-list", "pipelines?view=list", [
+    { role: "button", name: "Revenue, folder, 4 models" },
+    { text: "clinic_summary" },
+    { role: "button", name: "Forecast, folder, 1 model" },
   ]),
   // Lineage: a lane for each pipeline, with the tables they read (#677).
   shot("console/pipelines-lineage", "pipelines?view=lineage", [

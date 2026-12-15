@@ -3,9 +3,9 @@ import { type Browser, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations, pinTheme } from "./visual.ts";
 
 /**
- * Build › Pipelines (#405, #675): one row per pipeline, its models opened in place under it, on a
- * workspace of its own with two pipelines deployed and a draft that adds, changes and removes
- * models. A dev workspace starts paused, and no model has run.
+ * Build › Pipelines (#405, #675, #872): the shared folder list, each pipeline a folder row that
+ * opens in place to its models, on a workspace of its own with two pipelines deployed and a draft
+ * that adds, changes and removes models. A dev workspace starts paused, and no model has run.
  */
 
 const stamp = Date.now().toString(36);
@@ -102,16 +102,21 @@ test("a workspace is given a table and two pipelines, one drafted on @pipelines"
   await page.context().close();
 });
 
-test("each pipeline is one row with what starts it, its runs and where it lives; its chevron opens its models in place @pipelines", async ({
+/** A pipeline's folder row: its own button, which opens and closes it in place. */
+const pipeline = (page: Page, name: string | RegExp) =>
+  page
+    .getByRole("treegrid", { name: "Pipelines" })
+    .getByRole("button", { name: typeof name === "string" ? `${name}, folder` : name });
+
+test("each pipeline is a folder row with what starts it, its runs and where it lives; it opens in place to its models @pipelines", async ({
   browser,
 }) => {
   const page = await signedIn(browser, 1440, 900);
   await page.goto(made.list);
-  const reporting = page.getByRole("link", { name: "reporting", exact: true });
-  await expect(reporting).toHaveAttribute("href", `${made.list}/p/reporting`);
-  await expect(
-    page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),
-  ).toBeVisible();
+  const reporting = pipeline(page, /^reporting, folder/);
+  await expect(reporting).toHaveAttribute("aria-expanded", "true");
+  const row = page.getByRole("row", { name: /^reporting, folder/ });
+  await expect(row.locator("[data-folder-summary]")).toContainText("3 models · 1 draft");
   // A dev workspace starts paused: its models with a schedule say so, and run next by no clock.
   await expect(page.getByText("Paused").first()).toBeVisible();
   // Each model was made and deployed in the console, so it is kept there (#485).
@@ -120,52 +125,35 @@ test("each pipeline is one row with what starts it, its runs and where it lives;
   await expect(page.getByRole("radio", { name: /Has drafts/ })).toContainText("2");
   await expectNoAxeViolations(page, "the Pipelines list");
 
-  // Opening a pipeline moves only the rows below it: the long folder's comes before reporting.
-  const above = page.getByRole("link", {
-    name: "a_very_long_folder_name_for_the_reconciliation_of_outstanding_orders",
-    exact: true,
-  });
-  const [aboveAt, rowAt] = [await above.boundingBox(), await reporting.boundingBox()];
-  const long = page.getByRole("button", { name: /^Show the models of a_very_long_folder/ });
-  await long.click();
-  await expect
-    .poll(async () => (await reporting.boundingBox())?.y)
-    .toBeGreaterThan((rowAt?.y ?? 0) + 30);
-  expect((await above.boundingBox())?.y).toBe(aboveAt?.y);
-  await page.getByRole("button", { name: /^Hide the models of a_very_long_folder/ }).click();
-  await expect.poll(async () => (await reporting.boundingBox())?.y).toBe(rowAt?.y);
-  await page.getByRole("button", { name: "Show the models of reporting" }).click();
-  const models = page.getByRole("list", { name: "The models of reporting" });
-  await expect(models.getByRole("listitem")).toHaveCount(3);
-  await expect(models.getByRole("link", { name: "reporting/by_week" })).toHaveAttribute(
+  // Its models are rows in it, each by its own name.
+  const grid = page.getByRole("treegrid", { name: "Pipelines" });
+  await expect(grid.getByRole("link", { name: "by_week", exact: true })).toHaveAttribute(
     "href",
     `${made.list}/edit/reporting/by_week`,
   );
-  await expect(models.getByText("Draft, never deployed")).toBeVisible();
-  await expect(models.getByText("Every day at 06:00")).toBeVisible();
-  // The open pipelines are in the address, so a reload keeps them open.
-  await expect(page).toHaveURL(/[?&]open=reporting/);
+  await expect(grid.getByText("Draft, never deployed")).toBeVisible();
+  await expect(grid.getByText("Every day at 06:00", { exact: true })).toBeVisible();
+  // Closing it hides its models, and a reload keeps it closed.
+  await reporting.click();
+  await expect(grid.getByRole("link", { name: "by_week", exact: true })).toBeHidden();
   await page.reload();
-  await expect(page.getByRole("list", { name: "The models of reporting" })).toBeVisible();
+  await expect(pipeline(page, /^reporting, folder/)).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await expect(grid.getByRole("link", { name: "by_week", exact: true })).toBeVisible();
   // Open goes to the pipeline, and Back returns to the list as it was.
-  await page
-    .getByRole("listitem")
-    .filter({ has: reporting })
-    .getByRole("button", { name: "Open", exact: true })
-    .first()
-    .click();
+  await row.getByRole("button", { name: "Open reporting" }).click();
   await expect(page).toHaveURL(/\/pipelines\/p\/reporting$/);
   await expect(page.getByRole("heading", { name: "reporting", exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("list", { name: "The models of reporting" })).toBeVisible();
-  // A search for a model opens the pipeline it is in, with the model marked.
+  await expect(grid.getByRole("link", { name: "by_week", exact: true })).toBeVisible();
+  // A search for a model shows it in the pipeline it is in, and nothing else of it.
   await page.goto(`${made.list}?q=by_week`);
-  const found = page.getByRole("list", { name: "The models of reporting" });
-  await expect(found.locator("[data-marked]")).toContainText("reporting/by_week");
+  await expect(grid.getByRole("link", { name: "by_week", exact: true })).toBeVisible();
+  await expect(grid.getByRole("link", { name: "daily_revenue", exact: true })).toBeHidden();
   await page.context().close();
 });
 
-test("New pipeline saves a draft of its folder.yaml, and opens it in place to add its first model @pipelines", async ({
+test("New pipeline saves a draft of its folder.yaml, and lists it to add its first model @pipelines", async ({
   browser,
 }) => {
   const page = await signedIn(browser, 1440, 900);
@@ -176,12 +164,12 @@ test("New pipeline saves a draft of its folder.yaml, and opens it in place to ad
   await dialog.getByLabel(/What it is for/).fill("Invoices per clinic");
   await dialog.getByRole("button", { name: "Create draft and open" }).click();
   await expect(dialog).toBeHidden();
-  const models = page.getByRole("list", { name: "The models of billing" });
-  await expect(models.getByText("Add its first model.")).toBeVisible();
-  await expect(page.getByText("Invoices per clinic")).toBeVisible();
+  const row = page.getByRole("row", { name: /^billing, folder/ });
+  await expect(row.getByText(/^No models/)).toBeVisible();
+  await expect(row.getByText("Invoices per clinic")).toBeVisible();
   // New model opens over the list, in billing (#678).
   const before = page.url();
-  await models.getByRole("button", { name: "New model in billing" }).click();
+  await row.getByRole("button", { name: "New model in billing" }).click();
   await expect(page.getByRole("dialog", { name: "New model in billing" })).toBeVisible();
   expect(page.url()).toBe(before);
   await page.keyboard.press("Escape");
@@ -200,25 +188,33 @@ for (const [width, height] of [
     const page = await signedIn(browser, width, height);
     await pinTheme(page, "dark");
     await page.goto(made.list);
-    await expect(
-      page.getByRole("list", { name: "Pipelines" }).getByText("3 models", { exact: true }),
-    ).toBeVisible();
+    const long = pipeline(page, /^a_very_long_folder/);
+    await expect(long).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
     ).toBeLessThanOrEqual(0);
-    // The pipeline whose only model a draft removes says so once it is opened, by Enter, and
-    // closes by Space.
-    const chevron = page.getByRole("button", { name: /the models of a_very_long_folder/ });
-    await chevron.focus();
-    await page.keyboard.press("Enter");
-    await expect(chevron).toHaveAttribute("aria-expanded", "true");
-    const models = page.getByRole("list", { name: /The models of a_very_long_folder/ });
-    await expect(models.getByText("Removing")).toBeVisible();
+    // The pipeline whose only model a draft removes says so once it is opened. Left closes it,
+    // and Right opens it again.
+    await long.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(long).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("ArrowRight");
+    await expect(long).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("Removing").first()).toBeVisible();
     // Next run and where it lives are on the row, never only in a hidden column.
-    await expect(page.getByText("Only by hand").first()).toBeVisible();
-    await expect(page.getByText("Console", { exact: true }).first()).toBeVisible();
-    await page.keyboard.press("Space");
-    await expect(chevron).toHaveAttribute("aria-expanded", "false");
+    const row = page.getByRole("row", { name: /^a_very_long_folder/ });
+    await expect(
+      row
+        .getByText(/only by hand/i)
+        .locator("visible=true")
+        .first(),
+    ).toBeVisible();
+    await expect(
+      row
+        .getByText(/console/i)
+        .locator("visible=true")
+        .first(),
+    ).toBeVisible();
     await page.context().close();
   });
 }

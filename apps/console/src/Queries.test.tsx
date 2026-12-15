@@ -216,18 +216,28 @@ describe("the saved queries in the table browser (DAT-30, #674)", () => {
       },
     ];
     show(<Queries root={root} link={link} />);
-    const list = await screen.findByRole("tree", { name: "Saved queries" });
+    const list = await screen.findByRole("treegrid", { name: "Saved queries" });
     await within(list).findByText("Fees by device");
     expect(within(list).getByText(/reports\/fees, renamed from reports\/old/)).toBeDefined();
   });
 
-  test("one opens from the browser, by a click or by Enter", async () => {
+  test("they are the shared folder list, and one opens from it by a click or by Enter (#872)", async () => {
     show(<Queries root={root} link={link} />);
-    const list = await screen.findByRole("tree", { name: "Saved queries" });
-    const row = await within(list).findByRole("treeitem", { name: /reports\/fees/ });
-    fireEvent.keyDown(row, { key: "Enter" });
+    const list = await screen.findByRole("treegrid", { name: "Saved queries" });
+    // Its folder opens and closes in place, as every folder list's does.
+    const folder = await within(list).findByRole("button", { name: /^reports, folder, 1 query/ });
+    expect(folder.getAttribute("aria-expanded")).toBe("true");
+    // In its folder, the query shows its own name.
+    const name = await within(list).findByText("fees");
+    expect(name.closest("tr")?.getAttribute("aria-level")).toBe("2");
+    // Down from the folder's row, then Enter.
+    const table = list.closest("table") ?? list;
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+    fireEvent.keyDown(table, { key: "Enter" });
     await waitFor(() => expect(decodeURIComponent(location.search)).toContain("reports/fees"));
     await screen.findByRole("heading", { name: "reports/fees" });
+    fireEvent.click(folder);
+    await waitFor(() => expect(within(list).queryByText("fees")).toBeNull());
   });
 });
 
@@ -551,7 +561,7 @@ describe("what the Queries screen offers, and what it says of one that is not th
 test("a folder of saved queries has the ⋯ every screen's folders have (#766)", async () => {
   workspaceType = "dev";
   show(<Queries root={root} link={link} />);
-  const list = await screen.findByRole("tree", { name: "Saved queries" });
+  const list = await screen.findByRole("treegrid", { name: "Saved queries" });
   const more = await within(list).findByRole("button", { name: "Actions for the folder reports" });
   fireEvent.click(more);
   await waitFor(() =>

@@ -193,13 +193,13 @@ test("New folder makes a titled folder that says it is empty, a query saved in i
     timeout: 60_000,
   });
 
-  // Queries' tree shows the folders by their titles, with the query in the new one.
+  // Queries' folder list shows the folders by their titles, with the query in the new one (#872).
   await page.goto(`${L}/queries`);
-  const saved = page.getByRole("tree", { name: "Saved queries" });
-  await expect(saved.getByRole("treeitem", { name: /^Inventory inventory/ })).toBeVisible();
-  const made = saved.getByRole("treeitem", { name: /^Stock forecasts inventory\/forecasts/ });
+  const saved = page.getByRole("treegrid", { name: "Saved queries" });
+  await expect(saved.getByRole("button", { name: /^Inventory, folder/ })).toBeVisible();
+  const made = saved.getByRole("button", { name: /^Stock forecasts, folder/ });
   await expect(made).toBeVisible();
-  await expect(saved.getByRole("treeitem", { name: /inventory\/forecasts\/lines/ })).toBeVisible();
+  await expect(saved.locator('[title="inventory/forecasts/lines"]')).toBeVisible();
   // Deployed, the folder is not empty or new any more.
   await page.goto(`${L}/resources/f/inventory/forecasts`);
   await expect(main().getByRole("region", { name: "Queries 1" })).toContainText(
