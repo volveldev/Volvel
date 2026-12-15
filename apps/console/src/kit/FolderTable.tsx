@@ -322,51 +322,55 @@ function FolderCell<Row>({
           6 scripts, draft". What else the row shows is beside it, not in it, so the visible
           words are always part of the name (axe: label-content-name-mismatch). */}
       <span className="flex min-w-0 flex-col">
-        <span className="flex min-w-0 items-center gap-x-2">
-          <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
-            type="button"
-            data-folder={node.path}
-            data-main=""
-            data-here={here || undefined}
-            aria-expanded={open}
-            aria-label={folderLabel(node, noun)}
-            onClick={(event) => {
-              // The row's own click would open it a second time.
-              event.stopPropagation();
-              onToggle(event);
-            }}
-            // As wide as its longest word, so a title breaks only between words (#872), but never
-            // so wide that the ⋯ beside it is pushed past the cell; the path gives way first.
-            className={`flex min-w-[min(min-content,calc(100%-2.5rem))] items-center gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus ${here ? "bg-selected" : ""}`}
-          >
-            <ChevronRight
-              aria-hidden="true"
-              size={16}
-              className={`shrink-0 text-ink-subtle transition-transform motion-turn ${open ? "rotate-90" : ""}`}
-            />
-            <FolderIcon icon={node.icon} open={open} className="text-ink-muted" />
-            {/* A name wraps at its spaces; a word is broken only when it is wider than the line
-                less the ⋯, so it never draws past a narrow cell at a phone's width (F14). */}
-            <span className="min-w-0 font-medium [overflow-wrap:break-word]">{node.title}</span>
-          </button>
-          {/* Its path beside the title, in the code face (a folder named by its path says it once). */}
-          {pathShown ? (
-            <span
-              data-folder-path=""
-              title={node.path}
-              // The path takes only the room the title leaves, so the title keeps its words whole
-              // and the path is cut first (#872).
-              className="min-w-0 max-w-max shrink grow basis-0 truncate font-mono text-code text-ink-subtle"
+        {/* The title, its path and Draft are one group; the ⋯ goes under them when the line has no
+            room for both, so the title is never squeezed to break inside a word (#872). */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span className="flex min-w-0 max-w-full grow items-center gap-x-2">
+            <button /* button-look: a folder's row, which opens it in place, as a tree's row does */
+              type="button"
+              data-folder={node.path}
+              data-main=""
+              data-here={here || undefined}
+              aria-expanded={open}
+              aria-label={folderLabel(node, noun)}
+              onClick={(event) => {
+                // The row's own click would open it a second time.
+                event.stopPropagation();
+                onToggle(event);
+              }}
+              className={`flex min-w-0 items-center gap-1.5 rounded-control text-left text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus ${here ? "bg-selected" : ""}`}
             >
-              <span className="max-sm:hidden">{node.path}</span>
-              <span className="sm:hidden">{phonePath(node.path, depth)}</span>
-            </span>
-          ) : null}
-          {node.draft ? (
-            <span className="shrink-0">
-              <DraftMark draft="new" />
-            </span>
-          ) : null}
+              <ChevronRight
+                aria-hidden="true"
+                size={16}
+                className={`shrink-0 text-ink-subtle transition-transform motion-turn ${open ? "rotate-90" : ""}`}
+              />
+              <FolderIcon icon={node.icon} open={open} className="text-ink-muted" />
+              {/* A name wraps only at its spaces (F14, #872). A word wider than the whole line is cut
+                with an ellipsis rather than broken; the button's name has it whole. */}
+              <span className="min-w-0 overflow-hidden text-ellipsis font-medium [overflow-wrap:normal]">
+                {node.title}
+              </span>
+            </button>
+            {/* Its path beside the title, in the code face (a folder named by its path says it once). */}
+            {pathShown ? (
+              <span
+                data-folder-path=""
+                title={node.path}
+                // The path takes only the room the title leaves, so the title keeps its words whole
+                // and the path is cut first (#872).
+                className="w-0 min-w-0 max-w-max shrink grow basis-0 truncate font-mono text-code text-ink-subtle"
+              >
+                <span className="max-sm:hidden">{node.path}</span>
+                <span className="sm:hidden">{phonePath(node.path, depth)}</span>
+              </span>
+            ) : null}
+            {node.draft ? (
+              <span className="shrink-0">
+                <DraftMark draft="new" />
+              </span>
+            ) : null}
+          </span>
           {menu ? <span className="ms-auto shrink-0">{menu}</span> : null}
         </span>
         {/* What it holds, under the title while the column that says it is not shown. */}
