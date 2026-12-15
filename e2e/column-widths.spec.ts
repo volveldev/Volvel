@@ -6,7 +6,7 @@ import { expect, type Page, test } from "./test.ts";
  * A console table's columns are resized, and keep their widths for the person (#735): on
  * Members, by keyboard, through a reload, and back to the default with Reset widths, which is in
  * the list's toolbar line, on the left (#787). A widened column scrolls the table sideways
- * in its panel, never the page.
+ * in its panel, never the page, and moves only its own right edge (#861).
  */
 const TENANT = fernhillTenant();
 
@@ -15,6 +15,14 @@ const widthOf = (page: Page, name: string) =>
     .getByRole("columnheader", { name: new RegExp(`^${name}`) })
     .first()
     .evaluate((cell) => Math.round(cell.getBoundingClientRect().width));
+const edgesOf = (page: Page, name: string) =>
+  page
+    .getByRole("columnheader", { name: new RegExp(`^${name}`) })
+    .first()
+    .evaluate((cell) => {
+      const box = cell.getBoundingClientRect();
+      return [Math.round(box.left), Math.round(box.right)];
+    });
 const pageOverflows = (page: Page) =>
   page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
@@ -35,6 +43,22 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   if (await reset.isVisible()) await reset.click();
   await expect(reset).toHaveCount(0);
   const from = await widthOf(page, "Email");
+  const name = await edgesOf(page, "Name");
+  const status = await widthOf(page, "Status");
+
+  // A drag on the right edge of Email, a column in the middle, moves only that edge (#861): Name,
+  // on its left, keeps its place, and Status, on its right, keeps its width.
+  const grip = await handle.boundingBox();
+  if (!grip) throw new Error("no handle");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 5; i++)
+    await page.mouse.move(grip.x + grip.width / 2 + i * 20, grip.y + grip.height / 2);
+  await page.mouse.up();
+  await expect.poll(() => widthOf(page, "Email")).toBeGreaterThanOrEqual(from + 99);
+  expect(await widthOf(page, "Email")).toBeLessThanOrEqual(from + 101);
+  expect(await edgesOf(page, "Name")).toEqual(name);
+  expect(Math.abs((await widthOf(page, "Status")) - status)).toBeLessThanOrEqual(1);
 
   // Shift and Right widens it 64 px at a time; the handle says its width.
   await handle.focus();
@@ -44,6 +68,7 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   );
   for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => widthOf(page, "Email")).toBeGreaterThan(from + 600);
+  expect(await edgesOf(page, "Name")).toEqual(name);
   expect(Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(from + 600);
   expect(await pageOverflows(page)).toBe(false);
   expect((await kept).status()).toBe(204);

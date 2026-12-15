@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   BIG_STEP,
+  drawnWidths,
   MIN_COLUMN,
   ResetWidthsHost,
   ResetWidthsSlot,
@@ -96,7 +97,8 @@ describe("a console table's column widths", () => {
     expect(heading("Path").style.width).toBe("280px");
     expect(widths()).toBeUndefined();
     fireEvent.pointerUp(path, { clientX: 180, pointerId: 1 });
-    expect(widths()).toEqual({ Path: 280 });
+    // Every column is pinned at its drawn width, so only the dragged edge moves (#861).
+    expect(widths()).toEqual({ Path: 280, Key: 200 });
     expect(heading("Path").style.width).toBe("280px");
   });
 
@@ -203,7 +205,7 @@ describe("a console table's column widths", () => {
         empty={{ title: "None" }}
       />,
     );
-    expect(widths()).toEqual({ Path: from + STEP });
+    expect(widths()).toEqual({ Path: from + STEP, Key: 200 });
     expect(handle("Defined in")).toBeTruthy();
   });
 
@@ -245,10 +247,98 @@ describe("a console table's column widths", () => {
     expect(document.activeElement?.closest("tr")?.getAttribute("data-row")).toBe("a");
   });
 
+  describe("a column in the middle moves only the edge dragged (#861)", () => {
+    const THREE: DataColumn<Row>[] = [
+      { header: "Id", cell: (row) => row.id },
+      { header: "Path", cell: (row) => row.path },
+      { header: "Key", cell: (row) => row.key },
+    ];
+    const three = () => (
+      <DataTable
+        id="resources"
+        label="Resources"
+        columns={THREE}
+        rows={ROWS}
+        rowKey={(row) => row.id}
+        empty={{ title: "None" }}
+      />
+    );
+    const tableWidth = () =>
+      (document.querySelector('table[aria-label="Resources"]') as HTMLElement).style.width;
+
+    test("widened 100 px by a drag, the columns on its left keep their widths, and the table grows by as much", () => {
+      render(three());
+      const path = handle("Path");
+      fireEvent.pointerDown(path, { button: 0, clientX: 400, pointerId: 1 });
+      fireEvent.pointerMove(path, { clientX: 450, pointerId: 1 });
+      // While dragging, the others are pinned already.
+      expect(heading("Id").style.width).toBe("200px");
+      expect(heading("Key").style.width).toBe("200px");
+      fireEvent.pointerMove(path, { clientX: 500, pointerId: 1 });
+      fireEvent.pointerUp(path, { clientX: 500, pointerId: 1 });
+      expect(widths()).toEqual({ Id: 200, Path: 300, Key: 200 });
+      expect(heading("Id").style.width).toBe("200px");
+      expect(heading("Path").style.width).toBe("300px");
+      expect(heading("Key").style.width).toBe("200px");
+      // As wide as its columns: wider than its box it scrolls, narrower the room is at its right.
+      expect(tableWidth()).toBe("700px");
+    });
+
+    test("narrowed, the room it leaves is at the table's right end", () => {
+      render(three());
+      fireEvent.keyDown(handle("Path"), { key: "ArrowLeft", shiftKey: true });
+      expect(widths()).toEqual({ Id: 200, Path: 200 - BIG_STEP, Key: 200 });
+      expect(heading("Id").style.width).toBe("200px");
+      expect(tableWidth()).toBe(`${600 - BIG_STEP}px`);
+    });
+
+    test("the arrow keys and a double click pin the others the same way", () => {
+      render(three());
+      fireEvent.keyDown(handle("Path"), { key: "ArrowRight" });
+      expect(widths()).toEqual({ Id: 200, Path: 200 + STEP, Key: 200 });
+      cleanup();
+      localStorage.clear();
+      resetPreferences();
+      render(three());
+      fireEvent.doubleClick(handle("Key"));
+      expect(widths()?.Id).toBe(200);
+      expect(widths()?.Path).toBe(200);
+    });
+
+    test("a drag that ends where it started keeps nothing", () => {
+      render(three());
+      const path = handle("Path");
+      fireEvent.pointerDown(path, { button: 0, clientX: 400, pointerId: 1 });
+      fireEvent.pointerMove(path, { clientX: 450, pointerId: 1 });
+      fireEvent.pointerMove(path, { clientX: 400, pointerId: 1 });
+      fireEvent.pointerUp(path, { clientX: 400, pointerId: 1 });
+      expect(widths()).toBeUndefined();
+      expect(heading("Id").style.width).not.toBe("200px");
+      expect(screen.queryByRole("button", { name: "Reset widths" })).toBeNull();
+    });
+  });
+
   test("a double click on a handle still fits the column", () => {
     render(table());
     fireEvent.doubleClick(handle("Path"));
     expect(widths()?.Path).toBeGreaterThanOrEqual(MIN_COLUMN);
+  });
+});
+
+describe("drawn widths", () => {
+  test("each edge stays within half a pixel, and the widths add up to no more than was drawn", () => {
+    const cell = (left: number, width: number) => {
+      const one = document.createElement("th");
+      one.getBoundingClientRect = () => ({ left, right: left + width, width }) as DOMRect;
+      return one;
+    };
+    const lefts = [10.4, 110.8, 211.2, 311.6];
+    const widths = drawnWidths(lefts.map((left) => cell(left, 100.4)));
+    // Edges at 0, 100, 201, 301 and, rounded down, 401.
+    expect(widths).toEqual([100, 101, 100, 100]);
+    expect(widths.reduce((sum, one) => sum + one, 0)).toBeLessThanOrEqual(401.6);
+    // A cell not shown is 0.
+    expect(drawnWidths([cell(0, 50), cell(0, 0), cell(50, 50)])).toEqual([50, 0, 50]);
   });
 });
 

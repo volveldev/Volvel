@@ -25,6 +25,7 @@ import {
 import { usePreference } from "../prefs.ts";
 import { useRestoredScroll } from "../router.tsx";
 import {
+  drawnWidths,
   headingMinimum,
   MAX_COLUMN,
   MIN_COLUMN,
@@ -33,6 +34,7 @@ import {
   ResetWidths,
   ResizeHandle,
   useKeptWidths,
+  usePinnedResize,
 } from "./columnWidths.tsx";
 import { isTyping, singleKeysOn } from "./keys.ts";
 import { ErrorState, useDelayed } from "./LoadState.tsx";
@@ -512,7 +514,6 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   // Widths (#735). On a phone's width the columns take what they need, and no handle is drawn.
   const resizable = room !== undefined && room >= 640;
   const sized = useKeptWidths(id ?? label);
-  const [live, setLive] = useState<{ key: string; width: number } | undefined>();
   const tableRef = useRef<HTMLTableElement | null>(null);
   const [byContent, setByContent] = useState<Record<string, number>>({});
   const held = useRef<Record<string, number>>({});
@@ -529,6 +530,18 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       cells: [...table.querySelectorAll(`tbody td[data-cell$=":${position}"]`)],
     };
   }, []);
+  // Every column shown, at the width it is drawn: pinned when one is resized (#861).
+  const measure = () => {
+    const out: Record<string, number> = {};
+    const headings = [...(tableRef.current?.querySelectorAll("thead th") ?? [])];
+    const drawn = drawnWidths(headings);
+    for (const column of visible) {
+      const width = drawn[offset + columns.indexOf(column)] ?? 0;
+      if (width > 0) out[columnKey(column)] = width;
+    }
+    return out;
+  };
+  const { live, resize, cancel } = usePinnedResize(sized, measure);
   // biome-ignore lint/correctness/useExhaustiveDependencies: byContent is read from the drawn table, not the hook
   useLayoutEffect(() => {
     if (!resizable || room === undefined || !rows || rows.length === 0) {
@@ -575,12 +588,20 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     byContent,
   ]);
   const widthOf = (key: string): number | undefined =>
-    !resizable ? undefined : live?.key === key ? live.width : (sized.widths[key] ?? byContent[key]);
+    !resizable ? undefined : (live?.[key] ?? sized.widths[key] ?? byContent[key]);
   const fitColumn = (column: DataColumn<Row>) => {
     const { heading, cells } = cellsOf(offset + columns.indexOf(column));
     const min = heading ? headingMinimum(heading) : MIN_COLUMN;
-    sized.set(columnKey(column), Math.max(min, naturalWidth(cells, MAX_COLUMN)));
+    resize(columnKey(column), Math.max(min, naturalWidth(cells, MAX_COLUMN)), true);
   };
+  // Every column shown has a width a person set (or is being resized): the table is as wide as
+  // they are, so a column narrowed leaves room at the right end and moves no other edge (#861).
+  const pinned =
+    resizable &&
+    visible.length > 0 &&
+    visible.every(
+      (column) => (live?.[columnKey(column)] ?? sized.widths[columnKey(column)]) !== undefined,
+    );
   // Set widths wider than the box make the table scroll sideways in it, never the page.
   const setTotal =
     resizable && (sized.any || live)
@@ -680,8 +701,12 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             {
               ...minimums,
               // Measured: the minimum of the tier that fits, and never more than the box has.
-              ...(fit !== undefined ? { minWidth: `min(var(--table-min-${fit}), 100%)` } : {}),
-              ...(setTotal !== undefined ? { width: `max(100%, ${Math.ceil(setTotal)}px)` } : {}),
+              ...(fit !== undefined && !pinned
+                ? { minWidth: `min(var(--table-min-${fit}), 100%)` }
+                : {}),
+              ...(setTotal !== undefined
+                ? { width: pinned ? setTotal : `max(100%, ${Math.ceil(setTotal)}px)` }
+                : {}),
             } as CSSProperties
           }
           className={`w-full table-fixed border-collapse text-left ${
@@ -760,18 +785,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                       <ResizeHandle
                         heading={column.header}
                         // Only a width the person set: else the handle says what the column draws.
-                        width={
-                          live?.key === columnKey(column)
-                            ? live.width
-                            : sized.widths[columnKey(column)]
-                        }
-                        onResize={(width, done) => {
-                          if (done) {
-                            setLive(undefined);
-                            sized.set(columnKey(column), width);
-                          } else setLive({ key: columnKey(column), width });
-                        }}
+                        width={live?.[columnKey(column)] ?? sized.widths[columnKey(column)]}
+                        onResize={(width, done) => resize(columnKey(column), width, done)}
                         onFit={() => fitColumn(column)}
+                        onCancel={cancel}
                       />
                     ) : null}
                   </th>
