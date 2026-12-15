@@ -229,7 +229,9 @@ function lineWidth(cell: Element, font: string): number {
   const ends =
     (first && /^\s/.test(first.text) ? textWidth(" ", first.font) : 0) +
     (last && /\s$/.test(last.text) ? textWidth(" ", last.font) : 0);
-  return Math.max(0, sum - ends);
+  // An icon beside the text, a button's padding: the most any piece has around it.
+  const beside = pieces.reduce((most, one) => Math.max(most, one.around), 0);
+  return Math.max(0, sum - ends) + beside;
 }
 
 const padding = (style: CSSStyleDeclaration) =>
