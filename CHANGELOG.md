@@ -4,6 +4,94 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.13.1, released 2026-12-15
+
+### For operators
+
+- **Events reads as a log, like Runs.** Each event has its own row, newest first. Events of one name are not put together. The **When** column gives the time to the second: `Today 09:14:07` is a time of today. Its tooltip gives how long ago.
+- **Each event shows its data in the list.** A new **Data** column gives the first fields of the event's data on one line. For example, `pet Poppy · clinic northside` is the data of a visit. On a phone, the data is under the event's name.
+- **You can narrow the Events list as you narrow Runs.** Search for a part of an event's name. Select a time window, a source, or **Started a run** or **Nothing listens**. In the panel of an event, **Show only** shows the events of that name or of that script. The address keeps the filters, so a reload or a saved view keeps them.
+- **Runs gives the time to the second.** The **Started** column of Runs gives the time as Events does.
+
+### For tenant developers
+
+- **Data › Tables shows the title and the icon of a folder of derived tables.** A model makes a
+  derived table, so the folder holds models and no tables. Before, the list showed only the
+  folder's path, such as `revenue`. Now it shows the title from the folder's `folder.yaml`, as
+  **Scripts** does. A folder that holds only models, with no derived table yet, is not shown on
+  **Tables**.
+
+- **Four lists use the same layout as Scripts.** Tables, Data sources, Connections and Variables fill the work area, and the search is in the toolbar. Select a row to see its details in a panel beside the list. The panel's main button opens the item's page, for example **Open table**.
+- **Tables shows each table's own name in its folder.** The full path is in the name's tooltip, and the description is under the name. The **Who sees rows** column shows a short word, such as `Everyone` or `1 rule`. The **Derived** and **With rules** chips show only those tables.
+- **A link with `?item=` on Connections opens the connection's details.** A link with `?setup=` still opens the form to set up the connection.
+
+- **A row's inspector on a table's Rows tab closes again after Next or Previous.** Before, the
+  inspector of a row that was not on the page shown stayed open: the × and Escape did nothing. Now
+  they close it, and the address loses the row. If the row has edits that are not saved, the
+  console asks first, as before.
+- **A member or an end user opened from a link closes again.** This is for a person who is not on
+  the first page of **Members** or **End users**. Before, the panel stayed open after **Close**.
+
+- **Every folder list in the console works the same way.** Scripts, Flows, Tables, Data sources, Connections, Variables, Apps, App Builder, Dashboards, Extensions and the triggers on Operate use one shared list. App Builder, Dashboards and Extensions now fill the work area, as Scripts does.
+- **A row in a folder steps in 22 px for each level, with a guide line for each folder above it.** The row shows its own name, such as `book`. A folder row shows its title and its path, such as **Alerts** `alerts`. The next column says what the folder holds, such as `2 scripts · 1 draft`.
+- **A folder opens and closes with motion.** It opens over 180 ms, and its rows fade in one after the other. It closes over 140 ms. If your system asks for reduced motion, folders open and close at once.
+- **Each list has Your order | A–Z, and one button for every folder.** If a folder is closed, the button says **Expand all**. If all folders are open, it says **Collapse all**. **A–Z** sorts each folder by name, folders first. It changes your view only, and the console keeps your choice.
+- **Alt and a click open or close a folder and every folder in it.** The console keeps the open folders of each list until you close the browser tab.
+- **In a dev workspace, you can move a row in Your order.** Drag the row's handle, or press Alt and the up or down arrow. The console saves the new `order:` of the folder as a draft of its `folder.yaml`.
+- **A row's drag handle and ⋯ show when you point at the row or move the focus to it.** The ⋯ that each folder showed all the time is gone. On Scripts, **Uses** shows the tables and connections as chips. Screen readers hear the list as a tree, and the folder buttons are not Tab stops.
+
+- **A folder's ⋯ has fewer actions.** It has **Open folder**, the kind's **New … in** and the folder's title, such as **New script in Billing**, then **Edit folder…** and **Move or rename…**. **Delete folder…** comes last, in red. A line under each action says more: under **Delete folder…**, what is in the folder, such as "3 scripts, 1 flow".
+- **Edit folder… opens a panel at the side, and the list stays in view.** The panel changes the folder's title, description, icon and order. **Save** saves them as one draft of the folder's `folder.yaml`. **Edit details…**, **Edit icon…** and **Remove title and description** are gone. To delete the file, clear the title, the description and the icon, then press **Save**.
+- **The order in the panel has a tab for each kind, such as Scripts 3.** The panel opens on the tab of the list that you came from. A kind's tab orders only that kind, and the other names in the folder's `order:` keep their places. **All** orders the whole list. **Sort A–Z** sorts the tab by name.
+- **Move… and Rename… are one action, Move or rename….** It opens the same dialog, which asks for the new place and the new name.
+
+- **The buttons of a row show when you point at the row or move the focus to it.** This is on every list of the console. On App Builder, a row shows **Open**, **Rename** and a ⋯ menu that holds **Delete draft**. If the repository manages an app, **Rename** is off, and its tooltip says why. A button that a row needs first stays in view: **Set** on Variables, **Set up** on Connections and **Connect** on Data sources. On a phone or a touch screen, the buttons are always in view.
+- **An action that deletes, removes, revokes or ends is in the ⋯ menu of its row.** Examples are **Delete** on Secrets and Files, **Revoke** on API keys, and **End** on Sessions. Other examples are **End access** on Operator access, **Remove** on Operators, and **Disable** on All members. **Remove from here** and **Use default** are there too.
+- **In a folder list, the buttons of a row are not Tab stops.** Use the arrow keys to move to the buttons. The left and right arrows move from one button to the next.
+- **App Builder shows more about each app in less room.** The **App** column shows the name of the app in code letters, with its title under it and a **Draft** mark. **Pages** says `4 pages · 4 tables`, or `1 page · reads appointments` for an app that reads one table. **State** says the version, such as `v1`, or **Not published**.
+- **Variables shows a default value with the word "default" after it.** For a value of several lines, the list shows the first line. The tooltip and the **Set** drawer show the full value.
+- **Flows says a schedule as a sentence.** **Started by** says "Mondays at 09:00", not `0 9 * * 1`, in the words of the Pipelines screen. A second way to start a flow follows it: "and by hand".
+- **Data sources, Connections and Variables have filter chips.** Data sources has **Not set up**, **Failing** and **Breaks an extract**. Connections has **Not set up**, **Failing** and **Needs reconnecting**. Variables has **Set here** and **Uses default**. Each chip shows its count.
+
+- **A resized column in a console table moves only the edge that you drag.** Before, when you
+  resized a column in the middle, the columns on its left changed width too. Now the columns on
+  its left keep their widths, and the columns on its right move with the edge. If the columns get
+  wider than the table, the table scrolls sideways. If they get narrower, the empty space is at the
+  right end of the table. The arrow keys on a column's edge, and a double click to fit the column,
+  work the same way. **Reset widths** gives every column its default width again. This is the same
+  in a model's columns.
+
+- **A long suggested answer wraps in its button.** The assistant's question card shows a button for each suggested answer. Before, a long answer stayed on one line and went past the edge of the card in the Help panel. Now the button keeps to the width of the card and gets taller. In a narrow card, **Answer** goes under the field, so the field shows all of its placeholder. The note under the card now says "Select one, or write your own."
+
+- **Pipelines uses the same folder list as Scripts and Flows.** Each pipeline is a folder row, and its models are rows in it. A pipeline's row gives what it is for and its models, with a dot for each status. It also gives what starts it, its last and next run, and where it lives. **Open** opens the pipeline's page.
+- **A pipeline opens and closes as every folder does.** Click its row, or use the arrow keys. **Expand all** and **Collapse all** work on every pipeline. With **Your order** and **A–Z**, you set the order of the list for yourself. After a reload, the closed pipelines stay closed.
+- **Saved queries on Queries use the same folder list.** The editor and the rows stay beside the list. A query in a folder shows its own name. **Your order**, **A–Z** and **Expand all** are over the list.
+- **A folder's title keeps its words whole in a narrow list.** This is true in every list, also on a phone. When the room is small, the folder's path is cut first, and the folder's **⋯** goes under its title. A word that is wider than the whole column ends with "…". Before, at a phone's width, a title such as **Billing** was broken in the middle of the word.
+
+- **On a phone, the cells of Secrets no longer break inside a word.** The **Used by** and
+  **Last set** columns are hidden on a narrow screen. What they say is under the secret's name. A
+  long name wraps after an underscore.
+- **In the console's lists, a long name or path wraps at a mark, not in the middle of a word.**
+  The marks are `/`, `_`, `@`, `.` and `-`. This applies to the emails and role keys on
+  **Members & access › Access**, to **Used by**, and to an app's address on **App Builder**. On a
+  wider screen, when there is room, a column is at least as wide as its longest word.
+- **A list's column of row actions is as wide as its buttons.** A column with only a ⋯ takes
+  the width of the ⋯, on a phone too, and the other columns get the rest of the row. When you
+  point at a row, its buttons show, and they do not make the row taller. On **Members & access › Access**,
+  the **In the repository** tag is under the name.
+
+- **On Variables, the Set and Change buttons start at the same place in every row.** This is
+  the same on Connections for **Set up** and on Data sources for **Connect**. A row's ⋯ is at
+  the end of the row in every row.
+- **A folder row is as tall as its text.** A folder's ⋯ shows over the end of the row's first
+  line, as you point at the row or move to it with the keyboard. Before, a ⋯ without room went to a
+  second line, and the hidden ⋯ left that line empty. On a touch screen the ⋯ is in view.
+  If there is no room beside the title, it goes under the title. A folder that only a draft holds
+  is now marked **Draft**, not **Draft, never deployed**.
+- **While a page loads, a list's description does not show and then fold.** On your first
+  visit to a list, the console first gets your settings from the server. Then the description
+  shows. On a later visit, or after a reload, it stays behind the ⓘ beside the title.
+
 ## 0.13.0, released 2026-12-14
 
 ### For operators
