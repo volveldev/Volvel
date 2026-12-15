@@ -919,7 +919,12 @@ export function FolderTable<Row>({
           <Fold>
             {/* biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row */}
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: the menu takes the keyboard */}
-            <span className="flex items-center justify-end gap-1" onClick={stop}>
+            <span
+              // As wide as it is, on one line and a line of text high, as a row's actions (#876).
+              data-fit=""
+              className="ml-auto flex h-5 w-max items-center justify-end gap-1"
+              onClick={stop}
+            >
               {own}
               {menuOf(row.node)}
             </span>

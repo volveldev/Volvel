@@ -11,6 +11,7 @@ import {
   STEP,
 } from "./kit/columnWidths.tsx";
 import { classWidth, contentWidths, type DataColumn, DataTable } from "./kit/DataTable.tsx";
+import { RowActionsCell } from "./kit/rowActions.tsx";
 import { dropWaitingPreferences, readPreference, resetPreferences } from "./prefs.ts";
 
 /** A console table's columns are resized, and keep their widths per person (#735). */
@@ -324,6 +325,56 @@ describe("a console table's column widths", () => {
     fireEvent.doubleClick(handle("Path"));
     expect(widths()?.Path).toBeGreaterThanOrEqual(MIN_COLUMN);
   });
+});
+
+test("a column that holds only a row's actions is as wide as they are, with no handle, and the others share the rest (#876)", () => {
+  // The actions measure 40 px; each cell is drawn, with no padding on the test page.
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const width = this.hasAttribute("data-fit") ? 40 : 200;
+      return {
+        width,
+        height: 20,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: 20,
+        x: 0,
+        y: 0,
+      } as DOMRect;
+    });
+  const rects = vi
+    .spyOn(Element.prototype, "getClientRects")
+    .mockImplementation(() => [{}] as unknown as DOMRectList);
+  render(
+    <DataTable
+      id="resources"
+      label="Resources"
+      columns={[
+        ...COLUMNS,
+        {
+          header: "",
+          align: "end",
+          wide: true,
+          cell: () => (
+            <RowActionsCell>
+              <button type="button">More</button>
+            </RowActionsCell>
+          ),
+        },
+      ]}
+      rows={ROWS}
+      rowKey={(row) => row.id}
+      empty={{ title: "None" }}
+    />,
+  );
+  const last = [...document.querySelectorAll<HTMLElement>("thead th")].at(-1) as HTMLElement;
+  expect(last.style.width).toBe("40px");
+  expect(last.querySelector("[role=separator]")).toBeNull();
+  expect(screen.getAllByRole("separator")).toHaveLength(2);
+  rect.mockRestore();
+  rects.mockRestore();
 });
 
 describe("drawn widths", () => {

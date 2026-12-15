@@ -63,16 +63,29 @@ export function RowActionsCell({
   className?: string;
 }) {
   const roomy = useWide(640);
+  const column = !under;
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: only stops the click reaching the row
     // biome-ignore lint/a11y/useKeyWithClickEvents: the buttons inside take the keyboard
     <span
       // On a phone the strip is always in view. Under the name it starts at the left; in a column
       // of its own it keeps to the row's end.
-      data-row-actions={roomy && !under ? "" : "under"}
+      data-row-actions={roomy && column ? "" : "under"}
+      // In a column of its own (#876): on one line, and the column is as wide as this is
+      // (`DataTable` measures `data-fit`). It is a line of text high, so buttons that show only on
+      // hover and on focus do not make the row taller; they sit over the row's padding.
+      data-fit={column ? "" : undefined}
       // A button wider than the cell breaks its words over two lines rather than run past it
       // (#364), between its words and not inside one (#876).
-      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${under ? "justify-start" : "justify-end"} ${className}`}
+      // On a phone, in a column of its own, the buttons are always in view: one over the other,
+      // and the column as wide as the widest of them.
+      className={
+        column && roomy
+          ? `ml-auto flex h-5 w-max items-center justify-end gap-2 [&_button]:[overflow-wrap:normal] ${className}`
+          : column
+            ? `ml-auto flex w-min flex-wrap items-center justify-end gap-1 [&>span]:justify-end [&_button]:h-auto [&_button]:min-h-7 [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${className}`
+            : `flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 justify-start ${className}`
+      }
       onClick={(event) => event.stopPropagation()}
     >
       {children}

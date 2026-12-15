@@ -51,7 +51,7 @@ test("a long path says all of itself in its title from the start, for a phone wi
   );
 });
 
-test("item 24: a list's row actions wrap inside a column that keeps room, and never sit in a line that cannot", async () => {
+test("item 24, #876: a list's row actions sit on one line in a column as wide as they are", async () => {
   vi.stubGlobal(
     "fetch",
     async () => new Response(JSON.stringify({ items: [{ id: "a", n: "A" }], nextCursor: null })),
@@ -71,14 +71,19 @@ test("item 24: a list's row actions wrap inside a column that keeps room, and ne
       )}
     />,
   );
-  // The column has no heading, as a folder list's ⋯ has none (#860), and keeps its room.
+  // The column has no heading, as a folder list's ⋯ has none (#860). It keeps 14rem until the
+  // table has measured what its cells hold (the test page measures nothing), then it is as wide
+  // as they are: the actions are on one line, as wide as they need (`w-max`), and marked for it.
   await screen.findByText("A");
   const header = [...document.querySelectorAll("th")].at(-1) as HTMLElement;
   expect(header.textContent).toBe("");
   expect(header.className).toContain("w-[14rem]");
   const actions = document.querySelector("[data-row-actions]") as HTMLElement;
-  expect(actions.className).toContain("flex-wrap");
-  expect(actions.className).not.toContain("inline-flex");
+  expect(actions.hasAttribute("data-fit")).toBe(true);
+  expect(actions.className).toContain("w-max");
+  expect(actions.className).not.toContain("flex-wrap");
+  // A line of text high: buttons that show on hover do not make the row taller.
+  expect(actions.className).toContain("h-5");
   vi.unstubAllGlobals();
 });
 

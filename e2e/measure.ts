@@ -241,3 +241,28 @@ export function brokenWords(page: Page): Promise<string[]> {
     return [...out];
   });
 }
+
+/**
+ * What runs past the side of its table cell in the work area (#876): a tag, a button or a word
+ * that a narrow column does not hold. Each as its text and how far past, in px.
+ */
+export function pastCells(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out = new Set<string>();
+    for (const cell of document.querySelectorAll<HTMLElement>("main table tbody td")) {
+      const box = cell.getBoundingClientRect();
+      if (box.width === 0) continue;
+      for (const one of cell.querySelectorAll<HTMLElement>("*")) {
+        if (!one.checkVisibility() || one.closest(".sr-only")) continue;
+        const own = one.getBoundingClientRect();
+        if (own.width === 0) continue;
+        const past = Math.max(own.right - box.right, box.left - own.left);
+        if (past > 1)
+          out.add(
+            `${(one.textContent ?? one.tagName).trim().slice(0, 40)} (${Math.round(past)} px)`,
+          );
+      }
+    }
+    return [...out];
+  });
+}
