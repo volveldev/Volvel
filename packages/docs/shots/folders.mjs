@@ -36,10 +36,10 @@ export default [
   shot("console/folder-tree", "flows", [{ text: "inventory/reorder" }], {
     steps: [
       { click: { role: "button", name: "Actions for the folder inventory" } },
-      { role: "menuitem", name: "Delete folder and everything in it…" },
+      { text: "Delete folder…" },
     ],
   }),
-  // The review of a folder's move (#765), before anything is saved: Rename… on Inventory's ⋯,
+  // The review of a folder's move (#765), before anything is saved: Move or rename… on Inventory's ⋯,
   // the new name typed, and the review scrolled to what the repository's code must say.
   shot(
     "console/folder-move-review",
@@ -49,8 +49,8 @@ export default [
       viewport: { width: 1440, height: 1000 },
       steps: [
         { click: { role: "button", name: "Actions for the folder inventory" } },
-        { click: { role: "menuitem", name: "Rename…" } },
-        { role: "dialog", name: "Rename inventory" },
+        { click: { role: "menuitem", name: "Move or rename…" } },
+        { role: "dialog", name: "Move or rename inventory" },
         { focus: 'input[name="move-folder-name"]' },
         { press: "ControlOrMeta+a" },
         { type: "stock" },

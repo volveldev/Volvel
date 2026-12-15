@@ -557,11 +557,9 @@ test("a folder of saved queries has the ⋯ every screen's folders have (#766)",
   await waitFor(() =>
     expect(screen.getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
       "Open folder",
-      "Edit details…",
-      "Edit icon…",
-      "Move…",
-      "Rename…",
-      "Delete folder and everything in it…",
+      "Edit folder…Title, description, icon, order",
+      "Move or rename…reports",
+      "Delete folder…Nothing is in it",
     ]),
   );
 });

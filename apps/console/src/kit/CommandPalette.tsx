@@ -104,7 +104,8 @@ const FAILED = "The search failed. What is typed may still be there; try again."
 /** Said above the search of All resources, when nothing matches. */
 const nothingMatches = (text: string) => `Nothing matches “${text}”.`;
 
-const KIND_ICON: Record<string, LucideIcon> = {
+/** Each kind's icon: the palette's results, and the rows of a folder's order (#859). */
+export const KIND_ICON: Record<string, LucideIcon> = {
   script: FileCode2,
   flow: Workflow,
   app: Boxes,

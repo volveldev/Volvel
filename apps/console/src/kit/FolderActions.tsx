@@ -1,18 +1,11 @@
-import {
-  Button,
-  Dialog,
-  type MenuItem,
-  Notice,
-  SortableRows,
-  TextAreaField,
-  TextField,
-} from "@volvel/ui";
-import { FolderPen, Trash2 } from "lucide-react";
+import { Button, Dialog, type MenuItem, Notice, TextField } from "@volvel/ui";
+import { Move, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, useLoad } from "../api.ts";
-import { ask, failureText, notify } from "../ask.tsx";
+import { failureText, notify } from "../ask.tsx";
 import { navigate } from "../router.tsx";
 import { putOnDraftNow, readDraft } from "./draftApi.ts";
+import { EditFolder } from "./EditFolder.tsx";
 import {
   type DeployedRow,
   type DraftListed,
@@ -22,24 +15,22 @@ import {
 } from "./folderDelete.ts";
 import { byKindOrder, kindCounts, kindGroupTitle, kindNouns } from "./folderKinds.ts";
 import type { FolderInfo } from "./folderTree.ts";
-import { FolderIcon, IconPicker } from "./IconPicker.tsx";
 import { ErrorState, Loading } from "./LoadState.tsx";
 import { MoveFolder } from "./MoveFolder.tsx";
 import { Mono } from "./status.tsx";
 
 /*
- * A folder's actions (#766, decision 0031 §10): the one place a folder is changed from, whether
- * from its folder page or from a kind screen's folder tree (#764), so every folder's ⋯ offers the
- * same actions in the same words and order (POLISH-013).
+ * A folder's actions (#766, decision 0031 §10; #859, board 5): the one place a folder is changed
+ * from, whether from its folder page or from a kind screen's folder list (#764), so every folder's
+ * ⋯ offers the same actions in the same words and order (POLISH-013).
  *
- * - **Edit details…**: its title, description, icon and order, saved as a draft of its
- *   `folder.yaml` (the resource `<folder>/folder`).
- * - **Edit icon…**: the icon alone, with the icon picker (#800).
- * - **Move…** and **Rename…**: the folder's move (#765, `MoveFolder`).
+ * - **Edit folder…**: its title, description, icon and order, in a side panel (`EditFolder`),
+ *   saved as a draft of its `folder.yaml` (the resource `<folder>/folder`). Clearing the title, the
+ *   description and the icon deletes the file.
+ * - **Move or rename…**: the folder's move (#765, `MoveFolder`). A path is both.
  * - What the place adds, such as **Pause** for a folder that is a pipeline.
- * - Last, what removes: **Remove title and description**, which deletes its file only, and
- *   **Delete folder and everything in it…**, which lists every resource first, and is confirmed by
- *   typing the folder's path.
+ * - Last, apart and in red: **Delete folder…**, which lists every resource first, and is
+ *   confirmed by typing the folder's path.
  */
 
 /** The address of a folder's file, the resource `<folder>/folder`. */
@@ -94,9 +85,7 @@ export const fieldsOf = (
   order: folder.order,
 });
 
-type Open =
-  | { what: "details" | "icon" | "move" | "rename" | "delete"; folder: FolderInfo }
-  | undefined;
+type Open = { what: "edit" | "move" | "delete"; folder: FolderInfo; kind?: string } | undefined;
 
 /**
  * A folder's actions and the dialogs they open. `menu` gives the ⋯'s items for a folder; put
@@ -119,112 +108,72 @@ export function useFolderActions({
   onMoved?: ((from: string, to: string) => void) | undefined;
   /** The folder's deletion was saved as drafts. */
   onDeleted?: ((folder: string) => void) | undefined;
-}): { menu: (folder: FolderInfo, extra?: MenuItem[]) => MenuItem[]; dialogs: ReactNode } {
+}): {
+  menu: (folder: FolderInfo, extra?: MenuItem[], kind?: string) => MenuItem[];
+  dialogs: ReactNode;
+} {
   const [open, setOpen] = useState<Open>();
   const close = () => setOpen(undefined);
   const folder = open?.folder;
 
-  const removeFile = async (one: FolderInfo) => {
-    const sure = await ask.confirm({
-      title: `Remove the title and description of ${one.path}?`,
-      text: `The folder's file, ${one.path}/folder.yaml, is deleted once this is deployed. The folder is then called ${one.name}, with no description, icon or order. What is in it stays.`,
-      action: "Remove title and description",
-      danger: true,
-    });
-    if (!sure) return;
-    try {
-      const draft = await readDraft(root, folderFilePath(one.path));
-      await api.post(`${root}/drafts/batch`, {
-        changes: [
-          {
-            path: folderFilePath(one.path),
-            kind: "folder",
-            deleted: true,
-            ...(draft ? { revision: draft.revision } : {}),
-          },
-        ],
-      });
-      notify.success(
-        one.empty || (draft && !one.key)
-          ? `Deleted the draft of the file of ${one.path}.`
-          : `The title and description of ${one.path} are removed when you deploy.`,
-      );
-      onChanged();
-    } catch (caught) {
-      notify.error(caught);
-    }
+  const menu = (one: FolderInfo, extra: MenuItem[] = [], kind?: string): MenuItem[] => {
+    const holds = kindCounts(
+      Object.fromEntries(
+        Object.entries(one.kinds)
+          // A folder's own file, and a pipeline's, go with it, but are not counted as what it holds.
+          .filter(([name]) => name !== "folder" && name !== "pipeline")
+          .map(([name, count]) => [name, count.total]),
+      ),
+    );
+    return [
+      {
+        label: "Edit folder…",
+        icon: <Pencil aria-hidden="true" size={16} />,
+        description: "Title, description, icon, order",
+        onSelect: () => setOpen({ what: "edit", folder: one, ...(kind ? { kind } : {}) }),
+      },
+      // A folder made only by a draft has nothing in it to move yet.
+      ...(one.empty
+        ? []
+        : [
+            {
+              label: "Move or rename…",
+              icon: <Move aria-hidden="true" size={16} />,
+              description: <span className="font-mono">{one.path}</span>,
+              onSelect: () => setOpen({ what: "move", folder: one }),
+            },
+          ]),
+      ...extra,
+      {
+        label: "Delete folder…",
+        icon: <Trash2 aria-hidden="true" size={16} />,
+        description: holds || "Nothing is in it",
+        danger: true,
+        separated: true,
+        onSelect: () => setOpen({ what: "delete", folder: one }),
+      },
+    ];
   };
-
-  const menu = (one: FolderInfo, extra: MenuItem[] = []): MenuItem[] => [
-    { label: "Edit details…", onSelect: () => setOpen({ what: "details", folder: one }) },
-    { label: "Edit icon…", onSelect: () => setOpen({ what: "icon", folder: one }) },
-    // A folder made only by a draft has nothing in it to move yet.
-    ...(one.empty
-      ? []
-      : [
-          { label: "Move…", onSelect: () => setOpen({ what: "move", folder: one }) },
-          { label: "Rename…", onSelect: () => setOpen({ what: "rename", folder: one }) },
-        ]),
-    ...extra,
-    ...(one.key !== null
-      ? [
-          {
-            label: "Remove title and description",
-            danger: true,
-            separated: true,
-            onSelect: () => void removeFile(one),
-          },
-        ]
-      : []),
-    {
-      label: "Delete folder and everything in it…",
-      danger: true,
-      ...(one.key === null ? { separated: true } : {}),
-      onSelect: () => setOpen({ what: "delete", folder: one }),
-    },
-  ];
 
   const dialogs = (
     <>
-      <FolderDetails
-        open={open?.what === "details"}
+      <EditFolder
+        open={open?.what === "edit"}
         root={root}
-        folder={open?.what === "details" ? folder : undefined}
+        folder={open?.what === "edit" ? folder : undefined}
+        kind={open?.kind}
         onClose={close}
         onSaved={() => {
           close();
           onChanged();
         }}
       />
-      <IconPicker
-        open={open?.what === "icon"}
-        title={folder ? `Edit the icon of ${folder.title || folder.name}` : "Edit icon"}
-        value={folder?.icon ?? undefined}
-        note={FOLDER_ICON_NOTE}
-        onClose={close}
-        onSave={async (icon) => {
-          if (!folder) return undefined;
-          try {
-            await saveFolderFile(root, folder.path, fieldsOf(folder), { icon: icon ?? null });
-            notify.success(
-              icon
-                ? `${folder.title || folder.name} has the icon ${icon} in a draft.`
-                : `${folder.title || folder.name} has no icon in a draft.`,
-            );
-            close();
-            onChanged();
-            return undefined;
-          } catch (caught) {
-            return failureText(caught);
-          }
-        }}
-      />
       <MoveFolder
-        open={open?.what === "move" || open?.what === "rename"}
+        open={open?.what === "move"}
         root={root}
         link={link}
-        from={open?.what === "move" || open?.what === "rename" ? folder?.path : undefined}
-        mode={open?.what === "rename" ? "rename" : "move"}
+        from={open?.what === "move" ? folder?.path : undefined}
+        mode="both"
         onClose={close}
         onMoved={(to) => {
           const from = folder?.path;
@@ -247,206 +196,6 @@ export function useFolderActions({
     </>
   );
   return { menu, dialogs };
-}
-
-/** One name in a folder's order: a sub-folder, an item, or both at one name. */
-interface OrderEntry {
-  name: string;
-  label: string;
-  what: string;
-}
-
-/**
- * Edit details: a folder's title, description, icon and order, saved as one draft of its file.
- * The order is the folder's sub-folders and items together, dragged or moved with Alt and an
- * arrow key, as the docs tree's are.
- */
-function FolderDetails({
-  open,
-  root,
-  folder,
-  onClose,
-  onSaved,
-}: {
-  open: boolean;
-  root: string;
-  folder: FolderInfo | undefined;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  // What is directly in the folder, as the drafts will make it: what its order can name.
-  const inside = useLoad<{
-    folders: { name: string; title: string | null }[];
-    items: { kind: string; path: string; title: string | null }[];
-  }>(open && folder ? `${root}/folders/${folder.path}?drafts=true` : null);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [icon, setIcon] = useState<string | null>(null);
-  const [order, setOrder] = useState<string[] | undefined>();
-  const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string>();
-  // Each time it opens, it starts from what the folder says now.
-  useEffect(() => {
-    if (!open || !folder) return;
-    setTitle(folder.title ?? "");
-    setDescription(folder.description ?? "");
-    setIcon(folder.icon);
-    setOrder(undefined);
-    setFailed(undefined);
-  }, [open, folder]);
-
-  const entries = useMemo<OrderEntry[]>(() => {
-    const data = inside.data;
-    if (!data) return [];
-    const byName = new Map<string, OrderEntry>();
-    // The server gives each list in the folder's order: sub-folders first, then the items.
-    for (const one of data.folders) {
-      byName.set(one.name, { name: one.name, label: one.title || one.name, what: "folder" });
-    }
-    for (const item of data.items) {
-      const name = item.path.slice(item.path.lastIndexOf("/") + 1);
-      const known = byName.get(name);
-      const noun = kindNouns(item.kind)[0];
-      if (known) known.what = `${known.what} and ${noun}`;
-      else byName.set(name, { name, label: item.title || name, what: noun });
-    }
-    const said = folder?.order ?? [];
-    const place = (name: string) => {
-      const at = said.indexOf(name);
-      return at < 0 ? Number.MAX_SAFE_INTEGER : at;
-    };
-    return [...byName.values()]
-      .map((entry, index) => ({ entry, index }))
-      .sort((a, b) => place(a.entry.name) - place(b.entry.name) || a.index - b.index)
-      .map((one) => one.entry);
-  }, [inside.data, folder]);
-  const shown = order
-    ? order
-        .map((name) => entries.find((entry) => entry.name === name))
-        .filter((entry): entry is OrderEntry => entry !== undefined)
-    : entries;
-
-  const save = async () => {
-    if (!folder) return;
-    setBusy(true);
-    setFailed(undefined);
-    try {
-      await saveFolderFile(root, folder.path, fieldsOf(folder), {
-        title: title.trim() || null,
-        description: description.trim() || null,
-        icon,
-        // The order is written only when it was changed here: a folder with none keeps none.
-        ...(order ? { order } : {}),
-      });
-      notify.success(`Saved the details of ${folder.path} as a draft.`);
-      onSaved();
-    } catch (caught) {
-      setFailed(failureText(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <Dialog
-        open={open && !picking}
-        onClose={onClose}
-        icon={<FolderPen aria-hidden="true" size={20} />}
-        title={folder ? `Edit the details of ${folder.path}` : "Edit details"}
-        description="Saved as a draft of the folder's folder.yaml. Nothing changes until you deploy it."
-        size="wide"
-        footer={
-          <span className="flex flex-wrap justify-end gap-2">
-            <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" loading={busy} onClick={() => void save()}>
-              Save
-            </Button>
-          </span>
-        }
-      >
-        <div className="flex flex-col gap-4" data-testid="folder-details">
-          <TextField
-            name="folder-title"
-            label="Title"
-            {...(folder ? { hint: `Without one, the folder is called ${folder.name}.` } : {})}
-            value={title}
-            onChange={setTitle}
-            maxLength={200}
-          />
-          <TextAreaField
-            name="folder-description"
-            label="Description"
-            value={description}
-            onChange={setDescription}
-            rows={2}
-          />
-          <div className="flex flex-col gap-1.5">
-            <span className="text-body-sm font-medium" id="folder-icon-label">
-              Icon
-            </span>
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="flex min-w-0 items-center gap-2 text-body-sm">
-                <FolderIcon icon={icon} />
-                {icon ? <Mono>{icon}</Mono> : <span className="text-ink-muted">No icon</span>}
-              </span>
-              <Button
-                size="small"
-                aria-describedby="folder-icon-label"
-                onClick={() => setPicking(true)}
-              >
-                Select icon…
-              </Button>
-            </span>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-body-sm font-medium">Order</span>
-            <span className="text-meta text-ink-muted">
-              Drag a name, or press Alt and the up or down arrow on it. What the order leaves out
-              comes after it, by title.
-            </span>
-            {inside.error ? (
-              <ErrorState
-                error={inside.error}
-                what="what is in the folder"
-                onRetry={inside.reload}
-              />
-            ) : !inside.data ? (
-              <Loading lines={2} />
-            ) : shown.length === 0 ? (
-              <p className="m-0 text-body-sm text-ink-muted">Nothing is in the folder yet.</p>
-            ) : (
-              <div className="max-h-72 overflow-y-auto rounded-control border border-line">
-                <SortableRows
-                  label={`The order of ${folder?.path ?? "the folder"}`}
-                  items={shown.map((entry) => ({
-                    id: entry.name,
-                    label: entry.label,
-                    sub: `${entry.name}, ${entry.what}`,
-                  }))}
-                  onReorder={setOrder}
-                />
-              </div>
-            )}
-          </div>
-          {failed ? <Notice tone="danger">{failed}</Notice> : null}
-        </div>
-      </Dialog>
-      <IconPicker
-        open={open && picking}
-        title={folder ? `Select the icon of ${folder.title || folder.name}` : "Select icon"}
-        value={icon ?? undefined}
-        note={FOLDER_ICON_NOTE}
-        onClose={() => setPicking(false)}
-        onSave={(next) => {
-          setIcon(next ?? null);
-          setPicking(false);
-          return undefined;
-        }}
-      />
-    </>
-  );
 }
 
 /** The most one batch of drafts saves (`POST …/drafts/batch`). */

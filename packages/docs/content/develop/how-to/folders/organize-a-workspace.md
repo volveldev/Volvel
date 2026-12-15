@@ -25,9 +25,9 @@ A folder is a part of a path, and it holds resources of every kind. See [Folders
 1. Open **Build**, then **All resources**. This is the top of the workspace.
 2. Press **New**, then **Folder**. In **Name**, write `money`. In **Title**, write `Money`.
 3. Press **Create folder**. The console says "Created the folder money as a draft. Empty. Add something to it before you deploy it." The folder shows at once, marked "Draft, never deployed".
-4. Open **Money**. Press **⋯** beside **New**, then **Edit details…**.
+4. Open **Money**. Press **⋯** beside **New**, then **Edit folder…**. A panel opens at the side of the screen.
 5. In **Description**, write `Money that comes in: the payments PayFern says went through.`. Press **Select icon…**, search for `credit`, select **credit-card**, and press **Save**.
-6. Press **Save**. The console says "Saved the details of money as a draft."
+6. Press **Save** at the foot of the panel. The console says "Saved the changes to money as a draft."
 :::
 ::::
 ::::tab{label=Repository}
@@ -57,8 +57,8 @@ A resource is in the folder when its path starts with the folder's path. You can
 :::tabs
 ::::tab{label=Console}
 :::steps
-1. To make a new resource in the folder, open the folder's page and press **New**. Select a kind, such as **Flow** or **Script**. Its path starts with `money/`. Each kind's screen has the same choice on a folder's **⋯**, such as **New flow here**.
-2. To move a folder into it, go back to **All resources**. Press the **⋯** of **Payments**, then **Move…**.
+1. To make a new resource in the folder, open the folder's page and press **New**. Select a kind, such as **Flow** or **Script**. Its path starts with `money/`. Each kind's screen has the same choice on a folder's **⋯**, such as **New flow in Money**.
+2. To move a folder into it, go back to **All resources**. Press the **⋯** of **Payments**, then **Move or rename…**.
 3. In **Put it in**, select **Money (money)**. In **Name**, write `payments`. The dialog says "New path: money/payments" and "2 resources move: 1 folder and 1 trigger."
 4. Press **Move 2 resources**. The console says "Moved 2 resources from payments to money/payments in drafts. Deploy the drafts to make the move."
 
@@ -95,9 +95,9 @@ A resource is in the folder when its path starts with the folder's path. You can
 ::::
 :::
 
-On a kind's screen, such as **Flows**, a folder's **⋯** has **Open folder**, the kind's **New … here**, and the same actions on a folder as its page.
+On a kind's screen, such as **Flows**, a folder's **⋯** has **Open folder**, the kind's **New … in** and the folder's title, and the same actions on a folder as its page.
 
-::screenshot{name=console/folder-tree alt="The Flows screen in the workspace's folders, with the ⋯ of the folder Inventory open: Open folder, New flow here, then the actions on a folder, from Edit details… to Delete folder and everything in it…."}
+::screenshot{name=console/folder-tree alt="The Flows screen in the workspace's folders, with the ⋯ of the folder Inventory open: Open folder, New flow in Inventory, Edit folder…, Move or rename… and Delete folder…."}
 
 ## Set the order
 
@@ -106,9 +106,10 @@ A folder shows its sub-folders and items by title, unless its `order` lists them
 :::tabs
 ::::tab{label=Console}
 :::steps
-1. Open the folder's page. Press **⋯**, then **Edit details…**.
-2. Under **Order**, drag a name, or press :kbd[Alt] and :kbd[↑] or :kbd[↓] on it. What the order leaves out comes after it, by title.
-3. Press **Save**.
+1. Open the folder's page. Press **⋯**, then **Edit folder…**.
+2. Under **Order**, select **All**, or the tab of one kind, such as **Scripts**. A kind's tab orders only that kind. The other names keep their places.
+3. Drag a name, or press :kbd[Alt] and :kbd[↑] or :kbd[↓] on it. **Sort A–Z** sorts the tab by name. What the order leaves out comes after it, by title.
+4. Press **Save**.
 :::
 ::::
 ::::tab{label=Repository}

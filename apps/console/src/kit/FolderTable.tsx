@@ -10,11 +10,13 @@ import {
 import {
   ArrowDownAZ,
   ChevronRight,
+  FolderOpen,
   GripVertical,
   ListOrdered,
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Plus,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -45,6 +47,7 @@ import {
   useWhileHidden,
 } from "./DataTable.tsx";
 import { fieldsOf, saveFolderFile, useFolderActions } from "./FolderActions.tsx";
+import { kindOfNoun } from "./folderKinds.ts";
 import {
   countWords,
   FOLDERS_KEPT,
@@ -139,27 +142,36 @@ export interface FolderSetup<Row> {
 }
 
 /**
- * A folder's menu: Open folder, New … here, what the screen adds, then the folder actions every
- * folder has (`manage`).
+ * A folder's menu (#859, board 5): Open folder, New … in it (one for each kind the list shows),
+ * what the screen adds, then the folder actions every folder has (`manage`): Edit folder, Move or
+ * rename and, apart, Delete folder.
  */
 export function folderMenu<Row>(
   node: FolderNode<Row>,
   setup: FolderSetup<Row>,
-  manage?: (folder: FolderInfo) => MenuItem[],
+  manage?: (folder: FolderInfo, extra?: MenuItem[], kind?: string) => MenuItem[],
 ): MenuItem[] {
   const info = setup.folders.byPath.get(node.path) ?? folderInfoOf(node);
+  const kind = kindOfNoun(setup.noun[0]);
   return [
-    { label: "Open folder", onSelect: () => navigate(folderHref(setup.link, node.path)) },
+    {
+      label: "Open folder",
+      icon: <FolderOpen aria-hidden="true" size={16} />,
+      onSelect: () => navigate(folderHref(setup.link, node.path)),
+    },
     ...[setup.newHere ?? []].flat().map((one) => ({
-      label: one.label,
+      label: newIn(one.label, node.title),
+      icon: <Plus aria-hidden="true" size={16} />,
       onSelect: () => one.start(node.path),
     })),
     ...(setup.more?.(node) ?? []),
-    ...(manage
-      ? manage(info).map((item, index) => (index === 0 ? { ...item, separated: true } : item))
-      : []),
+    ...(manage ? manage(info, [], kind) : []),
   ];
 }
+
+/** "New script in Billing", from a screen's "New script here" or "New script". */
+export const newIn = (label: string, folder: string) =>
+  `${label.replace(/ here$/, "")} in ${folder}`;
 
 /** What the tree knows of a folder the server did not give (it is loading): enough to act on. */
 function folderInfoOf<Row>(node: FolderNode<Row>): FolderInfo {
@@ -821,6 +833,7 @@ export function FolderTable<Row>({
           label={<MoreHorizontal aria-hidden="true" size={16} />}
           ariaLabel={`Actions for the folder ${node.path}`}
           items={items}
+          wide
           align="end"
           triggerClassName={iconClassesOf("quiet", "small")}
         />
@@ -1181,7 +1194,10 @@ export function useFolderManage(
   link: string,
   /** Something was saved: the folders are read again. */
   onChanged?: (() => unknown) | undefined,
-): { menu: ((folder: FolderInfo) => MenuItem[]) | undefined; dialogs: ReactNode } {
+): {
+  menu: ((folder: FolderInfo, extra?: MenuItem[], kind?: string) => MenuItem[]) | undefined;
+  dialogs: ReactNode;
+} {
   const manage = useFolderActions({
     root: root ?? "",
     link,
@@ -1227,6 +1243,7 @@ export function folderNodes<Row>(
                 label={<MoreHorizontal aria-hidden="true" size={14} />}
                 ariaLabel={`Actions for the folder ${folder.path}`}
                 items={menuOf(folder)}
+                wide
                 align="end"
                 // A tree's row actions look as the Documentation tree's do.
                 triggerClassName={iconClassesOf("quiet", "tiny")}

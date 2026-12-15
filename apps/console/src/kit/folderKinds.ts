@@ -44,6 +44,11 @@ export function kindNouns(kind: string): readonly [string, string] {
   return [one, one.endsWith("y") ? `${one.slice(0, -1)}ies` : `${one}s`];
 }
 
+/** The kind a list's noun names: `script` for "script". Nothing for a noun of several kinds. */
+export function kindOfNoun(noun: string): string | undefined {
+  return KINDS.find(([, one]) => one === noun)?.[0];
+}
+
 /** "1 script", "6 scripts". */
 export const kindCount = (kind: string, count: number) => {
   const [one, many] = kindNouns(kind);

@@ -980,6 +980,8 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                                 label={<MoreHorizontal aria-hidden="true" size={16} />}
                                 ariaLabel={`Actions for ${key}`}
                                 items={items}
+                                // Items that say what they do under their labels need the room (#859).
+                                wide={items.some((item) => item.description !== undefined)}
                                 align="end"
                                 triggerClassName={iconClassesOf(
                                   "quiet",

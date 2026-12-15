@@ -159,14 +159,14 @@ test("folders are rows that open in place, with their titles, paths and counts, 
       ?.textContent;
   expect(summary(/^Inventory, folder/)).toBe("3 scripts · 1 low");
   expect(summary(/^Orders, folder/)).toBe("1 script");
-  // The ⋯ of a folder: Open folder, then New … here.
+  // The ⋯ of a folder: Open folder, then New … in it (#859).
   fireEvent.click(screen.getByRole("button", { name: "Actions for the folder inventory" }));
   const menu = await screen.findByRole("menu");
   expect(
     within(menu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toEqual(["Open folder", "New script here"]);
+  ).toEqual(["Open folder", "New script in Inventory"]);
 });
 
 test("a folder's row draws its icon by the folder page's rule, a site's icon too (#826)", async () => {
@@ -318,7 +318,7 @@ test("on a phone, rows are indented by two steps at most", async () => {
   expect(foldersAbove("a/b/c/d/e")).toHaveLength(4);
 });
 
-test("in a dev workspace a folder's ⋯ has the folder actions every folder has (#766)", async () => {
+test("in a dev workspace a folder's ⋯ has the folder actions every folder has (#766, #859)", async () => {
   workspaceType = "dev";
   show(<Harness />);
   await screen.findByRole("button", { name: "Inventory, folder, 3 scripts" });
@@ -331,12 +331,10 @@ test("in a dev workspace a folder's ⋯ has the folder actions every folder has 
         .map((item) => item.textContent),
     ).toEqual([
       "Open folder",
-      "New script here",
-      "Edit details…",
-      "Edit icon…",
-      "Move…",
-      "Rename…",
-      "Delete folder and everything in it…",
+      "New script in Inventory",
+      "Edit folder…Title, description, icon, order",
+      "Move or rename…inventory",
+      "Delete folder…Nothing is in it",
     ]),
   );
 });

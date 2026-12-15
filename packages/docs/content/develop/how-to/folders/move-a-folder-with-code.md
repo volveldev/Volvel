@@ -22,7 +22,7 @@ The console moves the folder, and it cannot change your code. So the move has tw
 
 :::steps
 1. Open **Build**, then **All resources**, then **Inventory**. Its heading says "Its folder.yaml is kept in the repository", and its **Scripts** group lists six scripts, each **Code** under **Defined in**.
-2. Press **⋯** beside **New**, then **Rename…**. To put the folder inside another one, press **Move…** instead, and select the folder in **Put it in**.
+2. Press **⋯** beside **New**, then **Move or rename…**. To put the folder inside another one, also select the folder in **Put it in**.
 3. In **Name**, write `stock`. Under it, the dialog says "New path: stock", then lists what the move does:
 
    - "11 resources move: 6 scripts, 1 event, 1 flow, 1 folder, 1 schedule and 1 variable", each with its new path. A script that the code defines says "defined in the repository".

@@ -299,7 +299,10 @@ export function FolderPage({
         ]
       : [];
   const menuOf = (one: FolderInfo, pausedNow?: boolean): MenuItem[] =>
-    writable ? actions.menu(one, pipelineItems(one, pausedNow)) : pipelineItems(one, undefined);
+    writable
+      ? // Edit folder opens on the order of the kind the page shows (#859).
+        actions.menu(one, pipelineItems(one, pausedNow), kind === "all" ? undefined : kind)
+      : pipelineItems(one, undefined);
 
   // The kinds to filter by: what is in the folder and under it.
   const kinds = useMemo(
@@ -371,6 +374,7 @@ export function FolderPage({
         label={<MoreHorizontal aria-hidden="true" size={16} />}
         ariaLabel={`Actions for the folder ${folder.path}`}
         align="end"
+        wide
         triggerClassName="border border-line-control inline-flex size-8 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
         items={own}
       />
