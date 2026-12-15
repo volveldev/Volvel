@@ -11,7 +11,7 @@ The **Events** screen is the log of what has been published in one workspace, ne
 
 The screen is reached from **Operate**, then **Events**. F1 (**Help for this page**) opens the help topic `operate-events`. An event that is declared has a page of its own with the button **Publish it**.
 
-::screenshot{name=console/operate-events alt="The Events screen: a search by event name, filters, the Publish an event button, and a list of events with when, name, data, publisher and what each started, with one event's details open beside it."}
+::screenshot{name=console/operate-events alt="The Events screen: a search by event name, filters, the Publish an event button, and a list of events with when, name, data and what each started, with one event's details open beside it."}
 
 ## Controls
 

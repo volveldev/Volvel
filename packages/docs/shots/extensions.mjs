@@ -12,7 +12,9 @@ export default [
     viewport: VIEW,
     ready: [
       { role: "button", name: "New connector" },
-      { role: "link", name: "connectors/shop" },
+      // The shared folder list (#860): each extension a row in its folder, by its own name.
+      { text: "A shop's API" },
+      { text: "Checks a payment's signature" },
     ],
     steps: [],
     mask: TIMES,

@@ -56,7 +56,8 @@ export default [
     setup: "app-builder-apps",
     themes: THEMES,
     viewport: VIEW,
-    ready: [{ role: "link", name: "Clinic operations" }],
+    // The shared folder list (#860): each app a row in its folder, its path over its title.
+    ready: [{ text: "clinic-operations" }, { text: "Front desk" }],
     steps: [],
     // The address holds the run's tenant, and the edit date is the server's own clock.
     mask: [...TIMES, 'a[href^="http"]', "text=/edited \\d{4}/"],

@@ -14,7 +14,7 @@ Nothing is dropped by a deploy. What leaves a definition is retired and its data
 
 The screen is reached from **Data**, then **Tables**. F1 (**Help for this page**) opens the help topic `data-tables`, also from a table's page and from the **Files** screen.
 
-::screenshot{name=console/tables-list alt="The Tables screen: a list of tables in their folders, each with its name and description, who sees its rows, and its column and row counts."}
+::screenshot{name=console/tables-list alt="The Tables screen: a list of tables, each with its name and description, who sees its rows, and its column and row counts."}
 
 ## The Tables list
 
@@ -37,7 +37,7 @@ Two retired tables can have had one name. The list opens the one you chose by it
 
 The list shows the tables in the workspace's folders. A folder is a part of a path: the table `vetbase/visits` is in the folder `vetbase`. Each folder is a row with its icon, its title, its path and the number of tables in it. A folder without a title shows the last part of its path. A folder that holds no tables is not in the list. The tables that are in no folder come last.
 
-The folders are open at first. Press a folder's row to close it or open it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The address keeps the closed folders (`?closed=`), so a reload or **Back** keeps them. A search shows the tables that match in their folders, and it finds a table by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](../build/resources#a-folders-page), and **Create table in** and the folder's title, which opens **Create table** with the folder's path in **Name**. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](../build/resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
+The folders are open at first. Press a folder's row to close it or open it. With :kbd[Alt], a click also opens or closes the folders in it. With the keyboard, :kbd[→] opens a folder, and :kbd[←] closes it or goes to the folder above it. The list keeps the closed folders for this browser tab, so a reload keeps them closed. Over the list, **Your order** and **A–Z** set the order of the tables in each folder. **A–Z** changes your view only. **Expand all** or **Collapse all** opens or closes every folder. A search shows the tables that match in their folders, and it finds a table by the title of its folder too. A folder's **⋯** has **Open folder**, which opens the folder's page on [All resources](../build/resources#a-folders-page), and **Create table in** and the folder's title, which opens **Create table** with the folder's path in **Name**. In a dev workspace, with `resource:write`, it then has the actions on a folder: **Edit folder…**, **Move or rename…** and **Delete folder…**. See [A folder's actions](../build/resources#a-folders-actions). A folder in the breadcrumb of a page opens this list at that folder (`?folder=`): the folders above it open, and its row is marked and scrolled to.
 
 ### Create table
 

@@ -33,7 +33,7 @@ export default [
   ]),
   // A kind's screen in the workspace's folders (#764): Flows, each folder a row that opens in
   // place, with the folder actions of Inventory's ⋯ open (#766).
-  shot("console/folder-tree", "flows", [{ text: "inventory/reorder" }], {
+  shot("console/folder-tree", "flows", [{ text: "Prices and places an order for low stock" }], {
     steps: [
       { click: { role: "button", name: "Actions for the folder inventory" } },
       { text: "Delete folder…" },
