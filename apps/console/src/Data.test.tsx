@@ -3856,3 +3856,51 @@ test("a column gone since the tables were read offers to read them again (#594)"
   const failed = await screen.findByRole("alert");
   expect(within(failed).getByRole("button", { name: /Read the tables again/ })).toBeTruthy();
 });
+
+test("#854: a folder of derived tables shows its title, because the screen asks for the folders of models too", async () => {
+  routes[`GET /api/v1${root}/tables`] = () => [
+    200,
+    {
+      items: [
+        {
+          name: "revenue/monthly",
+          status: "active",
+          managedIn: "code",
+          description: "Revenue by month.",
+          columnCount: 2,
+          rowCount: 12,
+          policy: { type: "open" },
+          builtBy: "revenue/monthly",
+        },
+      ],
+    },
+  ];
+  // The server answers a folder for the kinds asked: a folder of models only when `model` is one.
+  routes[`GET /api/v1${root}/folders`] = (_body, url) => [
+    200,
+    {
+      items: (url.searchParams.get("kind") ?? "").split(",").includes("model")
+        ? [
+            {
+              path: "revenue",
+              name: "revenue",
+              parent: "",
+              title: "Revenue",
+              description: null,
+              icon: null,
+              order: null,
+              key: "k1",
+              keptIn: "repository",
+              draft: false,
+              kinds: { model: { here: 1, total: 1, draftsHere: 0, draftsTotal: 0 } },
+            },
+          ]
+        : [],
+    },
+  ];
+  show(<Tables root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByText("Revenue");
+  expect(calls.some((one) => one.url.startsWith(`/api/v1${root}/folders?kind=table,model`))).toBe(
+    true,
+  );
+});

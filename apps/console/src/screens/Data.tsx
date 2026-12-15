@@ -1894,7 +1894,9 @@ interface TableSummary extends MaybeDerived {
 }
 
 export function Tables({ root, link }: { root: string; link: string }) {
-  const folders = useFolders(root, "table", true);
+  // A derived table is made by a model (kind `model`), so its folder holds a model and no table
+  // (#854). A folder with only models shows no row here: the tree is drawn from the tables listed.
+  const folders = useFolders(root, "table,model", true);
   return (
     <ListScreen<TableSummary>
       title="Tables"
