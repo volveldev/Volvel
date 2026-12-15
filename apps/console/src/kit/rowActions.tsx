@@ -70,8 +70,9 @@ export function RowActionsCell({
       // On a phone the strip is always in view. Under the name it starts at the left; in a column
       // of its own it keeps to the row's end.
       data-row-actions={roomy && !under ? "" : "under"}
-      // A button wider than the cell breaks its words over two lines rather than run past it (#364).
-      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${under ? "justify-start" : "justify-end"} ${className}`}
+      // A button wider than the cell breaks its words over two lines rather than run past it
+      // (#364), between its words and not inside one (#876).
+      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:normal] [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${under ? "justify-start" : "justify-end"} ${className}`}
       onClick={(event) => event.stopPropagation()}
     >
       {children}

@@ -194,12 +194,18 @@ function drawnTexts(cell: Element): { text: string; font: string; cut: boolean; 
 
 /**
  * The room a text's boxes take beside it inside the cell: the padding and border of each box
- * around it that is not plain inline text, such as a button's.
+ * around it that is not plain inline text, such as a button's, and a button's icon and the gap
+ * beside it.
  */
 function around(element: Element, cell: Element): number {
   let sum = 0;
   for (let at: Element | null = element; at && at !== cell; at = at.parentElement) {
     const style = getComputedStyle(at);
+    if (at.matches("button, a") && style.display.endsWith("flex")) {
+      const icons = [...at.children].filter((one) => !one.textContent?.trim());
+      sum += icons.reduce((total, one) => total + one.getBoundingClientRect().width, 0);
+      sum += icons.length * (Number.parseFloat(style.columnGap) || 0);
+    }
     if (style.display === "inline") continue;
     sum +=
       (Number.parseFloat(style.paddingLeft) || 0) +
