@@ -54,7 +54,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ApiError, api, useLoad, withCode } from "../api.ts";
+import { ApiError, api, useLoad, useLoadOf, withCode } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
@@ -493,7 +493,8 @@ function RowsBrowser(
   const counted = (filterBroken ? undefined : total.data)?.items[0]?.values.count;
   const shown = rows.find((row) => keyOf(row) === url.row);
   // A link to a row that is not on the page shown reads the row by its ID, where a table can.
-  const lookup = useLoad<DataRow>(
+  // Closed, it asks for nothing and gives nothing: a read kept from before would keep it open (#856).
+  const lookup = useLoadOf<DataRow>(
     url.row && !shown && pageData && rowPath && custom ? rowPath(url.row) : null,
   );
   const open = shown ?? lookup.data;

@@ -828,6 +828,20 @@ test("the end users screen keeps its search and the person open in the address, 
   history.replaceState(null, "", "/");
 });
 
+test("#856: an end user read alone, past the page shown, closes with Close", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: "NTA" }];
+  routes[`GET /api/v1${base}/end-users/u2`] = () => [200, grace];
+  wide();
+  history.replaceState(null, "", "/t/t1/end-users?user=u2");
+  show(<EndUsers base={base} />);
+  const inspector = await screen.findByRole("complementary");
+  expect(await within(inspector).findByText(grace.email)).toBeTruthy();
+  fireEvent.click(within(inspector).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  expect(new URLSearchParams(location.search).get("user")).toBeNull();
+  history.replaceState(null, "", "/");
+});
+
 test("a hostname is pointed at another app, or at the portal, without being removed (GOV-P6)", async () => {
   let domains: (typeof domain)[] = [domain];
   routes[`GET /api/v1${base}/domains`] = () => [200, { items: domains }];
