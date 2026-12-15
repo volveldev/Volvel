@@ -164,9 +164,9 @@ export function textWidth(text: string, font: string): number {
  * What is not drawn (a line shown only while another column is hidden, #876), a detail and what a
  * cell cuts on purpose are left out.
  */
-function drawnTexts(cell: Element): { text: string; font: string; cut: boolean }[] {
-  const out: { text: string; font: string; cut: boolean }[] = [];
-  const fonts = new Map<Element, { font: string; cut: boolean } | null>();
+function drawnTexts(cell: Element): { text: string; font: string; cut: boolean; around: number }[] {
+  const out: { text: string; font: string; cut: boolean; around: number }[] = [];
+  const fonts = new Map<Element, { font: string; cut: boolean; around: number } | null>();
   const inside = (found: Element | null) => found !== null && cell.contains(found);
   const walker = cell.ownerDocument.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -183,12 +183,31 @@ function drawnTexts(cell: Element): { text: string; font: string; cut: boolean }
               font: style.font || `${style.fontSize} ${style.fontFamily}`,
               // Cut on purpose, or said only to a screen reader: no word of it needs the room.
               cut: style.textOverflow === "ellipsis" || inside(parent.closest(".sr-only")),
+              around: around(parent, cell),
             };
       fonts.set(parent, look);
     }
     if (look !== null) out.push({ text: node.textContent, ...look });
   }
   return out;
+}
+
+/**
+ * The room a text's boxes take beside it inside the cell: the padding and border of each box
+ * around it that is not plain inline text, such as a button's.
+ */
+function around(element: Element, cell: Element): number {
+  let sum = 0;
+  for (let at: Element | null = element; at && at !== cell; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (style.display === "inline") continue;
+    sum +=
+      (Number.parseFloat(style.paddingLeft) || 0) +
+      (Number.parseFloat(style.paddingRight) || 0) +
+      (Number.parseFloat(style.borderLeftWidth) || 0) +
+      (Number.parseFloat(style.borderRightWidth) || 0);
+  }
+  return sum;
 }
 
 /** How wide a cell's text is on one line: a value cut in its middle counts whole (`data-full`). */
@@ -239,10 +258,10 @@ export function longestWord(cells: readonly Element[], cap = MAX_NATURAL): numbe
   let widest = 0;
   for (const cell of cells.slice(0, 100)) {
     const pad = padding(getComputedStyle(cell));
-    for (const { text, font, cut } of drawnTexts(cell)) {
+    for (const { text, font, cut, around } of drawnTexts(cell)) {
       if (cut) continue;
       for (const word of text.split(/\s+|(?<=-)/)) {
-        if (word) widest = Math.max(widest, textWidth(word, font) + pad);
+        if (word) widest = Math.max(widest, textWidth(word, font) + around + pad);
       }
     }
   }

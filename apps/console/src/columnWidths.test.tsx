@@ -395,6 +395,14 @@ describe("default widths by content", () => {
         ),
       ]),
     ).toBe(17 * 7);
+    // A word in a button needs the button's padding and border beside it.
+    expect(
+      longestWord([
+        cell(
+          '<button style="display: inline-block; padding: 0 8px; border: 1px solid">Rename</button>',
+        ),
+      ]),
+    ).toBe(6 * 7 + 18);
     document.body.replaceChildren();
   });
 
