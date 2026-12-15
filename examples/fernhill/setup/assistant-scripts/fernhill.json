@@ -402,6 +402,33 @@
     },
     {
       "when": "contains",
+      "text": "where do the prices come from",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "ask_person",
+          "input": {
+            "question": "Where do the supplier's prices come from?",
+            "choices": [
+              "A public API, such as a price service, read by a connection and a code step that runs once an hour",
+              "I'll load it into a table first; build models on that table so every chart reads the same numbers",
+              "A file"
+            ]
+          }
+        },
+        { "type": "usage", "input": 1700, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the prices come from",
+      "events": [
+        { "type": "text", "text": "Thanks. I will plan it that way." },
+        { "type": "usage", "input": 1900, "output": 8 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "cancel the reorder you started",
       "events": [
         { "type": "text", "text": "I can cancel that reorder. It waits for you." },

@@ -201,6 +201,16 @@ const answerOf = (result: ActionResult | undefined): string | undefined => {
 };
 
 /**
+ * A suggested answer's button (#864). The shared button is one line of a fixed height; an answer is
+ * the assistant's own words and can be longer than the card. Here it keeps to the card's width,
+ * wraps inside its button (a long word too), grows in height and reads from the left. A short one
+ * looks as every small button does. The `!` wins over the shared button's own `h-7`,
+ * `whitespace-nowrap` and `justify-center`, whatever their order in the style sheet.
+ */
+const ANSWER_CLASSES =
+  "h-auto! min-h-7 pointer-coarse:min-h-8 max-w-full py-0.5 whitespace-normal! justify-start! text-left [overflow-wrap:anywhere]";
+
+/**
  * A question the assistant asks when it is not sure what the person meant (`ask_person`, #288).
  * The reply waits until it is answered, also after a reload: a choice, or the person's own words.
  * Nothing is focused for them, and Enter in the composer never answers it.
@@ -264,11 +274,12 @@ export function QuestionCard({
           <div className="flex w-full min-w-0 flex-col gap-2">
             {choices.length > 0 ? (
               <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0">
-                <legend className="sr-only">Answers to choose</legend>
+                <legend className="sr-only">Answers to select</legend>
                 {choices.map((choice) => (
                   <Button
                     key={choice}
                     size="small"
+                    className={ANSWER_CLASSES}
                     disabled={answering}
                     {...inactive}
                     onClick={() => {
@@ -291,7 +302,9 @@ export function QuestionCard({
                 disabled={answering || held}
                 onChange={(event) => setOwn(event.target.value)}
                 placeholder={choices.length > 0 ? "Or write your own answer" : "Your answer"}
-                className="h-control min-w-0 flex-1 basis-40 rounded-control border border-line bg-canvas px-3 text-body-sm text-ink placeholder:text-ink-subtle focus:border-line-strong"
+                // 224 px at least on its row, the whole placeholder (#864): in a narrow card,
+                // Answer and Don't answer go under the field rather than cut its words.
+                className="h-control min-w-0 flex-1 basis-56 rounded-control border border-line bg-canvas px-3 text-body-sm text-ink placeholder:text-ink-subtle focus:border-line-strong"
               />
               <Button
                 type="submit"
