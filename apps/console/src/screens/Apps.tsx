@@ -11,7 +11,7 @@ import type { SortState } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { bytes, count } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
-import { consoleLink } from "../kit/objects.tsx";
+import { consoleLink, OwnName } from "../kit/objects.tsx";
 import { ownedInWord } from "../kit/ownership.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
@@ -539,6 +539,11 @@ function AppList({
         pathOf: (row) => row.path,
         all: list.data?.items,
         noun: ["app", "apps"],
+        // "4 apps · 1 not published" (#858).
+        summary: (under) => {
+          const unpublished = under.filter((row) => row.published === false).length;
+          return unpublished > 0 ? `${unpublished} not published` : undefined;
+        },
         link: consoleLink(root),
       }}
       narrowed={shown.length !== items.length || search.trim() !== ""}
@@ -585,7 +590,10 @@ function AppList({
           cell: (row) => (
             <span className="flex min-w-0 flex-col">
               <span className="truncate font-medium">{row.title}</span>
-              <Mono className="truncate text-ink-subtle">{row.path}</Mono>
+              {/* In its folder, its own name: the folder row says the rest (#858). */}
+              <Mono className="truncate text-ink-subtle">
+                <OwnName path={row.path} />
+              </Mono>
             </span>
           ),
         },

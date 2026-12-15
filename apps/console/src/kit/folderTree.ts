@@ -86,6 +86,8 @@ export interface FolderNode<Row> {
   items: Row[];
   /** How many of the screen's items it holds, at any depth, before a search or a filter. */
   count: number;
+  /** The screen's items it holds, at any depth, before a search or a filter: its summary's. */
+  under: Row[];
 }
 
 export interface Tree<Row> {
@@ -103,18 +105,26 @@ const placeIn = (order: readonly string[] | null | undefined, name: string) => {
 };
 
 /**
+ * How a list orders what is in each folder (#858): **Your order**, the folders' `order:`, or
+ * **A–Z**, by name, folders first. A–Z is the person's view only: it writes nothing.
+ */
+export type FolderOrder = "yours" | "az";
+
+/**
  * The tree of the rows shown, in the workspace's folders.
  *
  * - `rows`: what the screen shows, after its search and filters.
  * - `all`: every row the screen has, which each folder's count is taken from. `rows` when absent.
  * - `sorted`: the person sorted the list by a column, so `order:` does not move the items.
+ * - `order`: `az` sorts each folder's sub-folders by title and its items by name, the top's too.
  */
 export function folderTree<Row>(
   rows: readonly Row[],
   pathOf: (row: Row) => string,
   facts: FolderFacts,
-  options: { all?: readonly Row[] | undefined; sorted?: boolean } = {},
+  options: { all?: readonly Row[] | undefined; sorted?: boolean; order?: FolderOrder } = {},
 ): Tree<Row> {
+  const az = options.order === "az";
   const nodes = new Map<string, FolderNode<Row>>();
   const node = (path: string): FolderNode<Row> => {
     let found = nodes.get(path);
@@ -130,6 +140,7 @@ export function folderTree<Row>(
         folders: [],
         items: [],
         count: 0,
+        under: [],
       };
       nodes.set(path, found);
     }
@@ -147,7 +158,10 @@ export function folderTree<Row>(
   for (const row of options.all ?? rows) {
     for (const above of foldersAbove(pathOf(row))) {
       const found = nodes.get(above);
-      if (found) found.count += 1;
+      if (found) {
+        found.count += 1;
+        found.under.push(row);
+      }
     }
   }
   const roots: FolderNode<Row>[] = [];
@@ -156,8 +170,10 @@ export function folderTree<Row>(
     if (parent === "") roots.push(found);
     else node(parent).folders.push(found);
   }
+  const byName = (a: Row, b: Row) =>
+    byTitle.compare(nameOf(pathOf(a)), nameOf(pathOf(b))) || byTitle.compare(pathOf(a), pathOf(b));
   const order = (list: FolderNode<Row>[], parent: string) => {
-    const said = facts.byPath.get(parent)?.order;
+    const said = az ? undefined : facts.byPath.get(parent)?.order;
     list.sort(
       (a, b) =>
         placeIn(said, a.name) - placeIn(said, b.name) ||
@@ -166,6 +182,10 @@ export function folderTree<Row>(
     );
     for (const one of list) {
       order(one.folders, one.path);
+      if (az && !options.sorted) {
+        one.items.sort(byName);
+        continue;
+      }
       const own = facts.byPath.get(one.path)?.order;
       if (own && !options.sorted) {
         // A stable sort: what `order:` leaves out keeps the screen's own order.
@@ -181,6 +201,7 @@ export function folderTree<Row>(
     }
   };
   order(roots, "");
+  if (az && !options.sorted) top.sort(byName);
   return { folders: roots, top };
 }
 
@@ -215,6 +236,34 @@ export const isFolderKey = (key: string) => key.startsWith("folder:");
  */
 export const phonePath = (path: string, depth: number): string =>
   depth > 2 ? `…/${nameOf(path)}` : path;
+
+/**
+ * A folder's order after one of its names moves (#858): `names` are those the list shows in the
+ * folder, in the order it shows them, and `name` moves to the place of `to` among them. The other
+ * names of the folder's `order:` (a kind this list does not show) keep their places, and the names
+ * shown take the places the shown names had, so another kind's list keeps its order.
+ */
+export function movedOrder(
+  said: readonly string[] | null | undefined,
+  names: readonly string[],
+  name: string,
+  to: number,
+): string[] {
+  const from = names.indexOf(name);
+  if (from < 0 || to < 0 || to >= names.length || to === from) return [...(said ?? names)];
+  const next = [...names];
+  next.splice(from, 1);
+  next.splice(to, 0, name);
+  // The order as it is drawn now: what `order:` names, then what it leaves out, as shown.
+  const whole = [...(said ?? [])];
+  for (const one of names) if (!whole.includes(one)) whole.push(one);
+  const shown = new Set(names);
+  let at = 0;
+  return whole.map((one) => (shown.has(one) ? (next[at++] as string) : one));
+}
+
+/** Where the folder lists of this tab keep which folders are closed (#858): forgotten on sign-out. */
+export const FOLDERS_KEPT = "vx-folders:";
 
 /** "6 scripts", "1 script". */
 export const countWords = (count: number, noun: readonly [string, string]) =>

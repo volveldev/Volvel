@@ -186,3 +186,12 @@ export function ProductionNotice({
     </Notice>
   );
 }
+
+/**
+ * An item's own name in a folder list: the last part of its path, as the folder row above says the
+ * rest (F14, #858). The whole path is its tooltip.
+ */
+export function OwnName({ path }: { path: string }) {
+  const own = path.slice(path.lastIndexOf("/") + 1);
+  return <span {...(own !== path ? { title: path } : {})}>{own}</span>;
+}

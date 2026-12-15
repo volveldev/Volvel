@@ -12,10 +12,12 @@ import {
 import { MoreHorizontal, Rows3 } from "lucide-react";
 import {
   type CSSProperties,
+  createContext,
   isValidElement,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -267,6 +269,32 @@ export interface DataTableProps<Row> {
   footer?: ReactNode | undefined;
   /** Rows that have just arrived live: they fade in, over `motion-base`, in place (07 §7.10). */
   arriving?: ReadonlySet<string> | undefined;
+  /**
+   * The rows are a tree (a folder list, #858): the table is a `treegrid`, and each row says its
+   * level, its place among its siblings, and, for a folder, whether it is open.
+   */
+  tree?: ((row: Row) => TreeRowFacts) | undefined;
+  /** Classes and a style for a row's `<tr>`: a folder list's motion as rows come and go. */
+  rowLook?: ((row: Row) => RowLook | undefined) | undefined;
+  /** The ⋯ of a row shows on hover and on focus only, in the row's strip of actions (F9, #858). */
+  actionsOnHover?: boolean | undefined;
+}
+
+/** What a list adds to a row's `<tr>`: its motion's classes and style, and a drag's ref and marks. */
+export interface RowLook {
+  className?: string | undefined;
+  style?: CSSProperties | undefined;
+  ref?: ((node: HTMLElement | null) => void) | undefined;
+  data?: Record<`data-${string}`, string> | undefined;
+}
+
+/** What a screen reader hears of a row in a tree: its level, from 1, and its place among its siblings. */
+export interface TreeRowFacts {
+  level: number;
+  position: number;
+  setSize: number;
+  /** A folder's: whether it is open. Absent for an item. */
+  expanded?: boolean | undefined;
 }
 
 /**
@@ -282,6 +310,25 @@ export function chooseColumns<Row>(columns: DataColumn<Row>[], shown: string[] |
     .map((key) => byKey.get(key))
     .filter((column): column is DataColumn<Row> => column !== undefined);
   return [first, ...picked];
+}
+
+/**
+ * Which tier of columns the table shows (`fittingTier`), for a cell that says something only when
+ * another column is not shown: undefined until the table is measured, when the window decides.
+ */
+const ShownTier = createContext<{ fit: 1 | 2 | 3 | undefined; beside: boolean }>({
+  fit: undefined,
+  beside: false,
+});
+
+/** Classes that show a thing only while a column of this priority is hidden (`ShownTier`). */
+export function useWhileHidden(priority: 1 | 2 | 3 | undefined): string {
+  const { fit, beside } = useContext(ShownTier);
+  const level = priority ?? 1;
+  if (level === 1) return "hidden";
+  if (fit !== undefined) return level <= fit ? "hidden" : "";
+  if (beside) return level === 2 ? "xl:hidden" : "2xl:hidden";
+  return level === 2 ? "sm:hidden" : "lg:hidden";
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>) {
@@ -314,6 +361,9 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     footer,
     arriving,
     beside = false,
+    tree,
+    rowLook,
+    actionsOnHover = false,
   } = props;
   const tier = beside ? SHOWN_BESIDE : SHOWN;
   const columns = useMemo(
@@ -376,9 +426,11 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         const cell = region.current?.querySelector<HTMLElement>(
           `[data-cell="${target.row}:${target.column}"]`,
         );
-        // A cell holding exactly one control lends it the focus.
+        // A cell holding exactly one control lends it the focus, or the one it marks as its main
+        // (a folder's own button, beside its row's hover actions, #858).
+        const main = cell?.querySelector<HTMLElement>("[data-main]");
         const inner = cell?.querySelectorAll<HTMLElement>("a,button,input");
-        (inner?.length === 1 ? inner[0] : cell)?.focus();
+        (main ?? (inner?.length === 1 ? inner[0] : cell))?.focus();
       });
     },
     [shown.length, virtual, virtualizer],
@@ -700,7 +752,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         <table
           ref={tableRef}
           aria-label={label}
-          role={grid ? "grid" : undefined}
+          role={grid ? (tree ? "treegrid" : "grid") : undefined}
           aria-rowcount={grid ? shown.length + 1 : undefined}
           onKeyDown={onKeyDown}
           style={
@@ -814,10 +866,25 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
               const on = key === selected;
               const ticked = kept?.has(key) ?? false;
               const extra = detail?.(row);
+              const facts = tree?.(row);
+              const look = rowLook?.(row);
               return (
                 <tr
                   key={key}
                   data-row={key}
+                  {...look?.data}
+                  ref={look?.ref}
+                  style={look?.style}
+                  {...(grid && facts
+                    ? {
+                        "aria-level": facts.level,
+                        "aria-posinset": facts.position,
+                        "aria-setsize": facts.setSize,
+                        ...(facts.expanded !== undefined
+                          ? { "aria-expanded": facts.expanded }
+                          : {}),
+                      }
+                    : {})}
                   aria-rowindex={grid ? index + 2 : undefined}
                   aria-selected={grid ? on || ticked : undefined}
                   onClick={
@@ -833,7 +900,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                   onAuxClick={(event) => {
                     if (event.button === 1 && href?.(row)) open(row, true);
                   }}
-                  className={`border-line border-b align-top ${arriving?.has(key) ? "animate-arrive" : ""} ${onOpen ? "cursor-pointer" : ""} ${
+                  className={`border-line border-b align-top ${look?.className ?? ""} ${arriving?.has(key) ? "animate-arrive" : ""} ${onOpen ? "cursor-pointer" : ""} ${
                     on
                       ? "bg-selected shadow-[inset_2px_0_0_var(--color-action)]"
                       : ticked
@@ -906,16 +973,20 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                           className={`${PAD[density]} text-right ${edges} ${ring}`}
                         >
                           {items.length > 0 ? (
-                            <Menu
-                              label={<MoreHorizontal aria-hidden="true" size={16} />}
-                              ariaLabel={`Actions for ${key}`}
-                              items={items}
-                              align="end"
-                              triggerClassName={iconClassesOf(
-                                "quiet",
-                                density === "compact" ? "tiny" : "small",
-                              )}
-                            />
+                            <span
+                              className={actionsOnHover ? "vx-row-strip inline-flex" : "contents"}
+                            >
+                              <Menu
+                                label={<MoreHorizontal aria-hidden="true" size={16} />}
+                                ariaLabel={`Actions for ${key}`}
+                                items={items}
+                                align="end"
+                                triggerClassName={iconClassesOf(
+                                  "quiet",
+                                  density === "compact" ? "tiny" : "small",
+                                )}
+                              />
+                            </span>
                           ) : null}
                         </td>
                       );
@@ -925,7 +996,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
                       <td
                         key={columnKey(column)}
                         {...common}
-                        className={`px-3 [overflow-wrap:anywhere] ${PAD[density]} ${shownAt(column.priority)} ${
+                        className={`px-3 [overflow-wrap:anywhere] ${tree && position === offset ? "relative" : ""} ${PAD[density]} ${shownAt(column.priority)} ${
                           column.align === "end" ? "text-right tabular-nums" : ""
                         } ${column.truncate ? "truncate focus-within:overflow-visible focus-within:whitespace-normal" : ""} ${WHOLE_ON_FOCUS} ${edges} ${ring}`}
                         onPointerEnter={column.truncate ? fullOnHover : undefined}
@@ -967,16 +1038,18 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   }
 
   return (
-    <div
-      ref={attach}
-      data-table={id}
-      className={`${fill ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} ${
-        // panel-allowed: a table drawn on its own carries the panel's edge itself.
-        framed ? "rounded-panel border border-line bg-surface" : ""
-      }`}
-    >
-      {body}
-    </div>
+    <ShownTier.Provider value={{ fit, beside }}>
+      <div
+        ref={attach}
+        data-table={id}
+        className={`${fill ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} ${
+          // panel-allowed: a table drawn on its own carries the panel's edge itself.
+          framed ? "rounded-panel border border-line bg-surface" : ""
+        }`}
+      >
+        {body}
+      </div>
+    </ShownTier.Provider>
   );
 }
 

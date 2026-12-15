@@ -71,6 +71,7 @@ import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, KeyValues, useWide } from "../kit/layout.tsx";
+import { OwnName } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord } from "../kit/ownership.ts";
 import {
   DerivedNote,
@@ -4285,10 +4286,12 @@ export function Sources({ root, link }: { root: string; link: string }) {
             <span className="inline-flex flex-wrap items-center gap-2">
               {row.bound ? (
                 <Link to={`${link}/sources/${row.path}`} className="font-medium text-action">
-                  {row.path}
+                  <OwnName path={row.path} />
                 </Link>
               ) : (
-                <Code>{row.path}</Code>
+                <Code>
+                  <OwnName path={row.path} />
+                </Code>
               )}
               {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
               <Tag tone="neutral">{sourceConnector(formConnector(row)).title}</Tag>

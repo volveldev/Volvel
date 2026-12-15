@@ -273,7 +273,8 @@ test("icons are 14, 16 or 20 px, and no character stands in for one", () => {
 
 /**
  * Motion is named by a token (07 §7.10): a transition says how long with
- * `motion-instant`, `motion-fast`, `motion-base` or `motion-slow` (and the
+ * `motion-instant`, `motion-fast`, `motion-base` or `motion-slow` (a folder's chevron
+ * `motion-turn`, #858, and the
  * docked Help and Assistant panel `motion-dock` or `motion-dock-leave`, #386),
  * never a duration of its own, and the only things that loop or play are the running
  * icon, a spinner, a loading shape and a row arriving. Under reduced motion,
@@ -293,7 +294,7 @@ test("every transition is timed by a motion token, and reduced motion stops all 
         const classes = line.match(/\btransition(-[\w[\],-]+)?/g) ?? [];
         if (
           classes.length > 0 &&
-          !/\bmotion-(instant|fast|base|slow|dock|dock-leave)\b/.test(line)
+          !/\bmotion-(instant|fast|base|slow|turn|dock|dock-leave)\b/.test(line)
         ) {
           found.push(`${where} a transition without a motion token`);
         }

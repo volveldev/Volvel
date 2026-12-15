@@ -71,14 +71,15 @@ afterEach(() => {
 
 test("a workspace's connectors and trigger sources are listed, deployed or still drafts", async () => {
   show(<Extensions root={root} link={link} editable />);
-  const shop = await screen.findByRole("link", { name: "connectors/shop" });
+  // In its folder, each shows its own name (#858).
+  const shop = await screen.findByRole("link", { name: "shop" });
   expect(shop.getAttribute("href")).toBe(`${link}/extensions/connector/edit/connectors/shop`);
-  expect(screen.getByRole("link", { name: "sources/inbox" }).getAttribute("href")).toBe(
+  expect(screen.getByRole("link", { name: "inbox" }).getAttribute("href")).toBe(
     `${link}/extensions/trigger_source/edit/sources/inbox`,
   );
   expect(screen.getByText("In the repository")).toBeTruthy();
   // A draft that was never deployed is listed too. One that removes, and a script, are not.
-  expect(screen.getByRole("link", { name: "sources/payments" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "payments" })).toBeTruthy();
   expect(screen.getAllByText("Draft")).toHaveLength(2);
   // A draft says what it is now (EXT-13): its mode, and its own description, not the deployed one.
   expect(await screen.findByText("Looks for new payments.")).toBeTruthy();
@@ -93,6 +94,6 @@ test("a workspace's connectors and trigger sources are listed, deployed or still
 
 test("a production workspace offers nothing to write", async () => {
   show(<Extensions root={root} link={link} editable={false} />);
-  await screen.findByRole("link", { name: "connectors/shop" });
+  await screen.findByRole("link", { name: "shop" });
   expect(screen.queryByRole("button", { name: "New connector" })).toBeNull();
 });

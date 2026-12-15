@@ -377,3 +377,46 @@ export function Code({ children, wrap = false }: { children: ReactNode; wrap?: b
 export function Mono({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <span className={`font-mono text-code ${className}`}>{children}</span>;
 }
+
+/** One name a row reaches, as a chip: a table, a connection. */
+export interface NameChip {
+  name: string;
+  /** What it is, said to a screen reader and in its tooltip: "table", "connection". */
+  what: string;
+  icon?: ReactNode;
+}
+
+/**
+ * The names a row reaches, as chips (#858, board 1): `pets`, `clinics`, `appointments`, then `+1`
+ * for the rest, whose names are in its tooltip. Each chip's icon says what it is.
+ */
+export function NameChips({ chips, most = 3 }: { chips: readonly NameChip[]; most?: number }) {
+  const shown = chips.slice(0, most);
+  const rest = chips.slice(most);
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {shown.map((chip) => (
+        <span
+          key={`${chip.what}:${chip.name}`}
+          title={`${chip.what} ${chip.name}`}
+          className="inline-flex max-w-full items-center gap-1 rounded-inner border border-line px-1.5 py-0.5 font-mono text-code-sm text-ink"
+        >
+          {chip.icon ? <span className="shrink-0 text-ink-subtle">{chip.icon}</span> : null}
+          <span className="sr-only">{chip.what} </span>
+          <span className="min-w-0 truncate">{chip.name}</span>
+        </span>
+      ))}
+      {rest.length > 0 ? (
+        <span
+          title={rest.map((chip) => `${chip.what} ${chip.name}`).join(", ")}
+          className="text-meta text-ink-subtle tabular-nums"
+        >
+          <span aria-hidden="true">+{rest.length}</span>
+          <span className="sr-only">
+            and {rest.map((chip) => `${chip.what} ${chip.name}`).join(", ")}
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}

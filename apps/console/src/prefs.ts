@@ -7,7 +7,8 @@ import { useCallback, useSyncExternalStore } from "react";
  * (phase 15). Keys are the server's (`PREFERENCE_KEY` in the control plane's
  * routes/preferences.ts): `theme`, `panel`, `shortcuts.single-key`,
  * `editor.<name>`, `density:<list>`, `split:<id>`, `palette.pins:<tenant>`,
- * `workbench:<workspace>`, `pipelines.view:<tenant>`, `columns:<where>`.
+ * `workbench:<workspace>`, `pipelines.view:<tenant>`, `columns:<where>`,
+ * `folders.order:<list>`.
  *
  * Nothing waits on the server: a setting is read from this browser, changed
  * here first and sent after a moment. A setting that cannot be sent is kept
