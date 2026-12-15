@@ -246,6 +246,9 @@ tr:has(.vx-row-strip [aria-expanded="true"]) .vx-row-strip {
  * focus, so it takes no room. It sits over the end of the line on a fade of the row's colour, and
  * a title that fills the line keeps one line. On a touch screen it stays in the line's flow (#875).
  */
+[data-framed] {
+  --vx-row-fade: var(--color-surface);
+}
 @media (hover: hover) {
   .vx-folder-menu {
     position: absolute;

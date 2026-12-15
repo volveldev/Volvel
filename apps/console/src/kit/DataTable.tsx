@@ -1169,12 +1169,11 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       <div
         ref={attach}
         data-table={id}
+        // Its rows are on the surface: what fades over a row's end takes that colour (#879).
+        data-framed={framed || undefined}
         className={`${fill ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} ${
           // panel-allowed: a table drawn on its own carries the panel's edge itself.
-          // Its rows' colour, for what fades over a row's end (a folder's ⋯, #879).
-          framed
-            ? "rounded-panel border border-line bg-surface [--vx-row-fade:var(--color-surface)]"
-            : ""
+          framed ? "rounded-panel border border-line bg-surface" : ""
         }`}
       >
         {body}
