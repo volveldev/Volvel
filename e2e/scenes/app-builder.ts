@@ -148,6 +148,10 @@ export const scenes: Record<string, Scene> = {
   /** The list of apps: Front desk as a draft, and Clinic operations, made and published. */
   "app-builder-apps": async (given) => {
     const { workspace, W } = await appointmentsWorkspace(given, "app-builder-apps");
+    // A list's description is shown the first time a member sees it and folded after: the
+    // administrator has seen it, so the picture is the same in light and in dark (#879), as Flows'
+    // and Scripts' are.
+    await given.call("PUT", "/me/preferences/seen:app-builder", { value: true });
     await given.call("PUT", `${W}/drafts/screens/clinic-operations`, {
       kind: "interface",
       schemaVersion: 2,

@@ -734,6 +734,10 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when what is drawn changes
   useLayoutEffect(() => {
     const next: Record<string, number> = {};
+    // A cell of actions fills its column (#879): it is measured at the width it needs, with its
+    // minimum let go for the reading and given back before anything is drawn.
+    const own = [...(tableRef.current?.querySelectorAll<HTMLElement>("[data-fit]") ?? [])];
+    for (const one of own) one.style.minWidth = "0";
     for (const column of visible) {
       const { cells } = cellsOf(offset + columns.indexOf(column));
       let widest = 0;
@@ -758,6 +762,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       }
       if (only && widest > 0) next[columnKey(column)] = Math.ceil(widest);
     }
+    for (const one of own) one.style.minWidth = "";
     setFits((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, [rows, visible, columns, offset, cellsOf, room, density]);
   const widthOf = (key: string): number | undefined =>
@@ -1164,6 +1169,8 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       <div
         ref={attach}
         data-table={id}
+        // Its rows are on the surface: what fades over a row's end takes that colour (#879).
+        data-framed={framed || undefined}
         className={`${fill ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} ${
           // panel-allowed: a table drawn on its own carries the panel's edge itself.
           framed ? "rounded-panel border border-line bg-surface" : ""

@@ -242,6 +242,37 @@ tr:has(.vx-row-strip [aria-expanded="true"]) .vx-row-strip {
   }
 }
 /*
+ * A folder's ⋯ in its title's line (#879): where a pointer can hover it shows only on hover and on
+ * focus, so it takes no room. It sits over the end of the line on a fade of the row's colour, and
+ * a title that fills the line keeps one line. On a touch screen it stays in the line's flow (#875).
+ */
+[data-framed] {
+  --vx-row-fade: var(--color-surface);
+}
+@media (hover: hover) {
+  .vx-folder-menu {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 50%;
+    translate: 0 -50%;
+    display: flex;
+    padding-inline-start: 1.25rem;
+    background: linear-gradient(
+      to right,
+      transparent,
+      var(--vx-row-fade, var(--color-canvas)) 1.25rem
+    );
+  }
+  tr:hover .vx-folder-menu {
+    --vx-row-fade: var(--color-surface);
+  }
+  /* Hidden, it draws no fade over the line either. */
+  tr:not(:hover):not(:focus-within):not(:has(.vx-folder-menu [aria-expanded="true"]))
+    .vx-folder-menu {
+    background: none;
+  }
+}
+/*
  * A folder opens over 180 ms, easing out: each row's cells grow from nothing to their height (one
  * grid row, 0fr to 1fr, so nothing is measured), and what they hold fades in and rises 4 px, 20 ms
  * apart for the first 8 rows. It closes over 140 ms, easing in, all at once. At rest a cell's box
