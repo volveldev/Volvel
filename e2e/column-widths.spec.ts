@@ -1,5 +1,6 @@
 import { pageAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
+import { brokenWords } from "./measure.ts";
 import { expect, type Page, test } from "./test.ts";
 
 /**
@@ -112,5 +113,49 @@ test("@access @fernhill a console table's column is resized by keyboard, kept th
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(handle).toBeHidden();
   expect(await pageOverflows(page)).toBe(false);
+  await page.context().close();
+});
+
+test("@access @fernhill no word in a list's cells breaks inside it, at 1440, 768 and 390 px (#876)", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const page = await pageAs(browser, "maya", { viewport: { width: 1440, height: 900 } });
+  const read = async (path: string) => (await page.context().request.get(`/api/v1${path}`)).json();
+  const tenants = await read("/tenants");
+  const tenant = (tenants.items ?? tenants).find((one: { slug: string }) => one.slug === TENANT);
+  const workspaces = await read(`/tenants/${tenant.id}/workspaces`);
+  const sandbox = (workspaces.items ?? workspaces).find(
+    (one: { slug: string }) => one.slug === (process.env.E2E_FERNHILL_SANDBOX ?? "sandbox"),
+  );
+  // Secrets has PAYFERN_SIGNING_SECRET, used by payments/payfern and set by an email; Access has
+  // emails and role keys such as decides_approvals.
+  const lists = [
+    ["Secrets", `/t/${tenant.id}/workspaces/${sandbox.id}/secrets`, "PAYFERN_SIGNING_SECRET"],
+    ["Access", `/t/${tenant.id}/access`, "decides_approvals"],
+  ] as const;
+  const broken: string[] = [];
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, path, shows] of lists) {
+      await page.goto(path);
+      await expect(page.locator("main table tbody").getByText(shows).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      // The widths settle once the table has measured what its cells hold.
+      await page.waitForTimeout(500);
+      for (const word of await brokenWords(page)) broken.push(`${name} at ${width}: ${word}`);
+    }
+  }
+  expect(broken).toEqual([]);
+
+  // On a phone, Used by and Last set give way, and what they say is under the secret's name.
+  await page.goto(lists[0][1]);
+  const row = page.locator("main table tbody tr").first();
+  await expect(row.getByText("PAYFERN_SIGNING_SECRET")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("columnheader", { name: "Used by" })).toBeHidden();
+  await expect(page.getByRole("columnheader", { name: "Last set" })).toBeHidden();
+  await expect(row.getByText(/^Last set /)).toBeVisible();
+  await expect(row.getByRole("link", { name: "payments/payfern" })).toBeVisible();
   await page.context().close();
 });

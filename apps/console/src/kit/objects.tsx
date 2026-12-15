@@ -2,6 +2,7 @@ import { Notice } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { Link } from "../router.tsx";
+import { Breakable } from "./Truncate.tsx";
 
 /** The console address of a workspace from its API address: `/tenants/t/workspaces/w` → `/t/t/workspaces/w`. */
 export const consoleLink = (root: string) => root.replace(/^\/tenants\//, "/t/");
@@ -109,8 +110,9 @@ export function ObjectLink({
   className?: string;
 }) {
   return (
+    // A path wraps after its slashes and a name after its underscores, never inside a word (#876).
     <Link to={objectHref(link, kind, path)} className={className}>
-      {children ?? path}
+      {children ?? <Breakable>{path}</Breakable>}
     </Link>
   );
 }

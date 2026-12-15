@@ -29,6 +29,7 @@ import { useRestoredScroll } from "../router.tsx";
 import {
   drawnWidths,
   headingMinimum,
+  longestWord,
   MAX_COLUMN,
   MIN_COLUMN,
   naturalWidth,
@@ -341,6 +342,15 @@ export function useWhileHidden(priority: 1 | 2 | 3 | undefined): string {
   return level === 2 ? "sm:hidden" : "lg:hidden";
 }
 
+/**
+ * What a cell shows only while the columns of a priority are hidden: what a column says, kept in
+ * the row (under its name) on a screen too narrow for the column. Nothing is only in a hidden
+ * column (POLISH-005).
+ */
+export function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; children: ReactNode }) {
+  return <span className={useWhileHidden(priority)}>{children}</span>;
+}
+
 export function DataTable<Row>(props: DataTableProps<Row>) {
   const {
     label,
@@ -640,6 +650,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     }
     let fixed = (checking ? 40 : 0) + (actions ? 48 : 0);
     const wants: { key: string; natural: number; min: number }[] = [];
+    const words: Record<string, number> = {};
     for (const column of visible) {
       const key = columnKey(column);
       const set = sized.widths[key];
@@ -658,8 +669,18 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
         held.current[key] ?? 0,
       );
       wants.push({ key, natural: Math.max(min, naturalWidth(cells)), min });
+      words[key] = longestWord(cells);
     }
-    const next = contentWidths(wants, room - fixed);
+    // No column is made narrower than its longest word, so no word breaks inside it (#876), when
+    // the words fit side by side; when they do not, the headings alone are kept, as before.
+    const whole = wants.map((one) => {
+      const word = words[one.key] ?? 0;
+      return { key: one.key, min: Math.max(one.min, word), natural: Math.max(one.natural, word) };
+    });
+    const next = contentWidths(
+      whole.reduce((sum, one) => sum + one.min, 0) <= room - fixed ? whole : wants,
+      room - fixed,
+    );
     setByContent((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, [
     resizable,

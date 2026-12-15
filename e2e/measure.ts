@@ -200,3 +200,44 @@ export function ringClipped(page: Page, selector: string): Promise<string[]> {
     return found;
   }, selector);
 }
+
+/**
+ * The words in the work area's table cells that a line breaks inside (#876): `paym|ents`, not a
+ * break after a mark such as `/`, `_`, `@`, `.` or `-`, where a long name or path may wrap. Each
+ * as the word, with a `|` where it breaks.
+ */
+export function brokenWords(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out = new Set<string>();
+    for (const cell of document.querySelectorAll<HTMLElement>("main table tbody td")) {
+      if (cell.getBoundingClientRect().width === 0) continue;
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (!parent?.checkVisibility() || parent.closest(".sr-only")) continue;
+        const text = node.textContent ?? "";
+        for (const word of text.matchAll(/\S+/g)) {
+          let line: number | undefined;
+          for (let at = 0; at < word[0].length; at += 1) {
+            const range = document.createRange();
+            range.setStart(node, (word.index ?? 0) + at);
+            range.setEnd(node, (word.index ?? 0) + at + 1);
+            const box = [...range.getClientRects()].find((one) => one.width > 0);
+            if (!box) continue;
+            const top = Math.round(box.top);
+            const letter = /[\p{L}\p{N}]/u;
+            if (
+              line !== undefined &&
+              top > line + 2 &&
+              letter.test(word[0][at - 1] ?? "") &&
+              letter.test(word[0][at] ?? "")
+            )
+              out.add(`${word[0].slice(0, at)}|${word[0].slice(at)}`);
+            line = top;
+          }
+        }
+      }
+    }
+    return [...out];
+  });
+}

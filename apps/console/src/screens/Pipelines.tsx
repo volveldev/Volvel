@@ -6,7 +6,7 @@ import { api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { useMay, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
-import { useWhileHidden } from "../kit/DataTable.tsx";
+import { WhileHidden } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { countWords, type FolderNode, foldersAbove, nameOf } from "../kit/folderTree.ts";
 import { counted, fullTime, soonWords } from "../kit/format.ts";
@@ -730,11 +730,6 @@ function NextRun({ row, unknown }: { row: PipelineRow; unknown: boolean }) {
   if (row.next && "at" in row.next) return <When at={row.next.at} />;
   if (row.next) return <span className="text-ink-muted">On the next change</span>;
   return <span className="text-ink-subtle">Only by hand</span>;
-}
-
-/** What shows only while the table does not show the columns of a priority. */
-function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; children: ReactNode }) {
-  return <span className={useWhileHidden(priority)}>{children}</span>;
 }
 
 /**

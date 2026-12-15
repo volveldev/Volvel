@@ -663,7 +663,9 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
             header: "Who",
             cell: (row) => (
               <span className="flex min-w-0 flex-col">
-                <span className="font-medium">{row.principalLabel}</span>
+                <span className="font-medium">
+                  <Breakable>{row.principalLabel}</Breakable>
+                </span>
                 <span className="text-meta text-ink-subtle">
                   {row.instance
                     ? "Service account of the instance"

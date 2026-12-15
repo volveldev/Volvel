@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import {
   BIG_STEP,
   drawnWidths,
+  longestWord,
   MIN_COLUMN,
   ResetWidthsHost,
   ResetWidthsSlot,
@@ -375,6 +376,26 @@ describe("default widths by content", () => {
         500,
       ),
     ).toEqual({});
+  });
+
+  test("a column's narrowest is its longest word: a word ends at a space, a hyphen or a <wbr>, and a line not drawn is not counted (#876)", () => {
+    const cell = (html: string) => {
+      const td = document.createElement("td");
+      td.innerHTML = html;
+      document.body.append(td);
+      return td;
+    };
+    // Where nothing can measure a text, each character is 7 px.
+    expect(longestWord([cell("PAYFERN_SIGNING_SECRET")])).toBe(22 * 7);
+    expect(longestWord([cell("payments/<wbr>payfern"), cell("sub-pipeline")])).toBe(9 * 7);
+    expect(
+      longestWord([
+        cell(
+          '08:33:15 by admin@example.com <span style="display: none">averyveryverylongwordthatishidden</span>',
+        ),
+      ]),
+    ).toBe(17 * 7);
+    document.body.replaceChildren();
   });
 
   test("a width class is read as the room it asks for", () => {

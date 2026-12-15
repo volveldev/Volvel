@@ -12,7 +12,7 @@ import { ago } from "../kit/format.ts";
 import { useRemoveDraft } from "../kit/RemoveDraftButton.tsx";
 import { RowStrip, useRowActionColumns } from "../kit/rowActions.tsx";
 import { DraftMark, Tag } from "../kit/status.tsx";
-import { Truncate } from "../kit/Truncate.tsx";
+import { Breakable, Truncate } from "../kit/Truncate.tsx";
 import { Link, navigate } from "../router.tsx";
 import { type Listed, slug, slugTyping } from "./builder/data.ts";
 import { NAME_MAX } from "./builder/names.ts";
@@ -117,7 +117,9 @@ export function Interfaces({
               title={url}
               className="inline-flex max-w-full min-w-0 items-center gap-1 font-mono text-code text-action"
             >
-              <span className="min-w-0 break-all">{shortAddress(url)}</span>
+              <span className="min-w-0">
+                <Breakable>{shortAddress(url)}</Breakable>
+              </span>
               <ArrowUpRight aria-hidden="true" size={14} className="shrink-0" />
             </a>
           ) : (
