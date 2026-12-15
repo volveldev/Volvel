@@ -1338,6 +1338,10 @@ export function Variables({ root, editable = false }: { root: string; editable?:
           {
             header: "Read by",
             priority: 3,
+            // Room for a script's path and a closed folder's "1 variable" (#860). Being wide, it
+            // counts twice in the width tiers: on a tablet it waits for a wide screen instead of
+            // being squeezed, and a folder's summary goes under its title.
+            wide: true,
             cell: (row) => (
               <UsedBy
                 uses={variableUses(row.path)}

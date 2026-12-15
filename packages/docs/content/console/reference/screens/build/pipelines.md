@@ -28,7 +28,7 @@ Under the title, one sentence ("Each pipeline is a set of models that build tabl
 | **Your order** and **A–Z** | **Your order** lists the pipelines and the models in each folder in the order its `folder.yaml` gives. **A–Z** sorts them by name, folders first, for you only, and writes nothing. The choice is kept for you. |
 | **Expand all** or **Collapse all** | Opens every pipeline, or closes every pipeline. The button says what it does next. |
 | A pipeline's row | A click on the row, or :kbd[→] and :kbd[←], opens or closes the pipeline in place. With :kbd[Alt], a click also opens or closes the sub-pipelines in it. The list keeps the closed pipelines for this browser tab, so a reload keeps them closed. |
-| **Open** | In a pipeline's row. Opens [the pipeline's page](pipeline-page), at `pipelines/p/{pipeline}`. Its **⋯** has **Open pipeline** too. On a phone, only the **⋯** is shown. |
+| **Open** | In a pipeline's row. It shows when you point at the row or move to it with the keys. Opens [the pipeline's page](pipeline-page), at `pipelines/p/{pipeline}`. Its **⋯** has **Open pipeline** too. On a phone, only the **⋯** is shown. |
 | **⋯** | A pipeline's menu, shown when you point at its row or move to it with the keyboard. It has **Open folder**, **New model here** (with `resource:write` in a dev workspace), **Open pipeline**, and in a dev workspace the actions on a folder. See [A folder's actions](resources#a-folders-actions). :kbd[Shift] :kbd[F10], or the menu key, opens it. |
 
 The models at the top of the workspace, in no pipeline, come last, under no folder row.
@@ -45,7 +45,7 @@ The list is one stop of :kbd[Tab]. In it, :kbd[↑] and :kbd[↓] move between r
 | **Last run** | The status of its worst model, and when its last model run ended. **Paused** when the pipeline is paused. | Its status and when its last run ended. Under it, its tests: "3 tests pass" after a good run, **Tests fail** when its last run's tests failed, or how many tests it has. |
 | **Next run** | The soonest of its models' next scheduled runs, "On the next change" when its first model runs when its inputs change, "Only by hand", or "Paused". | Its next scheduled run, "On the next change", "Only by hand", or "Paused". |
 | **Lives in** | **Repository** or **Console**: where its models and its `folder.yaml` are kept, or **Both**, whose tooltip says how many files are in each, such as "3 files in the repository, 1 file in the console, its folder.yaml among them". | **Repository** or **Console**. |
-| The last column | **Open**, and the **⋯**. | **Edit**, which opens the model editor. In a dev workspace, to someone who holds `resource:write`. |
+| The last column | **Open**, and the **⋯**. **Open** shows when you point at the row or move to it with the keys. | **Edit**, which opens the model editor. It shows when you point at the row or move to it with the keys. In a dev workspace, to someone who holds `resource:write`. |
 
 A model is kept where it was last deployed from: in the repository after `volvel deploy`, CI or a git sync pull that changed it, and in the console after a deploy of its draft.
 
