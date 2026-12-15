@@ -355,7 +355,7 @@ export const EDITORS: readonly { pattern: RegExp; help: string }[] = [
  */
 const WORKBENCHES: RegExp[] = [
   /^(runs|triggers|events|approvals)(\/|$)/,
-  /^(flows|scripts|pipelines|apps)$/,
+  /^(flows|scripts|pipelines|apps|tables|sources|connections|variables)$/,
   /^flows\/(new|edit\/)/,
   // An app's builder: its panes run edge to edge under the toolbar, each scrolling on its own.
   /^screens\/.+/,

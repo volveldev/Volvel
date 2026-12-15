@@ -2189,6 +2189,42 @@ test("WLK-09d: the buttons of a source's row wrap on a phone instead of widening
   expect(unbind.parentElement?.className).not.toMatch(/max-sm:/);
 });
 
+test("#855: Tables shows a table's own name in its folder, who sees its rows in a word, and its chips narrow the list", async () => {
+  const item = (name: string, extra: Record<string, unknown> = {}) => ({
+    id: name,
+    name,
+    status: "active",
+    managedIn: "code",
+    description: `About ${name}`,
+    columnCount: 2,
+    rowCount: 5,
+    policy: { type: "open" },
+    ...extra,
+  });
+  routes[`GET /api/v1${root}/tables`] = () => [
+    200,
+    {
+      items: [
+        item("practice/clinic_hours", { builtBy: "practice/hours" }),
+        item("appointments", { policy: { type: "rules", rules: [{}] } }),
+        item("notes"),
+      ],
+    },
+  ];
+  show(<Tables root={root} link="/t/t1/workspaces/w1" />);
+  const own = await screen.findByRole("link", { name: "clinic_hours" });
+  expect(own.getAttribute("title")).toBe("practice/clinic_hours");
+  expect(screen.getByText("1 rule")).toBeTruthy();
+  expect(screen.getAllByText("Everyone")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("radio", { name: /Derived/ }));
+  await waitFor(() => expect(screen.queryByRole("link", { name: "notes" })).toBeNull());
+  expect(screen.getByRole("link", { name: "clinic_hours" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /With rules/ }));
+  expect(await screen.findByRole("link", { name: "appointments" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "clinic_hours" })).toBeNull();
+  history.replaceState(null, "", "/");
+});
+
 test("WLK-09b: a retired table keeps its pill whole and says where it was managed", async () => {
   const item = (name: string, status: string, id?: string, managedIn = "code") => ({
     ...(id ? { id } : {}),
@@ -2221,9 +2257,14 @@ test("WLK-09b: a retired table keeps its pill whole and says where it was manage
   ]);
   const pill = (await screen.findAllByText("Retired"))[0] as HTMLElement;
   expect(pill.closest("span.shrink-0")).toBeTruthy();
-  // Each says where it is managed, or where it was.
-  expect(screen.getAllByText("Code")).toHaveLength(2);
-  expect(screen.getAllByText("Files")).toHaveLength(1);
+  // Each says where it is managed, or where it was, in its inspector (#855).
+  cleanup();
+  history.replaceState(null, "", "/?item=notes%3Aretired%3Aid-1");
+  show(<Tables root={root} link="/t/t1/workspaces/w1" />);
+  const inspector = await screen.findByRole("dialog");
+  expect(within(inspector).getByText("Managed in")).toBeTruthy();
+  expect(within(inspector).getByText("Files")).toBeTruthy();
+  expect(within(inspector).getByRole("button", { name: "Open table" })).toBeTruthy();
   cleanup();
   history.replaceState(null, "", "/?id=id-2");
   routes[`GET /api/v1${root}/tables/orders`] = () => [

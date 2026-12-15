@@ -17,6 +17,7 @@ import { InputDialog } from "../InputDialog.tsx";
 import { Can, NotAllowed, useMay, useMayOn, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
+import { FolderCollection } from "../kit/FolderCollection.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { ago, between, count, duration } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
@@ -939,17 +940,15 @@ export function Connections({ root, production = false }: { root: string; produc
   const reload = () => list.reload();
   // A refused promotion links here to set up what it names.
   // A connection's page sends here with `item`, as other lists are asked to show one.
-  const [setupParam, setSetup] = useQueryValue("setup");
-  const [itemParam, setItem] = useQueryValue("item");
-  const setup = setupParam ?? itemParam;
+  // `item` opens a connection in the inspector, as on every list.
+  const [setup, setSetup] = useQueryValue("setup");
   useEffect(() => {
     if (!setup || !list.data) return;
     const row = list.data.items.find((item) => item.path === setup);
     if (row) setEditing({ row });
     else notify.error(new Error(`There is no connection ${setup} here to set up.`));
     setSetup(null);
-    setItem(null);
-  }, [setup, list.data, setSetup, setItem]);
+  }, [setup, list.data, setSetup]);
   const newButton = (
     <Button
       variant="primary"
@@ -969,7 +968,7 @@ export function Connections({ root, production = false }: { root: string; produc
   );
   return (
     <>
-      <ListScreen<ConnectionRow>
+      <FolderCollection<ConnectionRow>
         title="Connections"
         folders={{
           folders,
@@ -987,7 +986,7 @@ export function Connections({ root, production = false }: { root: string; produc
         }}
         search={{
           label: "Find a connection",
-          placeholder: "Find by path, connector or description",
+          placeholder: "Find by path or connector",
           noun: "connections",
           fields: ["path", "connector", "description"],
         }}
@@ -995,6 +994,78 @@ export function Connections({ root, production = false }: { root: string; produc
         path={`${root}/connection-bindings`}
         rowKey={(row) => row.path}
         action={mayNew ? newButton : null}
+        // The workspace's connection groups, under its connections, in the same scrolling pane.
+        after={
+          <div className="px-4 pt-8 pb-6 md:px-6">
+            <ConnectionGroups root={root} />
+          </div>
+        }
+        inspect={{
+          eyebrow: "Connection",
+          title: (row) => row.path,
+          body: (row) => (
+            <div className="flex flex-col gap-4">
+              {row.arrives || row.draft ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
+                  <DraftMark draft={row.draft} />
+                </span>
+              ) : null}
+              <p className="m-0 text-ink-muted">{row.description || "No description."}</p>
+              <KeyValues
+                rows={[
+                  {
+                    label: "Health",
+                    value: row.bound ? (
+                      <ConnectionHealth root={root} row={row} mayConnect={mayWrite} />
+                    ) : (
+                      <StatePill state="unbound" />
+                    ),
+                  },
+                  {
+                    label: "Kind",
+                    value: CONNECTOR_NAMES[row.connector] ?? <Code>{row.connector}</Code>,
+                  },
+                  ...(row.bound && (row.config?.baseUrl ?? row.config?.host)
+                    ? [
+                        {
+                          label: "Points to",
+                          value: row.config?.baseUrl ?? row.config?.host ?? "",
+                          mono: true,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Used by",
+                    value: (
+                      <UsedBy
+                        uses={connectionUses(row.path)}
+                        failed={connectionUses.failed}
+                        loaded={connectionUses.loaded}
+                        link={consoleLink(root)}
+                        all={`${consoleLink(root)}/connections/${row.path}?tab=used-by`}
+                      />
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          ),
+          // Not deployed here yet, it has no page: it can only be set up.
+          footer: (row) =>
+            row.arrives ? (
+              <Button variant="primary" disabled={!mayWrite} onClick={() => setEditing({ row })}>
+                Set up
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                onClick={() => navigate(`${consoleLink(root)}/connections/${row.path}`)}
+              >
+                Open connection
+              </Button>
+            ),
+        }}
         needs={{ base: root, permission: "connection:write", what: "this workspace's connections" }}
         columns={[
           {
@@ -1110,21 +1181,28 @@ export function Connections({ root, production = false }: { root: string; produc
   );
 }
 
+interface VariableRow {
+  path: string;
+  description: string;
+  default: string | null;
+  value: string | null;
+  arrives?: boolean;
+  draft?: "new" | "changed" | "removed" | null;
+}
+
 export function Variables({ root, editable = false }: { root: string; editable?: boolean }) {
   const variableUses = useReferences(root, "variable");
   const mayWrite = useMay(root, "variable:write")("variable:write");
   const [editing, setEditing] = useState<{ row: VariableValue; reload: () => void } | null>(null);
   const folders = useFolders(root, "variable", editable);
+  const pageOf = (row: VariableRow) =>
+    row.draft === "new"
+      ? // It has no page yet: its editor is where it is.
+        `${consoleLink(root)}/resources/edit/variable/${row.path}`
+      : `${consoleLink(root)}/variables/${row.path}`;
   return (
     <>
-      <ListScreen<{
-        path: string;
-        description: string;
-        default: string | null;
-        value: string | null;
-        arrives?: boolean;
-        draft?: "new" | "changed" | "removed" | null;
-      }>
+      <FolderCollection<VariableRow>
         title="Variables"
         folders={{
           folders,
@@ -1211,6 +1289,75 @@ export function Variables({ root, editable = false }: { root: string; editable?:
           },
         ]}
         empty={{ title: "No variables yet" }}
+        inspect={{
+          eyebrow: "Variable",
+          title: (row) => row.path,
+          body: (row) => (
+            <div className="flex flex-col gap-4">
+              {row.draft || row.arrives ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  {row.draft ? (
+                    <DraftMark draft={row.draft} />
+                  ) : (
+                    <Tag tone="neutral">Arrives with the next promotion</Tag>
+                  )}
+                </span>
+              ) : null}
+              <p className="m-0 text-ink-muted">{row.description || "No description."}</p>
+              <KeyValues
+                rows={[
+                  {
+                    label: "Value here",
+                    value:
+                      row.value === "" ? (
+                        <span className="text-ink-muted">Empty</span>
+                      ) : row.value !== null ? (
+                        <Code>{row.value}</Code>
+                      ) : (
+                        <span className="text-ink-muted">Not set here</span>
+                      ),
+                  },
+                  {
+                    label: "Default",
+                    value:
+                      row.default === null ? (
+                        <span className="text-ink-muted">None</span>
+                      ) : (
+                        <Code>{row.default}</Code>
+                      ),
+                  },
+                  {
+                    label: "Read by",
+                    value: (
+                      <UsedBy
+                        uses={variableUses(row.path)}
+                        failed={variableUses.failed}
+                        loaded={variableUses.loaded}
+                        link={consoleLink(root)}
+                        all={`${consoleLink(root)}/variables/${row.path}?tab=used-by`}
+                      />
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          ),
+          // Not deployed here yet, it has no page: its value can be set before it arrives.
+          footer: (row, reload) =>
+            row.arrives && !row.draft ? (
+              <Button
+                variant="primary"
+                disabled={!mayWrite}
+                onClick={() => setEditing({ row, reload })}
+              >
+                {row.value !== null ? "Change" : "Set"}
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={() => navigate(pageOf(row))}>
+                {row.draft === "new" ? "Open editor" : "Open variable"}
+              </Button>
+            ),
+        }}
         create={{
           action: "Set variable",
           fields: [

@@ -15,7 +15,7 @@ The screen is reached from **Configure**, then **Connections**. F1 (**Help for t
 
 ## The list
 
-The list has a description line, one button and a table.
+The list fills the work area, as [Scripts](../build/scripts) does. Above it are one button and a search box. The ⓘ beside the title says what the list is. The list is a table.
 
 | Control | What it does |
 | --- | --- |
@@ -35,6 +35,10 @@ The table has these columns.
 | **Used by** | Up to three scripts, flows and other things that use the connection, as links, then "and N more" linking to the connection's page. Connection groups and the workspace's default failure alert count (the alert is shown as a use by "settings"). |
 | **Kind** | **HTTP**, **Mail (SMTP)**, **OAuth 2.0**, the path of a connector of your own, or **Not declared anywhere** for something set up here that no deployed resource, draft or arriving connection declares. |
 | **Points to** | The connection's `baseUrl` or, for mail, its `host`. **Not set up here** when nothing is set. |
+
+Select a row to open its inspector beside the list (`?item=`). On a phone, it opens as a sheet. The inspector is headed **Connection** and titled with the connection's path. It shows the description, **Health**, **Kind**, **Points to** and **Used by**. Its button, **Open connection**, opens the connection's page. A connection that arrives with the next promotion has no page, so its button is **Set up**, which opens the sheet.
+
+The address `?setup=<path>` opens the sheet for that connection. A refused deploy or promotion links here that way.
 
 ### Folders
 
