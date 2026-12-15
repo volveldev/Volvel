@@ -56,7 +56,7 @@ When the list is narrowed to a script, flow or model, to a pipeline, to a derive
 | **Target** | A script, flow or model icon, the path, and the run's tags. For a model run the path is the model the run was asked to run. A run of a whole pipeline shows the pipeline's title, with its path beside it in code type. A pipeline with no title shows its path. |
 | **Result** | The error summary in red if it failed, otherwise the output summary (200 characters), otherwise a dash. |
 | **Trigger** | What started it: **By hand**, **Schedule**, **Inputs changed**, **Webhook**, **Event**, **Form**, **Another flow**, **Failure handler**, **Re-run** or **Retry**. A model run is started **By hand**, by its **Schedule**, when its **Inputs changed**, or as a **Retry**. |
-| **Started** | How long ago, sortable. |
+| **Started** | The time to the second, in your own time zone: "Today 09:14:07", "Yesterday 23:02:51" or "Dec 14, 09:14:07". The tooltip gives the time in UTC and how long ago. Sortable. |
 | **Duration** | How long it ran, sortable. A run that has not started shows a dash and sorts last in both directions. |
 | **Attempt** | "n/m", only for a script run on its second attempt or later. |
 | **Run ID** | The last 8 characters. |

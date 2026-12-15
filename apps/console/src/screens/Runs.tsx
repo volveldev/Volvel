@@ -38,6 +38,7 @@ import { modelRunState } from "../kit/pipelines.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { LIVE_STATES, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { WINDOWS, WindowFields, windowOf } from "../kit/TimeWindow.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { startedBy as modelRunStartedBy, rowsWritten } from "../pipelines/DerivedTable.tsx";
@@ -135,27 +136,6 @@ export interface Insight {
   /** Where in the script it failed, when the stack points into its own code. */
   location?: { file: string; line: number; column: number } | null;
 }
-
-const WINDOWS = [
-  { value: "1", label: "Last hour" },
-  { value: "24", label: "Last 24 hours" },
-  { value: "168", label: "Last 7 days" },
-  { value: "between", label: "Between…" },
-  { value: "all", label: "Everything kept" },
-];
-
-/** A time as a date-time field holds it, in the reader's own zone. */
-const toField = (iso: string | undefined): string => {
-  const at = iso ? new Date(iso) : undefined;
-  if (!at || Number.isNaN(at.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
-};
-/** What a date-time field holds, as the address and the API keep it: one instant. */
-const fromField = (value: string): string | undefined => {
-  const at = value ? new Date(value) : undefined;
-  return at && !Number.isNaN(at.getTime()) ? at.toISOString() : undefined;
-};
 
 const FILTERS: { value: "all" | Filter; label: string; states: RunState[] }[] = [
   { value: "all", label: "All", states: [] },
@@ -294,7 +274,7 @@ export function RunsWorkbench({
     : "all";
   const kind =
     url.kind === "script" || url.kind === "flow" || url.kind === "model" ? url.kind : "all";
-  const hours = WINDOWS.some((one) => one.value === url.when) ? url.when : "24";
+  const hours = windowOf(url.when, "24");
   const search = url.q;
   const tags = url.tag;
   const sort: SortState =
@@ -918,11 +898,12 @@ export function RunsWorkbench({
       // A phone keeps the state and the target, which gets the room: with a checkbox and a menu
       // beside them a third column left the target 70 px.
       priority: 2,
-      width: "w-32",
+      // "Today 09:14:07" on one line (#857); an older day goes over its hour.
+      width: "w-36",
       sort: "started",
       cell: (one) => {
         const at = one.startedAt ?? one.scheduledFor ?? one.createdAt;
-        return <Time value={at} mode="ago" className="text-ink-muted" />;
+        return <Time value={at} mode="log" className="text-ink-muted" />;
       },
     },
     {
@@ -1007,51 +988,12 @@ export function RunsWorkbench({
                     <option value="model">Models</option>
                   </select>
                 )}
-                <select
-                  aria-label="When"
-                  value={hours}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    // Between starts from the last day, so there is a window to change at once.
-                    setUrl(
-                      value === "between"
-                        ? {
-                            when: value,
-                            from: url.from ?? new Date(Date.now() - 24 * 3_600_000).toISOString(),
-                          }
-                        : { when: value, from: undefined, to: undefined },
-                    );
-                  }}
-                  className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-                >
-                  {WINDOWS.map((one) => (
-                    <option key={one.value} value={one.value}>
-                      {one.label}
-                    </option>
-                  ))}
-                </select>
-                {between ? (
-                  <>
-                    <label className="flex items-center gap-1.5 text-meta text-ink-muted">
-                      From
-                      <input
-                        type="datetime-local"
-                        value={toField(from ?? undefined)}
-                        onChange={(event) => setUrl({ from: fromField(event.currentTarget.value) })}
-                        className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1.5 text-meta text-ink-muted">
-                      To
-                      <input
-                        type="datetime-local"
-                        value={toField(until)}
-                        onChange={(event) => setUrl({ to: fromField(event.currentTarget.value) })}
-                        className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
-                      />
-                    </label>
-                  </>
-                ) : null}
+                <WindowFields
+                  when={hours}
+                  from={between ? (from ?? undefined) : undefined}
+                  to={until}
+                  onChange={setUrl}
+                />
               </div>
             }
           />

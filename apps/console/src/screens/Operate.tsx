@@ -1,4 +1,4 @@
-import { Button, Closing, JsonView, Menu, Notice, TextField } from "@volvel/ui";
+import { Button, Closing, JsonView, Menu, Notice } from "@volvel/ui";
 import {
   CircleCheck,
   CirclePause,
@@ -7,11 +7,13 @@ import {
   Pencil,
   Plus,
   ShieldAlert,
+  X,
   Zap,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { api, askForAccess, useCacheEdit, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { useAddressBox } from "../kit/addressBox.ts";
 import { REJECTING } from "../kit/approvals.ts";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useMay } from "../kit/Can.tsx";
@@ -26,11 +28,12 @@ import { LoadMore, usePagedList } from "../kit/paged.tsx";
 import { noMatch, SearchBox, useListSearch } from "../kit/SearchBox.tsx";
 import { DraftMark, Mono, type RunState, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { WindowFields, windowOf } from "../kit/TimeWindow.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { ViewsMenu } from "../kit/views.tsx";
 import { CopyButton } from "../ListScreen.tsx";
 import { useRecordRecent } from "../recent.ts";
-import { Link, navigate, useQueryValue, useUrlParam } from "../router.tsx";
+import { Link, navigate, useQueryValue, useUrlParam, useUrlState } from "../router.tsx";
 import { PublishEventButton } from "./PublishEvent.tsx";
 import { NewScheduleSheet } from "./ScheduleForm.tsx";
 
@@ -835,7 +838,52 @@ const SOURCE: Record<string, string> = {
   platform: "Volvel",
 };
 
-/** What was published, newest first, with what each one started. */
+/** The address of the Events log: its search, its filters and its window (#857). */
+const EVENTS_URL = {
+  q: { type: "string" },
+  name: { type: "string" },
+  when: { type: "string", default: "all" },
+  from: { type: "string" },
+  to: { type: "string" },
+  source: { type: "string" },
+  script: { type: "string" },
+  started: { type: "string" },
+} as const;
+
+/** What the log can be narrowed to by what each event started. */
+const STARTED = [
+  { value: "all", label: "All" },
+  { value: "run", label: "Started a run" },
+  { value: "none", label: "Nothing listens" },
+] as const;
+
+/**
+ * An event's data in one line, so that events of one name are told apart in the log (#857): its
+ * first fields as `key value`, such as `pet Poppy · clinic northside`. A value that is an ID says
+ * least, so it comes after the others.
+ */
+export function payloadSummary(payload: unknown, most = 4): string | null {
+  if (payload === null || payload === undefined) return null;
+  if (typeof payload !== "object") return String(payload);
+  if (Array.isArray(payload)) return `${payload.length} item${payload.length === 1 ? "" : "s"}`;
+  const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const shown = (value: unknown) =>
+    value === null || value === undefined
+      ? "—"
+      : typeof value === "object"
+        ? JSON.stringify(value).slice(0, 40)
+        : String(value).replace(/\s+/g, " ");
+  const entries = Object.entries(payload as Record<string, unknown>);
+  const ordered = [
+    ...entries.filter(([, value]) => !(typeof value === "string" && id.test(value))),
+    ...entries.filter(([, value]) => typeof value === "string" && id.test(value)),
+  ].slice(0, most);
+  return ordered.length > 0
+    ? ordered.map(([key, value]) => `${key} ${shown(value)}`).join(" · ")
+    : null;
+}
+
+/** What was published, newest first, one row for each event, with what each one started. */
 export function EventsWorkbench({
   root,
   link,
@@ -845,14 +893,44 @@ export function EventsWorkbench({
   link: string;
   production?: boolean;
 }) {
-  // The name searched for is in the address, so a reload, a link or a saved view keeps it.
-  const [applied, setApplied] = useUrlParam("name", "");
-  const [name, setName] = useState(applied);
-  // An address that changes from outside (Back, a saved view) is what the box says.
-  useEffect(() => setName(applied), [applied]);
-  // Newest first, a page at a time: older ones are one "Load more" away.
+  // The search, the filters and the window are in the address, so a reload, a link or a saved
+  // view keeps them.
+  const [url, setUrl] = useUrlState(EVENTS_URL);
+  const [typed, setTyped] = useAddressBox(
+    url.q,
+    (text) => text ?? "",
+    (text) => text.trim() || undefined,
+    (next) => setUrl({ q: next }),
+  );
+  const hours = windowOf(url.when, "all");
+  const between = hours === "between";
+  const validTime = (value: string | undefined) =>
+    value !== undefined && !Number.isNaN(Date.parse(value)) ? value : undefined;
+  // A window's start is kept while its length is: the list does not ask again at each render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new start only for a new window
+  const since = useMemo(
+    () =>
+      hours === "all" || between ? undefined : new Date(Date.now() - Number(hours) * 3_600_000),
+    [hours],
+  );
+  const from = between ? validTime(url.from) : since?.toISOString();
+  const until = between ? validTime(url.to) : undefined;
+  const backwards = Boolean(from && until && Date.parse(until) < Date.parse(from));
+  const source = url.source && url.source in SOURCE ? url.source : undefined;
+  const started = url.started === "run" || url.started === "none" ? url.started : "all";
+  const query = new URLSearchParams();
+  if (url.name) query.set("name", url.name);
+  if (url.q) query.set("q", url.q);
+  if (from) query.set("from", from);
+  if (until) query.set("to", until);
+  if (source) query.set("source", source);
+  if (url.script) query.set("script", url.script);
+  if (started !== "all") query.set("started", started);
+  const narrowed = query.size > 0;
+  // Newest first, a page at a time: older ones are one "Load more" away. A window that ends
+  // before it starts asks for nothing: the page says so instead.
   const list = usePagedList<EventRow>(
-    `${root}/events${applied ? `?name=${encodeURIComponent(applied)}` : ""}`,
+    backwards ? null : `${root}/events${narrowed ? `?${query}` : ""}`,
     { limit: 100 },
   );
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
@@ -862,67 +940,173 @@ export function EventsWorkbench({
     chosen && list.items && !onPage ? `${root}/events?id=${encodeURIComponent(chosen)}` : null,
   );
   const open = onPage ?? lookup.data?.items.find((one) => one.id === chosen);
+  const clear = () =>
+    setUrl({
+      q: undefined,
+      name: undefined,
+      when: "all",
+      from: undefined,
+      to: undefined,
+      source: undefined,
+      script: undefined,
+      started: undefined,
+    });
+  const removable = (label: ReactNode, words: string, onRemove: () => void) => (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={words}
+      className="flex items-center gap-1 rounded-control border border-line-control px-2 py-0.5 text-meta hover:bg-surface"
+    >
+      {label} <X aria-hidden="true" size={14} />
+    </button>
+  );
 
   return (
     <CollectionView
       title="Events"
-      description="What has been published here, newest first. Flows and scripts listen for an event by name."
+      description="Each event published here, newest first. Flows and scripts listen for an event by name."
       actions={<PublishEventButton root={root} production={production} onPublished={list.reload} />}
       needs={{ base: root, permission: "event:write", what: "the events" }}
       toolbar={
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setApplied(name.trim() || undefined);
-          }}
-        >
-          <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
-            <TextField
-              label="Exact event name"
-              labelHidden
-              name="event"
-              value={name}
-              placeholder="Event, e.g. orders/placed"
-              onChange={setName}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              aria-label="Search event names"
+              placeholder="Event name, e.g. orders/placed"
+              value={typed}
+              onChange={(event) => setTyped(event.currentTarget.value)}
+              className="h-8 w-full rounded-control border border-line-control bg-surface px-2 text-body-sm sm:w-64"
             />
-          </div>
-          <Button type="submit">Show</Button>
-          {applied ? (
-            <Button
-              variant="quiet"
-              onClick={() => {
-                setName("");
-                setApplied(undefined);
+            <select
+              aria-label="Source"
+              value={source ?? "all"}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setUrl({ source: value === "all" ? undefined : value });
               }}
+              className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
             >
-              Show every event
-            </Button>
-          ) : null}
-          <span className="ml-auto">
-            <ViewsMenu
-              tenantId={root.split("/tenants/")[1]?.split("/")[0] ?? ""}
-              workspaceId={root.split("/workspaces/")[1]?.split("/")[0]}
-              list="events"
-              omit={["item"]}
+              <option value="all">From anywhere</option>
+              <option value="script">From a script</option>
+              <option value="api">From the API</option>
+              <option value="platform">From Volvel</option>
+            </select>
+            <WindowFields
+              when={hours}
+              from={between ? from : undefined}
+              to={until}
+              onChange={setUrl}
             />
-          </span>
-        </form>
+            <FilterChips
+              label="Started"
+              value={started}
+              onChange={(next) => setUrl({ started: next === "all" ? undefined : next })}
+              options={[...STARTED]}
+            />
+            {url.name
+              ? removable(
+                  <>
+                    Named <Mono>{url.name}</Mono>
+                  </>,
+                  `Stop showing only events named ${url.name}`,
+                  () => setUrl({ name: undefined }),
+                )
+              : null}
+            {url.script
+              ? removable(
+                  <>
+                    From <Mono>{url.script}</Mono>
+                  </>,
+                  `Stop showing only events from ${url.script}`,
+                  () => setUrl({ script: undefined }),
+                )
+              : null}
+            {narrowed ? (
+              <Button variant="quiet" size="small" onClick={clear}>
+                Show every event
+              </Button>
+            ) : null}
+            <span className="ml-auto">
+              <ViewsMenu
+                tenantId={root.split("/tenants/")[1]?.split("/")[0] ?? ""}
+                workspaceId={root.split("/workspaces/")[1]?.split("/")[0]}
+                list="events"
+                omit={["item"]}
+              />
+            </span>
+          </div>
+          {backwards ? <Notice tone="danger">The end is before the start.</Notice> : null}
+        </div>
       }
       columns={[
         {
           header: "When",
+          width: "w-40",
+          // Under a wide screen the day is over the time, so the name and its data keep the room.
+          narrowWidth: "max-xl:w-24",
           cell: (row) => (
-            <span className="whitespace-nowrap text-ink-muted">{ago(row.occurredAt)}</span>
+            <Time
+              value={row.occurredAt}
+              mode="log"
+              className="text-ink-muted max-xl:flex max-xl:flex-col"
+            />
           ),
         },
-        { header: "Event", cell: (row) => <Mono>{row.name}</Mono> },
+        {
+          header: "Event",
+          // A long name is cut in its middle, so its last part stays: "appointmen…/checked-in".
+          wide: "tablet",
+          cell: (row) => {
+            const summary = payloadSummary(row.payload);
+            return (
+              <>
+                <Truncate mode="middle" className="font-mono text-code">
+                  {row.name}
+                </Truncate>
+                {/* On a phone the data is under the name, on two lines before it is cut. */}
+                {summary ? (
+                  <span
+                    // A detail line: the column is sized by the name alone.
+                    data-detail=""
+                    title={summary}
+                    className="mt-0.5 line-clamp-2 font-mono text-code text-ink-muted sm:hidden"
+                  >
+                    {summary}
+                  </span>
+                ) : null}
+              </>
+            );
+          },
+        },
+        {
+          header: "Data",
+          priority: 2,
+          // At least 14rem from a tablet up, and what is left over on a wide screen.
+          wide: "tablet",
+          truncate: true,
+          cell: (row) => {
+            const summary = payloadSummary(row.payload);
+            return summary ? (
+              <span data-full={summary} className="font-mono text-code text-ink-muted">
+                {summary}
+              </span>
+            ) : (
+              <span className="text-ink-subtle">—</span>
+            );
+          },
+        },
         {
           header: "From",
           priority: 3,
+          wide: "tablet",
+          width: "w-56",
           cell: (row) =>
             row.publishedBy ? (
-              <Mono className="text-ink-muted">{row.publishedBy.script}</Mono>
+              <Truncate mode="middle" className="font-mono text-code text-ink-muted">
+                {row.publishedBy.script}
+              </Truncate>
             ) : (
               (SOURCE[row.source.type] ?? row.source.type)
             ),
@@ -930,6 +1114,8 @@ export function EventsWorkbench({
         {
           header: "Started",
           priority: 2,
+          // "Nothing listens" on one line, with the wider padding of the last column.
+          width: "w-40",
           cell: (row) =>
             row.started.length > 0 ? (
               <span>
@@ -944,7 +1130,7 @@ export function EventsWorkbench({
             ),
         },
       ]}
-      rows={list.items}
+      rows={backwards ? [] : list.items}
       rowKey={(row) => row.id}
       selected={chosen}
       onSelect={(row) => setChosen(row.id)}
@@ -962,10 +1148,17 @@ export function EventsWorkbench({
           />
         ),
       }}
-      empty={{
-        title: applied ? `No ${applied} events yet` : "No events yet",
-        text: "Declare an event in a <path>.event.yaml file in your repository's resources folder, or with defineEvent in code, and publish it from a script with ctx.events.publish.",
-      }}
+      empty={
+        narrowed
+          ? {
+              title: "No events match",
+              text: "No event here matches the search and the filters. Select Show every event to see them all.",
+            }
+          : {
+              title: "No events yet",
+              text: "Declare an event in a <path>.event.yaml file in your repository's resources folder, or with defineEvent in code, and publish it from a script with ctx.events.publish.",
+            }
+      }
       inspector={
         chosen && !open && !lookup.loading && (lookup.error || lookup.data) ? (
           <Inspector
@@ -1007,6 +1200,22 @@ export function EventsWorkbench({
                   { label: "Event ID", value: open.id, mono: true },
                 ]}
               />
+              {/* The log narrowed to events like this one: by its name, and by its script. */}
+              <div className="flex flex-wrap gap-2">
+                {url.name === open.name ? null : (
+                  <Button size="small" onClick={() => setUrl({ name: open.name, q: undefined })}>
+                    Show only {open.name}
+                  </Button>
+                )}
+                {open.publishedBy && url.script !== open.publishedBy.script ? (
+                  <Button
+                    size="small"
+                    onClick={() => setUrl({ script: open.publishedBy?.script, source: undefined })}
+                  >
+                    Show only from {open.publishedBy.script}
+                  </Button>
+                ) : null}
+              </div>
               {open.listeners === 0 ? (
                 <Notice tone="attention">
                   {(open.pausedListeners ?? 0) > 0
