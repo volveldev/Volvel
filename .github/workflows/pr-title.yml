@@ -26,7 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Throwaway, for #443 (never merged)
-        if: false
         run: echo "${{ github.event.pull_request.title }}"
       - name: Each queued pull request's title passed
         if: github.event_name == 'merge_group'
