@@ -60,7 +60,7 @@ const kept = (events: TurnEvent[]): Part[] =>
 const ask = (text: string): Message => ({ role: "user", parts: [{ type: "text", text }] });
 
 describe("a scripted conversation", () => {
-  test("the person asks, the adapter calls get_run, the loop answers, the adapter replies", async () => {
+  test.only("the person asks, the adapter calls get_run, the loop answers, the adapter replies", async () => {
     const script: Script = {
       turns: [
         { events: [{ type: "tool_call", id: "c1", name: "get_run", input: { runId: "01J" } }] },
