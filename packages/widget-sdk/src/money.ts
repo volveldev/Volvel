@@ -67,6 +67,13 @@ const notAnAmount = (options: MoneyOptions): { ok: false; message: string } => (
   message: `Enter an amount like ${exampleOf(options)}.`,
 });
 
+/** `text` without the characters at its end that `drop` says to drop. */
+const trimEnd = (text: string, drop: (character: string) => boolean) => {
+  let end = text.length;
+  while (end > 0 && drop(text[end - 1] as string)) end--;
+  return text.slice(0, end);
+};
+
 /**
  * An amount a person typed, read as the column keeps it, with no float error: "123.45" or, where
  * a comma is written, "123,45", is 12345 cents. Empty is no amount. More than two decimals, or
@@ -78,10 +85,10 @@ export function parseMoney(
 ): { ok: true; value: number | undefined } | { ok: false; message: string } {
   const { decimal, group } = marks(options.locale);
   // A symbol or code typed with the amount ("$", "USD") is not part of it.
-  const bare = text
-    .replace(/[\s  ]/g, "")
-    .replace(/^([-+]?)[^\d.,\-+]+/, "$1")
-    .replace(/[^\d.,\-+]+$/, "");
+  const bare = trimEnd(
+    text.replace(/[\s  ]/g, "").replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
+    (character) => !/[\d.,\-+]/.test(character),
+  );
   if (text.trim() === "") return { ok: true, value: undefined };
   const shape = new RegExp(
     `^([-+]?)((?:\\d{1,3}(?:${escaped(group)}\\d{3})+|\\d*)(?:${escaped(decimal)}\\d*)?)$`,

@@ -59,7 +59,7 @@ export function approvalEdgesInCode(
   text: string,
 ): { line: number; edge: string; from: string; to: string; write: string }[] {
   const found: { line: number; edge: string; from: string; to: string; write: string }[] = [];
-  const approvals = [...text.matchAll(/(\w+)\s*:\s*step\.approval\s*\(/g)].map((one) => one[1]);
+  const approvals = [...text.matchAll(/\b(\w+)\s*:\s*step\.approval\s*\(/g)].map((one) => one[1]);
   for (const from of approvals) {
     const edge = new RegExp(
       `\\[\\s*["'\`]${from}["'\`]\\s*,\\s*["'\`]([^"'\`]+)["'\`]\\s*(?:,\\s*\\{([^}]*)\\})?\\s*\\]`,
