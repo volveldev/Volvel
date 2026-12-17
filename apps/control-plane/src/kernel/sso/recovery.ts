@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { newId } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 
@@ -13,8 +13,8 @@ const hash = (code: string) =>
 /** Ten words of five characters, easy to read out and type: "k3x9q-7mzt2". */
 function newCode() {
   const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = randomBytes(10);
-  const chars = [...bytes].map((byte) => alphabet[byte % alphabet.length]).join("");
+  // Each character is drawn evenly from the alphabet.
+  const chars = Array.from({ length: 10 }, () => alphabet[randomInt(alphabet.length)]).join("");
   return `${chars.slice(0, 5)}-${chars.slice(5)}`;
 }
 

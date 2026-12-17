@@ -399,6 +399,8 @@ test("a value's name is a word an expression reads, and an old one that is not i
   expect(saved.at(-1)).toEqual({ my_total_2: "1" });
   expect(valueName("Grand-Total")).toBe("grand_total");
   expect(readAs("calc", "total")).toBe("calc.total");
+  expect(readAs("calc", "it's")).toBe("calc['it\\'s']");
+  expect(readAs("calc", "a\\b")).toBe("calc['a\\\\b']");
   expect(setNameProblem([{ name: "", value: "1" }], 0)).toMatch(/name is needed/);
 });
 

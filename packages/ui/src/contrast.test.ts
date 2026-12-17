@@ -37,6 +37,9 @@ test("any CSS color is read, and one with some transparency is laid over its gro
   expect(parseColor("hsl(120, 100%, 25%)")).toMatchObject({ r: 0, g: 128, b: 0 });
   expect(parseColor("color-mix(in srgb, red, blue)")).toBeUndefined();
   expect(parseColor("not a color")).toBeUndefined();
+  expect(parseColor("rgb( 255 , 0 ,0 )")).toEqual({ r: 255, g: 0, b: 0, a: 1 });
+  expect(parseColor("rgb(255 0 0 / 50%)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
+  expect(parseColor("rgb(255, 0)")).toBeUndefined();
 });
 
 // The text and surface pairs the design system holds to WCAG AA contrast.
