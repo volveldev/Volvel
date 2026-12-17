@@ -2,7 +2,7 @@
   "name": "volvel",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@9.15.0",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": ">=26"
   },
