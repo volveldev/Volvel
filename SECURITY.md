@@ -6,6 +6,15 @@ Report a suspected vulnerability privately, and not in a public issue, with GitH
 
 Say what you found, how to reproduce it, and which version you tested.
 
+Code scanning (CodeQL) alerts in the Security tab are answered within the same 3 working days as a report. Each alert gets one of four answers:
+
+1. **A weakness that an attacker can use.** A private security advisory is drafted, and the fix is made in the advisory's private fork. The alert closes with the fix.
+2. **A true pattern that no outside input reaches**, such as in a test or a build script. The alert is dismissed as *won't fix* or *used in tests*, with a reason that a reader can check.
+3. **A false positive.** The alert is dismissed as *false positive*, with the reason.
+4. **An improvement that is not a weakness.** It is fixed in an ordinary pull request. The pull request describes the improvement, not the alert.
+
+The details of an alert stay in the Security tab and in private advisories. Do not put them in a public issue, pull request or commit.
+
 ## Supported versions
 
 The newest minor version gets fixes for security problems. Older ones do not: upgrade to the newest, which you can do from any earlier version. What each version may change is in [Versions, support and license](packages/docs/content/self-host/reference/running/versions-and-support.md). The first public release was 0.6.0.
