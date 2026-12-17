@@ -85,6 +85,11 @@ function check(tags, registry) {
         ]);
       } catch {}
       sizes.push(`${reference}: ${size.split(/\s/)[0] || "?"} MB on disk`);
+      // Nothing in either image runs npm, and the scan would read its modules (#887).
+      if (holds(reference, "test -e /usr/local/lib/node_modules/npm || command -v npm"))
+        problems.push(
+          `${reference}: holds npm. Remove it in the Dockerfile's last stages, as the base image brings it.`,
+        );
       if (name !== "volvel/worker") continue;
       const ran = {
         help: (() => {
