@@ -292,12 +292,26 @@ export function findings(diff, read = () => "") {
   return found;
 }
 
+/** The text without its HTML comments, as GitHub shows it: one not closed runs to the end. */
+function withoutComments(text) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf("<!--", at);
+    if (start < 0) return out + text.slice(at);
+    out += text.slice(at, start);
+    const end = text.indexOf("-->", start + 4);
+    if (end < 0) return out;
+    at = end + 3;
+  }
+}
+
 /**
  * The lines of the description under `## Tests removed or weakened`, up to the next heading of its
  * level or higher, without HTML comments.
  */
 export function answerLines(body) {
-  const text = (body ?? "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
+  const text = withoutComments((body ?? "").replace(/\r\n/g, "\n"));
   const lines = text.split("\n");
   const start = lines.findIndex((line) =>
     new RegExp(`^#{1,3}\\s+${HEADING}\\s*#*\\s*$`, "i").test(line.trim()),

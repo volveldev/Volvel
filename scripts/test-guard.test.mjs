@@ -403,6 +403,8 @@ describe("the answer in the description", () => {
     ]);
     expect(answerLines("## What it does\n\nNothing.")).toEqual([]);
     expect(answerLines(null)).toEqual([]);
+    const nested = "## Tests removed or weakened\n<!<!-- a -->-- b -->\n- kept\n<!-- open";
+    expect(answerLines(nested)).toEqual(["<!-- b -->", "- kept"]);
   });
 
   test("names a file with a reason of at least three words", () => {
