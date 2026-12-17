@@ -241,6 +241,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # jscpd's count of copied code (scripts/duplication.json) may only go down.
+      - name: Duplicated code is not more than the baseline
+        run: node scripts/duplication.mjs check
       # Volvel's own rules (scripts/opengrep/), with the pinned Opengrep checked against its SHA-256.
       - name: Opengrep holds the repository's rules
         run: |
