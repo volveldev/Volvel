@@ -1,0 +1,8 @@
+# zizmor reads the workflows and dependabot.yml for the mistakes that let a pull request or a
+# dependency reach a token (the Workflows job in audit.yml). Each rule changed here says why.
+rules:
+  dependabot-cooldown:
+    config:
+      # A new version waits a day before Dependabot proposes it, the same day pnpm waits
+      # (minimumReleaseAge). zizmor asks for seven by default.
+      days: 1
