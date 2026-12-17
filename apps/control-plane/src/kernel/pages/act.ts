@@ -11,8 +11,8 @@ import {
   widgetRegistry,
 } from "@volvel/manifest";
 import type { WidgetRegistry } from "@volvel/widgets";
-import { announceRows } from "../../routes/data.js";
 import { writeAudit } from "../audit.js";
+import { announceRows } from "../data/announce.js";
 import {
   deleteRowKeepingFiles,
   insertRowsKeepingFiles,

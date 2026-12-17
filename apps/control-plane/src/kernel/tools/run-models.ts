@@ -4,7 +4,6 @@
  * person through `runModels`, as the console's Run and `POST …/models/run` start one.
  */
 import { MODEL_KIND } from "@volvel/manifest";
-import type { Tool } from "../../routes/mcp-server.js";
 import type { Needs } from "../assistant/may.js";
 import {
   type BackfillRange,
@@ -26,6 +25,7 @@ import {
   selection,
 } from "../pipelines.js";
 import { pipelineRunTitleText } from "../run-title.js";
+import type { Tool } from "./tool.js";
 import type { Caller } from "./workspace-tools.js";
 
 /** A pipeline run that ended so: the card says it failed. */

@@ -133,6 +133,22 @@ The control plane knows nothing about TypeScript. It depends on the manifest for
 - A change to a kind's schema, the bundle format or a worker route is a change to a contract. Update the schema or the protocol document in the same commit, and keep old bundles and old workers working.
 - The execution tests build bundles by hand and speak the protocol over plain HTTP on purpose. Keep them free of the SDK.
 
+## Boundaries
+
+Each part of the codebase imports only from the parts below it. `scripts/boundaries.test.mjs` reads the imports of every source file and checks these rules on every pull request. Tests and type-only imports count too.
+
+1. Only `packages/db` imports `pg`, `pg-pool`, `pg-boss` or `kysely`. Biome also shows this rule in the editor.
+2. The console (`apps/console`) does not import the control plane, `@volvel/worker`, `@volvel/db`, `@volvel/compose`, `@volvel/nodes`, `@volvel/assistant`, or a package's `dist`. The console calls the public API.
+3. The worker (`packages/worker`) does not import the control plane, `@volvel/db`, `@volvel/compose`, `@volvel/cli`, `@volvel/ui` or `@volvel/app`. It talks to the control plane through the worker protocol.
+4. `packages/db` imports no other package of the workspace.
+5. The packages that tenants install (`@volvel/sdk`, `@volvel/widgets`, `@volvel/widget-frame`, `@volvel/app` and `@volvel/markup`) do not import `@volvel/manifest`, the control plane, the worker, `@volvel/db`, `@volvel/compose`, `@volvel/cli` or the console.
+6. The control plane does not import `examples/`, `@volvel/app`, `@volvel/screens`, `@volvel/ui`, `@volvel/widgets-core`, `@volvel/widgets-labs`, `@volvel/widget-frame`, `@volvel/cli` or the console. It can import `@volvel/compose`, because compiling is not executing (decision 0001). It can also import `@volvel/worker` and `@volvel/sdk`.
+7. `packages/ui` and `packages/screens` do not import the control plane or `@volvel/db`.
+8. The control plane's kernel (`src/kernel`) does not import its routes (`src/routes`). A type or a helper that both use goes in the kernel.
+9. No two packages import each other, directly or through other packages. Tests are not counted for this rule.
+
+A package also lists in its `package.json` each package of the workspace that it imports. When the test fails, its message names the rule, where the rule comes from, and what to do. A place that has a reason to cross a line goes in `ALLOWED` in the test, with the reason. When an entry of `ALLOWED` matches no import, the test fails. So the list can only get shorter.
+
 ## Runs
 
 - A run started by a person or an API key is audited. A run started by a schedule or a webhook is recorded on the run itself.

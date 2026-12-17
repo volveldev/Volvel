@@ -33,7 +33,9 @@
           "options": {
             "paths": {
               "pg": "Only packages/db may use the database driver. Go through the tenant router.",
-              "pg-pool": "Only packages/db may use the database driver. Go through the tenant router."
+              "pg-pool": "Only packages/db may use the database driver. Go through the tenant router.",
+              "pg-boss": "Only packages/db may use the queue's driver. Use the queue that @volvel/db gives.",
+              "kysely": "Only packages/db may build queries on the database. Go through the tenant router."
             }
           }
         }

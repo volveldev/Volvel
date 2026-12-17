@@ -54,6 +54,7 @@ export const ALWAYS = [
   "packages/docs/src/screenshots.test.ts",
   "packages/manifest/src/name.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
+  "scripts/boundaries.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
   "apps/console/src/SsoWords.test.tsx",

@@ -9,23 +9,24 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type JSONValue, leanSchema, modelSchema, refers } from "@volvel/assistant";
 import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
-import { figuresFor, TenantHealthAnswer } from "../../routes/figures.js";
-import type { Tool } from "../../routes/mcp-server.js";
 import { editAnswer, inRepository, type Needs, standingIn } from "../assistant/may.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
 import { startRun } from "../execution/runs.js";
 import { servedValues } from "../execution/served.js";
+import { figuresFor } from "../figures-for.js";
 import { approvalDetail, approvalTitle } from "../flows/approval-detail.js";
 import { approversOf, approverTitles, describeApprovers, isApprover } from "../flows/approvers.js";
 import { decideApproval, deciderOf, kickFlow, startFlowRun } from "../flows/engine.js";
 import { flowKnown } from "../flows/known.js";
 import { tenantHealth } from "../health.js";
+import { TenantHealthAnswer } from "../health-answer.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { rowsInWords } from "./row-words.js";
 import { modelRunner } from "./run-models.js";
+import type { Tool } from "./tool.js";
 import { inputWords, shortened } from "./words.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */

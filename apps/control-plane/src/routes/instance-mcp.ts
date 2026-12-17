@@ -3,13 +3,14 @@ import { sql } from "@volvel/db";
 import { rank } from "@volvel/markup/fuzzy";
 import { Type } from "typebox";
 import { forbidden, HttpError, notFound } from "../kernel/errors.js";
+import { figuresFor, instanceFiguresFor } from "../kernel/figures-for.js";
 import type { Every } from "../kernel/figures-read.js";
 import { gatherFacts, instanceHealth, judge, managedOn, tenantHealth } from "../kernel/health.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import type { Tool } from "../kernel/tools/tool.js";
 import { nearSearch, SEARCH_CANDIDATES } from "../pagination.js";
-import { figuresFor, instanceFiguresFor } from "./figures.js";
-import { serveTools, type Tool } from "./mcp-server.js";
+import { serveTools } from "./mcp-server.js";
 
 /**
  * The Model Context Protocol for the instance (#36): for an instance account's key, or an
