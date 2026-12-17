@@ -355,7 +355,7 @@ export function report({ results, pass }) {
     const files = [...new Set(open.map((each) => each.file))];
     out.push(
       "",
-      `To answer, add a line for each file under \`## ${HEADING}\` in the pull request's description, with the reason: a moved test names where it went, a removed one names what replaced it or why nothing need. For example:`,
+      `To answer, add a line for each file under \`## ${HEADING}\` in the pull request's description, with the reason: a moved test names where it went, a removed one names what replaced it, or why nothing needs to. For example:`,
       "",
       "```markdown",
       `## ${HEADING}`,
