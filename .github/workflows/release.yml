@@ -51,7 +51,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          # A release installs from the registry, never from a cache other runs wrote.
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - name: Postgres, an object store and Keycloak
@@ -133,7 +134,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
+          # A release installs from the registry, never from a cache other runs wrote.
+          package-manager-cache: false
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
 
@@ -194,6 +196,58 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      # The images are built here, and pushed further down only once they have been scanned
+      # and the packages staged.
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          tags: |
+            volvel/volvel:${{ steps.version.outputs.version }}
+            volvel/volvel:${{ steps.version.outputs.tag }}
+
+      # The worker by itself, for a client's network (deploy/worker/compose.yaml): the Dockerfile's
+      # `worker` stage, built on the stages the image above already built. Docker Hub's repository
+      # volvel/worker must exist, and the OIDC connection must allow it, before the first tag.
+      - name: Build the worker's image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: worker
+          push: false
+          tags: |
+            volvel/worker:${{ steps.version.outputs.version }}
+            volvel/worker:${{ steps.version.outputs.tag }}
+
+      # Trivy reads each image's OS packages and Node modules for high and critical
+      # vulnerabilities. Every one is listed in the run's summary; one with a fixed version stops
+      # the release before anything is sent (scripts/image-scan.mjs says what to do).
+      - name: Install Trivy
+        env:
+          # A release and the SHA-256 of its archive, from its trivy_<version>_checksums.txt.
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}" trivy
+      - name: The images have no high or critical vulnerability with a fix
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          reports=()
+          for image in volvel/volvel volvel/worker; do
+            report="${RUNNER_TEMP}/scan-${image#volvel/}.json"
+            "${RUNNER_TEMP}/trivy" image --quiet --scanners vuln --pkg-types os,library \
+              --severity HIGH,CRITICAL --format json --output "${report}" \
+              --cache-dir "${RUNNER_TEMP}/trivy-cache" "${image}:${VERSION}"
+            reports+=("${report}")
+          done
+          node scripts/image-scan.mjs "${reports[@]}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
       # Staging needs npm 11.15 or later. Each package is packed by pnpm, which writes the
       # real versions in place of `workspace:` ones, and the tarball is what is staged.
       # The order is that of the dependencies. The dist tag cannot be changed once staged.
@@ -211,7 +265,7 @@ jobs:
           npm --version
           packs="${RUNNER_TEMP}/packs"
           mkdir -p "${packs}"
-          # Packed in each package's own folder: pnpm 9's pack takes no --filter. Packing writes the
+          # Packed in each package's own folder. Packing writes the
           # workspace's versions in place of workspace:, so the tarball is what npm installs.
           for dir in widget-sdk widget-frame markup docs-engine docs-site docs ui app sdk cli; do
             (cd "packages/${dir}" && pnpm pack --pack-destination "${packs}")
@@ -228,27 +282,17 @@ jobs:
         with:
           username: volvel
 
-      - name: Build the image, and push it when releasing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: ${{ vars.RELEASE_ENABLED == 'true' }}
-          tags: |
-            volvel/volvel:${{ steps.version.outputs.version }}
-            volvel/volvel:${{ steps.version.outputs.tag }}
-
-      # The worker by itself, for a client's network (deploy/worker/compose.yaml): the Dockerfile's
-      # `worker` stage, built on the stages the image above already built. Docker Hub's repository
-      # volvel/worker must exist, and the OIDC connection must allow it, before the first tag.
-      - name: Build the worker's image, and push it when releasing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: worker
-          push: ${{ vars.RELEASE_ENABLED == 'true' }}
-          tags: |
-            volvel/worker:${{ steps.version.outputs.version }}
-            volvel/worker:${{ steps.version.outputs.tag }}
+      # Pushed only once they are scanned (above).
+      - name: Push both images when releasing
+        if: vars.RELEASE_ENABLED == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          for name in volvel/volvel volvel/worker; do
+            docker push "${name}:${VERSION}"
+            docker push "${name}:${TAG}"
+          done
 
       # Both are there under both tags, and the worker's holds the worker alone. Once pushed, on
       # Docker Hub as well: a release with one image and not the other fails here.

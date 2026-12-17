@@ -201,6 +201,8 @@ export const NOT_READERS = {
     "passes its own reader to collectEntries and checks fixed entries; it reads no file",
   "scripts/osv-ignores.test.mjs":
     "checks fixed text; osv-scanner.toml is read by the Audit workflow, not by the test",
+  "scripts/image-scan.test.mjs":
+    "checks reports it makes; Trivy's reports are read by the release workflow, not by the test",
   "apps/console/src/editor/nodeTypes.test.ts":
     "runs the compiler from node_modules, which changes only with the lockfile (the full lane)",
   "apps/control-plane/src/assistant-tools-operate.test.ts":
