@@ -4,7 +4,8 @@ name: Audit
 # lockfile, each with its own database: `pnpm audit` asks npm's about the production dependencies,
 # and OSV-Scanner asks OSV.dev, which also carries GitHub's advisories and the OpenSSF's reports of
 # malicious packages, about every dependency, development ones included (they run here, with CI's
-# tokens). The weekly run is for the other case: a new advisory about a tree nobody has changed.
+# tokens). zizmor reads the workflows themselves. The weekly run is for the other case: a new
+# advisory about a tree, or an Action, nobody has changed.
 on:
   pull_request:
   schedule:
@@ -74,3 +75,32 @@ jobs:
         with:
           sarif_file: osv.sarif
           category: osv-scanner
+
+  zizmor:
+    name: Workflows give no token away (zizmor)
+    # The workflows and dependabot.yml, read for the mistakes that let a pull request or a
+    # dependency reach a token or a secret: an event's text written into a script, a trigger that
+    # runs a fork's code with secrets, permissions wider than a job needs, a cache a release
+    # restores, an Action by tag. Rules and their reasons are in .github/zizmor.yml.
+    runs-on: ubuntu-latest
+    env:
+      # A release and the SHA-256 of its archive: never `latest`.
+      ZIZMOR_VERSION: v1.33.1
+      ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/zizmor.tar.gz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/$ZIZMOR_VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ZIZMOR_SHA256  $RUNNER_TEMP/zizmor.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/zizmor.tar.gz" -C "$RUNNER_TEMP" zizmor
+      # Online, it also checks that each pinned commit is in its Action's repository, and that
+      # no Action in use has a known advisory. The token only reads.
+      - name: The workflows have no finding at medium or above
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/zizmor" --min-severity medium --format github .github/

@@ -3,7 +3,7 @@
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 WORKDIR /repo
 # Node 25 and later do not ship corepack, so pnpm is installed at the version package.json pins.
-RUN npm install -g pnpm@9.15.0
+RUN npm install -g pnpm@10.34.10
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .pnpmfile.cjs ./
 COPY apps/control-plane/package.json apps/control-plane/
 COPY apps/console/package.json apps/console/

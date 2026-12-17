@@ -341,8 +341,10 @@ jobs:
         # (`node scripts/unit-shards.mjs record`, CONTRIBUTING.md).
         env:
           UNIT_TIMES: unit-times.json
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.of }}
         run: >-
-          node scripts/quarantine.mjs vitest run --shard=${{ matrix.shard }}/${{ matrix.of }}
+          node scripts/quarantine.mjs vitest run --shard="${SHARD}/${SHARDS}"
           --reporter=./scripts/unit-times-reporter.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.shard != 'changed' && !cancelled()
