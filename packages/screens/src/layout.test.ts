@@ -5,7 +5,7 @@ import {
   besideContainers,
   copyId,
   duplicated,
-  fit,
+  fit as fitBox,
   fitContainers,
   limitsOf,
   placed,
@@ -53,8 +53,8 @@ test("a size is held to what the definition allows, and a place to the twelve co
   const chart = limitsOf(coreRegistry().get("core/chart"));
   expect(chart.min).toEqual({ w: 3, h: 4 });
   // Smaller than the least is the least; wider than the page is held on it.
-  expect(fit({ x: 10, y: 2, w: 1, h: 1 }, chart)).toEqual({ x: 9, y: 2, w: 3, h: 4 });
-  expect(fit({ x: 0, y: -3, w: 20, h: 60 }, chart)).toEqual({ x: 0, y: 0, w: 12, h: 40 });
+  expect(fitBox({ x: 10, y: 2, w: 1, h: 1 }, chart)).toEqual({ x: 9, y: 2, w: 3, h: 4 });
+  expect(fitBox({ x: 0, y: -3, w: 20, h: 60 }, chart)).toEqual({ x: 0, y: 0, w: 12, h: 40 });
   // A type nobody knows may be any size.
   expect(limitsOf(undefined)).toEqual({ min: { w: 1, h: 1 }, max: { w: 12, h: 40 } });
 });

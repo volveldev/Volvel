@@ -58,6 +58,23 @@
       }
     },
     {
+      "includes": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.test.mjs",
+        "**/*.suite.ts",
+        "**/*.suite.tsx",
+        "e2e/**"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noFocusedTests": "error"
+          }
+        }
+      }
+    },
+    {
       "includes": ["**/*.test.tsx"],
       "linter": {
         "rules": {

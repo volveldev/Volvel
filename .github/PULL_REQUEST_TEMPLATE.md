@@ -14,6 +14,10 @@ Closes #
 - [ ] A change a person would notice has a changeset (`pnpm changeset`), written for the release notes
 - [ ] A breaking change is marked with `!` in the title, and its changeset says what to do about it
 
+## Tests removed or weakened
+
+<!-- Leave empty unless the check **Tests kept** lists something. Then name each file it lists, with why: a moved test says where it went, a removed one what replaced it or why nothing needs to. For example: - `e2e/folders.spec.ts`: moved to `e2e/folder-menu.spec.ts`. -->
+
 ## Polish gate
 
 <!-- For anything a person sees. Answer each step of docs/engineering/milestone-polish-quality-gate.md, and the §5 review checklist of docs/engineering/ui-design-framework.md, or say "not applicable: no screen changed". -->
