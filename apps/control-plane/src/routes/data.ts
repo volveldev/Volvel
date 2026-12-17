@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { displayGuess, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
+import { announceRows } from "../kernel/data/announce.js";
 import { purgeRetired } from "../kernel/data/apply.js";
 import { columnCounts, columnValues, refuseColumn } from "../kernel/data/column-values.js";
 import {
@@ -31,7 +32,6 @@ import {
   withData,
 } from "../kernel/data/rows.js";
 import { badRequest } from "../kernel/errors.js";
-import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { AnyObject, Id, NoContent, NullableString, WorkspaceParams, WriteMode } from "./shared.js";
@@ -330,34 +330,6 @@ const DerivedModel = Type.Object(
   },
   { description: "For a derived table: how its model writes it, its tests, and its runs." },
 );
-
-/** Tells subscribers that rows changed. Nothing is stored unless something listens. */
-export async function announceRows(
-  kernel: Kernel,
-  tenantId: string,
-  workspaceId: string,
-  table: string,
-  change: string,
-  ids: string[],
-  /** How many events led to this change: a script's run passes its own, so that a chain stops. */
-  depth = 0,
-) {
-  // Only a change to a row that has an id is announced; anything else would store an event naming no row.
-  if (!["inserted", "updated", "deleted"].includes(change)) return;
-  for (const id of ids) {
-    if (typeof id !== "string" || id.length === 0) continue;
-    await publishPlatformEvent(kernel, {
-      tenantId,
-      workspaceId,
-      name: "platform/row-changed",
-      payload: { table, change, id },
-      sourceId: id,
-      depth,
-    }).catch((error) =>
-      kernel.log.error({ err: error }, "a platform event could not be published"),
-    );
-  }
-}
 
 /**
  * Announces what a script's row operation changed: only an insert, update or

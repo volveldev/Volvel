@@ -6,12 +6,12 @@
 import type { JSONValue, ToolEffect, ToolSpec } from "@volvel/assistant";
 import { type AssistantMode, sql } from "@volvel/db";
 import { MODEL_KIND, validateJson } from "@volvel/manifest";
-import type { Tool } from "../../routes/mcp-server.js";
 import type { Db } from "../audit.js";
 import { boundInside } from "../authorize.js";
 import { HttpError } from "../errors.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import type { Tool } from "../tools/tool.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { askTools } from "./ask.js";
