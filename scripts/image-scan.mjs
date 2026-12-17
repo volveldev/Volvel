@@ -63,7 +63,7 @@ export function summarize(reports) {
   }
   if (fixable.length > 0) {
     lines.push(
-      `**${fixable.length} finding(s) have a fix, so the images are not pushed.** Update each package to its fixed version: a Node module through its dependency, an OS package through the base image's digest in \`Dockerfile\`. Then tag the release again.`,
+      `**${fixable.length} finding(s) have a fix, so the images are not pushed.** Update each package to its fixed version: a Node module through its dependency, an OS package by building the images again, as the \`Dockerfile\` applies Debian's security updates, or through the base image's digest there. Then tag the release again.`,
     );
   } else {
     lines.push("No high or critical finding has a fix. The images may be pushed.");

@@ -72,6 +72,20 @@ test("the image's base is named by digest", () => {
   for (const base of bases) expect(base).toMatch(/@sha256:[0-9a-f]{64}$/);
 });
 
+test("the images apply the base's security updates and carry no npm (#887)", () => {
+  const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
+  // The stages an image is made of: each starts from the base, and the last is the instance's.
+  // The build stage keeps npm, which installs pnpm.
+  const runtime = dockerfile
+    .split(/^(?=FROM\s)/m)
+    .filter((stage) => /^FROM\s+node:\S+@sha256:/.test(stage) && !/\sAS\s+build\b/i.test(stage));
+  expect(runtime.length).toBe(2);
+  for (const stage of runtime) {
+    expect(stage).toMatch(/apt-get upgrade -y/);
+    expect(stage).toMatch(/rm -rf \/usr\/local\/lib\/node_modules\/npm /);
+  }
+});
+
 describe("the guard", () => {
   const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1";
   const workflow = (uses, permissions = "permissions:\n  contents: read\n") =>
