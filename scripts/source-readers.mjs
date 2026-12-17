@@ -94,6 +94,7 @@ export const ALWAYS = [
   "scripts/release-version.test.mjs",
   "scripts/source-engines.test.mjs",
   "scripts/source-readers.test.mjs",
+  "scripts/test-guard.test.mjs",
   "scripts/unit-shards.test.mjs",
   "scripts/version-packages.test.mjs",
 ];
