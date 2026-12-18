@@ -196,12 +196,18 @@ export class KindRegistry {
 // `verbose` keeps each error's schema, so a format's pattern can be described in words.
 // The platform's own schemas (its kinds) keep the built-in engine; a tenant's run on RE2.
 const OWN_OPTIONS = { allErrors: true, strict: false, verbose: true } as const;
-const OPTIONS = {
+/**
+ * The options every tenant schema is compiled with. Frozen: `code` holds only the RE2 hook, so a
+ * tenant schema is compiled in memory and never printed (`code.source`), passed to a hook
+ * (`code.process`) or written out as a module.
+ */
+export const TENANT_SCHEMA_OPTIONS = Object.freeze({
   allErrors: true,
   strict: false,
   verbose: true,
-  code: { regExp: re2RegExp },
-} as const;
+  code: Object.freeze({ regExp: re2RegExp }),
+} as const);
+const OPTIONS = TENANT_SCHEMA_OPTIONS;
 
 /**
  * Each schema is compiled by an Ajv of its own, so no schema can see another's `$id` (two tenants
@@ -228,6 +234,9 @@ function compile(schema: object, own: boolean): ValidateFunction {
   if (compiled.size > MAX_COMPILED) compiled.delete(compiled.keys().next().value as string);
   return validate;
 }
+
+/** The compiled check of a tenant's schema, as `validateJson` runs it (for the tests). */
+export const tenantValidator = (schema: object): ValidateFunction => compile(schema, false);
 
 /**
  * Checks a value against any JSON Schema. Returns the problems, or an empty list. The schema is
