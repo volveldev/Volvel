@@ -79,7 +79,7 @@ A test that fails now and then costs a whole rerun, and teaches everyone to reru
 
 ### Fuzzing
 
-A fuzzer gives a parser many inputs that nobody wrote, and reports an input that breaks a promise of the parser. Volvel fuzzes the parsers that read what tenants write: Markdown, YAML resource files, SAML metadata, theme values, archives on import, row rules, names of files and headers, CEL expressions, SQL queries, the cron lines of schedules and `EGRESS_ALLOW`.
+A fuzzer gives a parser many inputs that nobody wrote, and reports an input that breaks a promise of the parser. Volvel fuzzes the parsers that read what tenants write: Markdown, YAML resource files, SAML metadata, theme values, archives on import, row rules, names of files and headers, CEL expressions, JSON Schemas, SQL queries, the cron lines of schedules and `EGRESS_ALLOW`.
 
 - **A new parser of tenant input gets a harness.** A harness is a file in `scripts/fuzz/targets/`, listed in `scripts/fuzz/targets.mjs`. It calls the parser, and it fails when the parser breaks a promise. These are the promises: the parser throws only the errors that it declares, it returns in time, its limits hold, and what it accepts is safe to use. Its seeds are the cases of the parser's own tests. `scripts/fuzz/harness.mjs` says how to write one.
 - **A short run of each harness is a unit test.** `scripts/fuzz/fuzz.test.mjs` replays the seeds of each harness. Then it tries a fixed number of inputs that fast-check makes from a fixed seed, so each run tries the same inputs. All of the harnesses take about 15 seconds on CI. The full lane runs the test. A pull request runs it when it changes a parser that a harness reads (`WHEN` in `scripts/source-readers.mjs`).
