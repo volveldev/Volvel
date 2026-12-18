@@ -286,6 +286,42 @@ describe("the names of an app's files (APP-05)", () => {
   });
 });
 
+describe("a docs app's files", () => {
+  const check = (...paths: string[]) =>
+    checkBundleAssets({
+      formatVersion: 4,
+      manifests: [
+        {
+          kind: "app",
+          schemaVersion: 1,
+          path: "help",
+          ownership: "code",
+          body: { title: "Help", docs: "handbook" },
+        },
+      ],
+      assets: paths.map((path) => ({
+        app: "help",
+        path,
+        sha256: "0".repeat(64),
+        size: 1,
+        contentType: "image/png",
+      })),
+    });
+
+  test("are pictures, by the name's extension in any case", () => {
+    expect(check("a.png", "b/c.JPG", "d.jpeg", "e.gif", "f.webp", "g.avif", "h.svg")).toEqual([]);
+  });
+
+  test("are refused when one is not a picture, whatever type the bundle gives it", () => {
+    expect(check("index.html", "a.js", "png", "a.png/b")).toEqual([
+      expect.stringMatching(/^help \(app\): index\.html is not a picture\. .*\.png/),
+      expect.stringMatching(/^help \(app\): a\.js is not a picture\./),
+      expect.stringMatching(/^help \(app\): png is not a picture\./),
+      expect.stringMatching(/^help \(app\): a\.png\/b is not a picture\./),
+    ]);
+  });
+});
+
 describe("a script's worker pool", () => {
   const script = (worker: string): BundleManifest => ({
     kind: "script",
