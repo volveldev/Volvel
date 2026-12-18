@@ -85,6 +85,28 @@ function watchOverlays() {
 const faults: string[] = [];
 
 /**
+ * The console's content security policy holds on every screen a spec opens (#892). Whatever the
+ * console's own page is refused, in either mode, fails the test: a script, a style, a picture, a
+ * request or a worker the policy does not allow. Frames are left out: a test that a widget's frame
+ * cannot send itself to another site is refused there on purpose (p34-b4r). The frames of widgets
+ * and apps have policies of their own, which their tests break on purpose too.
+ */
+function watchPolicy() {
+  if (window !== window.top) return;
+  const report = (window as unknown as { __policyFault?: (text: string) => void }).__policyFault;
+  addEventListener("securitypolicyviolation", (event) => {
+    if (!event.originalPolicy.includes("report-to console")) return;
+    if (/^(frame|child)-src$/.test(event.effectiveDirective)) return;
+    const where = event.sourceFile ? ` (${event.sourceFile}:${event.lineNumber})` : "";
+    report?.(
+      `${event.effectiveDirective} refused ${event.blockedURI || "inline"} at ${location.pathname}${where}`,
+    );
+  });
+}
+
+const policyFaults: string[] = [];
+
+/**
  * Each worker is a different address to the instance, which allows twenty sign-ins a minute
  * from one and works the caller out from X-Forwarded-For (one proxy hop is trusted). Workers
  * that signed in from one address would share that count.
@@ -95,7 +117,10 @@ const workerAddress = () => {
 };
 const workerHeaders = () => ({ "X-Forwarded-For": workerAddress() });
 
-export const test = base.extend<{ overlaysMove: undefined }, { watched: undefined }>({
+export const test = base.extend<
+  { overlaysMove: undefined; policyHolds: undefined },
+  { watched: undefined }
+>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's needs from this pattern
   extraHTTPHeaders: async ({}, use) => {
     await use(workerHeaders());
@@ -112,6 +137,11 @@ export const test = base.extend<{ overlaysMove: undefined }, { watched: undefine
         });
         await context.exposeFunction("__overlayFault", (text: string) => void faults.push(text));
         await context.addInitScript(watchOverlays);
+        await context.exposeFunction(
+          "__policyFault",
+          (text: string) => void policyFaults.push(text),
+        );
+        await context.addInitScript(watchPolicy);
         return context;
       };
       await use(undefined);
@@ -128,6 +158,20 @@ export const test = base.extend<{ overlaysMove: undefined }, { watched: undefine
       if (found.length > 0 && info.status === info.expectedStatus) {
         throw new Error(
           `Every sheet and dialog arrives and leaves with motion. These did not:\n  ${found.join("\n  ")}`,
+        );
+      }
+    },
+    { auto: true },
+  ],
+  policyHolds: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's needs from this pattern
+    async ({}, use, info) => {
+      policyFaults.length = 0;
+      await use(undefined);
+      const found = [...new Set(policyFaults.splice(0, policyFaults.length))];
+      if (found.length > 0 && info.status === info.expectedStatus) {
+        throw new Error(
+          `The console's content security policy refused these:\n  ${found.join("\n  ")}`,
         );
       }
     },

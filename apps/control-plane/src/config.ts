@@ -70,6 +70,11 @@ export interface Config {
    * instance's own address, so that an app never runs where the console's sign-in is.
    */
   appsUrl: string | undefined;
+  /**
+   * Whether the console's content security policy refuses what breaks it (`enforce`), or only
+   * reports it (`report-only`), for an instance where something the console needs is refused.
+   */
+  contentSecurityPolicy: "enforce" | "report-only";
   /** Where mail goes out, for invitations and password resets. Undefined when no mail is sent. */
   mail: { url: string; from: string } | undefined;
   /**
@@ -287,6 +292,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push("APPS_URL must be a different host from PUBLIC_URL.");
   }
 
+  const contentSecurityPolicy = value("CONTENT_SECURITY_POLICY") ?? "enforce";
+  if (contentSecurityPolicy !== "enforce" && contentSecurityPolicy !== "report-only") {
+    problems.push("CONTENT_SECURITY_POLICY must be enforce or report-only.");
+  }
+
   const smtpUrl = value("SMTP_URL");
   url("SMTP_URL", smtpUrl, ["smtp:", "smtps:"]);
   const mailFrom = value("MAIL_FROM");
@@ -467,6 +477,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     docsUrl: docsUrl?.replace(/\/+$/, ""),
     screensDir: value("SCREENS_DIR"),
     appsUrl: appsUrl?.replace(/\/+$/, ""),
+    contentSecurityPolicy: contentSecurityPolicy === "report-only" ? "report-only" : "enforce",
     mailCaptureDir,
     assistantScriptsDir: value("ASSISTANT_SCRIPTS_DIR"),
     mail:
