@@ -16,6 +16,7 @@ const TAG_BYTES = 16;
 function seal(key: Buffer, plaintext: Buffer, context: string): Buffer {
   const nonce = randomBytes(NONCE_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  // Stryker disable next-line StringLiteral: equivalent, UTF-8 is Buffer.from's default
   cipher.setAAD(Buffer.from(context, "utf8"));
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   return Buffer.concat([Buffer.from([VERSION]), nonce, cipher.getAuthTag(), ciphertext]);
@@ -28,6 +29,7 @@ function open(key: Buffer, sealed: Buffer, context: string): Buffer {
   const nonce = sealed.subarray(1, 1 + NONCE_BYTES);
   const tag = sealed.subarray(1 + NONCE_BYTES, 1 + NONCE_BYTES + TAG_BYTES);
   const decipher = createDecipheriv("aes-256-gcm", key, nonce);
+  // Stryker disable next-line StringLiteral: equivalent, UTF-8 is Buffer.from's default
   decipher.setAAD(Buffer.from(context, "utf8"));
   decipher.setAuthTag(tag);
   return Buffer.concat([
@@ -58,8 +60,11 @@ const SCRYPT = { n: 2 ** 15, r: 8, p: 1 };
 export function scryptCostAllowed(cost: { n: unknown; r: unknown; p: unknown }): boolean {
   const { n, r, p } = cost;
   return (
+    // Stryker disable next-line ConditionalExpression,LogicalOperator: equivalent, Number.isInteger refuses what is not a number
     typeof n === "number" &&
+    // Stryker disable next-line ConditionalExpression: equivalent, as above
     typeof r === "number" &&
+    // Stryker disable next-line ConditionalExpression: equivalent, as above
     typeof p === "number" &&
     Number.isInteger(n) &&
     Number.isInteger(r) &&
@@ -132,6 +137,7 @@ export class Vault {
     let failure: unknown;
     for (const [index, key] of this.#keys.entries()) {
       try {
+        // Stryker disable next-line StringLiteral: "secondary" is told apart from "current" only
         return { plain: open(key, sealed, context), with: index === 0 ? "current" : "secondary" };
       } catch (error) {
         failure = error;
@@ -219,6 +225,7 @@ export class Vault {
 
   /** Encrypts something that belongs to the instance itself, such as the address of a database. */
   sealForInstance(context: string, value: string): Buffer {
+    // Stryker disable next-line StringLiteral: equivalent, UTF-8 is Buffer.from's default
     return this.#seal(Buffer.from(value, "utf8"), `instance:${context}`);
   }
 
@@ -228,6 +235,7 @@ export class Vault {
 
   /** The tenant, workspace and name are bound in, so a ciphertext cannot be moved elsewhere. */
   encrypt(tenantKey: Buffer, id: SecretName, value: string): Buffer {
+    // Stryker disable next-line StringLiteral: equivalent, UTF-8 is Buffer.from's default
     return seal(tenantKey, Buffer.from(value, "utf8"), context(id));
   }
 

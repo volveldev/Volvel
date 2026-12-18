@@ -11,8 +11,7 @@ const SAVE_WAIT_MS = 500;
 
 /** What a page's data is read for: an interface's page, or a dashboard. */
 export type PageSource =
-  | { of: "interface"; path: string; page: string }
-  | { of: "dashboard"; id: string };
+  { of: "interface"; path: string; page: string } | { of: "dashboard"; id: string };
 
 /**
  * The tables of data sources a widget's inputs list rows of (`source/table`, as the visual

@@ -57,6 +57,9 @@ export const ALWAYS = [
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/duplication.test.mjs",
+  "scripts/unused.test.mjs",
+  "scripts/mutation.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
   "apps/console/src/SsoWords.test.tsx",
@@ -128,9 +131,13 @@ export const WHEN = {
   "scripts/fuzz/fuzz.test.mjs": [
     "packages/manifest/src/",
     "packages/markup/src/",
+    "packages/sql/src/",
+    "packages/sql/test/",
     "packages/widget-sdk/src/",
     "apps/control-plane/src/kernel/data/apply.ts",
     "apps/control-plane/src/kernel/egress.ts",
+    "apps/control-plane/src/kernel/execution/cron-times.ts",
+    "apps/control-plane/src/kernel/execution/triggers.ts",
     "apps/control-plane/src/kernel/flows/expressions.ts",
     "apps/control-plane/src/kernel/sso/metadata.ts",
     "apps/control-plane/src/kernel/tenancy/tar.ts",
@@ -164,6 +171,18 @@ export const WHEN = {
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
+  // Secret values are looked for everywhere (#445): the places a value can land, and the worker
+  // and the assistant's provider package, which it runs as they were built.
+  "apps/control-plane/src/secret-canaries.test.ts": [
+    "apps/control-plane/src/kernel/execution/",
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/conversations.ts",
+    "apps/control-plane/src/kernel/tenancy/export.ts",
+    "apps/control-plane/src/kernel/audit.ts",
+    "apps/control-plane/src/problem.ts",
+    "packages/worker/src/",
+    "packages/assistant/src/",
+  ],
   // One file each, outside what they import.
   "apps/console/src/Portal.test.tsx": ["packages/ui/src/tokens.css"],
   "apps/control-plane/src/apps.test.ts": ["packages/ui/src/tokens.css"],

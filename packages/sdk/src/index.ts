@@ -1352,8 +1352,7 @@ export const step = {
  * (`approved`, `refused`, `timed_out`), or marking the error path.
  */
 export type FlowEdge<Node extends string> =
-  | [from: Node, to: Node]
-  | [from: Node, to: Node, options: { when?: string; error?: boolean }];
+  [from: Node, to: Node] | [from: Node, to: Node, options: { when?: string; error?: boolean }];
 
 /** What `defineFlow` takes: its steps and the edges between them. */
 export type FlowOptions<Nodes extends Record<string, FlowNode>> = ResourceNames & {

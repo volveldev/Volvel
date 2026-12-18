@@ -22,10 +22,10 @@
     "@volvel/manifest": "workspace:*",
     "@volvel/markup": "workspace:*",
     "@volvel/sdk": "workspace:*",
-    "mysql2": "^3.26.1",
-    "nodemailer": "^10.6.4",
+    "mysql2": "^3.27.0",
+    "nodemailer": "^10.6.7",
     "pg": "^8.23.1",
-    "tedious": "^20.4.4"
+    "tedious": "^20.6.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",

@@ -68,9 +68,7 @@ export type Plan = { changes: Change[] } | { problem: string };
 
 /** Where something is put among the items of a folder. */
 export type Place =
-  | { folder: string }
-  | { folder: string; before: string }
-  | { folder: string; after: string };
+  { folder: string } | { folder: string; before: string } | { folder: string; after: string };
 
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 

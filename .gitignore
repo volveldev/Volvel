@@ -155,6 +155,11 @@ dist/
 .pnpm-store/
 .platform/
 
+# Mutation testing (scripts/mutation.mjs): its reports, and Stryker's backup while it runs
+reports/
+.stryker-tmp/
+stryker-setup-*.js
+
 # Browser test output
 e2e/results
 e2e-results/

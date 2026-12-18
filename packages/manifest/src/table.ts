@@ -80,9 +80,7 @@ export interface RowRule {
 export const MAX_ROW_RULES = 20;
 
 export type TablePolicy =
-  | { type: "open" }
-  | { type: "owner"; column: string }
-  | { type: "rules"; rules: RowRule[] };
+  { type: "open" } | { type: "owner"; column: string } | { type: "rules"; rules: RowRule[] };
 
 /** Whether a policy shows every row to everyone with `data:read`: open, or a rule for everyone. */
 export const showsEveryRow = (policy: TablePolicy): boolean =>

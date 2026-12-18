@@ -564,9 +564,7 @@ function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
 // ----- Filters -----
 
 export type Filter =
-  | { and: Filter[] }
-  | { or: Filter[] }
-  | { column: string; op: string; value?: unknown };
+  { and: Filter[] } | { or: Filter[] } | { column: string; op: string; value?: unknown };
 
 const COMPARE: Record<string, string> = {
   eq: "=",
