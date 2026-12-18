@@ -27,12 +27,12 @@
   ],
   "dependencies": {
     "kysely": "^0.29.9",
-    "mysql2": "^3.26.1",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
-    "pg-boss": "^12.41.0",
+    "pg-boss": "^12.42.1",
     "pg-copy-streams": "^7.0.0",
     "tarn": "^3.0.2",
-    "tedious": "^20.4.4",
+    "tedious": "^20.6.0",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
