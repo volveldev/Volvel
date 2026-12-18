@@ -910,8 +910,8 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             member who also belongs to another tenant, or runs the instance, is exported without a
             password. Anyone who has the file can read the rest of the file, rows and files
             included. A tenant's own script or flow can return a value, pass it between steps or
-            write it into a file. The export holds that value as given, in plain text, even if it
-            is a secret. Volvel masks the secret where it shows the value. Keep the file somewhere
+            write it into a file. The export holds that value as given, in plain text, even if it is
+            a secret. Volvel masks the secret where it shows the value. Keep the file somewhere
             safe. For a large tenant, use the command line instead:{" "}
             <Code nowrap>{"volvel tenant export"}</Code>.
           </p>
