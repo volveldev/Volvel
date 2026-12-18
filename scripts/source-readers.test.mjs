@@ -44,6 +44,7 @@ describe("the tests that read the repository's files", () => {
     expect(docsOnlyPlan(["SECURITY.md"])).toEqual([
       "apps/control-plane/src/console-session.test.ts",
       "packages/manifest/src/name.test.ts",
+      "scripts/security-policy.test.mjs",
     ]);
     expect(docsOnlyPlan(["CHANGELOG.md"])).toContain("packages/docs/src/generators.test.ts");
     expect(docsOnlyPlan([])).toEqual([]);

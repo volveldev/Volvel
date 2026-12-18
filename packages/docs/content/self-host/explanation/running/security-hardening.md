@@ -20,11 +20,15 @@ Two rules hold the design:
 | A tenant from another tenant | Every record carries its tenant's ID and one authorization function checks every request. A request for another tenant's ID answers 404. |
 | A tenant from the operator | An operator has no access inside a tenant by default. Access is a time-limited grant with a reason, which the tenant's admins can see and end. Everything done under it is audited. |
 | Secrets at rest | Each tenant has its own key, wrapped by the master key. See [the master key](keys-and-secrets). |
+| One workspace's rows from another workspace | Who is asking is a claim that the platform signs, and it names the workspace. Every row policy lets a request through only for its table's own workspace and tenant. |
 | A person's rows from another person | Postgres row-level security on every custom table. Row requests sign in as a role that owns nothing. |
+| A workspace's tables from a query a person writes | A query is one `SELECT`. Volvel checks it, writes it again from what it found, and runs it read-only, only when it is the query that was checked. |
+| A write that matters, from access taken away while it runs | A change to access, credentials, what runs or settings asks the caller's permissions again inside the write, under a lock for the tenant. |
+| A person, from what the assistant does for them | The assistant acts as the person, with their permissions. A change waits on a card until the person presses **Do it**, except reads, drafts and the runs a tenant admin listed in **Auto**. It saves drafts and does not deploy. A secret's value is not sent to its provider. |
 | The console from a tenant's app | A member's console session counts only at the instance's own address. Every page of an app written as code is served sandboxed, so it has no origin and is sent no cookie. Even at the console's address it acts with a token that reaches only what apps use. |
 | One tenant's app written as code from another tenant's | Each page is sandboxed, with no origin, no cookie and no storage. It cannot read another page, and it acts with a ten-minute token for one tenant. The API answers it without credentials, and ignores a cookie it sends. |
 | What happened | One write path records an audit entry in the same transaction as the change. Entries cannot be changed or deleted one by one. |
-| A worker's credential from a script | The script's process is never given it. |
+| A worker's credential from a script | The script's process is never given it. The worker's image reads its credential's file as root, then runs itself and its scripts as another user, which cannot read the file. |
 
 ## What it does not protect against
 
@@ -36,6 +40,9 @@ Two rules hold the design:
 - **What an app's files hold.** An app's scripts, styles, fonts and pictures are served without a sign-in, at an address made from their content. Anyone who knows it can fetch it. An app's files must hold no secret: they are sent to every visitor in any case.
 - **A flood from many addresses.** Limits are per address and are counted in Postgres across every replica. The address is the one your proxy saw: set `TRUSTED_PROXIES` to match your proxies. Put a proxy with limits of its own in front of a public app.
 - **A column, from someone who may read the row.** Row rules decide which rows, not which columns.
+- **What the assistant reads, from shaping what it proposes.** Text in a row, a log or a document can change what the assistant proposes. A person who presses **Do it** on a card did what the card says. In **Auto**, list only the runs that are safe with any input.
+- **Rows a model reads.** A model's run reads every row of its inputs, whatever their row rules. Give its derived table the row rules its readers need.
+- **A secret that your own script hands on.** Volvel stores what a script returns, passes to the next step or writes into a file as the script gave it. Volvel masks secret values where it shows a run, but a file keeps what the script wrote.
 
 ## Checklist
 
