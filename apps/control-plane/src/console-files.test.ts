@@ -139,11 +139,9 @@ test("#892 every page of the console runs only its own scripts: its files, and t
       "worker-src 'self'",
       "connect-src 'self'",
       `report-uri ${POLICY_REPORT_PATH}`,
-      "report-to console",
     ]) {
       expect(policy, url).toMatch(new RegExp(`(^|; )${directive.replace(/[/']/g, "\\$&")}(;|$)`));
     }
-    expect(answer.headers["reporting-endpoints"], url).toBe(`console="${POLICY_REPORT_PATH}"`);
     // Every script of the page carries the nonce; the style does not need one.
     expect(answer.body.match(/<script\b[^>]*>/g), url).toEqual([
       `<script nonce="${nonce}">`,

@@ -14,9 +14,6 @@ import type { Kernel } from "./kernel.js";
 /** Where a browser sends what the console's policy refused (or, in report-only mode, would refuse). */
 export const POLICY_REPORT_PATH = "/api/v1/instance/policy-reports";
 
-/** The name the policy gives the report address, for `report-to` and `Reporting-Endpoints`. */
-const REPORT_GROUP = "console";
-
 /** Whether the console's content security policy refuses, or only reports, what breaks it. */
 export type PolicyMode = Config["contentSecurityPolicy"];
 
@@ -46,8 +43,10 @@ export function consolePolicy(options: { nonce?: string; frames: readonly string
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
+    // `report-uri`, not `report-to`: a browser that knows `report-to` ignores `report-uri`, and
+    // Chrome holds such reports back and loses them when the page closes. A report the instance
+    // never sees helps no operator.
     `report-uri ${POLICY_REPORT_PATH}`,
-    `report-to ${REPORT_GROUP}`,
   ].join("; ");
 }
 
@@ -103,7 +102,6 @@ export function setConsolePolicy(
     reply.header("content-security-policy", consoleBasePolicy(frames));
     reply.header("content-security-policy-report-only", policy);
   }
-  reply.header("reporting-endpoints", `${REPORT_GROUP}="${POLICY_REPORT_PATH}"`);
   // A window the console opens, or that opens it, from another site gets no handle on it.
   reply.header("cross-origin-opener-policy", "same-origin");
 }

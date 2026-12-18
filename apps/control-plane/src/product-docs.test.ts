@@ -152,6 +152,8 @@ describe("the product's documentation at /docs", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(page.headers["x-robots-tag"]).toBe("noindex");
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    // #892: no window from another site keeps a handle on a page of the docs.
+    expect(page.headers["cross-origin-opener-policy"]).toBe("same-origin");
     expect(page.headers["cache-control"]).toBe("public, no-cache");
     for (const url of [
       "/docs/",

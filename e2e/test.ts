@@ -95,7 +95,7 @@ function watchPolicy() {
   if (window !== window.top) return;
   const report = (window as unknown as { __policyFault?: (text: string) => void }).__policyFault;
   addEventListener("securitypolicyviolation", (event) => {
-    if (!event.originalPolicy.includes("report-to console")) return;
+    if (!event.originalPolicy.includes("report-uri /api/v1/instance/policy-reports")) return;
     if (/^(frame|child)-src$/.test(event.effectiveDirective)) return;
     const where = event.sourceFile ? ` (${event.sourceFile}:${event.lineNumber})` : "";
     report?.(
