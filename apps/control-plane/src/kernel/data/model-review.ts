@@ -551,6 +551,8 @@ async function windowReach(
     let plan: WindowPlanNode | undefined;
     try {
       await sql`set local enable_seqscan = off`.execute(data);
+      // Planned as a run plans it (model-run.ts): Postgres's own functions only.
+      await sql`select set_config('search_path', 'pg_catalog', true)`.execute(data);
       const found = await data.executeQuery<{ "QUERY PLAN": { Plan: WindowPlanNode }[] }>(
         CompiledQuery.raw(
           `explain (format json, generic_plan) select * from (${select.sql}) as vx_q where vx_q.${name} >= $1::${type}`,

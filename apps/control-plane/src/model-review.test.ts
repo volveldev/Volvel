@@ -3,6 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { checkModels, modelProblemText } from "@volvel/sql";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
+import { describeSelect } from "./kernel/data/derived.js";
 import { codeLines, readLines, rulesCheck, windowPlace } from "./kernel/data/model-review.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -631,6 +632,52 @@ describe("how a model reads and keeps its rows (#528, decisions 0019 §5 and 002
       "The rows already there become current versions, valid from this deploy. Their history before it is not known.",
     );
     expect(kept.table.join(" ")).not.toMatch(/Column `valid_from`/);
+  });
+
+  test("a model's SELECT is described and planned with Postgres's own functions only", async () => {
+    // A function of the same name in another schema, which would be chosen were it on the path.
+    await sql`
+      create or replace function public.lower(varchar) returns integer
+      language plpgsql immutable as 'begin raise exception ''not pg_catalog''; end'
+    `.execute(t.db);
+    try {
+      const described = await t.db.transaction().execute(async (trx) => {
+        const before = await sql<{
+          path: string;
+        }>`select current_setting('search_path') as path`.execute(trx);
+        const columns = await describeSelect(trx, "select lower('A'::varchar) as low");
+        const after = await sql<{
+          path: string;
+        }>`select current_setting('search_path') as path`.execute(trx);
+        expect(after.rows[0]?.path).toBe(before.rows[0]?.path);
+        return columns;
+      });
+      expect(described.map((one) => [one.name, one.type])).toEqual([["low", "text"]]);
+
+      const EVENTS = manifest("table", "events", {
+        columns: {
+          code: { type: "text" },
+          region: { type: "text" },
+          changed: { type: "timestamp" },
+        },
+        indexes: [["changed"]],
+      });
+      const said = await preview([
+        ORDERS,
+        EVENTS,
+        manifest("model", "sales/orders", {
+          ...base,
+          sql: "select code, region, changed as changed_at from events where lower('A'::varchar) = 'a'",
+          incremental: { by: "changed_at" },
+        }),
+      ]);
+      expect(said.possible, JSON.stringify(said)).toBe(true);
+      expect(reviewOf(said.summary, "sales/orders").table).toContain(
+        "An index finds its window: each run reads only the rows from the highest `changed_at` kept, less its lookback.",
+      );
+    } finally {
+      await sql`drop function public.lower(varchar)`.execute(t.db);
+    }
   });
 });
 

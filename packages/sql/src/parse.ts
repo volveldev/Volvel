@@ -1,5 +1,5 @@
 import { deparse, parse } from "pgsql-parser";
-import { ALLOWED_FUNCTIONS, ALLOWED_TYPES } from "./allowed.js";
+import { ALLOWED_FUNCTIONS, ALLOWED_TYPES, WHOLE_ROW_FUNCTIONS } from "./allowed.js";
 
 /**
  * Reads SQL that someone typed and says whether it may run (Decision 0003,
@@ -197,6 +197,22 @@ const COLUMN_DEFINITION_FIELDS = new Set([
   "location",
 ]);
 
+/**
+ * The columns the allowed functions that give rows name themselves, when a query names none: in
+ * `jsonb_each(x) as e`, `e.key` and `e.value`. A function that gives one value names its column
+ * after the query's name for it, which is read alone: `unnest(x) as u`, then `u`.
+ */
+const FUNCTION_COLUMNS: Record<string, readonly string[]> = {
+  jsonb_each: ["key", "value"],
+  jsonb_each_text: ["key", "value"],
+  json_each: ["key", "value"],
+  json_each_text: ["key", "value"],
+  jsonb_array_elements: ["value"],
+  jsonb_array_elements_text: ["value"],
+  json_array_elements: ["value"],
+  json_array_elements_text: ["value"],
+};
+
 const SYSTEM_COLUMNS = new Set(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"]);
 
 /** The date and time keywords that are functions with no brackets. The rest name roles and schemas. */
@@ -207,6 +223,24 @@ const text = (value: unknown): string | undefined =>
   isObject(value) && isObject(value.String) && typeof value.String.sval === "string"
     ? value.String.sval
     : undefined;
+
+/** The first place the parser gives inside a node, for a node it gives none for. */
+function firstLocation(value: unknown): number | undefined {
+  if (Array.isArray(value)) {
+    for (const one of value) {
+      const found = firstLocation(one);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!isObject(value)) return undefined;
+  if (typeof value.location === "number" && value.location >= 0) return value.location;
+  for (const held of Object.values(value)) {
+    const found = firstLocation(held);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -228,6 +262,11 @@ class Walk {
   parameters = 0;
   /** The names in FROM to read directly (`QueryScope.direct`), by the node that names them. */
   readonly direct = new Map<Node, DirectTable>();
+  /**
+   * The names a query gives a function in FROM, each with the columns that name may be followed
+   * by. A name given more than once keeps only the columns every one of them has.
+   */
+  readonly functionRows = new Map<string, Set<string>>();
   readonly #source: string;
   readonly #scope: QueryScope;
 
@@ -297,22 +336,23 @@ class Walk {
       case "ColumnDef":
         this.columnDefinition(body);
         break;
-      case "ColumnRef": {
-        const fields = Array.isArray(body.fields) ? body.fields : [];
-        const last = text(fields.at(-1));
-        if (last && SYSTEM_COLUMNS.has(last.toLowerCase())) {
-          this.refuse(`"${last}" is a system column, which a query may not read.`, body);
-        }
+      case "ColumnRef":
+        this.column(body);
         break;
-      }
-      case "A_Expr": {
-        // An operator named with a schema, as OPERATOR(pg_catalog.+), is Postgres's own or nothing.
-        const names = (Array.isArray(body.name) ? body.name : []).map(text);
-        if (names.length > 1 && names[0] !== "pg_catalog") {
-          this.refuse("An operator may not be named with a schema.", body);
-        }
+      case "A_Indirection":
+        this.field(body);
         break;
-      }
+      // Each place a query names an operator: an expression, `x OPERATOR(…) ANY (SELECT …)`, and
+      // `ORDER BY x USING OPERATOR(…)`.
+      case "A_Expr":
+        this.operator(body.name, body);
+        break;
+      case "SubLink":
+        this.operator(body.operName, body);
+        break;
+      case "SortBy":
+        this.operator(body.useOp, body);
+        break;
       case "SQLValueFunction":
         if (!ALLOWED_VALUE_FUNCTIONS.test(String(body.op))) {
           this.refuse(
@@ -334,6 +374,64 @@ class Walk {
         break;
     }
     for (const [field, held] of Object.entries(body)) this.value(held, defined, field);
+  }
+
+  /** An operator named with a schema, as OPERATOR(pg_catalog.+), is Postgres's own or nothing. */
+  operator(name: unknown, body: Node): void {
+    const names = (Array.isArray(name) ? name : []).map(text);
+    if (names.length > 1 && names[0] !== "pg_catalog") {
+      this.refuse("An operator may not be named with a schema.", body);
+    }
+  }
+
+  /**
+   * A column: `name`, or `t.name` for the column of the table the query calls `t`. A name after a
+   * function in FROM is one of the columns its rows have by name, and a name after a table is no
+   * function the list leaves out.
+   */
+  column(body: Node): void {
+    const fields = Array.isArray(body.fields) ? body.fields : [];
+    if (fields.length > 2) {
+      this.refuse(
+        "A column is named alone or after its table, such as l.id. A schema may not be named.",
+        body,
+      );
+    }
+    const last = text(fields.at(-1));
+    const first = fields.length === 2 ? text(fields[0]) : undefined;
+    const columns = first === undefined ? undefined : this.functionRows.get(first);
+    if (last && columns && !columns.has(last)) {
+      this.refuse(
+        `"${first}" is a function in FROM, whose rows have no column "${last}" that the query names. Write ${first} alone for the one value it gives, or name its columns, as in ${first}(a, b).`,
+        body,
+      );
+    }
+    if (last && SYSTEM_COLUMNS.has(last.toLowerCase())) {
+      this.refuse(`"${last}" is a system column, which a query may not read.`, body);
+    }
+    if (
+      fields.length === 2 &&
+      last &&
+      WHOLE_ROW_FUNCTIONS.has(last) &&
+      !ALLOWED_FUNCTIONS.has(last)
+    ) {
+      this.refuse(
+        `"${last}" names the function ${last}(), which is not one a query may call. A column of that name is read without its table.`,
+        body,
+      );
+    }
+  }
+
+  /** A value with something after it in brackets: `(x)[1]` or `(x).*`, and no name. */
+  field(body: Node): void {
+    const indirection = Array.isArray(body.indirection) ? body.indirection : [];
+    const name = indirection.map(text).find((one) => one !== undefined);
+    if (name !== undefined) {
+      this.refuse(
+        `A name after a value in brackets, as in (x).${name}, is not supported. Name a column after its table, such as l.id, read a JSON field with ->>, and call a function that gives rows in FROM.`,
+        { location: firstLocation(body.arg) },
+      );
+    }
   }
 
   /** A SELECT, with the names its WITH defines visible where SQL makes them visible. */
@@ -403,6 +501,20 @@ class Walk {
     }
   }
 
+  /** What is read from in FROM as a function is a call of one, as `unnest(x) as u`: no other expression. */
+  functionInFrom(body: Node): void {
+    for (const item of Array.isArray(body.functions) ? body.functions : []) {
+      const pair = node(item);
+      const items = pair?.[0] === "List" && Array.isArray(pair[1].items) ? pair[1].items : [];
+      if (node(items[0])?.[0] !== "FuncCall") {
+        this.refuse(
+          "Only a function's rows may be read from in FROM, such as unnest(x) as u. Write a value in the SELECT list.",
+          { location: firstLocation(items[0]) },
+        );
+      }
+    }
+  }
+
   /**
    * A column of a function's column definition list, as in `jsonb_to_recordset(x) as t(id text,
    * amount numeric)`: a name and a type a cast may name (`type`, through the walk), with a
@@ -464,6 +576,7 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
   }
   // The columns are read before the walk, which rewrites the names of the tables in the tree.
   const columns = outputColumns(statement.SelectStmt as Node, walk);
+  functionRows(statement, walk);
   walk.value(statement, new Set(scope.defined ?? []));
   if (walk.direct.size > 0) await readDirectly(statement, walk.direct);
   return {
@@ -473,6 +586,75 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
     parameters: walk.parameters,
     ...(columns ? { columns } : {}),
   };
+}
+
+/**
+ * Finds each function in FROM anywhere in the query, with the name the query gives it (its alias,
+ * else the function's own name), and the columns of its rows that a query may name after it: those
+ * its column lists name, else those the function names itself and `ordinality`.
+ */
+function functionRows(tree: unknown, walk: Walk): void {
+  const found = walk.functionRows;
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const one of value) visit(one);
+      return;
+    }
+    if (!isObject(value)) return;
+    const range = node(value);
+    if (range?.[0] === "RangeFunction") {
+      walk.functionInFrom(range[1]);
+      add(range[1]);
+    }
+    for (const held of Object.values(value)) visit(held);
+  };
+  const add = (body: Node): void => {
+    const calls: Node[] = [];
+    const defined: string[] = [];
+    const columnDefinitions = (list: unknown) => {
+      for (const one of Array.isArray(list) ? list : []) {
+        const column = node(one);
+        if (column?.[0] === "ColumnDef" && typeof column[1].colname === "string") {
+          defined.push(column[1].colname);
+        }
+      }
+    };
+    for (const item of Array.isArray(body.functions) ? body.functions : []) {
+      const pair = node(item);
+      const items = pair?.[0] === "List" && Array.isArray(pair[1].items) ? pair[1].items : [];
+      const call = node(items[0]);
+      if (call?.[0] === "FuncCall") calls.push(call[1]);
+      const list = node(items[1]);
+      if (list?.[0] === "List") columnDefinitions(list[1].items);
+    }
+    columnDefinitions(body.coldeflist);
+    const alias = isObject(body.alias) ? body.alias : undefined;
+    const named = (Array.isArray(alias?.colnames) ? alias.colnames : [])
+      .map(text)
+      .filter((one): one is string => one !== undefined);
+    const callNames = calls.map((call) =>
+      (Array.isArray(call.funcname) ? call.funcname : []).map(text).at(-1),
+    );
+    const allowed = new Set([...defined, ...named]);
+    if (named.length === 0) {
+      for (const name of callNames) {
+        for (const column of FUNCTION_COLUMNS[name ?? ""] ?? []) allowed.add(column);
+      }
+      if (body.ordinality === true) allowed.add("ordinality");
+    }
+    const names =
+      typeof alias?.aliasname === "string"
+        ? [alias.aliasname]
+        : callNames.filter((one): one is string => one !== undefined);
+    for (const name of names) {
+      const before = found.get(name);
+      found.set(
+        name,
+        before ? new Set([...before].filter((column) => allowed.has(column))) : allowed,
+      );
+    }
+  };
+  visit(tree);
 }
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;

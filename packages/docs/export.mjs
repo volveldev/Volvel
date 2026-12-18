@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_THEME, themeCss } from "@volvel/control-plane/testing";
 import { directorySource, exportToDirectory } from "@volvel/docs-site/export";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
@@ -71,7 +72,7 @@ const written = await exportToDirectory(out, {
   title: flags.title ?? "Volvel documentation",
   productName: "Volvel",
   theme: flags.theme ? readFileSync(flags.theme, "utf8") : themeCss(DEFAULT_THEME),
-  ...(flags.origin ? { origin: flags.origin.replace(/\/+$/, "") } : {}),
+  ...(flags.origin ? { origin: trimTrailingSlashes(flags.origin) } : {}),
   ...(flags.version ? { version: flags.version } : {}),
   ...(flags.date ? { date: flags.date } : {}),
   previous,

@@ -8,15 +8,19 @@ export interface RenamedTable {
   to: string;
 }
 
-/** The offset in `text` of a line and a column, both counted from 1, in characters. */
-function offsetOf(text: string, line: number, column: number): number {
-  let offset = 0;
-  for (let at = 1; at < line; at += 1) {
-    const next = text.indexOf("\n", offset);
-    if (next < 0) return -1;
-    offset = next + 1;
+/** Where each line of `text` starts, in characters: the first line's at 0. Found once. */
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) {
+    starts.push(at + 1);
   }
-  return offset + column - 1;
+  return starts;
+}
+
+/** The offset of a line and a column, both counted from 1, in characters. */
+function offsetOf(starts: readonly number[], line: number, column: number): number {
+  const start = starts[line - 1];
+  return start === undefined ? -1 : start + column - 1;
 }
 
 /** A table's name as SQL writes it: in double quotes, with a quote in it doubled. */
@@ -41,10 +45,11 @@ export async function renameTables(
   });
   const renamed: RenamedTable[] = [];
   const edits: { at: number; length: number; to: string }[] = [];
+  const starts = lineStarts(text);
   for (const read of checked.reads) {
     const to = moved.get(read.name);
     if (to === undefined) continue;
-    const at = offsetOf(text, read.line, read.column);
+    const at = offsetOf(starts, read.line, read.column);
     if (at < 0) continue;
     const written = text.startsWith(quoted(read.name), at)
       ? quoted(read.name)
@@ -55,9 +60,14 @@ export async function renameTables(
     edits.push({ at, length: written.length, to: quoted(to) });
     renamed.push({ line: read.line, column: read.column, from: read.name, to });
   }
-  let sql = text;
-  for (const edit of edits.sort((a, b) => b.at - a.at)) {
-    sql = sql.slice(0, edit.at) + edit.to + sql.slice(edit.at + edit.length);
+  // The text between the edits and the edits themselves, joined once.
+  const pieces: string[] = [];
+  let from = 0;
+  for (const edit of edits.sort((a, b) => a.at - b.at)) {
+    if (edit.at < from) continue;
+    pieces.push(text.slice(from, edit.at), edit.to);
+    from = edit.at + edit.length;
   }
-  return { sql, renamed };
+  pieces.push(text.slice(from));
+  return { sql: pieces.join(""), renamed };
 }

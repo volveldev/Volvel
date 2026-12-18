@@ -334,6 +334,7 @@ export {
   WIDGET_ENTRY_PATTERN,
   widgetKind,
 } from "./kinds.js";
+export { lastLineHas } from "./last-line.js";
 export {
   columnTypeOf,
   isCodeModel,
@@ -522,4 +523,5 @@ export {
   tenantName,
   tenantOrder,
 } from "./tenant.js";
+export { splitAs, withoutRange } from "./text-parts.js";
 export { checkWidget, type WidgetBody } from "./widget.js";

@@ -2280,8 +2280,11 @@ export function detailWithDraft(
 }
 
 /** What the table is for, as the start of a sentence: "Notes taken in meetings. " */
-const saidFor = (description: string | undefined) =>
-  description ? `${description.replace(/\.?\s*$/, ".")} ` : "";
+const saidFor = (description: string | undefined) => {
+  if (!description) return "";
+  const said = description.trimEnd();
+  return `${said.endsWith(".") ? said : `${said}.`} `;
+};
 
 export function TableView({ root, name, link }: { root: string; name: string; link: string }) {
   // Two retired tables can have had one name: the list opens the one it shows by its ID.

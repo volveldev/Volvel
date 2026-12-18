@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Bundle, BundleManifest } from "@volvel/manifest";
 import { bundleDigest } from "@volvel/manifest/digest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import {
   allowedCall,
   type Bound,
@@ -341,7 +342,7 @@ export class Worker {
 
   constructor(options: WorkerOptions) {
     this.#options = options;
-    this.#url = options.url.replace(/\/+$/, "");
+    this.#url = trimTrailingSlashes(options.url);
     this.#log = options.log ?? (() => {});
     this.#cacheDir = options.cacheDir ?? join(tmpdir(), `volvel-worker-${this.id}`);
     this.#runner = options.runner ?? defaultRunner();

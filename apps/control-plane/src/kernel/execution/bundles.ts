@@ -14,6 +14,7 @@ import {
   PIPELINE_KIND,
   upgradeFlowBody,
   validateJson,
+  withoutRange,
 } from "@volvel/manifest";
 import { checkModels, modelProblemText, modelsOf } from "@volvel/sql";
 import type { ProblemIssue } from "../../problem.js";
@@ -198,7 +199,7 @@ export async function storeBundle(
         node: /^\/body\/nodes\/([^/]+)/.exec(problem.path)?.[1] ?? "",
         field: problem.field,
         range: problem.range,
-        sentence: problem.message.replace(/\s*\(at \d+-\d+\)$/, ""),
+        sentence: withoutRange(problem.message),
       });
     }
   }

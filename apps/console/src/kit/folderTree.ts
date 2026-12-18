@@ -14,6 +14,8 @@
  *   order the screen gave them, so a column's sort still holds inside each folder.
  */
 
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
+
 /** A folder, as `GET …/folders` answers it (#761). */
 export interface FolderInfo {
   path: string;
@@ -326,5 +328,5 @@ export function folderFacts(
  */
 export function startPathIn(search: string): string {
   const folder = new URLSearchParams(search).get("in");
-  return folder && /^[a-z0-9][a-z0-9_/-]*$/.test(folder) ? `${folder.replace(/\/+$/, "")}/` : "";
+  return folder && /^[a-z0-9][a-z0-9_/-]*$/.test(folder) ? `${trimTrailingSlashes(folder)}/` : "";
 }

@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
 
@@ -180,7 +181,7 @@ export async function tenantExport(
     throw new CliError("This needs --tenant <slug> and --out <file>.");
   }
   const secret = passphrase(io);
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const found = await api.findTenant(settings, slug);
   const pause = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 
@@ -327,7 +328,7 @@ export async function tenantImport(
   const { size } = await stat(file).catch(() => {
     throw new CliError(`There is no file at ${file}.`);
   });
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const headers = { authorization: `Bearer ${settings.token}` };
   // Asked first, because a key that is refused while a file is being sent cannot be told apart from a broken connection.
   const me = await api.request(settings.url, "/me", settings.token);

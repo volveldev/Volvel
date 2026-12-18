@@ -10,6 +10,7 @@ import {
   completionsAt,
   type Diagnostic,
   MAX_EXPRESSION_LENGTH,
+  orList,
 } from "./flow-check.js";
 import type { SchemaContext } from "./flow-schemas.js";
 import { type FlowScope, schemaToScopeType, scopeAt, scopeAtPath } from "./flow-scope.js";
@@ -1059,5 +1060,37 @@ describe("a copy of Fernhill's reorder flow whose by_hand start does not send li
     const [one] = found as [Diagnostic];
     expect(textOf(expression, one.range)).toContain("line");
     expect(one.message).toContain('by_hand does not send "line": only low does');
+  });
+});
+
+describe("the values a text may take, said as a list", () => {
+  const timed = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+  test("the last two are joined with or", () => {
+    for (const [names, said] of [
+      [[], ""],
+      [["open"], "open"],
+      [["open", "closed"], "open or closed"],
+      [["open", "closed", "held"], "open, closed or held"],
+      [["salt and pepper", "oil"], "salt or pepper and oil"],
+      [["oil", "salt and pepper"], "oil or salt and pepper"],
+      [["a and b", "c and d", "e"], "a and b, c or d and e"],
+      [["a,b", "c"], "a,b or c"],
+      [["a", "b,c"], "a and b,c"],
+      [["a", "b and c,d"], "a and b and c,d"],
+      [["$1", "$&"], "$1 or $&"],
+    ] as const) {
+      expect(orList([...names]), names.join("|")).toBe(said);
+    }
+    expect(orList(["open", "closed", "held"])).toBe("open, closed or held");
+  });
+
+  test("values of 200 KB are listed in under 500 ms", () => {
+    const names = [" and ".repeat(40_000), "b,"];
+    expect(timed(() => orList(names))).toBeLessThan(500);
+    expect(orList(names)).toBe(`${" and ".repeat(40_000)} and b,`);
   });
 });
