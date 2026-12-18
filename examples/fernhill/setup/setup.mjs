@@ -516,6 +516,18 @@ const docker = (args, options = {}) =>
     stdio: ["ignore", "pipe", "pipe"],
     ...options,
   }).trim();
+/** Whether an image starts as root, as the worker's own image does now: it gives up root itself. */
+function startsAsRoot(image) {
+  try {
+    const user = docker(["image", "inspect", "--format", "{{.Config.User}}", image])
+      .toString()
+      .trim();
+    return user === "" || user === "root" || user === "0";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The image of the clinic's worker: FERNHILL_WORKER_IMAGE, else one built here (volvel/worker:local),
  * else this release's from Docker Hub, else one built here now from this repository. Null, with
@@ -640,9 +652,10 @@ if (!LAB_ADMIN_URL) {
         "--read-only",
         "--tmpfs",
         "/tmp",
-        // The file is the person's who ran the seed, readable only by them: the worker runs as them.
-        "--user",
-        `${process.getuid()}:${process.getgid()}`,
+        // The file is the person's who ran the seed, readable only by them. An image that starts as
+        // root reads it, then runs its scripts as a user that cannot. An older image runs as its
+        // own user from the start, and is given the person's, to read the file at all.
+        ...(startsAsRoot(found.image) ? [] : ["--user", `${process.getuid()}:${process.getgid()}`]),
         "--network",
         "host",
         "--add-host",

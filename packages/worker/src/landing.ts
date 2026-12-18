@@ -402,6 +402,9 @@ async function refused(response: Response, what: string): Promise<LandingError> 
   );
 }
 
+/** A landing session's id, as the control plane gives one: a UUID. */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Landing over HTTP, for the job a worker holds: `holder` is its path under the worker protocol,
  * `/runs/<id>` (with its attempt) or `/tasks/<id>`. A request that gets no answer throws a `LandingError` without a status.
@@ -433,6 +436,29 @@ export function httpLanding(options: {
     return response;
   };
   const json = { "content-type": "application/json" };
+  /**
+   * The part of a landing call's path that names the session, and the chunk: a script's process
+   * says them, so each is checked to be what the control plane hands out, a session's id and a
+   * chunk's whole number, before it is part of a path.
+   */
+  const sessionPath = (session: unknown) => {
+    if (typeof session !== "string" || !SESSION_ID.test(session)) {
+      throw new LandingError("A landing session is named by its id.");
+    }
+    return `/${session}`;
+  };
+  const chunkNumber = (sequence: unknown) => {
+    if (!Number.isSafeInteger(sequence) || (sequence as number) < 1) {
+      throw new LandingError("A chunk is numbered 1, 2, 3, and on.");
+    }
+    return sequence as number;
+  };
+  const rowNumber = (firstRow: unknown) => {
+    if (!Number.isSafeInteger(firstRow) || (firstRow as number) < 1) {
+      throw new LandingError("A chunk's first row is numbered from 1.");
+    }
+    return firstRow as number;
+  };
   return {
     async open() {
       const response = await request(
@@ -444,13 +470,13 @@ export function httpLanding(options: {
     },
     async chunk(session, sequence, body, firstRow) {
       const response = await request(
-        `/${session}/chunks/${sequence}`,
+        `${sessionPath(session)}/chunks/${chunkNumber(sequence)}`,
         {
           method: "PUT",
           headers: {
             "content-type": "text/csv",
             "content-encoding": "gzip",
-            "x-landing-first-row": String(firstRow),
+            "x-landing-first-row": String(rowNumber(firstRow)),
           },
           body: body as Uint8Array<ArrayBuffer>,
         },
@@ -460,14 +486,14 @@ export function httpLanding(options: {
     },
     async commit(session, totals) {
       await request(
-        `/${session}/commit`,
+        `${sessionPath(session)}/commit`,
         { method: "POST", headers: json, body: JSON.stringify(totals) },
         "The commit",
       );
     },
     async abort(session, reason) {
       await request(
-        `/${session}/abort`,
+        `${sessionPath(session)}/abort`,
         { method: "POST", headers: json, body: JSON.stringify({ reason: reason.slice(0, 2000) }) },
         "The abort",
       );
@@ -530,6 +556,8 @@ export async function answerLanding(
       case "abort":
         await transport.abort(call.session, call.reason);
         return { ok: true };
+      default:
+        return { ok: false, message: "A landing call is open, chunk, commit or abort." };
     }
   } catch (error) {
     const failed = error as LandingError;

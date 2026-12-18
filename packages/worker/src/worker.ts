@@ -10,12 +10,12 @@ import type { Bundle, BundleManifest } from "@volvel/manifest";
 import { bundleDigest } from "@volvel/manifest/digest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import {
-  allowedCall,
   type Bound,
   type Claimed,
   isTask,
   type Job,
   type LogEntry,
+  ownCall,
   READ_CONNECTORS,
   SHORT_TASK_KINDS,
   TASK_KINDS,
@@ -989,10 +989,16 @@ export class Worker {
     message: Extract<FromRunner, { t: "land" }>,
     over: (error: AttemptOver | CredentialRefused) => void,
   ): void {
-    void answerLanding(transport, message.call).then((reply) => {
-      if (!reply.ok && reply.status === 401) over(new CredentialRefused(reply.message));
-      if (child.connected) child.send({ t: "landed", id: message.id, reply } satisfies ToRunner);
-    });
+    void answerLanding(transport, message.call)
+      .then((reply) => {
+        if (!reply.ok && reply.status === 401) over(new CredentialRefused(reply.message));
+        if (child.connected) child.send({ t: "landed", id: message.id, reply } satisfies ToRunner);
+      })
+      .catch((error: unknown) => {
+        this.#log("warn", "A landing call could not be answered.", {
+          error: (error as Error)?.message ?? String(error),
+        });
+      });
   }
 
   /** Makes a call a script asked for, if it is one its own run may make, and answers it. */
@@ -1004,12 +1010,14 @@ export class Worker {
     const reply = (answer: ToRunner) => {
       if (child.connected) child.send(answer);
     };
-    if (!allowedCall(job, message.method, message.path)) {
+    // The path the worker sends is its own, built from the names in the one the script asked for.
+    const own = ownCall(job, message.method, message.path);
+    if (own === undefined) {
       reply({ t: "reply", id: message.id, error: "This call is not open to a script." });
       return;
     }
     // The attempt is the worker's to say, not the script's.
-    let path = message.path;
+    let path = own;
     let body = message.body;
     if (message.method === "GET") {
       const [base, query = ""] = path.split("?");
