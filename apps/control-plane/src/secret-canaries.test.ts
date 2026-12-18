@@ -528,7 +528,11 @@ function browser(app: TestApp) {
   };
 }
 
-/** Posts to the assistant and reads its stream to the end. */
+/**
+ * Posts to the assistant and reads its stream to the end. `said` is what the assistant wrote, its
+ * text events joined: the stream holds back the end of a text that could begin a secret's value
+ * until the next piece shows it does not, so one word can come in two events.
+ */
 async function ask(conversation: string, text: string) {
   const payload = JSON.stringify({ text, context: { area: "operate", workspaceId: dev } });
   const path = `/api/v1/tenants/${tenant}/assistant/conversations/${conversation}/messages`;
@@ -565,7 +569,15 @@ async function ask(conversation: string, text: string) {
     headers: answer.headers,
     body: answer.text,
   });
-  return answer;
+  const said = answer.text
+    .split("\n\n")
+    .filter((event) => event.split("\n").includes("event: text"))
+    .map((event) => {
+      const data = event.split("\n").find((line) => line.startsWith("data: "));
+      return data ? (JSON.parse(data.slice(6)).delta as string) : "";
+    })
+    .join("");
+  return { ...answer, said };
 }
 
 beforeAll(async () => {
@@ -934,7 +946,7 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
   });
 
   test("the assistant reads the runs, their logs and their output", async () => {
-    // A run of a flow's later step is read in a later change.
+    // A run of the flow's later step, given a secret by the step before, is read in the next test.
     const runs = ((await alice.get(`${ws(dev)}/runs?limit=200`)).body.items as Any[]).filter(
       (one) => one.script !== "leak/take",
     );
@@ -963,7 +975,44 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const answer = await ask(made.body.id, `What did the runs do? ${CONTROL}`);
     expect(answer.status).toBe(200);
-    expect(answer.text).toContain(CONTROL);
+    expect(answer.said).toContain(CONTROL);
+    await alice.get(`/tenants/${tenant}/assistant/conversations/${made.body.id}`);
+  });
+
+  test("a secret passed between steps under a plain key is masked in what the assistant sends", async () => {
+    // The step `give` returns the workspace's secret under the key `token`, and `take` is given it
+    // as its input. The key does not say it is a secret, so only its value can show it is one.
+    const runs = ((await alice.get(`${ws(dev)}/runs?limit=200`)).body.items as Any[]).filter(
+      (one) => one.script.endsWith("/take"),
+    );
+    const flowRuns = (await alice.get(`${ws(dev)}/flow-runs`)).body.items as Any[];
+    expect(runs.length).toBeGreaterThan(0);
+    expect(flowRuns.length).toBeGreaterThan(0);
+    turns.length = 0;
+    turns.push({
+      events: [
+        ...runs.map((one, index) => ({
+          type: "tool_call" as const,
+          id: `take-run-${index}`,
+          name: "read_run",
+          input: { runId: one.id },
+        })),
+        ...flowRuns.map((one, index) => ({
+          type: "tool_call" as const,
+          id: `take-${index}`,
+          name: "read_flow_run",
+          input: { flowRunId: one.id, step: "take" },
+        })),
+      ],
+    });
+    turns.push({ events: [{ type: "text", text: `Read the later steps. ${CONTROL}` }] });
+    const made = await alice.post(`/tenants/${tenant}/assistant/conversations`, {
+      workspaceId: dev,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const answer = await ask(made.body.id, `What was each later step given? ${CONTROL}`);
+    expect(answer.status).toBe(200);
+    expect(answer.said).toContain(CONTROL);
     await alice.get(`/tenants/${tenant}/assistant/conversations/${made.body.id}`);
   });
 
