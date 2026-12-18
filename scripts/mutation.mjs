@@ -92,7 +92,7 @@ export const MODULES = [
     what: "Approval links: who may use one, and until when",
     mutate: [`${CP}/kernel/flows/approval-links.ts`],
     tests: [`${CP}/approval-links.test.ts`, `${CP}/page-approvals.test.ts`],
-    floor: 76,
+    floor: 78,
   },
   {
     name: "access-lock",
@@ -121,7 +121,7 @@ export const MODULES = [
       // What an account of the instance may never do there, whatever its role says.
       `${CP}/instance-accounts.test.ts`,
     ],
-    floor: 77,
+    floor: 86,
   },
   {
     name: "data-gate",
@@ -147,7 +147,7 @@ export const MODULES = [
       // The claim a request is signed with, and an end user's scope.
       `${CP}/kernel/data/rows.test.ts`,
     ],
-    floor: 44,
+    floor: 85,
   },
   {
     name: "row-rules",
@@ -184,7 +184,7 @@ export const MODULES = [
     what: "The database's own sign-in and rules for row requests",
     mutate: ["packages/db/src/datastore.ts"],
     tests: ["packages/db/src/datastore.test.ts"],
-    floor: 50,
+    floor: 58,
   },
   {
     name: "sql-checker",
@@ -201,7 +201,7 @@ export const MODULES = [
       "packages/sql/src/extract.test.ts",
       "packages/sql/src/written.test.ts",
     ],
-    floor: 80,
+    floor: 82,
   },
   {
     name: "tenancy-tables",
@@ -224,7 +224,7 @@ export const MODULES = [
       `${CP}/kernel/tenancy/tar.test.ts`,
       `${CP}/portability.test.ts`,
     ],
-    floor: 76,
+    floor: 90,
   },
 ];
 
