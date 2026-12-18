@@ -145,12 +145,6 @@ const NOT_FOUND_IN_A: Record<string, string> = {
     "only the person who asked withdraws a request: to anyone else it is not there",
 };
 
-/** One case is handled separately. */
-const SEPARATELY = new Set([
-  "POST /api/v1/tenants/{t}/end-user-auth/sign-out",
-  "GET /api/v1/tenants/{t}/access/releases",
-]);
-
 /** The identifiers that are the same in every tenant: not an identifier of B's. */
 const CONSTANTS: Record<string, string> = {
   principalType: "member",
@@ -839,6 +833,8 @@ const REFUSED_BEFORE_THE_TENANT: Record<string, string> = {
 const OPEN_TO_ANYONE: Record<string, string> = {
   "GET /api/v1/tenants/{t}/session":
     "says who is calling, as the tenant's apps see them, and whether the tenant lets people sign up",
+  "POST /api/v1/tenants/{t}/end-user-auth/sign-out":
+    "ends the sign-in to the tenant's apps that the request carries: with none, there is nothing to end",
   "GET /api/v1/tenants/{t}/workspaces/{w}/terms":
     "what the workspace's words mean, each only to whoever may use what it describes",
 };
@@ -1009,15 +1005,13 @@ describe("every route answers another tenant's resource with 404", () => {
     // The list only shrinks: a route the test can now fill, or that is gone, is taken off.
     const stale = Object.keys(UNCOVERED).filter(
       (key) =>
-        !known.has(key) ||
-        !unfillable(operations.find((one) => one.key === key) as Operation) ||
-        [...SEPARATELY].includes(key),
+        !known.has(key) || !unfillable(operations.find((one) => one.key === key) as Operation),
     );
     expect(stale, "take these off UNCOVERED: the test can fill them now, or they are gone").toEqual(
       [],
     );
     const unfilled = operations
-      .filter((one) => !outside(one) && !(one.key in UNCOVERED) && !SEPARATELY.has(one.key))
+      .filter((one) => !outside(one) && !(one.key in UNCOVERED))
       .filter((one) =>
         one.slots.some((slot) => slot.startsWith("?") || valuesOf(a)[slot] === undefined),
       )
@@ -1112,7 +1106,5 @@ describe("every route answers another tenant's resource with 404", () => {
 
 /** The operations of the property this test can reach. */
 function covered(): Operation[] {
-  return operations.filter(
-    (one) => !outside(one) && !(one.key in UNCOVERED) && !SEPARATELY.has(one.key),
-  );
+  return operations.filter((one) => !outside(one) && !(one.key in UNCOVERED));
 }
