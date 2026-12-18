@@ -359,6 +359,47 @@ export async function startTestApp(
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;
 
+/** The password `tenantWith` gives each person it makes. */
+export const TENANT_PASSWORD = "a-good-long-password";
+
+/**
+ * A tenant, with these people as its tenant admins (directly), and a client signed in as each.
+ * The operator opens a grant to make them and closes it after, as an operator setting up a
+ * tenant would: the operator has no access to the tenant when it returns.
+ */
+export async function tenantWith(t: TestApp, slug: string, who: string[]) {
+  const roleId = (
+    await t.db
+      .selectFrom("role")
+      .select("id")
+      .where("builtin", "=", true)
+      .where("name", "=", "tenant_admin")
+      .executeTakeFirstOrThrow()
+  ).id;
+  const id = (await t.admin.post("/tenants", { slug, name: slug })).body.id as string;
+  const grant = await t.admin.post(`/tenants/${id}/access-grants`, { reason: "Setup", roleId });
+  const members: Record<string, string> = {};
+  for (const name of who) {
+    const made = await t.admin.post(`/tenants/${id}/members`, {
+      email: `${name}@${slug}.example`,
+      name,
+      password: TENANT_PASSWORD,
+    });
+    members[name] = made.body.id;
+    await t.admin.post(`/tenants/${id}/bindings`, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId,
+    });
+  }
+  await t.admin.delete(`/tenants/${id}/access-grants/${grant.body.id}`);
+  const clients: Record<string, Client> = {};
+  for (const name of who) {
+    clients[name] = await t.signIn(`${name}@${slug}.example`, TENANT_PASSWORD);
+  }
+  return { id, members, clients };
+}
+
 /** A tool as it is listed: by MCP, or to a provider for the assistant. */
 export interface ListedTool {
   name: string;

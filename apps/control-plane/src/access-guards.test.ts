@@ -6,7 +6,12 @@ import { recoverOperator } from "./kernel/bootstrap.js";
 import { createPasswordToken, setPasswordWithToken } from "./kernel/endusers.js";
 import { generateApiKey } from "./kernel/principal.js";
 import { StreamHub } from "./kernel/stream.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import {
+  type Client,
+  tenantWith as sharedTenantWith,
+  startTestApp,
+  type TestApp,
+} from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 
@@ -30,31 +35,7 @@ afterAll(async () => {
 });
 
 /** A tenant, with these people as its tenant admins (directly), and a client for each. */
-async function tenantWith(slug: string, who: string[]) {
-  const id = (await t.admin.post("/tenants", { slug, name: slug })).body.id as string;
-  const grant = await t.admin.post(`/tenants/${id}/access-grants`, {
-    reason: "Setup",
-    roleId: roles.tenant_admin,
-  });
-  const members: Record<string, string> = {};
-  for (const name of who) {
-    const made = await t.admin.post(`/tenants/${id}/members`, {
-      email: `${name}@${slug}.example`,
-      name,
-      password: PASSWORD,
-    });
-    members[name] = made.body.id;
-    await t.admin.post(`/tenants/${id}/bindings`, {
-      principalType: "member",
-      principalId: made.body.id,
-      roleId: roles.tenant_admin,
-    });
-  }
-  await t.admin.delete(`/tenants/${id}/access-grants/${grant.body.id}`);
-  const clients: Record<string, Client> = {};
-  for (const name of who) clients[name] = await t.signIn(`${name}@${slug}.example`, PASSWORD);
-  return { id, members, clients };
-}
+const tenantWith = (slug: string, who: string[]) => sharedTenantWith(t, slug, who);
 
 /** An operator account with the operator role, and a client signed in as them. */
 async function operator(name: string, app: TestApp = t) {
