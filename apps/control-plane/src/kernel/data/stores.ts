@@ -150,7 +150,12 @@ export class DataStores {
   /** Brings a store's row policies up to how who is asking is now told. Once, when it is opened. */
   async #upgraded(store: DataStore, writable = true): Promise<DataStore> {
     if (!writable) return store;
-    const changed = await upgradePolicies(store.owner, store.role);
+    const changed = await upgradePolicies(store.owner, store.role, (table, reason) =>
+      this.#log.warn(
+        { workspaceId: table.workspaceId, table: table.name },
+        `Table "${table.name}": ${reason}`,
+      ),
+    );
     if (changed > 0) this.#log.info({ tables: changed }, "row policies now read the signed claim");
     return store;
   }

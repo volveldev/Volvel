@@ -6,6 +6,7 @@ import {
   conditionOwnColumn,
   isEnumType,
   type OnDelete,
+  ROW_RULE_ATTRIBUTE_PATTERN,
   type RowRule,
   RULE_PATH_MAX_STEPS,
   rulePath,
@@ -765,6 +766,51 @@ const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** A text value in SQL written out by hand, for the body of a function. */
 const literalText = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
+const ATTRIBUTE_NAME = new RegExp(ROW_RULE_ATTRIBUTE_PATTERN);
+/**
+ * The name of the attribute a rule compares a column with, as the rule's schema allows it: a
+ * plain name. It is written into the policy and into a function's body, so a rule that names
+ * anything else is refused here, whoever compiles it.
+ */
+function attributeName(name: unknown): string {
+  if (typeof name !== "string" || !ATTRIBUTE_NAME.test(name)) {
+    throw badRequest(
+      "A row rule compares a column with an attribute whose name is not a plain name: lowercase letters, digits and _, starting with a letter.",
+    );
+  }
+  return name;
+}
+
+/**
+ * What is wrong, in words, with the parts of stored row rules that are written into SQL as text:
+ * the name of each attribute a rule compares with. Nothing when they are as a deploy checks them.
+ * Rules stored before they were checked are read with this before they are compiled again.
+ */
+export function storedRuleProblem(policy: unknown): string | undefined {
+  const { type, rules } = (policy ?? {}) as { type?: unknown; rules?: unknown };
+  if (type !== "rules") return undefined;
+  if (!Array.isArray(rules)) return "its rules are not a list";
+  for (const [index, rule] of rules.entries()) {
+    const when = (rule as { when?: unknown } | null)?.when;
+    if (typeof when !== "object" || when === null || !("equals" in when)) continue;
+    const name = (when.equals as { attribute?: unknown } | null)?.attribute;
+    if (typeof name !== "string" || !ATTRIBUTE_NAME.test(name)) {
+      return `rule ${index + 1} compares with an attribute whose name is not a plain name`;
+    }
+  }
+  return undefined;
+}
+
+/** The tag that opens and closes the body of a rule's function. */
+const BODY_TAG = "$rr$";
+/** The body of a rule's function between its tags, refused if it holds its own tag. */
+export function functionBody(text: string) {
+  if (text.includes(BODY_TAG)) {
+    throw new Error("A row rule's function could not be written.");
+  }
+  return sql.raw(`${BODY_TAG} ${text} ${BODY_TAG}`);
+}
+
 /**
  * The clause for a rule that reads a column of the row a reference points to, such as
  * `client.code`. The rows of the other table that match are found once for a statement, by a
@@ -836,7 +882,11 @@ async function throughReference(
   // attribute that rules read, shared by every rule that reads the same. A path of one step
   // past the reference keeps the name it was given before longer paths were taken.
   const kind =
-    "is" in when ? "principal" : "in" in when ? "groups" : `attr:${when.equals.attribute}`;
+    "is" in when
+      ? "principal"
+      : "in" in when
+        ? "groups"
+        : `attr:${attributeName(when.equals.attribute)}`;
   const first = passed[0] as { table: string; column: string };
   const name =
     passed.length === 1
@@ -866,11 +916,11 @@ async function throughReference(
       ? said("->> 'principal'")
       : "in" in when
         ? `${column} in (select jsonb_array_elements_text(coalesce(${claim} -> 'groups', '[]'::jsonb)))`
-        : said(`-> 'attrs' ->> ${literalText(when.equals.attribute)}`);
+        : said(`-> 'attrs' ->> ${literalText(attributeName(when.equals.attribute))}`);
   await sql`
     create or replace function ${fn}() returns setof uuid
     language sql stable security definer set search_path = pg_catalog, pg_temp
-    as ${sql.raw(`$rr$ select ${alias(0)}.id from ${from} where ${matches} $rr$`)}
+    as ${functionBody(`select ${alias(0)}.id from ${from} where ${matches}`)}
   `.execute(trx);
   await sql`revoke all on function ${fn}() from public`.execute(trx);
   await sql`grant execute on function ${fn}() to ${sql.id(role)}`.execute(trx);
@@ -948,6 +998,13 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
     const policy = table.policy as TablePolicy;
     if (policy.type !== "rules") continue;
     if (!policy.rules.some((rule) => rulePath(conditionColumn(rule.when) ?? "").through)) continue;
+    // Rules stored before they were checked, compiled again here, are named, not compiled.
+    const stored = storedRuleProblem(policy);
+    if (stored !== undefined) {
+      throw badRequest(
+        `The stored row rules of "${table.name}" are not valid: ${stored}. Deploy the table with valid rules.`,
+      );
+    }
     recompile.push(table);
     for (const problem of rulePathProblems(catalog, table, policy)) {
       refused.add(table.name);
@@ -1002,6 +1059,7 @@ function policyClauses(trx: Trx, role: string, schema: string, tableId: string) 
   const clause = async (rule: RowRule) => {
     const when = rule.when;
     if ("everyone" in when) return sql`true`;
+    if ("equals" in when) attributeName(when.equals.attribute);
     const path = rulePath(when.column);
     if (path.through !== undefined) {
       return throughReference(trx, role, schema, tableId, when.column, when);
@@ -1013,7 +1071,7 @@ function policyClauses(trx: Trx, role: string, schema: string, tableId: string) 
     }
     if ("in" in when) return sql`${column}::text in ${GROUPS}`;
     // An attribute no one has is empty, and equals no row's empty text.
-    const wanted = attribute(when.equals.attribute);
+    const wanted = attribute(attributeName(when.equals.attribute));
     return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
   };
   const any = async (rules: RowRule[]) =>
@@ -1121,7 +1179,12 @@ async function setPolicy(
  * after `pg_dump` is restored where the role did not exist. Run once for a database when
  * it is opened: after it, a policy trusts only the signed claim, and every table has one.
  */
-export async function upgradePolicies(owner: Db, role: string): Promise<number> {
+export async function upgradePolicies(
+  owner: Db,
+  role: string,
+  /** Told of each table whose stored rules are not valid, and so admit no rows. */
+  refused: (table: { workspaceId: string; name: string }, reason: string) => void = () => {},
+): Promise<number> {
   // Also those compiled before a request from no person was kept from owning a row: they
   // read who is asking, and lack the check that someone is.
   const old = await sql<{ schema: string; table: string; legacy: boolean; missing: boolean }>`
@@ -1156,11 +1219,31 @@ export async function upgradePolicies(owner: Db, role: string): Promise<number> 
       const workspaceId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
       const row = await trx
         .selectFrom("data_table")
-        .select(["id", "physical_name", "policy", "status"])
+        .select(["id", "name", "physical_name", "policy", "status"])
         .where("workspace_id", "=", workspaceId)
         .where("physical_name", "=", table)
         .executeTakeFirst();
       if (!row) continue;
+      // Rules stored before they were checked, and that a check now refuses, are not compiled:
+      // the table admits no rows until a deploy gives it rules that are valid. The other
+      // tables of the store go on as they are.
+      const problem = storedRuleProblem(row.policy);
+      if (problem !== undefined) {
+        const target = sql.id(schema, table);
+        for (const name of POLICY_NAMES) {
+          await sql`drop policy if exists ${sql.id(name)} on ${target}`.execute(trx);
+        }
+        await sql`alter table ${target} enable row level security`.execute(trx);
+        await sql`create policy rows on ${target} for all to ${sql.id(role)} using (false) with check (false)`.execute(
+          trx,
+        );
+        refused(
+          { workspaceId, name: row.name },
+          `Its stored row rules are not valid (${problem}), so it admits no rows. Deploy the table with valid rules to replace them.`,
+        );
+        done += 1;
+        continue;
+      }
       const kept = row.policy as TablePolicy;
       const asksWho =
         kept.type === "owner" ||

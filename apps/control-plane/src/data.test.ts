@@ -1,8 +1,13 @@
 import { type Kysely, type PlatformSchema, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
-import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { type Bundle, type BundleManifest, bundleDigest, type TablePolicy } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { upgradePolicies, workspaceSchema } from "./kernel/data/apply.js";
+import {
+  checkRulePaths,
+  derivedReadClause,
+  upgradePolicies,
+  workspaceSchema,
+} from "./kernel/data/apply.js";
 import { describeTable, findRows, withData } from "./kernel/data/rows.js";
 import { commitDataTransactions } from "./kernel/data/stores.js";
 import { deployBundle } from "./kernel/execution/deploy.js";
@@ -1926,5 +1931,140 @@ describe("tables restored without their policies (HOST-01)", () => {
     expect((await alice.get(`${ws(workspace)}/rows/shared`)).body.items).toHaveLength(1);
     expect((await alice.post(`${ws(workspace)}/rows/shared`, { label: "again" })).status).toBe(201);
     expect(await upgradePolicies(store.owner, store.role)).toBe(0);
+  });
+});
+
+describe("a table whose stored row rules are not valid", () => {
+  test("opening the store leaves that table admitting no rows, the others as they were, until a deploy", async () => {
+    const workspace = (
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: "stored-rules",
+        name: "Stored rules",
+        type: "dev",
+      })
+    ).body.id as string;
+    const byRegion = (attribute: string) =>
+      table(
+        "guarded",
+        { label: { type: "text" }, region: { type: "text" } },
+        {
+          policy: {
+            type: "rules",
+            rules: [
+              { allow: "write", when: { everyone: true } },
+              { allow: "read", when: { column: "region", equals: { attribute } } },
+            ],
+          },
+        },
+      );
+    const open = table("other", { label: { type: "text" } });
+    const first = await deploy(bundle([byRegion("region"), open], "first"), workspace);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    for (const name of ["guarded", "other"]) {
+      expect((await alice.post(`${ws(workspace)}/rows/${name}`, { label: "kept" })).status).toBe(
+        201,
+      );
+    }
+    // Rules stored before they were checked, and a policy to compile again when the store opens.
+    const schema = workspaceSchema(workspace);
+    await data
+      .updateTable("data_table")
+      .set({
+        policy: JSON.stringify({
+          type: "rules",
+          rules: [{ allow: "read", when: { column: "region", equals: { attribute: "a b" } } }],
+        }),
+      })
+      .where("workspace_id", "=", workspace)
+      .where("physical_name", "=", "t_guarded")
+      .execute();
+    for (const name of ["rows", "rows_read", "rows_insert", "rows_update", "rows_delete"]) {
+      await sql.raw(`drop policy if exists ${name} on "${schema}"."t_guarded"`).execute(data);
+    }
+
+    const store = await t.kernel.data.forTenant(tenant);
+    const told: { name: string; reason: string }[] = [];
+    expect(
+      await upgradePolicies(store.owner, store.role, (one, reason) =>
+        told.push({ name: one.name, reason }),
+      ),
+    ).toBe(1);
+    expect(told).toEqual([{ name: "guarded", reason: expect.stringContaining("admits no rows") }]);
+    expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(0);
+    expect((await alice.post(`${ws(workspace)}/rows/guarded`, { label: "no" })).status).not.toBe(
+      201,
+    );
+    expect((await alice.get(`${ws(workspace)}/rows/other`)).body.items).toHaveLength(1);
+
+    // A deploy of valid rules replaces them.
+    const again = await deploy(bundle([byRegion("team"), open], "again"), workspace);
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(1);
+    // Opened again, nothing is refused, and the deployed rules stay.
+    const later: string[] = [];
+    await upgradePolicies(store.owner, store.role, (one) => later.push(one.name));
+    expect(later).toEqual([]);
+    expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(1);
+  });
+});
+
+describe("a deploy over stored row rules that are not valid", () => {
+  test("the check of rule paths names the table, and a deploy of valid rules clears it", async () => {
+    const workspace = (
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: "stored-paths",
+        name: "Stored paths",
+        type: "dev",
+      })
+    ).body.id as string;
+    const clinics = table("clinics", { code: { type: "text" } });
+    const visits = (attribute: string) =>
+      table(
+        "visits",
+        { label: { type: "text" }, clinic: { type: "reference", references: "clinics" } },
+        {
+          policy: {
+            type: "rules",
+            rules: [{ allow: "read", when: { column: "clinic.code", equals: { attribute } } }],
+          },
+        },
+      );
+    const first = await deploy(bundle([clinics, visits("region")], "first"), workspace);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    await data
+      .updateTable("data_table")
+      .set({
+        policy: JSON.stringify({
+          type: "rules",
+          rules: [{ allow: "read", when: { column: "clinic.code", equals: { attribute: "a b" } } }],
+        }),
+      })
+      .where("workspace_id", "=", workspace)
+      .where("name", "=", "visits")
+      .execute();
+    const store = await t.kernel.data.forTenant(tenant);
+    await expect(
+      store.owner
+        .transaction()
+        .execute((trx) => checkRulePaths(trx as never, store.role, workspace)),
+    ).rejects.toThrow(/The stored row rules of "visits" are not valid/);
+    const again = await deploy(bundle([clinics, visits("team")], "again"), workspace);
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    await store.owner
+      .transaction()
+      .execute((trx) => checkRulePaths(trx as never, store.role, workspace));
+  });
+});
+
+describe("compiling a row policy", () => {
+  test("refuses a rule that names an attribute which is not a plain name, whoever compiles it", async () => {
+    const store = await t.kernel.data.forTenant(tenant);
+    const policy: TablePolicy = {
+      type: "rules",
+      rules: [{ allow: "read", when: { column: "owner_id", equals: { attribute: "a b" } } }],
+    };
+    await expect(
+      derivedReadClause(store.owner as never, store.role, workspaceSchema(dev), "t_any", policy),
+    ).rejects.toThrow(/plain name/);
   });
 });

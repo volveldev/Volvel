@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createModelRun, runModel } from "./kernel/data/model-run.js";
 import { settleModelJobs } from "./kernel/pipelines.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, NOT_PLAIN_NAMES, startTestApp, type TestApp } from "./testing.js";
 
 /**
  * A model's row rules checked as a person before they are deployed (#670): on Fernhill's
@@ -316,6 +316,23 @@ describe("checking a model's row rules as a person (#670)", () => {
     expect(column.status).toBe(400);
     expect(column.body.detail).toBe(`"clinics" is not a column of ${MODEL}.`);
   });
+
+  test.each(NOT_PLAIN_NAMES)(
+    "a row rule that compares with the attribute %j is refused, as a deploy refuses it",
+    async (attribute) => {
+      const checked = await checkAs(alice, {
+        rules: {
+          type: "rules",
+          rules: [{ allow: "read", when: { column: "clinic", equals: { attribute } } }],
+        },
+        as: northsider,
+      });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(400);
+      expect(checked.body.errors.length).toBeGreaterThan(0);
+      for (const issue of checked.body.errors)
+        expect(issue.field).toMatch(/^\/body\/rules\/rules\/0/);
+    },
+  );
 
   test("who to check as is said once; without data_all:read the check is refused, naming it", async () => {
     expect((await checkAs(alice, {})).status).toBe(400);

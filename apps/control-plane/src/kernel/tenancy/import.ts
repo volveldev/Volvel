@@ -1,13 +1,22 @@
 import { createHash } from "node:crypto";
 import { type FileHandle, open } from "node:fs/promises";
 import { isId, sql } from "@volvel/db";
-import { COLUMN_TYPES, MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import {
+  Bundle,
+  bundleDigest,
+  COLUMN_TYPES,
+  MODEL_KIND,
+  type ModelBody,
+  storedTablePolicySchema,
+  validateJson,
+} from "@volvel/manifest";
 import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
+import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
@@ -405,6 +414,26 @@ export async function inspectImport(
  * Brings an exported tenant into this instance as a new tenant. Either all of
  * it arrives or none of it does.
  */
+/**
+ * Whether a stored bundle's bytes are a bundle an upload would take: its shape, its digest, the
+ * digest its row says, and each table and model definition held to its kind's schema.
+ */
+function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
+  let bundle: Bundle;
+  try {
+    bundle = JSON.parse(bytes.toString("utf8")) as Bundle;
+  } catch {
+    return false;
+  }
+  if (validateJson(Bundle, bundle, "/body", true).length > 0) return false;
+  if (bundleDigest(bundle) !== bundle.digest || bundle.digest !== digest) return false;
+  return upgradeBundle(bundle).manifests.every(
+    (manifest) =>
+      (manifest.kind !== "table" && manifest.kind !== MODEL_KIND) ||
+      kernel.kinds.validateManifest(manifest).ok,
+  );
+}
+
 export async function importTenant(
   kernel: Kernel,
   actor: Actor,
@@ -547,6 +576,8 @@ export async function importTenant(
     };
     /** The object keys the loaded rows name. Only these may be in the archive. */
     const named = new Set<string>();
+    /** The object keys of the bundles the rows list, and the digest each row says it has. */
+    const bundleKeys = new Map<string, string>();
     const validate = (table: string, row: Record<string, unknown>) => {
       const wrong = (what: string) => refuse(`The export is refused: ${table} holds ${what}.`);
       if (hasColumn(table, "tenant_id") && row.tenant_id !== tenantId) {
@@ -569,6 +600,18 @@ export async function importTenant(
         if (row.linked_workspace_id != null && !workspaceIds.has(String(row.linked_workspace_id))) {
           throw wrong("a link to a workspace that is not in this export");
         }
+      }
+      // A table's or a model's definition is compiled into the workspace's tables and row rules,
+      // now and at each deploy: it is held to its kind's schema, as a deploy holds it.
+      if (table === "resource" && (row.kind === "table" || row.kind === MODEL_KIND)) {
+        const shape = kernel.kinds.validateManifest({
+          kind: row.kind,
+          schemaVersion: row.schema_version,
+          path: row.path,
+          ownership: row.ownership,
+          body: row.body,
+        });
+        if (!shape.ok) throw wrong("a table or model definition that is not valid");
       }
       if (table === "tenant_member" && !memberIds.has(String(row.member_id))) {
         throw wrong("a member the export does not list");
@@ -595,6 +638,9 @@ export async function importTenant(
         if (typeof key !== "string" || unsafeKey(key)) throw wrong("a stored file with a bad name");
         if (!ownKey(key)) throw wrong("a stored file that is not this tenant's own");
         named.add(key);
+      }
+      if (table === "bundle" && typeof row.storage_key === "string") {
+        bundleKeys.set(row.storage_key, String(row.digest));
       }
     };
 
@@ -838,6 +884,10 @@ export async function importTenant(
         if (typeof row.physical_name !== "string" || !IDENTIFIER.test(row.physical_name)) {
           throw refuse("The export is refused: a custom table has a name that is not allowed.");
         }
+        // Its row rules are compiled into SQL once its rows are in: held to the rules' schema.
+        if (validateJson(storedTablePolicySchema, row.policy, "/policy", true).length > 0) {
+          throw refuse("The export is refused: a custom table has row rules that are not valid.");
+        }
         tableKeys.add(`${row.workspace_id}/${row.physical_name}`);
       });
       await load(data, "data/catalog/data_column", sql.table("data_column") as never, (row) => {
@@ -933,6 +983,12 @@ export async function importTenant(
       const fresh: TarIndexEntry[] = [];
       for (const entry of incoming) {
         const key = entry.path.slice("objects/".length);
+        // A bundle is deployed again from what is stored: held to the shape an upload is, and
+        // its tables and models to their kinds' schemas, as a deploy holds them.
+        const digest = bundleKeys.get(key);
+        if (digest !== undefined && !validBundle(kernel, await tarRead(file, entry), digest)) {
+          throw refuse(`The export is refused: the bundle ${key} is not a valid bundle.`);
+        }
         const stored = await kernel.storage.get(key).catch(() => null);
         if (stored === null) fresh.push(entry);
         else if (!stored.equals(await tarRead(file, entry))) {

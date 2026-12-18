@@ -23,6 +23,12 @@ import { TELEMETRY_OFF } from "./kernel/telemetry.js";
 import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { MemoryObjectStore, type ObjectStore } from "./storage.js";
 
+/**
+ * Names a row rule may not compare a column with: a person's attribute is a plain name, lowercase
+ * letters, digits and _, starting with a letter, at most 63 characters.
+ */
+export const NOT_PLAIN_NAMES = ["a b", "Region", "1st", "o'neil", "a$b c", "a".repeat(64)];
+
 export const ADMIN = { email: "operator@example.com", password: "operator-password-1" };
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
