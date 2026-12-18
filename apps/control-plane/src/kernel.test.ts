@@ -1225,7 +1225,10 @@ describe("the write path", () => {
           route !== "POST /api/v1/tenants/:t/members/:memberId/password-link" &&
           route !== "POST /api/v1/members/:memberId/password-link" &&
           // An instance's service accounts and their keys are exercised, and their audit checked, in instance-accounts.test.ts.
-          !route.includes("/instance/service-accounts"),
+          !route.includes("/instance/service-accounts") &&
+          // A browser's report of a broken content security policy changes nothing: it is logged,
+          // and exercised in console-files.test.ts.
+          route !== "POST /api/v1/instance/policy-reports",
       ),
     ).toEqual([]);
   });
