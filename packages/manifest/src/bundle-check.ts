@@ -183,7 +183,15 @@ export type PlatformEventName = (typeof EVENT_LIST)[number]["name"];
  */
 export const CORE_PREFIX = "core/";
 
-const registry = registerPlatformKinds(new KindRegistry());
+// Compiled when first needed: the console imports this module for its helpers, and its content
+// security policy refuses the code Ajv makes (#892). Only a check of a bundle compiles.
+let platformRegistry: KindRegistry | undefined;
+const registry = {
+  validateManifest(manifest: unknown) {
+    platformRegistry ??= registerPlatformKinds(new KindRegistry());
+    return platformRegistry.validateManifest(manifest);
+  },
+};
 
 interface ScriptUses {
   connections?: string[];

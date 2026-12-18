@@ -28,13 +28,43 @@ The Settings reference has a section for each group.
 | Assistant | `ASSISTANT_MAX_STEPS` (20) and `ASSISTANT_TURN_SECONDS` (300), the most provider calls and seconds one reply may take; `ASSISTANT_AUTO_STEPS` (25), the most provider calls the assistant makes by itself on one task in Auto; `ASSISTANT_TRIM_AT` (40000), about how many tokens of tool results are sent back to the provider before the oldest are sent as a one-line note (what the chat keeps and shows is not changed); and `ASSISTANT_SCRIPTS_DIR`, for tests only: the assistant plays scripts from that folder in place of a provider. |
 | Retention | The six `RETENTION_` settings: [Retention](retention). |
 | Telemetry | The `OTEL_` settings and `METRICS_WORKSPACE_LABELS`. |
-| Network | `TRUSTED_PROXIES` (default `1`) and `EGRESS_ALLOW`. The hosts of the assistant's providers: see [The assistant's provider hosts](#the-assistants-provider-hosts). |
+| Network | `TRUSTED_PROXIES` (default `1`), `EGRESS_ALLOW` and `CONTENT_SECURITY_POLICY` (default `enforce`). The hosts of the assistant's providers: see [The assistant's provider hosts](#the-assistants-provider-hosts). The headers the console sends: see [The console's security headers](#the-consoles-security-headers). |
 | Files of the image | `CONSOLE_DIR` and `SCREENS_DIR`. The image sets both. |
 | Worker host | `VOLVEL_URL`, `VOLVEL_WORKER_TOKEN`, `WORKER_EGRESS_ALLOW` and `WORKER_SOURCE_ALLOW`. |
 
 ## The assistant's provider hosts
 
 The control plane calls the assistant's provider for a tenant that chose it, with that tenant's own API key: `api.anthropic.com` for Anthropic, `api.openai.com` for OpenAI and `generativelanguage.googleapis.com` for Google Gemini. These three hosts are fixed. The calls go through the same egress guard as webhooks and connectors, and a tenant can reach no other host this way. A tenant that has chosen no provider calls none. A tenant admin who tests a key sends it to its own provider, to check it. No conversation is sent while the assistant is off for the tenant, or for every tenant while `ASSISTANT_OFF` is `true`. A provider's key or base address set in the instance's environment (such as `ANTHROPIC_API_KEY`) is never read: the key is the tenant's.
+
+## The console's security headers
+
+A content security policy is a header that tells the browser what a page can load and run. Each page of the console has one:
+
+| Directive | What it allows |
+| --- | --- |
+| `script-src 'self' 'nonce-…'` | The console's own script files, and the inline scripts of that one page. Each answer has a new nonce (a random value). No `eval`. |
+| `style-src 'self' 'unsafe-inline'` | The console's stylesheet, and styles that the console's code sets as it draws. |
+| `img-src 'self' data: blob: https:` | Pictures from the instance, pictures that the console makes, and pictures at an https address, such as a picture in a doc. |
+| `connect-src 'self'`, `worker-src 'self'`, `font-src 'self' data:` | Requests, background workers and fonts from the instance only. |
+| `frame-src` | The instance's own addresses: `PUBLIC_URL` and `APPS_URL`. |
+| `frame-ancestors 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'` | No other site can show the console in a frame. No plugins. No `<base>` element. Forms go to the instance only. |
+
+`CONTENT_SECURITY_POLICY` sets what the browser does when a page breaks the policy:
+
+- With `enforce` (the default), the browser refuses what breaks the policy.
+- With `report-only`, the browser allows what breaks the script, style, picture and request rules, and only reports it. The rules for frames, plugins and `<base>` are refused in both modes.
+
+In both modes, the browser sends a report to `/api/v1/instance/policy-reports`. The instance writes each report to its log at the level `warn`, with the message "a page of the console broke its content security policy". The log entry has the page address without its query, the directive, and what was refused. The instance reads at most 16 KB of one report. It logs at most 30 reports a minute from one address, and 300 a minute in all.
+
+If a page of the console does not work and its log entries name the policy, set `CONTENT_SECURITY_POLICY=report-only` and restart the instance. Then report the log entries as a problem in Volvel.
+
+Every answer of the instance also has these headers, unless the route sets its own:
+
+- `X-Content-Type-Options: nosniff`.
+- `Referrer-Policy: strict-origin-when-cross-origin`.
+- `Strict-Transport-Security: max-age=31536000`, on the instance's own addresses, when `PUBLIC_URL` starts with `https:`.
+
+The pages of the console and of the documentation also have `Cross-Origin-Opener-Policy: same-origin`. Apps send headers of their own, as before.
 
 ## What the Compose file passes
 

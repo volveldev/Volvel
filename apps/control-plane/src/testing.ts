@@ -72,6 +72,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     consoleDir: undefined,
     screensDir: undefined,
     appsUrl: undefined,
+    contentSecurityPolicy: "enforce",
     mail: undefined,
     mailCaptureDir: undefined,
     assistantScriptsDir: undefined,

@@ -189,6 +189,8 @@ export const DOCS_ONLY_BUILT = new Set([
 
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
+  "apps/control-plane/src/console-files.test.ts":
+    "writes a console of its own into a temporary folder and serves it; console-policy.ts reads the page only from the folder it is given",
   "packages/cli/src/model-run.test.ts":
     "runs `volvel run <model>` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
   "packages/cli/src/sources.test.ts":

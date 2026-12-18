@@ -68,6 +68,7 @@ export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
       .header("x-robots-tag", "noindex")
       .header("referrer-policy", "same-origin")
       .header("content-security-policy", PRODUCT_DOCS_POLICY)
+      .header("cross-origin-opener-policy", "same-origin")
       // Answered from the instance's own build and branding: kept, but asked about each time.
       .header("cache-control", "public, no-cache");
     if (etag) reply.header("etag", etag);
