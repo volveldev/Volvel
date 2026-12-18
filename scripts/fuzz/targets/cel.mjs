@@ -6,12 +6,14 @@ import {
 import { hold, none, only, text, textLike } from "../harness.mjs";
 import seeds from "../seeds/cel.json" with { type: "json" };
 
-export const CEL_WORDS = `trigger steps item input now . ( ) [ ] { } , : ? ! - + * / % == != < <= > >= && || in
+export const CEL_WORDS =
+  `trigger steps item input now . ( ) [ ] { } , : ? ! - + * / % == != < <= > >= && || in
   true false null 1 0 -1 1.5 1e308 0x7fffffffffffffff 18446744073709551615u 'a' "b" '''c''' r'd' b'e'
   size has all exists exists_one map filter matches contains startsWith endsWith string int uint
   double bool bytes list map type duration timestamp optional.of optional.none .? orValue
-  dyn getField [[[[ (((( a.b.c.d .output steps.quote.output.total trigger.quantity \\ \\u0000 \\x`
-  .split(/\s+/);
+  dyn getField [[[[ (((( a.b.c.d .output steps.quote.output.total trigger.quantity \\ \\u0000 \\x`.split(
+    /\s+/,
+  );
 
 const QUOTE = {
   type: "object",
@@ -63,19 +65,23 @@ export default {
   instrument: ["packages/manifest/dist/", "@marcbachmann/cel-js/"],
   check(expression) {
     for (const expect of EXPECT) {
-      const result = only(none, () =>
-        checkExpression(expression, scope, expect ? { expect } : {}),
-      );
+      const result = only(none, () => checkExpression(expression, scope, expect ? { expect } : {}));
       for (const one of result.diagnostics) {
         hold(one.severity === "error" || one.severity === "warning", "a problem of no severity");
         hold(typeof one.message === "string" && one.message.length > 0, "a problem with no words");
         hold(
-          one.range.start >= 0 && one.range.start <= one.range.end && one.range.end <= Math.max(expression.length, 1),
-          () => `a problem at ${one.range.start}–${one.range.end}, outside the expression of ${expression.length}`,
+          one.range.start >= 0 &&
+            one.range.start <= one.range.end &&
+            one.range.end <= Math.max(expression.length, 1),
+          () =>
+            `a problem at ${one.range.start}–${one.range.end}, outside the expression of ${expression.length}`,
         );
       }
       if (expression.length > MAX_EXPRESSION_LENGTH) {
-        hold(result.diagnostics.some((one) => one.code === "too_long"), "a long expression was read");
+        hold(
+          result.diagnostics.some((one) => one.code === "too_long"),
+          "a long expression was read",
+        );
       }
     }
   },
