@@ -50,6 +50,7 @@ export class TenantGate {
       this.#waiting.set(tenantId, queue);
       const timer = setTimeout(() => {
         const at = queue.indexOf(admit);
+        // Stryker disable next-line ConditionalExpression,UnaryOperator: equivalent, a request whose timer runs is still in its queue (its turn clears the timer)
         if (at !== -1) queue.splice(at, 1);
         if (queue.length === 0) this.#waiting.delete(tenantId);
         reject(busy());
