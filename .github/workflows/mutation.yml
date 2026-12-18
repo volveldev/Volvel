@@ -1,0 +1,129 @@
+name: Mutation
+
+# Mutation testing of the modules that decide who may do what, keep tenants apart, seal secrets
+# and guard the network (scripts/mutation.mjs, CONTRIBUTING.md "Mutation testing"). A run takes
+# far longer than a pull request should wait, so it is not part of CI and never of "CI passed":
+#
+# - every Monday, every module, as far as its code or tests changed since the last run (each
+#   module's incremental file is kept in the cache);
+# - on a pull request labeled `mutation` or `full-ci`, the modules whose code or tests it changes
+#   (every module when it changes how they are run); on the release pull request, every module;
+# - by hand, for the modules named.
+#
+# Each module runs in a job of its own, side by side. A module whose score is below its floor
+# fails its job.
+on:
+  schedule:
+    - cron: "41 3 * * 1"
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: "Modules, comma separated (empty: every module)"
+        required: false
+        default: ""
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Which modules to run
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'mutation') ||
+      contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    outputs:
+      modules: ${{ steps.plan.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          MODULES: ${{ inputs.modules }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" != "changeset-release/main" ]; then
+            modules=$(node scripts/mutation.mjs plan --changed "origin/$BASE_REF")
+          elif [ -n "$MODULES" ]; then
+            modules=$(node -e 'console.log(JSON.stringify(process.argv[1].split(",").map((m) => m.trim()).filter(Boolean)))' "$MODULES")
+          else
+            modules=$(node scripts/mutation.mjs plan)
+          fi
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+          echo "Modules to run: $modules" >> "$GITHUB_STEP_SUMMARY"
+
+  mutation:
+    name: Mutation score (${{ matrix.module }})
+    needs: plan
+    if: needs.plan.outputs.modules != '' && needs.plan.outputs.modules != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.plan.outputs.modules) }}
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      MODULE: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The tests import the workspace's packages as built.
+      - run: pnpm exec tsc -b
+      # The module's last incremental file: only the mutants whose code or tests changed run again.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/mutation/incremental
+          key: mutation-${{ matrix.module }}-${{ github.run_id }}
+          restore-keys: mutation-${{ matrix.module }}-
+      - name: Mutation tests
+        run: pnpm mutation --module "$MODULE"
+      # Only runs of `main` keep their file for the next: a pull request's holds its own code.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        with:
+          path: reports/mutation/incremental
+          key: mutation-${{ matrix.module }}-${{ github.run_id }}
+      # The surviving mutants are in this report, and not in the log.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutation-report-${{ matrix.module }}
+          path: |
+            reports/mutation
+            !reports/mutation/incremental
+          if-no-files-found: ignore
+          retention-days: 14

@@ -233,6 +233,7 @@ const SYSTEM_COLUMNS = new Set(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoi
 
 /** The date and time keywords that are functions with no brackets. The rest name roles and schemas. */
 const ALLOWED_VALUE_FUNCTIONS =
+  // Stryker disable next-line Regex: equivalent, no other keyword holds one of these names
   /^SVFOP_(CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP|LOCALTIME|LOCALTIMESTAMP)(_N)?$/;
 
 const text = (value: unknown): string | undefined =>
@@ -380,6 +381,7 @@ class Walk {
       case "ColumnRef": {
         const fields = Array.isArray(body.fields) ? body.fields : [];
         const last = text(fields.at(-1));
+        // Stryker disable next-line all: equivalent, column() refuses a system column too
         if (last && SYSTEM_COLUMNS.has(last.toLowerCase())) {
           this.refuse(
             `"${literal(String(last))}" is a system column, which a query may not read.`,
@@ -472,6 +474,7 @@ class Walk {
         body,
       );
     }
+    // Stryker disable next-line all: equivalent, node() refuses a system column first
     if (last && SYSTEM_COLUMNS.has(last.toLowerCase())) {
       this.refuse(`"${last}" is a system column, which a query may not read.`, body);
     }
@@ -589,6 +592,9 @@ class Walk {
    * so one can never default, constrain or generate a value.
    */
   columnDefinition(body: Node): void {
+    // The parser gives a column of a column list only these fields, so no query reaches the
+    // refusal: it is kept for a parser that one day gives more.
+    // Stryker disable next-line all: no query the parser reads reaches it
     if (
       typeof body.colname !== "string" ||
       !isObject(body.typeName) ||
