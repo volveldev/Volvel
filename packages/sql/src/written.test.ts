@@ -171,15 +171,16 @@ describe("a query runs as the text that was checked", () => {
     await runsAsChecked((await check("select 1::pg_catalog.int4, 2::int, '3'::text")).sql);
   });
 
-  test("a keyword as a plain name where it is written without quotes is refused", async () => {
+  // pgsql-parser 18.4.9 wrote these names without their quotes, so they were refused. Since 18.4.11
+  // it keeps the quotes. Should a writer drop them again, the text no longer reads as the tree that
+  // was checked, and the query is refused (`keywordAsName`), never run.
+  test("a keyword as a name keeps its quotes when the query is written again", async () => {
     for (const sql of [
       `with "select" as (select 1 as n) select n from "select"`,
       `select 1 from loans window "order" as ()`,
       `select make_interval("from" => 1)`,
     ]) {
-      expect((await refused(sql)).message, sql).toMatch(
-        /is a word of SQL, so Postgres does not read it as a name/,
-      );
+      await runsAsChecked((await check(sql)).sql);
     }
   });
 
