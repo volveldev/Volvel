@@ -78,7 +78,9 @@ test("the images apply the base's security updates and carry no npm (#887)", () 
   // The build stages keep npm, which installs pnpm; the confine stage only compiles volvel-confine.
   const runtime = dockerfile
     .split(/^(?=FROM\s)/m)
-    .filter((stage) => /^FROM\s+node:\S+@sha256:/.test(stage) && !/\sAS\s+(build|confine)\b/i.test(stage));
+    .filter(
+      (stage) => /^FROM\s+node:\S+@sha256:/.test(stage) && !/\sAS\s+(build|confine)\b/i.test(stage),
+    );
   expect(runtime.length).toBe(2);
   for (const stage of runtime) {
     expect(stage).toMatch(/apt-get upgrade -y/);
