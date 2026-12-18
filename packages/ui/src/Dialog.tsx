@@ -203,7 +203,7 @@ export function Dialog({
               }`}
             >
               {description ? (
-                <Base.Description className="mt-0 mb-4 text-ink-muted">
+                <Base.Description className="mt-0 mb-4 text-ink-muted [overflow-wrap:anywhere]">
                   <CodeText>{description}</CodeText>
                 </Base.Description>
               ) : null}

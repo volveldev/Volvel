@@ -425,9 +425,10 @@ const toAuditEntry = (
   targetType: row.target_type,
   targetId: row.target_id,
   // A tenant that is gone is not in its table: its creation and its deletion kept its name.
+  // A database location is known by its name, which its entries keep in their details.
   targetLabel:
     nameOf(row.target_type, row.target_id) ??
-    (row.target_type === "tenant" &&
+    ((row.target_type === "tenant" || row.target_type === "database_location") &&
     typeof (row.details as { name?: unknown } | null)?.name === "string"
       ? (row.details as { name: string }).name
       : null),
