@@ -26,6 +26,7 @@ import {
   type DirectTable,
   describedColumnProblems,
   extractShape,
+  holdQuery,
   incrementalLookback,
   QueryRefused,
 } from "@volvel/sql";
@@ -399,9 +400,15 @@ export async function describeSelect(trx: Trx, select: string): Promise<Describe
 
 async function describedSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
   await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
-  // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
+  // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts),
+  // held whole in its place (`holdQuery`).
   await trx.executeQuery(
-    CompiledQuery.raw(`create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`),
+    CompiledQuery.raw(
+      await holdQuery(
+        select,
+        (query) => `create temporary view "${DESCRIBED}" as select * from (${query}) as vx_m`,
+      ),
+    ),
   );
   const described = await sql<DescribedColumn>`
     select a.attname::text as name, coalesce(bt.typname, t.typname)::text as type,

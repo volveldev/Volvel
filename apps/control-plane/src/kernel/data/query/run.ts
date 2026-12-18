@@ -1,5 +1,11 @@
 import { CompiledQuery, sql } from "@volvel/db";
-import { type CheckedQuery, checkQuery, QueryRefused } from "@volvel/sql";
+import {
+  type CheckedQuery,
+  checkQuery,
+  holdQuery,
+  QueryRefused,
+  type ToCheckAgain,
+} from "@volvel/sql";
 import { badRequest, HttpError } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
 import { type DataScope, withData } from "../rows.js";
@@ -38,7 +44,8 @@ export interface QueryRequest {
   workspaceId: string;
   /** Who is asking, as a row read would be told. */
   scope: DataScope;
-  text: string;
+  /** Checked whole here before it runs: a tenant's text, or `ToCheckAgain`. */
+  text: string | ToCheckAgain;
   parameters?: unknown[];
   limit?: number;
   /** Rows to skip, to read a page after the first. */
@@ -153,7 +160,7 @@ export async function checkFor(
   kernel: Kernel,
   tenantId: string,
   workspaceId: string,
-  text: string,
+  text: string | ToCheckAgain,
 ): Promise<
   CheckedQuery & { resources: Map<string, { resourceId: string | null }>; views: QueryTables }
 > {
@@ -203,6 +210,32 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
   );
   const limit = Math.min(Math.max(request.limit ?? QUERY_ROWS.default, 1), QUERY_ROWS.most);
   const timeoutMs = kernel.config.limits.sqlStatementTimeoutMs;
+  const offset = Math.max(Math.trunc(request.offset ?? 0), 0);
+  // Each row comes back as JSON text written by Postgres, which keeps the columns in order (and
+  // those of one name), and says a number as a number and a date as text. The text is read here,
+  // not by the driver, which would make an object of it and reorder its keys. One row more than
+  // is wanted is read, to know whether there were more. The database adds up the rows' sizes as
+  // it goes and sends nothing of a row once what came before it has reached the most a result may
+  // weigh (QUERY_BYTES), so the control plane never holds more than that of one result. With no
+  // rows there is still a result with columns: one row of nothing (`shape`) says which. Each is
+  // read again before it runs, to hold the checked query whole in its place (`holdQuery`).
+  let rowsText: string;
+  let shapeText: string;
+  try {
+    rowsText = await holdQuery(
+      checked.sql,
+      (query) =>
+        `select case when vx_c <= ${QUERY_BYTES} then vx_t end as r, vx_c > ${QUERY_BYTES} as over from (select vx_t, vx_n, sum(octet_length(vx_t)) over (order by vx_n rows between unbounded preceding and current row) as vx_c from (select row_to_json(vx_q)::text as vx_t, row_number() over () as vx_n from (${query}) as vx_q offset ${offset} limit ${limit + 1}) as vx_a) as vx_b order by vx_n`,
+    );
+    shapeText = await holdQuery(
+      checked.sql,
+      (query) =>
+        `select row_to_json(vx_a)::text as r from (select vx_q.* from (select 1) as vx_one left join (${query}) as vx_q on false) as vx_a limit 1`,
+    );
+  } catch (error) {
+    if (error instanceof QueryRefused) throw refusal(error);
+    throw error;
+  }
 
   const found = await reading(() =>
     withData(
@@ -213,18 +246,8 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
         // Nothing here can write, whatever got this far; and a name means Postgres's own, nobody else's.
         await sql`set transaction read only`.execute(trx);
         await sql`select set_config('search_path', 'pg_catalog', true)`.execute(trx);
-        // Each row comes back as JSON text written by Postgres, which keeps the columns in order
-        // (and those of one name), and says a number as a number and a date as text. The text is
-        // read here, not by the driver, which would make an object of it and reorder its keys.
-        // One row more than is wanted is read, to know whether there were more. The database adds
-        // up the rows' sizes as it goes and sends nothing of a row once what came before it has
-        // reached the most a result may weigh (QUERY_BYTES), so the control plane never holds
-        // more than that of one result.
         const fetched = await trx.executeQuery<{ r: string | null; over: boolean }>(
-          CompiledQuery.raw(
-            `select case when vx_c <= ${QUERY_BYTES} then vx_t end as r, vx_c > ${QUERY_BYTES} as over from (select vx_t, vx_n, sum(octet_length(vx_t)) over (order by vx_n rows between unbounded preceding and current row) as vx_c from (select row_to_json(vx_q)::text as vx_t, row_number() over () as vx_n from (${checked.sql}) as vx_q offset ${Math.max(Math.trunc(request.offset ?? 0), 0)} limit ${limit + 1}) as vx_a) as vx_b order by vx_n`,
-            given,
-          ),
+          CompiledQuery.raw(rowsText, given),
         );
         if (fetched.rows[0]?.over) {
           throw new HttpError(
@@ -238,13 +261,7 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
           .filter((row) => !row.over)
           .map((row) => readColumns(row.r as string));
         if (rows.length > 0) return { rows, names: undefined, cut };
-        // With no rows there is still a result with columns: one row of nothing says which.
-        const shape = await trx.executeQuery<{ r: string }>(
-          CompiledQuery.raw(
-            `select row_to_json(vx_a)::text as r from (select vx_q.* from (select 1) as vx_one left join (${checked.sql}) as vx_q on false) as vx_a limit 1`,
-            given,
-          ),
-        );
+        const shape = await trx.executeQuery<{ r: string }>(CompiledQuery.raw(shapeText, given));
         return {
           rows,
           cut,

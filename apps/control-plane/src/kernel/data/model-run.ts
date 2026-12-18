@@ -19,7 +19,13 @@ import {
   type ModelTest,
   type ModelWriteMode,
 } from "@volvel/manifest";
-import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
+import {
+  type CheckedQuery,
+  holdQuery,
+  incrementalLookback,
+  type Lookback,
+  QueryRefused,
+} from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import {
   firstKeptDay,
@@ -661,13 +667,18 @@ async function prepare(
   // incremental run's window is the platform's: over a column of the catalog, quoted, with its
   // bounds bound as `$1` and `$2`, never written into the text (decision 0019 §2). It goes before
   // the cap, which counts the window's rows. One row past the most is read, to know there were
-  // more, and nothing after it.
-  const selectOf = (window?: { by: WrittenColumn; upper: boolean }) => {
-    if (!window) return `select * from (${select}) as vx_q`;
-    const by = `vx_q.${q(window.by.name)}`;
-    const upper = window.upper ? ` and ${by} < $2::${window.by.type}` : "";
-    return `select * from (${select}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
-  };
+  // more, and nothing after it. The SELECT is held whole in its place (`holdQuery`).
+  const selectOf = (window?: { by: WrittenColumn; upper: boolean }) =>
+    holdQuery(select, (query) => {
+      if (!window) return `select * from (${query}) as vx_q`;
+      const by = `vx_q.${q(window.by.name)}`;
+      const upper = window.upper ? ` and ${by} < $2::${window.by.type}` : "";
+      return `select * from (${query}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
+    }).catch((error) => {
+      if (error instanceof QueryRefused) throw new RunStopped("failed", "refused", error.message);
+      throw error;
+    });
+  const whole = await selectOf();
   // A history's columns and how it keeps versions: a full read closes the keys it no longer
   // gives, a window never does (decision 0020 §6).
   const kept = mode === "history" ? historyOf(body, every, columns, key) : undefined;
@@ -692,8 +703,8 @@ async function prepare(
     }
     return insert;
   };
-  const insert = insertOf(selectOf());
-  const history = historyFor(selectOf(), false)?.history;
+  const insert = insertOf(whole);
+  const history = historyFor(whole, false)?.history;
   const statement = mode === "replace" ? `delete from ${target};\n${insert};` : `${insert};`;
 
   const by = body.incremental
@@ -737,13 +748,13 @@ async function prepare(
       mode === "replace"
         ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}${slice ? ` and ${q(column.physical)} < $2::${column.type}` : ""}`
         : undefined;
-    const windowInsert = insertOf(selectOf(), true);
-    const windowHistory = historyFor(selectOf(), true)?.history;
+    const windowInsert = insertOf(whole, true);
+    const windowHistory = historyFor(whole, true)?.history;
     incremental = {
       by: column,
       lookback,
       insert: windowInsert,
-      select: selectOf(),
+      select: whole,
       ...(remove ? { remove } : {}),
       ...(windowHistory ? { history: windowHistory } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
@@ -761,7 +772,7 @@ async function prepare(
     }
     // An integer has no upper bound: the statement's snapshot is one (decision 0019 §2).
     const upper = lookback.type !== "integer";
-    const windowed = selectOf({ by: column, upper });
+    const windowed = await selectOf({ by: column, upper });
     const windowInsert = insertOf(windowed, true);
     const windowHistory = historyFor(windowed, true)?.history;
     const remove =
@@ -1836,7 +1847,18 @@ async function runTest(
     // As JSON text, which keeps the columns in the order the SELECT gives them.
     const found = await trx.executeQuery<{ n: string; row: string }>(
       CompiledQuery.raw(
-        `select count(*) over () as n, row_to_json(vx_s)::text as row from (${checked.sql}) as vx_s limit ${MODEL_SQL_TEST_SAMPLE}`,
+        await holdQuery(
+          checked.sql,
+          (query) =>
+            `select count(*) over () as n, row_to_json(vx_s)::text as row from (${query}) as vx_s limit ${MODEL_SQL_TEST_SAMPLE}`,
+        ).catch((error) => {
+          if (!(error instanceof QueryRefused)) throw error;
+          throw new RunStopped(
+            "failed",
+            "test_invalid",
+            `The test "${test.name}": ${error.message}`,
+          );
+        }),
       ),
     );
     const failing = Number(found.rows[0]?.n ?? 0);

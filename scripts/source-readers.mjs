@@ -117,6 +117,8 @@ export const WHEN = {
     "apps/control-plane/src/routes/",
     "apps/control-plane/src/kernel/authorize.ts",
   ],
+  // Reads its set of queries, a fixture beside the package's source.
+  "packages/sql/src/written.test.ts": ["packages/sql/test/"],
   // Imported by a URL Vitest cannot follow.
   "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
   "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],

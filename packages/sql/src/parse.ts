@@ -6,7 +6,8 @@ import { ALLOWED_FUNCTIONS, ALLOWED_TYPES, WHOLE_ROW_FUNCTIONS } from "./allowed
  * Reads SQL that someone typed and says whether it may run (Decision 0003,
  * guards 1 and 2). The text is parsed by Postgres's own parser, the tree is
  * walked, and the SQL that runs is written again from the tree: only what was
- * found and allowed reaches the database, never the text as typed.
+ * found and allowed reaches the database, never the text as typed. That text is read again, and
+ * runs only when it reads as the tree that was checked: a query runs as the text that was checked.
  *
  * What is allowed is listed, and anything else is refused: one `SELECT`, over
  * this workspace's tables and the names the query defines itself, calling
@@ -79,6 +80,11 @@ export interface QueryScope {
    * names are in place. What is written again is then for reading, not running.
    */
   anyTable?: boolean;
+  /**
+   * Leave each table named as the query names it, not as its view: for SQL the platform's own
+   * SQL holds, which is then checked again whole, as `writtenAgain` writes it.
+   */
+  asNamed?: boolean;
   /**
    * For a model (decision 0012, section 2): the tables to read where their rows are, not through
    * their views. Each table named here is written again as a subselect over the table itself,
@@ -220,6 +226,9 @@ const FUNCTION_COLUMNS: Record<string, readonly string[]> = {
   json_array_elements_text: ["value"],
 };
 
+/** A name Postgres reads as itself without quotes: lower-case letters, digits and `_`. */
+const PLAIN_NAME = /^[a-z_][a-z0-9_]*$/;
+
 const SYSTEM_COLUMNS = new Set(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"]);
 
 /** The date and time keywords that are functions with no brackets. The rest name roles and schemas. */
@@ -274,6 +283,8 @@ class Walk {
    * by. A name given more than once keeps only the columns every one of them has.
    */
   readonly functionRows = new Map<string, Set<string>>();
+  /** The names the SQL is written again with without quotes (`plainName`). */
+  readonly bareNames: string[] = [];
   readonly #source: string;
   readonly #scope: QueryScope;
 
@@ -331,6 +342,29 @@ class Walk {
       case "SelectStmt":
         this.select(body, defined);
         return;
+      // The names the SQL is written again with as they are, without quotes: each is a plain name.
+      case "CommonTableExpr":
+        this.plainName(body.ctename, "A WITH query's name", body);
+        break;
+      case "WindowDef":
+        this.plainName(body.name, "A window's name", body);
+        this.plainName(body.refname, "A window's name", body);
+        break;
+      case "JoinExpr":
+        this.plainName(
+          isObject(body.alias) ? body.alias.aliasname : undefined,
+          "A join's name",
+          body,
+        );
+        this.plainName(
+          isObject(body.join_using_alias) ? body.join_using_alias.aliasname : undefined,
+          "A join's name",
+          body,
+        );
+        break;
+      case "NamedArgExpr":
+        this.plainName(body.name, "An argument's name", body);
+        break;
       case "RangeVar":
         this.relation(body, defined);
         break;
@@ -390,6 +424,22 @@ class Walk {
         break;
     }
     for (const [field, held] of Object.entries(body)) this.value(held, defined, field);
+  }
+
+  /**
+   * A name the SQL is written again with as it is, without quotes (a WITH query's, a window's, a
+   * join's, an argument's): lower-case letters, digits and `_`, so that Postgres reads it as the
+   * name it is. Absent is no name.
+   */
+  plainName(name: unknown, what: string, body: Node): void {
+    if (name === undefined || name === null || name === "") return;
+    if (typeof name === "string") this.bareNames.push(name);
+    if (typeof name !== "string" || !PLAIN_NAME.test(name)) {
+      this.refuse(
+        `${what} is written with lower-case letters, digits and _, such as recent_loans, without quotes.`,
+        body,
+      );
+    }
   }
 
   /** An operator named with a schema, as OPERATOR(pg_catalog.+), is Postgres's own or nothing. */
@@ -500,7 +550,7 @@ class Walk {
     // Read where its rows are: the node is written again as a subselect, once the walk is done.
     if (direct) this.direct.set(body, direct);
     // The view has the table's name, so the rest of the query calls it what it wrote.
-    else body.schemaname = this.#scope.schema;
+    else if (!this.#scope.asNamed) body.schemaname = this.#scope.schema;
   }
 
   call(body: Node): void {
@@ -553,7 +603,8 @@ class Walk {
 
   type(body: Node): void {
     const names = (Array.isArray(body.names) ? body.names : []).map(text);
-    const name = names.at(-1)?.toLowerCase();
+    // As written: a type's name after pg_catalog is written again without quotes.
+    const name = names.at(-1);
     if (!name || names.length > 2 || (names.length === 2 && names[0] !== "pg_catalog")) {
       this.refuse("A type may not be named with a schema.", body);
     }
@@ -563,8 +614,27 @@ class Walk {
   }
 }
 
+/**
+ * SQL that is checked again, whole, before anything runs it: what `writtenAgain` writes, and the
+ * platform's SQL `holdQuery` puts around it. Its text can name any table, since it was checked
+ * with any table allowed, so it goes to `runQuery` or `checkQuery`, never straight to the
+ * database. It is an object, not a string, so that nothing that runs a string takes it without a
+ * deliberate step (`textToCheck`).
+ */
+export interface ToCheckAgain {
+  readonly toCheckAgain: string;
+}
+
+/** The text of SQL to check: for `checkQuery` and the code that calls it, not for the database. */
+export const textToCheck = (sql: string | ToCheckAgain): string =>
+  typeof sql === "string" ? sql : sql.toCheckAgain;
+
 /** Checks a query and writes it again to read the workspace's views. Throws `QueryRefused`. */
-export async function checkQuery(source: string, scope: QueryScope): Promise<CheckedQuery> {
+export async function checkQuery(
+  text: string | ToCheckAgain,
+  scope: QueryScope,
+): Promise<CheckedQuery> {
+  const source = textToCheck(text);
   if (source.trim() === "") throw new QueryRefused("There is no query.");
   let tree: { stmts?: { stmt?: Node }[] };
   try {
@@ -598,13 +668,158 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
   functionRows(statement, walk);
   walk.value(statement, new Set(scope.defined ?? []));
   if (walk.direct.size > 0) await readDirectly(statement, walk.direct);
+  // Written without the semicolon the text may end with: the parser keeps a length for a statement
+  // that ends in one, and the writer then gives the semicolon back (`select 1;` is written
+  // `SELECT 1;`), which would end the platform's SQL around it.
+  delete (statements[0] as { stmt_len?: number }).stmt_len;
+  const sql = await deparse(tree as Parameters<typeof deparse>[0]);
+  // What runs is this text, so it is read again: alone, and in brackets as the platform's own SQL
+  // holds it. It must give the tree that was checked, or it does not run.
+  const again = await readAgain(sql);
+  if (again === undefined || shape(again) !== shape(statement)) {
+    // A word of SQL given as a name where it is written without quotes is read as the word.
+    for (const name of walk.bareNames) {
+      if (!(await readsAsName(name))) throw new QueryRefused(keywordAsName(name));
+    }
+    throw new QueryRefused(NOT_THE_SAME);
+  }
+  await holdQuery(sql, (query) => `select * from (${query}) as vx_q`);
   return {
-    sql: await deparse(tree as Parameters<typeof deparse>[0]),
+    sql,
     tables: [...walk.tables].sort(),
     reads: walk.reads,
     parameters: walk.parameters,
     ...(columns ? { columns } : {}),
   };
+}
+
+/**
+ * The query as it is written again from its tree, naming its tables as it names them, with its
+ * comments and spacing gone: for SQL the platform writes around a query before the whole is
+ * checked, so that nothing at the query's end (a `-- note`) is read as part of what follows it.
+ * Its tables are not checked here, so the result goes to `runQuery` or `checkQuery`, never
+ * straight to the database (`ToCheckAgain`). Throws `QueryRefused`.
+ */
+export async function writtenAgain(
+  source: string | ToCheckAgain,
+  options: { defined?: ReadonlySet<string> } = {},
+): Promise<ToCheckAgain> {
+  const checked = await checkQuery(source, {
+    schema: "",
+    tables: new Set(),
+    anyTable: true,
+    asNamed: true,
+    ...(options.defined ? { defined: options.defined } : {}),
+  });
+  return { toCheckAgain: checked.sql };
+}
+
+const NOT_THE_SAME =
+  "Volvel writes a query again from what it read, and this query does not read the same once it is written again, so it does not run. Write it in another way.";
+
+const NOT_HELD =
+  "This query does not end where its text ends, so it cannot run inside the SQL Volvel puts around it. Close each comment and bracket, and write one statement.";
+
+const keywordAsName = (name: string) =>
+  `"${name}" is a word of SQL, so Postgres does not read it as a name in this place. Use another name, such as ${name}_1.`;
+
+/** Whether Postgres reads a plain name as itself where a WITH query is named, or as a word of SQL. */
+async function readsAsName(name: string): Promise<boolean> {
+  const read = await readAgain(`with ${name} as (select 1) select 1`);
+  const ctes = isObject(read) && isObject(read.SelectStmt) ? read.SelectStmt.withClause : undefined;
+  const first = isObject(ctes) && Array.isArray(ctes.ctes) ? ctes.ctes[0] : undefined;
+  return (
+    isObject(first) && isObject(first.CommonTableExpr) && first.CommonTableExpr.ctename === name
+  );
+}
+
+const PLACES = new Set([
+  "location",
+  "stmt_location",
+  "stmt_len",
+  "list_start",
+  "list_end",
+  "rexpr_list_start",
+  "rexpr_list_end",
+  "name_location",
+]);
+
+/**
+ * A tree as JSON, its keys in order and without the places in the text the parser gives: two
+ * texts that say the same give the same.
+ */
+function shape(value: unknown): string {
+  return JSON.stringify(value, (_, held) =>
+    isObject(held)
+      ? Object.fromEntries(
+          Object.keys(held)
+            .filter((key) => !PLACES.has(key))
+            .sort()
+            .map((key) => [key, held[key]]),
+        )
+      : held,
+  );
+}
+
+/** The one statement a text holds, or nothing when it holds none, several, or is not SQL. */
+async function readAgain(sql: string): Promise<Node | undefined> {
+  try {
+    const tree = (await parse(sql)) as { stmts?: { stmt?: Node }[] };
+    const statements = tree.stmts ?? [];
+    return statements.length === 1 && isObject(statements[0]?.stmt)
+      ? statements[0].stmt
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Holds the place of a query in the platform's own SQL, to read that SQL without it. */
+const HELD = "select 'vx_held_query' as vx_held_query";
+
+/**
+ * The platform's own SQL around a query that was checked (`CheckedQuery.sql`), as `around` writes
+ * it, read again before it runs: it must be the platform's SQL, read without the query, with the
+ * query's own tree in the one place the query is. So the query is read whole where it is put, and
+ * nothing of it is read as the platform's SQL. Throws `QueryRefused` when it is not.
+ *
+ * This holds the query, and only the query. Every other value `around` writes into the SQL must
+ * be quoted (an identifier in double quotes with `"` doubled, a value as a `$n` parameter or a
+ * literal with `'` doubled) or come from a fixed map of the platform's own words, such as a
+ * direction or a type: `around` is called twice, and SQL it is given in any other way is read as
+ * the platform's in both.
+ */
+export async function holdQuery(
+  sql: ToCheckAgain,
+  around: (query: string) => string,
+): Promise<ToCheckAgain>;
+export async function holdQuery(sql: string, around: (query: string) => string): Promise<string>;
+export async function holdQuery(
+  given: string | ToCheckAgain,
+  around: (query: string) => string,
+): Promise<string | ToCheckAgain> {
+  const sql = textToCheck(given);
+  const query = await readAgain(sql);
+  const held = await readAgain(HELD);
+  if (query === undefined || held === undefined) throw new QueryRefused(NOT_HELD);
+  const written = around(sql);
+  const [whole, without] = await Promise.all([parseWhole(written), parseWhole(around(HELD))]);
+  const place = shape(held);
+  const parts = without?.split(place);
+  if (whole === undefined || parts === undefined || parts.length !== 2) {
+    throw new QueryRefused(NOT_HELD);
+  }
+  if (whole !== parts.join(shape(query))) throw new QueryRefused(NOT_HELD);
+  return typeof given === "string" ? written : { toCheckAgain: written };
+}
+
+/** A text's statements as JSON, as `shape` writes them, or nothing when it is not SQL. */
+async function parseWhole(sql: string): Promise<string | undefined> {
+  try {
+    return shape(((await parse(sql)) as { stmts?: unknown[] }).stmts ?? []);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

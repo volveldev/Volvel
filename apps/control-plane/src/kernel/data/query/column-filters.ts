@@ -1,4 +1,5 @@
 import type { VisualCondition } from "@volvel/manifest";
+import { holdQuery, type ToCheckAgain, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter } from "@volvel/widgets";
 import { dayAfter, isDay } from "./filters.js";
 
@@ -24,14 +25,16 @@ const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /**
  * A saved query's SQL with its result filtered: `select * from (<query>) where …`, each value a
  * parameter after the query's own `needs`. Its own parameters are padded to `needs` with nulls,
- * as a read pads them.
+ * as a read pads them. The query is written again from its tree first (`writtenAgain`), and held
+ * whole in its place (`holdQuery`), so that its own end, such as a `-- note`, ends with it. Throws
+ * `QueryRefused`.
  */
-export function filteredSql(
-  text: string,
+export async function filteredSql(
+  text: string | ToCheckAgain,
   needs: number,
   parameters: readonly unknown[],
   filters: readonly ColumnFilter[],
-): { text: string; parameters: unknown[] } {
+): Promise<{ text: ToCheckAgain; parameters: unknown[] }> {
   const values: unknown[] = Array.from({ length: needs }, (_, at) => parameters[at] ?? null);
   const bind = (value: unknown) => {
     values.push(value);
@@ -67,10 +70,12 @@ export function filteredSql(
     }
     return "true";
   });
-  // A query's own end (a semicolon) is no part of it here.
-  const inner = text.trim().replace(/;\s*$/, "");
+  const conditions = where.join(" and ");
   return {
-    text: `select * from (${inner}) as vx_f where ${where.join(" and ")}`,
+    text: await holdQuery(
+      await writtenAgain(text),
+      (query) => `select * from (${query}) as vx_f where ${conditions}`,
+    ),
     parameters: values,
   };
 }
