@@ -5,7 +5,8 @@
 //
 // What must run alone changes the whole instance (its branding, its logo, its identity providers).
 // Given a second instance in E2E_ALONE_URL, it runs there at the same time as the rest, with
-// E2E_ALONE_SOURCE_URL as that instance's own database for E2E_SOURCE_URL; without one, it runs
+// E2E_ALONE_SOURCE_URL as that instance's own database for E2E_SOURCE_URL, and E2E_ALONE_MAIL_DIR
+// as the folder where it keeps its mail for E2E_MAIL_DIR; without one, it runs
 // after the rest, on the same instance. The second instance must sign its operator in with the
 // same E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD, and run on a port Keycloak's test realm sends
 // sign-ins back to (8080 or 8090, deploy/compose/keycloak/acme-realm.json).
@@ -38,6 +39,7 @@ const aloneEnv = {
         ...(process.env.E2E_ALONE_SOURCE_URL
           ? { E2E_SOURCE_URL: process.env.E2E_ALONE_SOURCE_URL }
           : {}),
+        ...(process.env.E2E_ALONE_MAIL_DIR ? { E2E_MAIL_DIR: process.env.E2E_ALONE_MAIL_DIR } : {}),
       }
     : {}),
 };

@@ -753,7 +753,8 @@ jobs:
             docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d --wait mysql mssql
           fi
           cd examples/fernhill
-          XDG_CONFIG_HOME="$RUNNER_TEMP/xdg" VOLVEL_URL=http://localhost:8080 node setup/setup.mjs
+          # The instance keeps its mail in /tmp/vx-mail: the seed reads invitations from there.
+          MAIL_CAPTURE_DIR=/tmp/vx-mail XDG_CONFIG_HOME="$RUNNER_TEMP/xdg" VOLVEL_URL=http://localhost:8080 node setup/setup.mjs
       - name: The browser is installed
         run: |
           while [ ! -f "$RUNNER_TEMP/browser.status" ]; do sleep 2; done

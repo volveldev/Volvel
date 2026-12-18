@@ -230,11 +230,23 @@ async function uploadFiles(as: Client, base: string) {
   }
 }
 
+/**
+ * The link an invitation or a reset gave: handed back where no mail went, and otherwise read from
+ * the newest mail sent to `to`, as only the person has it.
+ */
+function linkFrom(made: { url: string | null }, to: string): string {
+  if (made.url) return made.url;
+  const sent = [...mail].reverse().find((one) => one.to === to.toLowerCase());
+  const link = /http\S+/.exec(sent?.text ?? "")?.[0];
+  if (!link) throw new Error(`No link was handed back, and no mail to ${to} holds one.`);
+  return link;
+}
+
 /** Makes an end user and sets their password through the invitation, as the person would. */
 async function endUser(app: TestApp, as: Client, of: string, slug: string, email: string) {
   const created = await as.post(`/tenants/${of}/end-users`, { email, name: email.split("@")[0] });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const link = new URL(created.body.invitation.url);
+  const link = new URL(linkFrom(created.body.invitation, email));
   const visitor = browser(app, MAIN);
   const set = await visitor.form(`/portal/${slug}/set-password`, {
     token: link.searchParams.get("token") as string,
@@ -741,11 +753,10 @@ describe("end users", () => {
       email: "ed@customer.example",
       hasPassword: false,
     });
-    // The instance sends mail here, so the link went to the person as well.
-    expect(created.body.invitation.emailed).toBe(true);
+    // The instance sends mail here, so the link went to the person, and only to them.
+    expect(created.body.invitation).toMatchObject({ emailed: true, url: null });
     expect(mail.at(-1)).toMatchObject({ to: "ed@customer.example" });
-    expect(mail.at(-1)?.text).toContain(created.body.invitation.url);
-    const link = new URL(created.body.invitation.url);
+    const link = new URL(linkFrom(created.body.invitation, "ed@customer.example"));
     expect(`${link.origin}${link.pathname}`).toBe("http://localhost:8080/portal/acme/set-password");
     const token = link.searchParams.get("token") as string;
 
@@ -1315,7 +1326,9 @@ describe("end users", () => {
       purpose: "reset",
     });
     expect(link.status).toBe(201);
-    expect(link.body.url).toContain("/portal/acme/set-password?token=");
+    expect(linkFrom(link.body, "eve@customer.example")).toContain(
+      "/portal/acme/set-password?token=",
+    );
 
     const disabled = await alice.patch(`/tenants/${tenant}/end-users/${eve.id}`, {
       name: "Eve A.",
@@ -1792,7 +1805,7 @@ describe("rows ruled by group and by attribute", () => {
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const visitor = browser(t, MAIN);
       const set = await visitor.post(`${base}/end-user-auth/passwords`, {
-        token: new URL(created.body.invitation.url).searchParams.get("token"),
+        token: new URL(linkFrom(created.body.invitation, email)).searchParams.get("token"),
         password: PASSWORD,
       });
       expect(set.status, JSON.stringify(set.body)).toBe(200);
@@ -2175,7 +2188,9 @@ describe("a hostname of the tenant's own", () => {
       email: "dora@customer.example",
       domainId,
     });
-    expect(link.body.invitation.url).toContain(`http://${DOMAIN}/_/set-password?token=`);
+    expect(linkFrom(link.body.invitation, "dora@customer.example")).toContain(
+      `http://${DOMAIN}/_/set-password?token=`,
+    );
     const moved = await alice.patch(`/tenants/${tenant}/domains/${domainId}`, { app: "status" });
     expect(moved.body.app).toBe("status");
     expect((await browser(t, DOMAIN).get("/")).body).toContain("Order status");

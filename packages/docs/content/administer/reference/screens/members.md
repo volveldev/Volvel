@@ -64,11 +64,11 @@ When [approval by a second person](access-changes) is on, a notice in the dialog
 **Create a password reset link** is how a member's password is reset. Nobody sees or sets the password: whoever opens the link chooses it.
 
 - The link works once and runs out after 2 hours. A link made earlier and not yet used stops working when a new one is made.
-- Where the instance sends mail, the link is emailed to the member and the dialog says "It was emailed to <email>. It works once, until <time>. You are not shown it." Where it does not, the dialog **Password reset link** shows the link once, with a copy control, and says "This instance sends no mail, so pass the link on yourself."
+- Where the instance sends mail, the link is emailed to the member and the dialog says "It was emailed to <email>. It works once, until <time>. The link is not shown here." Where it does not, the dialog **Password reset link** shows the link once, with a copy control, and says "This instance sends no mail, so pass the link on yourself."
 - Using the link ends all the member's other sign-ins.
 - A tenant admin can make the link for a member who belongs to this tenant and to no other, and who holds no role at the instance. The same holds for a member of several tenants whom nobody has proved is the owner of the account (their password was typed by an admin and never replaced through a mailed link or single sign-on), but only where the link is emailed. For anyone else the answer is "<email> also belongs to another tenant or runs the instance, so only an operator can make a password link for them." An operator makes it for any member of the instance.
 - It is refused for yourself ("Change your own password on your Account screen."), for a disabled account ("This account is disabled. Enable it first.") and for a member whose identity provider has turned passwords off ("<email> signs in with <provider>, and passwords are turned off for them. There is no password to reset.").
-- A link that was used or has run out answers "This link has been used or has run out. Ask the person who gave it to you for a new one."
+- A link that was used, ran out or was ended answers "This link was used, ran out or was ended. Ask the person who gave it to you for a new one." A link is ended when the person's place changes (they join another tenant, or are given access at the instance), and a link that was shown to an admin is ended when that admin can no longer make it.
 - The audit log records `member.password_link_created`, with who made it and for whom, never the link.
 
 ## A member's page: View access

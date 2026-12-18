@@ -78,7 +78,7 @@ A member whose password was reset gets a link to `/reset-password/{token}`. It n
 | **New password** | At least 12 characters, hint "At least 12 characters." |
 | **New password again** | "The two do not match." when they differ. |
 | **Set password** | Sets it. The page then says **Your password is set**: "Every other sign-in you had has ended. Sign in with the new password." with **Go to sign in**. |
-| A link that was used, or ran out | **Nothing to set here**: "This link has been used or has run out. Ask the person who gave it to you for a new one." with **Go to sign in**. |
+| A link that was used, ran out or was ended | **Nothing to set here**: "This link was used, ran out or was ended. Ask the person who gave it to you for a new one." with **Go to sign in**. |
 
 A link works once and runs out two hours after it was made. A tenant admin with `member:write` makes it for a member of that tenant who belongs to no other, and an operator makes it for any member; it is mailed where the instance sends mail and otherwise shown once to the person who made it. It is refused for a member whose organization requires its own sign-in, with "{email} signs in with {provider}, and passwords are turned off for them. There is no password to reset."
 

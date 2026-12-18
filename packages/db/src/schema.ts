@@ -1399,6 +1399,9 @@ export interface EndUserTokenTable {
   token_hash: string;
   /** The link went to the address by mail: using it proves the address. */
   mailed: Generated<boolean>;
+  /** Who of the tenant made the link for the person. Null where they asked for it themselves. */
+  made_by_type: string | null;
+  made_by_id: string | null;
   expires_at: Timestamp;
   used_at: Date | null;
   decided_at: Date | null;
@@ -1416,6 +1419,8 @@ export interface MemberPasswordTokenTable {
   /** Who made the link; it matters only for a link that was handed back. */
   made_by_type: string | null;
   made_by_id: string | null;
+  /** The tenant the link was made in; null where an operator made it at the instance. */
+  made_in_tenant_id: string | null;
   created_at: Generated<Date>;
 }
 

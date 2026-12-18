@@ -7,7 +7,7 @@
 // The tenant's `helpdesk-assistant` service account and its Tech Desk group come
 // from the repository's own `tenant/` files: run `volvel tenant release` first.
 // What to sign in with is written to .platform/<workspace>.json.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -293,6 +293,30 @@ console.log(
   `  ${students.length} students, ${devices.length} devices, ${loans.filter((l) => l.status === "out").length} loans out, ${loans.filter((l) => l.status === "returned").length} returned`,
 );
 
+/**
+ * The invitation's link. Where the instance sends mail it is not handed back: it is read from the
+ * folder where the instance keeps its mail as files (its MAIL_CAPTURE_DIR), as this machine sees it.
+ */
+async function invitationLink(made, email) {
+  if (made.invitation.url) return made.invitation.url;
+  const dir = process.env.MAIL_CAPTURE_DIR;
+  if (!dir) {
+    throw new Error(
+      `The instance emailed the invitation to ${email}. Set MAIL_CAPTURE_DIR to the folder where it keeps its mail, so that the setup can read the link.`,
+    );
+  }
+  for (let i = 0; i < 50; i++) {
+    for (const file of readdirSync(dir).sort().reverse()) {
+      const text = readFileSync(join(dir, file), "utf8");
+      const link =
+        text.startsWith(`To: ${email}\n`) && /https?:\/\/\S+\/set-password\?token=\S+/.exec(text);
+      if (link) return link[0];
+    }
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  throw new Error(`No mail to ${email} in ${dir} holds the invitation.`);
+}
+
 step("Students who can sign in");
 const anonymous = client("");
 const accounts = [];
@@ -302,7 +326,9 @@ for (const i of [0, 1, 7]) {
   let user = list.items.find((u) => u.email === s.email);
   if (!user) {
     const made = await me.post(`${T}/end-users`, { email: s.email, name: s.name });
-    const token = new URL(made.invitation.url).searchParams.get("token");
+    const token = new URL(await invitationLink(made, s.email.toLowerCase())).searchParams.get(
+      "token",
+    );
     await anonymous.post(`${T}/end-user-auth/passwords`, { token, password: STUDENT_PASSWORD });
     user = made.endUser;
   }

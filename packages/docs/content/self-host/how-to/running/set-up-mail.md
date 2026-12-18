@@ -55,7 +55,7 @@ What proves an address, with mail: using the sign-up link, or using an invitatio
 
 What mail also changes:
 
-- An invitation made in the console is emailed. The account has no password until its link is opened, so whoever opens it is someone who can read that mailbox. Without mail, the person who made the invitation passes the link on.
+- An invitation made in the console is emailed. The console and the API do not show the link: only the person has it. The account has no password until its link is opened, so whoever opens it is someone who can read that mailbox. Without mail, the person who made the invitation passes the link on.
 - "Forgot your password" sends a reset link to the address. The owner of an address can use it to take back an account someone else made with it: using the link sets a new password and signs out every session of the account. Without mail, the page tells people to ask.
 
 Accounts made before the proof existed are unproved until one of these happens.

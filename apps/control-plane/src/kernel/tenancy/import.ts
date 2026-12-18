@@ -20,7 +20,7 @@ import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
-import { holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
+import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
 import { EXPORT_FORMAT, EXPORT_FORMATS_READ, type ExportManifest, manifestText } from "./export.js";
 import { removeStored } from "./remove.js";
 import { OWNED_TABLES } from "./tables.js";
@@ -826,6 +826,7 @@ export async function importTenant(
       for (const member of members) {
         if (!known.has(member.id)) continue;
         const accountId = renamed.get(member.id) ?? member.id;
+        await holdAccount(trx, accountId);
         hadAPlace.set(accountId, await holdsAnyPlace(trx, accountId));
       }
       for (const member of members) {
