@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Database } from "./database.js";
-import { dataRoleName, openDataStore } from "./datastore.js";
+import { changeTrigger, claimSignature, dataRoleName, openDataStore } from "./datastore.js";
 import { createTestDatabase, type TestDatabase } from "./testing.js";
 
 const secret = Buffer.alloc(32, 7);
@@ -314,5 +314,39 @@ describe("data stores", () => {
       await sql.raw(`drop schema ${schema} cascade`).execute(store.owner);
       await store.close();
     }
+  });
+});
+
+describe("what is written into a statement by hand", () => {
+  const id = "0199d0aa-0000-7000-8000-00000000abcd";
+  test("a table's catalog ID is a UUID, all of it, or no trigger is made", () => {
+    expect(() => changeTrigger("ws", "t_orders", id)).not.toThrow();
+    for (const bad of [
+      `${id}'); drop table x; --`,
+      `x${id}`,
+      id.toUpperCase(),
+      id.replace(/-/g, ""),
+      "0199d0aa-0-7000-8000-00000000abcd",
+      "0199d0aa-0000-7-8000-00000000abcd",
+      "0199d0aa-0000-7000-8-00000000abcd",
+      "0199d0aa-0000-7000-8000-0",
+      "0-0000-7000-8000-00000000abcd",
+      "zzzzzzzz-0000-7000-8000-00000000abcd",
+      "0199d0aa-zzzz-7000-8000-00000000abcd",
+      "0199d0aa-0000-zzzz-8000-00000000abcd",
+      "0199d0aa-0000-7000-zzzz-00000000abcd",
+      "0199d0aa-0000-7000-8000-zzzzzzzzzzzz",
+    ]) {
+      expect(() => changeTrigger("ws", "t_orders", bad), bad).toThrow(
+        `A table's catalog ID is not a UUID: ${bad}`,
+      );
+    }
+  });
+
+  test("a claim's signature is two rounds of SHA-256 with the key in front", () => {
+    const key = Buffer.from("k".repeat(32));
+    expect(claimSignature(key, '{"workspace":"é"}')).toMatch(/^[0-9a-f]{64}$/);
+    expect(claimSignature(key, "a")).not.toBe(claimSignature(Buffer.from("j".repeat(32)), "a"));
+    expect(claimSignature(key, "a")).not.toBe(claimSignature(key, "b"));
   });
 });

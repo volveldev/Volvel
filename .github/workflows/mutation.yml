@@ -4,14 +4,16 @@ name: Mutation
 # and guard the network (scripts/mutation.mjs, CONTRIBUTING.md "Mutation testing"). A run takes
 # far longer than a pull request should wait, so it is not part of CI and never of "CI passed":
 #
-# - every Monday, every module, as far as its code or tests changed since the last run (each
-#   module's incremental file is kept in the cache);
+# - every Monday, every module, whole: no run keeps what it found in the Actions cache, because a
+#   pull request from a fork can read the cache, and what survived is for the maintainers only;
 # - on a pull request labeled `mutation` or `full-ci`, the modules whose code or tests it changes
 #   (every module when it changes how they are run); on the release pull request, every module;
 # - by hand, for the modules named.
 #
 # Each module runs in a job of its own, side by side. A module whose score is below its floor
-# fails its job.
+# fails its job, and a failed weekly run opens or updates one issue that names the module and
+# its score. The scores are public; the report, which says which mutants survived, is uploaded
+# only sealed.
 on:
   schedule:
     - cron: "41 3 * * 1"
@@ -103,27 +105,69 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The tests import the workspace's packages as built.
       - run: pnpm exec tsc -b
-      # The module's last incremental file: only the mutants whose code or tests changed run again.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: reports/mutation/incremental
-          key: mutation-${{ matrix.module }}-${{ github.run_id }}
-          restore-keys: mutation-${{ matrix.module }}-
       - name: Mutation tests
         run: pnpm mutation --module "$MODULE"
-      # Only runs of `main` keep their file for the next: a pull request's holds its own code.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        with:
-          path: reports/mutation/incremental
-          key: mutation-${{ matrix.module }}-${{ github.run_id }}
-      # The surviving mutants are in this report, and not in the log.
+      # The scores alone, public: what the weekly run's issue is written from.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: mutation-report-${{ matrix.module }}
-          path: |
-            reports/mutation
-            !reports/mutation/incremental
+          name: mutation-score-${{ matrix.module }}
+          path: reports/mutation/scores
           if-no-files-found: ignore
+          retention-days: 30
+      # The surviving mutants point at code no test checks, and this run's log and artifacts are
+      # public: the report is uploaded only sealed with the public key in the repository variable
+      # FUZZ_FINDINGS_PUBLIC_KEY, for the maintainers to open (scripts/fuzz/seal.mjs).
+      - name: Seal the report
+        id: seal
+        if: ${{ !cancelled() && vars.FUZZ_FINDINGS_PUBLIC_KEY != '' && hashFiles(format('reports/mutation/{0}/mutation.json', matrix.module)) != '' }}
+        env:
+          FUZZ_FINDINGS_PUBLIC_KEY: ${{ vars.FUZZ_FINDINGS_PUBLIC_KEY }}
+        run: node scripts/fuzz/seal.mjs seal "reports/mutation/$MODULE" "$RUNNER_TEMP/sealed.json"
+      - name: Say where the report is
+        if: ${{ !cancelled() && vars.FUZZ_FINDINGS_PUBLIC_KEY == '' }}
+        run: |
+          echo "The report is not kept: set the repository variable FUZZ_FINDINGS_PUBLIC_KEY (an RSA public key, PEM) to receive it sealed, or run \`pnpm mutation --module $MODULE\` locally." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: mutation-report-${{ matrix.module }}-sealed
+          path: ${{ runner.temp }}/sealed.json
           retention-days: 14
+
+  failing:
+    name: Say that the weekly run is failing
+    needs: mutation
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-score-*
+          path: scores
+      # The issue names each module and its score: never which mutants survived.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The weekly mutation run is failing"
+          below=$(node scripts/mutation.mjs below scores)
+          if [ -z "$below" ]; then below="- A job failed before it had a score."; fi
+          body=$(printf 'The run of %s failed: %s\n\n%s\n\nSee CONTRIBUTING.md, "Mutation testing".' "$(date -u +%F)" "$RUN" "$below")
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --label "type: bug" --label "priority: p2" \
+              --body "$body
+
+Close this once every module is at or above its floor again."
+          fi

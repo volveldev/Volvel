@@ -13,16 +13,20 @@
 //   pnpm mutation --force              every mutant again, not only the changed ones
 //   node scripts/mutation.mjs list     the modules, as JSON
 //   node scripts/mutation.mjs plan [--changed <base>]  the names of the modules to run, as JSON
+//   node scripts/mutation.mjs below <folder>  the modules below their floor, from score files
 //
 // Each module's report is reports/mutation/<module>/index.html and mutation.json (ignored by
 // git). The incremental file of each, reports/mutation/incremental/<module>.json, lets the next
-// run test again only the mutants whose code or tests changed: CI keeps it as a cache.
+// run test again only the mutants whose code or tests changed. CI keeps none: it says which
+// mutants survived, and a pull request from a fork can read the Actions cache. The scores alone
+// are in reports/mutation/scores/<module>.json.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -49,14 +53,14 @@ export const MODULES = [
     what: "The vault: sealing, keys, passphrases",
     mutate: [`${CP}/kernel/crypto.ts`],
     tests: [`${CP}/kernel/crypto.test.ts`, `${CP}/rekey.test.ts`],
-    floor: 0,
+    floor: 99,
   },
   {
     name: "tenant-keys",
     what: "Each tenant's data key",
     mutate: [`${CP}/kernel/tenant-keys.ts`],
     tests: [`${CP}/rekey.test.ts`, `${CP}/seal-rename.test.ts`],
-    floor: 0,
+    floor: 100,
   },
   {
     name: "addresses",
@@ -69,7 +73,7 @@ export const MODULES = [
       `${CP}/kernel/egress-fetch.test.ts`,
       `${CP}/kernel/egress-sources.test.ts`,
     ],
-    floor: 0,
+    floor: 79,
   },
   {
     name: "egress",
@@ -81,21 +85,21 @@ export const MODULES = [
       `${CP}/kernel/egress-redirect.test.ts`,
       `${CP}/kernel/egress-sources.test.ts`,
     ],
-    floor: 0,
+    floor: 89,
   },
   {
     name: "approval-links",
     what: "Approval links: who may use one, and until when",
     mutate: [`${CP}/kernel/flows/approval-links.ts`],
     tests: [`${CP}/approval-links.test.ts`, `${CP}/page-approvals.test.ts`],
-    floor: 0,
+    floor: 76,
   },
   {
     name: "access-lock",
     what: "Which access checks are held again under a lock (decision 0011)",
     mutate: [`${CP}/kernel/access-lock.ts`],
     tests: [`${CP}/kernel/access-lock.test.ts`, `${CP}/held-again.test.ts`],
-    floor: 0,
+    floor: 97,
   },
   {
     name: "authorize",
@@ -112,14 +116,14 @@ export const MODULES = [
       `${CP}/grant-limits.test.ts`,
       `${CP}/kernel.test.ts`,
     ],
-    floor: 0,
+    floor: 78,
   },
   {
     name: "data-gate",
     what: "The gate that holds a tenant's data requests",
     mutate: [`${CP}/kernel/data/gate.ts`],
     tests: [`${CP}/kernel/data/gate.test.ts`],
-    floor: 0,
+    floor: 88,
   },
   {
     name: "rows",
@@ -132,8 +136,11 @@ export const MODULES = [
       `${CP}/data-access.test.ts`,
       `${CP}/data-tab.test.ts`,
       `${CP}/workspace-rows.test.ts`,
+      // End users' groups and attributes, and acting as someone else.
+      `${CP}/reference-groups.test.ts`,
+      `${CP}/models-check-as.test.ts`,
     ],
-    floor: 0,
+    floor: 44,
   },
   {
     name: "row-rules",
@@ -161,15 +168,16 @@ export const MODULES = [
       `${CP}/data-access.test.ts`,
       `${CP}/workspace-rows.test.ts`,
       `${CP}/row-rules-reference.test.ts`,
+      `${CP}/derived-tables.test.ts`,
     ],
-    floor: 0,
+    floor: 85,
   },
   {
     name: "datastore",
     what: "The database's own sign-in and rules for row requests",
     mutate: ["packages/db/src/datastore.ts"],
     tests: ["packages/db/src/datastore.test.ts"],
-    floor: 0,
+    floor: 50,
   },
   {
     name: "sql-checker",
@@ -185,14 +193,14 @@ export const MODULES = [
       "packages/sql/src/allowed.test.ts",
       "packages/sql/src/extract.test.ts",
     ],
-    floor: 0,
+    floor: 82,
   },
   {
     name: "tenancy-tables",
     what: "What a tenant owns, and what an export carries",
     mutate: [`${CP}/kernel/tenancy/tables.ts`],
     tests: [`${CP}/portability.test.ts`, `${CP}/export-not-carried.test.ts`],
-    floor: 0,
+    floor: 73,
   },
   {
     name: "import-checks",
@@ -208,7 +216,7 @@ export const MODULES = [
       `${CP}/kernel/tenancy/tar.test.ts`,
       `${CP}/portability.test.ts`,
     ],
-    floor: 0,
+    floor: 76,
   },
 ];
 
@@ -399,6 +407,18 @@ async function runModule(module, { force }) {
   return { module, ...counts, minutes: (Date.now() - started) / 60_000, peakGb: peak / 2 ** 30 };
 }
 
+/** Lines naming each module whose score, in the `*.json` files under `folder`, is below its floor. */
+export function belowTheFloor(folder) {
+  const files = existsSync(folder)
+    ? readdirSync(folder, { recursive: true }).filter((name) => String(name).endsWith(".json"))
+    : [];
+  return files
+    .map((name) => JSON.parse(readFileSync(join(folder, String(name)), "utf8")))
+    .filter((one) => one.score < one.floor)
+    .sort((a, b) => a.module.localeCompare(b.module))
+    .map((one) => `- ${one.module}: ${one.score.toFixed(2)}, below its floor of ${one.floor}`);
+}
+
 function summary(results) {
   const rows = results.map(
     (r) =>
@@ -420,6 +440,13 @@ async function main(argv) {
         2,
       ),
     );
+    return 0;
+  }
+  if (argv[0] === "below") {
+    // The modules below their floor, from the scores files in the folder named, as lines for an
+    // issue: the module and its score, never its surviving mutants.
+    const folder = argv[1] ?? join(REPORTS, "scores");
+    console.log(belowTheFloor(folder).join("\n"));
     return 0;
   }
   if (argv[0] === "plan") {
@@ -464,6 +491,14 @@ async function main(argv) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Mutation score\n\n${table}\n`);
   }
   writeFileSync(join(REPORTS, "summary.md"), `${table}\n`);
+  // The scores alone, for the weekly run's issue: never which mutants survived.
+  mkdirSync(join(REPORTS, "scores"), { recursive: true });
+  for (const r of results) {
+    writeFileSync(
+      join(REPORTS, "scores", `${r.module.name}.json`),
+      JSON.stringify({ module: r.module.name, score: r.score, floor: r.module.floor }),
+    );
+  }
   const below = results.filter((r) => r.score < r.module.floor);
   for (const r of below) {
     console.error(
@@ -479,6 +514,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (
     command !== "list" &&
     command !== "plan" &&
+    command !== "below" &&
     !existsSync(join(ROOT, "packages/db/dist/testing.js"))
   ) {
     console.error("Build first: pnpm exec tsc -b (the tests import the built packages).");

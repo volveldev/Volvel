@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { functionRanges, MODULES, rangesExcept, score } from "./mutation.mjs";
+import { belowTheFloor, functionRanges, MODULES, rangesExcept, score } from "./mutation.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -40,6 +41,19 @@ describe("the modules of the mutation tests", () => {
     expect(workflow).toContain("scripts/mutation.mjs plan --changed");
     expect(workflow).toContain("pnpm mutation --module");
     expect(workflow).toMatch(/schedule:/);
+  });
+
+  test("the workflow keeps what survived from the public: sealed, never cached, never in an issue", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/mutation.yml"), "utf8");
+    expect(workflow).toContain('node scripts/fuzz/seal.mjs seal "reports/mutation/$MODULE"');
+    expect(workflow).not.toMatch(/actions\/cache/);
+    // Every artifact is the sealed report or the scores alone (and the scores are read back).
+    const paths = [...workflow.matchAll(/^\s+path: (.+)$/gm)].map((match) => match[1]);
+    expect(paths).toHaveLength(3);
+    expect(paths[0]).toBe("reports/mutation/scores");
+    expect(paths[1]).toMatch(/\/sealed\.json$/);
+    expect(paths[2]).toBe("scores");
+    expect(workflow).toContain("node scripts/mutation.mjs below scores");
   });
 });
 
@@ -111,5 +125,31 @@ describe("the score", () => {
     expect(score(report, ["a.ts:1-5"]).score).toBe(100);
     expect(score(report, ["a.ts"]).score).toBe(50);
     expect(score({ files: {} }).score).toBe(100);
+  });
+});
+
+describe("the weekly run's issue", () => {
+  test("names each module below its floor and its score, and nothing else", () => {
+    const folder = mkdtempSync(join(tmpdir(), "mutation-scores-"));
+    try {
+      // As the artifacts download: a folder for each module.
+      const write = (module, score, floor) => {
+        mkdirSync(join(folder, `mutation-score-${module}`));
+        writeFileSync(
+          join(folder, `mutation-score-${module}`, `${module}.json`),
+          JSON.stringify({ module, score, floor }),
+        );
+      };
+      write("rows", 71.234, 75);
+      write("crypto", 99.5, 99);
+      write("authorize", 60, 80);
+      expect(belowTheFloor(folder)).toEqual([
+        "- authorize: 60.00, below its floor of 80",
+        "- rows: 71.23, below its floor of 75",
+      ]);
+      expect(belowTheFloor(join(folder, "none"))).toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
