@@ -791,7 +791,7 @@ describe("draft_resource: a script, and who is offered the tool", () => {
     expect(action).toMatchObject({
       tool: "draft_resource",
       summary:
-        "Save a draft of the script `maths/add-one` (new). Nothing changes in the running workspace until someone deploys it.",
+        "Save a draft of the script `maths/add-one` (new). When you press Do it, a worker runs this code to read its input and output. The code can reach what the worker can reach. Nothing else in the running workspace changes until someone deploys it.",
     });
     expect(action.diff).toMatchObject({ file: "maths/add-one.ts", before: "" });
     expect(action.diff.after).toContain("input.n + 1");
@@ -800,6 +800,8 @@ describe("draft_resource: a script, and who is offered the tool", () => {
     const { result } = await resultOf(action.id);
     expect(result.link).toBe(`/t/${tenant}/workspaces/${dev}/scripts/edit/maths/add-one`);
     expect((await alice.get(`${ws()}/drafts/maths/add-one`)).status).toBe(200);
+    // Do it is the person's word: the worker reads the script's input and output from its code.
+    expect(result.schemaTaskId).toEqual(expect.any(String));
   }, 60_000);
 
   test("a member without code:write is refused a script in the editor's words; one without resource:write is not offered the tools", async () => {

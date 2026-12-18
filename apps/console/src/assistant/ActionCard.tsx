@@ -1,3 +1,4 @@
+import { codeSpan } from "@volvel/manifest";
 import { Button } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import { invalidatePrefix, useLoad } from "../api.ts";
@@ -37,9 +38,41 @@ import type { Action, Refusal } from "./chat.ts";
 import { ReplyText } from "./Reply.tsx";
 import { shortId } from "./toolWords.ts";
 
+/**
+ * A value longer than this many characters, or than `VALUE_LINES` lines, is cut to that many lines
+ * until **Show all**: about what the panel's width holds in 12 lines.
+ */
+const VALUE_SHOWN = 600;
+const VALUE_LINES = 12;
+
+/**
+ * One input as a card lists it: the whole value, as text, wrapped (#265). Do it runs with this
+ * value, so none of it is cut away for good: a long one is cut to 12 lines, and **Show all** shows
+ * the rest.
+ */
+export function InputValue({ value }: { value: string }) {
+  const [all, setAll] = useState(false);
+  const long = [...value].length > VALUE_SHOWN || value.split("\n").length > VALUE_LINES;
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-1">
+      <span
+        data-input-value=""
+        className={`w-full min-w-0 whitespace-pre-wrap font-mono text-code [overflow-wrap:anywhere] ${long && !all ? "line-clamp-12" : "block"}`}
+      >
+        {value}
+      </span>
+      {long ? (
+        <Button size="small" variant="quiet" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </Button>
+      ) : null}
+    </span>
+  );
+}
+
 /** A list of names as code: `a`, `a` and `b`, `a`, `b` and `c`. */
 const codeList = (names: readonly string[]) => {
-  const coded = names.map((one) => `\`${one}\``);
+  const coded = names.map((one) => codeSpan(one));
   return coded.length > 1 ? `${coded.slice(0, -1).join(", ")} and ${coded.at(-1)}` : coded[0];
 };
 
@@ -50,7 +83,7 @@ const codeList = (names: readonly string[]) => {
  */
 export function modelOriginWords(model: NonNullable<DraftProposal["model"]>): string | undefined {
   if (model.extract) {
-    return `Copies the table \`${model.extract.table}\` of the data source \`${model.extract.source}\`, read by a worker.`;
+    return `Copies the table ${codeSpan(model.extract.table)} of the data source ${codeSpan(model.extract.source)}, read by a worker.`;
   }
   if (model.code) {
     const uses = [
@@ -612,12 +645,8 @@ export function ActionCard({
       ? []
       : (action.inputs ?? []).map((one) => ({
           label: one.name,
-          value: (
-            <span title={one.value} className="block min-w-0 truncate">
-              {one.value}
-            </span>
-          ),
-          mono: true,
+          // The value is code; its Show all is a control, in the card's own type.
+          value: <InputValue value={one.value} />,
         }))),
   ];
 
@@ -894,7 +923,10 @@ export function outcomeWords(
 
 /** What a screen reader is told when a card arrives, and when it is decided. */
 export function announcement(action: Action, state: ConfirmationState): string {
-  const plain = action.summary.replaceAll("`", "").replaceAll("**", "");
+  // A summary is Markdown: its code marks are not read out, and an escaped mark is read as itself.
+  const plain = action.summary
+    .replaceAll("**", "")
+    .replace(/\\([!-/:-@[-`{-~])|`/g, (_mark, escaped: string | undefined) => escaped ?? "");
   // A question the assistant asks, and what Auto did by itself, are said in their own words (#288).
   if (action.tool === "ask_person") {
     return state === "waiting"

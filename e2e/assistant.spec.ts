@@ -1342,7 +1342,7 @@ test("in Auto, drafts are saved by themselves with Undo, while a start and an ap
   await label.click();
   await expect(auto).toBeChecked();
 
-  // Drafts can be undone, so they are saved without a card, each as a quiet line.
+  // Drafts other than code can be undone, so they are saved without a card, each as a quiet line.
   await ask(panel, "In Auto, draft the large orders flow");
   await expect(logOf(panel).getByText(/Both drafts are saved/)).toBeVisible({ timeout: 60_000 });
   await expect(
@@ -1352,7 +1352,7 @@ test("in Auto, drafts are saved by themselves with Undo, while a start and an ap
   await expect(done).toHaveCount(2);
   await expect(logOf(panel).getByText(/Auto did these 2 things by itself/)).toBeVisible();
   expect((await get(page, `${where.api}/drafts/assistant/auto-large-orders`)).status).toBe(200);
-  expect((await get(page, `${where.api}/drafts/assistant/auto-quote`)).status).toBe(200);
+  expect((await get(page, `${where.api}/drafts/assistant/auto-small-orders`)).status).toBe(200);
   await expectNoAxeViolations(page, "the assistant after Auto saved two drafts");
 
   // A reload draws the switch and the lines again.

@@ -9,6 +9,7 @@ import {
   DRAFT_KINDS,
   type DraftKind,
   type DraftProposal,
+  savesCode,
   schemaVersionOf,
 } from "../kernel/assistant/draft-tools.js";
 import {
@@ -1017,19 +1018,19 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           );
         }
         const path = typeof saved.path === "string" ? saved.path : proposal.path;
+        const savedSince = () =>
+          new HttpError(
+            409,
+            "draft_changed",
+            `This ${noun} was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there.`,
+          );
         const now = await db
           .selectFrom("resource_draft")
           .select(["revision"])
           .where("workspace_id", "=", workspace.id)
           .where("path", "=", path)
           .executeTakeFirst();
-        if (!now || now.revision !== saved.revision) {
-          throw new HttpError(
-            409,
-            "draft_changed",
-            `This ${noun} was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there.`,
-          );
-        }
+        if (!now || now.revision !== saved.revision) throw savedSince();
         const caller = assistantCaller(ctx, { conversationId: params.id, actionId: action.id });
         if (proposal.base.revision === null) {
           // There was no draft: setting this one aside leaves what is deployed, or nothing.
@@ -1037,7 +1038,19 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             tenantId: workspace.tenantId,
             workspaceId: workspace.id,
           });
-          await caller.mutate((trx, audit) => discardDraft(trx, audit, workspace, path));
+          // Only the draft the assistant saved: one saved since, even a moment ago, is left alone.
+          await caller.mutate((trx, audit) =>
+            discardDraft(trx, audit, workspace, path, {
+              revision: saved.revision as number,
+              changed: savedSince,
+            }),
+          );
+        } else if (proposal.body.before && savesCode(proposal.kind, proposal.body.before)) {
+          // Code is never put back unasked: a worker runs it once it is saved. Auto never makes
+          // such a change by itself (`code` asks); this holds for one kept from before.
+          throw conflict(
+            `What this ${noun} was before is code, which a worker runs once it is saved, so Undo does not put it back here. Open the ${noun} and use History to restore it.`,
+          );
         } else if (proposal.body.before) {
           await saveDraftAs(kernel, caller, workspace, {
             kind: proposal.kind,
@@ -1045,6 +1058,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             path,
             body: proposal.body.before,
             revision: saved.revision,
+            // What was there before is put back as it was, with what was read of it then.
+            readCode: false,
           });
         } else {
           throw conflict(

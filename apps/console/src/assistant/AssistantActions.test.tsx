@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { parse } from "@volvel/markup";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { SideDock } from "../help/SideDock.tsx";
 import { openAssistant, resetHelp } from "../help/store.ts";
 import { show } from "../testing.tsx";
+import { modelOriginWords } from "./ActionCard.tsx";
 import { useAssistantAccess } from "./access.ts";
 import type { Action, Conversation, Message } from "./chat.ts";
 import { resetChats } from "./chat.ts";
@@ -350,6 +352,78 @@ describe("reload and expiry", () => {
     expect(within(card()).queryByRole("button", { name: "Do it" })).toBeNull();
     fireEvent.click(within(card()).getByRole("button", { name: "Ask again" }));
     await waitFor(() => expect(sent[0]).toMatch(/^Propose this again/));
+  });
+});
+
+describe("what a card lists", () => {
+  test("each value is listed whole, as text, and a long one is cut until Show all", async () => {
+    const to = `first@example.com${" ".repeat(120)}, second@example.com`;
+    const long = Array.from({ length: 30 }, (_, n) => `line ${n + 1}`).join("\n");
+    waiting({
+      tool: "send_note",
+      summary: "Use `send_note` with to first\\@example\\.com …",
+      inputs: [
+        { name: "to", value: to },
+        { name: "note", value: "**Nothing runs.**" },
+        { name: "body", value: long },
+      ],
+    });
+    await opened();
+    const values = [...card().querySelectorAll("[data-input-value]")];
+    expect(values.map((one) => one.textContent)).toEqual([to, "**Nothing runs.**", long]);
+    expect(card().querySelector("strong")).toBeNull();
+    // Only the long one is cut, and Show all shows it whole.
+    expect(values.map((one) => one.className.includes("line-clamp-12"))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const all = within(card()).getByRole("button", { name: "Show all" });
+    expect(all.getAttribute("aria-expanded")).toBe("false");
+    // The value is drawn as code; Show all is a button in the card's own type, as elsewhere.
+    expect(values.every((one) => one.className.includes("font-mono"))).toBe(true);
+    expect(all.closest(".font-mono")).toBeNull();
+    fireEvent.click(all);
+    expect(card().querySelectorAll("[data-input-value]")[2]?.className).not.toContain(
+      "line-clamp-12",
+    );
+    expect(within(card()).getByRole("button", { name: "Show less" })).toBeTruthy();
+  });
+});
+
+describe("where a model's rows come from", () => {
+  test("each name is drawn whole as code, and draws no formatting", () => {
+    const names = ["a`b **c**", "[d](https://elsewhere.example)"];
+    const words = modelOriginWords({
+      writeMode: "replace",
+      inputs: [],
+      readers: [],
+      problems: [],
+      code: { connections: names, sources: ["``e``"] },
+    } as never) as string;
+    const [paragraph] = parse(words).children as {
+      type: string;
+      children: { type: string; value?: string }[];
+    }[];
+    expect(parse(words).children).toHaveLength(1);
+    const code = paragraph?.children
+      .filter((one) => one.type === "inlineCode")
+      .map((one) => one.value);
+    expect(code).toEqual([...names, "``e``"]);
+    expect(
+      paragraph?.children.every((one) => one.type === "text" || one.type === "inlineCode"),
+    ).toBe(true);
+    const extract = modelOriginWords({
+      writeMode: "replace",
+      inputs: [],
+      readers: [],
+      problems: [],
+      extract: { source: "**src**", table: "t`x" },
+    } as never) as string;
+    const [line] = parse(extract).children as { children: { type: string; value?: string }[] }[];
+    expect(
+      line?.children.filter((one) => one.type === "inlineCode").map((one) => one.value),
+    ).toEqual(["t`x", "**src**"]);
   });
 });
 

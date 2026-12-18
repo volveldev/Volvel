@@ -24,7 +24,7 @@ import {
 } from "../execution/trigger-pauses.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
-import { shortened } from "../tools/words.js";
+import { codeSpan, literal, shortened } from "../tools/words.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
 
 /** What every cancel card ends with (POLISH-010): the one thing the person must know. */
@@ -67,11 +67,12 @@ export async function sayingWhy<T>(words: string, check: () => Promise<T>): Prom
 
 /** A trigger in words: "the schedule `reports/nightly`", or a flow's trigger node. */
 function triggerWords(at: TriggerAt, type: string): string {
-  if (at.node) return `the trigger \`${at.node}\` of the flow \`${at.path}\``;
+  // What the model named is shown as it is, as code.
+  if (at.node) return `the trigger ${codeSpan(at.node)} of the flow ${codeSpan(at.path)}`;
   const kind =
     { schedule: "schedule", webhook: "webhook", event: "event trigger", form: "form" }[type] ??
     "trigger";
-  return `the ${kind} \`${at.path}\``;
+  return `the ${kind} ${codeSpan(at.path)}`;
 }
 
 /** What a pause holds back, by the kind of trigger, as the Triggers screen says it. */
@@ -345,7 +346,7 @@ function triggerTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): 
       }
       const why =
         typeof input.reason === "string" && input.reason.trim() !== ""
-          ? ` Why, shown to everyone here: "${shortened(input.reason)}"${/[.!?]$/.test(shortened(input.reason)) ? "" : "."}`
+          ? ` Why, shown to everyone here: "${literal(shortened(input.reason))}"${/[.!?]$/.test(shortened(input.reason)) ? "" : "."}`
           : "";
       const held = await heldBy(kernel, workspace.id);
       const already =

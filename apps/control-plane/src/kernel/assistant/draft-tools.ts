@@ -49,6 +49,7 @@ import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { checkWorkspaceModel, type ReaderOfTable, tableReaders } from "../models.js";
 import { requireStanding } from "../pages/standing.js";
+import { codeSpan, literal } from "../tools/words.js";
 import { inRepository, keptInRepository } from "./may.js";
 import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
 import { sayAssistantIn } from "./presence.js";
@@ -88,6 +89,20 @@ export const schemaVersionOf = (kind: string): number =>
 /** What nothing deployed means, said on every card of a draft (POLISH-010). */
 const NOT_DEPLOYED = "Nothing changes in the running workspace until someone deploys it.";
 const NOT_IN_DATABASE = "Nothing changes in the database until it is deployed.";
+
+/**
+ * What a card of a draft of code says (decision 0010, 3): once Do it saves it, a worker runs the
+ * code to read what it declares, so the code runs before anyone deploys it.
+ */
+const codeRuns = (kind: "script" | "model") =>
+  `When you press Do it, a worker runs this code to read its ${kind === "script" ? "input and output" : "output"}. The code can reach what the worker can reach. Nothing else in the running workspace changes until someone deploys it.`;
+
+/**
+ * Whether a draft of `kind` with `body` is code a worker runs once it is saved, to read its input
+ * and output (`deriveSchemas`): a script, or a code model. Saving one has the effect `code`.
+ */
+export const savesCode = (kind: string, body: unknown): kind is "script" | "model" =>
+  kind === "script" || (kind === "model" && isCodeKind(kind, body));
 
 /** What the editors start a new script as, as the script editor's `NEW_BODY` does. */
 const NEW_SCRIPT = {
@@ -549,7 +564,7 @@ function startWords(
   if (!enabled) return undefined;
   if (start.type === "webhook") {
     const verify = isRecord(start.verify) ? start.verify : undefined;
-    return `It opens a public address: whoever has it can call it to start ${what}.${verify ? ` Each request must be signed with the secret \`${String(verify.secret)}\`.` : " Requests are not checked for a signature."}`;
+    return `It opens a public address: whoever has it can call it to start ${what}.${verify ? ` Each request must be signed with the secret ${codeSpan(String(verify.secret))}.` : " Requests are not checked for a signature."}`;
   }
   if (start.type === "form") {
     return start.access === "signed_in"
@@ -558,10 +573,10 @@ function startWords(
   }
   if (start.type === "schedule" || typeof start.cron === "string") {
     const zone = typeof start.timezone === "string" ? start.timezone : "UTC";
-    return `It starts ${what} on its own, at \`${String(start.cron)}\` (${zone}).`;
+    return `It starts ${what} on its own, at ${codeSpan(String(start.cron))} (${literal(zone)}).`;
   }
   if (start.type === "event") {
-    return `It starts ${what} on its own, each time the event \`${String(start.event)}\` is published.`;
+    return `It starts ${what} on its own, each time the event ${codeSpan(String(start.event))} is published.`;
   }
   return undefined;
 }
@@ -649,12 +664,12 @@ export function makeDraftTools(
     if (kind === "schedule") {
       const what =
         typeof body.flow === "string"
-          ? `the flow \`${body.flow}\``
-          : `the script \`${String(body.script)}\``;
+          ? `the flow ${codeSpan(body.flow)}`
+          : `the script ${codeSpan(String(body.script))}`;
       const words = startWords(body, what, enabled);
       if (words) said.push(words);
     } else if (kind === "trigger") {
-      const words = startWords(body, `the script \`${String(body.script)}\``, enabled);
+      const words = startWords(body, `the script ${codeSpan(String(body.script))}`, enabled);
       if (words) said.push(words);
     } else if (kind === "flow") {
       const nodes = (body.nodes ?? {}) as Record<string, Record<string, unknown>>;
@@ -664,7 +679,7 @@ export function makeDraftTools(
         if (sameJson(was[name], node)) continue;
         const words = startWords(
           node.trigger,
-          `the flow from its step \`${name}\``,
+          `the flow from its step ${codeSpan(name)}`,
           node.trigger.enabled !== false,
         );
         if (words) said.push(words);
@@ -674,7 +689,7 @@ export function makeDraftTools(
       const was = Array.isArray(before?.triggers) ? before.triggers : [];
       for (const trigger of Array.isArray(body.triggers) ? body.triggers : []) {
         if (!isRecord(trigger) || was.some((one) => sameJson(one, trigger))) continue;
-        const words = startWords(trigger, `a run of the model \`${path}\``, true);
+        const words = startWords(trigger, `a run of the model ${codeSpan(path)}`, true);
         if (words) said.push(words);
       }
     } else if (kind === "interface" || kind === "dashboard") {
@@ -690,7 +705,7 @@ export function makeDraftTools(
         for (const [appPath, app] of apps) {
           if (app.interface === path && (await isPublic(appPath))) {
             said.push(
-              `It is served by the public app \`${appPath}\`: anyone with its address can open it, without signing in.`,
+              `It is served by the public app ${codeSpan(appPath)}: anyone with its address can open it, without signing in.`,
             );
           }
         }
@@ -709,7 +724,7 @@ export function makeDraftTools(
       for (const [appPath, app] of apps) {
         if (app.docs === folder && app.published !== false && (await isPublic(appPath))) {
           said.push(
-            `It is a page of the public documentation site \`${appPath}\`: anyone can read it, without signing in.`,
+            `It is a page of the public documentation site ${codeSpan(appPath)}: anyone can read it, without signing in.`,
           );
         }
       }
@@ -776,11 +791,15 @@ export function makeDraftTools(
           }
         : {}),
       readers,
-      problems: checked.problems.map((one) =>
-        one.line !== undefined
-          ? `on line ${one.line}, column ${one.column ?? 1} of its SQL: ${one.sentence ?? one.message}`
-          : `in \`${one.field ?? "its body"}\`: ${one.sentence ?? one.message}`,
-      ),
+      problems: checked.problems.map((one) => {
+        // A message that quotes the SQL, or is Postgres's own, is shown as text: escaped whole.
+        const said = one.verbatim
+          ? literal(one.sentence ?? one.message)
+          : (one.sentence ?? one.message);
+        return one.line !== undefined
+          ? `on line ${one.line}, column ${one.column ?? 1} of its SQL: ${said}`
+          : `in ${one.field ? codeSpan(one.field) : "its body"}: ${said}`;
+      }),
       ...(tried
         ? {
             tests: tried.map((one) => ({
@@ -914,12 +933,15 @@ export function makeDraftTools(
         : said.length > 0
           ? `Save a draft that ${said.join(", and ")} ${said.length > 1 ? "of" : added.length ? "to" : removed.length ? "from" : "of"} \`${path}\`. ${NOT_IN_DATABASE}`
           : `Save a draft of the table \`${path}\`: ${lines(changed)} changed. ${NOT_IN_DATABASE}`;
-    } else if (isNew) {
-      summary = `Save a draft of the ${NOUNS[kind]} \`${path}\` (new). ${NOT_DEPLOYED}`;
-    } else if (changed === 0 && proposal.parts.length === 0) {
-      summary = `Save a draft of \`${path}\` as it is: nothing in it changes. ${NOT_DEPLOYED}`;
     } else {
-      summary = `Save a draft of \`${path}\`: ${lines(changed)} changed. ${NOT_DEPLOYED}`;
+      const after = savesCode(kind, body) ? codeRuns(kind) : NOT_DEPLOYED;
+      if (isNew) {
+        summary = `Save a draft of the ${NOUNS[kind]} \`${path}\` (new). ${after}`;
+      } else if (changed === 0 && proposal.parts.length === 0) {
+        summary = `Save a draft of \`${path}\` as it is: nothing in it changes. ${after}`;
+      } else {
+        summary = `Save a draft of \`${path}\`: ${lines(changed)} changed. ${after}`;
+      }
     }
     if (model && model.problems.length > 0) {
       const n = model.problems.length;
@@ -930,8 +952,8 @@ export function makeDraftTools(
       const said = failing
         .map((one) =>
           one.error !== undefined
-            ? `\`${one.test}\` could not be tried: ${one.error}`
-            : `\`${one.test}\` breaks on ${one.broke === 1 ? "1 row" : `${one.broke} rows`}`,
+            ? `${codeSpan(one.test)} could not be tried: ${literal(one.error)}`
+            : `${codeSpan(one.test)} breaks on ${one.broke === 1 ? "1 row" : `${one.broke} rows`}`,
         )
         .join("; ");
       summary += ` On the preview, over the rows you can see, ${failing.length === 1 ? "a test does not pass" : `${failing.length} tests do not pass`}: ${said}.`;
@@ -955,6 +977,9 @@ export function makeDraftTools(
       ...(base.revision !== null ? { revision: base.revision } : {}),
       ...(base.create ? { create: true } : {}),
       ...(prepared.title !== undefined ? { title: prepared.title } : {}),
+      // A worker reads a script or a code model by running its code: only once a person pressed
+      // Do it on its card, never for a save nobody confirmed. Otherwise its editor reads it.
+      readCode: chat?.actionId !== undefined && chat.mode === undefined,
     });
     const card =
       prepared.kind === "model"
@@ -1101,6 +1126,30 @@ export function makeDraftTools(
     });
   };
 
+  /**
+   * Whether a call saves code (`savesCode`): a script, or a model that is a code model now, or
+   * whose body, once the call's `source`, `body` or `changes` are applied to what is there, is
+   * one. So no change Auto makes by itself has code before or after it, and its Undo never puts
+   * code back. One that cannot be told is taken as code, and so asks.
+   */
+  const callSavesCode = async (input: Record<string, unknown>): Promise<boolean> => {
+    const kind = input.kind as DraftKind;
+    if (kind === "script") return true;
+    if (kind !== "model") return false;
+    try {
+      const { draft, resource } = await standing(kernel, workspace, String(input.path));
+      const now = draft
+        ? draft.deleted
+          ? null
+          : (draft.body as Record<string, unknown>)
+        : ((resource?.body as Record<string, unknown> | undefined) ?? null);
+      // A change that takes code out asks too: its Undo would put the code back.
+      return savesCode(kind, now) || savesCode(kind, bodyOf(kind, input, now, undefined));
+    } catch {
+      return true;
+    }
+  };
+
   const tool: AssistantTool = {
     name: "draft_resource",
     description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only; \`partition\` (day, week, month) and \`keep\` cut its table; a test of \`type: sql\` has a \`name\` and \`sql\`, a SELECT of the rows of \`this\` that break its rule. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. A folder's body: \`description\`, \`icon\`, \`order\`. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
@@ -1131,6 +1180,14 @@ export function makeDraftTools(
       const proposal = options?.proposal as DraftProposal | undefined;
       return save(await prepareOf(input, proposal), proposal);
     },
+    // A draft of code has the effect `code`, which asks in both modes: a worker runs the code
+    // once it is saved (decision 0010, 3). Every gate reads the tool this returns.
+    resolve: async (input) => ({
+      tool: (await callSavesCode(input)) ? savingCode : tool,
+      input,
+    }),
   };
+  const { resolve: _resolve, ...plain } = tool;
+  const savingCode: AssistantTool = { ...plain, effect: "code" };
   return [tool];
 }

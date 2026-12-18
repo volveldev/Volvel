@@ -76,7 +76,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **1 new message**, **2 new messages** … | Above the message box, when messages arrived while you were scrolled up. Scrolls to the end, which the conversation then follows. |
 | **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
-| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, pausing, canceling, approving, sharing, binding or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
+| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before saving code, running, pausing, canceling, approving, sharing, binding or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
 | **Send** | Sends the message. Disabled while the box is empty. |
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
@@ -94,7 +94,7 @@ A message is sent with where you are: the address without its query, the area, t
 
 | What you see | When |
 | --- | --- |
-| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." In Auto: "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, canceling, approving, sharing or removing anything." | A chat with no messages. |
+| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." In Auto: "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before saving code, running, canceling, approving, sharing or removing anything." | A chat with no messages. |
 | What you wrote, on the right | Each of your messages. |
 | The reply, on the left | Written as it arrives, as text with links, lists and code. A link to a help page opens it in the **Help** tab. A link that leaves the instance is marked "(opens another site)". A link to a screen of the console opens it. A picture in a reply is never loaded, and HTML is shown as words. |
 | **Thinking…** | After you send and before the first word. |
@@ -110,7 +110,7 @@ In Ask first, when the assistant wants to run a script, start a flow, decide an 
 | --- | --- |
 | The sentence | What will happen, said first, such as "Start `inventory/reorder` with sku SKU-118, quantity 40." |
 | A production line | "This is a production workspace. What this changes, changes in production." and an amber edge, while the card waits and the workspace is production. |
-| The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input it is given, by name. |
+| The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input it is given, by name, with its whole value as text. A row named by its ID shows the row's label and its ID, as "Hartley's (01J…)". A long value shows 12 lines: **Show all** shows the rest, and **Show less** cuts it again. |
 | **Once deployed** | For a draft that reaches outside once it is deployed, what it will do: a schedule or an event trigger that starts runs on its own, a webhook or a form at a public address, actions that run scripts or flows or change rows, an app or a documentation site anyone can open without signing in. |
 | The change | For a draft, what changes, as a before and after. It is cut to a height; **Show all** shows it whole and **Show less** cuts it again. |
 | The line under it | While it waits, the words in the next table. |
@@ -172,7 +172,8 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | What it does | Ask first | Auto |
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
-| Saves a draft of something it builds | Card | Runs, with Undo |
+| Saves a draft of something it builds, other than code | Card | Runs, with Undo |
+| Saves a draft of a script or a code model, or changes a code model into another kind of model | Card | Card |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Runs a model, or a model and what reads it | Card | Card, unless a tenant admin listed each model it runs |
@@ -195,6 +196,8 @@ Canceling cannot be undone and can leave work half done, so it always waits on a
 Deleting a resource and deleting a draft always wait on a card, in Auto too, and only in a development workspace, with `resource:write`. The assistant never deletes a resource itself: it saves a draft that deletes it, and the resource is removed when someone deploys the drafts from the Deploy screen. Its card names what in the workspace names the resource, such as "The flow `orders/run`, and the schedule `nightly/greet` name it: change them before it is deployed.", what goes with it (an app's pages; a table's rows are kept, retired), and ends with how to bring it back: "To bring it back: delete this draft before it is deployed; once deployed, roll the workspace back to the version before." A resource kept in the repository is removed there. Deleting a draft is as the Deploy screen's **Delete draft**: what is deployed stays, and the draft stays in its history, under **History**. The assistant does not delete a table's rows, connections, data sources, roles or bindings.
 A binding always waits on a card, in Auto too: Auto never binds by itself, because it points the workspace at a database or a service and takes a password. The assistant sets up a data source or a connection in the workspace you have open, with `data_source:write` or `connection:write`. See [What a binding card says](#what-a-binding-card-says).
 
+A draft of a script or a code model always waits on a card, in Auto too. When you press **Do it**, a worker runs the code to read its input and output, so the code runs before anyone deploys it. Its card says so.
+
 Never in either mode: deploy, change permissions or settings, or reach a secret. A draft open in an editor, yours in another tab or someone else's, waits on a card for **Apply** in Auto too. A tenant admin sets whether Auto is allowed, and which flows, scripts, models and pipelines run without asking, on the [AI assistant](../../administer/reference/screens/assistant) screen. If it is not allowed, there is no switch, and turning it on in a chat that was in Auto is refused with "A tenant admin turned Auto off for this tenant, so every change waits on a card for you."
 
 ### What Auto did
@@ -213,6 +216,7 @@ Each thing Auto did by itself is a quiet line under the reply, with no buttons t
 | --- | --- |
 | Someone saved the draft since | "This flow was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there." |
 | The draft is open in an editor | "This flow is open in an editor, so Undo here would save behind it. Open it and use the editor's Undo, or close it there and press Undo again." |
+| What the draft was before is code | "What this model was before is code, which a worker runs once it is saved, so Undo does not put it back here. Open the model and use History to restore it." |
 
 What Auto did is recorded in the audit log as you, with `mode: "auto"` beside `via: "assistant"`.
 

@@ -77,6 +77,25 @@ describe("an extract's columns, through the one type map (decision 0018 §6)", (
     ]);
   });
 
+  test("a column whose name has a backtick is named whole in the review's lines, as code", () => {
+    const shape = extractShape(
+      { source: "old-records", table: "visit" },
+      {
+        name: "visit",
+        key: "visit_no",
+        columns: [
+          { name: "photo`raw", type: "bytea", typtype: "b", category: "U", nullable: true },
+          { name: "*bold* [x](y)", type: "bytea", typtype: "b", category: "U", nullable: true },
+        ],
+      },
+    );
+    // A code span as long as the longest run of backticks inside it, and one more, holds it.
+    expect(shape.lines).toEqual([
+      "``photo`raw`` is bytea, which a table's column cannot hold: it is left out.",
+      "`*bold* [x](y)` is bytea, which a table's column cannot hold: it is left out.",
+    ]);
+  });
+
   test("a zone named for a time without one is the zone it is read in", () => {
     const shape = extractShape(
       {

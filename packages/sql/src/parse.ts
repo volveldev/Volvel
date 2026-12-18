@@ -1,3 +1,4 @@
+import { literal } from "@volvel/manifest";
 import { deparse, parse } from "pgsql-parser";
 import { ALLOWED_FUNCTIONS, ALLOWED_TYPES, WHOLE_ROW_FUNCTIONS } from "./allowed.js";
 
@@ -17,9 +18,15 @@ export class QueryRefused extends Error {
   /** Counted from 1. Absent when the reason is about the query as a whole. */
   readonly line?: number;
   readonly column?: number;
-  constructor(message: string, at?: { line: number; column: number }) {
+  /**
+   * The words quote what the SQL says, or are Postgres's own: Markdown shows them as text,
+   * escaped whole (`literal`), never as formatting.
+   */
+  readonly verbatim?: true;
+  constructor(message: string, at?: { line: number; column: number }, verbatim?: boolean) {
     super(message);
     this.name = "QueryRefused";
+    if (verbatim) this.verbatim = true;
     if (at) {
       this.line = at.line;
       this.column = at.column;
@@ -281,8 +288,8 @@ class Walk {
     return offset === undefined || offset < 0 ? undefined : lineAndColumn(this.#source, offset);
   }
 
-  refuse(message: string, node?: Node): never {
-    throw new QueryRefused(message, this.at(node));
+  refuse(message: string, node?: Node, verbatim?: boolean): never {
+    throw new QueryRefused(message, this.at(node), verbatim);
   }
 
   /** A value somewhere in the tree: a node, a list of them, a bare node under a known field, or plain data. */
@@ -336,9 +343,18 @@ class Walk {
       case "ColumnDef":
         this.columnDefinition(body);
         break;
-      case "ColumnRef":
+      case "ColumnRef": {
+        const fields = Array.isArray(body.fields) ? body.fields : [];
+        const last = text(fields.at(-1));
+        if (last && SYSTEM_COLUMNS.has(last.toLowerCase())) {
+          this.refuse(
+            `"${literal(String(last))}" is a system column, which a query may not read.`,
+            body,
+          );
+        }
         this.column(body);
         break;
+      }
       case "A_Indirection":
         this.field(body);
         break;
@@ -466,14 +482,14 @@ class Walk {
     const name = String(body.relname ?? "");
     if (body.catalogname || body.schemaname) {
       this.refuse(
-        `A table is named by its path alone, such as "${name}". A schema may not be named.`,
+        `A table is named by its path alone, such as "${literal(String(name))}". A schema may not be named.`,
         body,
       );
     }
     if (defined.has(name)) return;
     if (!this.#scope.tables.has(name) && !this.#scope.anyTable) {
       this.refuse(
-        `There is no table "${name}" in this workspace. A table is named by its path, in double quotes when it has a "/" or a "-".`,
+        `There is no table "${literal(String(name))}" in this workspace. A table is named by its path, in double quotes when it has a "/" or a "-".`,
         body,
       );
     }
@@ -497,6 +513,7 @@ class Walk {
       this.refuse(
         `The function ${name}() is not one a query may call. Aggregates, window functions and the functions for numbers, text, dates, arrays and JSON are.`,
         body,
+        true,
       );
     }
   }
@@ -541,7 +558,7 @@ class Walk {
       this.refuse("A type may not be named with a schema.", body);
     }
     if (!ALLOWED_TYPES.has(name)) {
-      this.refuse(`A value may not be cast to ${name}.`, body);
+      this.refuse(`A value may not be cast to ${name}.`, body, true);
     }
   }
 }
@@ -561,6 +578,8 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
       typeof position === "number" && position > 0
         ? { location: encoder.encode(source.slice(0, position - 1)).length }
         : undefined,
+      // The parser's words are Postgres's, and quote the SQL.
+      true,
     );
   }
   const statements = tree.stmts ?? [];

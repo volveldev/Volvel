@@ -284,11 +284,13 @@ beforeAll(async () => {
         body: FLOW("2"),
         create: true,
       }),
-      ...callOf("c_script", "draft_resource", {
-        kind: "script",
-        path: "maths/auto-one",
-        source:
-          "export default { execute: async (input: { n: number }) => ({ n: input.n + 1 }) };\n",
+      // A draft of code asks, in Auto too (assistant-cards.test.ts): a second flow here.
+      ...callOf("c_flow_two", "draft_resource", {
+        kind: "flow",
+        path: "inventory/auto-two",
+        title: "Auto two",
+        body: FLOW("3"),
+        create: true,
       }),
     ],
     [{ type: "text", text: "Both drafts are saved." }],
@@ -409,7 +411,7 @@ afterAll(async () => {
 // ---------------------------------------------------------------- tests
 
 describe("Auto drafts by itself", () => {
-  test("in Auto the assistant drafts a flow and a script with no card, and the end says what it did", async () => {
+  test("in Auto the assistant drafts two flows with no card, and the end says what it did", async () => {
     const id = await conversation("auto");
     const { status, events } = await ask(id, "zz auto drafts two things");
     expect(status).toBe(200);
@@ -423,7 +425,7 @@ describe("Auto drafts by itself", () => {
       ["draft_resource", "done"],
     ]);
     expect(await draftRow("inventory/auto-made")).toBeTruthy();
-    expect(await draftRow("maths/auto-one")).toBeTruthy();
+    expect(await draftRow("inventory/auto-two")).toBeTruthy();
     const shown = (await loaded(id)).actions;
     expect(shown.map((one: Any) => [one.tool, one.status, one.auto, one.undoneAt])).toEqual([
       ["draft_resource", "done", true, null],
