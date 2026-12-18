@@ -1,7 +1,7 @@
 import { newId } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Principal } from "./kernel/audit.js";
-import { check, checkMany, type Target } from "./kernel/authorize.js";
+import { check, checkMany, standsIn, type Target } from "./kernel/authorize.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -433,5 +433,201 @@ describe("the list of tenants", () => {
     expect(flags(after.operator.body)["more-3"]).toBe(true);
     expect(after.operator.statements).toBe(before.operator.statements);
     expect(after.alice.statements).toBe(before.alice.statements);
+  });
+});
+
+describe("one call that names several tenants", () => {
+  test("an operator's access grant in one tenant counts only for that tenant's places", async () => {
+    const operator = principals.operatorWithGrant as Principal;
+    const [inAcme, inLone, inGlobex] = await checkMany(t.db, operator, "member:read", [
+      { tenantId: ids.acme },
+      { tenantId: ids.lone },
+      { tenantId: ids.globex },
+    ]);
+    expect(inAcme?.allowed).toBe(true);
+    expect(inLone).toEqual({ allowed: false, related: false });
+    expect(inGlobex?.allowed).toBe(true);
+    // Each place is answered by the grant of its own tenant.
+    const grantIn = async (tenantId: string) =>
+      (
+        await t.db
+          .selectFrom("access_grant")
+          .select("id")
+          .where("tenant_id", "=", tenantId)
+          .where("member_id", "=", operator.id as string)
+          .executeTakeFirstOrThrow()
+      ).id;
+    expect(inAcme?.accessGrantId).toBe(await grantIn(ids.acme as string));
+    expect(inGlobex?.accessGrantId).toBe(await grantIn(ids.globex as string));
+  });
+
+  test("a binding in one tenant counts only for that tenant's places", async () => {
+    const [acme, globex] = await checkMany(t.db, principals.alice as Principal, "tenant:write", [
+      { tenantId: ids.acme },
+      { tenantId: ids.globex },
+    ]);
+    expect(acme?.allowed).toBe(true);
+    expect(globex).toEqual({ allowed: false, related: false });
+  });
+
+  test("the list of tenants says a member may rename the tenant where they are admin, and not the other one", async () => {
+    const made = await t.admin.post(`/tenants/${ids.acme}/members`, {
+      email: "both@many.example",
+      name: "both",
+      password: PASSWORD,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await bind(ids.acme as string, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId: roles.tenant_admin,
+    });
+    await t.db
+      .insertInto("tenant_member")
+      .values({ tenant_id: ids.globex as string, member_id: made.body.id })
+      .execute();
+    await bind(ids.globex as string, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId: roles.viewer,
+    });
+    const both = await t.signIn("both@many.example", PASSWORD);
+    const listed = await both.get("/tenants");
+    expect(listed.status).toBe(200);
+    const flags = Object.fromEntries(
+      (listed.body.items as { slug: string; mayRename: boolean }[]).map((one) => [
+        one.slug,
+        one.mayRename,
+      ]),
+    );
+    expect(flags).toEqual({ acme: true, globex: false });
+  });
+});
+
+/** A binding written as the platform writes one, where the operator holds no grant to make it. */
+async function bindAs(
+  scope: "instance" | "tenant",
+  tenantId: string | null,
+  principalType: string,
+  principalId: string | null,
+  roleId: string,
+) {
+  await t.db
+    .insertInto("binding")
+    .values({
+      id: newId(),
+      scope_type: scope,
+      tenant_id: tenantId,
+      workspace_id: null,
+      resource_id: null,
+      principal_type: principalType,
+      principal_id: principalId,
+      role_id: roleId,
+      source_resource_id: null,
+    } as never)
+    .execute();
+}
+
+describe("who is related to a tenant, and who is told nothing of it", () => {
+  let instanceAccount: Principal;
+  let apps: string;
+  beforeAll(async () => {
+    // An account of the instance, which reads the instance and holds nothing in any tenant.
+    const id = newId();
+    await t.db
+      .insertInto("service_account")
+      .values({ id, tenant_id: null, name: "monitor", disabled_at: null })
+      .execute();
+    await bindAs("instance", null, "service_account", id, roles.instance_reader as string);
+    instanceAccount = { type: "service_account", id };
+    // A tenant whose end users, all of them, are bound to a role that holds more than apps use.
+    apps = (await t.admin.post("/tenants", { slug: "apps", name: "Apps" })).body.id as string;
+    await bindAs("tenant", apps, "end_users", null, roles.developer as string);
+  });
+
+  test("a binding at the instance does not relate its holder to a tenant", async () => {
+    expect(
+      await check(t.db, instanceAccount, "secret:write", { tenantId: ids.lone, orInstance: true }),
+    ).toEqual({ allowed: false, related: false });
+    // What the binding gives at the instance, it gives.
+    expect(
+      (await check(t.db, instanceAccount, "tenant:read", { tenantId: ids.lone, orInstance: true }))
+        .allowed,
+    ).toBe(true);
+  });
+
+  test("a binding to anyone gives a caller who is not signed in no standing in the tenant", async () => {
+    // Globex binds anyone to a role: what it gives apps is given, and the tenant is not there.
+    expect(
+      await check(t.db, principals.anonymous as Principal, "member:read", { tenantId: ids.globex }),
+    ).toEqual({ allowed: false, related: false });
+    expect(
+      await checkMany(t.db, principals.anonymous as Principal, "member:read", [
+        { tenantId: ids.globex },
+      ]),
+    ).toEqual([{ allowed: false, related: false }]);
+  });
+
+  test("the system may do everything, anywhere", async () => {
+    expect(
+      await check(t.db, principals.system as Principal, "tenant:write", { tenantId: ids.lone }),
+    ).toEqual({ allowed: true, related: true });
+  });
+
+  test("an end user of another tenant is told nothing, even where anyone may use the apps", async () => {
+    const place = { tenantId: ids.acme, workspaceId: ids.dev };
+    expect((await check(t.db, principals.anonymous as Principal, "app:read", place)).allowed).toBe(
+      true,
+    );
+    expect(await check(t.db, principals.endUserElsewhere as Principal, "app:read", place)).toEqual({
+      allowed: false,
+      related: false,
+    });
+  });
+
+  test("an end user holds only what apps use, whatever their tenant binds every end user to", async () => {
+    const endUser: Principal = { type: "end_user", id: newId(), tenantId: apps };
+    expect(await check(t.db, endUser, "code:write", { tenantId: apps })).toEqual({
+      allowed: false,
+      related: true,
+    });
+    expect((await check(t.db, endUser, "app:read", { tenantId: apps })).allowed).toBe(true);
+  });
+
+  test("a member signed in to a tenant's apps is refused the rest, and still known there", async () => {
+    expect(
+      await check(t.db, principals.aliceInApps as Principal, "member:read", { tenantId: ids.acme }),
+    ).toEqual({ allowed: false, related: true });
+  });
+
+  test("who stands in a tenant", async () => {
+    const stands = async (name: string | Principal, tenantId: string) =>
+      standsIn(t.db, typeof name === "string" ? (principals[name] as Principal) : name, tenantId);
+    const [acme, globex, lone] = [ids.acme, ids.globex, ids.lone] as [string, string, string];
+    // Someone not signed in, nowhere.
+    expect(await stands("anonymous", acme)).toBe(false);
+    // A member, where they are a member and not suspended.
+    expect(await stands("alice", acme)).toBe(true);
+    expect(await stands("nobody", acme)).toBe(true);
+    expect(await stands("sue", acme)).toBe(false);
+    expect(await stands("gina", acme)).toBe(false);
+    // Signed in to one tenant's apps: that tenant only.
+    expect(await stands("aliceInApps", acme)).toBe(true);
+    expect(await stands("aliceInGlobexApps", acme)).toBe(false);
+    // An end user, and a tenant's service account, in their own tenant only, bound or not.
+    expect(await stands("endUser", acme)).toBe(true);
+    expect(await stands("endUser", globex)).toBe(false);
+    expect(await stands("robot", acme)).toBe(true);
+    expect(await stands("robot", globex)).toBe(false);
+    expect(await stands("robotBare", globex)).toBe(true);
+    expect(await stands("robotBare", acme)).toBe(false);
+    // An operator, by an open access grant.
+    expect(await stands("operatorWithGrant", acme)).toBe(true);
+    expect(await stands("operatorWithGrant", lone)).toBe(false);
+    // An account of the instance, only where a tenant binds it.
+    expect(await stands(instanceAccount, lone)).toBe(false);
+    await bindAs("tenant", lone, "service_account", instanceAccount.id, roles.viewer as string);
+    expect(await stands(instanceAccount, lone)).toBe(true);
+    expect(await stands(instanceAccount, acme)).toBe(false);
   });
 });

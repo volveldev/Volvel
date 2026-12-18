@@ -211,6 +211,14 @@ describe("a row rule that follows a reference", () => {
     const deployed = await deploy([clinics, clients, pets(throughReference), copied]);
     expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
     expect((await alice.get(`${ws()}/tables/pets`)).body.policy.rules).toEqual(throughReference);
+    // The functions the rules call are made for the data role alone: nobody else may run one.
+    const run = await sql<{ name: string; public: boolean }>`
+      select p.proname as name, has_function_privilege('public', p.oid, 'execute') as public
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = ${workspaceSchema(dev)} and p.prosecdef
+    `.execute(data);
+    expect(run.rows.length).toBeGreaterThan(0);
+    expect(run.rows.filter((row) => row.public)).toEqual([]);
 
     // The rows, written as the platform, with the copies beside them.
     const schema = workspaceSchema(dev);

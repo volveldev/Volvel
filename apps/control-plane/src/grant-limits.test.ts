@@ -1,3 +1,4 @@
+import { newId } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -178,6 +179,61 @@ describe("nobody gives a binding to a role they do not hold", () => {
       bindings: [{ roleId: roles.tenant_admin }],
     });
     expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+  });
+  test("a role held on one resource is given on that resource, and not on another, its workspace or the tenant", async () => {
+    const resource = async (path: string) => {
+      const id = newId();
+      await t.db
+        .insertInto("resource")
+        .values({
+          id,
+          tenant_id: tenant,
+          workspace_id: dev,
+          kind: "script",
+          schema_version: 1,
+          key: path,
+          path,
+          ownership: "code",
+          version: 1,
+          body: JSON.stringify({}),
+          updated_at: new Date(),
+        } as never)
+        .execute();
+      return id;
+    };
+    const one = await resource("held/one");
+    const two = await resource("held/two");
+    // Rex may write bindings anywhere in the tenant, and holds the runner role on one resource.
+    const binder = await role("binder_res", ["binding:write"]);
+    const runner = await role("runner_res", ["run:write"]);
+    const rex = await person("rex", [{ roleId: binder }]);
+    const onOne = await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: rex.id,
+      roleId: runner,
+      workspaceId: dev,
+      resourceId: one,
+    });
+    expect(onOne.status, JSON.stringify(onOne.body)).toBe(201);
+    const target = await person("res-target", []);
+    const give = (place: Record<string, string>) =>
+      rex.client.post(`/tenants/${tenant}/bindings`, {
+        principalType: "member",
+        principalId: target.id,
+        roleId: runner,
+        ...place,
+      });
+    const here = await give({ workspaceId: dev, resourceId: one });
+    expect(here.status, JSON.stringify(here.body)).toBe(201);
+    for (const [where, place, said] of [
+      ["another resource", { workspaceId: dev, resourceId: two }, "on that resource"],
+      ["its workspace", { workspaceId: dev }, "in that workspace"],
+      ["the tenant", {}, "in this tenant"],
+    ] as const) {
+      const refused = await give(place);
+      expect(refused.status, `${where}: ${JSON.stringify(refused.body)}`).toBe(403);
+      expect(refused.body.detail, where).toContain(`You do not hold run:write ${said}`);
+    }
   });
 });
 

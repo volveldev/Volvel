@@ -1448,6 +1448,150 @@ describe("an export that someone changed, who knows its passphrase", () => {
     await nothingWritten();
   });
 
+  test("a path that is nearly one this format has is refused", async () => {
+    for (const path of [
+      // Rows of a table in one of the export's own workspaces, but not where such rows are kept.
+      `x/data/${main}/t_x.0001.jsonl`,
+      `data/${main}/t_x/more.0001.jsonl`,
+      // A table this format exports, but not named as its rows are.
+      "platform/secret",
+      "secret.0001.jsonl",
+    ]) {
+      await refusedWith(
+        await altered((files) => files.set(path, jsonl([{ id: "x" }]))),
+        new RegExp(
+          `holds a file that this format does not have: ${path.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`,
+        ),
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a list of contents that does not name a valid tenant, or names a workspace that is not valid, is refused", async () => {
+    const tenants: [string, (m: Any) => void][] = [
+      [
+        "no tenant",
+        (m) => {
+          delete m.tenant;
+        },
+      ],
+      [
+        "a tenant id that is not an id",
+        (m) => {
+          m.tenant.id = "not-an-id";
+        },
+      ],
+      [
+        "a slug that is not text",
+        (m) => {
+          m.tenant.slug = 5;
+        },
+      ],
+      [
+        "a slug that is not a slug",
+        (m) => {
+          m.tenant.slug = "Not A Slug";
+        },
+      ],
+      [
+        "a name that is not text",
+        (m) => {
+          m.tenant.name = 5;
+        },
+      ],
+    ];
+    for (const [what, change] of tenants) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.detail, what).toMatch(/does not name a valid tenant/);
+    }
+    const workspaces: [string, (m: Any) => void][] = [
+      [
+        "workspaces that are not a list",
+        (m) => {
+          m.workspaces = { a: 1 };
+        },
+      ],
+      [
+        "a workspace that is null",
+        (m) => {
+          m.workspaces.push(null);
+        },
+      ],
+      [
+        "a workspace id that is not an id",
+        (m) => {
+          m.workspaces.push({ ...m.workspaces[0], id: "x" });
+        },
+      ],
+    ];
+    for (const [what, change] of workspaces) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.detail, what).toMatch(/names a workspace that is not valid/);
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle is held to its own digest, to the digest its row says, and to the rules of each kind", async () => {
+    /** The archive with its first bundle changed, its digest made again or not, and its row's. */
+    const withBundle = (
+      change: (bundle: Any) => void,
+      digests: { bundle: boolean; row: boolean },
+    ) =>
+      altered((files) => {
+        const rows = lines(files.get("platform/bundle.0001.jsonl"));
+        const row = rows[0] as Any;
+        const path = `objects/${row.storage_key}`;
+        const content = JSON.parse((files.get(path) as Buffer).toString("utf8"));
+        change(content);
+        if (digests.bundle) {
+          const { digest: _digest, ...unsigned } = content;
+          content.digest = bundleDigest(unsigned);
+        }
+        if (digests.row) {
+          row.digest = content.digest;
+          files.set("platform/bundle.0001.jsonl", jsonl(rows));
+        }
+        files.set(path, Buffer.from(JSON.stringify(content)));
+      });
+    const notValid = /the bundle .* is not a valid bundle/;
+    const changeCode = (bundle: Any) => {
+      bundle.code = `${bundle.code}\n// changed`;
+    };
+    // Its code changed, and the digest it carries left as it was.
+    await refusedWith(await withBundle(changeCode, { bundle: false, row: false }), notValid);
+    // Its digest made again, but the row still says the digest it had.
+    await refusedWith(await withBundle(changeCode, { bundle: true, row: false }), notValid);
+    // A bundle of a shape no upload takes, with its digests made to match.
+    await refusedWith(
+      await withBundle(
+        (bundle) => {
+          bundle.manifests = "none";
+        },
+        { bundle: true, row: true },
+      ),
+      notValid,
+    );
+    // A model whose query is not text, with its digests made to match.
+    await refusedWith(
+      await withBundle(
+        (bundle) => {
+          bundle.manifests.push({
+            kind: "model",
+            schemaVersion: 1,
+            path: "not_a_model",
+            ownership: "code",
+            body: { sql: 42 },
+          });
+        },
+        { bundle: true, row: true },
+      ),
+      notValid,
+    );
+    await nothingWritten();
+  });
+
   test("a table or model definition that is not valid is refused", async () => {
     for (const change of [
       // A body its kind's schema refuses.
