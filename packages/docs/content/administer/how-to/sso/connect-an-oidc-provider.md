@@ -49,7 +49,7 @@ On **Settings**, changing **Issuer** asks "Change the issuer?". It removes the t
 
 ## After an import
 
-A provider that came with an imported tenant is **Paused** and signs nobody in. Give the provider's administrator the **Redirect address** shown on **Set up**, which belongs to this instance, prove the domains again, then press **Turn on**.
+A provider that came with an imported tenant is **Paused** and signs nobody in. Give the provider's administrator the **Redirect address** shown on **Set up**, which belongs to this instance, prove the domains again, then press **Turn on**. A person who had an account on this instance before the import is not tied to the provider yet. They are tied when they next sign in through it, as on a first sign-in.
 
 ## The result
 

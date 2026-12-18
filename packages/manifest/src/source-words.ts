@@ -179,6 +179,18 @@ export function sourceChanged(path: string, table: string): SourceProblem {
 }
 
 /**
+ * The source's host is not a host name or an IP address (a path, say): a source is only ever
+ * reached over the network, never through a file on the machine that reads it.
+ */
+export function sourceHostNotTcp(path: string, host: string): SourceProblem {
+  return {
+    status: 502,
+    code: "source_unreachable",
+    message: `The data source "${path}" has the host ${host}, which is not a host name or an IP address. Set its host to the database server's name or address.`,
+  };
+}
+
+/**
  * A managed worker may not reach the source's address: it is private, loopback or link-local,
  * and the setting that would allow it (`WORKER_SOURCE_ALLOW` on the worker host, or
  * `EGRESS_ALLOW` for a worker beside the control plane) does not list it. Names the host the

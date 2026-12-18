@@ -903,8 +903,15 @@ describe("row policies", () => {
     async () => {
       const empty = await createTestDatabase();
       try {
+        // Another database needs a reason first: its tenants are told why they moved.
+        const asked = await t.admin.put("/instance/database-locations/acme-db", {
+          connectionString: empty.connectionString,
+        });
+        expect(asked.status, JSON.stringify(asked.body)).toBe(400);
+        expect(asked.body.errors).toEqual([expect.objectContaining({ path: "/body/reason" })]);
         const refused = await t.admin.put("/instance/database-locations/acme-db", {
           connectionString: empty.connectionString,
+          reason: "Moving Acme to its new server.",
         });
         expect(refused.status, JSON.stringify(refused.body)).toBe(409);
         expect(refused.body.detail).toMatch(/does not hold them/);

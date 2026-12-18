@@ -9,7 +9,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type JSONValue, leanSchema, modelSchema, refers } from "@volvel/assistant";
 import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
+import { trimSlashes } from "@volvel/markup/slashes";
 import { editAnswer, inRepository, type Needs, standingIn } from "../assistant/may.js";
+import { isCaller, standsIn } from "../authorize.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -27,7 +29,7 @@ import type { Kernel } from "../kernel.js";
 import { rowsInWords } from "./row-words.js";
 import { modelRunner } from "./run-models.js";
 import type { Tool } from "./tool.js";
-import { inputWords, shortened } from "./words.js";
+import { codeSpan, inputWords, literal, shortened } from "./words.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */
 const WAIT_MS = 25_000;
@@ -234,7 +236,7 @@ export async function workspaceTools(
   const readFlowRun = async (id: string) => {
     const run = await db
       .selectFrom("flow_run")
-      .select(["id", "flow_path", "status", "output", "error", "started_by_id"])
+      .select(["id", "flow_path", "status", "output", "error", "started_by_type", "started_by_id"])
       .where("id", "=", id)
       .where("workspace_id", "=", workspace.id)
       .executeTakeFirst();
@@ -464,8 +466,10 @@ export async function workspaceTools(
     }
   }
 
-  const mine = (startedById: string | null) =>
-    ctx.principal.id !== null && startedById === ctx.principal.id;
+  // Their own run, while they stand in the tenant.
+  const mine = async (run: { started_by_type: string; started_by_id: string | null }) =>
+    isCaller(ctx.principal, run.started_by_type, run.started_by_id) &&
+    (await standsIn(db, ctx.principal, workspace.tenantId));
   // The assistant reads a run with read_run and read_flow_run, which say more: it is not offered
   // these as well (#370).
   if (via === "mcp") {
@@ -482,7 +486,7 @@ export async function workspaceTools(
       },
       call: async (input) => {
         const run = await readRun(String(input.runId));
-        const own = mine(run.started_by_id);
+        const own = await mine(run);
         if (!own) await ctx.authorize("run:read", target);
         return showRun(run, !own || mask === "always");
       },
@@ -500,7 +504,7 @@ export async function workspaceTools(
       },
       call: async (input) => {
         const run = await readFlowRun(String(input.flowRunId));
-        const own = mine(run.started_by_id);
+        const own = await mine(run);
         if (!own) await ctx.authorize("flow_run:read", target);
         return showFlowRun(run, !own || mask === "always");
       },
@@ -584,7 +588,7 @@ export async function workspaceTools(
         const node = String(input.node);
         const comment =
           typeof input.comment === "string" && input.comment.trim() !== ""
-            ? ` with the comment "${shortened(input.comment)}"`
+            ? ` with the comment "${literal(shortened(input.comment))}"`
             : "";
         // The title, masked as the queue shows it, to whom the step lets decide it.
         const step = await db
@@ -604,14 +608,17 @@ export async function workspaceTools(
             : false;
         if (!step || !shown) {
           return {
-            summary: `${verb} step \`${node}\` of the flow run \`${String(input.flowRunId)}\`${comment}.`,
+            summary: `${verb} step ${codeSpan(node)} of the flow run ${codeSpan(String(input.flowRunId))}${comment}.`,
           };
         }
-        const title = shortened(
-          approvalTitle(detail.title, await flowKnown(kernel, db, String(input.flowRunId))),
+        // The title may hold what a flow's input or a person wrote: shown as it is, never drawn.
+        const title = literal(
+          shortened(
+            approvalTitle(detail.title, await flowKnown(kernel, db, String(input.flowRunId))),
+          ),
         );
         return {
-          summary: `${verb} "${title}" in \`${step.flow_path}\`, step \`${node}\`${comment}.`,
+          summary: `${verb} "${title}" in \`${step.flow_path}\`, step ${codeSpan(node)}${comment}.`,
         };
       },
       call: async (input) => {
@@ -864,7 +871,7 @@ async function byPath(
     if (now && !atPath.has(alias.path)) atPath.set(alias.path, now);
   }
   const pathOf = (input: Record<string, unknown>) =>
-    typeof input.path === "string" ? input.path.trim().replace(/^\/+|\/+$/g, "") : "";
+    typeof input.path === "string" ? trimSlashes(input.path.trim()) : "";
   const missing = (path: string) =>
     new HttpError(
       404,

@@ -515,9 +515,10 @@ jobs:
             http://127.0.0.1:8080/api/v1/auth/sign-in/email > /dev/null
           tenant=$(api -d '{"name":"Clinic","slug":"clinic","addCreator":true}' http://127.0.0.1:8080/api/v1/tenants | jq -r .id)
           token=$(api -d '{"name":"clinic-network"}' "http://127.0.0.1:8080/api/v1/tenants/${tenant}/worker-credentials" | jq -r .token)
-          # The runner's user is not uid 1000, the image's: the file is made readable to it.
+          # As the guide says: readable by its owner alone. The worker reads it as root, then runs
+          # as node, which cannot.
           printf '%s\n' "$token" > deploy/worker/worker-token
-          chmod 644 deploy/worker/worker-token
+          chmod 600 deploy/worker/worker-token
           printf 'VOLVEL_URL=http://127.0.0.1:8080\nVOLVEL_VERSION=local\n' > deploy/worker/.env
           docker compose -f deploy/worker/compose.yaml -f - up -d <<'YAML'
           services:

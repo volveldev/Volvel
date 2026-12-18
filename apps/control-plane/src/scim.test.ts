@@ -1242,6 +1242,125 @@ describe("a push cannot take the last one who administers (GOV-04)", () => {
   });
 });
 
+describe("a provider's reach", () => {
+  test("a SCIM change reaches only the provider's own tenant", async () => {
+    const made = await alice.post(`${provisioning(customers)}/tokens`, {
+      name: "Reach",
+      expiresInDays: 30,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body.token as string;
+    // An end user of another tenant, and a record of the provider's that names them, as a
+    // record could before imports were held to the archive's own people.
+    const other = await t.db
+      .insertInto("end_user")
+      .values({ id: newId(), tenant_id: globex, email: "gil@globex.example", name: "Gil" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const record = await t.db
+      .insertInto("scim_user")
+      .values({
+        id: newId(),
+        provider_id: customers,
+        tenant_id: tenant,
+        external_id: "00u-gil",
+        user_name: "gil@globex.example",
+        email: "gil@globex.example",
+        active: true,
+        principal_type: "end_user",
+        principal_id: other.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    const renamed = await push(
+      customers,
+      "PATCH",
+      `/Users/${record.id}`,
+      {
+        schemas: [PATCH],
+        Operations: [
+          {
+            op: "replace",
+            value: { emails: [{ value: "gil@acme-pushed.example", primary: true }] },
+          },
+        ],
+      },
+      token,
+    );
+    expect(renamed.status, JSON.stringify(renamed.body)).toBeLessThan(500);
+    const off = await push(
+      customers,
+      "PATCH",
+      `/Users/${record.id}`,
+      { schemas: [PATCH], Operations: [{ op: "replace", value: { active: false } }] },
+      token,
+    );
+    expect(off.status, JSON.stringify(off.body)).toBeLessThan(500);
+
+    const after = await t.db
+      .selectFrom("end_user")
+      .select(["email", "disabled_at"])
+      .where("id", "=", other.id)
+      .executeTakeFirstOrThrow();
+    expect(after).toEqual({ email: "gil@globex.example", disabled_at: null });
+  });
+});
+
+describe("a provider's reach, by groups", () => {
+  test("a pushed group, and a lookup, reach only the provider's own end users", async () => {
+    const made = await alice.post(`${provisioning(customers)}/tokens`, {
+      name: "Reach by groups",
+      expiresInDays: 30,
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const token = made.body.token as string;
+    const settings = await alice.put(provisioning(customers), {
+      subjectFrom: null,
+      groups: "scim",
+      createGroups: true,
+    });
+    expect(settings.status, JSON.stringify(settings.body)).toBe(200);
+    const other = await t.db
+      .insertInto("end_user")
+      .values({ id: newId(), tenant_id: globex, email: "gus@globex.example", name: "Gus" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const record = await t.db
+      .insertInto("scim_user")
+      .values({
+        id: newId(),
+        provider_id: customers,
+        tenant_id: tenant,
+        external_id: "00u-gus",
+        user_name: "gus@globex.example",
+        email: "gus@globex.example",
+        active: true,
+        principal_type: "end_user",
+        principal_id: other.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+
+    await push(
+      customers,
+      "POST",
+      "/Groups",
+      { schemas: [GROUP], displayName: "reach customers", members: [{ value: record.id }] },
+      token,
+    );
+    expect(
+      await t.db
+        .selectFrom("end_user_group_member")
+        .select("group_id")
+        .where("end_user_id", "=", other.id)
+        .execute(),
+    ).toEqual([]);
+    const looked = await push(customers, "GET", `/Users/${record.id}`, undefined, token);
+    expect(looked.status).toBe(404);
+  });
+});
+
 describe("the write path", () => {
   test("every successful change left an audit entry", () => {
     expect(t.unaudited).toEqual([]);

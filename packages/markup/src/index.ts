@@ -28,6 +28,7 @@ export type {
   RenderOptions,
   TermInfo,
 } from "./render.js";
+export { trimSlashes, trimTrailingSlashes } from "./slashes.js";
 export { DOC_CSS, DOC_DARK_CSS } from "./style.js";
 export { renderText } from "./text.js";
 export * from "./tree.js";

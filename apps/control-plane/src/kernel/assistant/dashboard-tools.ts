@@ -33,6 +33,7 @@ import {
   ownDashboard,
   saveDashboard,
 } from "../member-dashboards.js";
+import { literal } from "../tools/words.js";
 import { sayingWhy } from "./control-tools.js";
 import { changedLines, followOrder } from "./draft-tools.js";
 import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
@@ -141,7 +142,7 @@ async function audienceOf(
   const count = (id: string) => Number(counts.find((one) => one.group_id === id)?.n ?? 0);
   const said = groups.map((group) => {
     const n = count(group.id);
-    return `${group.name} (${n} member${n === 1 ? "" : "s"})`;
+    return `${literal(group.name)} (${n} member${n === 1 ? "" : "s"})`;
   });
   return `the group${groups.length === 1 ? "" : "s"} ${listed(said)}`;
 }
@@ -266,7 +267,7 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
           base: { revision: null, create: true },
           body: { before: null, after: page as unknown as Record<string, unknown> },
         },
-        summary: `Make a dashboard of yours, "${given}", in \`${workspace.slug}\`, with ${widgetWords(count)}. It is yours alone until you share it.`,
+        summary: `Make a dashboard of yours, "${literal(given)}", in \`${workspace.slug}\`, with ${widgetWords(count)}. It is yours alone until you share it.`,
       };
     }
     const current = await own(input);
@@ -284,7 +285,8 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
     const after = dashboardYaml(page as unknown as Record<string, unknown>);
     const differs = changedLines(before, after);
     const audience = await audienceNow(current);
-    const renamed = title !== current.title ? ` It is renamed from "${current.title}".` : "";
+    const renamed =
+      title !== current.title ? ` It is renamed from "${literal(current.title)}".` : "";
     const seen =
       audience === "only you" ? "" : ` It is shown to ${audience}: they see the change at once.`;
     return {
@@ -305,8 +307,8 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
       },
       summary:
         differs === 0
-          ? `Save your dashboard "${title}" as it is: nothing in it changes.`
-          : `Save your dashboard "${title}": ${lines(differs)} changed.${renamed}${seen} A dashboard of yours keeps no earlier versions.`,
+          ? `Save your dashboard "${literal(title)}" as it is: nothing in it changes.`
+          : `Save your dashboard "${literal(title)}": ${lines(differs)} changed.${renamed}${seen} A dashboard of yours keeps no earlier versions.`,
     };
   };
 
@@ -419,8 +421,8 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
     if (now === after) throw conflict(`"${current.title}" is already shown to ${now}.`);
     const summary =
       after === "only you"
-        ? `Stop sharing your dashboard "${current.title}": only you will see it. Now it is shown to ${now}.`
-        : `Share your dashboard "${current.title}" with ${after}. ${SHARED_READS} Now it is shown to ${now}.`;
+        ? `Stop sharing your dashboard "${literal(current.title)}": only you will see it. Now it is shown to ${now}.`
+        : `Share your dashboard "${literal(current.title)}" with ${after}. ${SHARED_READS} Now it is shown to ${now}.`;
     const proposal: DashboardProposal = {
       kind: "dashboard",
       id: current.id,
@@ -493,7 +495,7 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
         link: dashboardLink(workspace, current.id),
       };
       return {
-        summary: `Delete your dashboard "${current.title}", with ${widgetWords(widgetsOf(current.body))}. It is removed for you${also}. No table and no row is touched. ${DELETE_NO_UNDO}`,
+        summary: `Delete your dashboard "${literal(current.title)}", with ${widgetWords(widgetsOf(current.body))}. It is removed for you${also}. No table and no row is touched. ${DELETE_NO_UNDO}`,
         diff: proposal as unknown as JSONValue,
       };
     },

@@ -109,6 +109,12 @@ export function writeDetail(rows: readonly DetailRow[]): string | undefined {
  * (a call, a variable, a key that is computed): that is left to be written as an expression. No
  * detail is no rows.
  */
+/** The text without a comma at its end and the white space around it: what `/\s*,\s*$/` took off. */
+export function withoutTrailingComma(text: string): string {
+  const trimmed = text.trimEnd();
+  return trimmed.endsWith(",") ? trimmed.slice(0, -1).trimEnd() : text;
+}
+
 export function readDetail(expression: string | undefined): DetailRow[] | null {
   const text = (expression ?? "").trim();
   if (text === "") return [];
@@ -133,10 +139,7 @@ export function readDetail(expression: string | undefined): DetailRow[] | null {
     const between = text.slice(key.range.end, end);
     const colon = between.match(/^\s*:/);
     if (!colon) return null;
-    const value = between
-      .slice(colon[0].length)
-      .replace(/\s*,\s*$/, "")
-      .trim();
+    const value = withoutTrailingComma(between.slice(colon[0].length)).trim();
     if (value !== "") {
       try {
         cel.parse(value);

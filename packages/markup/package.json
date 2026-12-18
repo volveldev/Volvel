@@ -26,6 +26,10 @@
     "./fuzzy": {
       "types": "./dist/fuzzy.d.ts",
       "default": "./dist/fuzzy.js"
+    },
+    "./slashes": {
+      "types": "./dist/slashes.d.ts",
+      "default": "./dist/slashes.js"
     }
   },
   "files": [

@@ -57,6 +57,7 @@ import type { Kernel } from "../kernel.js";
 import { tableLineage } from "../models.js";
 import { resolveResource, resourcesOf } from "../resolve.js";
 import { startable } from "../tools/workspace-tools.js";
+import { cutUtf8 } from "../utf8-cut.js";
 import { editorLink } from "./draft-tools.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
@@ -100,20 +101,13 @@ export const GROUPS_MAX = 200;
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
 
-/** Cut to `max` bytes of UTF-8, never inside a character. */
-function cutText(text: string, max: number): { text: string; cut: boolean } {
-  const all = Buffer.from(text, "utf8");
-  if (all.length <= max) return { text, cut: false };
-  return { text: all.subarray(0, max).toString("utf8").replace(/�+$/, ""), cut: true };
-}
-
 /**
  * A value as it is sent: itself, or, when larger than `max` as JSON, the start of its JSON and a
  * note saying it was cut.
  */
 export function bounded(value: unknown, max: number): unknown {
   if (bytes(value) <= max) return value;
-  const { text } = cutText(JSON.stringify(value), max);
+  const { text } = cutUtf8(JSON.stringify(value), max);
   return {
     cut: `This is larger than ${Math.round(max / 1024)} KB as JSON, and only its start is here.`,
     start: text,
@@ -761,7 +755,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           [leanManifest(part === undefined ? shown : partOf(shown, part))],
           platformKinds,
         ).map((file) => {
-          const kept = cutText(file.content, Math.max(budget, 0));
+          const kept = cutUtf8(file.content, Math.max(budget, 0));
           budget -= Buffer.byteLength(kept.text, "utf8");
           if (kept.cut) cut = true;
           return { file: file.path, content: kept.text };

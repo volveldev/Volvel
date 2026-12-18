@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type OpenedPackage, openPackage, type PageHit, urlOf } from "@volvel/docs-engine";
 import { pageAt, pageMarkdown } from "@volvel/docs-site";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { Config } from "../../config.js";
 import { helpFile } from "./help-files.js";
 import { consoleDirectory } from "./product.js";
@@ -78,13 +79,30 @@ export function docAddress(asked: string): string {
   } catch {
     // Taken as it was written.
   }
-  return address
-    .replace(/^https?:\/\/[^/]+/i, "")
-    .replace(/^\/+/, "")
-    .replace(/^docs\//, "")
-    .replace(/[?#].*$/, "")
-    .replace(/\.md$/, "")
-    .replace(/\/+$/, "");
+  return trimTrailingSlashes(
+    withoutQuery(
+      address
+        .replace(/^https?:\/\/[^/]+/i, "")
+        .replace(/^\/+/, "")
+        .replace(/^docs\//, ""),
+    ).replace(/\.md$/, ""),
+  );
+}
+
+/** The address without its `?query` or `#part`: from the first `?` or `#` on its last line. */
+function withoutQuery(address: string): string {
+  const lineStart =
+    Math.max(
+      address.lastIndexOf("\n"),
+      address.lastIndexOf("\r"),
+      address.lastIndexOf("\u2028"),
+      address.lastIndexOf("\u2029"),
+    ) + 1;
+  for (let index = lineStart; index < address.length; index++) {
+    const char = address[index];
+    if (char === "?" || char === "#") return address.slice(0, index);
+  }
+  return address;
 }
 
 function makeReader(consoleDir: string | undefined): ProductDocs {

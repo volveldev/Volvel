@@ -51,6 +51,7 @@ export function modelIssue(problem: ModelProblem): ProblemIssue {
     field: problem.field,
     sentence: problem.message,
     ...(problem.sql ? { line: problem.sql.line, column: problem.sql.column } : {}),
+    ...(problem.verbatim ? { verbatim: true } : {}),
   };
 }
 

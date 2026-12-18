@@ -1,7 +1,13 @@
 import { isIP } from "node:net";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ConfigVarName } from "./config-vars.js";
 import { type EgressAllow, parseEgressAllow } from "./kernel/egress.js";
 import { readHeaders, type TelemetryConfig } from "./kernel/telemetry.js";
+
+/** An address as set, without the slashes at its end. */
+const trimmedUrl = (url: string | undefined) =>
+  url === undefined ? undefined : trimTrailingSlashes(url);
+
 export interface Config {
   databaseUrl: string;
   s3: {
@@ -70,6 +76,11 @@ export interface Config {
    * instance's own address, so that an app never runs where the console's sign-in is.
    */
   appsUrl: string | undefined;
+  /**
+   * Whether the console's content security policy refuses what breaks it (`enforce`), or only
+   * reports it (`report-only`), for an instance where something the console needs is refused.
+   */
+  contentSecurityPolicy: "enforce" | "report-only";
   /** Where mail goes out, for invitations and password resets. Undefined when no mail is sent. */
   mail: { url: string; from: string } | undefined;
   /**
@@ -287,6 +298,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push("APPS_URL must be a different host from PUBLIC_URL.");
   }
 
+  const contentSecurityPolicy = value("CONTENT_SECURITY_POLICY") ?? "enforce";
+  if (contentSecurityPolicy !== "enforce" && contentSecurityPolicy !== "report-only") {
+    problems.push("CONTENT_SECURITY_POLICY must be enforce or report-only.");
+  }
+
   const smtpUrl = value("SMTP_URL");
   url("SMTP_URL", smtpUrl, ["smtp:", "smtps:"]);
   const mailFrom = value("MAIL_FROM");
@@ -312,7 +328,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push("METRICS_TOKEN must be at least 32 characters.");
   }
   // The names OpenTelemetry gives its own settings, so what an operator already has works.
-  const otlpEndpoint = value("OTEL_EXPORTER_OTLP_ENDPOINT")?.replace(/\/+$/, "");
+  const otlpEndpoint = trimmedUrl(value("OTEL_EXPORTER_OTLP_ENDPOINT"));
   if (otlpEndpoint !== undefined && !/^https?:\/\//.test(otlpEndpoint)) {
     problems.push("OTEL_EXPORTER_OTLP_ENDPOINT must be an http or https address.");
   }
@@ -438,7 +454,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     host: value("HOST") ?? "0.0.0.0",
     port,
     logLevel: logLevel as LogLevel,
-    publicUrl: publicUrl.replace(/\/+$/, ""),
+    publicUrl: trimTrailingSlashes(publicUrl),
     authSecret,
     masterKey,
     masterKeySecondary,
@@ -464,9 +480,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trustedProxies: typeof proxies === "string" ? 1 : proxies,
     authLimits: true,
     consoleDir: value("CONSOLE_DIR"),
-    docsUrl: docsUrl?.replace(/\/+$/, ""),
+    docsUrl: trimmedUrl(docsUrl),
     screensDir: value("SCREENS_DIR"),
-    appsUrl: appsUrl?.replace(/\/+$/, ""),
+    appsUrl: trimmedUrl(appsUrl),
+    contentSecurityPolicy: contentSecurityPolicy === "report-only" ? "report-only" : "enforce",
     mailCaptureDir,
     assistantScriptsDir: value("ASSISTANT_SCRIPTS_DIR"),
     mail:

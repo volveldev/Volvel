@@ -1,8 +1,9 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
 import { Type } from "typebox";
+import type { Principal } from "../kernel/audit.js";
 import { workspaceSchema } from "../kernel/data/apply.js";
-import { badRequest, conflict, notFound } from "../kernel/errors.js";
+import { badRequest, conflict, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
@@ -28,6 +29,53 @@ function shown(connectionString: string) {
     host: address.port ? `${address.hostname}:${address.port}` : address.hostname,
     database: decodeURIComponent(address.pathname.slice(1)),
   };
+}
+
+/** How long each server has to say which database it is, when a location's address changes. */
+const PROOF_MS = 5_000;
+
+/** The most a reason for moving a location to another database may say. */
+export const REASON_MAX = 500;
+
+/** Waits for a promise for at most `ms`; past that the answer is null. */
+function within<T>(ms: number, promise: Promise<T>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** A person signed in to the console, not a key: the one who may change where a location points. */
+function signedInOperator(principal: Principal): boolean {
+  return (
+    principal.type === "member" &&
+    principal.id !== null &&
+    principal.apiKeyId === undefined &&
+    principal.appTenantId === undefined
+  );
+}
+
+/**
+ * The answer when tenants use a location and its new address is not shown to be the same
+ * database: the move needs a reason, which each of those tenants sees.
+ */
+function reasonNeeded(name: string, tenants: number, compared: boolean) {
+  const why = compared
+    ? "The new address reaches another database."
+    : "The database it points at now does not answer, so Volvel cannot compare the two.";
+  const who = tenants === 1 ? "1 tenant keeps its" : `${tenants} tenants keep their`;
+  return badRequest(
+    `${why} ${who} tables in "${name}". Give a reason for the move: each tenant's admins see it in their audit log.`,
+    [
+      {
+        path: "/body/reason",
+        message: `${why} Give a reason. Each tenant's admins see it in their audit log.`,
+      },
+    ],
+  );
 }
 
 /** Databases, other than the platform's own, where tenants' custom tables can live. Operators only. */
@@ -129,19 +177,20 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const requireCatalogOfTenants = async (
       next: Awaited<ReturnType<Kernel["data"]["connect"]>>,
       name: string,
+      ids: string[],
     ) => {
-      const tenants = await sql<{ id: string }>`
-        select id from tenant where data_location ->> 'ref' = ${name}
-      `.execute(kernel.db);
-      if (tenants.rows.length === 0) return;
+      if (ids.length === 0) return;
       const current = await kernel.data.location(name).catch(() => null);
       if (!current) return;
-      const ids = tenants.rows.map((row) => row.id);
+      // A store opened before its server stopped answering is still known here, and fails
+      // only when it is asked: that too is nothing to compare.
       const held = await current.owner
         .selectFrom("data_table")
         .select(["id", "workspace_id"])
         .where("tenant_id", "in", ids)
-        .execute();
+        .execute()
+        .catch(() => null);
+      if (!held) return;
       const there = new Set(
         (
           await next.owner
@@ -166,7 +215,7 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       ).size;
       if (missingTables > 0 || missingSchemas > 0) {
         throw conflict(
-          `${tenants.rows.length} tenant${tenants.rows.length === 1 ? " keeps" : "s keep"} their tables under "${name}", and that database does not hold them (${missingTables} tables and ${missingSchemas} workspaces missing). Restore a copy of the tenants' database there first, or move the tenants.`,
+          `${ids.length === 1 ? "1 tenant keeps its" : `${ids.length} tenants keep their`} tables under "${name}", and that database does not hold them (${missingTables} tables and ${missingSchemas} workspaces missing). Restore a copy of the tenants' database there first, or move the tenants.`,
         );
       }
     };
@@ -182,9 +231,14 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "changed, and nothing is connected to. " +
             "Volvel connects first, and prepares the database: a catalog of custom " +
             "tables and a restricted sign-in for row requests. The user given must own the " +
-            "database and be allowed to create roles. The address is stored encrypted. Pointing " +
-            "a name that tenants use at another database is refused with 409 unless that " +
-            "database holds each tenant's tables and workspaces.",
+            "database and be allowed to create roles. The address is stored encrypted. " +
+            "Changing the address of a registered name is for an operator signed in to the " +
+            "console: an API key is refused with 403. When tenants use the name, a new address " +
+            "that reaches the same database (the old and the new server both answer, with the " +
+            "same Postgres system identifier and database name) is saved as it is. Any other " +
+            "address needs a `reason`, and every tenant there gets an entry in its audit log. " +
+            "Pointing the name at a database that does not hold each tenant's tables and " +
+            "workspaces is refused with 409.",
           tags: ["instance"],
           params: Params,
           body: Type.Object({
@@ -197,6 +251,13 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               }),
             ),
             description: Type.Optional(Type.String({ maxLength: 500 })),
+            reason: Type.Optional(
+              Type.String({
+                maxLength: REASON_MAX,
+                description:
+                  "Why tenants' tables are read from another database now. Needed when tenants use the name and the new address does not reach the same database. Each tenant's admins see it in their audit log.",
+              }),
+            ),
           }),
           response: { 204: NoContent },
         },
@@ -242,9 +303,40 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "The connection string must look like postgres://user:password@host/database.",
           );
         }
+        // What the name points at now, when it is registered: a change of address is what
+        // differs from it. The same address again changes nothing about where tenants are.
+        const known = await db
+          .selectFrom("database_location")
+          .select("connection_encrypted")
+          .where("name", "=", params.name)
+          .executeTakeFirst();
+        let before: string | null = null;
+        if (known) {
+          try {
+            before = kernel.vault.openForInstance(
+              `database-location:${params.name}`,
+              known.connection_encrypted,
+            );
+          } catch {
+            before = null;
+          }
+        }
+        const moves = known !== undefined && before !== connectionString;
+        if (moves && !signedInOperator(ctx.principal)) {
+          throw forbiddenBecause(
+            `Changing the address of "${params.name}" is for an operator signed in to the console. An API key can register a location, change its description or remove it.`,
+          );
+        }
+        const tenantIds = moves
+          ? (
+              await sql<{ id: string }>`
+                select id from tenant where data_location ->> 'ref' = ${params.name} order by id
+              `.execute(db)
+            ).rows.map((row) => row.id)
+          : [];
         // The platform's own database is not a place for tables of their own, and one database
         // under two names would give its tenants two shares of one set of connections.
-        const identity = await kernel.data.identify(connectionString).catch(() => null);
+        const identity = await within(PROOF_MS, kernel.data.identify(connectionString));
         if (identity !== null) {
           const own = await sql<{ id: string }>`
             select (select system_identifier::text from pg_control_system()) || '/' || current_database() as id
@@ -281,12 +373,38 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const store = await kernel.data.connect(connectionString).catch((error: Error) => {
           throw badRequest(`That database could not be prepared. ${error.message}`);
         });
+        // Tenants read their rows from wherever the name points. A new address keeps them in
+        // place when both servers answer now and say they are one database: a new host name,
+        // or a replica that took over. Anything else is said, with its reason, to every tenant.
+        let reason: string | null = null;
+        let sameDatabase = false;
         try {
-          await requireCatalogOfTenants(store, params.name);
+          if (tenantIds.length > 0) {
+            const old =
+              before === null ? null : await within(PROOF_MS, kernel.data.identify(before));
+            sameDatabase = identity !== null && old !== null && old === identity;
+            if (!sameDatabase) {
+              reason = body.reason?.trim() ?? "";
+              if (reason === "") throw reasonNeeded(params.name, tenantIds.length, old !== null);
+              await requireCatalogOfTenants(store, params.name, tenantIds);
+            }
+          }
         } finally {
           await store.close();
         }
+        const from = before === null ? null : shown(before);
         await ctx.mutate(async (trx, audit) => {
+          // A tenant placed on the name while this was checked is told too, or the change waits.
+          const placed = moves
+            ? (
+                await sql<{ id: string }>`
+                  select id from tenant where data_location ->> 'ref' = ${params.name} order by id
+                `.execute(trx)
+              ).rows.map((row) => row.id)
+            : [];
+          if (!sameDatabase && reason === null && placed.length > 0) {
+            throw reasonNeeded(params.name, placed.length, false);
+          }
           const sealed = kernel.data.seal(params.name, connectionString);
           await trx
             .insertInto("database_location")
@@ -307,8 +425,27 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             action: "database_location.set",
             targetType: "database_location",
             targetId: null,
-            details: { name: params.name, ...address },
+            details: {
+              name: params.name,
+              ...address,
+              ...(moves && from ? { from } : {}),
+              ...(placed.length > 0
+                ? { tenants: placed.length, sameDatabase, ...(reason ? { reason } : {}) }
+                : {}),
+            },
           });
+          // Each tenant on it is told in its own log: its rows are read from there now.
+          if (reason !== null) {
+            for (const tenantId of placed) {
+              await audit({
+                action: "database_location.address_changed",
+                targetType: "database_location",
+                targetId: null,
+                tenantId,
+                details: { name: params.name, ...address, ...(from ? { from } : {}), reason },
+              });
+            }
+          }
         });
         await kernel.data.forget(params.name);
         return reply.code(204).send(null);

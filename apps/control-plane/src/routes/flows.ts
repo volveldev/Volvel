@@ -1261,15 +1261,16 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs `flow_run:read` in the workspace. Whoever started a flow run may always read how it ended, without its steps.",
+            "Needs `flow_run:read` in the workspace. Whoever started a flow run reads how it ended, without its steps, while they have a place in the tenant and are not suspended.",
           ),
           rateLimit: guestLimit,
         },
         schema: {
           summary: "One flow run, with every step",
           description:
-            "Needs `flow_run:read` in the workspace. Whoever started a flow run may always " +
-            "read how it ended and what it gave, without its steps: what each step produced " +
+            "Needs `flow_run:read` in the workspace. Whoever started a flow run reads how it " +
+            "ended and what it gave, while they have a place in the tenant and are not suspended. " +
+            "They read it without its steps: what each step produced " +
             "is the flow's own business.",
           tags: ["flows"],
           params: Type.Object({ t: Id, w: Id, id: Id }),

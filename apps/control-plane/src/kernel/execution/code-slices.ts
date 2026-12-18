@@ -5,6 +5,8 @@
  * that declares it, or the one an `export { local as name }` list points at.
  */
 
+import { splitAs } from "@volvel/manifest";
+
 const START =
   /^(?:export\s+)?(?:async\s+function|function|class|var|let|const)\s+([A-Za-z_$][\w$]*)/;
 
@@ -34,7 +36,7 @@ export function exportSlices(code: string): Map<string, string> {
   // `export { a as b, c };`
   for (const match of code.matchAll(/^export\s*\{([^}]*)\}/gm)) {
     for (const part of (match[1] ?? "").split(",")) {
-      const [local, name] = part.trim().split(/\s+as\s+/);
+      const [local, name] = splitAs(part.trim());
       if (!local) continue;
       const text = byLocal.get(local);
       if (text !== undefined) slices.set(name ?? local, text);

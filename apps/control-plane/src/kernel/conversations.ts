@@ -2,6 +2,7 @@ import type { Message, Part } from "@volvel/assistant";
 import { type AssistantStop, type AssistantThinking, newId, sql } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
+import { cutUtf8 } from "./utf8-cut.js";
 
 /**
  * A person's conversations with the assistant (#261, decision 0010): kept per person, read by
@@ -45,10 +46,7 @@ function boundResult(content: unknown): unknown {
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes <= TOOL_RESULT_MAX_BYTES) return content;
   // What is kept is the start of the result's JSON, as text, cut on a character.
-  const kept = Buffer.from(text, "utf8")
-    .subarray(0, TOOL_RESULT_MAX_BYTES - 1_000)
-    .toString("utf8")
-    .replace(/�+$/, "");
+  const kept = cutUtf8(text, TOOL_RESULT_MAX_BYTES - 1_000).text;
   return {
     cut: true,
     note: `This result was ${Math.round(bytes / 1000)} KB, so only its first ${Math.floor(

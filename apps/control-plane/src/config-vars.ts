@@ -428,6 +428,13 @@ export const CONFIG_VARS = {
       "Whose forwarding headers are believed when the instance learns who is calling: a number of proxies in front of it, or the networks they are on, as a list with commas (`10.0.0.0/8,172.16.0.0/12`). With `1`, the address your one proxy adds last is the caller's. `0` believes none, for an instance reached directly. Rate limits and the audit log use this address. The proxy must put the caller's address in `X-Forwarded-For` itself, never pass on what the caller sent.",
   },
 
+  CONTENT_SECURITY_POLICY: {
+    group: "Network",
+    default: "enforce",
+    description:
+      "What the browser does when a page of the console breaks its content security policy. With `enforce`, it refuses what breaks the policy: a script that is not one of the console's own files, for example. With `report-only`, it allows it and only reports it. In both modes the browser sends the report to the instance, and the instance writes it to its log. Use `report-only` only for a short time, when the console does not work in your browser and the log shows the policy as the cause.",
+  },
+
   CONSOLE_DIR: {
     group: "Files of the image",
     description: "Where the console's built files are. The image sets it.",

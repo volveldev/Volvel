@@ -16,6 +16,7 @@ import { readTools } from "./kernel/assistant/read-tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import type { WorkspaceRef } from "./kernel/http.js";
+import { shortened } from "./kernel/tools/words.js";
 import {
   type Caller,
   type WorkspaceToolOptions,
@@ -522,12 +523,12 @@ describe("what each write says it will do", () => {
     ).toEqual({ summary: "Run `inventory/quote` with sku SKU-118, quantity 40." });
   });
 
-  test("a row named by its ID is said by its display value; a row that is not found keeps its ID", async () => {
+  test("a row named by its ID is said by its display value and its ID; a row that is not found keeps its ID", async () => {
     const restock = await resolvedOf("uma", "start", "inventory/restock", { line, quantity: 5 });
-    expect(await restock?.describe?.({ line, quantity: 5 })).toEqual({
-      summary:
-        "Start `inventory/restock` with line Gastrointestinal diet, canine, 27.5 lb bag, quantity 5.",
-    });
+    // The sentence cuts a long value; the card's list below it shows it whole.
+    expect((await restock?.describe?.({ line, quantity: 5 }))?.summary).toBe(
+      `Start \`inventory/restock\` with line ${shortened(`Gastrointestinal diet, canine, 27.5 lb bag (${line})`)}, quantity 5.`,
+    );
     const gone = "01a235a7-82da-720f-8e35-ac24bda0179e";
     expect(await restock?.describe?.({ line: gone, quantity: 5 })).toEqual({
       summary: `Start \`inventory/restock\` with line ${gone}, quantity 5.`,
@@ -549,17 +550,17 @@ describe("what each write says it will do", () => {
     });
   });
 
-  test("the card and its details name the row by its display value, and still do when it is read again", async () => {
+  test("the card and its details name the row as label (id), and still do when it is read again", async () => {
     const id = await conversation("uma");
     const asked = await ask("uma", id, "restock the stock line");
     const action = actionOf(asked.events);
     expect(action.summary).toBe(
-      "Start `inventory/restock` with line Gastrointestinal diet, canine, 27.5 lb bag, quantity 5.",
+      `Start \`inventory/restock\` with line ${shortened(`Gastrointestinal diet, canine, 27.5 lb bag (${line})`)}, quantity 5.`,
     );
     const read = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
     const shown = read?.body.actions.find((one: Any) => one.id === action.id);
     expect(shown.inputs).toEqual([
-      { name: "line", value: "Gastrointestinal diet, canine, 27.5 lb bag" },
+      { name: "line", value: `Gastrointestinal diet, canine, 27.5 lb bag (${line})` },
       { name: "quantity", value: "5" },
     ]);
     // What is kept to run is the ID, untouched.
@@ -597,7 +598,8 @@ describe("what each write says it will do", () => {
       options: { region: "eu", password: "hunter2" },
     });
     expect(summary).toBe(
-      `Run \`inventory/supplier-check\` with account ${"x".repeat(79)}…, api_key [redacted], options (region eu, password [redacted]).`,
+      // A mark inside a value is escaped: the card draws "password [redacted]".
+      `Run \`inventory/supplier-check\` with account ${"x".repeat(79)}…, api_key [redacted], options (region eu, password \\[redacted]).`,
     );
     expect(summary).not.toMatch(/[{}"]/);
   });

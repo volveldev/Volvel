@@ -766,6 +766,8 @@ describe("p35 an archive that is not what its maker says it is", () => {
   });
 
   test("a link may not name an account the export does not list (B11)", async () => {
+    // A link of an account the archive does list, but that was here already, is left out: see
+    // "sign-in links and pushed records, for accounts already here and for new ones".
     const provider = "0199d0aa-0000-7000-8000-0000000000c1";
     // An account on this instance that the archive's own members do not match.
     const listed = new Set(lines(archiveFiles.get("members.0001.jsonl")).map((one) => one.email));
@@ -902,6 +904,410 @@ describe("p35 an archive that is not what its maker says it is", () => {
     );
     expect(staged.body.inspection.problem).toBeNull();
     await operatorB.delete(`/instance/tenant-imports/staged/${staged.body.id}`);
+  });
+});
+
+describe("an import refuses identity records for people the archive does not list", () => {
+  const provider = "0199d0aa-0000-7000-8000-0000000000d1";
+  let listedMembers: Set<string>;
+  /** A member of this instance whom the archive's own members do not match. */
+  let stranger: string;
+  /** An end user of another tenant on this instance. */
+  let strangerEndUser: string;
+  beforeAll(async () => {
+    // These tests make their own export, so that they run alone.
+    if (!archive) {
+      const exported = await alice.post(`/tenants/${tenant}/exports`, {
+        passphrase: PASSPHRASE,
+        history: true,
+      });
+      expect(exported.status).toBe(200);
+      archive = exported.bytes;
+    }
+    await altered((files) => {
+      listedMembers = new Set(lines(files.get("members.0001.jsonl")).map((one) => one.email));
+    });
+    const member = (await b.db.selectFrom("member").select(["id", "email"]).execute()).find(
+      (one) => !listedMembers.has(one.email),
+    );
+    if (!member) throw new Error("no member outside the archive");
+    stranger = member.id;
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    strangerEndUser =
+      (
+        await b.db
+          .selectFrom("end_user")
+          .select("id")
+          .where("tenant_id", "=", other.id)
+          .where("email", "=", "erin@elsewhere.example")
+          .executeTakeFirst()
+      )?.id ??
+      (
+        await b.db
+          .insertInto("end_user")
+          .values({
+            id: newId(),
+            tenant_id: other.id,
+            email: "erin@elsewhere.example",
+            name: "Erin",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+  });
+
+  const withProvider = (
+    files: Map<string, Buffer>,
+    changed: ExportManifest,
+    audience: "members" | "end_users",
+  ) => {
+    const now = new Date().toISOString();
+    files.set(
+      "platform/identity_provider.0001.jsonl",
+      jsonl([
+        {
+          id: provider,
+          tenant_id: tenant,
+          audience,
+          protocol: "oidc",
+          name: "Directory",
+          config: {},
+          enabled: false,
+          enforce: false,
+          provision: false,
+          paused: true,
+          scim: {},
+          created_at: now,
+          updated_at: now,
+        },
+      ]),
+    );
+    changed.counts.identity_provider = 1;
+  };
+  const scimUser = (principalType: "member" | "end_user", principalId: string) => ({
+    id: "0199d0aa-0000-7000-8000-0000000000d2",
+    provider_id: provider,
+    tenant_id: tenant,
+    external_id: "pushed-1",
+    user_name: "pushed@elsewhere.example",
+    email: "pushed@elsewhere.example",
+    display_name: null,
+    given_name: null,
+    family_name: null,
+    active: true,
+    principal_type: principalType,
+    principal_id: principalId,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  const refused = async (bytes: Buffer, detail: RegExp) => {
+    const result = await importInto(operatorB, bytes);
+    expect(result.status, JSON.stringify(result.body)).toBe(400);
+    expect(result.body.detail).toMatch(detail);
+    expect(await b.db.selectFrom("tenant").select("id").where("id", "=", tenant).execute()).toEqual(
+      [],
+    );
+  };
+
+  test("a pushed record may not name an end user of another tenant", async () => {
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "end_users");
+        files.set("platform/scim_user.0001.jsonl", jsonl([scimUser("end_user", strangerEndUser)]));
+        changed.counts.scim_user = 1;
+      }),
+      /scim_user holds a link to someone the export does not list/,
+    );
+  });
+
+  test("a pushed record may not name a member the archive does not list", async () => {
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "members");
+        files.set("platform/scim_user.0001.jsonl", jsonl([scimUser("member", stranger)]));
+        changed.counts.scim_user = 1;
+      }),
+      /scim_user holds a link to someone the export does not list/,
+    );
+  });
+
+  test("a group may not hold a member the archive does not list", async () => {
+    await refused(
+      await altered((files) => {
+        const rows = lines(files.get("platform/group_member.0001.jsonl"));
+        expect(rows.length).toBeGreaterThan(0);
+        (rows[0] as Any).member_id = stranger;
+        files.set("platform/group_member.0001.jsonl", jsonl(rows));
+      }),
+      /group_member holds a member the export does not list/,
+    );
+  });
+
+  test("a group of end users may not hold an end user the archive does not list", async () => {
+    const group = "0199d0aa-0000-7000-8000-0000000000d3";
+    await refused(
+      await altered((files, changed) => {
+        files.set(
+          "platform/end_user_group.0001.jsonl",
+          jsonl([
+            {
+              id: group,
+              tenant_id: tenant,
+              name: "customers",
+              description: "",
+              key: null,
+              managed_by: "release",
+              sso_values: [],
+              created_at: new Date().toISOString(),
+            },
+          ]),
+        );
+        files.set(
+          "platform/end_user_group_member.0001.jsonl",
+          jsonl([
+            { group_id: group, end_user_id: strangerEndUser, created_at: new Date().toISOString() },
+          ]),
+        );
+        changed.counts.end_user_group = 1;
+        changed.counts.end_user_group_member = 1;
+      }),
+      /end_user_group_member holds an end user the export does not list/,
+    );
+  });
+
+  test("a pushed group may not hold a pushed user the archive does not list", async () => {
+    // A pushed user of another tenant on this instance.
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    const otherProvider = newId();
+    await b.db
+      .insertInto("identity_provider")
+      .values({
+        id: otherProvider,
+        tenant_id: other.id,
+        audience: "end_users",
+        protocol: "oidc",
+        name: "Elsewhere",
+        config: JSON.stringify({}),
+      })
+      .execute();
+    const otherUser = newId();
+    await b.db
+      .insertInto("scim_user")
+      .values({
+        id: otherUser,
+        provider_id: otherProvider,
+        tenant_id: other.id,
+        user_name: "erin@elsewhere.example",
+        email: "erin@elsewhere.example",
+        active: true,
+        principal_type: "end_user",
+        principal_id: strangerEndUser,
+      })
+      .execute();
+    const group = "0199d0aa-0000-7000-8000-0000000000d4";
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "end_users");
+        files.set(
+          "platform/scim_group.0001.jsonl",
+          jsonl([
+            {
+              id: group,
+              provider_id: provider,
+              tenant_id: tenant,
+              external_id: null,
+              display_name: "customers",
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+          ]),
+        );
+        files.set(
+          "platform/scim_group_member.0001.jsonl",
+          jsonl([{ group_id: group, user_id: otherUser }]),
+        );
+        changed.counts.scim_group = 1;
+        changed.counts.scim_group_member = 1;
+      }),
+      /scim_group_member holds a pushed user the export does not list/,
+    );
+  });
+
+  test("an import's identity records name only the archive's own providers", async () => {
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    // A provider of another tenant on this instance.
+    const foreign = newId();
+    await b.db
+      .insertInto("identity_provider")
+      .values({
+        id: foreign,
+        tenant_id: other.id,
+        audience: "members",
+        protocol: "oidc",
+        name: "Elsewhere staff",
+        config: JSON.stringify({}),
+      })
+      .execute();
+    const now = new Date().toISOString();
+    let aliceInArchive = "";
+    let handlers = "";
+    await altered((files) => {
+      aliceInArchive = lines(files.get("members.0001.jsonl")).find(
+        (one) => one.email === "alice@acme.example",
+      ).id;
+      handlers = lines(files.get("platform/principal_group.0001.jsonl"))[0].id;
+    });
+    const rows: Record<string, Any> = {
+      identity_domain: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        audience: "members",
+        domain: "acme.example",
+        verified_at: null,
+        checked_at: null,
+        check_error: null,
+        record_gone_at: null,
+        created_at: now,
+      },
+      identity_link: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        subject: "foreign-subject",
+        principal_type: "member",
+        principal_id: aliceInArchive,
+        email: "alice@acme.example",
+        created_at: now,
+        last_signed_in_at: null,
+      },
+      identity_group_map: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        claim_value: "staff",
+        member_group_id: handlers,
+        end_user_group_id: null,
+        managed_by: "hand",
+        created_at: now,
+      },
+      scim_user: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        external_id: null,
+        user_name: "alice@acme.example",
+        email: "alice@acme.example",
+        display_name: null,
+        given_name: null,
+        family_name: null,
+        active: true,
+        principal_type: "member",
+        principal_id: aliceInArchive,
+        created_at: now,
+        updated_at: now,
+      },
+      scim_group: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        external_id: null,
+        display_name: "staff",
+        created_at: now,
+        updated_at: now,
+      },
+    };
+    for (const [table, row] of Object.entries(rows)) {
+      const bytes = await altered((files, changed) => {
+        files.set(`platform/${table}.0001.jsonl`, jsonl([row]));
+        changed.counts[table] = 1;
+      });
+      const result = await importInto(operatorB, bytes);
+      expect(result.status, `${table}: ${JSON.stringify(result.body)}`).toBe(400);
+      expect(result.body.detail).toMatch(
+        new RegExp(`${table} holds a row of an identity provider that is not in this export`),
+      );
+      expect(
+        await b.db.selectFrom("tenant").select("id").where("id", "=", tenant).execute(),
+      ).toEqual([]);
+    }
+  });
+
+  test("a group map may name only the archive's own groups", async () => {
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    const memberGroup = newId();
+    const endUserGroup = newId();
+    await b.db
+      .insertInto("principal_group")
+      .values({ id: memberGroup, tenant_id: other.id, name: "Elsewhere staff" })
+      .execute();
+    await b.db
+      .insertInto("end_user_group")
+      .values({ id: endUserGroup, tenant_id: other.id, name: "elsewhere-customers" })
+      .execute();
+    for (const [audience, column, group] of [
+      ["members", "member_group_id", memberGroup],
+      ["end_users", "end_user_group_id", endUserGroup],
+    ] as const) {
+      await refused(
+        await altered((files, changed) => {
+          withProvider(files, changed, audience);
+          files.set(
+            "platform/identity_group_map.0001.jsonl",
+            jsonl([
+              {
+                id: newId(),
+                provider_id: provider,
+                tenant_id: tenant,
+                claim_value: "everyone",
+                member_group_id: null,
+                end_user_group_id: null,
+                [column]: group,
+                managed_by: "hand",
+                created_at: new Date().toISOString(),
+              },
+            ]),
+          );
+          changed.counts.identity_group_map = 1;
+        }),
+        /identity_group_map holds a group the export does not list/,
+      );
+    }
+  });
+
+  test("a binding may not name someone the archive does not list", async () => {
+    for (const [principalType, principalId] of [
+      ["member", () => stranger],
+      ["end_user", () => strangerEndUser],
+    ] as const) {
+      await refused(
+        await altered((files) => {
+          const rows = lines(files.get("platform/binding.0001.jsonl"));
+          const one = rows.find((row) => row.principal_type === "member") as Any;
+          expect(one).toBeDefined();
+          one.principal_type = principalType;
+          one.principal_id = principalId();
+          files.set("platform/binding.0001.jsonl", jsonl(rows));
+        }),
+        /a binding names someone the export does not list/,
+      );
+    }
   });
 });
 
@@ -2154,6 +2560,187 @@ describe("p35 round four: an import brings no passwords unless the operator says
     });
     expect(added.status, JSON.stringify(added.body)).toBe(201);
     await keeping.signIn("alice@acme.example", PASSWORD);
+  });
+});
+
+describe("sign-in links and pushed records, for accounts already here and for new ones", () => {
+  const provider = "0199d0aa-0000-7000-8000-0000000000e1";
+  const group = "0199d0aa-0000-7000-8000-0000000000e2";
+  let c: TestApp;
+  let bobOnC: string;
+  let aliceInArchive: string;
+  let imported: Any;
+  beforeAll(async () => {
+    // These tests make their own export, so that they run alone.
+    if (!archive) {
+      const exported = await alice.post(`/tenants/${tenant}/exports`, {
+        passphrase: PASSPHRASE,
+        history: true,
+      });
+      expect(exported.status).toBe(200);
+      archive = exported.bytes;
+    }
+    // A third instance, where Bob already has an account (proved by him) and Alice has none.
+    c = await startTestApp();
+    const rolesC = await rolesOf(c);
+    const other = await c.admin.post("/tenants", { slug: "other", name: "Other" });
+    const grant = await c.admin.post(`/tenants/${other.body.id}/access-grants`, {
+      reason: "Setup",
+      roleId: rolesC.tenant_admin,
+    });
+    bobOnC = (
+      await c.admin.post(`/tenants/${other.body.id}/members`, {
+        email: "bob@acme.example",
+        name: "Bob at Other",
+        password: "bobs-other-password",
+      })
+    ).body.id;
+    await c.admin.delete(`/tenants/${other.body.id}/access-grants/${grant.body.id}`);
+    await c.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", bobOnC)
+      .execute();
+
+    const bytes = await altered((files, changed) => {
+      const members = lines(files.get("members.0001.jsonl"));
+      aliceInArchive = members.find((one) => one.email === "alice@acme.example").id;
+      const bobInArchive = members.find((one) => one.email === "bob@acme.example").id;
+      const now = new Date().toISOString();
+      files.set(
+        "platform/identity_provider.0001.jsonl",
+        jsonl([
+          {
+            id: provider,
+            tenant_id: tenant,
+            audience: "members",
+            protocol: "oidc",
+            name: "Directory",
+            config: {},
+            enabled: false,
+            enforce: false,
+            provision: false,
+            paused: true,
+            scim: {},
+            created_at: now,
+            updated_at: now,
+          },
+        ]),
+      );
+      const person = (n: number, id: string, email: string) => ({
+        link: {
+          id: `0199d0aa-0000-7000-8000-0000000000f${n}`,
+          provider_id: provider,
+          tenant_id: tenant,
+          subject: `subject-${n}`,
+          principal_type: "member",
+          principal_id: id,
+          email,
+          created_at: now,
+          last_signed_in_at: null,
+        },
+        pushed: {
+          id: `0199d0aa-0000-7000-8000-0000000000a${n}`,
+          provider_id: provider,
+          tenant_id: tenant,
+          external_id: `pushed-${n}`,
+          user_name: email,
+          email,
+          display_name: null,
+          given_name: null,
+          family_name: null,
+          active: true,
+          principal_type: "member",
+          principal_id: id,
+          created_at: now,
+          updated_at: now,
+        },
+      });
+      const people = [
+        person(1, aliceInArchive, "alice@acme.example"),
+        person(2, bobInArchive, "bob@acme.example"),
+      ];
+      files.set("platform/identity_link.0001.jsonl", jsonl(people.map((one) => one.link)));
+      files.set("platform/scim_user.0001.jsonl", jsonl(people.map((one) => one.pushed)));
+      files.set(
+        "platform/scim_group.0001.jsonl",
+        jsonl([
+          {
+            id: group,
+            provider_id: provider,
+            tenant_id: tenant,
+            external_id: null,
+            display_name: "staff",
+            created_at: now,
+            updated_at: now,
+          },
+        ]),
+      );
+      files.set(
+        "platform/scim_group_member.0001.jsonl",
+        jsonl(people.map((one) => ({ group_id: group, user_id: one.pushed.id }))),
+      );
+      changed.counts.identity_provider = 1;
+      changed.counts.identity_link = 2;
+      changed.counts.scim_user = 2;
+      changed.counts.scim_group = 1;
+      changed.counts.scim_group_member = 2;
+    });
+    imported = await importInto(c.admin, bytes);
+  }, 120_000);
+  afterAll(async () => {
+    await c?.stop();
+  });
+
+  const linksOf = (id: string) =>
+    c.db.selectFrom("identity_link").select("subject").where("principal_id", "=", id).execute();
+  const pushedOf = (id: string) =>
+    c.db.selectFrom("scim_user").select("id").where("principal_id", "=", id).execute();
+
+  test("an import ties no sign-in to an account already here", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(imported.body.members).toMatchObject({ created: 2, linked: 1 });
+    expect(await linksOf(bobOnC)).toEqual([]);
+    // The instance's log says what was left out.
+    const entry = await c.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "tenant.imported")
+      .executeTakeFirstOrThrow();
+    const leftOut = {
+      people: 1,
+      accounts: ["bob@acme.example"],
+      signInLinks: 1,
+      directoryRecords: 1,
+      directoryGroupPlaces: 1,
+      note:
+        "bob@acme.example already had an account on this instance. The import did not bring in " +
+        "their 1 single sign-on link, 1 record that a directory pushed over SCIM and 1 place in a " +
+        "pushed group. A person is tied to the provider again at their next sign-in through it, " +
+        "after its domain is proved here. A directory pushes them again.",
+    };
+    expect((entry.details as Any).leftOut).toEqual(leftOut);
+    // The answer says the same, for the console and the command line.
+    expect(imported.body.leftOut).toEqual(leftOut);
+  });
+
+  test("an import brings no SCIM record for an account already here", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(await pushedOf(bobOnC)).toEqual([]);
+    const inGroup = await c.db
+      .selectFrom("scim_group_member")
+      .select("user_id")
+      .where("group_id", "=", group)
+      .execute();
+    expect(inGroup).toEqual([{ user_id: "0199d0aa-0000-7000-8000-0000000000a1" }]);
+  });
+
+  test("links and SCIM records still travel for the people the import creates", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(await linksOf(aliceInArchive)).toEqual([{ subject: "subject-1" }]);
+    expect(await pushedOf(aliceInArchive)).toEqual([
+      { id: "0199d0aa-0000-7000-8000-0000000000a1" },
+    ]);
   });
 });
 

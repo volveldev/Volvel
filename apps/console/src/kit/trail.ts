@@ -4,6 +4,8 @@
  * Worked out here, apart from the shell, so the rules are tested once: every screen's trail is the
  * shell's one `Crumbs` (POLISH-013).
  */
+
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { pipelineHref } from "../pipelines/pipelineRows.ts";
 import { openedAt } from "../recent.ts";
 import { type FolderFacts, foldersAbove, folderTitle, nameOf } from "./folderTree.ts";
@@ -29,8 +31,8 @@ export function placeAt(
 ): Place | undefined {
   const rest = IN_WORKSPACE.exec(address)?.[1];
   if (!rest) return undefined;
-  const decoded = (text: string) => decodeURIComponent(text).replace(/\/+$/, "");
-  if (rest === "docs" && openAt) return { path: openAt.replace(/\/+$/, ""), folder: true };
+  const decoded = (text: string) => trimTrailingSlashes(decodeURIComponent(text));
+  if (rest === "docs" && openAt) return { path: trimTrailingSlashes(openAt), folder: true };
   const folder = /^(?:resources\/f|pipelines\/p)\/(.+)$/.exec(rest)?.[1];
   if (folder) return { path: decoded(folder), folder: true };
   const item =

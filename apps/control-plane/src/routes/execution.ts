@@ -1752,14 +1752,14 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs `run:read` in the workspace. Whoever started a run may always read it.",
+            "Needs `run:read` in the workspace. Whoever started a run reads it while they have a place in the tenant and are not suspended.",
           ),
           rateLimit: guestLimit,
         },
         schema: {
           summary: "One run, with its input and output",
           description:
-            "Needs `run:read` in the workspace. Whoever started a run may always read it.",
+            "Needs `run:read` in the workspace. Whoever started a run reads it while they have a place in the tenant and are not suspended.",
           tags: ["runs"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
           response: { 200: RunDetail },

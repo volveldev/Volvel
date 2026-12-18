@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { Socket } from "node:net";
+import { createServer, Socket } from "node:net";
+import { duplexPair } from "node:stream";
+import { createSecureContext, TLSSocket } from "node:tls";
 import mysql from "mysql2/promise";
 import { Connection, Request } from "tedious";
 
@@ -349,5 +351,159 @@ export async function createTestMssql(
          IF SUSER_ID(N'${readUser}') IS NOT NULL DROP LOGIN [${readUser}];`,
       );
     },
+  };
+}
+
+/** A stand-in SQL Server, listening on loopback. */
+export interface RedirectingSqlServer {
+  port: number;
+  close(): Promise<void>;
+}
+
+/** A TDS packet: one whole message of `type`. */
+function tdsPacket(type: number, payload: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.writeUInt8(type, 0);
+  header.writeUInt8(0x01, 1); // the end of the message
+  header.writeUInt16BE(payload.length + 8, 2);
+  header.writeUInt8(1, 6);
+  return Buffer.concat([header, payload]);
+}
+
+/** Reads TDS messages from bytes as they come: `take` is given each one whole. */
+function tdsMessages(take: (type: number, payload: Buffer) => void): (chunk: Buffer) => void {
+  let buffered = Buffer.alloc(0);
+  let parts: Buffer[] = [];
+  return (chunk) => {
+    buffered = Buffer.concat([buffered, chunk]);
+    while (buffered.length >= 8) {
+      const length = buffered.readUInt16BE(2);
+      if (buffered.length < length) return;
+      const [type = 0, status = 0] = buffered;
+      parts.push(buffered.subarray(8, length));
+      buffered = buffered.subarray(length);
+      if (status & 0x01) {
+        const payload = Buffer.concat(parts);
+        parts = [];
+        take(type, payload);
+      }
+    }
+  };
+}
+
+const u16 = (value: number) => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16LE(value);
+  return bytes;
+};
+
+/** A login's answer: accepted, and sent on to `to` with a routing token (ENVCHANGE 20). */
+function routedLogin(to: { host: string; port: number }): Buffer {
+  const name = Buffer.from("SQL Server", "ucs2");
+  const ack = Buffer.concat([
+    Buffer.from([1, 0x74, 0x00, 0x00, 0x04, name.length / 2]),
+    name,
+    Buffer.from([16, 0, 0, 0]),
+  ]);
+  const route = Buffer.concat([
+    Buffer.from([0]),
+    u16(to.port),
+    u16(to.host.length),
+    Buffer.from(to.host, "ucs2"),
+  ]);
+  const change = Buffer.concat([Buffer.from([20]), u16(route.length), route, u16(0)]);
+  return Buffer.concat([
+    Buffer.from([0xad]),
+    u16(ack.length),
+    ack,
+    Buffer.from([0xe3]),
+    u16(change.length),
+    change,
+    Buffer.from([0xfd]),
+    Buffer.alloc(12),
+  ]);
+}
+
+/**
+ * A stand-in SQL Server on loopback that answers every login by sending the connection on to
+ * `to`, as an Availability Group's listener does with a routing token: for tests of where a
+ * connection to a source may go. It speaks only as much TDS as `tedious` needs to reach that
+ * answer, encrypted with a certificate of its own (connect with `tls: "encrypt"`), and checks no
+ * password.
+ */
+export async function redirectingSqlServer(to: {
+  host: string;
+  port: number;
+}): Promise<RedirectingSqlServer> {
+  const { generate } = await import("selfsigned");
+  const made = await generate([{ name: "commonName", value: "localhost" }], {
+    keySize: 2048,
+    algorithm: "sha256",
+  });
+  const secureContext = createSecureContext({ key: made.private, cert: made.cert });
+  const open = new Set<Socket>();
+  const server = createServer((socket) => {
+    open.add(socket);
+    socket.on("close", () => open.delete(socket));
+    socket.on("error", () => {});
+    let outside: ReturnType<typeof duplexPair>[1] | undefined;
+    // The TLS handshake goes inside PRELOGIN messages; once it is done, TLS goes bare.
+    let bare = false;
+    let secure = false;
+    const fromClient = tdsMessages((type, payload) => {
+      if (type !== 0x12) return;
+      if (outside) {
+        outside.write(payload);
+        return;
+      }
+      // PRELOGIN's answer: version 16.0.2000, and encryption on.
+      socket.write(
+        tdsPacket(
+          0x04,
+          Buffer.from([0x00, 0, 11, 0, 6, 0x01, 0, 17, 0, 1, 0xff, 16, 0, 0x07, 0xd0, 0, 0, 0x01]),
+        ),
+      );
+      const [inside, other] = duplexPair();
+      outside = other;
+      const tls = new TLSSocket(inside, { isServer: true, secureContext });
+      tls.on("error", () => socket.destroy());
+      tls.on("secure", () => {
+        secure = true;
+      });
+      tls.on(
+        "data",
+        tdsMessages((kind) => {
+          if (kind === 0x10) tls.write(tdsPacket(0x04, routedLogin(to)));
+        }),
+      );
+      // Each flight of the handshake is answered as one message, once the server has written it.
+      let flight: Buffer[] = [];
+      let timer: NodeJS.Timeout | undefined;
+      other.on("data", (chunk: Buffer) => {
+        if (bare) {
+          socket.write(chunk);
+          return;
+        }
+        flight.push(chunk);
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const message = Buffer.concat(flight);
+          flight = [];
+          bare = secure;
+          socket.write(tdsPacket(0x12, message));
+        }, 25);
+      });
+    });
+    socket.on("data", (chunk: Buffer) => (bare ? outside?.write(chunk) : fromClient(chunk)));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  return {
+    port,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        for (const socket of open) socket.destroy();
+      }),
   };
 }

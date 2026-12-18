@@ -4,6 +4,7 @@
  * and the assistant's reading tools (#264) both come through here.
  */
 import { sql } from "@volvel/db";
+import { isCaller, standsIn } from "../authorize.js";
 import { notFound } from "../errors.js";
 import { eventSchema } from "../flows/events.js";
 import { findWorkspace, type RequestContext } from "../http.js";
@@ -122,7 +123,12 @@ async function readableRuns(
     workspaceId: params.w,
     ...(script ? { resourceId: script.id } : {}),
   };
-  const own = options.orOwn === true && !(await reader.allowed("run:read", at));
+  // Their own runs, while they stand in the tenant.
+  const own =
+    options.orOwn === true &&
+    reader.principal.id !== null &&
+    !(await reader.allowed("run:read", at)) &&
+    (await standsIn(db, reader.principal, params.t));
   if (own) {
     select = select
       .where("run.started_by_type", "=", reader.principal.type)
@@ -239,11 +245,12 @@ export async function readableRun(
   };
   const mayReadAll = await reader.allowed("run:read", at);
   const row = mayReadAll ? await findRun(kernel, params.w, params.id) : found;
+  // Their own, while they stand in the tenant.
   const own =
+    !mayReadAll &&
     row !== undefined &&
-    reader.principal.id !== null &&
-    row.started_by_id === reader.principal.id &&
-    row.started_by_type === reader.principal.type;
+    isCaller(reader.principal, row.started_by_type, row.started_by_id) &&
+    (await standsIn(kernel.db, reader.principal, params.t));
   if (!mayReadAll && !own) await reader.authorize("run:read", at);
   if (!row) throw notFound("The run");
   return { row, mayReadAll };

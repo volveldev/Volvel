@@ -17,10 +17,15 @@
  * to load), and a connector's driver only where a task opens that connector, never another's
  * (`tedious` alone loads in 169 ms). `load.test.ts` holds both.
  */
-import { lookup as dnsLookup } from "node:dns";
-import { isIP, type LookupFunction, Socket } from "node:net";
-import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
-import { sourceConnectorTitle } from "@volvel/manifest/source-connectors";
+import {
+  type AddressCheck,
+  AddressGuard,
+  checkedSocket,
+  isLoopbackAddress,
+  NotTcpHost,
+  parseAddressAllow,
+} from "@volvel/manifest/addresses";
+import { isSourceHost, sourceConnectorTitle } from "@volvel/manifest/source-connectors";
 import {
   type PostgresType,
   type SourceColumnType,
@@ -32,6 +37,7 @@ import {
   type SourceProblem,
   sourceAddressRefused,
   sourceChanged,
+  sourceHostNotTcp,
   sourceProblem,
 } from "@volvel/manifest/source-words";
 import pg from "pg";
@@ -407,71 +413,33 @@ export class AddressRefused extends Error {
   }
 }
 
-/** A lookup that refuses what `allowance` does not let through: the address checked is the one used. */
-function guardedLookup(guard: AddressGuard, strictLoopback: boolean): LookupFunction {
-  const allowed = (host: string, address: string) =>
-    !(strictLoopback && isLoopbackAddress(address)) && guard.allows(host, address);
-  return (hostname, options, callback) => {
-    dnsLookup(hostname, { ...options, all: true }, (error, addresses) => {
-      if (error) return callback(error, "", 0);
-      const list = addresses as { address: string; family: number }[];
-      if (list.length === 0 || list.some((one) => !allowed(hostname, one.address))) {
-        return callback(new AddressRefused(hostname) as NodeJS.ErrnoException, "", 0);
-      }
-      if ((options as { all?: boolean }).all) {
-        return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
-      }
-      const first = list[0] as { address: string; family: number };
-      callback(null, first.address, first.family);
-    });
-  };
-}
-
-/** A socket that resolves the host pg connects to with `lookup`. */
-function socketWith(lookup: LookupFunction) {
-  return () => {
-    const socket = new Socket();
-    const connect = socket.connect.bind(socket) as (...args: unknown[]) => Socket;
-    // pg connects with (port, host). The lookup goes in as an option of the same call.
-    (socket as unknown as { connect: (...args: unknown[]) => Socket }).connect = (
-      ...args: unknown[]
-    ) =>
-      typeof args[0] === "number" && typeof args[1] === "string"
-        ? connect({ port: args[0], host: args[1], lookup })
-        : connect(...args);
-    return socket;
-  };
-}
-
 /** Every type as Postgres's text: no value becomes a `Date` or a number on the way. */
 const asText = { getTypeParser: () => (value: string) => value };
 
 /**
- * What `allowance` lets a reader reach of `host`: a lookup that refuses an address it does not
- * allow, and for a host written as an address, the check of it (a literal is never looked up).
- * Every connector's reader connects through it.
+ * What `allowance` lets a reader reach: the check of every address a connection uses (a name's,
+ * once resolved, and an address as written), given to `checkedConnect` and its kin, which every
+ * connector's reader connects through. And, whatever the allowance, the refusal of a host that
+ * is not a host name or an address: a path would be read as a Unix socket on this machine.
  */
 export function sourceGuard(
   host: string,
   allowance: SourceAllowance | undefined,
-): { lookup?: LookupFunction; refuseLiteral?: () => void } {
-  if (!allowance) return {};
+): { check?: AddressCheck; refuseHost: () => void } {
+  const refuseHost = () => {
+    if (!isSourceHost(host)) throw new NotTcpHost(host);
+  };
+  if (!allowance) return { refuseHost };
   const parsed = parseAddressAllow(allowance.allow, allowance.setting);
   // A list that cannot be read lets nothing private through, rather than everything.
   const guard = new AddressGuard(typeof parsed === "string" ? undefined : parsed);
   // On the worker host, loopback is never opened, whatever the list says.
   const strict = allowance.setting !== "EGRESS_ALLOW";
-  const lookup = guardedLookup(guard, strict);
-  const bare = host.replace(/^\[|\]$/g, "");
-  if (!isIP(bare)) return { lookup };
-  return {
-    lookup,
-    refuseLiteral: () => {
-      if ((strict && isLoopbackAddress(bare)) || !guard.allows(bare, bare)) {
-        throw new AddressRefused(host);
-      }
-    },
-  };
+  const check: AddressCheck = (name, address) =>
+    (strict && isLoopbackAddress(address)) || !guard.allows(name, address)
+      ? new AddressRefused(name)
+      : undefined;
+  return { check, refuseHost };
 }
 
 /** A fault reading the source at `at`, in `sourceProblem`'s words, for every connector's reader. */
@@ -487,6 +455,9 @@ export function sourceWords(
       return new SourceError(
         sourceAddressRefused(path, at.host, allowance?.setting ?? "WORKER_SOURCE_ALLOW"),
       );
+    }
+    if (error instanceof NotTcpHost || cause instanceof NotTcpHost) {
+      return new SourceError(sourceHostNotTcp(path, at.host));
     }
     const problem = sourceProblem(path, error, at);
     return problem ? new SourceError(problem) : (error as Error);
@@ -515,7 +486,7 @@ export function openSourceReader(
     });
   }
   const source = served;
-  const { lookup, refuseLiteral } = sourceGuard(source.host, options.allowance);
+  const { check, refuseHost } = sourceGuard(source.host, options.allowance);
   const words = sourceWords(path, source, options.allowance);
 
   let client: pg.Client | undefined;
@@ -523,7 +494,7 @@ export function openSourceReader(
   let busy = false;
   const open = (): Promise<pg.Client> => {
     opening ??= (async () => {
-      refuseLiteral?.();
+      refuseHost();
       const made = new pg.Client({
         host: source.host,
         port: source.port,
@@ -534,7 +505,9 @@ export function openSourceReader(
         connectionTimeoutMillis: CONNECT_MS,
         application_name: "volvel-extract",
         types: asText,
-        ...(lookup ? { stream: socketWith(lookup) } : {}),
+        // Only ever TCP, every address checked: `pg` reads a host that starts with `/` as a
+        // Unix socket, which the socket refuses.
+        stream: checkedSocket(check),
       });
       // A source that closes the connection must not take the task's process down.
       made.on("error", () => {});

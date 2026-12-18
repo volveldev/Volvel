@@ -276,7 +276,8 @@ test("the instance's log offers the instance's areas, and every action's first w
   for (const own of ["promotion", "dashboard", "git_repository", "worker_pool", "trigger"]) {
     expect(tenant, own).toContain(own);
   }
-  expect(tenant).not.toContain("database_location");
+  // A tenant's own log has the moves of its database location: it is told when its rows move.
+  expect(tenant).toContain("database_location");
 
   // Every action the control plane can write (the one typed list, which `audit()` is bound to)
   // starts with a word one of the two logs has an area for.

@@ -21,6 +21,7 @@ import {
   resourceFileName,
   resourceOfFile,
   sameResourceFile,
+  saysNothingBeside,
 } from "./files.js";
 import { platformKinds } from "./kinds.js";
 import { validateJson } from "./registry.js";
@@ -1118,5 +1119,37 @@ describe("a docs folder's file is kept beside its pages (decision 0031, #846)", 
     expect(sourceOf(before, "mixed/folder")).toBeUndefined();
     const kept = read("platform/docs/guide/folder.yaml", "platform/docs/mixed/folder.yaml");
     expect(sourceOf(kept, "mixed/folder")).toBe("platform/docs/mixed/folder.yaml");
+  });
+});
+
+describe("a problem that says a source has no resource file beside it", () => {
+  const timed = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+  test("it is told apart by its last line", () => {
+    for (const [problem, says] of [
+      ["scripts/a.ts: has no a.yaml beside it.", true],
+      ["scripts/a.ts: has no  beside it.", true],
+      ["scripts/a.ts: has no beside it.", false],
+      ["scripts/a.ts: has no a.yaml beside it", false],
+      ["scripts/a.ts: is code beside a SQL model.", false],
+      ["first line\nscripts/a.ts: has no a.yaml beside it.", true],
+      ["scripts/a.ts: has no a\nyaml beside it.", false],
+      ["scripts/a.ts: has no a.yaml\r beside it.", false],
+      ["x: has no y: has no z beside it.", true],
+      [": has no  beside it.", true],
+      ["", false],
+    ] as const) {
+      expect(saysNothingBeside(problem), problem).toBe(says);
+    }
+  });
+
+  test("a problem of 200 KB is read in under 500 ms", () => {
+    const problem = ": has no ".repeat(25_000);
+    expect(timed(() => saysNothingBeside(problem))).toBeLessThan(500);
+    expect(saysNothingBeside(problem)).toBe(false);
+    expect(saysNothingBeside(`${problem} beside it.`)).toBe(true);
   });
 });

@@ -8,12 +8,31 @@ import {
   sql,
   type Transaction,
 } from "@volvel/db";
+import { addWholeRowFunctions } from "@volvel/sql";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";
 import { HttpError, notFound } from "../errors.js";
 import { upgradePolicies } from "./apply.js";
 import { TenantGate } from "./gate.js";
+
+/**
+ * Tells the SQL checker which functions this database has that may take a whole row: each whose
+ * first parameter is of a pseudo-type, a row's type or a domain, and each that takes a VARIADIC
+ * list. A name here that is a column too is then read without its table.
+ *
+ * They are learned when a store opens. A function added to the database later is learned when a
+ * store opens next, as at the next start. The set only grows: nothing learned is forgotten.
+ */
+export async function learnWholeRowFunctions(db: Kysely<PlatformSchema>): Promise<void> {
+  const { rows } = await sql<{ name: string }>`
+    select distinct p.proname as name from pg_catalog.pg_proc p
+    join pg_catalog.pg_type t on t.oid = p.proargtypes[0]
+    where p.pronargs >= 1 and p.pronargs - p.pronargdefaults <= 1
+      and (t.typtype in ('c', 'p', 'd') or p.provariadic <> 0)
+  `.execute(db);
+  addWholeRowFunctions(rows.map((row) => row.name));
+}
 
 /** A connection to the database that holds a tenant's custom tables and their catalog. */
 export type DataDb = Kysely<PlatformSchema> | Transaction<PlatformSchema>;
@@ -156,12 +175,18 @@ export class DataStores {
   }
 
   /**
-   * Brings a store's row policies up to how they are made now: they read the signed claim, and
-   * keep each table's rows to its own workspace (decision 0032). When it is opened, for at most
-   * `budgetMs`; what is left, a table in use or another replica's upgrade under way, is tried
-   * again in the background each minute until nothing is.
+   * Readies a store when it is opened. It learns the store's functions that take a whole row, for
+   * the SQL check, on every store. On a writable one it then brings the row policies up to how
+   * they are made now: they read the signed claim, and keep each table's rows to its own workspace
+   * (decision 0032), for at most `budgetMs`; what is left, a table in use or another replica's
+   * upgrade under way, is tried again in the background each minute until nothing is.
    */
-  async #upgraded(store: DataStore, writable = true, budgetMs = UPGRADE_BUDGET_MS) {
+  async #upgraded(
+    store: DataStore,
+    writable = true,
+    budgetMs = UPGRADE_BUDGET_MS,
+  ): Promise<DataStore> {
+    await learnWholeRowFunctions(store.owner);
     if (!writable) return store;
     await this.#upgradeOnce(store, budgetMs);
     return store;

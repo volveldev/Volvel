@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
 
@@ -180,7 +181,7 @@ export async function tenantExport(
     throw new CliError("This needs --tenant <slug> and --out <file>.");
   }
   const secret = passphrase(io);
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const found = await api.findTenant(settings, slug);
   const pause = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 
@@ -327,7 +328,7 @@ export async function tenantImport(
   const { size } = await stat(file).catch(() => {
     throw new CliError(`There is no file at ${file}.`);
   });
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const headers = { authorization: `Bearer ${settings.token}` };
   // Asked first, because a key that is refused while a file is being sent cannot be told apart from a broken connection.
   const me = await api.request(settings.url, "/me", settings.token);
@@ -439,6 +440,7 @@ export async function tenantImport(
     pausedWorkspaces: number;
     cancelled: { runs: number; flowRuns: number };
     notCarried: string[];
+    leftOut?: { note: string } | null;
   };
   const rows = Object.values(report.counts).reduce((a, b) => a + b, 0);
   io.out(
@@ -450,6 +452,7 @@ export async function tenantImport(
       `${report.members.withoutPassword} of the accounts created have no password. Make each person a member password link (on the Members screen, or by the API) so that they can set one.`,
     );
   }
+  if (report.leftOut) io.out(report.leftOut.note);
   io.out(
     report.tenant.dataLocation
       ? `Its custom tables are in the database location "${report.tenant.dataLocation}".`

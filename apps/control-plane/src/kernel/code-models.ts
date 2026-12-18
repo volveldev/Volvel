@@ -411,7 +411,8 @@ export async function previewEnding(
       .where("trigger_type", "=", PREVIEW_TRIGGER)
       .where("script_path", "=", run.script_path)
       .where("started_by_type", "=", run.started_by_type)
-      .where(sql<boolean>`started_by_id is not distinct from ${run.started_by_id}`)
+      // A run started by no one's ID is nobody's to compare with: it matches nothing.
+      .where(sql<boolean>`started_by_id = ${run.started_by_id}`)
       .where("created_at", ">", run.created_at)
       .executeTakeFirst();
     return newer
@@ -475,7 +476,8 @@ export async function startModelPreview(
     .where("trigger_type", "=", PREVIEW_TRIGGER)
     .where("script_path", "=", path)
     .where("started_by_type", "=", startedBy.type)
-    .where(sql<boolean>`started_by_id is not distinct from ${startedBy.id}`)
+    // A preview started by no one's ID is nobody's earlier one: it matches nothing.
+    .where(sql<boolean>`started_by_id = ${startedBy.id}`)
     .where("status", "in", ["queued", "running"])
     .execute();
   for (const one of earlier) await cancelRun(kernel, trx, workspace.id, one.id);

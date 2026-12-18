@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { isEmailAddress } from "./Form.tsx";
 import { checkForm, Form, type FormSchema } from "./index.ts";
 
 afterEach(cleanup);
@@ -232,5 +233,50 @@ describe("form", () => {
     );
     const input = screen.getByLabelText("At") as HTMLInputElement;
     expect(input.value).toBe("Mar 9, 2026, 2:30 PM");
+  });
+});
+
+describe("an email address in a form", () => {
+  const timed = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+  const emailOnly: FormSchema = {
+    type: "object",
+    properties: { email: { type: "string", format: "email" } },
+  };
+
+  test("the check takes an address with one @, a dot after it and no white space", () => {
+    for (const [text, taken] of [
+      ["", false],
+      ["a@b.c", true],
+      ["ada@example.com", true],
+      ["ada.lovelace+notes@mail.example.co.uk", true],
+      ["@example.com", false],
+      ["ada@", false],
+      ["ada@.com", false],
+      ["ada@example.", false],
+      ["ada@example..com", true],
+      ["a@b..", true],
+      ["ada@@example.com", false],
+      ["ada@example .com", false],
+      ["ada@example.com\n", false],
+      ["ada@exam\u00a0ple.com", false],
+      ["ada@exam\u2028ple.com", false],
+      ["ada@exam\u200bple.com", true],
+      ["émile@exämple.fr", true],
+      ["ada@localhost", false],
+    ] as const) {
+      expect(isEmailAddress(text), text).toBe(taken);
+    }
+  });
+
+  test("an answer of 200 KB is checked in under 500 ms", () => {
+    const answer = `a@${"a.".repeat(100_000)}@`;
+    let checked: ReturnType<typeof checkForm> | undefined;
+    expect(timed(() => (checked = checkForm(emailOnly, { email: answer })))).toBeLessThan(500);
+    expect(checked?.errors.email).toBe("Enter an email address.");
+    expect(checkForm(emailOnly, { email: "ada@example.com" }).values.email).toBe("ada@example.com");
   });
 });

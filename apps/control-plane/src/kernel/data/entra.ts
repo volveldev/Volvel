@@ -18,6 +18,7 @@ import {
   X509Certificate,
 } from "node:crypto";
 import { EntraRefused } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { guardedFetch } from "../egress.js";
 import { badRequest } from "../errors.js";
 
@@ -39,7 +40,7 @@ let authority = ENTRA_AUTHORITY;
  * Nothing an operator sets reads it.
  */
 export function useEntraAuthorityForTests(url: string | undefined): void {
-  authority = (url ?? ENTRA_AUTHORITY).replace(/\/+$/, "");
+  authority = trimTrailingSlashes(url ?? ENTRA_AUTHORITY);
 }
 
 /** A service principal's sign-in, as the binding keeps it. */

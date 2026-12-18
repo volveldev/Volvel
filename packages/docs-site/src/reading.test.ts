@@ -224,3 +224,23 @@ describe("a changelog folder with no page of its own", () => {
     expect(pageAt(news, "nothing/changelog")).toBeUndefined();
   });
 });
+
+describe("an address under the docs", () => {
+  const { set } = buildDocSet([
+    readPage("index", "---\ntitle: Home\n---\n\nHello.\n").entry,
+    readPage("guide/start", "---\ntitle: Start\n---\n\nGo.\n").entry,
+  ]);
+
+  test("finds its page with or without slashes at its end", () => {
+    expect(pageAt(set, "guide/start//")).toBe("guide/start");
+    expect(pageAt(set, "/")).toBe("index");
+  });
+
+  test("that is long is answered in under 500 ms", () => {
+    const address = `a${"/".repeat(200_000)}b`;
+    const start = performance.now();
+    const page = pageAt(set, address);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(page).toBeUndefined();
+  });
+});

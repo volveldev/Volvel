@@ -41,7 +41,7 @@ A common shape is a dev workspace that promotes to a production workspace. A sec
 1. Open the workspace, then **Configure**, **Workspace settings**, and press **Clone workspace**.
 2. Give the copy a **Name** and a **Slug**.
 3. Choose **Rows and files**: **Leave them behind: empty tables**, or **Copy them**. Copying also needs `data_all:read` and `file:read`.
-4. Leave **Safety** **On** so the copy gets no connection, data source, group member or secret value. **Off** copies them and is recorded in the audit log. It needs `secret:write` and `connection:write`.
+4. Leave **Safety** **On** so the copy gets no connection, data source, group member or secret value. **Off** copies them, with their credentials and passwords, and is recorded in the audit log. It needs `secret:write`, `connection:write` and `data_source:write`. To copy a production workspace with **Safety** off, you also need `promotion:write` there.
 5. Press **Clone workspace**, and wait for "Copied N resources, N rows in N tables and N files."
 6. Press **Open the copy**.
 :::
@@ -72,3 +72,4 @@ The Workspaces list shows the new workspace, with its type and what it promotes 
 - **"N runs, N flow runs and N model runs are still in progress."** Pause the triggers, let them finish or cancel them, then try again.
 - **Deleting a production workspace is refused** with "This needs the workspace_production:write permission. …". It needs `workspace_production:write`, which no role holds until it is added to one by name. An administrator does not have it either.
 - **"Waiting for another clone to finish copying."** One clone copies rows at a time. It gives up after an hour.
+- **"The clone failed, and nothing was copied."** The sentence after it gives the reason. The copying asks for the permissions again when it starts. If someone removed one of them while the clone waited, the clone stops and names the permission. "An unexpected error stopped it" means that the instance's log has the details. Delete the empty workspace, and clone again.

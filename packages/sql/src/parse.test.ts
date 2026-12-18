@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { addWholeRowFunctions } from "./allowed.js";
 import { checkQuery, QueryRefused } from "./parse.js";
 
 const scope = { schema: "q_w1", tables: new Set(["loans", "devices", "lending/requests"]) };
@@ -319,6 +320,35 @@ describe("what a query may not be", () => {
     expect((await refused("select 1 operator(public.+) 2")).message).toMatch(/operator/);
   });
 
+  test("an operator is Postgres's own wherever a query names one", async () => {
+    for (const sql of [
+      "select 1 operator(public.+) 2",
+      "select id from loans where id operator(public.=) any (array[1])",
+      "select id from loans where id operator(public.=) all (array[1])",
+      "select id from loans where (id, fee) operator(public.<) (1, 2)",
+      "select id from loans where id operator(public.=) any (select id from devices)",
+      "select id from loans where id operator(public.<>) all (select id from devices)",
+      "select id from loans where (id, fee) operator(public.<) (select id, fee from devices)",
+      "select id from loans where id operator(public.<) (select max(id) from devices)",
+      "select id from loans order by id using operator(public.<)",
+      "select id from loans order by fee, id using operator(myschema.>)",
+      "select array_agg(id order by id using operator(public.<)) from loans",
+      "select rank() over (order by id using operator(public.<)) from loans",
+      "select (select id from devices order by id using operator(public.<) limit 1) from loans",
+    ]) {
+      expect((await refused(sql)).message, sql).toMatch(
+        /An operator may not be named with a schema/,
+      );
+    }
+    // Postgres's own, named or not, is allowed in each of these places.
+    await check(`
+      select id, array_agg(fee order by fee using >) over (order by id using operator(pg_catalog.<))
+      from loans
+      where id operator(pg_catalog.=) any (array[1]) and fee = any (select fee from devices)
+        and (id, fee) < (1, 2) and id operator(pg_catalog.<>) all (select id from devices)
+      order by id using <, fee using operator(pg_catalog.>)`);
+  });
+
   test("a JSON function or a column list is no way past the list (#518)", async () => {
     // A column list's type is checked as a cast's: none that reads the catalog, none of a schema's.
     for (const [sql, reason] of [
@@ -376,6 +406,149 @@ describe("what a query may not be", () => {
     ] as const) {
       expect((await refused(sql)).message, sql).toMatch(reason);
     }
+  });
+
+  test("a name after a value in brackets is refused", async () => {
+    for (const name of ["pg_typeof", "quote_ident", "sha256", "lower"]) {
+      for (const sql of [
+        `select ('x'::text).${name}`,
+        `select (note).${name} from loans`,
+        `select (l.note).${name} from loans l`,
+        `select id from loans where (note).${name} is not null`,
+        `select id from loans order by (note).${name}`,
+        `select id from loans where id in (select id from devices d where (d.name).${name} = '')`,
+        `select (select (note).${name} from loans limit 1)`,
+        `select count(*) from loans group by (note).${name} having count((note).${name}) > 0`,
+        `select * from loans l join devices d on (d.name).${name} = l.note`,
+        `with x as (select (note).${name} as v from loans) select v from x`,
+        `select * from loans, lateral jsonb_each(to_jsonb((note).${name})) e`,
+        `select rank() over (order by (note).${name}) from loans`,
+        `select (note::text).${name}, (array[note])[1] from loans`,
+        `select ((note)).${name} from loans`,
+      ]) {
+        const error = await refused(sql);
+        expect(error.message, sql).toMatch(/A name after a value in brackets/);
+        expect(error.line, sql).toBe(1);
+      }
+    }
+    // A field of a row is refused the same way: the column is named after its table instead.
+    expect((await refused("select (l).id from loans l")).message).toMatch(/after a value/);
+    expect((await refused("select (jsonb_each('{}')).key")).message).toMatch(/after a value/);
+    // What comes after a value without a name is allowed.
+    await check(
+      "select (array[1, 2])[1], (l).*, (payload)[1:2] from loans l, devices d where (d.tags)[1] = 'a'",
+    );
+  });
+
+  test("a column is named alone or after its table, and never names a function the list leaves out", async () => {
+    for (const name of [
+      "pg_typeof",
+      "pg_column_size",
+      "pg_column_compression",
+      "pg_column_toast_chunk_id",
+      "pg_collation_for",
+      "record_out",
+      "quote_nullable",
+    ]) {
+      for (const sql of [
+        `select l.${name} from loans l`,
+        `select id from loans where loans.${name} is not null`,
+        `select id from loans l order by l.${name}`,
+        `select (select l.${name}) from loans l`,
+        `select * from loans l where exists (select 1 from devices d where d.${name} > 0)`,
+      ]) {
+        expect((await refused(sql)).message, sql).toContain(`names the function ${name}()`);
+      }
+    }
+    for (const sql of [
+      "select q_w1.loans.id from loans",
+      "select q_w1.loans.pg_typeof from loans",
+      "select db.q_w1.loans.id from loans",
+      "select l.note.current_setting from loans l",
+      "select q_w1.loans.* from loans",
+    ]) {
+      expect((await refused(sql)).message, sql).toMatch(
+        /A column is named alone or after its table/,
+      );
+    }
+    // A column and a table's column are allowed, with any name, as is a whole row and a function
+    // on the list run on one.
+    await check(
+      `select id, l.id, l.note, l."Due date", "lending/requests".id, l.*, l.to_jsonb, l.count
+       from loans l, "lending/requests"`,
+    );
+  });
+
+  test("a function in FROM is followed only by the columns its rows have by name", async () => {
+    for (const name of ["pg_typeof", "quote_ident", "sha256", "lower", "x"]) {
+      for (const sql of [
+        `select s.${name} from unnest(array['x']) s`,
+        `select g.${name} from generate_series(1, 1) g`,
+        `select e.${name} from jsonb_array_elements_text('[]'::jsonb) e`,
+        `select e.${name} from jsonb_each('{}') e`,
+        `select s.${name} from rows from (unnest(array['x'])) s`,
+        `select s.${name} from rows from (unnest(array['x']), generate_series(1, 2)) s`,
+        `select unnest.${name} from unnest(array['x'])`,
+        `select s.${name} from unnest(array['x']) with ordinality s`,
+        `select t.${name} from jsonb_to_record('{}') as t(a text)`,
+        `select s.${name} from unnest(array['x']) as s(v)`,
+        `select id from loans l, lateral unnest(array[l.note]) s where s.${name} is not null`,
+        `select id from loans, unnest(array[note]) s order by s.${name}`,
+        `select (select s.${name} from unnest(array['x']) s)`,
+        `select * from loans where exists (select 1 from generate_series(1, 2) g where g.${name} = 1)`,
+      ]) {
+        expect((await refused(sql)).message, sql).toContain("is a function in FROM");
+      }
+    }
+    // What is read from in FROM as a function is a call of one, and no other expression.
+    for (const sql of [
+      "select text.pg_typeof from cast('a' as text)",
+      "select c.pg_typeof from cast('a' as text) as c",
+      "select coalesce.pg_typeof from coalesce('a')",
+      "select nullif.pg_typeof from nullif('a', 'b')",
+      "select greatest.pg_typeof from greatest('a', 'b')",
+      "select least.pg_typeof from least('a', 'b')",
+      "select d.pg_typeof from current_date d",
+      "select text.pg_typeof from rows from (cast('a' as text))",
+      "select s.pg_typeof from rows from (unnest(array['x']), cast('a' as text)) s",
+      "select id.pg_typeof from loans l, lateral cast(l.id as text)",
+      "select (select text.pg_typeof from cast('a' as text))",
+      "select id from loans l where exists (select 1 from coalesce(l.note) c where c.pg_typeof > '')",
+      "select * from loans, (select * from cast('a' as text)) s",
+    ]) {
+      expect((await refused(sql)).message, sql).toContain("Only a function's rows may be read");
+    }
+    // A name given to more than one function keeps only the columns all of them have.
+    expect(
+      (
+        await refused(
+          "select s.v from jsonb_to_record('{}') as s(v text), (select 1 from unnest(array['x']) s) y",
+        )
+      ).message,
+    ).toContain("is a function in FROM");
+    // The columns a query names, those the function names itself, and the whole row are allowed.
+    for (const sql of [
+      "select s from unnest(array['x']) s",
+      "select s.v from unnest(array['x']) as s(v)",
+      "select s.v, s.n from unnest(array['x']) with ordinality as s(v, n)",
+      "select s.ordinality from unnest(array['x']) with ordinality s",
+      "select e.key, e.value, e.* from jsonb_each('{}') e",
+      "select i.value from jsonb_array_elements('[]') i",
+      "select t.a from jsonb_to_record('{}') as t(a text)",
+      "select x.a, x.s, x.n from rows from (jsonb_to_recordset('[]') as (a int), generate_series(1, 2)) with ordinality as x(a, s, n)",
+      "select y.a from rows from (jsonb_to_recordset('[]') as (a int), jsonb_to_record('{}') as (b int)) y",
+      "select l.id, l.note from loans l, unnest(array[l.note]) s",
+    ]) {
+      expect((await check(sql)).sql, sql).toMatch(/^SELECT/);
+    }
+  });
+
+  test("a function a database adds that takes a whole row is refused after a table", async () => {
+    await check("select l.vx_row_probe from loans l");
+    addWholeRowFunctions(["vx_row_probe"]);
+    expect((await refused("select l.vx_row_probe from loans l")).message).toContain(
+      "names the function vx_row_probe()",
+    );
   });
 
   test("a refusal says where", async () => {

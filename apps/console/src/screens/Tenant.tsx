@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { Button, EmptyState, Notice, SelectField, TextField } from "@volvel/ui";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ApiError, api, isOperator, type Me, useLoad } from "../api.ts";
@@ -1013,7 +1014,7 @@ function WorkspaceScreens({
             root={root}
             link={`/t/${tenantId}/workspaces/${workspaceId}`}
             path={
-              rest === "" ? "" : decodeURIComponent(rest.slice("f/".length)).replace(/\/+$/, "")
+              rest === "" ? "" : trimTrailingSlashes(decodeURIComponent(rest.slice("f/".length)))
             }
             editable={workspace.data.type === "dev"}
           />

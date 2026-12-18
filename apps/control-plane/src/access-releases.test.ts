@@ -710,6 +710,81 @@ describe("approval counts the people who may release by every way they hold it (
   });
 });
 
+describe("who reads and withdraws the access changes", () => {
+  let carol: Client;
+  let waiting: string;
+  const list = (client: Client, id = tenant) => client.get(`/tenants/${id}/access/releases`);
+
+  test("a caller who is not signed in reads no access releases of a tenant", async () => {
+    const theirs = (await list(alice)).body.items as Any[];
+    expect(theirs.length).toBeGreaterThan(0);
+    const answer = await list(t.anonymous);
+    expect(answer.status).toBe(401);
+    expect(JSON.stringify(answer.body)).not.toContain(theirs[0].id);
+    // The same answer as for a tenant that is not there.
+    expect((await list(t.anonymous, newId())).status).toBe(401);
+  });
+
+  test("a member who left the tenant reads none of the access changes they asked for", async () => {
+    const member = await alice.post(`/tenants/${tenant}/members`, {
+      email: "carol@lakeshore.example",
+      name: "carol",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: member.body.id,
+      roleId: roles.tenant_admin,
+    });
+    // Carol has proved her address, and stays a member of another tenant.
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", member.body.id)
+      .execute();
+    const harbor = (await t.admin.post("/tenants", { slug: "harbor", name: "Harbor" })).body.id;
+    const grant = await t.admin.post(`/tenants/${harbor}/access-grants`, {
+      reason: "Setup",
+      roleId: roles.tenant_admin,
+    });
+    await t.admin.post(`/tenants/${harbor}/members`, { email: "carol@lakeshore.example" });
+    await t.admin.delete(`/tenants/${harbor}/access-grants/${grant.body.id}`);
+    carol = await t.signIn("carol@lakeshore.example", PASSWORD);
+    // Her access change waits for a second person.
+    expect((await alice.put(`${at()}/approval`, { required: true })).status).toBe(200);
+    const asked = await release(
+      [
+        ...(await current()),
+        { kind: "group", key: "loans", body: { title: "Loans", description: "Lends devices." } },
+      ],
+      {},
+      carol,
+    );
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    waiting = asked.body.release.id;
+    const id = waiting;
+    expect((await list(carol)).body.items.map((one: Any) => one.id)).toContain(id);
+
+    expect((await alice.delete(`/tenants/${tenant}/members/${member.body.id}`)).status).toBe(204);
+    const answer = await list(carol);
+    expect(answer.status).toBe(404);
+    expect(JSON.stringify(answer.body)).not.toContain(id);
+  });
+
+  test("a member who left the tenant withdraws none of the access changes they asked for", async () => {
+    const withdrawn = await carol.post(`${at()}/releases/${waiting}/decision`, {
+      decision: "withdraw",
+    });
+    expect(withdrawn.status).toBe(404);
+    const row = await t.db
+      .selectFrom("tenant_release")
+      .select("status")
+      .where("id", "=", waiting)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("awaiting_approval");
+  });
+});
+
 describe("the write path", () => {
   test("every route that releases access was exercised, and every change was audited", () => {
     // A plan is a release carried out and taken back whole: it changes nothing, and says so.

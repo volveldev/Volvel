@@ -702,7 +702,7 @@ function CloneDialog({
             hint={
               safety === "on"
                 ? "The copy gets no connection, data source or secret value."
-                : "The copy gets this workspace's connections and secrets. This is recorded in the audit log."
+                : "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log."
             }
             options={[
               { value: "on", label: "On: the copy cannot reach real systems" },
@@ -920,6 +920,9 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
 
 // ----- For operators: database locations and import -----
 
+/** The most a reason for moving a location to another database may say: the API's own limit. */
+const LOCATION_REASON_MAX = 500;
+
 interface Location {
   name: string;
   description: string;
@@ -930,7 +933,21 @@ interface Location {
   problem: string | null;
 }
 
-/** What is said of a location whose address is not changed: the database stays, and so does its sign-in. */
+/**
+ * The words of the Edit dialog for one location. Where no tenant keeps its tables, a new address
+ * is saved as given. Where tenants do, the dialog says that the same database moves at once, and
+ * that another database needs a reason, which each of those tenants sees in its audit log.
+ */
+export function editLocationWords(row: Pick<Location, "name" | "host" | "database" | "tenants">) {
+  const now = row.host ? `Now ${row.database} on ${row.host}.` : "Its address cannot be read.";
+  if (row.tenants === 0) {
+    return `${now} No tenant keeps its tables here, so a new address is saved as given.`;
+  }
+  const who = row.tenants === 1 ? "1 tenant keeps its" : `${row.tenants} tenants keep their`;
+  return `${now} ${who} tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log.`;
+}
+
+/** Changes what a location is for, or its address: the dialog says first what a new address does to its tenants. */
 function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
@@ -944,7 +961,7 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
         initial={{ description: row.description }}
         config={{
           action: "Edit location",
-          description: `Now ${row.database} on ${row.host}. The address is stored encrypted and never shown: leave it empty to keep it, or give a new one to point ${row.name} at another database. A new address is refused unless it holds what the tenants here keep.`,
+          description: editLocationWords(row),
           fields: [
             { name: "description", label: "What it is for", required: false },
             {
@@ -953,18 +970,27 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
               type: "password",
               required: false,
               placeholder: "postgres://user:password@host:5432/database",
-              hint: "Stored encrypted, and never shown again.",
+              hint: "Leave it empty to keep the address. Stored encrypted, and never shown again.",
+            },
+            {
+              name: "reason",
+              label: "Reason for the move",
+              required: false,
+              maxLength: LOCATION_REASON_MAX,
+              hint: "Needed for another database. The admins of each tenant here see it.",
+              when: (values) => row.tenants > 0 && Boolean(values.connectionString),
             },
           ],
-          submit: ({ description = "", connectionString }) =>
+          submit: ({ description = "", connectionString, reason }) =>
             api.put(`/instance/database-locations/${row.name}`, {
               description,
               ...(connectionString ? { connectionString } : {}),
+              ...(connectionString && reason?.trim() ? { reason: reason.trim() } : {}),
             }),
+          done: () => `${row.name} is saved.`,
         }}
         onCreated={() => {
           setOpen(false);
-          notify.success(`${row.name} is saved.`);
           onDone();
         }}
       />
@@ -1042,7 +1068,7 @@ export function DatabaseLocations() {
       create={{
         action: "Register database",
         description:
-          "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. Registering a name again changes its address.",
+          "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. To change the address of a location, use Edit on its row.",
         fields: [
           {
             name: "name",
@@ -1123,6 +1149,8 @@ interface ImportReport {
   cancelled: { runs: number; flowRuns: number };
   pausedWorkspaces: number;
   notCarried: string[];
+  /** Links and pushed records of accounts already here, which the import left out. */
+  leftOut?: { note: string } | null;
 }
 
 /** What became of the passwords of the members an import created, in words a person can act on. */
@@ -1417,6 +1445,7 @@ export function TenantImport() {
               <PasswordsAfterImport tenantId={report.tenant.id} members={report.members} />
             </Notice>
           ) : null}
+          {report.leftOut ? <Notice tone="attention">{report.leftOut.note}</Notice> : null}
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
             <li>
               Its custom tables are in{" "}

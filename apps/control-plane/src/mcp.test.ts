@@ -1093,3 +1093,114 @@ describe("the tenant's health and figures, for an agent", () => {
     expect((await narrow.callTool({ name: "get_health", arguments: {} })).isError).toBe(true);
   });
 });
+
+describe("whose runs the MCP tools read as one's own", () => {
+  test("in a tenant with an app open to anyone, a member who left reads none of their own runs through MCP", async () => {
+    const roles = Object.fromEntries(
+      (
+        await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+      ).map((role) => [role.name, role.id]),
+    );
+    // Anyone may start the workspace's scripts from an app; nobody reads their runs that way.
+    const starter = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "anyone_starts",
+      permissions: ["run:write", "flow_run:write"],
+    });
+    expect(starter.status, JSON.stringify(starter.body)).toBe(201);
+    const anyone = await alice.post(`/tenants/${tenant}/bindings`, {
+      workspaceId: workspace,
+      principalType: "anonymous",
+      roleId: starter.body.id,
+    });
+    expect(anyone.status, JSON.stringify(anyone.body)).toBe(201);
+
+    // Mia, a developer here, is also a member of another tenant and keeps her account.
+    const created = await alice.post(`/tenants/${tenant}/members`, {
+      email: "mia@acme.example",
+      name: "mia",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: created.body.id,
+      roleId: roles.developer,
+    });
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", created.body.id)
+      .execute();
+    const other = (await t.admin.post("/tenants", { slug: "mia-home", name: "Mia home" })).body.id;
+    const grant = await t.admin.post(`/tenants/${other}/access-grants`, {
+      reason: "Setup",
+      roleId: roles.tenant_admin,
+    });
+    await t.admin.post(`/tenants/${other}/members`, { email: "mia@acme.example" });
+    await t.admin.delete(`/tenants/${other}/access-grants/${grant.body.id}`);
+    const mia = await t.signIn("mia@acme.example", PASSWORD);
+    const key = (await mia.post("/api-keys", { name: "mine" })).body.token as string;
+
+    // A run and a flow run she started.
+    const { active_bundle_id: bundle } = await t.db
+      .selectFrom("workspace")
+      .select("active_bundle_id")
+      .where("id", "=", workspace)
+      .executeTakeFirstOrThrow();
+    const run = newId();
+    const flowRun = newId();
+    const common = {
+      tenant_id: tenant,
+      workspace_id: workspace,
+      resource_id: null,
+      bundle_id: bundle,
+      status: "succeeded",
+      trigger_type: "manual",
+      trigger_detail: JSON.stringify({}),
+      started_by_type: "member",
+      started_by_id: created.body.id,
+    };
+    await t.db
+      .insertInto("run")
+      .values({
+        ...common,
+        id: run,
+        script_path: "orders/tally",
+        max_attempts: 1,
+        idempotency_key: run,
+      } as never)
+      .execute();
+    await t.db
+      .insertInto("flow_run")
+      .values({
+        ...common,
+        id: flowRun,
+        flow_path: "orders/flow",
+        trigger_node: "start",
+        idempotency_key: flowRun,
+      } as never)
+      .execute();
+    const read = async (agent: McpClient) => [
+      await agent.callTool({ name: "get_run", arguments: { runId: run } }),
+      await agent.callTool({ name: "get_flow_run", arguments: { flowRunId: flowRun } }),
+    ];
+
+    const before = await connect(key);
+    try {
+      for (const result of await read(before)) expect(result.isError).toBeFalsy();
+    } finally {
+      await before.close();
+    }
+
+    expect((await alice.delete(`/tenants/${tenant}/members/${created.body.id}`)).status).toBe(204);
+    const after = await connect(key);
+    try {
+      for (const result of await read(after)) {
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).not.toContain("orders/");
+      }
+    } finally {
+      await after.close();
+      await alice.delete(`/tenants/${tenant}/bindings/${anyone.body.id}`);
+    }
+  }, 60_000);
+});

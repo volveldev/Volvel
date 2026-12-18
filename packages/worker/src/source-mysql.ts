@@ -13,7 +13,7 @@
  * only` (§5). A table that keeps no snapshot (MyISAM) is read all the same, and its summary says
  * `isolation: none`.
  */
-import { connect as netConnect } from "node:net";
+import { checkedConnect } from "@volvel/manifest/addresses";
 import {
   type MysqlType,
   momentToWall,
@@ -82,7 +82,7 @@ export function openMysqlReader(
   source: ServedMysql,
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
-  const { lookup, refuseLiteral } = sourceGuard(source.host, options.allowance);
+  const { check, refuseHost } = sourceGuard(source.host, options.allowance);
   const words = sourceWords(path, source, options.allowance);
   const database = source.database;
 
@@ -99,7 +99,7 @@ export function openMysqlReader(
 
   const open = (): Promise<Connection> => {
     opening ??= (async () => {
-      refuseLiteral?.();
+      refuseHost();
       const mysql = (await import("mysql2")).default;
       const settings: ConnectionOptions = {
         host: source.host,
@@ -115,9 +115,7 @@ export function openMysqlReader(
         charset: "utf8mb4",
         // Every value as the server's text: nothing moves with the worker's zone, no digit is lost.
         typeCast: (field) => field.string(),
-        ...(lookup
-          ? { stream: () => netConnect({ host: source.host, port: source.port, lookup }) }
-          : {}),
+        ...(check ? { stream: () => checkedConnect(source, check) } : {}),
       };
       const made = mysql.createConnection(settings);
       // A source that closes the connection must not take the task's process down.
@@ -125,14 +123,20 @@ export function openMysqlReader(
       await new Promise<void>((resolve, reject) =>
         made.connect((error) => (error ? reject(error) : resolve())),
       );
-      await run(
-        made,
-        `set session time_zone = '+00:00', session transaction_read_only = on,
-           session max_execution_time = ${SOURCE_STATEMENT_MS},
-           session net_write_timeout = ${NET_WRITE_SECONDS},
-           session wait_timeout = ${SOURCE_STATEMENT_MS / 1000},
-           session transaction_isolation = 'REPEATABLE-READ'`,
-      );
+      // A connection whose session the server refuses is closed, never read from.
+      try {
+        await run(
+          made,
+          `set session time_zone = '+00:00', session transaction_read_only = on,
+             session max_execution_time = ${SOURCE_STATEMENT_MS},
+             session net_write_timeout = ${NET_WRITE_SECONDS},
+             session wait_timeout = ${SOURCE_STATEMENT_MS / 1000},
+             session transaction_isolation = 'REPEATABLE-READ'`,
+        );
+      } catch (error) {
+        made.destroy();
+        throw error;
+      }
       client = made;
       return made;
     })().catch((error: unknown) => {

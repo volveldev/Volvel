@@ -24,6 +24,17 @@ By the end a tenant's custom tables live in a database other than the instance's
 
 To move a tenant that already exists, export it, delete it here once its runs have ended, and import it again with the location you want. An import is refused while the tenant is still on this instance.
 
+## Change the address of a location
+
+A location's tenants read their tables from wherever its address points. Sign in to the console to change it: an API key cannot.
+
+1. In **Database locations**, press **Edit** on the location's row.
+2. Give the **New connection string**.
+3. If the dialog asks for a **Reason for the move**, write why the tenants move. The admins of each tenant there see it in their audit log.
+4. Press **Edit location**.
+
+A new address of the same database is saved at once. This is a new host name for the server, or a replica that took over: both servers answer with the same Postgres system identifier and database name. Another database needs the reason, and it must hold every table and workspace of the tenants there. The rules are on [Database locations](../../reference/console/databases).
+
 ## The result
 
 The tenant's custom tables are in that database. The location's row shows how many tenants keep tables there, and several tenants may use one database. Each has a share of its connections.

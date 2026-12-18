@@ -553,6 +553,23 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 cancelled: Type.Object({ runs: Type.Integer(), flowRuns: Type.Integer() }),
                 pausedWorkspaces: Type.Integer(),
                 notCarried: Type.Array(Type.String()),
+                leftOut: Type.Union([
+                  Type.Object(
+                    {
+                      people: Type.Integer(),
+                      accounts: Type.Array(Type.String()),
+                      signInLinks: Type.Integer(),
+                      directoryRecords: Type.Integer(),
+                      directoryGroupPlaces: Type.Integer(),
+                      note: Type.String(),
+                    },
+                    {
+                      description:
+                        "For members who already had an account here: their single sign-on links and what directories pushed about them, which the import left out. `note` says it in words. Null when nothing was left out.",
+                    },
+                  ),
+                  Type.Null(),
+                ]),
               }),
             },
           },

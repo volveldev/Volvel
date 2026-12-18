@@ -58,6 +58,65 @@ export interface ImportReport {
   /** Every workspace arrives with its triggers paused. */
   pausedWorkspaces: number;
   notCarried: string[];
+  /**
+   * What the import did not bring in for members who already had an account here: their links
+   * to identity providers and what directories pushed about them. Null when nothing was left out.
+   */
+  leftOut: LeftOut | null;
+}
+
+/** Links and pushed records of accounts that were here before the import, which it left out. */
+export interface LeftOut {
+  /** How many accounts that were already here had something left out. */
+  people: number;
+  /** Their emails here, the first 50 of them. */
+  accounts: string[];
+  signInLinks: number;
+  directoryRecords: number;
+  directoryGroupPlaces: number;
+  /** The same, in words, for the console, the command line and the audit log. */
+  note: string;
+}
+
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Says in words what an import left out for accounts that were already here. */
+export function leftOutNote(people: string[], tables: ReadonlyMap<string, number>): LeftOut | null {
+  const signInLinks = tables.get("identity_link") ?? 0;
+  const directoryRecords = tables.get("scim_user") ?? 0;
+  const directoryGroupPlaces = tables.get("scim_group_member") ?? 0;
+  if (people.length === 0) return null;
+  const shown = people.slice(0, 5);
+  const names =
+    people.length > shown.length
+      ? `${shown.join(", ")} and ${counted(people.length - shown.length, "other")}`
+      : shown.length > 1
+        ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`
+        : shown[0];
+  const parts = [
+    signInLinks ? counted(signInLinks, "single sign-on link") : "",
+    directoryRecords
+      ? `${counted(directoryRecords, "record", "records")} that a directory pushed over SCIM`
+      : "",
+    directoryGroupPlaces
+      ? counted(directoryGroupPlaces, "place in a pushed group", "places in pushed groups")
+      : "",
+  ].filter(Boolean);
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  const who =
+    people.length === 1
+      ? `${names} already had an account on this instance.`
+      : `${counted(people.length, "member")} already had an account on this instance: ${names}.`;
+  return {
+    people: people.length,
+    accounts: people.slice(0, 50),
+    signInLinks,
+    directoryRecords,
+    directoryGroupPlaces,
+    note:
+      `${who} The import did not bring in their ${list}. ` +
+      "A person is tied to the provider again at their next sign-in through it, after its domain is proved here. A directory pushes them again.",
+  };
 }
 
 const refuse = (detail: string) => new HttpError(400, "import_refused", detail);
@@ -501,6 +560,8 @@ export async function importTenant(
     const here = members.length === 0 ? [] : await accountsHere(kernel, members);
     const renamed = new Map<string, string>();
     const known = new Set<string>();
+    /** The email of each account that was already here, by its ID here. */
+    const emailHere = new Map<string, string>();
     for (const member of members) {
       const byId = here.find((candidate) => candidate.id === member.id);
       const byEmail = here.find((candidate) => candidate.email === member.email);
@@ -512,6 +573,7 @@ export async function importTenant(
       const found = byId ?? byEmail;
       if (!found) continue;
       known.add(member.id);
+      emailHere.set(found.id, found.email);
       if (found.id !== member.id) renamed.set(member.id, found.id);
     }
     const rewrite = (text: string) => {
@@ -524,6 +586,17 @@ export async function importTenant(
     // What the archive may say about whose a row is. The list of contents is not trusted, so
     // every row is held to this tenant and its workspaces, however the file was made.
     const memberIds = new Set(members.map((member) => rewrite(member.id)));
+    /** The accounts that were here before the import, as the rows name them after renaming. */
+    const hereAlready = new Set([...known].map((id) => renamed.get(id) ?? id));
+    /** Rows of the archive that are not brought in, per table, so that the counts still add up. */
+    const leftOut = new Map<string, number>();
+    const leftOutScimUsers = new Set<string>();
+    /** The accounts already here that had a link or a pushed record left out. */
+    const leftOutPeople = new Set<string>();
+    const leave = (table: string) => {
+      leftOut.set(table, (leftOut.get(table) ?? 0) + 1);
+      return false;
+    };
     const workspaceIds = new Set(manifest.workspaces.map((one) => one.id));
     const seen = new Map<string, Set<string>>();
     const seenIds = (table: string) => seen.get(table) ?? new Set<string>();
@@ -540,6 +613,8 @@ export async function importTenant(
       "data_table",
       "end_user",
       "assistant_conversation",
+      "scim_user",
+      "identity_provider",
     ]);
     // Tables with no tenant of their own are held to a parent that was loaded before them.
     const PARENTS: Record<string, [column: string, parent: string]> = {
@@ -556,7 +631,9 @@ export async function importTenant(
     };
     const owning = await sql<{ table: string; column: string }>`
       select table_name as "table", column_name as "column" from information_schema.columns
-      where table_schema = 'public' and column_name in ('tenant_id', 'workspace_id')
+      where table_schema = 'public' and (column_name in ('tenant_id', 'workspace_id')
+        -- Every table of an identity provider's names it by this column.
+        or (column_name = 'provider_id' and data_type = 'uuid'))
     `.execute(kernel.db);
     const hasColumn = (table: string, column: string) =>
       owning.rows.some((one) => one.table === table && one.column === column);
@@ -578,7 +655,8 @@ export async function importTenant(
     const named = new Set<string>();
     /** The object keys of the bundles the rows list, and the digest each row says it has. */
     const bundleKeys = new Map<string, string>();
-    const validate = (table: string, row: Record<string, unknown>) => {
+    /** Holds a row to this tenant, or refuses the file. False when the row is left out. */
+    const validate = (table: string, row: Record<string, unknown>): boolean => {
       const wrong = (what: string) => refuse(`The export is refused: ${table} holds ${what}.`);
       if (hasColumn(table, "tenant_id") && row.tenant_id !== tenantId) {
         throw wrong("a row that is not this tenant's own, or is of the instance");
@@ -590,6 +668,12 @@ export async function importTenant(
         !seenIds("workspace").has(String(row.workspace_id))
       ) {
         throw wrong("a row of a workspace that is not in this export");
+      }
+      if (
+        hasColumn(table, "provider_id") &&
+        !seenIds("identity_provider").has(String(row.provider_id))
+      ) {
+        throw wrong("a row of an identity provider that is not in this export");
       }
       const parent = PARENTS[table];
       if (parent && !seenIds(parent[1]).has(String(row[parent[0]]))) {
@@ -624,13 +708,45 @@ export async function importTenant(
         ids.add(row.id);
         seen.set(table, ids);
       }
-      // A link ties a provider's subject to an account. It may name only someone this import
-      // creates, or the account an exported member is matched to under the rules above.
-      if (table === "identity_link") {
+      // A link ties a provider's subject to an account, and what a provider pushed names the
+      // account it changes. Each may name only someone the archive lists. For an account that
+      // was here before the import, neither is brought in: the archive does not speak for that
+      // account. The person ties again at their next sign-in, under the domain rules, and a
+      // directory pushes them again.
+      if (table === "identity_link" || table === "scim_user") {
         const person = String(row.principal_id);
         const listed =
           row.principal_type === "member" ? memberIds.has(person) : seenIds("end_user").has(person);
         if (!listed) throw wrong("a link to someone the export does not list");
+        if (row.principal_type === "member" && hereAlready.has(person)) {
+          leftOutPeople.add(person);
+          if (table === "scim_user") {
+            seen.get("scim_user")?.delete(String(row.id));
+            leftOutScimUsers.add(String(row.id));
+          }
+          return leave(table);
+        }
+      }
+      if (table === "group_member" && !memberIds.has(String(row.member_id))) {
+        throw wrong("a member the export does not list");
+      }
+      if (table === "end_user_group_member" && !seenIds("end_user").has(String(row.end_user_id))) {
+        throw wrong("an end user the export does not list");
+      }
+      if (table === "scim_group_member" && leftOutScimUsers.has(String(row.user_id))) {
+        return leave(table);
+      }
+      if (table === "scim_group_member" && !seenIds("scim_user").has(String(row.user_id))) {
+        throw wrong("a pushed user the export does not list");
+      }
+      if (
+        table === "identity_group_map" &&
+        ((row.member_group_id != null &&
+          !seenIds("principal_group").has(String(row.member_group_id))) ||
+          (row.end_user_group_id != null &&
+            !seenIds("end_user_group").has(String(row.end_user_group_id))))
+      ) {
+        throw wrong("a group the export does not list");
       }
       for (const column of OWNED_TABLES.find((entry) => entry.table === table)?.stored ?? []) {
         const key = row[column];
@@ -642,6 +758,7 @@ export async function importTenant(
       if (table === "bundle" && typeof row.storage_key === "string") {
         bundleKeys.set(row.storage_key, String(row.digest));
       }
+      return true;
     };
 
     /** Loads one table's parts with the database's own JSON-to-row conversion. */
@@ -649,7 +766,8 @@ export async function importTenant(
       db: Trx,
       prefix: string,
       target: ReturnType<typeof sql.id>,
-      change?: (row: Record<string, unknown>) => void,
+      /** Changes a row in place. A row it returns false for is not loaded. */
+      change?: (row: Record<string, unknown>) => unknown,
       /** For records that may already be here, from an earlier stay of the same tenant. */
       skipExisting = false,
       /** Runs before each batch is inserted, with the batch's rows. */
@@ -662,11 +780,11 @@ export async function importTenant(
         for (let start = 0; start < lines.length; start += 500) {
           let batch = lines.slice(start, start + 500);
           if (change) {
-            batch = batch.map((line) => {
+            batch = batch.flatMap((line) => {
               const row = JSON.parse(line);
-              change(row);
-              return JSON.stringify(row);
+              return change(row) === false ? [] : [JSON.stringify(row)];
             });
+            if (batch.length === 0) continue;
           }
           if (beforeBatch) await beforeBatch(batch.map((line) => JSON.parse(line)));
           // Numbers the database would hand out itself are kept as they were.
@@ -799,7 +917,7 @@ export async function importTenant(
         );
       }
       // Nothing here may point at another tenant's rows: a role is this tenant's own or one
-      // every tenant has, and what a binding or a link names is in this export.
+      // every tenant has, and who or what a binding or a link names is in this export.
       const stray = await sql<{ what: string }>`
         select 'a binding names a role that is not of this tenant or built in' as what
         from binding b where b.tenant_id = ${tenantId}
@@ -807,6 +925,28 @@ export async function importTenant(
             select 1 from role r where r.id = b.role_id
               and (r.tenant_id = ${tenantId} or (r.tenant_id is null and r.name <> ${INSTANCE_ONLY_ROLE}))
           )
+        union all
+        select 'a binding names someone the export does not list' from binding b
+          where b.tenant_id = ${tenantId}
+            and ((b.principal_type = 'member' and not (b.principal_id = any(${[...memberIds]}::uuid[])))
+              or (b.principal_type = 'group' and not exists (
+                select 1 from principal_group g where g.id = b.principal_id and g.tenant_id = ${tenantId}))
+              or (b.principal_type = 'service_account' and not exists (
+                select 1 from service_account s where s.id = b.principal_id and s.tenant_id = ${tenantId}))
+              or (b.principal_type = 'end_user' and not exists (
+                select 1 from end_user u where u.id = b.principal_id and u.tenant_id = ${tenantId}))
+              or (b.principal_type = 'end_user_group' and not exists (
+                select 1 from end_user_group g where g.id = b.principal_id and g.tenant_id = ${tenantId})))
+        union all
+        select 'a row names an identity provider that is not of this tenant' from (
+          select provider_id from identity_domain where tenant_id = ${tenantId}
+          union all select provider_id from identity_link where tenant_id = ${tenantId}
+          union all select provider_id from identity_group_map where tenant_id = ${tenantId}
+          union all select provider_id from scim_user where tenant_id = ${tenantId}
+          union all select provider_id from scim_group where tenant_id = ${tenantId}
+        ) p
+          where not exists (
+            select 1 from identity_provider ip where ip.id = p.provider_id and ip.tenant_id = ${tenantId})
         union all
         select 'a binding names a resource that is not in this export' from binding b
           where b.tenant_id = ${tenantId}
@@ -1044,9 +1184,9 @@ export async function importTenant(
       );
       for (const [name, expected] of Object.entries(manifest.counts)) {
         // Of what is never deleted there may be more here than the export brought, never less.
-        const arrived = kept.has(name)
-          ? (counts[name] ?? 0) >= expected
-          : counts[name] === expected;
+        // Rows left out on purpose (links of accounts already here) are counted as arrived.
+        const here = (counts[name] ?? 0) + (leftOut.get(name) ?? 0);
+        const arrived = kept.has(name) ? here >= expected : here === expected;
         if (!arrived) {
           throw new HttpError(
             500,
@@ -1105,6 +1245,10 @@ export async function importTenant(
         },
         pausedWorkspaces: links.length,
         notCarried: manifest.notCarried,
+        leftOut: leftOutNote(
+          [...leftOutPeople].map((id) => emailHere.get(id) ?? id).sort(),
+          leftOut,
+        ),
       };
       await audit({
         action: "tenant.imported",
@@ -1119,6 +1263,8 @@ export async function importTenant(
           history: manifest.history,
           members: result.members,
           keepSignIns: options.keepSignIns === true,
+          // Sign-in links and pushed records of accounts already here, which were not brought in.
+          ...(result.leftOut ? { leftOut: result.leftOut } : {}),
           objects,
           rows: Object.values(counts).reduce((sum, n) => sum + n, 0),
         },
