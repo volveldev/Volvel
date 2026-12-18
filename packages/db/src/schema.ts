@@ -1724,6 +1724,8 @@ export interface AssistantActionTable {
   auto: Generated<boolean>;
   /** When the person undid what Auto saved (#288). */
   undone_at: Date | null;
+  /** The kept input differs from the model's call: a value in it was masked. */
+  masked: Generated<boolean>;
 }
 
 /** The tokens one person used in one tenant in one month (#262). Never lowered. */

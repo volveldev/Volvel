@@ -31,8 +31,24 @@ import {
   newId,
 } from "@volvel/db";
 import type { Db } from "../audit.js";
-import { addResults, appendMessage } from "../conversations.js";
+import { addResults, appendMessage, maskedParts } from "../conversations.js";
 import { GuidedRefusal, HttpError } from "../errors.js";
+import {
+  joinKnown,
+  type Known,
+  redactKnown,
+  redactText,
+  streamMasker,
+} from "../execution/redact.js";
+import {
+  addRead,
+  isRefusal,
+  keptBefore,
+  type Masking,
+  maskedBefore,
+  workspaceOfCall,
+  workspacesIn,
+} from "./masking.js";
 import { contextText } from "./system.js";
 import {
   type AssistantTool,
@@ -119,6 +135,13 @@ export interface ReplySetup {
    * never saves behind one. Nothing when it is open nowhere.
    */
   draftOpen?: (diff: JSONValue | undefined) => string | undefined;
+  /**
+   * By which workspace's values what the reply reads and writes is masked (`maskingFor`): a tool's
+   * answer by its own workspace's, before it is kept or sent to the provider; what the
+   * conversation holds, and what the model writes, by every workspace a tool read in it. What the
+   * person typed is sent as they typed it.
+   */
+  masking: Masking;
   /** Ends the reply: the person's Stop, a lost connection, or the time limit. */
   signal: AbortSignal;
   /** Why the signal ended it, once it has. */
@@ -188,11 +211,23 @@ export async function loadHistory(
           name: call.name,
           content: "This was not done.",
           isError: true,
+          workspaceId: null,
         }));
     }
   }
   if (owed.length > 0) messages.push({ role: "tool", parts: owed });
   return messages;
+}
+
+/**
+ * The conversation with every known value masked in what it holds (`maskedParts`), but for what
+ * the person typed, which is theirs.
+ */
+function maskedHistory(messages: Message[], known: Known): Message[] {
+  if (known.length === 0) return messages;
+  return messages.map((message) =>
+    message.role === "user" ? message : { ...message, parts: maskedParts(message.parts, known) },
+  );
 }
 
 /**
@@ -352,6 +387,19 @@ export async function callTool(
   }
 }
 
+/** The result part a call's masked answer is kept and sent as. */
+const resultPart = (
+  one: { call: { id: string }; tool: { name: string } },
+  answer: { content: JSONValue; isError: boolean; workspaceId: string | null },
+): ToolResultPart => ({
+  type: "tool_result",
+  callId: one.call.id,
+  name: one.tool.name,
+  content: answer.content,
+  isError: answer.isError,
+  workspaceId: answer.workspaceId,
+});
+
 /** A tool's line in the stream, in plain words: never its arguments. */
 const toolLine = (name: string, phase: "running" | "done" | "failed", words?: string) =>
   phase === "running"
@@ -368,7 +416,78 @@ export async function runReply(setup: ReplySetup): Promise<void> {
   const { emit } = setup;
   const mode: ChatMode = setup.mode ?? "ask_first";
   const listed = setup.listed ?? new Set<string>();
-  let messages = await loadHistory(setup.db, setup.conversationId, setup.tenantId);
+  const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId);
+  /** The workspaces a tool read in the conversation, by ID. */
+  const read = workspacesIn(loaded.flatMap((message) => message.parts));
+  /** The values of every workspace a result of the conversation names. */
+  const conversationKnown = () => setup.masking.ofRead(read);
+  /**
+   * The values what the model writes in this step, and a refusal, are masked by, before they are
+   * shown or kept: never every workspace for a result that does not say which it read.
+   */
+  let stepKnown: Known = await conversationKnown();
+  // What was kept before a value was masked, or before it was a secret, is sent masked. The
+  // messages kept before results said which workspace they read, by every workspace.
+  const old = keptBefore(loaded);
+  const tenantKnown = old > 0 ? joinKnown(stepKnown, await setup.masking.ofTenant()) : [];
+  let messages = [
+    ...loaded
+      .slice(0, old)
+      .map((message) =>
+        message.role === "user"
+          ? message
+          : { ...message, parts: maskedBefore(message.parts, tenantKnown, stepKnown) },
+      ),
+    ...maskedHistory(loaded.slice(old), stepKnown),
+  ];
+  /**
+   * A tool's answer as it is kept and sent: masked by the values of the workspace it read, whose
+   * ID it keeps. A refusal read nothing: its words, which may repeat the call, are masked as what
+   * the model writes, by the workspaces a tool read before. Never by the workspace the call
+   * names, whose check may be what failed: what the model typed is shown as typed there.
+   */
+  const masked = async <
+    T extends { content: JSONValue; isError?: boolean; words?: string | undefined },
+  >(
+    answer: T,
+    input: JSONValue | Record<string, unknown>,
+  ): Promise<T & { workspaceId: string | null }> => {
+    const named = workspaceOfCall(input);
+    const refused = isRefusal({ content: answer.content, isError: answer.isError ?? true });
+    const workspaceId = refused ? null : ((await setup.masking.idOf(named)) ?? null);
+    const known = refused
+      ? stepKnown
+      : workspaceId
+        ? await setup.masking.of({ id: workspaceId })
+        : [];
+    return {
+      ...answer,
+      content: redactKnown(answer.content, known),
+      ...(answer.words !== undefined ? { words: redactText(answer.words, known) } : {}),
+      workspaceId,
+    };
+  };
+  /**
+   * A proposed call as its action is kept and shown: its input, words and diff masked as what the
+   * model writes, and by the workspace the call names (its summary reads it). `masked` says the
+   * input was changed so, for Do it. In Auto, what runs is the call as the model made it.
+   */
+  const keptAction = async (one: {
+    call: ToolCallPart;
+    summary: { summary: string; diff?: JSONValue | undefined };
+  }) => {
+    const known = joinKnown(stepKnown, await setup.masking.of(workspaceOfCall(one.call.input)));
+    const input = redactKnown(one.call.input, known);
+    return {
+      input: JSON.stringify(input),
+      masked: JSON.stringify(input) !== JSON.stringify(one.call.input),
+      summary: redactText(one.summary.summary, known),
+      diff:
+        one.summary.diff === undefined
+          ? null
+          : JSON.stringify(redactKnown(one.summary.diff, known)),
+    };
+  };
   /** The last message this reply kept, which its stop is written on. */
   let lastKept: string | undefined;
   let steps = 0;
@@ -391,7 +510,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         conversationId: setup.conversationId,
         tenantId: setup.tenantId,
         role,
-        parts,
+        // What the model wrote, and the inputs of its calls, are kept masked.
+        parts: role === "assistant" ? maskedParts(parts, stepKnown) : parts,
         ...(role === "assistant"
           ? { provider: setup.provider, model: setup.model, thinking: setup.thinking ?? null }
           : {}),
@@ -472,6 +592,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       if (await setup.capReached()) return await finish("cap_reached");
       steps += 1;
       taskSteps += 1;
+      stepKnown = await conversationKnown();
+      const shown = streamMasker(stepKnown);
       // The oldest results trimmed first, from the whole history so a note's step is the same
       // each time; then the oldest messages left out, if it is still too long.
       const fitted = fitHistory(
@@ -495,10 +617,13 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         setup.signal,
       )) {
         switch (event.type) {
-          case "text":
+          case "text": {
             step.text += event.delta;
-            emit({ type: "text", delta: event.delta });
+            // Shown masked: the end that could start a value waits for the next piece.
+            const delta = shown.push(event.delta);
+            if (delta !== "") emit({ type: "text", delta });
             break;
+          }
           case "part":
             step.parts.push(event.part);
             break;
@@ -518,6 +643,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             break;
         }
       }
+      const rest = shown.end();
+      if (rest !== "") emit({ type: "text", delta: rest });
       const stop = step.stop ?? { reason: "error" };
 
       // Cut short by the signal: what was written so far is kept, without a call it never finished.
@@ -656,10 +783,14 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             name: one.call.name,
             content: one.result.content,
             isError: true,
+            workspaceId: null,
           });
           continue;
         }
-        const refused = refusedBefore.get(one.call.id);
+        const before = refusedBefore.get(one.call.id);
+        const refused = before
+          ? await masked({ content: before.content, words: before.words }, one.call.input)
+          : undefined;
         if (refused) {
           emit({
             type: "tool",
@@ -674,6 +805,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             name: one.call.name,
             content: refused.content,
             isError: true,
+            workspaceId: refused.workspaceId,
           });
           continue;
         }
@@ -688,7 +820,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           summary: toolLine(one.tool.name, "running"),
           ...(words ? { words } : {}),
         });
-        const answer = await callTool(one.tool, one.input);
+        const answer = await masked(await callTool(one.tool, one.input), one.call.input);
         emit({
           type: "tool",
           id: one.call.id,
@@ -696,19 +828,15 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           phase: answer.isError ? "failed" : "done",
           summary: toolLine(one.tool.name, answer.isError ? "failed" : "done", answer.words),
         });
-        results.push({
-          type: "tool_result",
-          callId: one.call.id,
-          name: one.tool.name,
-          content: answer.content,
-          isError: answer.isError,
-        });
+        results.push(resultPart(one, answer));
       }
       // What Auto runs by itself: each kept as an action marked `auto`, named on the call so
       // what it writes says so, and run as the person with the action's id as its key (#288).
       for (const one of byItself) {
-        const { summary, diff } = one.summary;
+        const { diff } = one.summary;
         const id = newId();
+        const shownAction = await keptAction(one);
+        const { summary } = shownAction;
         const position = calls.indexOf(one.call);
         await setup.keep((db) =>
           db
@@ -722,10 +850,11 @@ export async function runReply(setup: ReplySetup): Promise<void> {
               position,
               workspace_id: setup.workspaceId,
               tool: one.tool.name,
-              input: JSON.stringify(one.call.input),
+              input: shownAction.input,
               permission: one.tool.permission ?? null,
               summary,
-              diff: diff === undefined ? null : JSON.stringify(diff),
+              diff: shownAction.diff,
+              masked: shownAction.masked,
               status: "running",
               auto: true,
             })
@@ -750,16 +879,21 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           setup.chat.actionId = id;
           setup.chat.mode = "auto";
         }
-        let answer: Awaited<ReturnType<typeof callTool>>;
+        let answer: Awaited<ReturnType<typeof callTool>> & { workspaceId: string | null };
+        /** The tool ran: what fails after it is its answer being masked, not the change. */
+        let ran: Awaited<ReturnType<typeof callTool>> | undefined;
         try {
-          answer = await callTool(one.tool, one.input, {
+          ran = await callTool(one.tool, one.input, {
             idempotencyKey: id,
             ...(diff !== undefined && diff !== null ? { proposal: diff } : {}),
           });
+          answer = await masked(ran, one.call.input);
         } catch (error) {
           await settle(
-            "failed",
-            "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+            ran ? (ran.isError ? "failed" : "done") : "failed",
+            ran
+              ? "It was done, but its answer cannot be shown: the secret values to hide in it could not be read. See what it did in the console."
+              : "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
           );
           throw error;
         } finally {
@@ -778,21 +912,32 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             ? `${one.tool.name} did not work${answer.words ? `: ${answer.words}` : "."}`
             : `Done by itself: ${summary}`,
         });
-        results.push({
-          type: "tool_result",
-          callId: one.call.id,
-          name: one.tool.name,
-          content: answer.content,
-          isError: answer.isError,
-        });
+        results.push(resultPart(one, answer));
       }
       await keepMessage("tool", results);
       messages = [...messages, { role: "tool", parts: results }];
+      // What the model writes from now on is masked by the workspaces these calls read too.
+      addRead(read, results);
 
       if (waiting.length > 0) {
-        const actions = waiting.map((one) => {
-          const { summary, diff } = one.summary;
-          return {
+        const actions: {
+          id: string;
+          tenant_id: string;
+          conversation_id: string;
+          message_id: string;
+          call_id: string;
+          position: number;
+          workspace_id: string | null;
+          tool: string;
+          input: string;
+          permission: string | null;
+          summary: string;
+          diff: string | null;
+          masked: boolean;
+        }[] = [];
+        for (const one of waiting) {
+          const { summary, input, diff, masked: changed } = await keptAction(one);
+          actions.push({
             id: newId(),
             tenant_id: setup.tenantId,
             conversation_id: setup.conversationId,
@@ -801,12 +946,13 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             position: calls.indexOf(one.call),
             workspace_id: setup.workspaceId,
             tool: one.tool.name,
-            input: JSON.stringify(one.call.input),
+            input,
             permission: one.tool.permission ?? null,
             summary,
-            diff: diff === undefined ? null : JSON.stringify(diff),
-          };
-        });
+            diff,
+            masked: changed,
+          });
+        }
         await setup.keep((db) => db.insertInto("assistant_action").values(actions).execute());
         for (const action of actions) {
           emit({
@@ -853,17 +999,28 @@ export async function resultMessageOf(
   return row?.id;
 }
 
-/** Answers a waiting call in the kept conversation. */
+/**
+ * Answers a waiting call in the kept conversation. `workspaceId` is the workspace the call read,
+ * by ID, or null where it read none (a person's answer, a refusal).
+ */
 export async function answerCall(
   db: Db,
   conversationId: string,
   action: { message_id: string; call_id: string; tool: string },
   content: JSONValue,
   isError: boolean,
+  workspaceId: string | null,
 ): Promise<void> {
   const messageId = await resultMessageOf(db, conversationId, action.message_id);
   if (!messageId) return;
   await addResults(db, messageId, [
-    { type: "tool_result", callId: action.call_id, name: action.tool, content, isError },
+    {
+      type: "tool_result",
+      callId: action.call_id,
+      name: action.tool,
+      content,
+      isError,
+      workspaceId,
+    },
   ]);
 }

@@ -1,14 +1,14 @@
 import type { Db, Trx } from "../audit.js";
 import { payloadSchemas } from "../execution/bundles.js";
-import { type Known, maskFor, secretStrings } from "../execution/redact.js";
-import { servedValues } from "../execution/served.js";
+import { type Known, secretStrings } from "../execution/redact.js";
+import { knownIn, servedStrings } from "../execution/served.js";
 import type { Kernel } from "../kernel.js";
 import { eventSchema } from "./events.js";
 
 /**
- * What a flow run was given, to mask by value in any text it shows: what each script step was
- * served (secrets, credentials), and the secret fields of the trigger's input and of the steps'
- * outputs. One piece for the flow run page, the editor's preview and an approval's detail, which
+ * What a flow run was given, to mask by value in any text it shows: every value its workspace
+ * holds, what each script step was served (secrets, credentials), and the secret fields of the
+ * trigger's input and of the steps' outputs. One piece for the flow run page, the editor's preview and an approval's detail, which
  * can all hold a text built from one of these. Looking one up never stops the reader.
  */
 export async function flowKnown(
@@ -21,7 +21,7 @@ export async function flowKnown(
   if (held) return held;
   const made = (async (): Promise<Known> => {
     const values: string[] = [];
-    const served: string[] = [];
+    let place: { tenantId: string; workspaceId: string } | undefined;
     try {
       const flowRun = await db
         .selectFrom("flow_run")
@@ -30,6 +30,7 @@ export async function flowKnown(
         .where("id", "=", flowRunId)
         .executeTakeFirst();
       if (!flowRun) return [];
+      place = { tenantId: flowRun.tenant_id, workspaceId: flowRun.workspace_id };
       const steps = await db
         .selectFrom("step_run")
         .leftJoin("run", "run.id", "step_run.run_id")
@@ -58,8 +59,8 @@ export async function flowKnown(
           );
           if (!seen.has(step.script_path)) {
             seen.add(step.script_path);
-            served.push(
-              ...(await servedValues(kernel, db, {
+            values.push(
+              ...(await servedStrings(kernel, db, {
                 tenant_id: flowRun.tenant_id,
                 workspace_id: flowRun.workspace_id,
                 bundle_id: flowRun.bundle_id,
@@ -79,9 +80,12 @@ export async function flowKnown(
         }
       }
     } catch (error) {
+      // Not passed over: a value a step was served could be shown in clear.
       kernel.log.warn({ err: error }, "a flow run's served values could not all be looked up");
+      throw error;
     }
-    return [...new Set([...maskFor(values), ...served])].sort((a, b) => b.length - a.length);
+    // Every value the workspace holds, too: a step that was not given a secret can still pass one on.
+    return place ? knownIn(kernel, db, place, values) : [];
   })();
   cache?.set(flowRunId, made);
   return made;

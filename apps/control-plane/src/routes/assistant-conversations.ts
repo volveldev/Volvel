@@ -1,11 +1,14 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import type { Part } from "@volvel/assistant";
 import { type AssistantThinking, newId } from "@volvel/db";
 import { Type } from "typebox";
 import { ACTION_TTL_MS } from "../kernel/assistant/loop.js";
+import { keptBefore, maskedBefore, maskingFor, workspacesIn } from "../kernel/assistant/masking.js";
 import { assistantCaller } from "../kernel/assistant/tools.js";
 import { WROTE_AGAIN } from "../kernel/assistant/words.js";
 import { readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
 import { badRequest, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
+import { joinKnown, redactKnown, redactText } from "../kernel/execution/redact.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { effectivePolicy } from "../kernel/retention.js";
@@ -514,6 +517,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .leftJoin("workspace as w", "w.id", "a.workspace_id")
           .select([
             "a.call_id",
+            "m.seq as message_seq",
             "a.input",
             "a.result",
             "w.id as workspace_id",
@@ -536,6 +540,26 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .orderBy("m.seq")
           .orderBy("a.position")
           .execute();
+        // Masked when read: by the values of every workspace a tool read in the conversation,
+        // whatever the person may read now. What they typed is shown as they typed it.
+        const masking = maskingFor(
+          kernel,
+          db,
+          params.t,
+          row.workspace_id && row.workspace_slug
+            ? { id: row.workspace_id, slug: row.workspace_slug }
+            : undefined,
+        );
+        const read = await masking.ofRead(
+          workspacesIn(messages.flatMap((message) => message.parts as Part[])),
+        );
+        // The messages kept before results said which workspace they read, and their actions, by
+        // every workspace of the tenant. What came after, by the workspaces results name.
+        const before = keptBefore(messages as { parts: Part[] }[]);
+        const lastBefore = before > 0 ? messages[before - 1]?.seq : undefined;
+        const tenantKnown = before > 0 ? joinKnown(read, await masking.ofTenant()) : read;
+        const knownAt = (seq: number) =>
+          lastBefore !== undefined && seq <= lastBefore ? tenantKnown : read;
         // A row an input names by ID is shown by its display value, as this person may read it: the
         // tool's schema says which inputs name rows, so the tools of the action's workspace are read.
         const tools = new Map<string, Awaited<ReturnType<typeof workspaceTools>>>();
@@ -581,7 +605,13 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             id: message.id,
             seq: message.seq,
             role: message.role,
-            parts: readableParts(message.parts),
+            // Masked when read too: a message kept before a value was masked, or was a secret.
+            parts:
+              message.role === "user"
+                ? readableParts(message.parts)
+                : lastBefore !== undefined && message.seq <= lastBefore
+                  ? readableParts(maskedBefore(message.parts as Part[], tenantKnown, read))
+                  : readableParts(message.parts, read),
             context: message.context,
             provider: message.provider,
             model: message.model,
@@ -597,37 +627,43 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             stopMessage: message.stop_message,
             createdAt: iso(message.created_at),
           })),
-          actions: actions.map((action) => ({
-            id: action.id,
-            messageId: action.message_id,
-            tool: action.tool,
-            summary: action.summary,
-            diff: action.diff ?? null,
-            status: action.status,
-            callId: action.call_id,
-            inputs: Object.entries(shown.get(action.id) ?? givenOf(action) ?? {}).map(
-              ([name, value]) => ({ name, value: valueWords(name, value) }),
-            ),
-            workspace:
-              action.workspace_id && action.workspace_slug && action.workspace_name
-                ? {
-                    id: action.workspace_id,
-                    slug: action.workspace_slug,
-                    name: action.workspace_name,
-                    type: (action.workspace_type === "production" ? "production" : "dev") as
-                      | "production"
-                      | "dev",
-                  }
-                : null,
-            wroteAgain:
-              action.status === "declined" &&
-              (action.result as { declined?: unknown } | null)?.declined === WROTE_AGAIN,
-            createdAt: iso(action.created_at),
-            expiresAt: iso(new Date(action.created_at.getTime() + ACTION_TTL_MS)),
-            decidedAt: action.decided_at ? iso(action.decided_at) : null,
-            auto: action.auto,
-            undoneAt: action.undone_at ? iso(action.undone_at) : null,
-          })),
+          actions: actions.map((action) => {
+            const known = knownAt(action.message_seq);
+            return {
+              id: action.id,
+              messageId: action.message_id,
+              tool: action.tool,
+              summary: redactText(action.summary, known),
+              diff:
+                action.diff === null || action.diff === undefined
+                  ? null
+                  : redactKnown(action.diff, known),
+              status: action.status,
+              callId: action.call_id,
+              inputs: Object.entries(shown.get(action.id) ?? givenOf(action) ?? {}).map(
+                ([name, value]) => ({ name, value: redactText(valueWords(name, value), known) }),
+              ),
+              workspace:
+                action.workspace_id && action.workspace_slug && action.workspace_name
+                  ? {
+                      id: action.workspace_id,
+                      slug: action.workspace_slug,
+                      name: action.workspace_name,
+                      type: (action.workspace_type === "production" ? "production" : "dev") as
+                        | "production"
+                        | "dev",
+                    }
+                  : null,
+              wroteAgain:
+                action.status === "declined" &&
+                (action.result as { declined?: unknown } | null)?.declined === WROTE_AGAIN,
+              createdAt: iso(action.created_at),
+              expiresAt: iso(new Date(action.created_at.getTime() + ACTION_TTL_MS)),
+              decidedAt: action.decided_at ? iso(action.decided_at) : null,
+              auto: action.auto,
+              undoneAt: action.undone_at ? iso(action.undone_at) : null,
+            };
+          }),
         };
       },
     );

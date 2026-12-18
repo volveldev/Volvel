@@ -1252,6 +1252,15 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
+      // A change the assistant proposed that waits is not done here: the reply it would go on with
+      // was made with reasoning the export leaves out, which a provider needs to go on.
+      await trx
+        .updateTable("assistant_action")
+        .set({ status: "expired", decided_at: new Date() })
+        .where("tenant_id", "=", tenantId)
+        .where("status", "=", "pending")
+        .execute();
+
       // A provider was told the addresses of the instance the tenant came from, and a
       // domain was proved to that instance. Both are confirmed again here.
       await trx
