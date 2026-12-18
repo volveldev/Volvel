@@ -42,7 +42,7 @@ import {
 import { FIGURE_FACTS, FIGURE_NAMES } from "./figures.js";
 import * as parts from "./parts.js";
 import { placeholderName, placeholdersOf } from "./placeholders.js";
-import type { KindDefinition, ManifestIssue } from "./registry.js";
+import { type KindDefinition, type ManifestIssue, validateJson } from "./registry.js";
 import type { TableBody } from "./table.js";
 
 /**
@@ -701,6 +701,7 @@ export function widgetRegistry(): WidgetRegistry {
   return platformWidgets;
 }
 
+// The platform's own schemas: its widgets' settings, an action, a filter. One compiler for them all.
 const configAjv = new Ajv2020({ allErrors: true, strict: false });
 configAjv.addKeyword("x-volvel");
 const configCheckers = new WeakMap<WidgetDefinition, ReturnType<typeof configAjv.compile>>();
@@ -711,6 +712,24 @@ function configChecker(definition: WidgetDefinition) {
     configCheckers.set(definition, check);
   }
   return check;
+}
+
+/**
+ * What is wrong with a widget's configuration, at `/config...`. Any widget that is not one of
+ * the platform's own definitions (a tenant's, whatever type it says) has its settings checked as every other tenant schema is (`validateJson`): an Ajv of its own,
+ * so no `$id` is shared with another tenant's, its patterns run on RE2, and a schema that
+ * cannot be run is a problem to show, never an error. The platform's widgets keep their compiler.
+ */
+function configIssues(definition: WidgetDefinition, config: unknown): ManifestIssue[] {
+  // By where the definition came from: only the platform's own object is the platform's.
+  if (platformWidgets.get(definition.type) !== definition)
+    return validateJson(definition.config, config, "/config");
+  const check = configChecker(definition);
+  if (check(config)) return [];
+  return (check.errors ?? []).map((error) => ({
+    path: `/config${error.instancePath}`,
+    message: error.message ?? "is not allowed",
+  }));
 }
 
 // Compiled when first needed: a module that only imports this file for its types or helpers
@@ -1196,6 +1215,11 @@ export function checkWidgets(
       );
     }
 
+    const unusable = registry.unusable(widget.type, widget.version);
+    if (unusable) {
+      say(widget.version === undefined ? "/type" : "/version", unusable);
+      return;
+    }
     const definition = registry.get(widget.type, widget.version);
     if (!registry.get(widget.type)) {
       say("/type", `there is no widget called "${widget.type}"`);
@@ -1234,12 +1258,8 @@ export function checkWidgets(
       say("/at", `${definition.title} is at most ${max.w} wide and ${max.h} high`);
     }
 
-    const check = configChecker(definition);
-    if (!check(widget.config ?? {})) {
-      for (const error of check.errors ?? []) {
-        say(`/config${error.instancePath}`, error.message ?? "is not allowed");
-      }
-    }
+    for (const issue of configIssues(definition, widget.config ?? {}))
+      say(issue.path, issue.message);
 
     const data = widget.data ?? {};
     for (const name of Object.keys(data)) {

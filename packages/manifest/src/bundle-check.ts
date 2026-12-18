@@ -488,7 +488,8 @@ export function checkBundleManifests(
       }
     }
     // A pattern that can backtrack without end would hold the control plane's one thread when a
-    // caller's input is checked against it. Script, connector and flow bodies hold such schemas.
+    // caller's input is checked against it. Script, connector and flow bodies hold such schemas;
+    // a widget's settings and event payloads are checked the same way, in `checkWidget` above.
     if (manifest.kind === "script" || manifest.kind === "connector" || manifest.kind === "flow") {
       for (const problem of [
         ...patternProblems(manifest.body, "/body"),

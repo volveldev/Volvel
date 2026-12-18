@@ -107,6 +107,44 @@ describe("the widget kind", () => {
     ).toEqual([expect.stringContaining('event "reached": its payload is not a JSON Schema')]);
   });
 
+  test("its settings and event payloads are checked as a script's schemas are, wherever a pattern is", () => {
+    const ahead = { type: "string", pattern: "^(?=a)" };
+    expect(
+      checkBundleManifests([
+        widget((b) => ((b.config as Record<string, unknown>).$defs = { ahead })),
+      ]),
+    ).toEqual([
+      expect.stringContaining(
+        "x/goal (widget): /body/config/$defs/ahead/pattern uses looking ahead",
+      ),
+    ]);
+    expect(
+      checkBundleManifests([
+        widget((b) => {
+          const payload = (b.events as Record<string, { payload: Record<string, unknown> }>).reached
+            ?.payload as Record<string, unknown>;
+          payload.$defs = { ahead };
+        }),
+      ]),
+    ).toEqual([
+      expect.stringContaining(
+        "x/goal (widget): /body/events/reached/payload/$defs/ahead/pattern uses looking ahead",
+      ),
+    ]);
+    expect(
+      checkBundleManifests([
+        widget((b) => {
+          (b.config as { properties: Record<string, unknown> }).properties.target = {
+            type: "array",
+            uniqueItems: true,
+            items: { type: "object" },
+            "x-volvel": { tab: "display", control: "number", label: "Target" },
+          };
+        }),
+      ]),
+    ).toEqual([expect.stringContaining("x/goal (widget): /body/config is a schema that")]);
+  });
+
   test("an entry that leaves the repository is refused", () => {
     expect(checkBundleManifests([widget((b) => (b.entry = "../outside.tsx"))])).toEqual([
       expect.stringContaining("entry"),

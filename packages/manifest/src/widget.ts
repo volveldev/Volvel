@@ -1,4 +1,5 @@
 import { tenantDefinitionProblems, type WidgetDefinition } from "@volvel/widgets";
+import { patternProblems, schemaCostProblems } from "./pattern-guard.js";
 import { jsonSchemaProblem } from "./registry.js";
 
 /** The body of a `widget` resource, once its shape is known to be right. */
@@ -17,6 +18,12 @@ export function checkWidget(path: string, body: WidgetBody): string[] {
       `the path is the widget's type: it is "${body.type}", so its path is ${body.type}.`,
     );
   }
+  // Its settings and its events' payloads are a tenant's schemas: checked as every other one is
+  // (a script's input, a connector's settings, a flow's), wherever in them a pattern is.
+  const schemas = { config: body.config, events: body.events };
+  const guarded = [...patternProblems(schemas, "/body"), ...schemaCostProblems(schemas, "/body")];
+  // Compiling them would only say the same again.
+  if (guarded.length > 0) return [...problems, ...guarded];
   const config = jsonSchemaProblem(body.config);
   if (config !== undefined) problems.push(`config is not a JSON Schema: ${config}`);
   for (const [name, event] of Object.entries(body.events)) {
