@@ -131,13 +131,30 @@ export function ComboboxField({
   labelHidden,
   empty = "Nothing matches.",
 }: ComboboxFieldProps) {
-  const found = options.find((option) => option.value === value);
+  // A search (`onSearch`) can narrow the list past the chosen option, which is still the choice:
+  // when the list closes, the box shows its name again.
+  const kept = useRef<Option | undefined>(undefined);
+  const listed = options.find((option) => option.value === value);
+  if (listed) kept.current = listed;
+  const found = listed ?? (onSearch && kept.current?.value === value ? kept.current : undefined);
   // The same object while the chosen row and its name stay the same: a new one, made as a search
   // changes the list, would put the chosen row's name back over what is being typed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: kept by its value and label
   const chosen = useMemo(() => found ?? null, [found?.value, found?.label]);
   const [open, setOpen] = useState(false);
   const enter = useEnterCloses(open, () => setOpen(false));
+  // The words in the box are kept here, not by the list. A list the caller narrows as one types is
+  // a new list at each key, which would otherwise put the chosen option's name back over what is
+  // being typed. `typed` is what was typed since the choice last changed; null shows the choice's
+  // name, which follows its label (a row's name read after the field showed it).
+  const [typed, setTyped] = useState<string | null>(null);
+  const [typedOf, setTypedOf] = useState(value);
+  if (typedOf !== value) {
+    // Chosen in the list, or changed from outside (undo): the box shows the choice's name.
+    setTypedOf(value);
+    setTyped(null);
+  }
+  const words = typed ?? found?.label ?? "";
   return (
     <FieldFrame
       label={label}
@@ -155,9 +172,14 @@ export function ComboboxField({
         open={open}
         onOpenChange={(next: boolean) => setOpen(next)}
         onItemHighlighted={enter.onItemHighlighted}
-        {...(onSearch
-          ? { filter: null, onInputValueChange: (typed: string) => onSearch(typed) }
-          : {})}
+        // The box's words are always held here, so a field that gains its search later (a table
+        // read after the field showed) keeps them.
+        inputValue={words}
+        onInputValueChange={(next: string) => {
+          setTyped(next);
+          onSearch?.(next);
+        }}
+        {...(onSearch ? { filter: null } : {})}
         {...(disabled ? { disabled: true } : {})}
         {...(required ? { required: true } : {})}
       >

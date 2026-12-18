@@ -147,8 +147,12 @@ export {
   flowGrants,
   flowReferences,
   OTHERWISE,
+  RESPONSE_HEADER_REDIRECT,
+  RESPONSE_HEADERS_ALLOWED,
   RESPONSE_HEADERS_REFUSED,
   reachableFrom,
+  responseHeaderAllowed,
+  responseHeaderRefusal,
   upgradeFlowBody,
   type WebhookVerify,
 } from "./flow.js";

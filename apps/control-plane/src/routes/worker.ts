@@ -48,6 +48,7 @@ import {
   queueName,
   readPayload,
   runnable,
+  shownKey,
   TAG_PATTERN,
 } from "../kernel/execution/runs.js";
 import { servedValues, taskValues } from "../kernel/execution/served.js";
@@ -465,7 +466,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 timeoutSeconds: claimed.timeoutSeconds,
                 memoryMb: manifest?.memoryMb ?? DEFAULT_MEMORY_MB,
                 heartbeatSeconds: Math.floor(HEARTBEAT_SECONDS / 3),
-                idempotencyKey: run.idempotency_key,
+                idempotencyKey: shownKey(run.idempotency_key),
                 trigger: { type: run.trigger_type, ...run.trigger_detail, grants: undefined },
                 startedBy: { type: run.started_by_type, id: run.started_by_id },
                 // The trace the run is part of, for a worker that sends spans of its own.

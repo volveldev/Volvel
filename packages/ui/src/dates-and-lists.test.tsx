@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { ComboboxField, MultiSelectField } from "./Combobox.tsx";
 import { DateInput } from "./DateInput.tsx";
@@ -85,4 +86,41 @@ test("NARROW-4: an option's hint wraps, and is not cut at the list's edge", () =
   const shown = screen.getByText(hint);
   expect(shown.className).toContain("break-words");
   expect(shown.className).not.toContain("truncate");
+});
+
+test("a list narrowed as one types keeps what is typed, even when the chosen option is not in it", async () => {
+  const all = [
+    { value: "200", label: "200 OK" },
+    { value: "302", label: "302 Found" },
+    { value: "404", label: "404 Not Found" },
+  ];
+  function Searched() {
+    const [value, setValue] = useState<string | undefined>("200");
+    const [typed, setTyped] = useState("");
+    return (
+      <ComboboxField
+        label="Status"
+        options={all.filter((one) => one.label.includes(typed))}
+        value={value}
+        onChange={setValue}
+        onSearch={setTyped}
+      />
+    );
+  }
+  render(<Searched />);
+  const box = screen.getByRole("combobox") as HTMLInputElement;
+  expect(box.value).toBe("200 OK");
+  fireEvent.click(box);
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.change(box, { target: { value: "30" } });
+  expect(box.value).toBe("30");
+  expect(screen.getByRole("option", { name: "302 Found" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("option", { name: "302 Found" }));
+  expect(box.value).toBe("302 Found");
+  // Left with only a search typed, the box shows the choice again.
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.change(box, { target: { value: "40" } });
+  expect(box.value).toBe("40");
+  fireEvent.keyDown(box, { key: "Escape" });
+  await waitFor(() => expect(box.value).toBe("302 Found"));
 });

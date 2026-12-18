@@ -335,6 +335,45 @@ describe("deciding from the link", () => {
     );
   });
 
+  test("an approval link shows nothing to someone no longer a member", async () => {
+    await asking(undefined, 2);
+    const bob = linkOf(mailTo("bob@acme.example")[0] as Message);
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).body.title).toBe(
+      "Refund the Brooks family",
+    );
+    // Bob leaves the tenant: his link shows no title, amount, flow or tenant.
+    await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: true });
+    const shown = await t.anonymous.get(`/approval-links/${bob}`);
+    expect(shown.status).toBe(403);
+    expect(shown.body.detail).toMatch(/no longer decide/);
+    for (const told of ["Refund the Brooks family", "120", "refunds/approve", "Acme"]) {
+      expect(JSON.stringify(shown.body)).not.toContain(told);
+    }
+    // Nor to a member who is no longer among the approvers.
+    await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: false });
+    const bindings = (await alice.get(`/tenants/${tenant}/bindings`)).body.items as {
+      id: string;
+      principalId: string;
+      roleId: string;
+    }[];
+    const approving = bindings.find(
+      (one) => one.principalId === ids.bob && one.roleId === ids.approverRole,
+    );
+    expect(approving).toBeDefined();
+    await alice.delete(`/tenants/${tenant}/bindings/${approving?.id}`);
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).status).toBe(403);
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: ids.bob,
+      roleId: ids.approverRole,
+    });
+    // Back, he sees it again, and may decide.
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).status).toBe(200);
+    expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
+      200,
+    );
+  });
+
   test("a link runs out, never later than the step's own timeout", async () => {
     sent.length = 0;
     await alice.put(`${ws()}/drafts/refunds/quick`, {

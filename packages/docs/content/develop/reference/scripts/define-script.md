@@ -81,7 +81,7 @@ A form drawn from a schema (the run form, the publish form of an event, a flow's
 
 ## At least once
 
-A run is delivered at least once, even with `retries.limit` of 0. A retry runs the whole function again, and a worker lost mid-run counts as an attempt. Write `run` so that doing it twice is safe: pass `ctx.run.idempotencyKey`, which stays the same across attempts of one run, to the systems you call.
+A run is delivered at least once, even with `retries.limit` of 0. A retry runs the whole function again, and a worker lost mid-run counts as an attempt. Write `run` so that doing it twice is safe: pass `ctx.run.id`, which stays the same across attempts of one run, to the systems you call. `ctx.run.idempotencyKey` also stays the same, but two callers can send the same key, so two runs can share it.
 
 ```ts title="src/scripts.ts" ts/2
 const response = await erp.post("/import/orders", order, {

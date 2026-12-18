@@ -44,5 +44,5 @@ The banner says "The test run succeeded" or where it failed, with **Open the run
 - **The test stops before it starts, naming another draft.** **Build with all drafts** is on. Turn it off.
 - **"The test run did not reach *step*: the path it took went another way."** The flow took another path.
 - **Run from this step again is not offered.** Not on the start, or on a step that is still running.
-- **Approve as me is not there, or is refused.** You lack `flow_run:write`, or someone else started the test: only the person who started it may decide it as themselves.
+- **Approve as me is not there, or is refused.** You lack `flow_run:write`, or someone else started the test: only the person who started it may decide it as themselves. A test of a flow with no draft runs what is deployed. It is decided as yourself only in a dev workspace, and only when you have `resource:write`. Otherwise its approvers decide it.
 - **Save as a sample is off or refused.** It needs `resource:write`, as changing the draft does, and a start keeps at most 20 samples: delete one first.

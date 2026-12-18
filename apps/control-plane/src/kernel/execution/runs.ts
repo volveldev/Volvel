@@ -255,6 +255,16 @@ export interface StartRun {
    * trigger source be run: nobody starts one by hand.
    */
   relay?: Relay | undefined;
+  /**
+   * For a rerun: the resource of the run it repeats. The start is refused when the path now
+   * names another script.
+   */
+  sameResource?: string | undefined;
+  /**
+   * For a step: the key it starts under when an earlier run that is not this step's has
+   * `idempotencyKey`. Such a run was kept before the keys of callers had a space of their own.
+   */
+  keyIfTaken?: string | undefined;
 }
 
 /** Where a value has text that the database cannot hold: a NUL, or half of a character. */
@@ -437,26 +447,132 @@ export async function checkRunStart(kernel: Kernel, trx: Trx | Kernel["db"], req
   return { request, body, bundleId, resourceId, alias };
 }
 
+/**
+ * The prefixes of the keys Volvel starts runs with itself: a flow's step, a schedule, a poll, an
+ * event, a trigger source's output, a form, an alert, and the keys of callers by their source.
+ */
+export const KEY_PREFIXES = [
+  "flow:",
+  "schedule:",
+  "poll:",
+  "event:",
+  "source:",
+  "form:",
+  "alert:",
+  "mcp:",
+  "assistant:",
+  "api:",
+  "hook:",
+] as const;
+
+/**
+ * The key a run is kept by, for a key a caller sent: in a space of its own for each source and
+ * caller (`api:<who>:<key>`, `hook:<trigger>:<node>:<key>`), so the same key from someone else, or
+ * from another webhook, starts its own run, and no caller's key is one Volvel uses for its own
+ * starts. A key that begins as Volvel's own keys do is refused.
+ */
+export function callerKey(
+  source: "api" | "hook",
+  owner: string,
+  key: string | undefined,
+): string | undefined {
+  if (key === undefined) return undefined;
+  const lower = key.toLowerCase();
+  const taken = KEY_PREFIXES.find((prefix) => lower.startsWith(prefix));
+  if (taken) {
+    throw badRequest(`An idempotency key may not begin with "${taken}": Volvel keeps those.`, [
+      { path: "/idempotencyKey", message: `may not begin with "${taken}"` },
+    ]);
+  }
+  return `${source}:${owner}:${key}`;
+}
+
+/**
+ * The key a caller sees for a run: the key as the caller sent it, without the space Volvel keeps it
+ * in (`api:<who>:`, `hook:<trigger>:<node>:`, `mcp:<who>:`). A key Volvel made for its own start
+ * (`flow:`, `schedule:` and the others in `KEY_PREFIXES`) is shown as it is kept. A caller's key can
+ * never begin with one of those prefixes, so a shown key that does was made by Volvel.
+ */
+export function shownKey(kept: string): string {
+  const parts = kept.split(":");
+  if ((parts[0] === "api" || parts[0] === "mcp") && parts.length >= 3) {
+    return parts.slice(2).join(":");
+  }
+  if (parts[0] === "hook" && parts.length >= 4) return parts.slice(3).join(":");
+  return kept;
+}
+
+/**
+ * Whether an earlier run or flow run with the same key was started for the same thing: for a step,
+ * by the same flow run, step and item; otherwise by no flow run and the same kind of trigger. A key
+ * is reused only then, so no other start can stand in for a step or a trigger's run.
+ */
+export function sameStart(
+  earlier: {
+    flowRunId: string | null;
+    node: string | null;
+    item: string | null;
+    triggerType: string;
+  },
+  wanted: {
+    step?: { flowRunId: string; node: string; item: string } | undefined;
+    triggerType: string;
+  },
+): boolean {
+  if (wanted.step) {
+    return (
+      earlier.flowRunId === wanted.step.flowRunId &&
+      earlier.node === wanted.step.node &&
+      earlier.item === wanted.step.item
+    );
+  }
+  return earlier.flowRunId === null && earlier.triggerType === wanted.triggerType;
+}
+
 export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun) {
   const { request, body, bundleId, resourceId, alias } = await checkRunStart(
     kernel,
     trx,
     startRequest,
   );
-  const key = request.idempotencyKey ?? randomUUID();
-  if (request.idempotencyKey !== undefined) {
+  // A rerun starts the script that ran: not another that has its path now.
+  if (request.sameResource !== undefined && request.sameResource !== resourceId) {
+    throw conflict(
+      `The script that ran is no longer at ${request.script}: another script has that path now. Start the script by its new path.`,
+    );
+  }
+  let key = request.idempotencyKey ?? randomUUID();
+  const formerScripts =
+    request.idempotencyKey !== undefined && resourceId ? await formerPaths(trx, resourceId) : [];
+  for (const candidate of request.idempotencyKey === undefined
+    ? []
+    : [request.idempotencyKey, ...(request.keyIfTaken ? [request.keyIfTaken] : [])]) {
+    key = candidate;
     const earlier = await trx
       .selectFrom("run")
       .selectAll()
       .where("workspace_id", "=", request.workspaceId)
       // The same request sent again after the script was renamed finds its first run.
-      .where("script_path", "in", [
-        request.script,
-        ...(resourceId ? await formerPaths(trx, resourceId) : []),
-      ])
+      .where("script_path", "in", [request.script, ...formerScripts])
       .where("idempotency_key", "=", key)
       .executeTakeFirst();
-    if (earlier) return { created: false, run: earlier, alias };
+    if (!earlier) break;
+    const same = sameStart(
+      {
+        flowRunId: earlier.flow_run_id,
+        node: earlier.step_node,
+        item: earlier.step_item,
+        triggerType: earlier.trigger_type,
+      },
+      { step: request.step, triggerType: request.trigger.type },
+    );
+    if (same) return { created: false, run: earlier, alias };
+    // A step whose key an older run has starts under its other key.
+    if (candidate === request.keyIfTaken || !request.keyIfTaken) {
+      throw conflict(
+        `Another run of ${request.script} was started with the same idempotency key. This one was not started.`,
+      );
+    }
   }
 
   const lane = laneOf(resourceId ?? bundleId, body.concurrency, request.input ?? {});

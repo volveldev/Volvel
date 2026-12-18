@@ -6,6 +6,7 @@ import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
+import { callerKey } from "../kernel/execution/runs.js";
 import {
   checkedSchedule,
   mergedNextRuns,
@@ -853,6 +854,12 @@ export const pipelineRoutes =
           });
         }
         let id = "";
+        // The caller's key, kept apart from everyone else's and from a schedule's own.
+        const idempotencyKey = callerKey(
+          "api",
+          ctx.principal.id ?? ctx.principal.type,
+          body.idempotencyKey,
+        );
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {
             workspaceId: params.w,
@@ -863,7 +870,7 @@ export const pipelineRoutes =
             trigger: { type: "manual" },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             from,
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey,
             ...(body.full ? { fullRefresh: true } : {}),
           });
           await audit({

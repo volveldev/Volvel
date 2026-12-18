@@ -6,6 +6,7 @@ import { sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { loadUpgradedBundle } from "./kernel/execution/bundles.js";
 import { type Client, CORE_VERSION, putSeen, startTestApp, type TestApp } from "./testing.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: test responses are inspected freely
@@ -1187,7 +1188,7 @@ describe("a flow that answers the request that started it", () => {
         greet: {
           type: "respond",
           status: 201,
-          headers: { "X-Greeted": "trigger.name", Location: "'/people/' + trigger.name" },
+          headers: { "X-Greeted": "trigger.name", "Cache-Control": "'no-store'" },
           body: "{'hello': trigger.name, 'tags': ['a', 'b']}",
         },
         echo: { type: "respond", body: "trigger.challenge" },
@@ -1220,7 +1221,7 @@ describe("a flow that answers the request that started it", () => {
         greet: {
           type: "respond",
           status: 201,
-          headers: { "X-Greeted": "trigger.name", Location: "'/people/' + trigger.name" },
+          headers: { "X-Greeted": "trigger.name", "Cache-Control": "'no-store'" },
           body: "{'hello': trigger.name, 'tags': ['a', 'b']}",
         },
         echo: { type: "respond", body: "trigger.challenge" },
@@ -1247,7 +1248,7 @@ describe("a flow that answers the request that started it", () => {
     expect(greeted.json()).toEqual({ hello: "ada", tags: ["a", "b"] });
     expect(greeted.headers["content-type"]).toContain("application/json");
     expect(greeted.headers["x-greeted"]).toBe("ada");
-    expect(greeted.headers.location).toBe("/people/ada");
+    expect(greeted.headers["cache-control"]).toBe("no-store");
     // The answer is a tenant's, from the platform's address. A browser may not run it.
     expect(greeted.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
     expect(greeted.headers["x-content-type-options"]).toBe("nosniff");
@@ -1299,6 +1300,90 @@ describe("a flow that answers the request that started it", () => {
       ),
     ).toContain("may not set the header");
     expect((await alice.delete(`${ws(dev)}/drafts/badly`)).status).toBeLessThan(300);
+  });
+
+  test("a respond step sets only allowed headers", async () => {
+    const saying = (headers: Record<string, string>, status = 200) => ({
+      nodes: { hook: hooked, say: { type: "respond", status, headers, body: "'x'" } },
+      edges: [{ from: "hook", to: "say" }],
+    });
+    // Built: what the answer is, how long it may be kept, a download's name, a redirect's
+    // address, and x- headers of the flow's own.
+    for (const name of [
+      "Set-Cookie",
+      "Link",
+      "X-Forwarded-For",
+      "X-Flow-Run",
+      "Location",
+      "X-Accel-Redirect",
+    ]) {
+      expect((await draft("headed", saying({ [name]: "'x'" }))).status).toBe(200);
+      const tried = await alice.post(`${ws(dev)}/changes/deploy`, { paths: ["headed"] });
+      expect(tried.status, name).toBe(400);
+      expect(JSON.stringify(tried.body), name).toContain(`the header \\"${name}\\"`);
+    }
+    expect((await draft("headed", saying({ Location: "'/elsewhere'" }, 302))).status).toBe(200);
+    const redirecting = await alice.post(`${ws(dev)}/changes/deploy`, { paths: ["headed"] });
+    expect(redirecting.status, JSON.stringify(redirecting.body)).toBe(201);
+    const url = await address("headed");
+    const moved = await call(url, {});
+    expect(moved.statusCode).toBe(302);
+    expect(moved.headers.location).toBe("/elsewhere");
+    expect(
+      (
+        await draft(
+          "headed",
+          saying({
+            "Content-Type": "'text/csv'",
+            "Content-Disposition": "'attachment; filename=\"visits.csv\"'",
+            "Cache-Control": "'no-store'",
+            "X-Order": "'7'",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const deployed = await alice.post(`${ws(dev)}/changes/deploy`, { paths: ["headed"] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const allowed = await call(url, {});
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.headers["x-order"]).toBe("7");
+    expect(allowed.headers["cache-control"]).toBe("no-store");
+    expect(allowed.headers["content-disposition"]).toBe('attachment; filename="visits.csv"');
+    // The answer is still sandboxed after them.
+    expect(allowed.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
+
+    // Run: a flow that names another header (deployed before the rule, or written past the
+    // build) answers without it.
+    const workspace = await t.db
+      .selectFrom("workspace")
+      .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
+      .select(["bundle.id", "bundle.storage_key"])
+      .where("workspace.id", "=", dev)
+      .executeTakeFirstOrThrow();
+    const live = await loadUpgradedBundle(t.kernel, workspace);
+    const headed = live.manifests.find((one) => one.kind === "flow" && one.path === "headed");
+    expect(headed).toBeDefined();
+    const say = ((headed as BundleManifest).body.nodes as Any).say;
+    const kept = say.headers;
+    say.headers = {
+      ...say.headers,
+      "Set-Cookie": "'session=taken'",
+      Location: "'https://elsewhere.example'",
+    };
+    const refused = await call(url, {});
+    expect(refused.headers["set-cookie"]).toBeUndefined();
+    expect(refused.headers.location).toBeUndefined();
+    const id = String(refused.headers["x-flow-run"] ?? refused.json().runId);
+    let run: Any;
+    for (let i = 0; i < 100; i++) {
+      run = (await alice.get(`${ws(dev)}/flow-runs/${id}`)).body;
+      if (run.status !== "running") break;
+      await sleep(50);
+    }
+    expect(run.status).toBe("failed");
+    expect(run.error?.message).toContain('may not set the header "Set-Cookie"');
+    // The bundle is kept in memory: it is put back as it was stored.
+    say.headers = kept;
   });
 });
 
