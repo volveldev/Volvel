@@ -140,10 +140,10 @@ test("#892 every page of the console runs only its own scripts: its files, and t
       "connect-src 'self'",
       `report-uri ${POLICY_REPORT_PATH}`,
     ]) {
-      expect(policy, url).toMatch(new RegExp(`(^|; )${directive.replace(/[/']/g, "\\$&")}(;|$)`));
+      expect(policy.split("; "), url).toContain(directive);
     }
     // Every script of the page carries the nonce; the style does not need one.
-    expect(answer.body.match(/<script\b[^>]*>/g), url).toEqual([
+    expect(answer.body.match(/<script\b[^>]*>/gi), url).toEqual([
       `<script nonce="${nonce}">`,
       `<script nonce="${nonce}" type="module" crossorigin src="/assets/index-Bof_UAWc.js">`,
     ]);
