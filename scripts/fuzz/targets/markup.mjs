@@ -37,11 +37,15 @@ const decode = (value) =>
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
 
+/** A tag as `renderHtml` writes one: its name, then attributes whose values are escaped. */
+const TAG = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'=<>/]+(?:="[^"]*")?)*)\s*\/?>/g;
+
 /** Holds drawn HTML to what `renderHtml` promises: no script, no handler, no address it refuses. */
 function holdHtml(html, profile) {
-  for (const tag of html.matchAll(
-    /<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'=<>/]+(?:="[^"]*")?)*)\s*\/?>/g,
-  )) {
+  const tags = new Set();
+  for (const tag of html.matchAll(TAG)) {
+    tags.add(tag.index);
+    if (tag[0].startsWith("</")) continue;
     const name = tag[1].toLowerCase();
     hold(!REFUSED_TAGS.has(name), () => `the ${profile} profile drew a <${name}>`);
     for (const attribute of tag[2].matchAll(/\s+([^\s"'=<>/]+)(?:="([^"]*)")?/g)) {
@@ -63,15 +67,13 @@ function holdHtml(html, profile) {
       }
     }
   }
-  // Every `<` that starts a tag was read above: one that starts none is text, and must be escaped.
-  const unread = html.replace(
-    /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^\s"'=<>/]+(?:="[^"]*")?)*\s*\/?>/g,
-    "",
-  );
-  hold(
-    !/<[!?a-zA-Z/]/.test(unread),
-    () => `the ${profile} profile drew markup it did not make: ${unread.slice(0, 80)}`,
-  );
+  // Every `<` starts a tag read above: in text, it is escaped.
+  for (let at = html.indexOf("<"); at !== -1; at = html.indexOf("<", at + 1)) {
+    hold(
+      tags.has(at),
+      () => `the ${profile} profile drew markup it did not make: ${html.slice(at, at + 80)}`,
+    );
+  }
 }
 
 /** @type {import("../harness.mjs").Harness} */
