@@ -81,7 +81,7 @@ An import does these, in this order:
 | Checks the level | Requires the same `migrationLevel`, and refuses a file from an older or a newer version, naming both. |
 | Opens the key | Opens the key with the passphrase, and checks `authentication`. A format 2 file without a right one is refused. |
 | Checks the names | Refuses when the tenant's ID or slug is taken. A different slug can be given. |
-| Matches members | By email. A member who already has an account keeps it, with their own password. |
+| Matches members | By email. A member who already has an account keeps it, with their own password. Their single sign-on links and what a directory pushed about them are not imported. |
 | Loads the tables | Keeping the IDs, and holding each row to the file's own tenant. |
 | Pauses | Every workspace's triggers, the repository's sync and every identity provider, and marks every provider's domains as not proved. A paused provider signs nobody in and requires nothing. |
 | Counts | What arrived against `counts`. Any difference undoes the whole import. |

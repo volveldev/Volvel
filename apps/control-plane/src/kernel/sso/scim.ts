@@ -423,6 +423,13 @@ export function groupResource(
 
 // ----- People -----
 
+/**
+ * Whether a pushed record names someone of the provider's own tenant. A member is one person on
+ * the whole instance; an end user belongs to one tenant, and a provider reaches only its own.
+ */
+export const ofOwnTenant = (provider: Provider) =>
+  sql<boolean>`(scim_user.principal_type = 'member' or scim_user.principal_id in (select id from end_user where tenant_id = ${provider.tenantId}))`;
+
 export async function findScimUser(db: Db | Trx, provider: Provider, id: string) {
   const row = /^[0-9a-f-]{36}$/i.test(id)
     ? await db
@@ -430,6 +437,7 @@ export async function findScimUser(db: Db | Trx, provider: Provider, id: string)
         .selectAll()
         .where("provider_id", "=", provider.id)
         .where("id", "=", id)
+        .where(ofOwnTenant(provider))
         .executeTakeFirst()
     : undefined;
   if (!row) throw missing("The user");
@@ -493,10 +501,13 @@ async function setActive(
   const id = person.principal_id;
   const now = new Date();
   if (person.principal_type === "end_user") {
+    // A provider reaches only the end users of its own tenant.
+    const tenantId = provider.tenantId as string;
     const user = await trx
       .selectFrom("end_user")
       .select(["disabled_at", "disabled_by", "email"])
       .where("id", "=", id)
+      .where("tenant_id", "=", tenantId)
       .executeTakeFirst();
     if (!user || (user.disabled_at === null) === active) return;
     // What a person here turned off stays off until a person here turns it on.
@@ -509,6 +520,7 @@ async function setActive(
         updated_at: now,
       })
       .where("id", "=", id)
+      .where("tenant_id", "=", tenantId)
       .execute();
     if (!active) {
       await endUnusedTokens(trx, id);
@@ -560,6 +572,18 @@ async function setActive(
   await setMemberDisabled(trx, audit, id, !active, null, "provider");
 }
 
+/** Whether an end user belongs to the provider's own tenant. */
+async function isOwnEndUser(trx: Trx, provider: Provider, id: string) {
+  if (provider.tenantId === null) return false;
+  const found = await trx
+    .selectFrom("end_user")
+    .select("id")
+    .where("id", "=", id)
+    .where("tenant_id", "=", provider.tenantId)
+    .executeTakeFirst();
+  return found !== undefined;
+}
+
 /** Ties the person to the provider by the field the provider signs them in by, when one is named. */
 async function tie(
   trx: Trx,
@@ -572,6 +596,12 @@ async function tie(
   const subject =
     from === "externalId" ? fields.external_id : from === "userName" ? fields.user_name : null;
   if (!subject) return;
+  if (
+    person.principal_type === "end_user" &&
+    !(await isOwnEndUser(trx, provider, person.principal_id))
+  ) {
+    return;
+  }
   const [bySubject, byPerson] = await Promise.all([
     trx
       .selectFrom("identity_link")
@@ -861,10 +891,12 @@ export async function updateScimUser(
         throw taken(`Another end user already has the email ${next.email}.`);
       }
     }
+    // A provider reaches only the end users of its own tenant.
     await trx
       .updateTable("end_user")
       .set({ email: next.email, ...(name ? { name } : {}), updated_at: new Date() })
       .where("id", "=", row.principal_id)
+      .where("tenant_id", "=", provider.tenantId as string)
       .execute();
   }
   // A member's email is the name of their account on the whole instance, in every tenant they
@@ -1080,6 +1112,7 @@ export async function applyPushedGroups(trx: Trx, audit: Audit, provider: Provid
     .selectFrom("scim_user")
     .select(["principal_type", "principal_id"])
     .where("provider_id", "=", provider.id)
+    .where(ofOwnTenant(provider))
     .orderBy("id")
     .execute();
   for (const person of people) await applyGroups(trx, audit, provider, person);
@@ -1113,6 +1146,7 @@ async function usersByIds(trx: Trx, provider: Provider, ids: string[]) {
           .select(["id", "principal_type", "principal_id"])
           .where("provider_id", "=", provider.id)
           .where("id", "in", valid)
+          .where(ofOwnTenant(provider))
           .execute();
   if (rows.length !== wanted.length) {
     const known = new Set(rows.map((row) => row.id));

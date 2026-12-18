@@ -440,6 +440,7 @@ export async function tenantImport(
     pausedWorkspaces: number;
     cancelled: { runs: number; flowRuns: number };
     notCarried: string[];
+    leftOut?: { note: string } | null;
   };
   const rows = Object.values(report.counts).reduce((a, b) => a + b, 0);
   io.out(
@@ -451,6 +452,7 @@ export async function tenantImport(
       `${report.members.withoutPassword} of the accounts created have no password. Make each person a member password link (on the Members screen, or by the API) so that they can set one.`,
     );
   }
+  if (report.leftOut) io.out(report.leftOut.note);
   io.out(
     report.tenant.dataLocation
       ? `Its custom tables are in the database location "${report.tenant.dataLocation}".`

@@ -1149,6 +1149,8 @@ interface ImportReport {
   cancelled: { runs: number; flowRuns: number };
   pausedWorkspaces: number;
   notCarried: string[];
+  /** Links and pushed records of accounts already here, which the import left out. */
+  leftOut?: { note: string } | null;
 }
 
 /** What became of the passwords of the members an import created, in words a person can act on. */
@@ -1443,6 +1445,7 @@ export function TenantImport() {
               <PasswordsAfterImport tenantId={report.tenant.id} members={report.members} />
             </Notice>
           ) : null}
+          {report.leftOut ? <Notice tone="attention">{report.leftOut.note}</Notice> : null}
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
             <li>
               Its custom tables are in{" "}
