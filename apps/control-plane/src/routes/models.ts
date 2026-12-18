@@ -9,7 +9,13 @@ import {
   SYSTEM_COLUMNS,
   type TablePolicy,
 } from "@volvel/manifest";
-import { describedColumnProblems } from "@volvel/sql";
+import {
+  describedColumnProblems,
+  holdQuery,
+  QueryRefused,
+  type ToCheckAgain,
+  writtenAgain,
+} from "@volvel/sql";
 import { Type } from "typebox";
 import type { Db } from "../kernel/audit.js";
 import { loadCatalog, rulePathProblems } from "../kernel/data/apply.js";
@@ -17,7 +23,7 @@ import { countSeenRows } from "../kernel/data/check-as.js";
 import { seenAs } from "../kernel/data/enter.js";
 import { previewTests, testLabel } from "../kernel/data/query/preview-tests.js";
 import { reader } from "../kernel/data/query/reader.js";
-import { runQuery } from "../kernel/data/query/run.js";
+import { refusal, runQuery } from "../kernel/data/query/run.js";
 import { describeTable, scopeFor } from "../kernel/data/rows.js";
 import { findingMarks } from "../kernel/data/source-versions.js";
 import { badRequest, HttpError, notFound } from "../kernel/errors.js";
@@ -749,7 +755,7 @@ export const modelRoutes =
           ctx.principal,
           await ctx.allowed("data_all:read", at),
         );
-        const run = (text: string, limit: number) =>
+        const run = (text: string | ToCheckAgain, limit: number) =>
           runQuery(kernel, {
             tenantId: params.t,
             workspaceId: params.w,
@@ -798,10 +804,16 @@ export const modelRoutes =
         const key = body.mergeKey;
         if (key?.every((column) => result.columns.some((one) => one.name === column))) {
           const columns = key.map(quoted).join(", ");
-          const repeats = await run(
-            `select ${columns}, count(*) as vx_rows, count(*) over () as vx_keys from (${asSubquery(body.sql)}) as vx_model group by ${columns} having count(*) > 1 order by vx_rows desc`,
-            KEY_EXAMPLES,
-          );
+          // Written again and held whole (`holdQuery`): the SQL's own end, such as a `-- note`,
+          // ends with it.
+          const held = await holdQuery(
+            await writtenAgain(body.sql),
+            (query) =>
+              `select ${columns}, count(*) as vx_rows, count(*) over () as vx_keys from (${query}) as vx_model group by ${columns} having count(*) > 1 order by vx_rows desc`,
+          ).catch((error) => {
+            throw error instanceof QueryRefused ? refusal(error) : error;
+          });
+          const repeats = await run(held, KEY_EXAMPLES);
           const rows = repeats.rows as unknown[][];
           keyRepeats = {
             count: rows.length === 0 ? 0 : Number(rows[0]?.[key.length + 1]),

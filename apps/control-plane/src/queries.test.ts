@@ -471,6 +471,15 @@ describe("what a query cannot do, tried against the database", () => {
     expect(slow.body.code).toBe("too_slow");
   }, 60_000);
 
+  test("a query runs as the text that was checked: a name that holds SQL is refused", async () => {
+    for (const text of [
+      `with "a AS (SELECT 1 AS z) SELECT z::text FROM a /*" as (select 1 as item) select '*/ --'`,
+      `select 1 as n from "lending/loans" window "w AS ()) vx_q, (SELECT 2) s offset 0 limit 1) a) b--" as ()`,
+    ]) {
+      expect(await refusedFor(alice, text)).toMatch(/is written with lower-case letters/);
+    }
+  });
+
   test("were a query to get past the reading of it, the database still holds", async () => {
     // What the route would never send, sent straight to the database as the role queries run as.
     const store = await t.kernel.data.forTenant(tenant);

@@ -15,7 +15,7 @@ import {
   type VisualQuery,
   widgetRegistry,
 } from "@volvel/manifest";
-import { QueryRefused } from "@volvel/sql";
+import { holdQuery, QueryRefused, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter, ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
@@ -494,9 +494,14 @@ export async function readWidget(
   /** How many rows a query finds in all. */
   const totalOf = async (asked: WidgetQuery): Promise<{ total?: number }> => {
     try {
+      // Written again and held whole (`holdQuery`): a query's own end, such as a `-- note`,
+      // ends with it.
       const counted = await run({
         ...asked,
-        text: `select count(*) as n from (${asked.text}) as vx_c`,
+        text: await holdQuery(
+          await writtenAgain(asked.text),
+          (query) => `select count(*) as n from (${query}) as vx_c`,
+        ),
       });
       const n = Number(counted.rows[0]?.[0]);
       return Number.isFinite(n) ? { total: n } : {};
@@ -526,7 +531,7 @@ export async function readWidget(
     type: string,
   ): Promise<{ groups?: { key: unknown; count: number }[] }> => {
     const parameters = [...asked.parameters];
-    const key = rowsGroupKey(lead, type, `vx_c."${lead.column}"`, (value) => {
+    const key = rowsGroupKey(lead, type, `vx_c."${lead.column.replaceAll('"', '""')}"`, (value) => {
       parameters.push(value);
       return `$${parameters.length}`;
     });
@@ -534,7 +539,10 @@ export async function readWidget(
       const counted = await run(
         {
           ...asked,
-          text: `select ${key} as k, count(*) as n from (${asked.text}) as vx_c group by 1`,
+          text: await holdQuery(
+            await writtenAgain(asked.text),
+            (query) => `select ${key} as k, count(*) as n from (${query}) as vx_c group by 1`,
+          ),
           parameters,
         },
         { limit: QUERY_ROWS.most, offset: 0 },
@@ -1244,7 +1252,11 @@ export async function readWidget(
       }
       asked = {
         ...asked,
-        ...filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters),
+        ...(await filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters).catch(
+          (error) => {
+            throw error instanceof QueryRefused ? refusal(error) : error;
+          },
+        )),
       };
     }
     const size = declared.shape === "record" ? 1 : pageOf(widget, request.size);

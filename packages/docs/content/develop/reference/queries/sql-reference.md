@@ -50,6 +50,9 @@ A table you may not read is refused by name: "The query reads the table "<name>"
 | A function or an operator named with a schema other than `pg_catalog`, also in `ORDER BY … USING` and before `ANY`, `ALL` or a subquery | "A function may not be named with a schema." and "An operator may not be named with a schema." |
 | A cast to a type not on the list, such as `regclass`, or a column of a function's column list of that type | "A value may not be cast to regclass." |
 | A type named with a schema | "A type may not be named with a schema." |
+| A name that is not plain, in a place where Volvel writes it without quotes: a `WITH` query's name, a window's name in `WINDOW` or `OVER`, a join's name, or an argument's name before `=>` | "A WITH query's name is written with lower-case letters, digits and _, such as recent_loans, without quotes.", and the same for a window, a join and an argument |
+| A word of SQL used as a plain name in one of those places, such as `with "select" as` | ""select" is a word of SQL, so Postgres does not read it as a name in this place. Use another name, such as select_1." |
+| A query that Volvel reads differently once it writes it again | "Volvel writes a query again from what it read, and this query does not read the same once it is written again, so it does not run. Write it in another way." |
 | `CURRENT_USER`, `SESSION_USER`, `CURRENT_ROLE`, `CURRENT_SCHEMA`, `CURRENT_CATALOG` | "Only the date and time keywords are allowed here, such as CURRENT_DATE. Who is asking is not something a query reads." |
 | `$0` | "A parameter is written $1, $2 and so on." |
 | Any other kind of expression the parser knows and this list does not | "<Kind> is not supported in a query." |
