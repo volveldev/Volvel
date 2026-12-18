@@ -150,7 +150,9 @@ test("cloning asks about data and safety, and says what the copy can reach", asy
   expect((screen.getByLabelText("Safety") as HTMLSelectElement).value).toBe("on");
   expect(dialog.textContent).toContain("The copy gets no connection, data source or secret value.");
   fireEvent.change(screen.getByLabelText("Safety"), { target: { value: "off" } });
-  expect(dialog.textContent).toContain("This is recorded in the audit log.");
+  expect(dialog.textContent).toContain(
+    "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log.",
+  );
   fireEvent.change(screen.getByLabelText("Safety"), { target: { value: "on" } });
   fireEvent.change(screen.getByLabelText("Rows and files"), { target: { value: "yes" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);

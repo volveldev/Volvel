@@ -702,7 +702,7 @@ function CloneDialog({
             hint={
               safety === "on"
                 ? "The copy gets no connection, data source or secret value."
-                : "The copy gets this workspace's connections and secrets. This is recorded in the audit log."
+                : "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log."
             }
             options={[
               { value: "on", label: "On: the copy cannot reach real systems" },
