@@ -17,7 +17,7 @@ import { type ExportManifest, manifestText } from "./kernel/tenancy/export.js";
 import { removeExpiredImports, STAGE_DIR } from "./kernel/tenancy/staging.js";
 import { OWNED_TABLES } from "./kernel/tenancy/tables.js";
 import { TAR_END, tarEntry, tarIndex, tarRead } from "./kernel/tenancy/tar.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, NOT_PLAIN_NAMES, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 const PASSPHRASE = "correct horse battery staple";
@@ -1011,6 +1011,136 @@ describe("an export that someone changed, who knows its passphrase", () => {
     );
     await nothingWritten();
   });
+
+  test("a table or model definition that is not valid is refused", async () => {
+    for (const change of [
+      // A body its kind's schema refuses.
+      (row: Any) => {
+        row.body = { columns: 5 };
+      },
+      // Rules the table's schema refuses.
+      (row: Any) => {
+        row.body = {
+          ...row.body,
+          policy: {
+            type: "rules",
+            rules: [{ allow: "read", when: { column: "label", equals: { attribute: "a b" } } }],
+          },
+        };
+      },
+      // A model whose query is not text.
+      (row: Any) => {
+        row.kind = "model";
+        row.body = { sql: 42 };
+      },
+    ]) {
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/resource.0001.jsonl"));
+          const scratch = rows.find((one: Any) => one.kind === "table" && one.path === "scratch");
+          expect(scratch).toBeDefined();
+          change(scratch);
+          files.set("platform/resource.0001.jsonl", jsonl(rows));
+        }),
+        /resource holds a table or model definition that is not valid/,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle that is not one an upload would take is refused", async () => {
+    // Its rows say where each bundle is kept and the digest it has.
+    const withRules = (bundle: Any) => ({
+      ...bundle,
+      manifests: bundle.manifests.map((one: Any) =>
+        one.kind === "table" && one.path === "orders"
+          ? {
+              ...one,
+              body: {
+                ...one.body,
+                policy: {
+                  type: "rules",
+                  rules: [
+                    { allow: "read", when: { column: "owner_id", equals: { attribute: "a b" } } },
+                  ],
+                },
+              },
+            }
+          : one,
+      ),
+    });
+    for (const redigest of [false, true]) {
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/bundle.0001.jsonl"));
+          const row = rows[0] as Any;
+          const path = `objects/${row.storage_key}`;
+          const changed = withRules(JSON.parse((files.get(path) as Buffer).toString("utf8")));
+          if (redigest) {
+            const { digest: _digest, ...unsigned } = changed;
+            changed.digest = bundleDigest(unsigned);
+            row.digest = changed.digest;
+            files.set("platform/bundle.0001.jsonl", jsonl(rows));
+          }
+          files.set(path, Buffer.from(JSON.stringify(changed)));
+        }),
+        /the bundle .* is not a valid bundle/,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test.each(NOT_PLAIN_NAMES)(
+    "a row rule that compares with the attribute %j is refused by a deploy, the resources API and an import",
+    async (attribute) => {
+      const rules = {
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "owner_id", equals: { attribute } } }],
+      };
+      // A deploy.
+      const content = bundle(ordersV2, "v2");
+      const manifests = content.manifests.map((one) =>
+        one.path === "orders" ? { ...one, body: { ...one.body, policy: rules } } : one,
+      );
+      const { digest: _digest, ...unsigned } = { ...content, manifests };
+      const uploaded = await alice.post(`${ws(main)}/bundles`, {
+        ...unsigned,
+        digest: bundleDigest(unsigned),
+      });
+      const deployed =
+        uploaded.status < 300
+          ? await alice.post(`${ws(main)}/deployments`, { bundleId: uploaded.body.id })
+          : uploaded;
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(400);
+      // The resources API.
+      const put = await alice.put(`${ws(main)}/resources/scratch`, {
+        kind: "table",
+        schemaVersion: 1,
+        ownership: "ui",
+        body: { columns: { label: { type: "text" }, owner_id: { type: "uuid" } }, policy: rules },
+      });
+      expect(put.status, JSON.stringify(put.body)).toBe(400);
+      // An import: the stored rules of a table, and the rules in its definition.
+      await refusedWith(
+        await altered((files) => {
+          const tables = lines(files.get("data/catalog/data_table.0001.jsonl"));
+          (tables[0] as Any).policy = rules;
+          files.set("data/catalog/data_table.0001.jsonl", jsonl(tables));
+        }),
+        /row rules that are not valid/,
+      );
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/resource.0001.jsonl"));
+          const scratch = rows.find((one: Any) => one.kind === "table" && one.path === "scratch");
+          scratch.body = { ...scratch.body, policy: rules };
+          files.set("platform/resource.0001.jsonl", jsonl(rows));
+        }),
+        /a table or model definition that is not valid/,
+      );
+      await nothingWritten();
+    },
+  );
 
   test("an object no row names is refused, and so is a name with no object", async () => {
     await refusedWith(
