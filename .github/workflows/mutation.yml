@@ -167,7 +167,5 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
               --label "type: bug" --label "priority: p2" \
-              --body "$body
-
-Close this once every module is at or above its floor again."
+              --body "$(printf '%s\n\nClose this once every module is at or above its floor again.' "$body")"
           fi
