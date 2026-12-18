@@ -1,7 +1,8 @@
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import { type Actor, type Audit, type Db, mutate, type Principal, type Trx } from "../audit.js";
 import { keepConsoleManaged } from "../authoring.js";
-import { conflict, HttpError } from "../errors.js";
+import { check } from "../authorize.js";
+import { conflict, forbidden, HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { carryBasis } from "./basis.js";
@@ -86,14 +87,26 @@ export async function adoptBundle(
 /**
  * The workspace a dev workspace promotes to, and the bundle it would send: the
  * one active, or `bundleId`, one of the workspace's own pinned by a request.
+ * A request also names its target, `targetId`: that is the workspace returned, and
+ * `linked` says whether the source still promotes there.
  */
-export async function promotionOf(db: Db | Trx, source: WorkspaceRef, bundleId?: string) {
+export async function promotionOf(
+  db: Db | Trx,
+  source: WorkspaceRef,
+  bundleId?: string,
+  targetId?: string,
+) {
   const row = await db
     .selectFrom("workspace as source")
-    .leftJoin("workspace as target", "target.id", "source.linked_workspace_id")
+    .leftJoin("workspace as target", (join) =>
+      targetId === undefined
+        ? join.onRef("target.id", "=", "source.linked_workspace_id")
+        : join.on("target.id", "=", targetId).onRef("target.tenant_id", "=", "source.tenant_id"),
+    )
     .leftJoin("bundle", "bundle.id", "source.active_bundle_id")
     .select([
       "source.active_bundle_id",
+      "source.linked_workspace_id",
       "target.id as target_id",
       "target.slug as target_slug",
       "target.name as target_name",
@@ -106,7 +119,9 @@ export async function promotionOf(db: Db | Trx, source: WorkspaceRef, bundleId?:
     .executeTakeFirstOrThrow();
   if (!row.target_id || !row.target_slug) {
     throw conflict(
-      "This workspace is not linked to another one. Link it to the workspace it promotes to first.",
+      targetId === undefined
+        ? "This workspace is not linked to another one. Link it to the workspace it promotes to first."
+        : "The workspace this request is for is gone.",
     );
   }
   if (!row.active_bundle_id || !row.digest) {
@@ -131,6 +146,8 @@ export async function promotionOf(db: Db | Trx, source: WorkspaceRef, bundleId?:
     targetName: row.target_name as string,
     targetType: row.target_type as string,
     targetBundleId: row.target_bundle_id,
+    /** Whether the source promotes to this target now. */
+    linked: row.linked_workspace_id === row.target_id,
   };
 }
 
@@ -151,9 +168,33 @@ export async function promote(
     confirmBreaking?: boolean;
     /** What whoever promotes said about it; kept with the deployment. */
     message?: string;
+    /**
+     * The workspace a request names. The promotion goes there and nowhere else: when the
+     * source no longer links to it, nothing is promoted.
+     */
+    targetId?: string;
+    /**
+     * The digest of the bundle whoever promotes saw in the preview. When the source runs
+     * another bundle now, nothing is promoted.
+     */
+    digest?: string;
   } = {},
 ) {
-  const promotion = await promotionOf(trx, source, options.bundleId);
+  const promotion = await promotionOf(trx, source, options.bundleId, options.targetId);
+  // Whoever calls, only one who may promote into the target does: routes ask first, and this holds.
+  const may = await check(trx, principal, "promotion:write", {
+    tenantId: promotion.target.tenantId,
+    workspaceId: promotion.target.id,
+  });
+  if (!may.allowed) throw forbidden("promotion:write");
+  if (!promotion.linked) {
+    throw conflict(`This workspace does not promote to ${promotion.targetName} now.`);
+  }
+  if (options.digest !== undefined && options.digest !== promotion.digest) {
+    throw conflict(
+      `This workspace runs version ${promotion.version} now, not the one checked. Check the promotion again, then promote.`,
+    );
+  }
   const bundle = await adoptBundle(
     kernel,
     trx,
@@ -177,6 +218,23 @@ export async function promote(
 
 class DryRun extends Error {}
 
+/** How long a preview waits for a lock in the workspace it would change. */
+const PREVIEW_LOCK_WAIT = "5s";
+
+/** A preview gives way to a deploy or a run that holds what it would change. */
+const waitBriefly = (trx: Trx) =>
+  sql`select set_config('lock_timeout', ${PREVIEW_LOCK_WAIT}, true)`.execute(trx);
+
+/** The refusal of a preview that gave way: lock_not_available, something else is changing it. */
+const busy = (error: unknown, place: string) =>
+  (error as { code?: unknown }).code === "55P03"
+    ? {
+        code: "busy",
+        detail: `Another change to ${place} is in progress. Check again in a moment.`,
+        errors: [],
+      }
+    : null;
+
 /**
  * What promoting would do, found by doing it and taking it all back. The
  * answer is therefore exactly what the promotion would then do, including
@@ -188,8 +246,10 @@ export async function previewPromotion(
   source: WorkspaceRef,
   bundleId?: string,
   allowDelete?: readonly string[],
+  /** The workspace a request names: the preview is of a promotion there. */
+  targetId?: string,
 ) {
-  const promotion = await promotionOf(kernel.db, source, bundleId);
+  const promotion = await promotionOf(kernel.db, source, bundleId, targetId);
   const about = {
     target: {
       id: promotion.target.id,
@@ -202,11 +262,13 @@ export async function previewPromotion(
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
     await mutate(kernel.db, actor, async (trx, audit) => {
+      await waitBriefly(trx);
       summary = (
         await promote(kernel, trx, audit, source, actor.principal, {
           dryRun: true,
           ...(bundleId ? { bundleId } : {}),
           ...(allowDelete ? { allowDelete } : {}),
+          ...(targetId ? { targetId } : {}),
         })
       ).summary;
       throw new DryRun();
@@ -220,6 +282,8 @@ export async function previewPromotion(
         summary: null,
       };
     }
+    const gaveWay = busy(error, promotion.targetName);
+    if (gaveWay) return { ...about, possible: false, refusal: gaveWay, summary: null };
     if (!(error instanceof DryRun)) throw error;
   }
   return { ...about, possible: true, refusal: null, summary: summary ?? null };
@@ -242,6 +306,7 @@ export async function previewDeployment(
   let summary: Awaited<ReturnType<typeof deployBundle>>["summary"] | undefined;
   try {
     await mutate(kernel.db, actor, async (trx, audit) => {
+      await waitBriefly(trx);
       // As a deploy does: a bundle that says nothing about console resources keeps the workspace's.
       const kept = await keepConsoleManaged(
         kernel,
@@ -270,6 +335,8 @@ export async function previewDeployment(
         summary: null,
       };
     }
+    const gaveWay = busy(error, "this workspace");
+    if (gaveWay) return { possible: false as const, refusal: gaveWay, summary: null };
     if (!(error instanceof DryRun)) throw error;
   }
   return { possible: true as const, refusal: null, summary: summary ?? null };

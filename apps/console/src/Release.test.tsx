@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { differenceLabel } from "./screens/GitSync.tsx";
-import { Release } from "./screens/Release.tsx";
+import { PreviewPanels, Release } from "./screens/Release.tsx";
 import { answer, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
@@ -263,7 +263,12 @@ test("a promotion that changes an agent's tool says so, asks, and sends that it 
   const said = await answer("Promote to production");
   expect(said).toContain("It also changes what an agent calls");
   await waitFor(() =>
-    expect(calls.find((call) => call.method === "POST")?.body).toEqual({ confirmBreaking: true }),
+    // With the bundle and the workspace checked, so a later deploy or link there is refused, not promoted.
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({
+      digest: "a".repeat(64),
+      targetId: "w2",
+      confirmBreaking: true,
+    }),
   );
   // A release commit that failed points at the place that tries it again (REL-06).
   const retry = await screen.findByRole("link", { name: "Try again from Git sync" });
@@ -492,4 +497,187 @@ test("one bar over the list chooses all drafts or none, and each kind's heading 
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(scripts.checked).toBe(false);
   expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+});
+
+test("one who cannot promote is told who sees what a promotion changes", async () => {
+  show(
+    <PreviewPanels
+      data={{
+        target: { id: "w2", name: "Clinics", type: "production" },
+        bundle: { digest: "a".repeat(64), version: 8 },
+        possible: false,
+        refusal: null,
+        summary: null,
+        tried: { runs: 1, failed: 0, flowRuns: 0, flowRunsFailed: 0 },
+        triggers: 0,
+        canPromote: false,
+      }}
+      targetName="Clinics"
+      link={link}
+    />,
+  );
+  expect(
+    await screen.findByText(
+      "Only someone who can promote to Clinics sees what changes there. Ask them below.",
+    ),
+  ).toBeTruthy();
+});
+
+test("the Promote step names the workspace its check was made for, and reads the link again when it moved", async () => {
+  const linked: Place = { ...dev, linkedWorkspaceId: "w2" };
+  const clinics = { id: "w2", name: "Clinics", type: "production", linkedWorkspaceId: null };
+  // The link moved to Staging after the page read it: the check is of a promotion to Staging.
+  const staging = { id: "w3", name: "Staging", type: "production", linkedWorkspaceId: null };
+  const posted: unknown[] = [];
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    if (init.method === "POST") {
+      posted.push(JSON.parse(String(init.body)));
+      return json({ bundleVersion: 8, bundleId: "b8", workspaceId: "w3" }, 201);
+    }
+    if (address.includes("/promotion-preview")) {
+      return json({
+        target: staging,
+        bundle: { digest: "a".repeat(64), version: 8 },
+        possible: true,
+        refusal: null,
+        summary: { created: 0, updated: 1, deleted: 0, data: [], changes: [] },
+        tried: { runs: 2, failed: 0, flowRuns: 0, flowRunsFailed: 0 },
+        triggers: 0,
+        canPromote: true,
+        request: null,
+      });
+    }
+    if (address.endsWith("/drift")) {
+      return json({
+        target: { ...staging, slug: "staging" },
+        versions: { here: 8, there: 7 },
+        counts: { changed: 0, only_here: 0, only_there: 0, in_sync: 0 },
+        items: [],
+      });
+    }
+    return json({
+      items: address.endsWith("/tenants/t1/workspaces") ? [linked, clinics, staging] : [],
+    });
+  });
+  const reload = vi.fn();
+  show(
+    <Release
+      base="/tenants/t1"
+      root={root}
+      link={link}
+      workspace={linked}
+      step="promote"
+      reload={reload}
+    />,
+  );
+  expect(await screen.findByText("What changes in Staging")).toBeTruthy();
+  expect(screen.queryByText("What changes in Clinics")).toBeNull();
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  fireEvent.click(await screen.findByRole("button", { name: /Promote to production/ }));
+  expect(await answer("Promote to production")).toContain("Staging starts running version 8");
+  await waitFor(() => expect(posted[0]).toMatchObject({ targetId: "w3" }));
+});
+
+test("a check that gave way to another change there says so, and checks again on request", async () => {
+  let asked = 0;
+  vi.stubGlobal("fetch", async () => {
+    asked += 1;
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+  const retry = vi.fn();
+  show(
+    <PreviewPanels
+      data={{
+        target: { id: "w2", name: "Clinics", type: "production" },
+        bundle: { digest: "a".repeat(64), version: 8 },
+        possible: false,
+        refusal: {
+          code: "busy",
+          detail: "Another change to Clinics is in progress. Check again in a moment.",
+          errors: [],
+        },
+        summary: null,
+        tried: { runs: 1, failed: 0, flowRuns: 0, flowRunsFailed: 0 },
+        triggers: 0,
+        canPromote: true,
+      }}
+      targetName="Clinics"
+      link={link}
+      onRetry={retry}
+    />,
+  );
+  expect(
+    await screen.findByText("Another change to Clinics is in progress. Check again in a moment."),
+  ).toBeTruthy();
+  expect(screen.queryByText("It cannot be promoted yet.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(asked).toBe(0);
+});
+
+test("a promotion refused because what runs here changed checks again and reads the page again", async () => {
+  const linked: Place = { ...dev, linkedWorkspaceId: "w2" };
+  const clinics = { id: "w2", name: "Clinics", type: "production", linkedWorkspaceId: null };
+  let version = 8;
+  let checks = 0;
+  let drifts = 0;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    if (init.method === "POST") {
+      // Deployed again here after the check.
+      version = 9;
+      return json(
+        {
+          code: "conflict",
+          detail: "This workspace runs version 9 now, not the one checked.",
+        },
+        409,
+      );
+    }
+    if (address.includes("/promotion-preview")) {
+      checks += 1;
+      return json({
+        target: clinics,
+        bundle: { digest: String(version).repeat(64), version },
+        possible: true,
+        refusal: null,
+        summary: { created: 0, updated: 1, deleted: 0, data: [], changes: [] },
+        tried: { runs: 2, failed: 0, flowRuns: 0, flowRunsFailed: 0 },
+        triggers: 0,
+        canPromote: true,
+        request: null,
+      });
+    }
+    if (address.endsWith("/drift")) {
+      drifts += 1;
+      return json({
+        target: { ...clinics, slug: "clinics" },
+        versions: { here: version, there: 7 },
+        counts: { changed: 0, only_here: 0, only_there: 0, in_sync: 0 },
+        items: [],
+      });
+    }
+    return json({ items: address.endsWith("/tenants/t1/workspaces") ? [linked, clinics] : [] });
+  });
+  const reload = vi.fn();
+  show(
+    <Release
+      base="/tenants/t1"
+      root={root}
+      link={link}
+      workspace={linked}
+      step="promote"
+      reload={reload}
+    />,
+  );
+  expect((await screen.findAllByText("v8")).length).toBeGreaterThan(0);
+  await waitFor(() => expect(drifts).toBe(1));
+  fireEvent.click(await screen.findByRole("button", { name: /Promote to production/ }));
+  await answer("Promote to production");
+  expect(await screen.findByText(/runs version 9 now, not the one checked/)).toBeTruthy();
+  expect((await screen.findAllByText("v9")).length).toBeGreaterThan(0);
+  expect(checks).toBe(2);
+  expect(reload).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(drifts).toBe(2));
 });

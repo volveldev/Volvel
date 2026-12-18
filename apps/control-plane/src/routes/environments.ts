@@ -82,7 +82,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs `workspace:write` in the tenant and `workspace:read` in the workspace copied. With data it also needs `data_all:read` and `file:read` there. With `safe` off it also needs `secret:write`, `connection:write` and `data_source:write` there, and `promotion:write` when that workspace is not a dev workspace.",
+            "Needs `workspace:write` in the tenant, and `workspace:read` and `deployment:read` in the workspace copied. With data it also needs `data_all:read` and `file:read` there. With `safe` off it also needs `secret:write`, `connection:write` and `data_source:write` there, and `promotion:write` when that workspace is not a dev workspace.",
           ),
         },
         schema: {
@@ -93,12 +93,13 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "secret value, so it cannot reach a real system until someone sets it up. With " +
             "`safe` off it gets the source's secret values, connections with their credentials, " +
             "connection group members, and data sources with their passwords. Needs " +
-            "`workspace:write` in the tenant and `workspace:read` in the source. Copying data " +
-            "also needs `data_all:read` and `file:read` in the source. Turning safety off also " +
-            "needs `secret:write`, `connection:write` and `data_source:write` in the source, and " +
-            "`promotion:write` there when the source is not a dev workspace: a copy of production's " +
-            "credentials asks what a change to production asks. The copying runs after this " +
-            "answers, and asks these permissions again when it starts: read the clone to see how it went.",
+            "`workspace:write` in the tenant, and `workspace:read` and `deployment:read` in the " +
+            "source. Copying data also needs `data_all:read` and `file:read` in the source. " +
+            "Turning safety off also needs `secret:write`, `connection:write` and " +
+            "`data_source:write` in the source, and `promotion:write` there when the source is not " +
+            "a dev workspace: a copy of production's credentials asks what a change to production " +
+            "asks. The copying runs after this answers, and asks these permissions again when it " +
+            "starts: read the clone to see how it went.",
           tags: ["tenancy"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -117,6 +118,8 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const source = await findWorkspace(kernel, params.t, params.w);
         const at = { tenantId: params.t, workspaceId: params.w };
         await ctx.authorize("workspace:read", at);
+        // The copy links to the source and promotes there, so this asks what linking to it asks.
+        await ctx.authorize("deployment:read", at);
         const original = await db
           .selectFrom("workspace")
           .select(["concurrency_limit", "type"])

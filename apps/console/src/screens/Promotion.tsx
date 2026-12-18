@@ -11,7 +11,7 @@ import { Panel, SectionLabel } from "../kit/layout.tsx";
 import { RefusalList } from "../kit/RefusalList.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
 import { breakingOf, breakingText, PromotionConfirm } from "./PromotionConfirm.tsx";
-import { PreviewPanels, type PromotionPreview } from "./Release.tsx";
+import { BusyNotice, PreviewPanels, type PromotionPreview } from "./Release.tsx";
 
 /** A request for a promotion, as the API shows it. */
 export interface PromotionRequest {
@@ -361,9 +361,14 @@ function ReviewRequest({
           <CheckResult checking={preview.checking} words="Working out what it would change…">
             {shown ? (
               shown.tried ? (
-                <PreviewPanels data={shown} targetName={request.target.name} link={link} />
+                <PreviewPanels
+                  data={shown}
+                  targetName={request.target.name}
+                  link={link}
+                  onRetry={() => void preview.retry()}
+                />
               ) : (
-                <ChangesOnly data={shown} link={link} />
+                <ChangesOnly data={shown} link={link} onRetry={() => void preview.retry()} />
               )
             ) : null}
           </CheckResult>
@@ -374,7 +379,17 @@ function ReviewRequest({
 }
 
 /** The changes alone, for a preview that says nothing of runs. */
-function ChangesOnly({ data, link }: { data: PromotionPreview; link: string }) {
+function ChangesOnly({
+  data,
+  link,
+  onRetry,
+}: {
+  data: PromotionPreview;
+  link: string;
+  onRetry: () => void;
+}) {
+  if (data.refusal?.code === "busy")
+    return <BusyNotice detail={data.refusal.detail} onRetry={onRetry} />;
   if (data.refusal) {
     return (
       <Notice tone="danger">

@@ -91,6 +91,7 @@ import { listOf, PageQuery, pageOf } from "../pagination.js";
 import { describeRequests, PromotionRequest, visibleRequests } from "./promotion-requests.js";
 import {
   AnyObject,
+  countPreview,
   Id,
   iso,
   isoOrNull,
@@ -666,7 +667,8 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "Found by carrying the deploy out and taking it all back, so it is exactly what " +
             "the deploy would do: the resources and tables it would change, or why it would be refused. " +
-            "Nothing is changed.",
+            "Nothing is changed. It waits up to 5 seconds for a lock, then is refused with `busy`. " +
+            "One person gets 30 previews of deploys and promotions a minute, together.",
           tags: ["deploys"],
           params: WorkspaceParams,
           querystring: Type.Object({
@@ -710,6 +712,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, query }) => {
         const workspace = ctx.workspace as WorkspaceRef;
+        await countPreview(kernel, ctx);
         // An extract's columns are read by a worker, before the deploy's transaction (decision 0018).
         await describeBundleExtracts(
           kernel,
@@ -860,7 +863,10 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "What promoting this workspace's bundle to its linked workspace would do",
           description:
             "Found by carrying the promotion out and taking it all back, so it is exactly what " +
-            "the promotion would do: the resources and tables it would change, or why it would be refused.",
+            "the promotion would do: the resources and tables it would change, or why it would be refused. " +
+            "Only one with `promotion:write` in the workspace promoted to is told that: for anyone " +
+            "else `possible` is false and `summary` and `refusal` are null, and the rest says what " +
+            "they may ask for.",
           tags: ["deploys"],
           params: WorkspaceParams,
           querystring: Type.Object({
@@ -911,18 +917,38 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, query }) => {
         const workspace = ctx.workspace as WorkspaceRef;
-        const { target } = await promotionOf(db, workspace);
+        const promotion = await promotionOf(db, workspace);
+        const { target } = promotion;
         await ctx.authorize("deployment:read", {
           tenantId: target.tenantId,
           workspaceId: target.id,
         });
-        const preview = await previewPromotion(
-          kernel,
-          ctx.actor,
-          workspace,
-          undefined,
-          query.allowDelete?.split(",").filter(Boolean),
-        );
+        const canPromote = await ctx.allowed("promotion:write", {
+          tenantId: target.tenantId,
+          workspaceId: target.id,
+        });
+        // The preview carries the promotion out, so only one who may promote has it made.
+        if (canPromote) await countPreview(kernel, ctx);
+        const preview = canPromote
+          ? await previewPromotion(
+              kernel,
+              ctx.actor,
+              workspace,
+              undefined,
+              query.allowDelete?.split(",").filter(Boolean),
+            )
+          : {
+              target: {
+                id: target.id,
+                slug: target.slug,
+                name: promotion.targetName,
+                type: promotion.targetType,
+              },
+              bundle: { digest: promotion.digest, version: promotion.version },
+              possible: false,
+              refusal: null,
+              summary: null,
+            };
         const active = await db
           .selectFrom("workspace")
           .select("active_bundle_id")
@@ -956,10 +982,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             flowRunsFailed: flowRuns.failed,
           },
           triggers: Number(triggers?.n ?? 0),
-          canPromote: await ctx.allowed("promotion:write", {
-            tenantId: target.tenantId,
-            workspaceId: target.id,
-          }),
+          canPromote,
           request: await (async () => {
             const latest = await db
               .selectFrom("promotion_request")
@@ -1000,6 +1023,22 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "Said after reading the promotion preview's `summary.breaking`: this may change " +
                   "or remove the name of a tool an agent calls. Promoting to production without " +
                   "it, when there is one, is refused with `breaking_changes`.",
+              }),
+            ),
+            targetId: Type.Optional(
+              Type.String({
+                format: "uuid",
+                description:
+                  "The `target.id` of the promotion preview that was read. When this workspace " +
+                  "promotes to another workspace now, the promotion is refused with 409 and nothing changes.",
+              }),
+            ),
+            digest: Type.Optional(
+              Type.String({
+                maxLength: 128,
+                description:
+                  "The `bundle.digest` of the promotion preview that was read. When this workspace " +
+                  "runs another bundle now, the promotion is refused with 409 and nothing changes.",
               }),
             ),
             message: Type.Optional(
@@ -1046,14 +1085,19 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         });
         const result = await ctx.mutate((trx, audit) =>
           promote(kernel, trx, audit, workspace, ctx.principal, {
+            // The workspace authorized above, or the one previewed: if the link moved since, it is refused.
+            targetId: body?.targetId ?? target.id,
+            ...(body?.digest ? { digest: body.digest } : {}),
             ...(body?.allowDelete ? { allowDelete: body.allowDelete } : {}),
             ...(body?.confirmBreaking ? { confirmBreaking: true } : {}),
             ...(body?.message ? { message: body.message } : {}),
           }),
         );
+        // From here on, the workspace promoted into, as the promotion found it.
+        const promotedTo = result.target;
         await publishPlatformEvent(kernel, {
-          tenantId: target.tenantId,
-          workspaceId: target.id,
+          tenantId: promotedTo.tenantId,
+          workspaceId: promotedTo.id,
           name: "platform/deployment-created",
           payload: { deploymentId: result.deployment.id, bundleVersion: result.bundle.version },
           sourceId: result.deployment.id,
@@ -1063,7 +1107,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         // What production now runs is committed to its release branch. A failure is shown in
         // git sync with a retry, and never undoes the promotion.
-        const release = await pushRelease(kernel, ctx.actor, target, {
+        const release = await pushRelease(kernel, ctx.actor, promotedTo, {
           version: result.bundle.version,
         }).catch((error: Error) => ({
           status: "failed" as const,
@@ -1072,7 +1116,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }));
         return reply.code(201).send({
           id: result.deployment.id,
-          workspaceId: target.id,
+          workspaceId: promotedTo.id,
           bundleId: result.bundle.id,
           bundleVersion: result.bundle.version,
           digest: result.bundle.digest,
