@@ -168,6 +168,18 @@ export const WHEN = {
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
+  // Secret values are looked for everywhere (#445): the places a value can land, and the worker
+  // and the assistant's provider package, which it runs as they were built.
+  "apps/control-plane/src/secret-canaries.test.ts": [
+    "apps/control-plane/src/kernel/execution/",
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/conversations.ts",
+    "apps/control-plane/src/kernel/tenancy/export.ts",
+    "apps/control-plane/src/kernel/audit.ts",
+    "apps/control-plane/src/problem.ts",
+    "packages/worker/src/",
+    "packages/assistant/src/",
+  ],
   // One file each, outside what they import.
   "apps/console/src/Portal.test.tsx": ["packages/ui/src/tokens.css"],
   "apps/control-plane/src/apps.test.ts": ["packages/ui/src/tokens.css"],

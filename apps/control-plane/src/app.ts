@@ -122,6 +122,8 @@ export interface AppOptions {
   config: Config;
   /** Omit to disable logging. */
   logLevel?: LogLevel;
+  /** Where the log's lines go instead of standard output. For tests that read them. */
+  logStream?: { write(line: string): void };
   /** Receives every registered route. For tests. */
   onRoute?: (route: RouteOptions) => void;
   /** Builds the app only to describe it: see `describeApi`. */
@@ -139,6 +141,7 @@ export async function buildApp(options: AppOptions) {
     logger: options.logLevel
       ? {
           level: options.logLevel,
+          ...(options.logStream ? { stream: options.logStream } : {}),
           // An address can hold a secret: the log says the route, not the token.
           serializers: {
             req: (request) => ({
