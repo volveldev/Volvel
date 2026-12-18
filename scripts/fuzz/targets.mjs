@@ -15,6 +15,7 @@ export const HARNESSES = [
   "cel",
   "sql",
   "cron",
+  "schema",
 ];
 
 /** @returns {Promise<import("./harness.mjs").Harness>} */
