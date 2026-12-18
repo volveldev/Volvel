@@ -1,3 +1,4 @@
+import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -148,6 +149,8 @@ describe("a location tenants use", () => {
     expect(asked.body.detail).toMatch(/The new address reaches another database/);
     expect(asked.body.detail).toMatch(/2 tenants keep their tables in "used"/);
     expect(asked.body.errors).toEqual([expect.objectContaining({ path: "/body/reason" })]);
+    // The field says why a reason is asked for, where the person types it.
+    expect(asked.body.errors[0].message).toMatch(/^The new address reaches another database\./);
     expect(
       (await put(t.admin, "used", { connectionString: second.connectionString, reason: "  " }))
         .status,
@@ -177,6 +180,7 @@ describe("a location tenants use", () => {
       sameDatabase: false,
       reason,
     });
+    expect(instance.targetLabel).toBe("used");
     for (const one of [tenant, other]) {
       const entries = await tenantEntries(one);
       expect(entries).toHaveLength(1);
@@ -187,6 +191,8 @@ describe("a location tenants use", () => {
         reason,
       });
       expect(JSON.stringify(entries[0])).not.toMatch(/postgres:\/\/|password/);
+      // The log says which location moved, by its name.
+      expect(entries[0].targetLabel).toBe("used");
     }
   });
 
@@ -226,4 +232,49 @@ describe("a location tenants use", () => {
       expect((await put(key, "used", { description: "for two tenants" })).status).toBe(204);
     }
   });
+});
+
+describe("a location whose server stops answering while the instance has it open", () => {
+  test("asks for a reason, and then moves, as when its server was gone before", async () => {
+    // The tenant's database is reached through a relay, which then goes away: the instance
+    // still holds the store it opened, and its server no longer answers.
+    const target = new URL(first.connectionString);
+    const sockets = new Set<Socket>();
+    const relay = createServer((inbound) => {
+      const outbound = connect(Number(target.port || 5432), target.hostname);
+      for (const one of [inbound, outbound]) {
+        sockets.add(one);
+        one.on("error", () => {});
+        one.on("close", () => sockets.delete(one));
+      }
+      inbound.pipe(outbound).pipe(inbound);
+    });
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    const relayed = new URL(first.connectionString);
+    relayed.hostname = "127.0.0.1";
+    relayed.port = String((relay.address() as AddressInfo).port);
+    const registered = await put(t.admin, "relayed", { connectionString: relayed.toString() });
+    expect(registered.status, JSON.stringify(registered.body)).toBe(204);
+    const tenant = await tenantOn("relayed", "on-relayed");
+    await t.kernel.data.location("relayed");
+    const closed = new Promise<void>((resolve) => relay.close(() => resolve()));
+    for (const one of sockets) one.destroy();
+    await closed;
+
+    const asked = await put(t.admin, "relayed", { connectionString: first.connectionString });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(400);
+    expect(asked.body.errors[0].message).toMatch(/does not answer, so Volvel cannot compare/);
+    const reason = "The relay is gone; the tenant's database is reached directly now.";
+    const moved = await put(t.admin, "relayed", {
+      connectionString: first.connectionString,
+      reason,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(204);
+    const entries = await tenantEntries(tenant);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].details).toMatchObject({ name: "relayed", reason });
+
+    await removeTenant(tenant, "on-relayed");
+    expect((await t.admin.delete("/instance/database-locations/relayed")).status).toBe(204);
+  }, 60_000);
 });

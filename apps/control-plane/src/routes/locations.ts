@@ -66,13 +66,13 @@ function reasonNeeded(name: string, tenants: number, compared: boolean) {
   const why = compared
     ? "The new address reaches another database."
     : "The database it points at now does not answer, so Volvel cannot compare the two.";
-  const who = tenants === 1 ? "1 tenant keeps" : `${tenants} tenants keep`;
+  const who = tenants === 1 ? "1 tenant keeps its" : `${tenants} tenants keep their`;
   return badRequest(
-    `${why} ${who} their tables in "${name}". Give a reason for the move: each tenant's admins see it in their audit log.`,
+    `${why} ${who} tables in "${name}". Give a reason for the move: each tenant's admins see it in their audit log.`,
     [
       {
         path: "/body/reason",
-        message: "Give a reason. Each tenant's admins see it in their audit log.",
+        message: `${why} Give a reason. Each tenant's admins see it in their audit log.`,
       },
     ],
   );
@@ -182,11 +182,15 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       if (ids.length === 0) return;
       const current = await kernel.data.location(name).catch(() => null);
       if (!current) return;
+      // A store opened before its server stopped answering is still known here, and fails
+      // only when it is asked: that too is nothing to compare.
       const held = await current.owner
         .selectFrom("data_table")
         .select(["id", "workspace_id"])
         .where("tenant_id", "in", ids)
-        .execute();
+        .execute()
+        .catch(() => null);
+      if (!held) return;
       const there = new Set(
         (
           await next.owner
@@ -211,7 +215,7 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       ).size;
       if (missingTables > 0 || missingSchemas > 0) {
         throw conflict(
-          `${ids.length} tenant${ids.length === 1 ? " keeps" : "s keep"} their tables under "${name}", and that database does not hold them (${missingTables} tables and ${missingSchemas} workspaces missing). Restore a copy of the tenants' database there first, or move the tenants.`,
+          `${ids.length === 1 ? "1 tenant keeps its" : `${ids.length} tenants keep their`} tables under "${name}", and that database does not hold them (${missingTables} tables and ${missingSchemas} workspaces missing). Restore a copy of the tenants' database there first, or move the tenants.`,
         );
       }
     };

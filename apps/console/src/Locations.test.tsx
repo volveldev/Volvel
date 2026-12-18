@@ -100,7 +100,7 @@ test("a location with tenants says what a new address does, and asks for a reaso
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain(
-    "Now acme on db.internal:5432. 1 tenant keeps their tables here.",
+    "Now acme on db.internal:5432. 1 tenant keeps its tables here.",
   );
   expect(dialog.textContent).toContain(
     "A new address of the same database, such as a new host name, is saved as given.",
@@ -122,6 +122,9 @@ test("a location with tenants says what a new address does, and asks for a reaso
       reason: "The old server is retired.",
     }),
   );
+  // One confirmation, which names the location: an edit is not "Created.".
+  expect(await screen.findByText("acme-db is saved.")).toBeTruthy();
+  expect(screen.queryByText("Created.")).toBeNull();
 });
 
 test("the server's call for a reason is said at the reason field", async () => {

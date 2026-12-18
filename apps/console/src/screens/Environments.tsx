@@ -943,8 +943,8 @@ export function editLocationWords(row: Pick<Location, "name" | "host" | "databas
   if (row.tenants === 0) {
     return `${now} No tenant keeps its tables here, so a new address is saved as given.`;
   }
-  const who = row.tenants === 1 ? "1 tenant keeps" : `${row.tenants} tenants keep`;
-  return `${now} ${who} their tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log.`;
+  const who = row.tenants === 1 ? "1 tenant keeps its" : `${row.tenants} tenants keep their`;
+  return `${now} ${who} tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log.`;
 }
 
 /** Changes what a location is for, or its address: the dialog says first what a new address does to its tenants. */
@@ -987,10 +987,10 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
               ...(connectionString ? { connectionString } : {}),
               ...(connectionString && reason?.trim() ? { reason: reason.trim() } : {}),
             }),
+          done: () => `${row.name} is saved.`,
         }}
         onCreated={() => {
           setOpen(false);
-          notify.success(`${row.name} is saved.`);
           onDone();
         }}
       />
