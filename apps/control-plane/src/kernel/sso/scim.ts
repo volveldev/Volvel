@@ -8,7 +8,12 @@ import { HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { setMemberDisabled } from "../members.js";
 import { hashApiKey } from "../principal.js";
-import { endSignInsOnFirstTie, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
+import {
+  endSignInsOnFirstTie,
+  holdAccount,
+  holdsAnyPlace,
+  startOverIfUnproved,
+} from "../sign-ins.js";
 import { giveRole, holdsInstanceAccess, syncGroups } from "./people.js";
 import { domainOfEmail, findProvider, type Provider, provedDomains } from "./providers.js";
 
@@ -761,6 +766,7 @@ export async function createScimUser(
         .where("member_id", "=", principalId)
         .executeTakeFirst();
       if (!belongs) {
+        await holdAccount(trx, principalId);
         const hadAPlace = existing ? await holdsAnyPlace(trx, principalId) : false;
         await trx
           .insertInto("tenant_member")

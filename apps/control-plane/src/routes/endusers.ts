@@ -125,11 +125,14 @@ const toEndUser = (row: {
 });
 
 const Link = Type.Object({
-  url: Type.String({ description: "Good once. Whoever opens it sets the account's password." }),
+  url: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "Good once. Whoever opens it sets the account's password. Null when the link was emailed to the person: then only they have it.",
+  }),
   expiresAt: Time,
   emailed: Type.Boolean({
     description:
-      "Whether the link was also sent to the person. False when the instance sends no mail.",
+      "Whether the link was sent to the person. False when the instance sends no mail, and the link is in `url` to pass on.",
   }),
 });
 
@@ -210,9 +213,10 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ? `An account has been made for you at ${tenant.name}.\n\nOpen this link to choose your password:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}.\n`
               : `Open this link to choose a new password for your account at ${tenant.name}:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}. If you did not ask for it, you can ignore this message.\n`,
         }));
-      // A link that went to the address proves it when used (#31).
+      // A link that went to the address proves it when used (#31). It is not handed back as well:
+      // a link someone else holds proves nothing about the address.
       if (emailed) await noteMailed(db, made.token);
-      return { url, expiresAt: iso(made.expiresAt), emailed };
+      return { url: emailed ? null : url, expiresAt: iso(made.expiresAt), emailed };
     }
 
     /** The registered hostname to build a link on, when one was asked for. */
@@ -392,7 +396,12 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           });
           return {
             user,
-            token: await createPasswordToken(trx, { id: user.id, tenantId: params.t }, "invite"),
+            token: await createPasswordToken(
+              trx,
+              { id: user.id, tenantId: params.t },
+              "invite",
+              ctx.principal,
+            ),
           };
         });
         return reply.code(201).send({
@@ -452,6 +461,7 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             trx,
             { id: user.id, tenantId: params.t },
             body.purpose,
+            ctx.principal,
           );
           await audit({
             action:

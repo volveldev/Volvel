@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { writeExpression } from "./expression.ts";
 import { GitServer } from "./git-server.ts";
+import { endUserLink } from "./mail.ts";
 import { signInWithPassword } from "./sign-in.ts";
 import { type Browser, CODE_EDITOR, expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
@@ -421,7 +422,7 @@ test("she publishes an app over a table, and two groups of end users see it diff
       await asAda("PUT", `${T}/end-user-groups/${group.id}/members/${user.endUser.id}`),
       "put them in the group",
     );
-    people[team] = { invite: user.invitation.url };
+    people[team] = { invite: await endUserLink(user.invitation, `${team}@customer.example`) };
     ok(
       await asAda("POST", `${W}/rows/bills`, {
         rows: [1, 2, 3]

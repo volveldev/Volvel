@@ -1503,7 +1503,10 @@ describe("a trigger that is a form", () => {
   });
 
   test("a form can ask for a sign-in, and a script can be what it starts", async () => {
-    t.kernel.mail.deliver = async () => {};
+    const mailed: { to: string; text: string }[] = [];
+    t.kernel.mail.deliver = async (message) => {
+      mailed.push(message);
+    };
     for (const [path, kind, body] of [
       [
         "members-only",
@@ -1547,7 +1550,12 @@ describe("a trigger that is a form", () => {
       name: "Pat",
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const invitation = new URL(created.body.invitation.url);
+    // Mail is sent here, so the invitation went to Pat only, and is read from the mail.
+    expect(created.body.invitation).toMatchObject({ emailed: true, url: null });
+    const invitation = new URL(
+      /http\S+/.exec(mailed.find((one) => one.to === "pat@customer.example")?.text ?? "")?.[0] ??
+        "",
+    );
     expect(
       (
         await visitor.send("/portal/acme/set-password", {

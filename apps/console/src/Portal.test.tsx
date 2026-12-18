@@ -268,12 +268,12 @@ const wide = () =>
     removeEventListener: () => {},
   }));
 
-test("a link that was emailed says so, and the search is sent to the server", async () => {
+test("a link that was emailed says so and shows none, and the search is sent to the server", async () => {
   routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: null }];
   routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
     201,
     {
-      url: "https://apps.example.test/portal/acme/reset?token=def",
+      url: null,
       expiresAt: "2026-11-13T00:00:00.000Z",
       emailed: true,
     },
@@ -285,8 +285,9 @@ test("a link that was emailed says so, and the search is sent to the server", as
   expect(screen.queryByText("New invitation link")).toBeNull();
   fireEvent.click(await screen.findByText("Password reset link"));
   await waitFor(() =>
-    expect(screen.getByRole("dialog").textContent).toContain("It was also emailed to them."),
+    expect(screen.getByRole("dialog").textContent).toContain(`It was emailed to ${ada.email}.`),
   );
+  expect(screen.queryByText("Copy link")).toBeNull();
   expect(sent("POST")[0]?.body).toEqual({ purpose: "reset" });
 
   fireEvent.input(screen.getByLabelText("Find an end user"), { target: { value: "ada" } });

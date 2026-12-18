@@ -241,7 +241,7 @@ export const ERROR_CODES = {
     "The tenant's access changed after this access change was asked for",
     "It is no longer the change that was shown. Withdraw it and ask again.",
   ),
-  link_expired: code(410, "The link has been used or has run out", "Ask for a new one."),
+  link_expired: code(410, "The link was used, ran out or was ended", "Ask for a new one."),
 
   // Sign-in and domains.
   email_unproved: code(

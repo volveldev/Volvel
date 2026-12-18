@@ -11,9 +11,34 @@ export type SignInsEnded =
   | "gained_a_place";
 
 /**
+ * Locks the account's row until the transaction ends. Call it first, before anything changes where
+ * the account stands (a tenant or access at the instance gained or lost, a role given) or what can
+ * sign in as it. Using a password link locks the same row before it reads the link, so the two
+ * never interleave: either the link is used before the change, or it is checked after it. The
+ * account's row is locked before its links, in that order everywhere.
+ */
+export async function holdAccount(trx: Trx, memberId: string): Promise<void> {
+  await trx.selectFrom("member").select("id").where("id", "=", memberId).forUpdate().execute();
+}
+
+/**
+ * Removes the account's password links that were not used. A link was made for the account as it
+ * stood then: once it belongs to one more tenant or holds something at the instance, whoever made
+ * the link may no longer be the one to give a way into it. A link already used is kept, as a record.
+ */
+export async function endPasswordLinks(trx: Trx, memberId: string): Promise<void> {
+  await trx
+    .deleteFrom("member_password_token")
+    .where("member_id", "=", memberId)
+    .where("used_at", "is", null)
+    .execute();
+}
+
+/**
  * Ends what could sign in as an account before now: every session (the console's and the apps'),
  * the API keys that act as the person (a key of a service account belongs to its tenant, not to
- * a person, and is left alone), and their recovery codes. With `password`, the password too.
+ * a person, and is left alone), their recovery codes, and the password links not yet used. With
+ * `password`, the password too.
  * The product has no passkeys or other second factors.
  *
  * It is for the moments when someone who proved they own the account, or an operator, chooses
@@ -31,7 +56,9 @@ export async function endEarlierSignIns(
     alsoTenants?: readonly string[];
   } = {},
 ): Promise<{ apiKeys: number; recoveryCodes: number }> {
+  await holdAccount(trx, memberId);
   await endSessions(trx, memberId, { console: true });
+  await endPasswordLinks(trx, memberId);
   const keys = await trx
     .updateTable("api_key")
     .set({ revoked_at: new Date() })
@@ -204,6 +231,9 @@ async function holdsAWayInBesidesAPassword(trx: Trx, memberId: string): Promise<
  *
  * Where the account's password was chosen by the very principal adding it (`actor`; see
  * `member.password_set_by_*`), nothing is ended. Returns whether anything was ended.
+ *
+ * Whatever the account, proved or not, its password links not yet used are removed: they were
+ * made for the account as it stood before (see `endPasswordLinks`).
  */
 export async function startOverIfUnproved(
   trx: Trx,
@@ -212,6 +242,7 @@ export async function startOverIfUnproved(
   hadAPlace: boolean,
   actor?: Principal,
 ): Promise<boolean> {
+  await endPasswordLinks(trx, memberId);
   const member = await trx
     .selectFrom("member")
     .select(["proved_at", "password_set_by_type", "password_set_by_id"])

@@ -9,7 +9,7 @@ import { noMatch, SearchBox } from "../kit/SearchBox.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
-import { CopyButton, CreateDialog, when } from "../ListScreen.tsx";
+import { CopyButton, CreateDialog } from "../ListScreen.tsx";
 import { useUrlParam } from "../router.tsx";
 import { AttributesDialog } from "./Groups.tsx";
 import type { Framed } from "./Members.tsx";
@@ -32,7 +32,8 @@ interface EndUser {
   createdAt: string;
 }
 interface MadeLink {
-  url: string;
+  /** Null when the link was emailed to the person: then only they have it. */
+  url: string | null;
   expiresAt: string;
   emailed: boolean;
 }
@@ -114,7 +115,10 @@ function Status({ user }: { user: EndUser }) {
   return <StatePill state="active" />;
 }
 
-/** The one time a sign-in link is shown: whoever holds it chooses the account's password. */
+/**
+ * The one time a sign-in link is shown, where the instance sends no mail: whoever holds it chooses
+ * the account's password. Where it sends mail, the link went to the person and is not shown.
+ */
 function LinkDialog({ link, onClose }: { link: ShownLink | undefined; onClose: () => void }) {
   return (
     <Dialog
@@ -132,21 +136,32 @@ function LinkDialog({ link, onClose }: { link: ShownLink | undefined; onClose: (
     >
       {link ? (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-2 rounded-control border border-line bg-sunken p-3">
-            <code className="font-mono text-code break-all select-all">{link.url}</code>
-            <div>
-              <CopyButton value={link.url} label="Copy link" />
-            </div>
-          </div>
-          <p className="m-0">
-            {link.emailed
-              ? "It was also emailed to them."
-              : "This instance sends no mail, so pass the link on yourself."}{" "}
-            It works once, until {when(link.expiresAt)}. It is not shown again here: make a new one
-            if it is lost.
-          </p>
+          {link.url ? (
+            <>
+              <div className="flex flex-col gap-2 rounded-control border border-line bg-sunken p-3">
+                <code className="font-mono text-code break-all select-all">{link.url}</code>
+                <div>
+                  <CopyButton value={link.url} label="Copy link" />
+                </div>
+              </div>
+              <p className="m-0">
+                This instance sends no mail, so pass the link on yourself. It works once, until{" "}
+                <Time value={link.expiresAt} mode="stamp" zone />. It is not shown again here: make
+                a new one if it is lost.
+              </p>
+            </>
+          ) : (
+            <p className="m-0">
+              It was emailed to {link.email}. It works once, until{" "}
+              <Time value={link.expiresAt} mode="stamp" zone />. The link is not shown here.
+            </p>
+          )}
           <div className="flex justify-end">
-            <Button variant="primary" onClick={onClose}>
+            <Button
+              variant="primary"
+              {...(link.url ? {} : { "data-autofocus": "" })}
+              onClick={onClose}
+            >
               Done
             </Button>
           </div>

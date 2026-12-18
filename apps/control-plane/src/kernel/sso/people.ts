@@ -9,6 +9,7 @@ import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import {
   endSignInsOnFirstTie,
+  holdAccount,
   holdsAnyPlace,
   markProved,
   startOverIfUnproved,
@@ -379,6 +380,7 @@ async function ensureTenantMember(
       "The member exists but does not belong to this tenant, and the provider does not add people on first sign-in.",
     );
   }
+  await holdAccount(trx, memberId);
   const hadAPlace = await holdsAnyPlace(trx, memberId);
   await trx
     .insertInto("tenant_member")
@@ -421,6 +423,7 @@ export async function giveRole(
     .where("principal_id", "=", memberId)
     .where("role_id", "=", role.id);
   if (await held.executeTakeFirst()) return;
+  await holdAccount(trx, memberId);
   const id = newId();
   await trx
     .insertInto("binding")

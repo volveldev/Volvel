@@ -725,3 +725,42 @@ export const refusedToGive = (permission: string, place: Place = {}) =>
   forbiddenBecause(
     `You do not hold ${permission} ${place.resourceId ? "on that resource" : place.workspaceId ? "in that workspace" : "in this tenant"}, so you cannot give it. A role, and a binding to one, gives only what the person who makes it holds.`,
   );
+
+/**
+ * Whether the principal who made something (a link, say) may still do `permission` at `target`
+ * now: they still exist, are not turned off, and hold it. False for anyone else but a member or a
+ * service account.
+ */
+export async function makerMayStill(
+  db: Db | Trx,
+  maker: { type: string | null; id: string | null },
+  permission: string,
+  target: Target,
+): Promise<Principal | undefined> {
+  if (!maker.id) return undefined;
+  let principal: Principal;
+  if (maker.type === "member") {
+    const row = await db
+      .selectFrom("member")
+      .select("disabled_at")
+      .where("id", "=", maker.id)
+      .executeTakeFirst();
+    if (!row || row.disabled_at) return undefined;
+    principal = { type: "member", id: maker.id };
+  } else if (maker.type === "service_account") {
+    const row = await db
+      .selectFrom("service_account")
+      .select(["tenant_id", "disabled_at"])
+      .where("id", "=", maker.id)
+      .executeTakeFirst();
+    if (!row || row.disabled_at) return undefined;
+    principal = {
+      type: "service_account",
+      id: maker.id,
+      ...(row.tenant_id ? { tenantId: row.tenant_id } : {}),
+    };
+  } else {
+    return undefined;
+  }
+  return (await check(db, principal, permission, target)).allowed ? principal : undefined;
+}

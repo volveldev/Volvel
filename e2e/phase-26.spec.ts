@@ -1,5 +1,6 @@
 import { signInAs } from "./as.ts";
 import { fernhillRows, fernhillTenant } from "./fernhill.ts";
+import { endUserLink } from "./mail.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
 
 /**
@@ -223,7 +224,7 @@ test.beforeAll(async ({ browser }) => {
   const anonymous = await browser.newContext();
   const set = await anonymous.request.post(`/api/v1${T}/end-user-auth/passwords`, {
     data: {
-      token: new URL(made.invitation.url).searchParams.get("token"),
+      token: new URL(await endUserLink(made.invitation, STAFF)).searchParams.get("token"),
       password: PASSWORD,
     },
   });
