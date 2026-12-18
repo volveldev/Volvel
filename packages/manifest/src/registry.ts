@@ -257,8 +257,18 @@ export function validateJson(
   } catch (error) {
     // A pattern RE2 does not run, or a value too long for one: said in words, not run.
     if (error instanceof PatternError) return [{ path: prefix || "/", message: error.message }];
-    throw error;
+    if (own) throw error;
+    // A tenant's schema that does not compile, or a value nested too deeply for the check: the
+    // caller gets a problem to show, never an error of its own.
+    return [{ path: prefix || "/", message: uncheckable(error) }];
   }
+}
+
+/** What a check that could not be finished says, in words for the author of the schema. */
+function uncheckable(error: unknown): string {
+  if (error instanceof RangeError) return "is nested too deeply to be checked against the schema";
+  const message = error instanceof Error ? error.message : String(error);
+  return `could not be checked: the schema is not one that can be run (${message.replace(/^schema is invalid: /, "").slice(0, 200)})`;
 }
 
 /** Why a value is not a JSON Schema (draft 2020-12), in Ajv's words; nothing when it is one. */
@@ -269,6 +279,8 @@ export function jsonSchemaProblem(schema: unknown): string | undefined {
     new Ajv2020(OPTIONS).compile(schema as object);
     return undefined;
   } catch (error) {
-    return (error as Error).message.replace(/^schema is invalid: /, "");
+    if (error instanceof RangeError) return "the schema is nested too deeply to be read";
+    const message = error instanceof Error ? error.message : String(error);
+    return message.replace(/^schema is invalid: /, "");
   }
 }

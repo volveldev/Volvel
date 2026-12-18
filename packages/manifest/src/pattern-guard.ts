@@ -139,6 +139,144 @@ export function schemaProblem(schema: unknown): string | undefined {
       for (const item of Object.values(one)) pending.push(item);
     }
   }
+  return referenceProblem(schema);
+}
+
+/**
+ * Keywords whose schemas are run on the same value as the schema that holds them, and keywords
+ * whose schemas are run on a part of it (a property, an item) or never on their own (`$defs`).
+ * A `$ref` is run on the same value. A loop of the first kind never ends: `{"$ref": "#"}`, or
+ * `{"anyOf": [{"$ref": "#"}]}`, checks the same value again and again until the stack runs out.
+ * A loop that goes through the second kind ends with the value (a tree of items, for example).
+ */
+const SAME_ONE = ["not", "if", "then", "else"];
+const SAME_LIST = ["allOf", "anyOf", "oneOf"];
+const SAME_MAP = ["dependentSchemas", "dependencies"];
+const INTO_ONE = [
+  "additionalProperties",
+  "items",
+  "additionalItems",
+  "contains",
+  "propertyNames",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "contentSchema",
+];
+const INTO_LIST = ["prefixItems", "items"];
+const INTO_MAP = ["properties", "patternProperties", "$defs", "definitions"];
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The part of `root` a `$ref` of "#" or "#/a/b" names, or nothing when it names none. */
+function resolvePointer(root: unknown, ref: string): unknown {
+  if (ref === "" || ref === "#") return root;
+  let current: unknown = root;
+  for (const raw of ref.slice(2).split("/")) {
+    let key: string;
+    try {
+      key = decodeURIComponent(raw).replace(/~1/g, "/").replace(/~0/g, "~");
+    } catch {
+      return undefined;
+    }
+    if (typeof current !== "object" || current === null) return undefined;
+    if (!Object.hasOwn(current, key)) return undefined;
+    current = (current as Record<string, unknown>)[key];
+  }
+  return current;
+}
+
+/**
+ * Why the references in a tenant's schema are not run, or nothing. A `$ref` names a part of the
+ * same schema ("#", or "#/$defs/name"); `$dynamicRef` and `$recursiveRef` are not run, and `$id` is
+ * read only at the top, since one lower down changes what "#" names. A schema that refers back to
+ * itself before it goes into a property or an item is refused: checking a value against it never
+ * ends.
+ */
+function referenceProblem(root: unknown): string | undefined {
+  if (!isObject(root)) return undefined;
+  /** Each schema met, the pointer it was first met at, and the schemas run on the same value. */
+  const at = new Map<object, string>();
+  const same = new Map<object, object[]>();
+  const pending: Array<[Record<string, unknown>, string]> = [[root, ""]];
+  const visit = (value: unknown, pointer: string, list: object[] | undefined) => {
+    if (!isObject(value)) return;
+    list?.push(value);
+    if (!at.has(value)) {
+      at.set(value, pointer);
+      pending.push([value, pointer]);
+    }
+  };
+  at.set(root, "");
+  while (pending.length > 0) {
+    const [node, pointer] = pending.pop() as [Record<string, unknown>, string];
+    const here = pointer || "the top";
+    const sameHere: object[] = [];
+    same.set(node, sameHere);
+    for (const key of ["$dynamicRef", "$recursiveRef"])
+      if (Object.hasOwn(node, key))
+        return `not run: it uses ${key} (at ${here}), which Volvel does not run. Use $ref to a schema under $defs`;
+    if (node !== root && Object.hasOwn(node, "$id"))
+      return `not run: it has an $id below the top (at ${here}). $id is read only at the top of a schema`;
+    if (Object.hasOwn(node, "$ref")) {
+      const ref = node.$ref;
+      if (typeof ref === "string") {
+        if (ref !== "" && ref !== "#" && !ref.startsWith("#/"))
+          return `not run: its $ref "${ref.slice(0, 60)}" (at ${here}) does not name a part of the same schema. Use "#" or "#/$defs/<name>"`;
+        visit(resolvePointer(root, ref), ref.replace(/^#/, ""), sameHere);
+      }
+    }
+    for (const key of SAME_ONE)
+      if (Object.hasOwn(node, key)) visit(node[key], `${pointer}/${key}`, sameHere);
+    for (const key of SAME_LIST) {
+      const list = Object.hasOwn(node, key) ? node[key] : undefined;
+      if (Array.isArray(list))
+        list.forEach((item, i) => {
+          visit(item, `${pointer}/${key}/${i}`, sameHere);
+        });
+    }
+    for (const key of SAME_MAP) {
+      const map = Object.hasOwn(node, key) ? node[key] : undefined;
+      if (isObject(map))
+        for (const [name, item] of Object.entries(map))
+          visit(item, `${pointer}/${key}/${name}`, sameHere);
+    }
+    for (const key of INTO_ONE)
+      if (Object.hasOwn(node, key)) visit(node[key], `${pointer}/${key}`, undefined);
+    for (const key of INTO_LIST) {
+      const list = Object.hasOwn(node, key) ? node[key] : undefined;
+      if (Array.isArray(list))
+        list.forEach((item, i) => {
+          visit(item, `${pointer}/${key}/${i}`, undefined);
+        });
+    }
+    for (const key of INTO_MAP) {
+      const map = Object.hasOwn(node, key) ? node[key] : undefined;
+      if (isObject(map))
+        for (const [name, item] of Object.entries(map))
+          visit(item, `${pointer}/${key}/${name}`, undefined);
+    }
+  }
+  // A loop among the schemas run on the same value, found without recursion: 1 is on the path, 2 done.
+  const state = new Map<object, 1 | 2>();
+  for (const start of same.keys()) {
+    if (state.has(start)) continue;
+    const stack: Array<[object, number]> = [[start, 0]];
+    state.set(start, 1);
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1] as [object, number];
+      const next = same.get(top[0])?.[top[1]++];
+      if (next === undefined) {
+        state.set(top[0], 2);
+        stack.pop();
+      } else if (state.get(next) === 1) {
+        return `not run: it refers back to itself (at ${at.get(next) || "the top"}) before it goes into a property or an item, so checking a value against it would never end`;
+      } else if (!state.has(next)) {
+        state.set(next, 1);
+        stack.push([next, 0]);
+      }
+    }
+  }
   return undefined;
 }
 
