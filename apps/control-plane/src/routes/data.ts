@@ -688,7 +688,9 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         const asked = { ...parsed, pointed };
         const page = toRowsPage(
-          await withData(kernel, params.t, scope, (data) => findRows(data, entered.target, asked)),
+          await withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
+            findRows(data, entered.target, asked),
+          ),
         );
         const wanted = (query.expand ?? "")
           .split(",")
@@ -722,11 +724,15 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ? named
               : displayGuess(pointed.target.columns);
           if (!display) continue;
-          const found = await withData(kernel, params.t, pointed.scope, (data) =>
-            findRows(data, pointed.target, {
-              filter: { column: "id", op: "in", value: ids },
-              limit: 1000,
-            }),
+          const found = await withData(
+            kernel,
+            { tenantId: params.t, workspaceId: params.w },
+            pointed.scope,
+            (data) =>
+              findRows(data, pointed.target, {
+                filter: { column: "id", op: "in", value: ids },
+                limit: 1000,
+              }),
           );
           for (const row of found.items) {
             (expanded[name] as Record<string, unknown>)[String(row.id)] = row[display] ?? null;
@@ -797,10 +803,17 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // Both tables are read in one statement: the other table's rules are passed over only
         // where the caller may pass over them there too.
         const scope = pointed && !pointed.all ? { ...entered.scope, all: false } : entered.scope;
-        return columnValues(kernel, params.t, scope, entered.target, column, {
-          ...(query.search !== undefined ? { search: query.search } : {}),
-          ...(pointed ? { through: pointed.through } : {}),
-        });
+        return columnValues(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          scope,
+          entered.target,
+          column,
+          {
+            ...(query.search !== undefined ? { search: query.search } : {}),
+            ...(pointed ? { through: pointed.through } : {}),
+          },
+        );
       },
     );
 
@@ -835,7 +848,12 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         const entered = await enter(ctx, params, wildPath({ "*": query.table }), "read");
-        return columnCounts(kernel, params.t, entered.scope, entered.target);
+        return columnCounts(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          entered.scope,
+          entered.target,
+        );
       },
     );
 
@@ -905,7 +923,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           seen,
         );
         const asked = { ...parsed, pointed };
-        return withData(kernel, params.t, scope, (data) =>
+        return withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
           aggregateRows(data, entered.target, asked),
         );
       },
@@ -940,16 +958,20 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             : [body];
         if (rows.length === 0 || rows.length > 1000)
           throw badRequest("Send between 1 and 1,000 rows.");
-        const items = await withData(kernel, params.t, scope, (data) =>
-          insertRowsKeepingFiles(
-            kernel,
-            data,
-            { tenantId: params.t, id: params.w },
-            target,
-            rows,
-            scope,
-            ctx,
-          ),
+        const items = await withData(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          scope,
+          (data) =>
+            insertRowsKeepingFiles(
+              kernel,
+              data,
+              { tenantId: params.t, id: params.w },
+              target,
+              rows,
+              scope,
+              ctx,
+            ),
         );
         // Rows are business data, not configuration: they are not written to the audit log one by one.
         ctx.mutated = true;
@@ -992,7 +1014,9 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "read");
-        return withData(kernel, params.t, scope, (data) => getRow(data, target, params.id));
+        return withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
+          getRow(data, target, params.id),
+        );
       },
     );
 
@@ -1017,17 +1041,21 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        const row = await withData(kernel, params.t, scope, (data) =>
-          updateRowKeepingFiles(
-            kernel,
-            data,
-            { tenantId: params.t, id: params.w },
-            ctx.principal,
-            target,
-            params.id,
-            body,
-            ctx,
-          ),
+        const row = await withData(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          scope,
+          (data) =>
+            updateRowKeepingFiles(
+              kernel,
+              data,
+              { tenantId: params.t, id: params.w },
+              ctx.principal,
+              target,
+              params.id,
+              body,
+              ctx,
+            ),
         );
         ctx.mutated = true;
         await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
@@ -1074,7 +1102,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const asked = { ...parsed, pointed };
         const names = target.columns.map((column) => column.name);
         const pageOf = (after: unknown[] | undefined, offset: number, sent: number) =>
-          withData(kernel, params.t, scope, (data) =>
+          withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
             findRows(data, target, {
               ...asked,
               limit: Math.min(1000, CSV_CAP - sent),
@@ -1145,15 +1173,19 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        const done = await withData(kernel, params.t, scope, (data) =>
-          deleteRowsKeepingFiles(
-            kernel,
-            data,
-            { tenantId: params.t, id: params.w },
-            ctx.principal,
-            target,
-            body.ids,
-          ),
+        const done = await withData(
+          kernel,
+          { tenantId: params.t, workspaceId: params.w },
+          scope,
+          (data) =>
+            deleteRowsKeepingFiles(
+              kernel,
+              data,
+              { tenantId: params.t, id: params.w },
+              ctx.principal,
+              target,
+              body.ids,
+            ),
         );
         ctx.mutated = true;
         if (done.deleted.length > 0) {
@@ -1185,7 +1217,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }, reply) => {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        await withData(kernel, params.t, scope, (data) =>
+        await withData(kernel, { tenantId: params.t, workspaceId: params.w }, scope, (data) =>
           deleteRowKeepingFiles(
             kernel,
             data,

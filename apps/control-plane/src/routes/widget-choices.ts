@@ -172,7 +172,7 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const text = described.columns.find((one) => one.name === display)?.type === "text";
         // A name that is not text is searched here, over the first rows in its order.
         const scanned = search !== "" && !text;
-        const read = await withData(kernel, at.tenantId, scope, (data) =>
+        const read = await withData(kernel, at, scope, (data) =>
           findRows(data, described, {
             ...(search !== "" && text
               ? { filter: { column: display, op: "contains", value: search } }
@@ -196,7 +196,7 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           chosen.length === 0
             ? undefined
             : (
-                await withData(kernel, at.tenantId, scope, (data) =>
+                await withData(kernel, at, scope, (data) =>
                   findRows(data, described, {
                     filter: { column: "id", op: "in", value: chosen },
                     limit: chosen.length,

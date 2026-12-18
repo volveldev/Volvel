@@ -751,20 +751,31 @@ describe("row policies", () => {
     const target = await describeTable(data, dev, "orders");
     const scope = { principalId: carol.id, all: false };
     // No filter at all, as if the code that adds one had been forgotten.
-    const unfiltered = await withData(t.kernel, tenant, scope, (data) => findRows(data, target));
+    const unfiltered = await withData(
+      t.kernel,
+      { tenantId: tenant, workspaceId: dev },
+      scope,
+      (data) => findRows(data, target),
+    );
     expect(unfiltered.items.map((row) => row.number)).toEqual(["C-1"]);
     // Even SQL written by hand inside the request sees no more, and cannot touch the platform's tables.
-    const counted = await withData(t.kernel, tenant, scope, (data) =>
-      sql<{
-        n: string;
-      }>`select count(*) as n from ${sql.id(workspaceSchema(dev), "t_orders")}`.execute(data),
+    const counted = await withData(
+      t.kernel,
+      { tenantId: tenant, workspaceId: dev },
+      scope,
+      (data) =>
+        sql<{
+          n: string;
+        }>`select count(*) as n from ${sql.id(workspaceSchema(dev), "t_orders")}`.execute(data),
     );
     expect(counted.rows[0]?.n).toBe("1");
     await expect(
-      withData(t.kernel, tenant, scope, (data) => sql`select count(*) from member`.execute(data)),
+      withData(t.kernel, { tenantId: tenant, workspaceId: dev }, scope, (data) =>
+        sql`select count(*) from member`.execute(data),
+      ),
     ).rejects.toThrow(/permission denied|does not exist/);
     await expect(
-      withData(t.kernel, tenant, scope, (data) =>
+      withData(t.kernel, { tenantId: tenant, workspaceId: dev }, scope, (data) =>
         sql`update ${sql.id(workspaceSchema(dev), "t_orders")} set note = 'x'`
           .execute(data)
           .then((r) => r.numAffectedRows),
@@ -773,8 +784,11 @@ describe("row policies", () => {
     // Nobody stated: nothing is visible.
     expect(
       (
-        await withData(t.kernel, tenant, { principalId: null, all: false }, (rows) =>
-          findRows(rows, target),
+        await withData(
+          t.kernel,
+          { tenantId: tenant, workspaceId: dev },
+          { principalId: null, all: false },
+          (rows) => findRows(rows, target),
         )
       ).items,
     ).toEqual([]);
@@ -822,7 +836,7 @@ describe("row policies", () => {
     const owner = (await sql<{ who: string }>`select current_user as who`.execute(data)).rows[0]
       ?.who as string;
     const asked = <T>(run: Parameters<typeof withData<T>>[3]) =>
-      withData(t.kernel, tenant, scope, run);
+      withData(t.kernel, { tenantId: tenant, workspaceId: dev }, scope, run);
     const who = await asked((rows) =>
       sql<{
         current: string;
@@ -1992,9 +2006,9 @@ describe("a table whose stored row rules are not valid", () => {
     const store = await t.kernel.data.forTenant(tenant);
     const told: { name: string; reason: string }[] = [];
     expect(
-      await upgradePolicies(store.owner, store.role, (one, reason) =>
-        told.push({ name: one.name, reason }),
-      ),
+      await upgradePolicies(store.owner, store.role, {
+        refused: (one, reason) => told.push({ name: one.name, reason }),
+      }),
     ).toBe(1);
     expect(told).toEqual([{ name: "guarded", reason: expect.stringContaining("admits no rows") }]);
     expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(0);
@@ -2009,7 +2023,7 @@ describe("a table whose stored row rules are not valid", () => {
     expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(1);
     // Opened again, nothing is refused, and the deployed rules stay.
     const later: string[] = [];
-    await upgradePolicies(store.owner, store.role, (one) => later.push(one.name));
+    await upgradePolicies(store.owner, store.role, { refused: (one) => later.push(one.name) });
     expect(later).toEqual([]);
     expect((await alice.get(`${ws(workspace)}/rows/guarded`)).body.items).toHaveLength(1);
   });

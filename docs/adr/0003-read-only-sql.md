@@ -1,20 +1,21 @@
 # Decision 0003: read-only SQL over a workspace's tables
 
 Status: **accepted as proposed** 2026-11-18. The owner asked for phase 18 to be built through M9 without stopping here, so the open decisions at the end were taken as recommended, and each is the owner's to change. Built as M7 to M9 of phase 18, which records where this text and the code disagree.
-Date: 2026-11-18. Amended 2026-12-04 by decision 0012, section 7 (#411): "Views" and "Limits" now say what the code does. Amended 2026-12-06 (#518): section 1's rule for a function in `FROM` now says what the code does, and a function's column definition list is allowed; section 2 names the file the list is in.
+Date: 2026-11-18. Amended 2026-12-04 by decision 0012, section 7 (#411): "Views" and "Limits" now say what the code does. Amended 2026-12-06 (#518): section 1's rule for a function in `FROM` now says what the code does, and a function's column definition list is allowed; section 2 names the file the list is in. Amended 2026-12-17 by decision 0032 (#899): the claim also names a workspace and a tenant, and a sixth guard keeps each table's rows to its workspace.
 Prompted by: the owner's notes after phase 17. Dashboards read one table at a time, nothing can join two, and an analyst has no way to ask a question the row API was not built for.
 
 ## Summary
 
 Phase 4 ruled SQL out, in three places, for one reason: who is asking is told to the database by `set_config`, and whoever can run SQL can say they are someone else (`apps/control-plane/src/kernel/data/rows.ts:184`). That reason is sound and this record keeps it for the row API.
 
-It adds a second path, for questions only, behind five guards that each hold without the others:
+It adds a second path, for questions only, behind five guards that each hold without the others (a sixth was added by decision 0032):
 
 1. **The text is parsed by Postgres's own parser and rebuilt from the tree.** Only what the tree is found to contain reaches the database, never the text as typed.
 2. **Only one `SELECT`, over allowed relations, calling allowed functions.**
 3. **It reads views, not tables**: one view per table, named as the table is called, in a schema made for queries.
 4. **The caller needs `data:read` on every table the query names**, checked before it runs.
 5. **Who is asking is signed.** The row policies stop trusting a setting anyone can write and check a signature the data role cannot make. This guard also covers the row API.
+6. **Each table's rows are its workspace's** (decision 0032, amended 2026-12-17). The signed claim names the workspace and the tenant a request is for, and every table's policies let it through only when they are the table's own. This guard also covers the row API.
 
 ## Context
 

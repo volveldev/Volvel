@@ -1456,7 +1456,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
           );
           // Kept as the workspace keeps a row its own code writes: nothing says who the reader is.
           const scope = { principalId: null, all: true };
-          await withData(kernel, at.tenantId, scope, (data) =>
+          await withData(kernel, at, scope, (data) =>
             insertRows(
               data,
               target,

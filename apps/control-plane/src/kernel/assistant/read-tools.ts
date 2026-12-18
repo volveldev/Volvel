@@ -1326,11 +1326,15 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           );
           const display = entry.target.display;
           if (display) {
-            const pointed = await withData(kernel, workspace.tenantId, entry.scope, (data) =>
-              findRows(data, entry.target, {
-                filter: { column: "id", op: "in", value: unknown },
-                limit: unknown.length,
-              }),
+            const pointed = await withData(
+              kernel,
+              { tenantId: workspace.tenantId, workspaceId: workspace.id },
+              entry.scope,
+              (data) =>
+                findRows(data, entry.target, {
+                  filter: { column: "id", op: "in", value: unknown },
+                  limit: unknown.length,
+                }),
             );
             for (const one of pointed.items) {
               const shown = (redact(one) as Row)[display];
@@ -1423,13 +1427,17 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         }
         const { reader, target, scope, pointed } = await entered(workspace, table, input.filter);
         checkColumns(target, columns);
-        const found = await withData(kernel, workspace.tenantId, scope, (data) =>
-          findRows(data, target, {
-            ...(input.filter !== undefined ? { filter: input.filter } : {}),
-            pointed,
-            sort: strings(input.sort) ?? [],
-            limit,
-          }),
+        const found = await withData(
+          kernel,
+          { tenantId: workspace.tenantId, workspaceId: workspace.id },
+          scope,
+          (data) =>
+            findRows(data, target, {
+              ...(input.filter !== undefined ? { filter: input.filter } : {}),
+              pointed,
+              sort: strings(input.sort) ?? [],
+              limit,
+            }),
         );
         const picked = found.items.map((row) =>
           Object.fromEntries(
@@ -1521,8 +1529,11 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         }
         const { reader, target, scope, pointed } = await entered(workspace, table, input.filter);
         const asked = { ...query, pointed };
-        const totals = await withData(kernel, workspace.tenantId, scope, (data) =>
-          aggregateRows(data, target, asked),
+        const totals = await withData(
+          kernel,
+          { tenantId: workspace.tenantId, workspaceId: workspace.id },
+          scope,
+          (data) => aggregateRows(data, target, asked),
         );
         return fitList(
           {

@@ -243,7 +243,7 @@ describe("a row of nobody's, and a time in microseconds", () => {
     const seen = async (name: string, scope: object) =>
       withData(
         t.kernel,
-        tenant,
+        { tenantId: tenant, workspaceId: dev },
         scope as never,
         async (db) => (await findRows(db, await describeTable(data, dev, name))).items.length,
       );
@@ -298,7 +298,7 @@ describe("a row of nobody's, and a time in microseconds", () => {
       const target = await describeTable(data, dev, "events");
       const listed = await withData(
         t.kernel,
-        tenant,
+        { tenantId: tenant, workspaceId: dev },
         { principalId: null, all: true },
         async (db) => {
           const ids = new Set<unknown>();

@@ -243,4 +243,76 @@ describe("data stores", () => {
       await store.close();
     }
   });
+
+  test("a model's record of its write is kept only for the table its claim was signed to build", async () => {
+    const built = "0190a000-0000-7000-8000-000000000006";
+    const other = "0190a000-0000-7000-8000-000000000007";
+    for (const store of [
+      await openDataStore({ connectionString: dedicatedDb.connectionString, secret }),
+      await database.openDataStore(secret),
+    ]) {
+      const claim = store.sign(
+        JSON.stringify({ workspace: built, build: built, exp: Math.floor(Date.now() / 1000) + 60 }),
+      );
+      const record = (table: string) =>
+        store.rows.transaction().execute(async (trx) => {
+          await sql`select set_config('app.claim', ${claim}, true)`.execute(trx);
+          await sql`insert into data_model_write (model_run_id, table_id) values (gen_random_uuid(), ${table})`.execute(
+            trx,
+          );
+        });
+      try {
+        await record(built);
+        await expect(record(other)).rejects.toThrow(/row-level security/);
+        // Without a claim, nothing is recorded.
+        await expect(
+          sql`insert into data_model_write (model_run_id, table_id) values (gen_random_uuid(), ${built})`.execute(
+            store.rows,
+          ),
+        ).rejects.toThrow(/row-level security/);
+        // The owner reads every record, as the platform does after a lost write.
+        const kept = await sql<{ table_id: string }>`
+          select table_id from data_model_write
+        `.execute(store.owner);
+        expect(kept.rows.map((row) => row.table_id)).toEqual([built]);
+      } finally {
+        await sql`delete from data_model_write`.execute(store.owner);
+        await store.close();
+      }
+    }
+  });
+
+  test("the data role may call only the functions of rules that check the claim's workspace", async () => {
+    const schema = "ws_0190a0000000700080000000000000aa";
+    const first = await openDataStore({ connectionString: dedicatedDb.connectionString, secret });
+    try {
+      await sql
+        .raw(`
+        create schema ${schema};
+        create function ${schema}.rr_checked() returns setof uuid language sql stable
+          as $rr$ select null::uuid where ((select vx.claim()) ->> 'workspace') = '0190a000-0000-7000-8000-0000000000aa' $rr$;
+        create function ${schema}.rr_unchecked() returns setof uuid language sql stable
+          as $rr$ select null::uuid $rr$;
+        revoke all on function ${schema}.rr_checked() from public;
+        revoke all on function ${schema}.rr_unchecked() from public;
+      `)
+        .execute(first.owner);
+    } finally {
+      await first.close();
+    }
+    const store = await openDataStore({ connectionString: dedicatedDb.connectionString, secret });
+    try {
+      const may = async (name: string) =>
+        (
+          await sql<{ ok: boolean }>`
+            select has_function_privilege(${store.role}, ${`${schema}.${name}()`}, 'execute') as ok
+          `.execute(store.owner)
+        ).rows[0]?.ok;
+      expect(await may("rr_checked")).toBe(true);
+      expect(await may("rr_unchecked")).toBe(false);
+    } finally {
+      await sql.raw(`drop schema ${schema} cascade`).execute(store.owner);
+      await store.close();
+    }
+  });
 });

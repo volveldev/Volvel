@@ -1412,7 +1412,7 @@ async function historyRefusals(
 
 /**
  * The write, in one transaction on the model pool, as the data role under a claim that reads
- * every row and writes only this table (decision 0012 §4). Rolled back by any `RunStopped`.
+ * every row of its workspace and writes only this table (decision 0012 §4, decision 0032). Rolled back by any `RunStopped`.
  */
 async function write(
   kernel: Kernel,
@@ -1426,6 +1426,9 @@ async function write(
   const claim = () =>
     store.sign(
       JSON.stringify({
+        // Its own workspace's tables only (decision 0032), as every claim.
+        tenant: plan.tenantId,
+        workspace: plan.workspaceId,
         principal: "",
         all: true,
         groups: [],

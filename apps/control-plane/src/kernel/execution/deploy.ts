@@ -25,6 +25,7 @@ import {
   checkRulePaths,
   loadCatalog,
   reconcileReferences,
+  upgradeWorkspacePolicies,
   workspaceSchema,
 } from "../data/apply.js";
 import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
@@ -1116,6 +1117,9 @@ export async function deployBundle(
   await reconcileReferences(data, workspace.id, true);
   // And a rule that reads a column through a reference finds it.
   await checkRulePaths(data, dataStore.role, workspace.id);
+  // A table whose policy the upgrade left, because it was in use, is brought up to date now
+  // (decision 0032).
+  await upgradeWorkspacePolicies(data, dataStore.role, workspace.id);
   const dataAfter = await loadCatalog(data, workspace.id);
   summary.data = describeChanges(dataBefore, dataAfter);
   summary.cautions = await retiredData(data, workspace.id, dataBefore, dataAfter);

@@ -12,6 +12,7 @@ import {
 } from "@volvel/db";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
+import { inWorkspace } from "./apply.js";
 
 /**
  * Bulk landing (decision 0016, #515): how a worker hands the platform many rows for one model run.
@@ -175,9 +176,11 @@ export async function openLanding(
       // Only a write of this table reads it (decision 0016 §2): a script, a person or another
       // model's run, all on the same data role, read nothing from it.
       await sql`alter table ${table} enable row level security`.execute(trx);
-      // DDL takes no bound parameter: the catalog ID was checked to be a UUID above.
+      // DDL takes no bound parameter: the catalog ID was checked to be a UUID above. Read only
+      // in the run's own workspace, as every workspace table is (decision 0032).
       const build = sql.lit(target.table.id);
-      await sql`create policy rows_read on ${table} for select to ${role} using ((select vx.claim()) ->> 'build' = ${build})`.execute(
+      const here = inWorkspace({ tenantId: run.tenant_id, workspaceId: run.workspace_id });
+      await sql`create policy rows_read on ${table} for select to ${role} using (${here} and (select vx.claim()) ->> 'build' = ${build})`.execute(
         trx,
       );
       await sql`grant select on ${table} to ${role}`.execute(trx);

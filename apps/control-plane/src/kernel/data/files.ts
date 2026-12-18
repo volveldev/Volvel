@@ -208,11 +208,15 @@ export async function mayReadFile(
     const scope = await scopeFor(kernel, workspace.tenantId, principal, everything);
     const store = await kernel.data.forTenant(workspace.tenantId);
     const target = await describeTable(store.owner, workspace.id, column.tableName);
-    const found = await withData(kernel, workspace.tenantId, scope, (data) =>
-      findRows(data, target, {
-        filter: { column: column.columnName, op: "eq", value: file.id },
-        limit: 1,
-      }),
+    const found = await withData(
+      kernel,
+      { tenantId: workspace.tenantId, workspaceId: workspace.id },
+      scope,
+      (data) =>
+        findRows(data, target, {
+          filter: { column: column.columnName, op: "eq", value: file.id },
+          limit: 1,
+        }),
     );
     if (found.items.length > 0) return true;
   }

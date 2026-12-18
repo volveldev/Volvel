@@ -588,7 +588,7 @@ export async function readWidget(
         ctx.principal,
         await ctx.allowed("data_all:read", where),
       );
-      const read = await withData(kernel, tenantId, pointedScope, (data) =>
+      const read = await withData(kernel, at, pointedScope, (data) =>
         findRows(data, described, { filter: { column: "id", op: "in", value: ids }, limit: 200 }),
       );
       const keep = (name: string, id: unknown, value: unknown) => {
