@@ -278,6 +278,21 @@ test("#892 an instance served over https asks the browser to come back only over
       });
       expect(answer.headers["strict-transport-security"], url).toBe("max-age=31536000");
     }
+    // A hostname a tenant registered for an app is the tenant's: the instance does not pin it.
+    other.app.kernel.hosts.domain = async (hostname: string) => ({
+      id: "d",
+      tenantId: "t",
+      workspaceId: "w",
+      appPath: "shop",
+      hostname,
+    });
+    const theirs = await other.app.inject({
+      method: "GET",
+      url: "/api/v1/nothing-here",
+      headers: { host: "shop.example.org" },
+    });
+    expect(theirs.headers["strict-transport-security"]).toBeUndefined();
+    expect(theirs.headers["x-content-type-options"]).toBe("nosniff");
   } finally {
     await other.stop();
   }

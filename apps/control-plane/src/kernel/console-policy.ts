@@ -6,7 +6,6 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import type { Config } from "../config.js";
-import { hostnameOf } from "./apps/hosts.js";
 import { MemoryLimiter } from "./apps/limit.js";
 import { access } from "./http.js";
 import type { Kernel } from "./kernel.js";
@@ -75,13 +74,12 @@ export function withNonce(html: string, nonce: string): string {
 }
 
 /** The headers every answer of the control plane carries, unless the route set its own. */
-function standardHeaders(reply: FastifyReply, https: boolean, own: boolean) {
+function standardHeaders(reply: FastifyReply, httpsHere: boolean) {
   if (reply.getHeader("x-content-type-options") === undefined)
     reply.header("x-content-type-options", "nosniff");
   if (reply.getHeader("referrer-policy") === undefined)
     reply.header("referrer-policy", "strict-origin-when-cross-origin");
-  // Only on the instance's own addresses: a hostname a tenant registered for an app is theirs.
-  if (https && own && reply.getHeader("strict-transport-security") === undefined)
+  if (httpsHere && reply.getHeader("strict-transport-security") === undefined)
     reply.header("strict-transport-security", "max-age=31536000");
 }
 
@@ -119,7 +117,14 @@ export function installSecurityHeaders(app: FastifyInstance, kernel: Kernel): vo
   const https = kernel.config.publicUrl.startsWith("https:");
   const frames = consoleFrames(kernel);
   app.addHook("onSend", async (request, reply, payload) => {
-    standardHeaders(reply, https, kernel.hosts.isOwn(hostnameOf(request.host)));
+    // Only on the instance's own addresses: a hostname a tenant registered for an app is theirs.
+    const own =
+      https &&
+      (await kernel.hosts.place(request).then(
+        (place) => place.kind !== "domain",
+        () => false,
+      ));
+    standardHeaders(reply, own);
     if (
       String(reply.getHeader("content-type") ?? "").startsWith("text/html") &&
       reply.getHeader("content-security-policy") === undefined
