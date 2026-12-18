@@ -377,6 +377,23 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
  * (decision 0026 §5), against stand-in tables in `pg_temp`.
  */
 export async function describeSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
+  // Its names are read as a query's are when it runs (run.ts): Postgres's own functions only, not
+  // another schema's of the same name. The transaction's search path is put back after.
+  const before = await sql<{ path: string }>`select current_setting('search_path') as path`.execute(
+    trx,
+  );
+  await sql`select set_config('search_path', 'pg_catalog', true)`.execute(trx);
+  try {
+    return await describedSelect(trx, select);
+  } finally {
+    // When the SELECT is refused the transaction is over, and its setting goes with it.
+    await sql`select set_config('search_path', ${before.rows[0]?.path ?? ""}, true)`
+      .execute(trx)
+      .catch(() => {});
+  }
+}
+
+async function describedSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
   await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
   // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
   await trx.executeQuery(
