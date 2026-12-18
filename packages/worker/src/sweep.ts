@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -11,8 +11,58 @@ import { join } from "node:path";
  * given again. The worker host runs as root, which may do both.
  */
 
-/** The places every user may write, where a worker's user may leave something. */
-export const SHARED_PLACES = ["/tmp", "/var/tmp", "/dev/shm"];
+/**
+ * The places every user may write, where a worker's user may leave something: the image's
+ * (`/tmp`, `/var/tmp`, `/run/lock` and its other name `/var/lock`) and those the container runtime
+ * adds (`/dev/shm`, and `/dev/mqueue` for POSIX message queues). The worker host's start script
+ * closes the same list (`places` in deploy/image/volvel-worker-host), and the image's build fails
+ * when it has another.
+ */
+export const SHARED_PLACES = [
+  "/tmp",
+  "/var/tmp",
+  "/run/lock",
+  "/var/lock",
+  "/dev/shm",
+  "/dev/mqueue",
+];
+
+/** System V shared memory, message queues and semaphores: they outlive the process that made them. */
+const SYSV_KINDS = [
+  { file: "shm", flag: "-m" },
+  { file: "msg", flag: "-q" },
+  { file: "sem", flag: "-s" },
+] as const;
+
+/** The System V objects whose owner or creator is `uid`, as `kind id`. */
+export function sysvObjectsOf(uid: number, root = "/proc/sysvipc"): string[] {
+  const found: string[] = [];
+  for (const { file } of SYSV_KINDS) {
+    let text: string;
+    try {
+      text = readFileSync(join(root, file), "utf8");
+    } catch {
+      continue;
+    }
+    const [head, ...rows] = text.trim().split("\n");
+    const columns = (head ?? "").trim().split(/\s+/);
+    const at = (name: string) => columns.indexOf(name);
+    for (const row of rows) {
+      const cells = row.trim().split(/\s+/);
+      const id = cells[at(file === "msg" ? "msqid" : file === "sem" ? "semid" : "shmid")];
+      if (id === undefined) continue;
+      // A segment already removed (SHM_DEST, 01000 in its mode) goes when its last process lets go,
+      // and cannot be removed again. Linux still lets a process that knows its id attach it
+      // until then, but no worker can: workers are refused every System V call.
+      if (file === "shm" && (Number.parseInt(cells[at("perms")] ?? "0", 8) & 0o1000) !== 0)
+        continue;
+      if (Number(cells[at("uid")]) === uid || Number(cells[at("cuid")]) === uid) {
+        found.push(`${file} ${id}`);
+      }
+    }
+  }
+  return found;
+}
 
 /** The processes whose real or effective user is `uid`. */
 export function processesOf(uid: number, proc = "/proc"): number[] {
@@ -44,6 +94,8 @@ export interface SweepResult {
   removed: string[];
   /** Processes still there after every try: the user is not safe to hand on. */
   left: number[];
+  /** System V objects of the user still there after the sweep: the user is not safe to hand on. */
+  objectsLeft?: string[];
 }
 
 /**
@@ -53,7 +105,18 @@ export interface SweepResult {
  */
 export function sweepUser(
   user: { uid: number; gid: number },
-  options: { places?: string[]; proc?: string; tries?: number } = {},
+  options: {
+    places?: string[];
+    proc?: string;
+    sysvipc?: string;
+    tries?: number;
+    /**
+     * The program workers are started through (`volvel-confine`). The process that sends the
+     * signal as the user is started through it too: a process of the user left alive could
+     * otherwise take it over, and with it a process of the user without the workers' limits.
+     */
+    confine?: string;
+  } = {},
 ): SweepResult {
   let killed = 0;
   let left = processesOf(user.uid, options.proc);
@@ -64,7 +127,9 @@ export function sweepUser(
         process.kill(pid, "SIGKILL");
       } catch {}
     }
-    spawnSync(process.execPath, ["-e", "try { process.kill(-1, 'SIGKILL') } catch {}"], {
+    const killer = [process.execPath, "-e", "try { process.kill(-1, 'SIGKILL') } catch {}"];
+    const [command, ...args] = options.confine ? [options.confine, ...killer] : killer;
+    spawnSync(command as string, args, {
       uid: user.uid,
       gid: user.gid,
       stdio: "ignore",
@@ -75,7 +140,16 @@ export function sweepUser(
     left = processesOf(user.uid, options.proc);
   }
   const removed: string[] = [];
+  // A place with two names (/var/lock is /run/lock) is emptied once.
+  const seen = new Set<string>();
   for (const place of options.places ?? SHARED_PLACES) {
+    try {
+      const real = realpathSync(place);
+      if (seen.has(real)) continue;
+      seen.add(real);
+    } catch {
+      continue;
+    }
     let names: string[] = [];
     try {
       names = readdirSync(place);
@@ -91,5 +165,24 @@ export function sweepUser(
       } catch {}
     }
   }
-  return { killed, removed, left };
+  // System V objects are removed by their owner or creator, so as the user itself: the host has
+  // no right to remove another user's. Only once no process of the user is left, as ipcrm runs
+  // without the workers' limits (it needs the System V calls they refuse).
+  let objectsLeft = sysvObjectsOf(user.uid, options.sysvipc);
+  if (objectsLeft.length > 0 && left.length === 0) {
+    for (const object of objectsLeft) {
+      const [file, id] = object.split(" ");
+      const flag = SYSV_KINDS.find((kind) => kind.file === file)?.flag as string;
+      spawnSync("ipcrm", [flag, id as string], {
+        uid: user.uid,
+        gid: user.gid,
+        stdio: "ignore",
+        timeout: 5000,
+      });
+    }
+    const before = objectsLeft;
+    objectsLeft = sysvObjectsOf(user.uid, options.sysvipc);
+    for (const object of before) if (!objectsLeft.includes(object)) removed.push(object);
+  }
+  return { killed, removed, left, objectsLeft };
 }

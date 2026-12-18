@@ -131,6 +131,14 @@ services:
     user: "0:0"
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL, NET_ADMIN]
+    # Kernel limits for this container alone: no System V shared memory, message queues or
+    # semaphores for workers to share, and no port below 1024 for a worker's script to take, such
+    # as a name server's.
+    sysctls:
+      kernel.shmmni: 0
+      kernel.msgmni: 0
+      kernel.sem: "250 32000 32 0"
+      net.ipv4.ip_unprivileged_port_start: 1024
     # The host asks each worker to finish for up to 30 seconds, then ends it, then gives up after 10 more.
     stop_grace_period: 60s
     environment:

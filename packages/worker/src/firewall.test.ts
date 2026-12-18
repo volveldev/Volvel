@@ -52,6 +52,7 @@ async function run(args: string[], env: Record<string, string>) {
       VOLVEL_RESOLV_CONF: join(dir, "resolv.conf"),
       VOLVEL_FIREWALL_FILE: join(dir, "rules.nft"),
       VOLVEL_FIREWALL_REFRESH: "0",
+      VOLVEL_FIB_TRIE: join(dir, "no-fib-trie"),
       ...env,
     },
     encoding: "utf8",
@@ -71,17 +72,31 @@ const filled = (rules: string) => {
     (one[2] as string).split(", ").map((address) => `${one[1]}: ${address}`),
   );
 };
-const accepted = (rules: string) => filled(rules).map((one) => one.split(": ")[1] as string);
+/** The addresses workers are let reach: every set but this machine's own, which are refused. */
+const accepted = (rules: string) =>
+  filled(rules)
+    .filter((one) => !one.startsWith("own"))
+    .map((one) => one.split(": ")[1] as string);
+/** The rules of the workers' chain, one a line, in order. */
+const chain = (rules: string) => {
+  const from = rules.indexOf("  chain workers {");
+  return rules
+    .slice(from, rules.indexOf("\n  }", from))
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim());
+};
 
 describe("the worker host's firewall rules", () => {
   test("a control plane given with --url, with an IPv6-only name, and an IPv6 name server are accepted (HOST-06)", async () => {
     const { status, rules, started } = await run(["--url", "http://app.internal:8080"], {});
     expect(status).toBe(0);
-    // The control plane on its port alone, a name server on 53 alone (on Fly its address also
-    // serves the machines API), and Docker's loopback name server on any port, as Docker rewrites it.
+    // The control plane on its port alone, and each name server on 53 alone (on Fly its address
+    // also serves the machines API).
     expect(filled(rules).sort()).toEqual([
-      "allow4: 127.0.0.11",
       "dns6: fdaa::3",
+      "local4: 127.0.0.11",
+      "own4: 10.9.9.9",
       "plane6: fdaa:0:1::5",
     ]);
     expect(rules).toContain("ip6 daddr @plane6 tcp dport 8080 accept");
@@ -92,7 +107,7 @@ describe("the worker host's firewall rules", () => {
     expect(rules).not.toContain("!=");
     const workers = rules.slice(rules.indexOf("chain workers"));
     // Accepted before the private ranges are refused, or the refusal wins.
-    expect(workers.lastIndexOf(" accept")).toBeLessThan(workers.indexOf(" reject"));
+    expect(workers.indexOf("@allow6 accept")).toBeLessThan(workers.indexOf("fc00::/7"));
     expect(rules).toMatch(/ip6 daddr \{[^}]*fc00::\/7[^}]*\} reject/);
     expect(rules).toMatch(/ip daddr \{[^}]*169\.254\.0\.0\/16[^}]*\} reject/);
     // A table a start before this one left is replaced, not added to.
@@ -117,6 +132,128 @@ describe("the worker host's firewall rules", () => {
       expect.arrayContaining(["10.1.0.0/16", "192.168.9.9", "fd12::/48"]),
     );
     expect(rules).not.toContain("10.99.0.0");
+  });
+
+  test("a worker reaches a name server on this machine only on port 53, by where it first sent the connection", async () => {
+    const { rules } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    const lines = chain(rules);
+    // Docker's name server shares 127.0.0.11 with everything that listens on every address of
+    // the worker host. It is open on port 53 alone, as the connection was first sent, and only
+    // when Docker moved it: Docker moves the port before these rules see the packet.
+    expect(lines).toContain(
+      "meta nfproto ipv4 meta l4proto { tcp, udp } ct status dnat ct original ip daddr @local4 ct original proto-dst 53 accept",
+    );
+    // No set a worker reaches on every port holds a loopback address.
+    expect(filled(rules).filter((one) => /^(allow|plane|dns)/.test(one))).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/: (127\.|::1)/)]),
+    );
+    // Every rule that accepts on every port comes after loopback, link-local and this machine's own
+    // addresses are refused.
+    const firstOpen = lines.findIndex((line) => /@allow[46] accept/.test(line));
+    for (const refused of [
+      "fib daddr type { local, broadcast, multicast, anycast } reject",
+      "ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } reject",
+      "ip6 daddr { ::/127, fe80::/10, ff00::/8, ::ffff:0:0/96 } reject",
+      "ip daddr @own4 reject",
+      "ip6 daddr @own6 reject",
+    ]) {
+      expect(lines.indexOf(refused)).toBeGreaterThan(-1);
+      expect(lines.indexOf(refused)).toBeLessThan(firstOpen);
+    }
+    // And every accept before them names a port.
+    for (const line of lines.slice(0, firstOpen)) {
+      if (line.endsWith(" accept")) expect(line).toMatch(/(dport \d+|proto-dst 53) accept$/);
+    }
+  });
+
+  test("a name server on this machine that Docker does not move is refused to workers, and said; with none, nothing needs connection tracking", async () => {
+    await writeFile(join(dir, "resolv.conf"), "nameserver ::1\nnameserver 127.0.0.53\n");
+    const loopback = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(loopback.status).toBe(0);
+    expect(filled(loopback.rules).filter((one) => /: (::1|127\.0\.0\.53)$/.test(one))).toEqual([]);
+    expect(loopback.output).toContain(
+      "the name server ::1 is on this machine, and workers are refused it",
+    );
+    expect(loopback.output).toContain(
+      "the name server 127.0.0.53 is on this machine, and workers are refused it",
+    );
+    expect(loopback.rules).not.toContain(" ct ");
+    await rm(join(dir, "loaded"));
+    await writeFile(join(dir, "resolv.conf"), "nameserver fdaa::3\n");
+    const without = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(without.status).toBe(0);
+    expect(without.rules).not.toContain(" ct ");
+  });
+
+  test("on a kernel without fib, this machine's own and broadcast addresses come from its routing table, and the host says so", async () => {
+    // An nft that refuses a table with fib in it, as a kernel without nft_fib does.
+    await stub(
+      "nft",
+      `case "$1 $2" in
+  "list tables") exit 0 ;;
+  "-f "*) if grep -q " fib " "$2"; then echo "Error: Could not process rule: No such file or directory" >&2; exit 1; fi; cat "$2" >> "${dir}/loaded" ;;
+  "list table") cat "${dir}/loaded" 2>/dev/null ;;
+esac`,
+    );
+    await writeFile(
+      join(dir, "fib_trie"),
+      `Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 0.0.0.0
+        /0 universe UNICAST
+     +-- 172.22.0.0/16 2 0 2
+        +-- 172.22.0.0/30 2 0 2
+           |-- 172.22.0.0
+              /16 link UNICAST
+           |-- 172.22.0.2
+              /32 host LOCAL
+        |-- 172.22.255.255
+           /32 link BROADCAST
+`,
+    );
+    const { status, rules, output } = await run([], {
+      VOLVEL_URL: "http://control-plane:8080",
+      VOLVEL_FIB_TRIE: join(dir, "fib_trie"),
+      WORKER_EGRESS_ALLOW: "172.22.0.0/16",
+    });
+    expect(status).toBe(0);
+    expect(output).toContain("the kernel refused the firewall's fib match");
+    expect(chain(rules)).not.toContain(
+      "fib daddr type { local, broadcast, multicast, anycast } reject",
+    );
+    expect(filled(rules)).toEqual(
+      expect.arrayContaining(["own4: 172.22.0.2", "own4: 172.22.255.255", "allow4: 172.22.0.0/16"]),
+    );
+    // The limited broadcast address and multicast stay refused, whatever the list opens.
+    expect(chain(rules)).toContain(
+      "ip daddr { 0.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } reject",
+    );
+  });
+
+  test("WORKER_EGRESS_ALLOW never opens loopback, link-local or this machine's own addresses", async () => {
+    const { rules } = await run([], {
+      VOLVEL_URL: "http://control-plane:8080",
+      // The machine's own address is 10.9.9.9 (hostname, above).
+      WORKER_EGRESS_ALLOW: "0.0.0.0/0, 10.0.0.0/8, ::/0",
+    });
+    const lines = chain(rules);
+    expect(filled(rules)).toContain("own4: 10.9.9.9");
+    const open4 = lines.indexOf("ip daddr @allow4 accept");
+    expect(lines.indexOf("ip daddr @own4 reject")).toBeLessThan(open4);
+    // Broadcast and multicast too, of any network the list covers.
+    expect(lines).toContain("fib daddr type { local, broadcast, multicast, anycast } reject");
+    expect(
+      lines.indexOf("fib daddr type { local, broadcast, multicast, anycast } reject"),
+    ).toBeLessThan(open4);
+    expect(
+      lines.findIndex((line) => line.includes("127.0.0.0/8") && line.endsWith("reject")),
+    ).toBeLessThan(open4);
+    expect(
+      lines.findIndex((line) => line.includes("169.254.0.0/16") && line.endsWith("reject")),
+    ).toBeLessThan(open4);
+    expect(
+      lines.findIndex((line) => line.includes("fe80::/10") && line.endsWith("reject")),
+    ).toBeLessThan(lines.indexOf("ip6 daddr @allow6 accept"));
   });
 
   test("rules that cannot be loaded stop the host: no worker starts without them (#29)", async () => {

@@ -45,6 +45,17 @@ describe("volvel-worker-host's settings", () => {
     );
   });
 
+  test("without the program that confines workers, the host says so and starts no worker", () => {
+    const result = run(["--url", "http://127.0.0.1:1"], {
+      VOLVEL_CONFINE: "/nonexistent/volvel-confine",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      "no worker is started: the program that confines workers could not be run, or its limits did not hold",
+    );
+    expect(result.stdout).not.toContain("worker host started");
+  });
+
   test("MANAGED_WORKERS_MAX is read, and checked, as the instance's setting of that name is (HOST-20)", () => {
     const result = run(["--url", "http://127.0.0.1:1"], { MANAGED_WORKERS_MAX: "0" });
     expect(result.status).toBe(2);

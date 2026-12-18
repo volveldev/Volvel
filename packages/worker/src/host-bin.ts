@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { WorkerHost } from "./host.js";
 import { SlotReach } from "./reach.js";
@@ -117,11 +118,33 @@ try {
   process.exit(2);
 }
 
+// Every worker is started through volvel-confine (deploy/image/volvel-confine.c): no unix socket
+// made with socket(), and no System V IPC, for the worker and the scripts it runs. It is tried
+// first, and without it no worker starts.
+const confine = setting("VOLVEL_CONFINE") ?? "/usr/local/bin/volvel-confine";
+const checked = spawnSync(confine, ["--check"], { encoding: "utf8", timeout: 10_000 });
+if (checked.error || checked.status !== 0) {
+  log(
+    "error",
+    "no worker is started: the program that confines workers could not be run, or its limits did not hold",
+    {
+      confine,
+      error:
+        checked.error?.message ??
+        (checked.stderr || checked.stdout || `exit ${checked.status}`).trim(),
+      hint: "run the worker host from Volvel's image, or set VOLVEL_CONFINE to where volvel-confine is",
+    },
+  );
+  process.exit(1);
+}
+log("info", "workers are confined", { confine, check: checked.stdout.trim() });
+
 const host = new WorkerHost({
   url,
   token,
   user,
   reach,
+  confine,
   ...(maxWorkers ? { maxWorkers } : {}),
   ...(slots ? { runSlots: slots } : {}),
   ...(floor !== undefined ? { memoryFloorMb: floor } : {}),
