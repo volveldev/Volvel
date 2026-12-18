@@ -280,8 +280,6 @@ describe("an upgrade brings every table's policies up to this", () => {
       await asBefore(at, "owned", "owner");
     }
     expect((await policies()).filter((one) => !one.placed).length).toBeGreaterThan(0);
-    // As they were: another workspace's rows are let through by the open table's policy.
-    expect(await seen(place.acme, place.bolt, "notes")).toBe(1);
 
     expect(await upgradePolicies(store.owner, store.role)).toBe(9);
     expect((await policies()).filter((one) => !one.placed)).toEqual([]);

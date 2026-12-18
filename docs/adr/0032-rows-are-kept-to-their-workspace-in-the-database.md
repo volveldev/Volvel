@@ -8,17 +8,16 @@ Builds on: decisions 0003 (read-only SQL and the signed claim), 0012 §4 (a mode
 
 ## Summary
 
-Rows are read and written as one data role for each database. The role owns nothing, so every table's row policy applies to it, and the policy reads who is asking from a signed claim (decision 0003, section 5). Until now the claim said who is asking and not where. The data role may use every workspace's schema in its database, and a table with no row rules had a policy that let every row through. Which workspace a request reached was decided above the database, by the routes and the query path.
+Rows are read and written as one data role for each database. The role owns nothing, so every table's row policy applies to it, and the policy reads who is asking from a signed claim (decision 0003, section 5). The routes and the query path decide which workspace a request is for.
 
-Now the database keeps each workspace's rows to that workspace's requests too. The claim names the workspace and the tenant a request is for, and every policy the platform makes on a workspace table lets a request through only when the claim names the table's own workspace and tenant, beside what the table's own rules say. A claim that names another workspace, or none, reads no row and writes none.
+The database keeps each workspace's rows to that workspace's requests too. The claim names the workspace and the tenant a request is for, and every policy the platform makes on a workspace table lets a request through only when the claim names the table's own workspace and tenant, beside what the table's own rules say. A claim that names another workspace, or none, reads no row and writes none.
 
 ## Context
 
 | Fact | Where |
 | --- | --- |
-| The data role may select, insert, update and delete on every table of every `ws_<workspace>` schema of its database | `packages/db/src/datastore.ts`, `setUp` |
-| A table with no row rules ("open") had the policy `using (true) with check (true)` | `apps/control-plane/src/kernel/data/apply.ts`, `setPolicy` |
-| The claim held `principal`, `all`, `groups`, `attrs`, `exp`, and for a model's write `build` | `kernel/data/rows.ts`, `signedClaim`; `kernel/data/model-run.ts`, `write` |
+| One data role serves every workspace of a database | `packages/db/src/datastore.ts`, `setUp` |
+| The claim holds `principal`, `all`, `groups`, `attrs`, `exp`, and for a model's write `build` | `kernel/data/rows.ts`, `signedClaim`; `kernel/data/model-run.ts`, `write` |
 | A schema's name is its workspace's ID: `ws_` and the ID without its dashes | `kernel/data/apply.ts`, `workspaceSchema` |
 | A workspace's ID is a UUID, and a workspace stays in the tenant that created it | `workspace` table |
 | Several tenants may share one database: the platform's, or a dedicated one named by more than one tenant | `kernel/data/stores.ts` |
@@ -47,7 +46,7 @@ The IDs are written into the policy as text, checked to be UUIDs first, from the
 - a staging table of landed rows (`vx_landing`): read only under a claim for its run's workspace and its table's build;
 - `data_model_write`, which a model's write adds a line to: the data role may add a line only for the table its claim was signed to build. It has no workspace of its own; the build names one table.
 
-The claim is read once for a statement, as before: the check costs two comparisons of text for each statement, not for each row.
+The claim itself is read and its signature checked once for a statement, as before (`(select vx.claim())` is an InitPlan). The comparison is part of the policy, and Postgres applies a policy to each row: it costs two comparisons of text for each row read, which is small. Its larger cost is on indexes. A row policy is a security barrier: a filter of the query runs before it only when its operator is marked leakproof. Equality and ranges on a column of the same type are, and keep their index. A `LIKE` on a `text_pattern_ops` index, an expression index (`lower(x)`, `date_trunc(…)`), a JSON containment on a GIN index, and a comparison between two types (a `date` column with a `timestamptz`, a `numeric` with a `bigint`) are not, and read every row instead. On 1,000,000 rows they went from under 5 ms to 186–391 ms. Tables with row rules or an owner already carried a policy that read the row, so this is new only for open tables and open derived tables. On Fernhill's data (the largest table about 2,800 rows) no screen, filter or model was measurably slower. Section 6 lists what would avoid the cost; none is built.
 
 ### 3. What spans workspaces runs as the platform
 
@@ -64,25 +63,42 @@ Some work reads or writes more than one workspace: a clone with its data, a tena
 
 ### 4. Upgrade: one table at a time
 
-When an instance opens a database, `upgradePolicies` finds every table whose policies do not name the workspace (by the text Postgres keeps for `inWorkspace`), and makes them again with `setPolicy`. Changing a policy locks its table for a moment, and reads of the table wait for that, so each table is done in a transaction of its own, waiting at most 2 seconds for the lock (`lock_timeout`). A table still held after five tries, about 30 seconds in all, is left as it was, a warning names it in the log, and it is done the next time the database is opened. The log says how many tables were done and how long it took.
+When an instance opens a database, `upgradePolicies` finds every table whose policies do not name the workspace (by the text Postgres keeps for `inWorkspace`), and makes them again with `setPolicy`. Changing a policy locks its table for a moment, and reads of the table wait for that, so each table is done in a transaction of its own, waiting at most 2 seconds for the lock (`lock_timeout`) and trying five times.
+
+- **A time budget.** Opening the platform database waits at most 15 seconds for the upgrade before the instance answers requests; a dedicated database, opened for the request that first needs it, at most 3 seconds. A table still held after its tries, and every table not reached in the budget, is left for the next try.
+- **The rest in the background.** While anything is left, the instance tries again each minute until nothing is. A deploy of a workspace also brings that workspace's tables up to date, in its own transaction.
+- **One replica at a time.** The upgrade holds an advisory lock for the database. A replica that finds it held leaves the work to the one under way, and tries again in a minute.
+- **Old functions of rules.** A rule's function (`rr_…`) made before the check is made again with its table's policy. One that no rule calls any more is dropped. One a table not yet upgraded still calls is kept from the data role until that table is done. When a database is opened, the data role is granted only the rule functions that check the workspace.
+- **Tables the catalog does not know.** A `ws_` table with an old policy and no row in `data_table` is left with row-level security on and no policy, so it admits no rows.
+
+The log says how many tables were done and how long it took. On Fernhill's data (44 tables) the upgrade took between 250 and 560 ms.
 
 Policies are compiled by the control plane from each table's rules, so the change is made there and not by a SQL migration. A dedicated database, which takes no migrations, is upgraded the same way when it is opened.
 
-### 5. The guards of decision 0003
+### 5. The guards of decision 0003 (kept as numbered)
 
 Decision 0003 named five guards that each hold without the others. This is a sixth: **each table's rows are its workspace's.** It holds for the row API, the query path and every other path on the data role, whatever a statement names.
+
+### 6. Open: the cost to indexes
+
+Not decided here, for the owner. Ways to keep an open table's indexes as they were:
+
+1. **A data role for each workspace.** Each is granted only its own schema, so an open table's policy for it can be `using (true)` again, which Postgres removes from the plan. The platform switches to it for each request. A switch made with `SET ROLE` is a statement any SQL on the connection could also run, so the role for each workspace would sign in on its own, with a pool of its own: many pools, or connections opened for each request.
+2. **Accept the cost, and say it.** Filters that keep their index are listed in the docs, and a table that needs another is given row rules or a column of the right type.
+3. **Leakproof functions for the common filters.** A function marked `LEAKPROOF` needs a superuser to make, and is only as safe as its code: not a choice for a managed database the operator does not own.
 
 ## Consequences
 
 - A request that does not say which workspace it is for reads nothing. A new path on the data role must call `withData` with its workspace; `claims.test.ts` holds the places that set the claim to the known few.
 - A policy now names its workspace and tenant by ID. An import makes its tables' policies again, so they name the workspace imported into.
-- A table that was busy at the first start keeps its earlier policy until the next start. The log names it.
+- A table that was in use at the first start keeps its earlier policy until the background retry or the workspace's next deploy reaches it, at most about a minute after it is let go.
+- A filter that Postgres cannot run before a policy does not use its index on an open table (section 2). This is new for open tables.
 
 ## Alternatives considered
 
 | Alternative | Why not |
 | --- | --- |
-| A data role for each workspace, granted only its own schema | Thousands of roles, a pool of connections for each, and a grant to change for each workspace made or deleted |
+| A data role for each workspace, granted only its own schema | Thousands of roles, a pool of connections for each, and a grant to change for each workspace made or deleted. Open again in section 6, for the cost to indexes |
 | Check the claim's tenant only | Two workspaces of one tenant (dev and production) would still share their rows in the database |
 | Check the workspace only | A workspace's ID is unique, so this is enough today. The tenant costs one more comparison and keeps the rule plain if an ID is ever reused by a restore |
 | Rewrite the policies in a SQL migration | Policies are compiled from each table's rules by the control plane, and a dedicated database takes no migrations |
