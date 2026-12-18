@@ -29,11 +29,12 @@ const refused = async (sql: string): Promise<QueryRefused> => {
 
 describe("a writer that drops the quotes of a keyword used as a name", () => {
   test("the query is refused, and the message names the word", async () => {
-    for (const [sql, name] of [
+    const queries: [sql: string, name: string][] = [
       [`with "select" as (select 1 as n) select n from "select"`, "select"],
       [`select 1 from loans window "order" as ()`, "order"],
       [`select make_interval("from" => 1)`, "from"],
-    ]) {
+    ];
+    for (const [sql, name] of queries) {
       expect((await refused(sql)).message, sql).toBe(
         `"${name}" is a word of SQL, so Postgres does not read it as a name in this place. Use another name, such as ${name}_1.`,
       );
