@@ -121,6 +121,17 @@ export const WHEN = {
   "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
   "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],
   // They run what the build made of their package.
+  // The fuzz harnesses' short runs (#447): the parsers they read, as built.
+  "scripts/fuzz/fuzz.test.mjs": [
+    "packages/manifest/src/",
+    "packages/markup/src/",
+    "packages/widget-sdk/src/",
+    "apps/control-plane/src/kernel/data/apply.ts",
+    "apps/control-plane/src/kernel/egress.ts",
+    "apps/control-plane/src/kernel/flows/expressions.ts",
+    "apps/control-plane/src/kernel/sso/metadata.ts",
+    "apps/control-plane/src/kernel/tenancy/tar.ts",
+  ],
   "apps/control-plane/src/commands.test.ts": ["apps/control-plane/src/"],
   "packages/compose/src/compose.test.ts": ["packages/sdk/"],
   "packages/worker/src/host.test.ts": ["packages/worker/src/"],

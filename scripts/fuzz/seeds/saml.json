@@ -1,0 +1,13 @@
+[
+  "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\" entityID=\"x\"><md:IDPSSODescriptor/></md:EntityDescriptor>",
+  "<!DOCTYPE x [<!ENTITY a \"b\">]><x>&a;</x>",
+  "<!doctype x><x/>",
+  "<a><b></a>",
+  "<a>",
+  "<a></a b>",
+  "<a x=\"1\" x=\"2\"/>",
+  "<p:a/>",
+  ")\n            .join(\"\")}</saml:Attribute>",
+  " : \"\"\n    }</saml:Assertion>",
+  "<ds:X509Certificate>"
+]
