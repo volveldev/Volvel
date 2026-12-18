@@ -260,7 +260,7 @@ export async function previewTests(
 
   await withData(
     kernel,
-    request.tenantId,
+    { tenantId: request.tenantId, workspaceId: request.workspaceId },
     request.scope,
     async (trx) => {
       // Nothing here can write; and a name means Postgres's own, nobody else's.

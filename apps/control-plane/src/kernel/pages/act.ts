@@ -439,7 +439,7 @@ export async function runAction(
     ...(event !== undefined ? { event } : given.event !== undefined ? { event: given.event } : {}),
   }));
 
-  await withData(kernel, tenantId, base, async (trx, actAs) => {
+  await withData(kernel, { tenantId, workspaceId }, base, async (trx, actAs) => {
     for (const round of rounds) {
       const roundIds: Partial<Record<RecordRef, string>> = {};
       // ---- Read the records as the caller: a row the policy hides is not there.

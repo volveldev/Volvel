@@ -109,7 +109,7 @@ const physical = async (name: string) =>
 /** The names of the rows of a table a person sees, read by SQL as their request would be. */
 async function names(who: DataScope, table: string): Promise<string[]> {
   const target = sql.id(workspaceSchema(dev), await physical(table));
-  const result = await withData(t.kernel, tenant, who, (trx) =>
+  const result = await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
     sql<{ name: string }>`select name from ${target} order by name`.execute(trx),
   );
   return result.rows.map((row) => row.name);
@@ -118,7 +118,7 @@ async function names(who: DataScope, table: string): Promise<string[]> {
 async function writes(who: DataScope, table: string, statement: (target: Any) => Any) {
   const target = sql.id(workspaceSchema(dev), await physical(table));
   try {
-    await withData(t.kernel, tenant, who, async (trx) => {
+    await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, async (trx) => {
       const done = await statement(target).execute(trx);
       throw new Error(`done:${String(done.numAffectedRows ?? done.rows.length)}`);
     });
@@ -270,7 +270,7 @@ describe("a row rule that follows a reference", () => {
       const target = sql.id(workspaceSchema(dev), await physical("clients"));
       const code = sql.id(await col("clients", "code"));
       return (
-        await withData(t.kernel, tenant, who, (trx) =>
+        await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
           sql<{ code: string }>`select ${code} as code from ${target} order by 1`.execute(trx),
         )
       ).rows.map((row) => row.code);
@@ -322,7 +322,7 @@ describe("a row rule that follows a reference", () => {
     // Called by hand on the data role's connection, as each person.
     const call = async (who: DataScope, name: string) =>
       (
-        await withData(t.kernel, tenant, who, (trx) =>
+        await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
           sql<{ id: string }>`select * from ${sql.id(schema, name)}() as f(id)`.execute(trx),
         )
       ).rows
@@ -343,14 +343,19 @@ describe("a row rule that follows a reference", () => {
     expect(await call(member, principal)).toEqual([]);
     expect(await call(nobody, principal)).toEqual([]);
     // A claim the connection writes itself is not believed: it is not signed.
-    const forged = withData(t.kernel, tenant, member, async (trx) => {
-      await sql`select set_config('app.claim', ${JSON.stringify({ principal: "x", groups: ["riverside"], attrs: { client_id: "C-2" } })}, true)`.execute(
-        trx,
-      );
-      return (
-        await sql<{ id: string }>`select * from ${sql.id(schema, groups)}() as f(id)`.execute(trx)
-      ).rows;
-    });
+    const forged = withData(
+      t.kernel,
+      { tenantId: tenant, workspaceId: dev },
+      member,
+      async (trx) => {
+        await sql`select set_config('app.claim', ${JSON.stringify({ principal: "x", groups: ["riverside"], attrs: { client_id: "C-2" } })}, true)`.execute(
+          trx,
+        );
+        return (
+          await sql<{ id: string }>`select * from ${sql.id(schema, groups)}() as f(id)`.execute(trx)
+        ).rows;
+      },
+    );
     await expect(forged.then((rows) => rows.length)).rejects.toThrow();
   });
 
@@ -429,7 +434,7 @@ describe("a row rule that follows a reference", () => {
     await sql`analyze ${clientsTable}`.execute(data);
     const plan = async (who: DataScope, table = pets, where = sql``) => {
       const rows = (
-        await withData(t.kernel, tenant, who, (trx) =>
+        await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
           sql`explain (format json) select * from ${table} ${where}`.execute(trx),
         )
       ).rows as Any[];
@@ -775,7 +780,7 @@ describe("a row rule that follows a chain of references", () => {
       functions.rows.find((one) => one.body.includes(part))?.name as string;
     const call = async (who: DataScope, name: string) =>
       (
-        await withData(t.kernel, tenant, who, (trx) =>
+        await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
           sql<{ id: string }>`select * from ${sql.id(schema, name)}() as f(id)`.execute(trx),
         )
       ).rows
@@ -799,16 +804,21 @@ describe("a row rule that follows a chain of references", () => {
     expect(await call(member, principal)).toEqual([]);
     expect(await call(nobody, principal)).toEqual([]);
     // A claim the connection writes itself is not believed.
-    const forged = withData(t.kernel, tenant, member, async (trx) => {
-      await sql`select set_config('app.claim', ${JSON.stringify({ principal: ids.sam, groups: ["riverside"], attrs: { client_id: "C-2" } })}, true)`.execute(
-        trx,
-      );
-      return (
-        await sql<{ id: string }>`select * from ${sql.id(schema, principal)}() as f(id)`.execute(
+    const forged = withData(
+      t.kernel,
+      { tenantId: tenant, workspaceId: dev },
+      member,
+      async (trx) => {
+        await sql`select set_config('app.claim', ${JSON.stringify({ principal: ids.sam, groups: ["riverside"], attrs: { client_id: "C-2" } })}, true)`.execute(
           trx,
-        )
-      ).rows;
-    });
+        );
+        return (
+          await sql<{ id: string }>`select * from ${sql.id(schema, principal)}() as f(id)`.execute(
+            trx,
+          )
+        ).rows;
+      },
+    );
     await expect(forged.then((rows) => rows.length)).rejects.toThrow();
   });
 
@@ -888,7 +898,7 @@ describe("a row rule that follows a chain of references", () => {
     const plan = async (who: DataScope, where = sql``) =>
       JSON.stringify(
         (
-          await withData(t.kernel, tenant, who, (trx) =>
+          await withData(t.kernel, { tenantId: tenant, workspaceId: dev }, who, (trx) =>
             sql`explain (format json) select * from ${visitsTable} ${where}`.execute(trx),
           )
         ).rows,

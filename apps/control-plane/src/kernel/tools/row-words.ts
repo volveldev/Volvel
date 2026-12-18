@@ -92,11 +92,15 @@ export async function rowsInWords(
         await ctx.allowed("data_all:read", where),
       );
       const chosen = [...ids].slice(0, ROWS_MAX);
-      const read = await withData(kernel, workspace.tenantId, scope, (data) =>
-        findRows(data, described, {
-          filter: { column: "id", op: "in", value: chosen },
-          limit: chosen.length,
-        }),
+      const read = await withData(
+        kernel,
+        { tenantId: workspace.tenantId, workspaceId: workspace.id },
+        scope,
+        (data) =>
+          findRows(data, described, {
+            filter: { column: "id", op: "in", value: chosen },
+            limit: chosen.length,
+          }),
       );
       for (const row of read.items) {
         const shown = row[display];

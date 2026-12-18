@@ -13,6 +13,11 @@ let t: TestApp;
 let slowTenant: string;
 let otherTenant: string;
 const everyone = { principalId: null, all: true };
+/** These requests read no table, so the workspace their claim names is none in particular. */
+const at = (tenantId: string) => ({
+  tenantId,
+  workspaceId: "00000000-0000-0000-0000-000000000000",
+});
 
 beforeAll(async () => {
   t = await startTestApp({
@@ -59,22 +64,22 @@ afterAll(async () => {
 });
 
 test("a statement past the time limit is stopped, and said to be too slow", async () => {
-  const refused = await withData(t.kernel, slowTenant, everyone, async (db) => {
+  const refused = await withData(t.kernel, at(slowTenant), everyone, async (db) => {
     await sql`select pg_sleep(3)`.execute(db);
   }).catch((error: unknown) => error);
   expect(refused).toMatchObject({ statusCode: 422, problemCode: "too_slow" });
 });
 
 test("a tenant past its share waits, and another tenant's requests go straight through", async () => {
-  const held = withData(t.kernel, slowTenant, everyone, async (db) => {
+  const held = withData(t.kernel, at(slowTenant), everyone, async (db) => {
     await sql`select pg_sleep(0.6)`.execute(db);
     return Date.now();
   });
   await new Promise((resolve) => setTimeout(resolve, 50));
   const asked = Date.now();
   const [secondDone, otherDone] = await Promise.all([
-    withData(t.kernel, slowTenant, everyone, async () => Date.now()),
-    withData(t.kernel, otherTenant, everyone, async () => Date.now()),
+    withData(t.kernel, at(slowTenant), everyone, async () => Date.now()),
+    withData(t.kernel, at(otherTenant), everyone, async () => Date.now()),
   ]);
   const firstDone = await held;
   expect(otherDone - asked).toBeLessThan(400);
@@ -97,15 +102,15 @@ test("tenants that share a dedicated database each have a share of it, and anoth
     const two = (
       await t.admin.post("/tenants", { slug: "pool-two", name: "Two", dataLocation: "pooled" })
     ).body.id;
-    const held = withData(t.kernel, one, everyone, async (db) => {
+    const held = withData(t.kernel, at(one), everyone, async (db) => {
       await sql`select pg_sleep(0.6)`.execute(db);
       return Date.now();
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
     const asked = Date.now();
     const [secondDone, otherDone] = await Promise.all([
-      withData(t.kernel, one, everyone, async () => Date.now()),
-      withData(t.kernel, two, everyone, async () => Date.now()),
+      withData(t.kernel, at(one), everyone, async () => Date.now()),
+      withData(t.kernel, at(two), everyone, async () => Date.now()),
     ]);
     const firstDone = await held;
     expect(otherDone - asked).toBeLessThan(400);

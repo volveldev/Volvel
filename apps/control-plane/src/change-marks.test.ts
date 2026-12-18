@@ -255,8 +255,12 @@ describe("every way of writing a table marks it", () => {
     const target = await describeTable(store.owner, dev, "notes");
     expect(
       await added(id, () =>
-        withData(t.kernel, tenant, { principalId: null, all: true }, (db) =>
-          insertRows(db, target, [{ body: "from an app" }], { principalId: null, all: true }),
+        withData(
+          t.kernel,
+          { tenantId: tenant, workspaceId: dev },
+          { principalId: null, all: true },
+          (db) =>
+            insertRows(db, target, [{ body: "from an app" }], { principalId: null, all: true }),
         ),
       ),
     ).toBe(1);

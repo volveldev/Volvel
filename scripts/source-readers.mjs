@@ -42,6 +42,7 @@ export const ALWAYS = [
   "apps/console/src/ListsPriority.test.ts",
   "apps/console/src/enforce.test.ts",
   "apps/console/src/keys.test.tsx",
+  "apps/control-plane/src/claims.test.ts",
   "apps/control-plane/src/config.test.ts",
   "apps/control-plane/src/guide.test.ts",
   "apps/control-plane/src/kernel/flows/platform-event-names.test.ts",

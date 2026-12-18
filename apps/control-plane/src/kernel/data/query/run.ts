@@ -207,7 +207,7 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
   const found = await reading(() =>
     withData(
       kernel,
-      request.tenantId,
+      { tenantId: request.tenantId, workspaceId: request.workspaceId },
       request.scope,
       async (trx) => {
         // Nothing here can write, whatever got this far; and a name means Postgres's own, nobody else's.

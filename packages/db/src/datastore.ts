@@ -495,8 +495,22 @@ async function setUp(
     await sql`grant execute on function vx.uuid7() to ${sql.id(role)}`.execute(trx);
     // A model's write reads its session's staging table, granted table by table (decision 0016 §2).
     await sql`grant usage on schema vx_landing to ${sql.id(role)}`.execute(trx);
-    // A model's write says, in its own transaction, which run wrote it (decision 0014 §3).
+    // A model's write says, in its own transaction, which run wrote it (decision 0014 §3): only
+    // for the table its claim was signed to build (decision 0032). Made once for the role.
     await sql`grant insert on data_model_write to ${sql.id(role)}`.execute(trx);
+    // The owner role owns the table, so its own reads are not filtered.
+    const written = await sql`
+      select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'data_model_write' and policyname = 'rows_insert'
+        and ${role} = any (roles)
+    `.execute(trx);
+    await sql`alter table data_model_write enable row level security`.execute(trx);
+    if (written.rows.length === 0) {
+      await sql`drop policy if exists rows_insert on data_model_write`.execute(trx);
+      await sql`create policy rows_insert on data_model_write for insert to ${sql.id(role)} with check (table_id::text = (select vx.claim()) ->> 'build')`.execute(
+        trx,
+      );
+    }
     // So that the model connections may hold a limit on temporary files (#401). Only Postgres 15
     // and later know the grant, and only an owner allowed to give it can: either may say no.
     await sql`savepoint vx_temp_limit`.execute(trx);
@@ -515,10 +529,13 @@ async function setUp(
       await sql`grant select, insert, update, delete on all tables in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
         trx,
       );
-      // The functions a row rule that follows a reference calls (`rr_…`, no arguments), and no others.
+      // The functions a row rule that follows a reference calls (`rr_…`, no arguments), and no
+      // others: only those that check the claim's workspace (decision 0032). One made before is
+      // made again, or dropped, by the control plane's upgrade of the policies.
       const rules = await sql<{ fn: string }>`
         select p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = ${name} and p.proname like 'rr\\_%' and p.pronargs = 0
+          and p.prosrc like ${"%->> 'workspace') = '%"}
       `.execute(trx);
       for (const { fn } of rules.rows) {
         await sql`grant execute on function ${sql.id(name, fn)}() to ${sql.id(role)}`.execute(trx);

@@ -1386,8 +1386,11 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             tenantId: run.tenant_id,
           } as Principal);
         }
-        const result = await withData(kernel, run.tenant_id, scope, (data) =>
-          perform(data, target, scope, true),
+        const result = await withData(
+          kernel,
+          { tenantId: run.tenant_id, workspaceId: run.workspace_id },
+          scope,
+          (data) => perform(data, target, scope, true),
         );
         // What a model's code read is its run's "rows read", per input (decision 0017 §3).
         if (run.model_run_id) await countRead(run.model_run_id, body.table, body.op, result);
