@@ -20,8 +20,9 @@ import {
   sourceSchema,
   validateJson,
 } from "@volvel/manifest";
+import { checkedConnect, checkedConnector, checkedSocket } from "@volvel/manifest/addresses";
 import type { Db, Trx } from "../audit.js";
-import { checkHost, guardedLookup } from "../egress.js";
+import { checkHost, egressCheck } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { openRow, sealRow } from "../execution/sealed.js";
 import type { Kernel } from "../kernel.js";
@@ -592,7 +593,7 @@ export async function openSource(
             },
       tls: sqlserver.tls ?? "verify",
       // A host a tenant gave: reached only through the egress guard.
-      lookup: guardedLookup,
+      connector: checkedConnector({ host: sqlserver.host, port }, egressCheck),
     });
   } else if (connector === "mysql") {
     connection = openExternalMysql({
@@ -602,7 +603,7 @@ export async function openSource(
       user: (config as MysqlSourceConfig).user,
       password,
       tls: (config as MysqlSourceConfig).tls ?? "verify",
-      lookup: guardedLookup,
+      stream: () => checkedConnect({ host: config.host, port }, egressCheck),
     });
   } else {
     connection = openExternalPostgres({
@@ -612,7 +613,7 @@ export async function openSource(
       user: (config as PostgresSourceConfig).user,
       password,
       ssl: (config as PostgresSourceConfig).ssl,
-      lookup: guardedLookup,
+      stream: checkedSocket(egressCheck),
     });
   }
   engines.set(connection, connector);

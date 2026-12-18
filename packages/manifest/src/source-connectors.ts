@@ -142,7 +142,27 @@ export interface SourceConnector {
   versions: string;
 }
 
-const host = { type: "string", minLength: 1, maxLength: 255 };
+/**
+ * A source's host: a host name (letters, digits, `-`, `_` and dots), an IPv4 address, or an IPv6
+ * address, in brackets or not. Never a path: a database driver reads a host that starts with `/`
+ * as a Unix socket on the machine that connects, which is not a place a tenant may send it.
+ */
+export const SOURCE_HOST_PATTERN =
+  "^(?:[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\\.?|\\[?[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\\]?)$";
+
+const SOURCE_HOST = new RegExp(SOURCE_HOST_PATTERN);
+
+/** Whether `host` is a host name or an address a source can be reached at over TCP. */
+export function isSourceHost(host: unknown): host is string {
+  return typeof host === "string" && host.length <= 255 && SOURCE_HOST.test(host);
+}
+
+const host = {
+  type: "string",
+  minLength: 1,
+  maxLength: 255,
+  pattern: SOURCE_HOST_PATTERN,
+};
 const port = { type: "integer", minimum: 1, maximum: 65535 };
 const identifier = (maxLength: number) => ({
   type: "string",
