@@ -184,6 +184,14 @@ describe("a query runs as the text that was checked", () => {
     }
   });
 
+  test("a name that is not a word of SQL, but that does not read the same written again, is refused as that", async () => {
+    // `int` may name a WITH query, so it is not refused as a word of SQL; as an argument's name
+    // it does not read again.
+    const message = (await refused('select make_interval("int" => 1)')).message;
+    expect(message).toMatch(/does not read the same once it is written again/);
+    expect(message).not.toMatch(/is a word of SQL/);
+  });
+
   test("names written in quotes may hold anything, and read again as they were", async () => {
     for (const sql of [
       `select 1 as ${ODD}`,
@@ -288,6 +296,30 @@ describe("holdQuery", () => {
     ]) {
       await expect(holdQuery(sql, around), sql).rejects.toThrow(/does not end where its text ends/);
     }
+  });
+
+  test("refuses a comment at the query's end that would hide the SQL after it, though what is left still reads", async () => {
+    // Alone the query reads, and so does the whole: but the comment takes what follows it.
+    const sql = "select 1 as n -- the rest";
+    for (const tail of [
+      (query: string) => `insert into vx_t ${query} returning *`,
+      (query: string) => `create table vx_t as ${query} with no data`,
+    ]) {
+      await expect(holdQuery(sql, tail), tail(sql)).rejects.toThrow(
+        /does not end where its text ends/,
+      );
+    }
+  });
+
+  test("refuses SQL around the query that is not SQL without it, in words", async () => {
+    const { sql } = await check("select 1 as n");
+    await expect(holdQuery(sql, (query) => `select * from (${query}`)).rejects.toBeInstanceOf(
+      QueryRefused,
+    );
+    // SQL written one way for one query and another way for another is not held either.
+    const changing = (query: string) =>
+      query.includes("vx_held_query") ? "select (" : `select * from (${query}) as vx_q`;
+    await expect(holdQuery(sql, changing)).rejects.toBeInstanceOf(QueryRefused);
   });
 
   test("refuses SQL around the query that does not hold it in one place", async () => {
