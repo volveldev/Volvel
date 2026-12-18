@@ -142,10 +142,12 @@ describe("p35 browser: a token in a console address is not written down", () => 
 });
 
 describe("p35 browser: a docs app's files run as no origin at the console's address", () => {
-  test("an HTML page and a script of a docs app are served inside a sandbox, and never sniffed", async () => {
-    const html = Buffer.from('<!doctype html><script src="evil.js"></script>');
-    const js = Buffer.from("fetch('/api/v1/me')");
-    for (const file of [html, js]) {
+  test("a docs app's pictures, whatever the bundle calls them, are served inside a sandbox, and never sniffed", async () => {
+    // A docs app carries only pictures. Whatever type the bundle gives one, it is served as a
+    // picture, with no origin.
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    for (const file of [svg, png]) {
       const up = await alice.upload(
         `${ws()}/bundle-assets/${sha(file)}`,
         file,
@@ -174,16 +176,16 @@ describe("p35 browser: a docs app's files run as no origin at the console's addr
       assets: [
         {
           app: "help",
-          path: "evil.html",
-          sha256: sha(html),
-          size: html.length,
+          path: "picture.svg",
+          sha256: sha(svg),
+          size: svg.length,
           contentType: "text/html",
         },
         {
           app: "help",
-          path: "evil.js",
-          sha256: sha(js),
-          size: js.length,
+          path: "picture.png",
+          sha256: sha(png),
+          size: png.length,
           contentType: "text/javascript",
         },
       ],
@@ -194,7 +196,7 @@ describe("p35 browser: a docs app's files run as no origin at the console's addr
     const deployed = await alice.post(`${ws()}/deployments`, { bundleId: uploaded.body.id });
     expect(deployed.status, JSON.stringify(deployed.body)).toBeLessThan(300);
 
-    for (const name of ["evil.html", "evil.js"]) {
+    for (const name of ["picture.svg", "picture.png"]) {
       const response = await t.app.inject({
         method: "GET",
         url: `/apps/acme/main/help/${name}`,

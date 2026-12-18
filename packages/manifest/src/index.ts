@@ -54,6 +54,7 @@ export {
   CORE_PREFIX,
   checkBundleAssets,
   checkBundleManifests,
+  docsPictureType,
   keyMissing,
   PLATFORM_EVENT_PREFIX,
   PLATFORM_EVENTS,

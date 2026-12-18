@@ -975,6 +975,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
             )
             .header("x-content-type-options", "nosniff")
+            // Opened on its own all the same, it has no origin and runs nothing.
+            .header("content-security-policy", "default-src 'none'; sandbox")
             .send(content)
         );
       },

@@ -666,11 +666,15 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .executeTakeFirst();
         if (!row?.logo_key || !LOGO_TYPES.has(row.logo_content_type ?? ""))
           throw notFound("The logo");
-        return reply
-          .header("content-type", row.logo_content_type as string)
-          .header("x-content-type-options", "nosniff")
-          .header("cache-control", "public, max-age=300")
-          .send(await kernel.storage.get(row.logo_key));
+        return (
+          reply
+            .header("content-type", row.logo_content_type as string)
+            .header("x-content-type-options", "nosniff")
+            // As the instance's logo: opened on its own, it runs nothing.
+            .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
+            .header("cache-control", "public, max-age=300")
+            .send(await kernel.storage.get(row.logo_key))
+        );
       },
     );
 

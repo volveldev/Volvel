@@ -16,6 +16,7 @@ import {
   checkBundleAssets,
   checkBundleManifests,
   checkFlowTypes,
+  docsPictureType,
   docsRoots,
   flowTypeProblemText,
   formatFor,
@@ -105,8 +106,6 @@ export async function resourceFiles(
   return files;
 }
 
-const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
-
 /**
  * The pictures of each docs app: every picture in a folder of pages whose
  * place puts it under the app's own folder. `handbook/support/chart.png` in a
@@ -135,7 +134,7 @@ async function docPictures(
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const name = under === "" ? entry.name : `${under}/${entry.name}`;
       if (entry.isDirectory()) await walk(join(folder, entry.name), name);
-      else if (entry.isFile() && PICTURE.test(entry.name)) {
+      else if (entry.isFile() && docsPictureType(entry.name) !== undefined) {
         const app = apps.find((one) => name.startsWith(one.prefix));
         if (!app) continue;
         const content = await readFile(join(folder, entry.name));
