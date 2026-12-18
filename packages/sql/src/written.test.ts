@@ -173,7 +173,7 @@ describe("a query runs as the text that was checked", () => {
 
   // pgsql-parser 18.4.9 wrote these names without their quotes, so they were refused. Since 18.4.11
   // it keeps the quotes. Should a writer drop them again, the text no longer reads as the tree that
-  // was checked, and the query is refused (`keywordAsName`), never run.
+  // was checked, and the query is refused (`keywordAsName`, written-keyword.test.ts), never run.
   test("a keyword as a name keeps its quotes when the query is written again", async () => {
     for (const sql of [
       `with "select" as (select 1 as n) select n from "select"`,
@@ -184,12 +184,9 @@ describe("a query runs as the text that was checked", () => {
     }
   });
 
-  test("a name that is not a word of SQL, but that does not read the same written again, is refused as that", async () => {
-    // `int` may name a WITH query, so it is not refused as a word of SQL; as an argument's name
-    // it does not read again.
-    const message = (await refused('select make_interval("int" => 1)')).message;
-    expect(message).toMatch(/does not read the same once it is written again/);
-    expect(message).not.toMatch(/is a word of SQL/);
+  test("a quoted name that is a type keeps its quotes as an argument's name", async () => {
+    // The refusal when a writer drops these quotes is in written-keyword.test.ts.
+    await runsAsChecked((await check('select make_interval("int" => 1)')).sql);
   });
 
   test("names written in quotes may hold anything, and read again as they were", async () => {

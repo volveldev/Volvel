@@ -200,6 +200,7 @@ export const MODULES = [
       "packages/sql/src/allowed.test.ts",
       "packages/sql/src/extract.test.ts",
       "packages/sql/src/written.test.ts",
+      "packages/sql/src/written-keyword.test.ts",
     ],
     floor: 82,
   },
