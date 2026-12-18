@@ -1,6 +1,7 @@
 export {
   ALLOWED_FUNCTIONS,
   ALLOWED_TYPES,
+  addWholeRowFunctions,
   FUNCTION_GROUPS,
   type FunctionGroup,
 } from "./allowed.js";

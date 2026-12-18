@@ -8,12 +8,31 @@ import {
   sql,
   type Transaction,
 } from "@volvel/db";
+import { addWholeRowFunctions } from "@volvel/sql";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";
 import { HttpError, notFound } from "../errors.js";
 import { upgradePolicies } from "./apply.js";
 import { TenantGate } from "./gate.js";
+
+/**
+ * Tells the SQL checker which functions this database has that may take a whole row: each whose
+ * first parameter is of a pseudo-type, a row's type or a domain, and each that takes a VARIADIC
+ * list. A name here that is a column too is then read without its table.
+ *
+ * They are learned when a store opens. A function added to the database later is learned when a
+ * store opens next, as at the next start. The set only grows: nothing learned is forgotten.
+ */
+export async function learnWholeRowFunctions(db: Kysely<PlatformSchema>): Promise<void> {
+  const { rows } = await sql<{ name: string }>`
+    select distinct p.proname as name from pg_catalog.pg_proc p
+    join pg_catalog.pg_type t on t.oid = p.proargtypes[0]
+    where p.pronargs >= 1 and p.pronargs - p.pronargdefaults <= 1
+      and (t.typtype in ('c', 'p', 'd') or p.provariadic <> 0)
+  `.execute(db);
+  addWholeRowFunctions(rows.map((row) => row.name));
+}
 
 /** A connection to the database that holds a tenant's custom tables and their catalog. */
 export type DataDb = Kysely<PlatformSchema> | Transaction<PlatformSchema>;
@@ -149,6 +168,7 @@ export class DataStores {
 
   /** Brings a store's row policies up to how who is asking is now told. Once, when it is opened. */
   async #upgraded(store: DataStore, writable = true): Promise<DataStore> {
+    await learnWholeRowFunctions(store.owner);
     if (!writable) return store;
     const changed = await upgradePolicies(store.owner, store.role, (table, reason) =>
       this.#log.warn(
