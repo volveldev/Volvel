@@ -92,6 +92,27 @@ describe("each connector's binding settings", () => {
     ).not.toEqual([]);
   });
 
+  test("a source host that is a path is refused", () => {
+    const settings = {
+      postgres: { database: "d", user: "u" },
+      mysql: { database: "d", user: "u" },
+      sqlserver: { database: "d", signIn: { kind: "sql-login", user: "u" } },
+    } as const;
+    for (const connector of SOURCE_CONNECTOR_NAMES) {
+      for (const host of ["/var/run/postgresql", "/tmp", "db/sock", "./db"]) {
+        expect(
+          check(connector, { host, ...settings[connector] }).map((one) => one.path),
+          `${connector} ${host}`,
+        ).toEqual(["/host"]);
+      }
+      for (const host of ["db", "db.example.com", "10.20.0.5", "::1", "[fe80::1]", "my_db"]) {
+        expect(check(connector, { host, ...settings[connector] }), `${connector} ${host}`).toEqual(
+          [],
+        );
+      }
+    }
+  });
+
   test("the port is written out with each one's default", () => {
     expect(filledSourceConfig("postgres", { host: "h", database: "d", user: "u" }).port).toBe(5432);
     expect(filledSourceConfig("mysql", { host: "h", database: "d", user: "u" }).port).toBe(3306);

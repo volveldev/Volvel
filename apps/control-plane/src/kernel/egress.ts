@@ -8,10 +8,15 @@
  * checked is the address connected to: a name cannot pass the check and then
  * point somewhere else. Redirects are looked up, and checked, the same way.
  */
-import { lookup as dnsLookup } from "node:dns";
 import type { LookupFunction } from "node:net";
 import { isIP } from "node:net";
-import { type AddressAllow, AddressGuard, parseAddressAllow } from "@volvel/manifest/addresses";
+import {
+  type AddressAllow,
+  type AddressCheck,
+  AddressGuard,
+  checkedLookup,
+  parseAddressAllow,
+} from "@volvel/manifest/addresses";
 import { Agent, Headers, type RequestInit, type Response, fetch as undiciFetch } from "undici";
 
 /**
@@ -54,28 +59,17 @@ export function addressAllowed(host: string, address: string): boolean {
 }
 
 /**
+ * The egress rules, as one address check: what refuses an address the instance does not reach
+ * for a tenant. Every connection to a destination a tenant chose is judged by it.
+ */
+export const egressCheck: AddressCheck = (host, address) =>
+  addressAllowed(host, address) ? undefined : new EgressRefused(host, address);
+
+/**
  * A DNS lookup that refuses internal addresses: given to a connection, it makes
  * the connection itself refuse them.
  */
-export const guardedLookup: LookupFunction = (hostname, options, callback) => {
-  dnsLookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error, "", 0);
-    const list = addresses as { address: string; family: number }[];
-    const refused = list.find((one) => !addressAllowed(hostname, one.address));
-    if (refused || list.length === 0) {
-      return callback(
-        new EgressRefused(hostname, refused?.address ?? hostname) as NodeJS.ErrnoException,
-        "",
-        0,
-      );
-    }
-    if ((options as { all?: boolean }).all) {
-      return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
-    }
-    const first = list[0] as { address: string; family: number };
-    callback(null, first.address, first.family);
-  });
-};
+export const guardedLookup: LookupFunction = checkedLookup(egressCheck);
 
 /** Refuses a host named by its address before anything is sent, as a lookup would. */
 function refuseLiteral(url: URL) {

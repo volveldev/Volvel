@@ -69,6 +69,19 @@ describe("which addresses the instance reaches for a tenant", () => {
     ]) {
       expect(addressAllowed("example", address), address).toBe(false);
     }
+    // The retired forms that carry an IPv4 address are refused, whatever address they carry.
+    for (const address of [
+      "::127.0.0.1", // IPv4-compatible
+      "::7f00:1",
+      "::a00:1",
+      "::8.8.8.8",
+      "::ffff:0:7f00:1", // IPv4-translated
+      "::ffff:0:127.0.0.1",
+      "0:0:0:0:ffff:0:a9fe:a9fe",
+      "::ffff:0:808:808",
+    ]) {
+      expect(addressAllowed("example", address), address).toBe(false);
+    }
     // An operator who allows the IPv4 network allows it in the mapped form.
     configureEgress({ networks: ["10.0.0.0/8"], hosts: [] });
     expect(addressAllowed("x", "::ffff:a00:1")).toBe(true);

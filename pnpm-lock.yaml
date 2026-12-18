@@ -470,6 +470,9 @@ importers:
       '@types/pg-copy-streams':
         specifier: ^1.2.5
         version: 1.2.5
+      selfsigned:
+        specifier: ^5.5.0
+        version: 5.5.0
 
   packages/docs:
     devDependencies:
