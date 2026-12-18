@@ -12,6 +12,7 @@ export const HARNESSES = [
   "egress",
   "row-rules",
   "names",
+  "cel",
 ];
 
 /** @returns {Promise<import("./harness.mjs").Harness>} */

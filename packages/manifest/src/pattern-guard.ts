@@ -168,17 +168,12 @@ const INTO_MAP = ["properties", "patternProperties", "$defs", "definitions"];
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The part of `root` a `$ref` of "#" or "#/a/b" names, or nothing when it names none. */
-function resolvePointer(root: unknown, ref: string): unknown {
-  if (ref === "" || ref === "#") return root;
+/** The part of `root` a JSON Pointer ("" or "/a/b", from a `$ref`'s fragment) names, or nothing. */
+function resolvePointer(root: unknown, pointer: string): unknown {
+  if (pointer === "") return root;
   let current: unknown = root;
-  for (const raw of ref.slice(2).split("/")) {
-    let key: string;
-    try {
-      key = decodeURIComponent(raw).replace(/~1/g, "/").replace(/~0/g, "~");
-    } catch {
-      return undefined;
-    }
+  for (const raw of pointer.slice(1).split("/")) {
+    const key = raw.replace(/~1/g, "/").replace(/~0/g, "~");
     if (typeof current !== "object" || current === null) return undefined;
     if (!Object.hasOwn(current, key)) return undefined;
     current = (current as Record<string, unknown>)[key];
@@ -186,15 +181,107 @@ function resolvePointer(root: unknown, ref: string): unknown {
   return current;
 }
 
+/** The schemas a schema holds, each with its pointer, and whether it is run on the same value. */
+function* parts(
+  node: Record<string, unknown>,
+  pointer: string,
+): Generator<[unknown, string, boolean]> {
+  const groups: [string[], "one" | "list" | "map", boolean][] = [
+    [SAME_ONE, "one", true],
+    [SAME_LIST, "list", true],
+    [SAME_MAP, "map", true],
+    [INTO_ONE, "one", false],
+    [INTO_LIST, "list", false],
+    [INTO_MAP, "map", false],
+  ];
+  for (const [keys, shape, same] of groups) {
+    for (const key of keys) {
+      if (!Object.hasOwn(node, key)) continue;
+      const value = node[key];
+      if (shape === "one") yield [value, `${pointer}/${key}`, same];
+      else if (shape === "list" && Array.isArray(value))
+        for (const [i, item] of value.entries()) yield [item, `${pointer}/${key}/${i}`, same];
+      else if (shape === "map" && isObject(value))
+        for (const [name, item] of Object.entries(value))
+          yield [item, `${pointer}/${key}/${name}`, same];
+    }
+  }
+}
+
+/** A base for a schema without an `$id`, so that a `$ref` that names another document is seen. */
+const NO_ID = "volvel-schema:/";
+
+/** The address a `$ref` is read against: the schema's own `$id`, or a placeholder. */
+function baseOf(root: Record<string, unknown>): URL | undefined {
+  try {
+    return new URL(typeof root.$id === "string" ? root.$id : "", NO_ID);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The part of the schema a `$ref` names: a JSON Pointer ("#", "#/$defs/a"), an `$anchor`
+ * ("#name"), either after the schema's own `$id`. Nothing when it names no part of this schema.
+ */
+function resolveRef(
+  root: Record<string, unknown>,
+  base: URL | undefined,
+  anchors: Map<string, object>,
+  ref: string,
+): unknown {
+  const hash = ref.indexOf("#");
+  const address = hash === -1 ? ref : ref.slice(0, hash);
+  let fragment = hash === -1 ? "" : ref.slice(hash + 1);
+  if (address !== "") {
+    if (!base) return undefined;
+    try {
+      const target = new URL(address, base);
+      target.hash = "";
+      const self = new URL(base.href);
+      self.hash = "";
+      if (target.href !== self.href) return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    fragment = decodeURIComponent(fragment);
+  } catch {
+    return undefined;
+  }
+  if (fragment === "" || fragment.startsWith("/")) return resolvePointer(root, fragment);
+  return anchors.get(fragment);
+}
+
 /**
  * Why the references in a tenant's schema are not run, or nothing. A `$ref` names a part of the
- * same schema ("#", or "#/$defs/name"); `$dynamicRef` and `$recursiveRef` are not run, and `$id` is
- * read only at the top, since one lower down changes what "#" names. A schema that refers back to
- * itself before it goes into a property or an item is refused: checking a value against it never
- * ends.
+ * same schema: "#", "#/$defs/name", "#name" for an `$anchor`, each also after the schema's own
+ * `$id`. `$dynamicRef` and `$recursiveRef` are not run, and `$id` is read only at the top, since
+ * one lower down changes what "#" names. A schema that refers back to itself before it goes into
+ * a property or an item is refused: checking a value against it never ends.
  */
 function referenceProblem(root: unknown): string | undefined {
   if (!isObject(root)) return undefined;
+  // The anchors, found as Ajv finds them: through the keywords that hold schemas.
+  const anchors = new Map<string, object>();
+  const seen = new Set<object>([root]);
+  const walk: Record<string, unknown>[] = [root];
+  while (walk.length > 0) {
+    const node = walk.pop() as Record<string, unknown>;
+    for (const key of ["$anchor", "$dynamicAnchor"]) {
+      const name = node[key];
+      if (Object.hasOwn(node, key) && typeof name === "string" && !anchors.has(name))
+        anchors.set(name, node);
+    }
+    for (const [value] of parts(node, "")) {
+      if (isObject(value) && !seen.has(value)) {
+        seen.add(value);
+        walk.push(value);
+      }
+    }
+  }
+  const base = baseOf(root);
   /** Each schema met, the pointer it was first met at, and the schemas run on the same value. */
   const at = new Map<object, string>();
   const same = new Map<object, object[]>();
@@ -218,44 +305,15 @@ function referenceProblem(root: unknown): string | undefined {
         return `not run: it uses ${key} (at ${here}), which Volvel does not run. Use $ref to a schema under $defs`;
     if (node !== root && Object.hasOwn(node, "$id"))
       return `not run: it has an $id below the top (at ${here}). $id is read only at the top of a schema`;
-    if (Object.hasOwn(node, "$ref")) {
+    if (Object.hasOwn(node, "$ref") && typeof node.$ref === "string") {
       const ref = node.$ref;
-      if (typeof ref === "string") {
-        if (ref !== "" && ref !== "#" && !ref.startsWith("#/"))
-          return `not run: its $ref "${ref.slice(0, 60)}" (at ${here}) does not name a part of the same schema. Use "#" or "#/$defs/<name>"`;
-        visit(resolvePointer(root, ref), ref.replace(/^#/, ""), sameHere);
-      }
+      const target = resolveRef(root, base, anchors, ref);
+      if (target === undefined)
+        return `not run: its $ref "${ref.slice(0, 60)}" (at ${here}) does not name a part of the same schema. Use "#", "#/$defs/<name>" or "#<an $anchor>"`;
+      visit(target, at.get(target as object) ?? ref, sameHere);
     }
-    for (const key of SAME_ONE)
-      if (Object.hasOwn(node, key)) visit(node[key], `${pointer}/${key}`, sameHere);
-    for (const key of SAME_LIST) {
-      const list = Object.hasOwn(node, key) ? node[key] : undefined;
-      if (Array.isArray(list))
-        list.forEach((item, i) => {
-          visit(item, `${pointer}/${key}/${i}`, sameHere);
-        });
-    }
-    for (const key of SAME_MAP) {
-      const map = Object.hasOwn(node, key) ? node[key] : undefined;
-      if (isObject(map))
-        for (const [name, item] of Object.entries(map))
-          visit(item, `${pointer}/${key}/${name}`, sameHere);
-    }
-    for (const key of INTO_ONE)
-      if (Object.hasOwn(node, key)) visit(node[key], `${pointer}/${key}`, undefined);
-    for (const key of INTO_LIST) {
-      const list = Object.hasOwn(node, key) ? node[key] : undefined;
-      if (Array.isArray(list))
-        list.forEach((item, i) => {
-          visit(item, `${pointer}/${key}/${i}`, undefined);
-        });
-    }
-    for (const key of INTO_MAP) {
-      const map = Object.hasOwn(node, key) ? node[key] : undefined;
-      if (isObject(map))
-        for (const [name, item] of Object.entries(map))
-          visit(item, `${pointer}/${key}/${name}`, undefined);
-    }
+    for (const [value, path, onSame] of parts(node, pointer))
+      visit(value, path, onSame ? sameHere : undefined);
   }
   // A loop among the schemas run on the same value, found without recursion: 1 is on the path, 2 done.
   const state = new Map<object, 1 | 2>();
