@@ -528,7 +528,11 @@ function browser(app: TestApp) {
   };
 }
 
-/** Posts to the assistant and reads its stream to the end. */
+/**
+ * Posts to the assistant and reads its stream to the end. `said` is what the assistant wrote, its
+ * text events joined: the stream holds back the end of a text that could begin a secret's value
+ * until the next piece shows it does not, so one word can come in two events.
+ */
 async function ask(conversation: string, text: string) {
   const payload = JSON.stringify({ text, context: { area: "operate", workspaceId: dev } });
   const path = `/api/v1/tenants/${tenant}/assistant/conversations/${conversation}/messages`;
@@ -565,7 +569,15 @@ async function ask(conversation: string, text: string) {
     headers: answer.headers,
     body: answer.text,
   });
-  return answer;
+  const said = answer.text
+    .split("\n\n")
+    .filter((event) => event.split("\n").includes("event: text"))
+    .map((event) => {
+      const data = event.split("\n").find((line) => line.startsWith("data: "));
+      return data ? (JSON.parse(data.slice(6)).delta as string) : "";
+    })
+    .join("");
+  return { ...answer, said };
 }
 
 beforeAll(async () => {
@@ -963,7 +975,7 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const answer = await ask(made.body.id, `What did the runs do? ${CONTROL}`);
     expect(answer.status).toBe(200);
-    expect(answer.text).toContain(CONTROL);
+    expect(answer.said).toContain(CONTROL);
     await alice.get(`/tenants/${tenant}/assistant/conversations/${made.body.id}`);
   });
 
@@ -1000,7 +1012,7 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     const answer = await ask(made.body.id, `What was each later step given? ${CONTROL}`);
     expect(answer.status).toBe(200);
-    expect(answer.text).toContain(CONTROL);
+    expect(answer.said).toContain(CONTROL);
     await alice.get(`/tenants/${tenant}/assistant/conversations/${made.body.id}`);
   });
 
