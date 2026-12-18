@@ -18,6 +18,7 @@ import {
   checkMany,
   type Decision,
   type StandingMemo,
+  standsIn,
   type Target,
 } from "./authorize.js";
 import { forbidden, forbiddenBecause, notFound, unauthenticated } from "./errors.js";
@@ -190,6 +191,11 @@ export class RequestContext {
     await this.#noteOperatorAccess(decision, permission, target);
     if (decision.allowed) this.#pass(permission, target, decision);
     return decision.allowed;
+  }
+
+  /** Whether the caller stands in the tenant (`standsIn` in `authorize.ts`). */
+  standsIn(tenantId: string): Promise<boolean> {
+    return standsIn(this.db, this.principal, tenantId);
   }
 
   /**

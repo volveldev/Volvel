@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
 import { endEndUserSignIns } from "../kernel/administer.js";
 import { portalUrl } from "../kernel/apps/address.js";
-import { actorOf, endAppSession, signInEndUser } from "../kernel/apps/sessions.js";
+import { actorOf, signInEndUser, signOutOfApps } from "../kernel/apps/sessions.js";
 import { ANONYMOUS, writeAudit } from "../kernel/audit.js";
 import {
   attributeNames,
@@ -1132,15 +1132,10 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async (request, reply) => {
         const { ctx, params } = request;
-        await ctx.mutate(async (trx, audit) => {
-          const ended = await endAppSession(trx, request, reply, params.t, ctx.principal);
-          await audit({
-            action: "app_session.ended",
-            targetType: ended?.type ?? "session",
-            targetId: ended?.id ?? null,
-            tenantId: params.t,
-          });
-        });
+        // Only a sign-in of this tenant that the request carries is ended and recorded. Without
+        // one there is nothing to end: the answer is the same, and nothing is written.
+        await signOutOfApps(db, request, reply, params.t, ctx.actor, ctx.principal);
+        ctx.mutated = true;
         return reply.code(204).send(null);
       },
     );

@@ -1,3 +1,4 @@
+import { newId } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { check, explainAccess, grants, reaches } from "./kernel/authorize.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -404,12 +405,36 @@ describe("effective permissions", () => {
     await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
   });
 
+  test("a former grantee is not counted as someone of the tenant", async () => {
+    const operator = (await t.admin.get("/me")).body.principal.id as string;
+    const shown = () => alice.get(`/tenants/${tenant}/access/member/${operator}`);
+    // A grant that was revoked.
+    const revoked = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+      reason: "Looking at a fault",
+      roleId: roles.viewer,
+    });
+    expect((await shown()).status).toBe(200);
+    await t.admin.delete(`/tenants/${tenant}/access-grants/${revoked.body.id}`);
+    expect((await shown()).status).toBe(404);
+    // A grant that ran out.
+    const expired = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+      reason: "Looking at a fault again",
+      roleId: roles.viewer,
+    });
+    await t.db
+      .updateTable("access_grant")
+      .set({ expires_at: new Date(Date.now() - 60_000) })
+      .where("id", "=", expired.body.id)
+      .execute();
+    expect((await shown()).status).toBe(404);
+  });
+
   test("is for those who may read bindings, and for a member about themselves", async () => {
     expect((await dave.get(`/tenants/${tenant}/access/member/${daveId}`)).status).toBe(200);
     const aliceId = (await alice.get("/me")).body.principal.id;
     expect((await dave.get(`/tenants/${tenant}/access/member/${aliceId}`)).status).toBe(200);
     // A developer holds *:read, binding:read included. A viewer of another tenant does not.
-    const other = (await t.admin.post("/tenants", { slug: "globex", name: "Globex" })).body.id;
+    const other = (await t.admin.post("/tenants", { slug: "initech", name: "Initech" })).body.id;
     expect((await alice.get(`/tenants/${other}/access/member/${daveId}`)).status).toBe(404);
     expect(
       (await alice.get(`/tenants/${tenant}/access/member/01a1e000-0000-7000-8000-000000000000`))
@@ -427,6 +452,224 @@ describe("effective permissions", () => {
     expect(bot.sources).toEqual([
       expect.objectContaining({ scope: expect.objectContaining({ workspaceId: prod }) }),
     ]);
+  });
+});
+
+describe("whose promotion requests they are", () => {
+  let frank: Client;
+  let franks: string;
+  test("a member who left the tenant reads none of the promotion requests they made", async () => {
+    const created = await alice.post(`/tenants/${tenant}/members`, {
+      email: "frank@acme.example",
+      name: "frank",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: created.body.id,
+      roleId: roles.developer,
+    });
+    // Frank has proved his address, and stays a member of another tenant.
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", created.body.id)
+      .execute();
+    const other = (await t.admin.post("/tenants", { slug: "harbor", name: "Harbor" })).body.id;
+    const grant = await t.admin.post(`/tenants/${other}/access-grants`, {
+      reason: "Setup",
+      roleId: roles.tenant_admin,
+    });
+    await t.admin.post(`/tenants/${other}/members`, { email: "frank@acme.example" });
+    await t.admin.delete(`/tenants/${other}/access-grants/${grant.body.id}`);
+    frank = await t.signIn("frank@acme.example", PASSWORD);
+
+    await variable("orders/tone", "How it reads");
+    await deployDev();
+    const asked = await frank.post(`${ws()}/promotion-requests`, { note: "Frank's change" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    franks = asked.body.id;
+    const list = () => frank.get(`/tenants/${tenant}/promotion-requests`);
+    expect((await list()).body.items.map((one: { id: string }) => one.id)).toContain(asked.body.id);
+
+    expect((await alice.delete(`/tenants/${tenant}/members/${created.body.id}`)).status).toBe(204);
+    const answer = await list();
+    expect(answer.status).toBe(404);
+    expect(JSON.stringify(answer.body)).not.toContain("Frank's change");
+  });
+
+  test("a member who left the tenant withdraws none of the promotion requests they made", async () => {
+    expect((await frank.delete(`/tenants/${tenant}/promotion-requests/${franks}`)).status).toBe(
+      404,
+    );
+    const row = await t.db
+      .selectFrom("promotion_request")
+      .select("status")
+      .where("id", "=", franks)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("pending");
+  });
+
+  test("a request that names no one's ID is no caller's own", async () => {
+    const some = await t.db
+      .selectFrom("promotion_request")
+      .selectAll()
+      .where("tenant_id", "=", tenant)
+      .executeTakeFirstOrThrow();
+    const id = newId();
+    await t.db
+      .insertInto("promotion_request")
+      .values({
+        id,
+        tenant_id: tenant,
+        source_workspace_id: some.source_workspace_id,
+        target_workspace_id: some.target_workspace_id,
+        bundle_id: some.bundle_id,
+        digest: some.digest,
+        version: some.version,
+        note: "Asked by no one",
+        status: "declined",
+        requested_by_type: "anonymous",
+        requested_by_id: null,
+      })
+      .execute();
+    const listed = await t.anonymous.get(`/tenants/${tenant}/promotion-requests`);
+    expect(listed.status).toBe(401);
+    expect(JSON.stringify(listed.body)).not.toContain(id);
+    expect((await t.anonymous.delete(`/tenants/${tenant}/promotion-requests/${id}`)).status).toBe(
+      404,
+    );
+    const row = await t.db
+      .selectFrom("promotion_request")
+      .select("status")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe("declined");
+    await t.db.deleteFrom("promotion_request").where("id", "=", id).execute();
+  });
+});
+
+describe("what a member started", () => {
+  /** A member of the tenant, signed in, who also stays a member of another tenant. */
+  const someone = async (name: string, elsewhere: string) => {
+    const email = `${name}@acme.example`;
+    const created = await alice.post(`/tenants/${tenant}/members`, {
+      email,
+      name,
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: created.body.id,
+      roleId: roles.developer,
+    });
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", created.body.id)
+      .execute();
+    const other = (await t.admin.post("/tenants", { slug: elsewhere, name: elsewhere })).body.id;
+    const grant = await t.admin.post(`/tenants/${other}/access-grants`, {
+      reason: "Setup",
+      roleId: roles.tenant_admin,
+    });
+    await t.admin.post(`/tenants/${other}/members`, { email });
+    await t.admin.delete(`/tenants/${other}/access-grants/${grant.body.id}`);
+    return { id: created.body.id as string, client: await t.signIn(email, PASSWORD) };
+  };
+  /** A run and a flow run in dev that this member started. */
+  const startedBy = async (memberId: string) => {
+    const { active_bundle_id: bundle } = await t.db
+      .selectFrom("workspace")
+      .select("active_bundle_id")
+      .where("id", "=", dev)
+      .executeTakeFirstOrThrow();
+    const run = newId();
+    const flowRun = newId();
+    const common = {
+      tenant_id: tenant,
+      workspace_id: dev,
+      resource_id: null,
+      bundle_id: bundle,
+      status: "succeeded",
+      trigger_type: "manual",
+      trigger_detail: JSON.stringify({}),
+      started_by_type: "member",
+      started_by_id: memberId,
+    };
+    await t.db
+      .insertInto("run")
+      .values({
+        ...common,
+        id: run,
+        script_path: "orders/tally",
+        max_attempts: 1,
+        idempotency_key: run,
+      } as never)
+      .execute();
+    await t.db
+      .insertInto("flow_run")
+      .values({
+        ...common,
+        id: flowRun,
+        flow_path: "orders/flow",
+        trigger_node: "start",
+        idempotency_key: flowRun,
+      } as never)
+      .execute();
+    return {
+      paths: [`${ws()}/runs/${run}`, `${ws()}/flow-runs/${flowRun}`],
+    };
+  };
+
+  test("a member who was removed reads none of their runs or flow runs", async () => {
+    const grace = await someone("grace", "umbrella");
+    const { paths } = await startedBy(grace.id);
+    for (const path of paths) expect((await grace.client.get(path)).status, path).toBe(200);
+    expect((await alice.delete(`/tenants/${tenant}/members/${grace.id}`)).status).toBe(204);
+    for (const path of paths) expect((await grace.client.get(path)).status, path).toBe(404);
+  });
+
+  test("in a tenant with an app open to anyone, a member who left reads none of their own", async () => {
+    // The app is open to anyone; its runs are not.
+    const opener = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "app_opener",
+      permissions: ["app:read"],
+    });
+    expect(opener.status, JSON.stringify(opener.body)).toBe(201);
+    const anyone = await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "anonymous",
+      roleId: opener.body.id,
+    });
+    expect(anyone.status, JSON.stringify(anyone.body)).toBe(201);
+    const ivy = await someone("ivy", "stark");
+    const { paths } = await startedBy(ivy.id);
+    await variable("orders/size", "How many, for Ivy");
+    await deployDev();
+    const asked = await ivy.client.post(`${ws()}/promotion-requests`, { note: "Ivy's change" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    const lists = [`/tenants/${tenant}/promotion-requests`, `/tenants/${tenant}/access/releases`];
+    for (const path of [...paths, lists[0] as string]) {
+      expect((await ivy.client.get(path)).status, path).toBe(200);
+    }
+
+    expect((await alice.delete(`/tenants/${tenant}/members/${ivy.id}`)).status).toBe(204);
+    for (const path of [...paths, ...lists]) {
+      const answer = await ivy.client.get(path);
+      expect(answer.status, path).toBe(404);
+      expect(JSON.stringify(answer.body)).not.toContain("Ivy's change");
+    }
+    await alice.delete(`/tenants/${tenant}/bindings/${anyone.body.id}`);
+  });
+
+  test("a member who is suspended reads none of their runs or flow runs", async () => {
+    const henry = await someone("henry", "hooli");
+    const { paths } = await startedBy(henry.id);
+    for (const path of paths) expect((await henry.client.get(path)).status, path).toBe(200);
+    await alice.patch(`/tenants/${tenant}/members/${henry.id}`, { suspended: true });
+    for (const path of paths) expect((await henry.client.get(path)).status, path).toBe(403);
+    await alice.patch(`/tenants/${tenant}/members/${henry.id}`, { suspended: false });
+    for (const path of paths) expect((await henry.client.get(path)).status, path).toBe(200);
   });
 });
 

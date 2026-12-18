@@ -18,6 +18,7 @@ let alice: Client; // tenant admin
 let wendy: Client; // a developer in workspace A only
 let sam: Client; // may read script runs in A, and nothing of flows
 let olga: Client; // admin of another tenant
+let samId: string;
 
 interface Event {
   event: string;
@@ -194,7 +195,7 @@ beforeAll(async () => {
     permissions: ["run:read", "workspace:read"],
   });
   expect(scriptsOnly.status, JSON.stringify(scriptsOnly.body)).toBe(201);
-  const samId = await member("sam@acme.example");
+  samId = await member("sam@acme.example");
   await alice.post(`/tenants/${tenant}/bindings`, {
     workspaceId: a,
     principalType: "member",
@@ -537,5 +538,45 @@ describe("the run event stream", () => {
     expect(await stream.next((one) => one.data.id === loud)).toBeTruthy();
     expect(stream.events.some((one) => one.data.id === quiet)).toBe(false);
     stream.close();
+  });
+
+  test("a suspended member follows none of their own runs", async () => {
+    await alice.patch(`/tenants/${tenant}/members/${samId}`, { suspended: true });
+    const suspended = await open(sam);
+    expect(suspended.status).toBe(403);
+    suspended.close();
+    await alice.patch(`/tenants/${tenant}/members/${samId}`, { suspended: false });
+    const resumed = await open(sam);
+    expect(resumed.status).toBe(200);
+    resumed.close();
+  });
+
+  test("in a tenant with an app open to anyone, a member who left follows none of their runs", async () => {
+    // The app is open to anyone; its runs are not.
+    const opener = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "app_opener",
+      permissions: ["app:read"],
+    });
+    expect(opener.status, JSON.stringify(opener.body)).toBe(201);
+    const anyone = await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "anonymous",
+      roleId: opener.body.id,
+    });
+    expect(anyone.status, JSON.stringify(anyone.body)).toBe(201);
+    // Olga is a member of her own tenant too, and stays signed in.
+    const olgaId = (await olga.get("/me")).body.principal.id as string;
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", olgaId)
+      .execute();
+    expect(
+      (await alice.post(`/tenants/${tenant}/members`, { email: "olga@globex.example" })).status,
+    ).toBe(201);
+    expect((await alice.delete(`/tenants/${tenant}/members/${olgaId}`)).status).toBe(204);
+    const left = await open(olga);
+    expect(left.status).toBe(404);
+    left.close();
+    await alice.delete(`/tenants/${tenant}/bindings/${anyone.body.id}`);
   });
 });

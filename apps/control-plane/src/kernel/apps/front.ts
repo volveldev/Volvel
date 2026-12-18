@@ -93,7 +93,7 @@ import {
   withReturn,
 } from "./pages.js";
 import { SANDBOX_CORS_HEADERS } from "./sandbox-cors.js";
-import { actorOf, endAppSession, readCookie, signInEndUser } from "./sessions.js";
+import { actorOf, readCookie, signInEndUser, signOutOfApps } from "./sessions.js";
 import { tokenFor } from "./tokens.js";
 
 interface Tenant {
@@ -718,17 +718,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
 
     if (sub === "/sign-out" && isPost) {
       const principal = await resolvePrincipal(kernel, request, tenant.id);
-      await db.transaction().execute(async (trx) => {
-        const ended = await endAppSession(trx, request, reply, tenant.id);
-        if (ended) {
-          await writeAudit(trx, actorOf(request, principal), {
-            action: "app_session.ended",
-            targetType: ended.type,
-            targetId: ended.id,
-            tenantId: tenant.id,
-          });
-        }
-      });
+      await signOutOfApps(db, request, reply, tenant.id, actorOf(request, principal));
       return redirect(reply, `${base}/sign-in`);
     }
 

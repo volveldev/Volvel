@@ -854,6 +854,40 @@ describe("end users", () => {
     expect((await api.get(`${base}/session`)).body.principal.type).toBe("anonymous");
   });
 
+  test("signing out without a session of the tenant writes nothing", async () => {
+    const ended = async () =>
+      (
+        await t.db
+          .selectFrom("audit_entry")
+          .select("id")
+          .where("action", "=", "app_session.ended")
+          .execute()
+      ).length;
+    const before = await ended();
+    // Not signed in, at this tenant, at another and at one that is not there: the same answer.
+    for (const id of [tenant, other, "00000000-0000-4000-8000-000000000000"]) {
+      expect((await t.anonymous.post(`/tenants/${id}/end-user-auth/sign-out`)).status).toBe(204);
+    }
+    // Signed in to this tenant's apps, signing out of another tenant ends nothing.
+    const api = browser(t, MAIN);
+    const base = `/api/v1/tenants/${tenant}`;
+    expect(
+      (
+        await api.post(`${base}/end-user-auth/sign-in`, {
+          email: "ed@customer.example",
+          password: PASSWORD,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await api.post(`/api/v1/tenants/${other}/end-user-auth/sign-out`)).status).toBe(204);
+    expect(await ended()).toBe(before);
+    expect((await api.get(`${base}/session`)).body.principal.type).toBe("end_user");
+    // Their own sign-out ends their session, and that is recorded once.
+    expect((await api.post(`${base}/end-user-auth/sign-out`)).status).toBe(204);
+    expect(await ended()).toBe(before + 1);
+    expect((await api.get(`${base}/session`)).body.principal.type).toBe("anonymous");
+  });
+
   test("a form or a change sent from another site is refused", async () => {
     const visitor = browser(t, MAIN);
     const form = await visitor.form(
@@ -1312,9 +1346,10 @@ describe("end users", () => {
     expect((await alice.get(`/tenants/${tenant}/end-users?search=eve`)).body.items).toEqual([]);
     // Her row stays, with the owner it had.
     expect((await alice.get(`${ws()}/rows/orders`)).body.items).toHaveLength(2);
-    // Another tenant's admin sees none of it.
+    // Another tenant's admin sees none of it: to her this tenant is not there, though its apps
+    // are open to anyone.
     const gina = await t.signIn("gina@globex.example", PASSWORD);
-    expect((await gina.get(`/tenants/${tenant}/end-users`)).status).toBe(403);
+    expect((await gina.get(`/tenants/${tenant}/end-users`)).status).toBe(404);
   });
 });
 
@@ -2656,7 +2691,10 @@ describe("guards", () => {
 
   test("every change left an audit entry, and every new route was exercised", () => {
     expect(
-      t.unaudited.filter((route) => !/\/rows?\//.test(route)),
+      t.unaudited.filter(
+        // Signing out with no session of the tenant ends nothing, so it records nothing.
+        (route) => !/\/rows?\//.test(route) && !route.endsWith("/end-user-auth/sign-out"),
+      ),
       JSON.stringify(t.unaudited),
     ).toEqual([]);
     const apps = /\/(end-users|end-user-groups|end-user-auth|bundle-assets|portal|domains)(\/|$)/;
