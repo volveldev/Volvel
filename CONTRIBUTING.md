@@ -130,6 +130,7 @@ Every route follows these conventions. A route without a response schema fails t
 - Every change goes through `ctx.mutate`, which writes the audit entry in the same transaction. A change that records no entry is rolled back.
 - Never put a secret value, password or key in an audit entry or a log line.
 - A new route that changes something must be called in the test suite. A test fails if any such route is not exercised, or succeeds without leaving an audit entry.
+- A route that names a tenant answers 404 when the caller asks for another tenant's thing. `apps/control-plane/src/tenant-404.test.ts` reads every route from the API's description and calls it with the other tenant's identifiers, as each kind of caller. A new route is in that test, or it is in the test's `UNCOVERED` list with the reason. If the test cannot fill the route's address, add what the route needs to the seed in `apps/control-plane/src/testing-seed.ts`. A failure prints its seed. Set `TENANT_404_SEED` and `TENANT_404_RUNS` to run it again.
 
 ## The two contracts
 

@@ -1514,6 +1514,13 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ params }) => {
+        const account = await db
+          .selectFrom("service_account")
+          .select("id")
+          .where("id", "=", params.id)
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        if (!account) throw notFound("The service account");
         const rows = await db
           .selectFrom("api_key")
           .selectAll("api_key")

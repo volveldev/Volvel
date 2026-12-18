@@ -1756,7 +1756,8 @@ export const pipelineRoutes =
           summary: "Resume a model, or a folder",
           description:
             "Lets its schedule and inputs changed start it again. A folder's pause and a " +
-            "model's own are separate: resuming one leaves the other.",
+            "model's own are separate: resuming one leaves the other. Answers 404 when there is " +
+            "no pause at the path.",
           tags: ["pipelines"],
           params: Type.Object({ t: Id, w: Id, "*": Type.String({ minLength: 1 }) }),
           response: { 204: NoContent },
@@ -1772,10 +1773,7 @@ export const pipelineRoutes =
             .where("path", "=", path)
             .where("node_id", "=", "")
             .executeTakeFirst();
-          if (Number(gone.numDeletedRows) === 0) {
-            ctx.mutated = true;
-            return;
-          }
+          if (Number(gone.numDeletedRows) === 0) throw notFound(`A pause on "${path}"`);
           await audit({
             action: "model.resumed",
             targetType: "model",

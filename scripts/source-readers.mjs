@@ -110,6 +110,12 @@ export const WHEN = {
     "apps/control-plane/src/kernel/tools/",
     "apps/control-plane/src/kernel/drafts.ts",
   ],
+  // Every route, read from the API's description (#444). Its imports reach the routes too; this
+  // keeps it in the fast lane for them whatever its imports become.
+  "apps/control-plane/src/tenant-404.test.ts": [
+    "apps/control-plane/src/routes/",
+    "apps/control-plane/src/kernel/authorize.ts",
+  ],
   // Imported by a URL Vitest cannot follow.
   "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
   "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],
