@@ -1,3 +1,4 @@
+import { trimSlashes } from "@volvel/markup/slashes";
 import type { DocEntry } from "./page.js";
 import type { DocSet } from "./set.js";
 
@@ -86,7 +87,7 @@ export function changelogOf(
   set: Pick<DocSet, "pages">,
   options: ChangelogOptions = {},
 ): ChangelogEntry[] {
-  const folder = options.folder?.replace(/^\/+|\/+$/g, "");
+  const folder = options.folder === undefined ? undefined : trimSlashes(options.folder);
   const out: ChangelogEntry[] = [];
   for (const [path, page] of set.pages) {
     if (!isChangelogEntry(path, page)) continue;

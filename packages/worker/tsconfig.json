@@ -5,5 +5,10 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../manifest" }, { "path": "../sdk" }, { "path": "../db" }]
+  "references": [
+    { "path": "../manifest" },
+    { "path": "../sdk" },
+    { "path": "../db" },
+    { "path": "../markup" }
+  ]
 }

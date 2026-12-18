@@ -5,6 +5,7 @@
  * tool cannot part ways. What the person may not read is not said to be there.
  */
 import type { JSONValue } from "@volvel/assistant";
+import { trimSlashes } from "@volvel/markup/slashes";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
@@ -15,8 +16,7 @@ import type { Caller, ToolSource } from "./tools.js";
 export const CAN_I_ACTIONS = ["read", "run", "start", "draft", "delete"] as const;
 export type CanIAction = (typeof CAN_I_ACTIONS)[number];
 
-const trimmed = (value: unknown) =>
-  typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
+const trimmed = (value: unknown) => (typeof value === "string" ? trimSlashes(value.trim()) : "");
 
 export const canITools: ToolSource = async (kernel, caller, workspace) => {
   if (!workspace) return [];

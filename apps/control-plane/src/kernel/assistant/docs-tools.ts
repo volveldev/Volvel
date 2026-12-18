@@ -1,6 +1,7 @@
 import type { JSONValue } from "@volvel/assistant";
 import { type DocHit, type ProductDocs, productDocs } from "../docs/product-docs.js";
 import type { Kernel } from "../kernel.js";
+import { cutUtf8 } from "../utf8-cut.js";
 import { type ScreenContext, screenWords } from "./screen.js";
 import type { AssistantTool, ToolSource } from "./tools.js";
 
@@ -32,13 +33,6 @@ const hitOf = (hit: DocHit) => ({
   docs: docsLink(hit.place),
   excerpt: hit.excerpt,
 });
-
-/** Cut to `max` bytes of UTF-8, never inside a character. */
-function cut(text: string, max: number): { text: string; cut: boolean } {
-  const bytes = Buffer.from(text, "utf8");
-  if (bytes.length <= max) return { text, cut: false };
-  return { text: bytes.subarray(0, max).toString("utf8").replace(/�+$/, ""), cut: true };
-}
 
 /** The pages nearest an address no page answers to: by its words, then by its last part. */
 function nearest(docs: ProductDocs, address: string): DocHit[] {
@@ -126,7 +120,7 @@ export function docsTools(docs: ProductDocs): AssistantTool[] {
             nearest: near.map(hitOf),
           } as unknown as JSONValue;
         }
-        const body = cut(page.markdown, PAGE_MAX_BYTES);
+        const body = cutUtf8(page.markdown, PAGE_MAX_BYTES);
         return {
           title: page.title,
           path: page.path,

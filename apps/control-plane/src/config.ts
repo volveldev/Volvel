@@ -1,7 +1,13 @@
 import { isIP } from "node:net";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ConfigVarName } from "./config-vars.js";
 import { type EgressAllow, parseEgressAllow } from "./kernel/egress.js";
 import { readHeaders, type TelemetryConfig } from "./kernel/telemetry.js";
+
+/** An address as set, without the slashes at its end. */
+const trimmedUrl = (url: string | undefined) =>
+  url === undefined ? undefined : trimTrailingSlashes(url);
+
 export interface Config {
   databaseUrl: string;
   s3: {
@@ -312,7 +318,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push("METRICS_TOKEN must be at least 32 characters.");
   }
   // The names OpenTelemetry gives its own settings, so what an operator already has works.
-  const otlpEndpoint = value("OTEL_EXPORTER_OTLP_ENDPOINT")?.replace(/\/+$/, "");
+  const otlpEndpoint = trimmedUrl(value("OTEL_EXPORTER_OTLP_ENDPOINT"));
   if (otlpEndpoint !== undefined && !/^https?:\/\//.test(otlpEndpoint)) {
     problems.push("OTEL_EXPORTER_OTLP_ENDPOINT must be an http or https address.");
   }
@@ -438,7 +444,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     host: value("HOST") ?? "0.0.0.0",
     port,
     logLevel: logLevel as LogLevel,
-    publicUrl: publicUrl.replace(/\/+$/, ""),
+    publicUrl: trimTrailingSlashes(publicUrl),
     authSecret,
     masterKey,
     masterKeySecondary,
@@ -464,9 +470,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     trustedProxies: typeof proxies === "string" ? 1 : proxies,
     authLimits: true,
     consoleDir: value("CONSOLE_DIR"),
-    docsUrl: docsUrl?.replace(/\/+$/, ""),
+    docsUrl: trimmedUrl(docsUrl),
     screensDir: value("SCREENS_DIR"),
-    appsUrl: appsUrl?.replace(/\/+$/, ""),
+    appsUrl: trimmedUrl(appsUrl),
     mailCaptureDir,
     assistantScriptsDir: value("ASSISTANT_SCRIPTS_DIR"),
     mail:

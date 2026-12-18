@@ -32,6 +32,7 @@ import {
   searchPage,
 } from "@volvel/docs-site";
 import { appPolicy } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { contentTypeOf } from "./apps.js";
 import { buildRepository } from "./build.js";
 import { BuildError } from "./errors.js";
@@ -127,7 +128,7 @@ export const DOCS_NOTICE =
  */
 export async function startSiteServer(options: SiteServerOptions) {
   const directory = resolve(options.directory);
-  const instance = options.instance.url.replace(/\/+$/, "");
+  const instance = trimTrailingSlashes(options.instance.url);
   const { app } = options;
   const screens = app.kind === "interface" ? screensDirectory(options.screens) : undefined;
   if (app.kind === "interface" && !screens) {

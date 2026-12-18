@@ -11,6 +11,7 @@ import {
   searchAnswer,
   searchPage,
 } from "@volvel/docs-site";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MemoryLimiter } from "../kernel/apps/limit.js";
 import { DEFAULT_THEME, themeCss } from "../kernel/apps/theme.js";
@@ -171,7 +172,7 @@ export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
       // What a search found is not kept.
       if (!kept) reply.header("cache-control", "no-store");
       if (canonical && status === 200) {
-        reply.header("link", `<${canonical}/docs/${sub.replace(/\/+$/, "")}>; rel="canonical"`);
+        reply.header("link", `<${canonical}/docs/${trimTrailingSlashes(sub)}>; rel="canonical"`);
       }
       return reply.code(status).send(body);
     };

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { codeAppPolicy } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { loadVite, viteSettings } from "./apps.js";
 import { appSources } from "./build.js";
 import { siteApps, startSiteServer } from "./dev-site.js";
@@ -102,7 +103,7 @@ export async function startDevServer(options: DevOptions) {
   if (!chosen || (!options.app && all.length > 1)) {
     throw new BuildError([`Say which app: ${names}.`]);
   }
-  const instance = options.instance.url.replace(/\/+$/, "");
+  const instance = trimTrailingSlashes(options.instance.url);
   const logo = await tenantHasLogo(instance, options.tenant.id);
   const site = sites.find((candidate) => candidate.path === chosen.path);
   if (site) {

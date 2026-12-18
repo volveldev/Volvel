@@ -155,6 +155,12 @@ export async function runExtract(
  * A value the platform refused, with the key of its row when the read still knows it: the landing
  * names the row's number and the column, and the source's rows are known by their key.
  */
+/** The message without `Nothing was written.` at its end, and the white space before it. */
+export function withoutNothingWritten(message: string): string {
+  const END = "Nothing was written.";
+  return message.endsWith(END) ? message.slice(0, -END.length).trimEnd() : message;
+}
+
 function withKey(error: unknown, keys: string[], rows: number, request: ExtractRequest): unknown {
   if (!(error instanceof LandingError) || keys.length === 0) return error;
   const numbered = /\brow ([\d,]+)/.exec(error.message);
@@ -162,9 +168,8 @@ function withKey(error: unknown, keys: string[], rows: number, request: ExtractR
   if (!Number.isInteger(row) || row < 1 || row > rows || rows - row >= KEYS_KEPT) return error;
   const key = keys[row % KEYS_KEPT];
   if (!key) return error;
-  const said = error.message
-    .replace(/^[^:]*? answered \d+: /, "")
-    .replace(/\s*Nothing was written\.$/, "");
+  const stated = error.message.replace(/^[^:]*? answered \d+: /, "");
+  const said = withoutNothingWritten(stated);
   return new LandingError(
     `${said} It is the row of ${request.source}.${request.table} whose ${key}. Nothing was written.`,
     error.status,

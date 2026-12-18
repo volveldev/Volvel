@@ -944,7 +944,7 @@ export function SaveAsModelDialog({
     }
   };
 
-  const lines = sql.replace(/\s+$/, "").split("\n");
+  const lines = sql.trimEnd().split("\n");
   return (
     <Dialog
       open={open}

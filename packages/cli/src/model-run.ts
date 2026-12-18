@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { runTitleText } from "@volvel/manifest";
+import { trimSlashes } from "@volvel/markup/slashes";
 import {
   type ApiReply,
   type Io,
@@ -341,7 +342,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     },
   });
   const [model, ...extra] = positionals;
-  const pipeline = values.pipeline?.trim().replace(/^\/+|\/+$/g, "");
+  const pipeline = values.pipeline === undefined ? undefined : trimSlashes(values.pipeline.trim());
   if (values.pipeline !== undefined && !pipeline) {
     throw new CliError("--pipeline needs the pipeline's path: its folder, such as revenue.");
   }

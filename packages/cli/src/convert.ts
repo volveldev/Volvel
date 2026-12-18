@@ -10,6 +10,7 @@ import {
   REPOSITORY_CONFIG,
   RESOURCE_FOLDER,
   renderResourceFiles,
+  splitAs,
 } from "@volvel/manifest";
 import { authoredDefinitions, buildRepository, placesOf } from "./build.js";
 import { BuildError } from "./errors.js";
@@ -608,7 +609,7 @@ function dropSpecifiers(
         .filter((part) => part !== "");
       const local = (part: string) => {
         const bare = part.replace(/^type\s+/, "");
-        const [first = bare, last = first] = bare.split(/\s+as\s+/);
+        const [first = bare, last = first] = splitAs(bare);
         return (kind === "import" ? last : first).trim();
       };
       // A use is the name read as a value: not a member (`x.name`) or the key of an object (`{ name: 1 }`).

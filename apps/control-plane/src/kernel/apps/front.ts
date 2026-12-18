@@ -30,6 +30,7 @@ import {
   readFormAnswer,
   WIDGET_POLICY,
 } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MIN_PASSWORD_LENGTH } from "../../config.js";
 import { ANONYMOUS, type Db, type Principal, writeAudit } from "../audit.js";
@@ -171,6 +172,31 @@ async function readForm(
 function safeReturn(raw: string | undefined | null): string | undefined {
   const path = ownPath(raw);
   return path !== undefined && path.length <= 2000 ? path : undefined;
+}
+
+/**
+ * The app and the file of a draft preview's address: `<app>/_draft/<file>`, or `_draft/<file>` at
+ * a hostname that names the app. Nothing for another address, or one with a line break. Found with
+ * `indexOf`, linear in the length of the address.
+ */
+export function draftPreview(
+  rest: string,
+  fixedApp?: string,
+): { app: string; file: string } | undefined {
+  if (/[\n\r\u2028\u2029]/.test(rest)) return undefined;
+  const MARK = "_draft";
+  const fileAfter = (end: number) =>
+    end === rest.length ? "" : rest[end] === "/" ? rest.slice(end + 1) : undefined;
+  if (fixedApp !== undefined) {
+    if (!rest.startsWith(MARK)) return undefined;
+    const file = fileAfter(MARK.length);
+    return file === undefined ? undefined : { app: fixedApp, file };
+  }
+  for (let at = rest.indexOf(`/${MARK}`, 1); at !== -1; at = rest.indexOf(`/${MARK}`, at + 1)) {
+    const file = fileAfter(at + 1 + MARK.length);
+    if (file !== undefined) return { app: rest.slice(0, at), file };
+  }
+  return undefined;
 }
 
 function decodeSegments(path: string): string[] | null {
@@ -961,14 +987,19 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     const missing = () => html(reply, 404, messagePage(look, NOT_FOUND(home)));
     // A docs app with the workspace's drafts laid over it, under `_draft`: a preview for its
     // writers. It is looked for first, since an app that is only a draft is in no bundle.
-    const preview =
-      fixedApp !== undefined
-        ? /^_draft(?:\/(.*))?$/.exec(rest)
-        : /^(.+?)\/_draft(?:\/(.*))?$/.exec(rest);
+    const preview = draftPreview(rest, fixedApp);
     if (preview) {
-      const appPath = fixedApp ?? (preview[1] as string);
-      const file = (fixedApp !== undefined ? preview[1] : preview[2]) ?? "";
-      return serveDraftDocs(request, reply, place, tenant, workspace, appPath, file, look, missing);
+      return serveDraftDocs(
+        request,
+        reply,
+        place,
+        tenant,
+        workspace,
+        preview.app,
+        preview.file,
+        look,
+        missing,
+      );
     }
     if (!workspace.active_bundle_id) return missing();
     const stored = await db
@@ -1494,7 +1525,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     }
 
     // A page that was renamed: its old address sends the browser to the new one, for good.
-    const wanted = `${at.app.docs}/${at.file.replace(/\/+$/, "")}`;
+    const wanted = `${at.app.docs}/${trimTrailingSlashes(at.file)}`;
     const moved = await db
       .selectFrom("resource_alias")
       .innerJoin("resource", "resource.id", "resource_alias.resource_id")

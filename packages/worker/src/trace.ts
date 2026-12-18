@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { readOtlpHeaders } from "./otlp-headers.js";
 
 /**
@@ -18,7 +19,10 @@ const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
 
 /** Reads the worker's telemetry from the names OpenTelemetry gives its own settings. */
 export function telemetryFromEnv(env: NodeJS.ProcessEnv): WorkerTelemetry | undefined {
-  const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT?.replace(/\/+$/, "");
+  const endpoint =
+    env.OTEL_EXPORTER_OTLP_ENDPOINT === undefined
+      ? undefined
+      : trimTrailingSlashes(env.OTEL_EXPORTER_OTLP_ENDPOINT);
   if (!endpoint || !/^https?:\/\//.test(endpoint) || env.OTEL_TRACES_EXPORTER === "none") {
     return undefined;
   }

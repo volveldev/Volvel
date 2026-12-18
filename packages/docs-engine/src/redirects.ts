@@ -4,6 +4,8 @@
  * path to new path, which the console, `/docs` and the static export all read.
  */
 
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
+
 export interface MovedPage {
   /** The page's path now. */
   path: string;
@@ -81,7 +83,7 @@ export function redirectedPath(
   redirects: Readonly<Record<string, string>>,
   path: string,
 ): string | undefined {
-  const bare = path.replace(/\/+$/, "");
+  const bare = trimTrailingSlashes(path);
   for (const candidate of [bare, `${bare}/index`, bare.replace(/\/index$/, "")]) {
     if (candidate === "" || redirects[candidate] === undefined) continue;
     const end = follow(redirects, candidate);

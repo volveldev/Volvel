@@ -3,6 +3,8 @@
  * a flow run each step as it goes. The instance's event stream says when to
  * look again; without it, the CLI looks every two seconds.
  */
+
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { clock, refusal, request } from "./cli.js";
 import { CliError } from "./errors.js";
@@ -93,7 +95,7 @@ async function readStream(
   let response: Response;
   try {
     response = await fetch(
-      `${settings.url.replace(/\/+$/, "")}/api/v1/tenants/${tenantId}/stream`,
+      `${trimTrailingSlashes(settings.url)}/api/v1/tenants/${tenantId}/stream`,
       {
         headers: {
           authorization: `Bearer ${settings.token}`,

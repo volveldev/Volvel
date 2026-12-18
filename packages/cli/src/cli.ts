@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { ENV_TYPES_FILE, resourceOfFile, sourceConnectorTitle } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { ACCESS_ACTIONS, tenantAccess } from "./access.js";
 import { appSources, BuildError, type Built, buildRepository, describeBundle } from "./build.js";
 import { type CommandName, usage } from "./commands.js";
@@ -74,7 +75,7 @@ export function settingsPath(env: Io["env"]): string {
   return join(settingsFolder(env), "config.json");
 }
 
-const sameUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+const sameUrl = (a: string, b: string) => trimTrailingSlashes(a) === trimTrailingSlashes(b);
 
 async function savedSettings(env: Io["env"]): Promise<Partial<Settings>> {
   const path = settingsPath(env);
@@ -125,7 +126,7 @@ export async function request(
 ): Promise<ApiReply> {
   let response: Response;
   try {
-    response = await fetch(`${url.replace(/\/+$/, "")}/api/v1${path}`, {
+    response = await fetch(`${trimTrailingSlashes(url)}/api/v1${path}`, {
       method: send?.method ?? "GET",
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -255,7 +256,7 @@ async function login(args: string[], io: Io) {
   if (!URL.canParse(values.url) || !/^https?:$/.test(new URL(values.url).protocol)) {
     throw new CliError("--url must start with http:// or https://");
   }
-  const settings = { url: values.url.replace(/\/+$/, ""), token: values.token };
+  const settings = { url: trimTrailingSlashes(values.url), token: values.token };
   const { protocol, hostname } = new URL(settings.url);
   if (protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     io.err(
@@ -431,7 +432,7 @@ export async function locate(
 async function uploadFiles(settings: Settings, base: string, built: Built, io: Io) {
   const wanted = [...new Set((built.bundle.assets ?? []).map((asset) => asset.sha256))];
   if (wanted.length === 0) return;
-  const root = `${settings.url.replace(/\/+$/, "")}/api/v1${base}/bundle-assets`;
+  const root = `${trimTrailingSlashes(settings.url)}/api/v1${base}/bundle-assets`;
   const authorization = `Bearer ${settings.token}`;
   let sent = 0;
   let next = 0;
@@ -986,7 +987,7 @@ export async function failure(response: Response, doing: string): Promise<CliErr
 async function tenant(args: string[], io: Io) {
   const [action, ...rest] = args;
   const settings = await loadSettings(io.env);
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const authorization = `Bearer ${settings.token}`;
 
   if (action !== undefined && ACCESS_ACTIONS.includes(action)) {

@@ -53,13 +53,14 @@ import {
   type TermInfo,
   walk,
 } from "@volvel/markup";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { docsAssetHref, themeScriptHref } from "./assets.js";
 import { described, escapeHtml, iconLinks } from "./html.js";
 import { icon } from "./icons.js";
 
 /** The page an address under the app names: `support/refunds`, a folder for its index, or nothing for the home page. */
 export function pageAt(set: DocSet, address: string): string | undefined {
-  const clean = address.replace(/\/+$/, "");
+  const clean = trimTrailingSlashes(address);
   const found = [clean, clean === "" ? "index" : `${clean}/index`].find((path) =>
     set.pages.has(path),
   );

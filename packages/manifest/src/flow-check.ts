@@ -307,6 +307,16 @@ const list = (names: string[]): string => {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 };
 
+/**
+ * `a, b or c`: the list with its first " and " after its last comma said as " or ". Found with
+ * `indexOf`, since the names are a schema's values and may be long.
+ */
+export const orList = (names: string[]): string => {
+  const text = list(names);
+  const at = text.indexOf(" and ", text.lastIndexOf(",") + 1);
+  return at === -1 ? text : `${text.slice(0, at)} or ${text.slice(at + " and ".length)}`;
+};
+
 /** How far apart two names are, for the nearest one. */
 function distance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, index) => index);
@@ -696,7 +706,7 @@ class Walk {
       other.range,
       "warning",
       "not_a_value",
-      `${name} is one of ${list(ty.enum).replace(/ and ([^,]*)$/, " or $1")}, so it is never "${other.args}"`,
+      `${name} is one of ${orList(ty.enum)}, so it is never "${other.args}"`,
     );
   }
 

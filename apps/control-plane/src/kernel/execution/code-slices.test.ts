@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { exportChanged } from "./code-slices.js";
+import { exportChanged, exportSlices } from "./code-slices.js";
 
 const built = (greeting: string, other = "1") => `import x from "y";
 var helper = () => ${other};
@@ -26,4 +26,11 @@ test("only the export whose own text changed is changed", () => {
 
 test("an export that cannot be found counts as changed when the code differs", () => {
   expect(exportChanged("export default 1;\n", "export default 2;\n", "greet")).toBe(true);
+});
+
+test("a long export list is read in under 500 ms", () => {
+  const code = `var a = 1;\nexport {\n  a${" ".repeat(200_000)}b\n};\n`;
+  const start = performance.now();
+  exportSlices(code);
+  expect(performance.now() - start).toBeLessThan(500);
 });
