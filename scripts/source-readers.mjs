@@ -56,6 +56,7 @@ export const ALWAYS = [
   "packages/manifest/src/name.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
   "scripts/workflows.test.mjs",

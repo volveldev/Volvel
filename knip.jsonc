@@ -18,6 +18,8 @@
       "ignoreDependencies": [
         // scripts/fuzz/run.mjs finds Jazzer's binary through its package.json, by name.
         "@jazzer.js/core",
+        // scripts/duplication.mjs runs node_modules/.bin/jscpd by its path.
+        "jscpd",
         // Only a type in a JSDoc comment of stryker.config.mjs; it comes with @stryker-mutator/core.
         "@stryker-mutator/api",
         // e2e/scenes/instance.ts loads it from packages/db, which lists it.
