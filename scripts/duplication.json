@@ -1,6 +1,6 @@
 {
-  "clones": 399,
-  "lines": 3947,
+  "clones": 397,
+  "lines": 3934,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -94,7 +94,6 @@
     "apps/control-plane/src/kernel/assistant/binding-tools.ts apps/control-plane/src/kernel/drafts.ts": 10,
     "apps/control-plane/src/kernel/assistant/control-tools.ts apps/control-plane/src/kernel/assistant/control-tools.ts": 15,
     "apps/control-plane/src/kernel/assistant/delete-tools.ts apps/control-plane/src/kernel/assistant/draft-tools.ts": 13,
-    "apps/control-plane/src/kernel/assistant/loop.ts apps/control-plane/src/kernel/assistant/loop.ts": 7,
     "apps/control-plane/src/kernel/assistant/read-tools.ts apps/control-plane/src/kernel/assistant/read-tools.ts": 15,
     "apps/control-plane/src/kernel/assistant/read-tools.ts apps/control-plane/src/routes/search.ts": 7,
     "apps/control-plane/src/kernel/authoring.ts apps/control-plane/src/kernel/authoring.ts": 7,
@@ -143,7 +142,7 @@
     "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/branding.ts": 33,
     "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/endusers.ts": 11,
     "apps/control-plane/src/routes/apps.ts apps/control-plane/src/routes/icons.ts": 9,
-    "apps/control-plane/src/routes/assistant-replies.ts apps/control-plane/src/routes/assistant-replies.ts": 75,
+    "apps/control-plane/src/routes/assistant-replies.ts apps/control-plane/src/routes/assistant-replies.ts": 69,
     "apps/control-plane/src/routes/authoring.ts apps/control-plane/src/routes/execution.ts": 31,
     "apps/control-plane/src/routes/authoring.ts apps/control-plane/src/routes/presence.ts": 8,
     "apps/control-plane/src/routes/batch.ts apps/control-plane/src/routes/batch.ts": 25,

@@ -40,6 +40,7 @@ let manifest: ExportManifest;
 let fileId: string;
 let bobOnB: string;
 let conversationId: string;
+let waitingActionId: string;
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
 type Any = any;
@@ -341,6 +342,34 @@ beforeAll(async () => {
     usage: { input: 12, output: 3 },
     stop: "end",
   });
+  // A change it proposed, which waits for Bob.
+  const proposed = await appendMessage(a.db, {
+    conversationId,
+    tenantId: tenant,
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "call_wait", name: "run", input: { path: "orders/sync" } }],
+    provider: "scripted",
+    model: "scripted-quick",
+    stop: "waiting",
+  });
+  waitingActionId = newId();
+  await a.db
+    .insertInto("assistant_action")
+    .values({
+      id: waitingActionId,
+      tenant_id: tenant,
+      conversation_id: conversationId,
+      message_id: proposed.id,
+      call_id: "call_wait",
+      position: 0,
+      workspace_id: main,
+      tool: "run",
+      input: JSON.stringify({ path: "orders/sync" }),
+      permission: null,
+      summary: "Run orders/sync.",
+      diff: null,
+    })
+    .execute();
 
   // Main: the first definition with rows, then the second, so that a renamed and a retired column exist.
   await deploy(alice, main, bundle(ordersV1, "v1"));
@@ -1935,6 +1964,28 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
         (line) => !line.includes('"action": "tenant.imported"'),
       );
       expect(here.length, entry.table).toBe(there.length);
+      if (entry.table === "assistant_action") {
+        // A change that waited arrives expired (the next test).
+        const read = (line: string) => {
+          const { status: _, decided_at: __, ...row } = JSON.parse(line) as Record<string, unknown>;
+          return row;
+        };
+        expect(here.map(read), entry.table).toEqual(
+          there.map((line) => read(expected(line, entry.table))),
+        );
+        continue;
+      }
+      if (entry.table === "assistant_message") {
+        // A message's reasoning stays behind: it is the provider's, and never shown.
+        const read = (line: string) => {
+          const row = JSON.parse(line) as { parts: { type?: string }[] };
+          return { ...row, parts: row.parts.filter((part) => part.type !== "reasoning") };
+        };
+        expect(here.map(read), entry.table).toEqual(
+          there.map((line) => read(expected(line, entry.table))),
+        );
+        continue;
+      }
       if (entry.table === "run") {
         // The finished run is identical. The two that were queued are recorded as canceled.
         const finishedThere = there.filter((line) => line.includes('"status": "succeeded"'));
@@ -1975,7 +2026,11 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
   });
 
   test("a conversation with the assistant arrives with history, named to the member here (#261)", async () => {
-    expect(manifest.counts).toMatchObject({ assistant_conversation: 1, assistant_message: 2 });
+    expect(manifest.counts).toMatchObject({
+      assistant_conversation: 1,
+      assistant_message: 3,
+      assistant_action: 1,
+    });
     const here = await b.db
       .selectFrom("assistant_conversation")
       .selectAll()
@@ -1993,11 +2048,24 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
       .where("conversation_id", "=", conversationId)
       .where("seq", "=", 2)
       .executeTakeFirstOrThrow();
-    expect(reply.parts[0]).toEqual({
-      type: "reasoning",
-      text: "Count them.",
-      meta: { scripted: { signature: "kept" } },
-    });
+    // Its reasoning stays behind: the provider's, never shown. What it wrote arrives.
+    expect(reply.parts).toEqual([{ type: "text", text: "Three." }]);
+  });
+
+  test("a change the assistant proposed that waits arrives expired, so no reply goes on from it", async () => {
+    const there = await a.db
+      .selectFrom("assistant_action")
+      .select(["status"])
+      .where("id", "=", waitingActionId)
+      .executeTakeFirstOrThrow();
+    expect(there.status).toBe("pending");
+    const here = await b.db
+      .selectFrom("assistant_action")
+      .select(["status", "decided_at"])
+      .where("id", "=", waitingActionId)
+      .executeTakeFirstOrThrow();
+    expect(here.status).toBe("expired");
+    expect(here.decided_at).not.toBeNull();
   });
 
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {

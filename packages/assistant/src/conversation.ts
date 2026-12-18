@@ -42,6 +42,11 @@ export interface ToolResultPart {
   name: string;
   content: JSONValue;
   isError: boolean;
+  /**
+   * The workspace the tool read, by ID: kept by the platform, never sent to the provider. Null
+   * where it read none (a refusal, a person's answer). Absent from results kept before it was.
+   */
+  workspaceId?: string | null;
 }
 
 export type Part = TextPart | ReasoningPart | ToolCallPart | ToolResultPart;
@@ -116,6 +121,7 @@ export const messageSchema = {
               name: { type: "string", minLength: 1 },
               content: {},
               isError: { type: "boolean" },
+              workspaceId: { type: ["string", "null"] },
             },
           },
         ],

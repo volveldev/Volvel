@@ -51,8 +51,7 @@ async function pathsOf(db: Db | Trx, workspaceId: string, path: string): Promise
       and a.resource_id in (select r.id from resource r where r.workspace_id = ${workspaceId} and r.path = ${path})
   `
     .execute(db)
-    .then((result) => result.rows.map((row) => row.path))
-    .catch(() => [] as string[]);
+    .then((result) => result.rows.map((row) => row.path));
   return [path, ...found.filter((one) => one !== path)];
 }
 
@@ -92,7 +91,7 @@ export async function sealRow(
 
 /**
  * Opens what a row keeps sealed. If it only opens under a name from before, it
- * is sealed again under the row's ID, where the row is. `what` is for the words
+ * is sealed again under the row's ID, where the row is, unless `readOnly` or in a transaction. `what` is for the words
  * when nothing opens it.
  */
 export async function openRow(
@@ -102,8 +101,14 @@ export async function openRow(
   row: SealedRow,
   ciphertext: Buffer,
   what = "credential",
+  options: {
+    /** The tenant's key, when the caller has it. */
+    key?: Buffer;
+    /** Opens it without sealing it again: for a reader that must not write (a transaction's). */
+    readOnly?: boolean;
+  } = {},
 ): Promise<string> {
-  const key = await tenantKey(db, kernel.vault, row.tenantId);
+  const key = options.key ?? (await tenantKey(db, kernel.vault, row.tenantId));
   const at = (name: string) => ({
     tenantId: row.tenantId,
     workspaceId: row.workspaceId,
@@ -122,6 +127,8 @@ export async function openRow(
     } catch {
       continue;
     }
+    // Never in a transaction: a failed write there would end it for its owner.
+    if (options.readOnly || db.isTransaction) return value;
     try {
       const where = WHERE[kind];
       const sealed = await sealRow(kernel, db, kind, row, value);

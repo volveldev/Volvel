@@ -2,6 +2,7 @@ import { newId } from "@volvel/db";
 import type { Db, Trx } from "../audit.js";
 import type { Kernel } from "../kernel.js";
 import { tenantKey } from "../tenant-keys.js";
+import { checkConfigShape } from "./json-walk.js";
 import { authorizationChanged, sameJson } from "./oauth.js";
 import { openRow, sealRow } from "./sealed.js";
 
@@ -48,6 +49,7 @@ export async function bindConnection(
   /** The kind of connector it is bound as, when known. Kept with the binding. */
   connector?: string | null,
 ) {
+  checkConfigShape(config);
   const existing = await trx
     .selectFrom("connection_binding")
     .select(["id", "config", "credential"])
@@ -129,6 +131,7 @@ export async function bindGroupMember(
   member: { label?: string | undefined; config: Record<string, unknown> },
   credential: string | null | undefined,
 ) {
+  checkConfigShape(member.config);
   const existing = await trx
     .selectFrom("connection_group_member")
     .select(["id", "credential", "label", "config"])

@@ -45,6 +45,8 @@ import { checkedDraftBody, devWorkspace, isCodeKind, pathTaken } from "../author
 import { previewTestsAs, testLabel } from "../data/query/preview-tests.js";
 import { mayDraft, mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js";
 import { badRequest, conflict, forbiddenBecause } from "../errors.js";
+import { type Known, REDACTED, redactText } from "../execution/redact.js";
+import { heldKnown } from "../execution/served.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { checkWorkspaceModel, type ReaderOfTable, tableReaders } from "../models.js";
@@ -269,9 +271,38 @@ function canonical(value: unknown): string {
 /** Whether two values are the same, whatever order their keys are in (#356). */
 export const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
+/** How many times `part` stands in `text`. */
+const count = (text: string, part: string) => text.split(part).length - 1;
+
 /** What an item of a list is known by: its `id`, when it has one. */
 const idOf = (item: unknown) =>
   isRecord(item) && typeof item.id === "string" ? item.id : undefined;
+
+/**
+ * Whether a change puts the mask where what is there holds a value the assistant was shown
+ * masked: a text of `body` that holds `[redacted]` more often than the same text of `now`, where
+ * `now` masked by `known` (as the assistant read it) holds it more often too. Items of a list are
+ * matched by `id`, or by place. `[redacted]` in a new text, or over a text that held no masked
+ * value, is the text the change gives.
+ */
+function masksHeldValue(body: unknown, now: unknown, known: Known): boolean {
+  if (typeof body === "string") {
+    if (typeof now !== "string") return false;
+    const there = count(now, REDACTED);
+    return count(body, REDACTED) > there && count(redactText(now, known), REDACTED) > there;
+  }
+  if (Array.isArray(body)) {
+    if (!Array.isArray(now)) return false;
+    return body.some((item, index) => {
+      const id = idOf(item);
+      const before = id === undefined ? now[index] : now.find((one) => idOf(one) === id);
+      return masksHeldValue(item, before, known);
+    });
+  }
+  if (isRecord(body) && isRecord(now))
+    return Object.entries(body).some(([key, value]) => masksHeldValue(value, now[key], known));
+  return false;
+}
 
 /**
  * A list's items in the order the base list has them, matched by `key`: the items the base has
@@ -875,6 +906,24 @@ export function makeDraftTools(
       ? (followOrder(now, checked, kind === "flow") as Record<string, unknown>)
       : checked;
 
+    // What the assistant reads is masked: a body that holds `[redacted]` where what is there holds
+    // a value would write the mask over it.
+    if (
+      now &&
+      JSON.stringify(body).includes(REDACTED) &&
+      masksHeldValue(
+        body,
+        now,
+        await heldKnown(kernel, kernel.db, {
+          tenantId: workspace.tenantId,
+          workspaceId: workspace.id,
+        }),
+      )
+    ) {
+      throw badRequest(
+        `The change holds ${REDACTED} where \`${path}\` holds a value the assistant was shown masked, so it would replace that value with the mask. Give only the parts that change with \`changes\`, and leave out the masked parts. A value that is masked is for a person to change, in the editor.`,
+      );
+    }
     const isNew = !draft && !resource;
     const source = (one: Record<string, unknown> | null) =>
       String(((one?.source ?? {}) as { code?: unknown }).code ?? "");
