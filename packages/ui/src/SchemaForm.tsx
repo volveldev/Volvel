@@ -163,15 +163,7 @@ function choicesOf(schema: JsonSchema): readonly (string | number | boolean)[] |
 
 /** What drawing a schema comes to. `json` for what the form cannot draw. */
 type Shape =
-  | "choice"
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "list"
-  | "map"
-  | "union"
-  | "json";
+  "choice" | "string" | "number" | "boolean" | "object" | "list" | "map" | "union" | "json";
 
 function shapeOf(schema: JsonSchema): Shape {
   if (choicesOf(schema)) return "choice";

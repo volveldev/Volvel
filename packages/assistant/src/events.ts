@@ -12,12 +12,7 @@ export type StopReason = "end" | "tool" | "length" | "refusal" | "error";
 
 /** What went wrong, in kinds the loop and the words can act on. */
 export type ErrorKind =
-  | "key_refused"
-  | "rate_limited"
-  | "provider_down"
-  | "bad_request"
-  | "unreachable"
-  | "canceled";
+  "key_refused" | "rate_limited" | "provider_down" | "bad_request" | "unreachable" | "canceled";
 
 export const ERROR_KINDS: readonly ErrorKind[] = [
   "key_refused",

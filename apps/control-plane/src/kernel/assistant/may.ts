@@ -49,9 +49,7 @@ export interface Needs {
  * permission names it in `lacks` too.
  */
 export type Answer =
-  | { may: "yes" }
-  | { may: "no"; why: string; lacks?: string }
-  | { may: "some"; paths: string[] };
+  { may: "yes" } | { may: "no"; why: string; lacks?: string } | { may: "some"; paths: string[] };
 
 /** A no for the want of one of `permissions`. */
 const lacking = (permissions: readonly string[]): Answer => {

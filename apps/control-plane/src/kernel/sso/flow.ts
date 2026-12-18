@@ -133,8 +133,7 @@ function samlCache(db: Db, provider: Provider): CacheProvider {
 }
 
 export type Answer =
-  | { protocol: "oidc"; query: URLSearchParams }
-  | { protocol: "saml"; body: Record<string, string> };
+  { protocol: "oidc"; query: URLSearchParams } | { protocol: "saml"; body: Record<string, string> };
 
 export type Answered =
   | { purpose: "test"; ok: boolean }

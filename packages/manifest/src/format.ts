@@ -22,8 +22,7 @@ export type Beautified =
 // --- tokens -----------------------------------------------------------------------------------
 
 type Token =
-  | { kind: "text" | "string" | "comment" | "comma" | "colon"; text: string; ws: string }
-  | Group;
+  { kind: "text" | "string" | "comment" | "comma" | "colon"; text: string; ws: string } | Group;
 
 interface Group {
   kind: "group";

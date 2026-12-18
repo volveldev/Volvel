@@ -103,16 +103,7 @@ export interface ToolSpec {
  * saved, to read what it takes and gives, so it always asks, Auto too.
  */
 export type ToolEffect =
-  | "read"
-  | "draft"
-  | "code"
-  | "operate"
-  | "decide"
-  | "cancel"
-  | "share"
-  | "remove"
-  | "bind"
-  | "ask";
+  "read" | "draft" | "code" | "operate" | "decide" | "cancel" | "share" | "remove" | "bind" | "ask";
 
 export const TOOL_EFFECTS: readonly ToolEffect[] = [
   "read",
