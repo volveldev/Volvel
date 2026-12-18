@@ -52,7 +52,9 @@
     "overrides": {
       "cross-spawn@<7.1.0": "^7.1.2",
       "monaco-editor>dompurify": "3.5.0",
-      "cmake-js>tar": "^8.1.8"
+      "cmake-js>tar": "^8.1.8",
+      "@stryker-mutator/core>minimatch": "^11.0.10",
+      "typed-rest-client>qs": "^6.17.1"
     }
   }
 }

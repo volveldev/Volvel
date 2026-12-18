@@ -475,7 +475,12 @@ async function main(argv) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (!existsSync(join(ROOT, "packages/db/dist/datastore.js"))) {
+  const command = process.argv[2];
+  if (
+    command !== "list" &&
+    command !== "plan" &&
+    !existsSync(join(ROOT, "packages/db/dist/testing.js"))
+  ) {
     console.error("Build first: pnpm exec tsc -b (the tests import the built packages).");
     process.exit(2);
   }
