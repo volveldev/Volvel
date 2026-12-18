@@ -13,6 +13,8 @@ export const HARNESSES = [
   "row-rules",
   "names",
   "cel",
+  "sql",
+  "cron",
 ];
 
 /** @returns {Promise<import("./harness.mjs").Harness>} */
