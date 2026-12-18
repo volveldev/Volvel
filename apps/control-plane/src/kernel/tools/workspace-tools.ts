@@ -29,7 +29,7 @@ import type { Kernel } from "../kernel.js";
 import { rowsInWords } from "./row-words.js";
 import { modelRunner } from "./run-models.js";
 import type { Tool } from "./tool.js";
-import { inputWords, shortened } from "./words.js";
+import { codeSpan, inputWords, literal, shortened } from "./words.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */
 const WAIT_MS = 25_000;
@@ -588,7 +588,7 @@ export async function workspaceTools(
         const node = String(input.node);
         const comment =
           typeof input.comment === "string" && input.comment.trim() !== ""
-            ? ` with the comment "${shortened(input.comment)}"`
+            ? ` with the comment "${literal(shortened(input.comment))}"`
             : "";
         // The title, masked as the queue shows it, to whom the step lets decide it.
         const step = await db
@@ -608,14 +608,17 @@ export async function workspaceTools(
             : false;
         if (!step || !shown) {
           return {
-            summary: `${verb} step \`${node}\` of the flow run \`${String(input.flowRunId)}\`${comment}.`,
+            summary: `${verb} step ${codeSpan(node)} of the flow run ${codeSpan(String(input.flowRunId))}${comment}.`,
           };
         }
-        const title = shortened(
-          approvalTitle(detail.title, await flowKnown(kernel, db, String(input.flowRunId))),
+        // The title may hold what a flow's input or a person wrote: shown as it is, never drawn.
+        const title = literal(
+          shortened(
+            approvalTitle(detail.title, await flowKnown(kernel, db, String(input.flowRunId))),
+          ),
         );
         return {
-          summary: `${verb} "${title}" in \`${step.flow_path}\`, step \`${node}\`${comment}.`,
+          summary: `${verb} "${title}" in \`${step.flow_path}\`, step ${codeSpan(node)}${comment}.`,
         };
       },
       call: async (input) => {

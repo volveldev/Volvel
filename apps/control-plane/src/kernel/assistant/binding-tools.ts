@@ -45,6 +45,7 @@ import {
 import { isSecretKey, REDACTED } from "../execution/redact.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { codeSpan, literal } from "../tools/words.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
 
 type Kind = "data_source" | "connection";
@@ -214,7 +215,8 @@ function setUpBinding(
           connector === "sqlserver"
             ? String((now as { signIn?: { kind?: unknown } }).signIn?.kind ?? "")
             : undefined,
-        where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${now.host}:${now.port ?? described.defaultPort}/${now.database} as \`${sourceUser(now)}\`${encrypted ? ", encrypted" : ""}${reach === "workers" ? `, reached only through workers${pool ? ` of the \`${pool}\` pool` : ""}, read-only` : ""}`,
+        // What the model gave is shown as it is on the card, never drawn as Markdown.
+        where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${literal(`${now.host}:${now.port ?? described.defaultPort}/${now.database}`)} as ${codeSpan(String(sourceUser(now)))}${encrypted ? ", encrypted" : ""}${reach === "workers" ? `, reached only through workers${pool ? ` of the ${codeSpan(String(pool))} pool` : ""}, read-only` : ""}`,
       };
     }
 
@@ -261,7 +263,9 @@ function setUpBinding(
       existing: existing !== undefined,
       stored,
       keepsStored,
-      where: address ? `\`${String(address)}\`` : `the \`${connector}\` connector's settings`,
+      where: address
+        ? codeSpan(String(address))
+        : `the ${codeSpan(connector)} connector's settings`,
     };
   };
 

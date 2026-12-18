@@ -1,9 +1,17 @@
 /**
  * A tool call's input in words, for the card a person confirms (#265, decision 0010, 3): "with
  * sku SKU-118, quantity 40". No raw JSON (POLISH-009); a value under a secret-named key shows as
- * `[redacted]`, and a long one is shortened. The whole input is kept on the pending action.
+ * `[redacted]`, and a long one is shortened in the sentence. The whole input is kept on the pending
+ * action, and the card lists each value whole (`valueWords`).
+ *
+ * A card's sentence is drawn as Markdown, for its code spans. What a call is given comes from the
+ * model, which may have read it anywhere, so every value put in a sentence is escaped (`literal`,
+ * `codeSpan`): it is shown as it is, and draws no link, emphasis or line of its own.
  */
+import { codeSpan, literal } from "@volvel/manifest";
 import { isSecretKey, REDACTED } from "../execution/redact.js";
+
+export { codeSpan, literal };
 
 /** The longest a value is shown in a summary. */
 export const SHOWN_MAX = 80;
@@ -23,12 +31,21 @@ function said(value: unknown): string {
     .join(", ")})`;
 }
 
-/** A value as a summary shows it: in words, at most `SHOWN_MAX` characters. */
+/**
+ * A value as a card lists it under its name: in words, whole, and hidden under a secret-named
+ * key. It is drawn as text, never as Markdown.
+ */
 export const valueWords = (key: string, value: unknown): string =>
-  isSecretKey(key) ? REDACTED : shortened(said(value));
+  isSecretKey(key) ? REDACTED : said(value);
+
+/** A value as a summary's sentence holds it: at most `SHOWN_MAX` characters, escaped. */
+export const summaryWords = (key: string, value: unknown): string =>
+  isSecretKey(key) ? REDACTED : literal(shortened(said(value)));
 
 /** " with sku SKU-118, quantity 40", or nothing for an empty input. */
 export function inputWords(input: Record<string, unknown>): string {
-  const given = Object.entries(input).map(([key, value]) => `${key} ${valueWords(key, value)}`);
+  const given = Object.entries(input).map(
+    ([key, value]) => `${literal(key)} ${summaryWords(key, value)}`,
+  );
   return given.length > 0 ? ` with ${given.join(", ")}` : "";
 }

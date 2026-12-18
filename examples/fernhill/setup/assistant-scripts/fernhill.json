@@ -261,7 +261,7 @@
       "events": [
         {
           "type": "text",
-          "text": "I will save a draft of the flow, and a script that quotes an order."
+          "text": "I will save a draft of the flow, and one for small orders beside it."
         },
         {
           "type": "tool_call",
@@ -287,10 +287,20 @@
           "type": "tool_call",
           "name": "draft_resource",
           "input": {
-            "kind": "script",
-            "path": "assistant/auto-quote",
-            "title": "Quote an order, by Auto",
-            "source": "export default { execute: async (input: { quantity: number }) => ({ total: input.quantity * 12 }) };\n"
+            "kind": "flow",
+            "path": "assistant/auto-small-orders",
+            "title": "Small orders, by Auto",
+            "body": {
+              "nodes": {
+                "by_hand": { "type": "trigger", "trigger": { "type": "manual" } },
+                "approve": {
+                  "type": "approval",
+                  "title": "Approve a small order",
+                  "approvers": { "groups": ["practice-managers"] }
+                }
+              },
+              "edges": [{ "from": "by_hand", "to": "approve" }]
+            }
           }
         },
         { "type": "usage", "input": 2600, "output": 180 }

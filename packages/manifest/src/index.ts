@@ -336,6 +336,7 @@ export {
   widgetKind,
 } from "./kinds.js";
 export { lastLineHas } from "./last-line.js";
+export { codeSpan, literal } from "./markdown-words.js";
 export {
   columnTypeOf,
   isCodeModel,

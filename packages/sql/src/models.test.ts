@@ -18,6 +18,22 @@ const model = (path: string, sql: string, more: Partial<ModelInput["body"]> = {}
 const messages = async (models: ModelInput[], scope = tables) =>
   (await checkModels(models, scope)).problems.map(modelProblemText);
 
+describe("a problem that quotes the SQL", () => {
+  test("is marked verbatim, so Markdown shows it as text; the check's own words are not", async () => {
+    const { problems } = await checkModels(
+      [
+        { path: "a", body: { sql: 'select x "a`b[c" "d`e[f"' } },
+        { path: "b", body: { sql: "select 1 as id", writeMode: "merge" } },
+      ],
+      { tables: new Set(), anyTable: true },
+    );
+    const quoting = problems.find((one) => one.model === "a");
+    expect(quoting).toMatchObject({ verbatim: true });
+    expect(quoting?.message).toContain('"d`e[f"');
+    expect(problems.filter((one) => one.model === "b").every((one) => !one.verbatim)).toBe(true);
+  });
+});
+
 describe("what a model may be", () => {
   test("one SELECT over tables and other models' tables passes, and the graph is read from the SQL", async () => {
     const { problems, graph } = await checkModels(

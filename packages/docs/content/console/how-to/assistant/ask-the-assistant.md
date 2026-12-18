@@ -109,7 +109,7 @@ If you type a password or key in the message box, the console does not send it. 
 In Ask first every change waits on a card. For a task of many steps, such as drafting a flow and the script it needs, you can turn on **Auto** and the assistant goes on by itself, as far as what you can undo.
 
 :::steps
-1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, pausing, canceling, approving, sharing, binding or removing anything." With it off: "Off: every change waits for you to press Do it."
+1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before saving code, running, pausing, canceling, approving, sharing, binding or removing anything." With it off: "Off: every change waits for you to press Do it."
 2. Send your message. The assistant works through the task. What it did by itself is a quiet line under the reply.
 3. When the task ends, read the lines, and press **Undo** on a draft you do not want.
 :::
@@ -121,7 +121,8 @@ The switch holds for that chat, and stays on after a reload. Every new chat star
 | What it does | Ask first | Auto |
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
-| Saves a draft of something it builds | Card | Runs, with Undo |
+| Saves a draft of something it builds, other than code | Card | Runs, with Undo |
+| Saves a draft of a script or a code model, or changes a code model into another kind of model | Card | Card |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Decides an approval | Card | Card |

@@ -185,6 +185,12 @@ export interface DraftSave {
   /** The path the resource is to have, when it is not `path`: a rename. */
   moveTo?: string | undefined;
   title?: string | null | undefined;
+  /**
+   * Whether a worker reads a script's or a code model's input and output from its code now
+   * (step 5), which runs the code. The editor's save does; the assistant's does only once a person
+   * confirmed it on its card. Left out, it does.
+   */
+  readCode?: boolean | undefined;
 }
 
 /**
@@ -218,7 +224,8 @@ export async function mayDraft(
  * 4. `saveDraft`, through the caller's write path: a dev workspace, not `core/`, `path_taken`,
  *    the kind's schema, and the revision;
  * 5. for a script, a worker reads its input and output, and for a code model its output
- *    (`schemaTaskId`); for an interface or a dashboard, what is wrong with it is returned.
+ *    (`schemaTaskId`), unless `readCode` is false; for an interface or a dashboard, what is wrong
+ *    with it is returned.
  */
 export async function saveDraftAs(
   kernel: Kernel,
@@ -247,7 +254,8 @@ export async function saveDraftAs(
   );
   const schemaTaskId =
     (input.kind === "script" || (input.kind === MODEL_KIND && isCodeModel(input.body))) &&
-    !input.deleted
+    !input.deleted &&
+    input.readCode !== false
       ? await deriveSchemas(kernel, workspace, caller.principal, saved.draft)
       : undefined;
   const problems = input.deleted

@@ -1,6 +1,7 @@
 import { CompiledQuery, sql } from "@volvel/db";
 import {
   type ColumnType,
+  codeSpan,
   conversionSql,
   type DescribedSourceTable,
   type HISTORY_COLUMNS,
@@ -147,18 +148,21 @@ export function extractTyped(
 
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
 function unheld(column: DescribedColumn, answer: SourceTypeAnswer): string {
-  const write = (conversion: SourceConversion) => `\`${conversionSql(column.name, conversion)}\``;
+  // A column's name is the source's or the SELECT's: each is shown as itself (`codeSpan`).
+  const write = (conversion: SourceConversion) => codeSpan(conversionSql(column.name, conversion));
+  const name = codeSpan(column.name);
+  const shown = column.shown;
   if (answer.conversion === "zone") {
-    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
+    return `${name} is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
   }
   if (!answer.conversion) {
-    return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as \`encode(${column.name}, 'hex')\` for text.`;
+    return `${name} is ${shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as ${codeSpan(`encode(${column.name}, 'hex')`)} for text.`;
   }
   const cast =
     answer.conversion === "json"
-      ? `${write("json")} for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
+      ? `${write("json")} for a json column, or ${codeSpan(`array_to_string(${column.name}, ', ')`)} for text`
       : write(answer.conversion);
-  return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
+  return `${name} is ${shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
 }
 
 /** An issue of a model's deploy, in the shape of a model's other problems (`modelIssue`). */
