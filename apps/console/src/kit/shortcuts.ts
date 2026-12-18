@@ -7,13 +7,7 @@
  */
 
 export type Scope =
-  | "Everywhere"
-  | "Go to"
-  | "Lists"
-  | "Editors"
-  | "Flow editor"
-  | "Palette"
-  | "Logs";
+  "Everywhere" | "Go to" | "Lists" | "Editors" | "Flow editor" | "Palette" | "Logs";
 
 export interface Shortcut {
   keys: string[];

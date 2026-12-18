@@ -9,12 +9,7 @@ import { SaveBar } from "../kit/SaveBar.tsx";
 import { Page } from "../ListScreen.tsx";
 
 type Kind =
-  | "runsDays"
-  | "eventsDays"
-  | "refusalsDays"
-  | "auditDays"
-  | "figuresDays"
-  | "assistantDays";
+  "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays" | "assistantDays";
 
 interface Retention extends Record<Kind, number | null> {
   effective: Record<Kind, number>;

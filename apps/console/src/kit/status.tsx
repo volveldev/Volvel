@@ -248,14 +248,7 @@ export const stateStroke = (state: string): string => {
 };
 
 export type TagTone =
-  | "dev"
-  | "production"
-  | "draft"
-  | "repository"
-  | "live"
-  | "neutral"
-  | "attention"
-  | "danger";
+  "dev" | "production" | "draft" | "repository" | "live" | "neutral" | "attention" | "danger";
 
 const TAGS: Record<TagTone, string> = {
   dev: "border-action/45 text-action",

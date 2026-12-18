@@ -37,9 +37,7 @@ import {
 const INSIDE = "#help:";
 
 type Loaded<T> =
-  | { state: "loading" }
-  | { state: "failed"; error: Error }
-  | { state: "ready"; value: T };
+  { state: "loading" } | { state: "failed"; error: Error } | { state: "ready"; value: T };
 
 function useLoaded<T>(load: (() => Promise<T>) | undefined, key: string): Loaded<T> | undefined {
   const [loaded, setLoaded] = useState<{ key: string; result: Loaded<T> }>();
