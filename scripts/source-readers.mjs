@@ -209,6 +209,8 @@ export const NOT_READERS = {
     "runs the compiler from node_modules, which changes only with the lockfile (the full lane)",
   "apps/control-plane/src/assistant-tools-operate.test.ts":
     "reads kernel/tools/workspace-tools.ts, which it also imports",
+  "apps/control-plane/src/kernel/apps/draft-preview.test.ts":
+    "imports kernel/apps/front.ts, which serves built files from disk; the test calls draftPreview alone and reads no file",
   "packages/cli/src/cli.test.ts": "reads only the folders it makes",
   "packages/cli/src/pull.test.ts": "reads only the folders it makes",
   "packages/cli/src/access.test.ts":

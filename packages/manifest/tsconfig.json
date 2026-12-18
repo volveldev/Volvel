@@ -14,6 +14,9 @@
     },
     {
       "path": "../widgets-labs"
+    },
+    {
+      "path": "../markup"
     }
   ]
 }

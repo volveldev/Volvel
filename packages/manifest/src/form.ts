@@ -41,6 +41,41 @@ export interface FormField {
 /** The most text a field takes. */
 export const FORM_TEXT_LIMIT = { text: 500, email: 320, textarea: 5000 } as const;
 
+/** The characters JavaScript counts as white space (`\s`). */
+const isSpace = (code: number): boolean =>
+  code === 0x20 ||
+  (code >= 0x09 && code <= 0x0d) ||
+  code === 0xa0 ||
+  code === 0x1680 ||
+  (code >= 0x2000 && code <= 0x200a) ||
+  code === 0x2028 ||
+  code === 0x2029 ||
+  code === 0x202f ||
+  code === 0x205f ||
+  code === 0x3000 ||
+  code === 0xfeff;
+
+/**
+ * Whether a text has the shape of an email address: no white space, one `@` with text before
+ * it, and a `.` after it with text on both sides. Checked in one pass, linear in the length of
+ * the text.
+ */
+export function isEmailAddress(text: string): boolean {
+  let at = -1;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (isSpace(code)) return false;
+    if (code === 64 /* @ */) {
+      if (at !== -1) return false;
+      at = index;
+    }
+  }
+  if (at < 1) return false;
+  // A dot after the first character of the domain and before its last.
+  const dot = text.indexOf(".", at + 2);
+  return dot !== -1 && dot < text.length - 1;
+}
+
 /** A name the platform's own hidden fields use. No field of a form may take one. */
 export const FORM_RESERVED_NAMES: readonly string[] = ["website", "key", "return"];
 
@@ -110,7 +145,7 @@ export function readFormAnswer(
         else input[field.name] = raw;
         break;
       case "email":
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) || raw.length > FORM_TEXT_LIMIT.email) {
+        if (raw.length > FORM_TEXT_LIMIT.email || !isEmailAddress(raw)) {
           problems[field.name] = "Give an email address.";
         } else input[field.name] = raw;
         break;

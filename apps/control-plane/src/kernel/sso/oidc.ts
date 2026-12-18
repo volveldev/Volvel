@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import * as client from "openid-client";
 import { guardedFetch } from "../egress.js";
 import { readClaims } from "./claims.js";
@@ -41,7 +42,7 @@ async function configurationOf(
       if (!/does not match the expected issuer/.test(error.message)) throw error;
       const other = new URL(issuer.href);
       other.pathname = other.pathname.endsWith("/")
-        ? other.pathname.replace(/\/+$/, "")
+        ? trimTrailingSlashes(other.pathname)
         : `${other.pathname}/`;
       return discover(other).catch(() => {
         throw error;

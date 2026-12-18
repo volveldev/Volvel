@@ -72,19 +72,52 @@ export function renderText(tree: Node, options: RenderOptions = {}): string {
     }
   };
   const join = (parts: string[]) => parts.filter((part) => part !== "").join("\n\n");
+  // The pieces are kept in a list and joined once, so many blocks cost their total length.
   const blocks = (nodes: readonly Node[]): string => {
-    let out = "";
+    const parts: string[] = [];
+    let length = 0;
+    const add = (part: string) => {
+      parts.push(part);
+      length += part.length;
+    };
+    // The spaces and line ends at the end of what is collected so far, taken off.
+    const trimTail = () => {
+      while (parts.length > 0) {
+        const last = parts.pop() as string;
+        length -= last.length;
+        const kept = last.trimEnd();
+        if (kept !== "") {
+          add(kept);
+          return;
+        }
+      }
+    };
     for (const node of nodes) {
       const piece = text(node);
       const block = BLOCKS.has(node.type) || (node.type === "component" && node.form !== "inline");
-      if (block && out !== "" && piece !== "") out = `${out.replace(/\s+$/, "")}\n\n`;
-      out += piece;
-      if (block && piece !== "") out += "\n\n";
+      if (block && length > 0 && piece !== "") {
+        trimTail();
+        add("\n\n");
+      }
+      add(piece);
+      if (block && piece !== "") add("\n\n");
     }
-    return out.replace(/\s+$/, "");
+    trimTail();
+    return parts.join("");
   };
-  return blocks([tree])
-    .replace(/[ \t]+\n/g, "\n")
+  return trimLineEnds(blocks([tree]))
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** The text with the spaces and tabs at the end of each line taken off, in one pass. */
+function trimLineEnds(text: string): string {
+  const lines = text.split("\n");
+  for (let index = 0; index < lines.length - 1; index++) {
+    const line = lines[index] as string;
+    let end = line.length;
+    while (end > 0 && (line.charCodeAt(end - 1) === 32 || line.charCodeAt(end - 1) === 9)) end--;
+    if (end < line.length) lines[index] = line.slice(0, end);
+  }
+  return lines.join("\n");
 }

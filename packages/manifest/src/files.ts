@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { withoutFieldOrder } from "@volvel/widgets/schema-order";
 import {
   Document,
@@ -13,6 +14,7 @@ import {
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
 import { KIND_PATTERN, PATH_PATTERN } from "./envelope.js";
+import { lastLineHas } from "./last-line.js";
 import type { KindDefinition } from "./registry.js";
 
 /**
@@ -1174,7 +1176,9 @@ export function parseRepositoryConfig(text: string | undefined): {
       problems.push(`${REPOSITORY_CONFIG}: ${name} is a list of folders.`);
       continue;
     }
-    config[name] = (value as string[]).map((one) => one.replace(/^\.?\/+|\/+$/g, ""));
+    config[name] = (value as string[]).map((one) =>
+      trimTrailingSlashes(one.replace(/^\.?\/+/, "")),
+    );
   }
   for (const [name, value] of [
     ["entry", entry],
@@ -1185,10 +1189,7 @@ export function parseRepositoryConfig(text: string | undefined): {
       problems.push(`${REPOSITORY_CONFIG}: ${name} is one path, as text.`);
       continue;
     }
-    const path = value
-      .trim()
-      .replace(/^\.?\/+/, "")
-      .replace(/\/+$/, "");
+    const path = trimTrailingSlashes(value.trim().replace(/^\.?\/+/, ""));
     // The CLI builds from it and git sync writes to it: neither may leave the repository.
     if (path.split("/").includes("..")) {
       problems.push(
@@ -1225,6 +1226,14 @@ export function isResourceFile(
   if (!match) return false;
   const [, , kind = "", extension] = match;
   return kinds.has(kind) && (extension === "yaml" || MAY_HAVE_CODE.has(kind));
+}
+
+/**
+ * Whether a problem says a source has no resource file beside it (`<path>: has no <stem>.yaml
+ * beside it.`), on its last line.
+ */
+export function saysNothingBeside(problem: string): boolean {
+  return lastLineHas(problem, ": has no ", " beside it.");
 }
 
 /**
@@ -1330,8 +1339,7 @@ export function parseRepositoryFiles(
   return {
     manifests: parsed.manifests,
     problems: parsed.problems.filter(
-      (problem) =>
-        !/: has no .* beside it\.$/.test(problem) || problem.startsWith(`${options.folder}/`),
+      (problem) => !saysNothingBeside(problem) || problem.startsWith(`${options.folder}/`),
     ),
     files: found,
     warnings,

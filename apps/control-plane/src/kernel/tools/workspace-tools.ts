@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type JSONValue, leanSchema, modelSchema, refers } from "@volvel/assistant";
 import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
+import { trimSlashes } from "@volvel/markup/slashes";
 import { editAnswer, inRepository, type Needs, standingIn } from "../assistant/may.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
@@ -864,7 +865,7 @@ async function byPath(
     if (now && !atPath.has(alias.path)) atPath.set(alias.path, now);
   }
   const pathOf = (input: Record<string, unknown>) =>
-    typeof input.path === "string" ? input.path.trim().replace(/^\/+|\/+$/g, "") : "";
+    typeof input.path === "string" ? trimSlashes(input.path.trim()) : "";
   const missing = (path: string) =>
     new HttpError(
       404,

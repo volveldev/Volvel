@@ -26,6 +26,7 @@ import {
   readPage,
   slugOf,
 } from "@volvel/docs-engine";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import {
   Button,
   Dialog,
@@ -202,7 +203,7 @@ export function Docs({
   // A folder asked for by the address (a breadcrumb's folder, #767): with no page open, the tree
   // is opened at it, marks it and scrolls it into view, as a kind's folder tree does.
   const [asked] = useUrlParam("folder");
-  const at = path ? undefined : asked?.replace(/\/+$/, "") || undefined;
+  const at = path || !asked ? undefined : trimTrailingSlashes(asked) || undefined;
   const drawn = list.data !== undefined;
   // Drawn afresh for each folder asked for, so one closed before opens.
   useEffect(() => {

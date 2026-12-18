@@ -380,6 +380,9 @@ importers:
       '@ai-sdk/provider-utils':
         specifier: 5.0.88
         version: 5.0.88(zod@4.6.7)
+      '@volvel/markup':
+        specifier: workspace:*
+        version: link:../markup
     devDependencies:
       ajv:
         specifier: ^8.20.0
@@ -515,6 +518,9 @@ importers:
       '@marcbachmann/cel-js':
         specifier: 8.0.0
         version: 8.0.0
+      '@volvel/markup':
+        specifier: workspace:*
+        version: link:../markup
       '@volvel/widgets':
         specifier: workspace:*
         version: link:../widget-sdk
@@ -758,6 +764,9 @@ importers:
       '@volvel/manifest':
         specifier: workspace:*
         version: link:../manifest
+      '@volvel/markup':
+        specifier: workspace:*
+        version: link:../markup
       '@volvel/sdk':
         specifier: workspace:*
         version: link:../sdk

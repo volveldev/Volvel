@@ -39,6 +39,21 @@ describe("renameTables", () => {
     expect(renamed).toEqual([]);
   });
 
+  test("renames every read of a long query, each at its own line", async () => {
+    const lines = ["select 1 as n from"];
+    for (let i = 0; i < 300; i += 1) lines.push(`${i ? ", " : ""}"inventory/stock" a${i}`);
+    const { sql, renamed } = await renameTables(lines.join("\n"), moved);
+    expect(renamed).toHaveLength(300);
+    expect(renamed[299]).toEqual({
+      line: 301,
+      column: 3,
+      from: "inventory/stock",
+      to: "stock/stock",
+    });
+    expect(sql.split("\n")[301 - 1]).toBe(', "stock/stock" a299');
+    expect(sql).not.toContain("inventory/stock");
+  });
+
   test("quotes a bare name it renames", async () => {
     const { sql } = await renameTables(
       "select * from orders",

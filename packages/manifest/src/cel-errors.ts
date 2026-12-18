@@ -5,6 +5,8 @@
  * message's: lowercase first, code in double quotes, no full stop.
  */
 
+import { lastLineHas } from "./last-line.js";
+
 /** What the parser threw: its code, its words, and where. */
 export interface ParserError {
   code?: string | undefined;
@@ -67,7 +69,8 @@ export function plainParseError(expression: string, error: ParserError): string 
   }
   if (code === "unexpected_character") {
     // Something left over after a whole expression (`a b`): the parser quotes it.
-    if (/: '.*'$/.test(message) && /^[\w'"]/.test(at)) return `${quoted(at)} is not expected here`;
+    if (lastLineHas(message, ": '", "'") && /^[\w'"]/.test(at))
+      return `${quoted(at)} is not expected here`;
     const character = at || (/:\s*'?(.)'?$/.exec(message)?.[1] ?? "");
     return character ? `${quoted(character)} can't be used in an expression` : INCOMPLETE;
   }
