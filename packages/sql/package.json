@@ -15,7 +15,7 @@
   ],
   "dependencies": {
     "@volvel/manifest": "workspace:*",
-    "pgsql-parser": "18.4.9"
+    "pgsql-parser": "18.4.11"
   },
   "sideEffects": false
 }
