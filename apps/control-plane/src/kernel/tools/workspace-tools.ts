@@ -11,6 +11,7 @@ import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
 import { trimSlashes } from "@volvel/markup/slashes";
 import { editAnswer, inRepository, type Needs, standingIn } from "../assistant/may.js";
+import { isCaller, standsIn } from "../authorize.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -235,7 +236,7 @@ export async function workspaceTools(
   const readFlowRun = async (id: string) => {
     const run = await db
       .selectFrom("flow_run")
-      .select(["id", "flow_path", "status", "output", "error", "started_by_id"])
+      .select(["id", "flow_path", "status", "output", "error", "started_by_type", "started_by_id"])
       .where("id", "=", id)
       .where("workspace_id", "=", workspace.id)
       .executeTakeFirst();
@@ -465,8 +466,10 @@ export async function workspaceTools(
     }
   }
 
-  const mine = (startedById: string | null) =>
-    ctx.principal.id !== null && startedById === ctx.principal.id;
+  // Their own run, while they stand in the tenant.
+  const mine = async (run: { started_by_type: string; started_by_id: string | null }) =>
+    isCaller(ctx.principal, run.started_by_type, run.started_by_id) &&
+    (await standsIn(db, ctx.principal, workspace.tenantId));
   // The assistant reads a run with read_run and read_flow_run, which say more: it is not offered
   // these as well (#370).
   if (via === "mcp") {
@@ -483,7 +486,7 @@ export async function workspaceTools(
       },
       call: async (input) => {
         const run = await readRun(String(input.runId));
-        const own = mine(run.started_by_id);
+        const own = await mine(run);
         if (!own) await ctx.authorize("run:read", target);
         return showRun(run, !own || mask === "always");
       },
@@ -501,7 +504,7 @@ export async function workspaceTools(
       },
       call: async (input) => {
         const run = await readFlowRun(String(input.flowRunId));
-        const own = mine(run.started_by_id);
+        const own = await mine(run);
         if (!own) await ctx.authorize("flow_run:read", target);
         return showFlowRun(run, !own || mask === "always");
       },

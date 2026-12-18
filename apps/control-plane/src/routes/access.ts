@@ -133,6 +133,9 @@ export function accessRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .select("id")
                 .where("tenant_id", "=", params.t)
                 .where("member_id", "=", params.id)
+                // Only a grant that still holds: one revoked or expired gives no standing.
+                .where("revoked_at", "is", null)
+                .where("expires_at", ">", new Date())
                 .executeTakeFirst()) !== undefined ||
               (await db
                 .selectFrom("binding")

@@ -3,7 +3,7 @@ import { newId, sql, type TenantResource } from "@volvel/db";
 import { checkTenantResources, tenantName, tenantOrder } from "@volvel/manifest";
 import { keepingAnAdmin } from "../administer.js";
 import type { Audit, Db, Principal, Trx } from "../audit.js";
-import { grants, holdingsIn, refusedToGive } from "../authorize.js";
+import { grants, holdingsIn, isCaller, refusedToGive } from "../authorize.js";
 import { badRequest, conflict, forbiddenBecause, HttpError, notFound } from "../errors.js";
 import { requireToHandOver } from "../grant-limits.js";
 
@@ -1165,6 +1165,24 @@ function previewSteps(
   return summary;
 }
 
+/**
+ * Whether this caller asked for the access change: in their own name, or with a key of a service
+ * account that this person made. Someone with no ID of their own asked for none.
+ */
+export function askedBy(
+  release: {
+    created_by_type: string;
+    created_by_id: string | null;
+    asked_through?: string | null | undefined;
+  },
+  principal: Principal,
+): boolean {
+  return (
+    isCaller(principal, release.created_by_type, release.created_by_id) ||
+    isCaller(principal, "member", release.asked_through ?? null)
+  );
+}
+
 /** A second person answers an access change that waits. Approving applies it as the tenant is now. */
 export async function decideRelease(
   trx: Trx,
@@ -1186,10 +1204,7 @@ export async function decideRelease(
   if (release.status !== "awaiting_approval") {
     throw conflict(`This access change was ${release.status.replaceAll("_", " ")} already.`);
   }
-  // Asked by this person, or with a key of a service account that this person made.
-  const own =
-    (release.created_by_type === principal.type && release.created_by_id === principal.id) ||
-    (principal.type === "member" && release.asked_through === principal.id);
+  const own = askedBy(release, principal);
   // A second person is a person: a key of a service account does not answer for one.
   if (decision !== "withdraw" && principal.type !== "member") {
     throw forbiddenBecause(
