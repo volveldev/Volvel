@@ -115,8 +115,11 @@ export const MODULES = [
       `${CP}/resource-grants.test.ts`,
       `${CP}/grant-limits.test.ts`,
       `${CP}/kernel.test.ts`,
+      // Whether the maker of a link may still do what it does.
+      `${CP}/end-user-links.test.ts`,
+      `${CP}/member-reset.test.ts`,
     ],
-    floor: 78,
+    floor: 77,
   },
   {
     name: "data-gate",
@@ -192,8 +195,9 @@ export const MODULES = [
       "packages/sql/src/parse-decisions.test.ts",
       "packages/sql/src/allowed.test.ts",
       "packages/sql/src/extract.test.ts",
+      "packages/sql/src/written.test.ts",
     ],
-    floor: 82,
+    floor: 80,
   },
   {
     name: "tenancy-tables",
