@@ -1,6 +1,5 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { signInAs } from "./as.ts";
+import { MAIL_DIR, mailedLink } from "./mail.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -14,7 +13,6 @@ import { expectNoAxeViolations } from "./visual.ts";
  * reads them from E2E_MAIL_DIR, the same folder as the test sees it.
  */
 
-const MAIL_DIR = process.env.E2E_MAIL_DIR;
 const TENANT_ADMIN = "00000000-0000-7000-8000-000000000002";
 const stamp = Date.now().toString(36);
 
@@ -46,20 +44,9 @@ const call = (page: Page, method: string, path: string, body?: unknown): Promise
     [method, path, body] as const,
   );
 
-/** The approval link mailed to `to`, once it has been written. */
-async function linkFor(to: string): Promise<string> {
-  for (let i = 0; i < 100; i++) {
-    for (const name of (await readdir(MAIL_DIR as string).catch(() => [])).sort().reverse()) {
-      const text = await readFile(join(MAIL_DIR as string, name), "utf8").catch(() => "");
-      if (text.startsWith(`To: ${to}\n`)) {
-        const link = /(https?:\/\/\S+\/approve\/[A-Za-z0-9_-]+)/.exec(text)?.[1];
-        if (link) return new URL(link).pathname;
-      }
-    }
-    await new Promise((done) => setTimeout(done, 200));
-  }
-  throw new Error(`No approval mail to ${to} in ${MAIL_DIR}.`);
-}
+/** The approval link mailed to `to`, once it has been written: its path. */
+const linkFor = async (to: string) =>
+  new URL(await mailedLink(to, /(https?:\/\/\S+\/approve\/[A-Za-z0-9_-]+)/)).pathname;
 
 test.skip(!MAIL_DIR, "Set E2E_MAIL_DIR to where the instance keeps its mail (MAIL_CAPTURE_DIR).");
 

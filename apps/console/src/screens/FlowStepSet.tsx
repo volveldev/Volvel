@@ -28,7 +28,9 @@ export function setNameProblem(rows: readonly NamedRow[], at: number): string | 
 
 /** How a later step reads a value: `calc.total`, or `calc['my-total']` for a name that is not a word. */
 export const readAs = (step: string, name: string) =>
-  READABLE.test(name) ? `${step}.${name}` : `${step}['${name.replace(/'/g, "\\'")}']`;
+  READABLE.test(name)
+    ? `${step}.${name}`
+    : `${step}['${name.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}']`;
 
 const freshName = (rows: readonly NamedRow[]) => {
   let n = rows.length + 1;

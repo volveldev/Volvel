@@ -15,7 +15,7 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs a sign-in. The caller is sent the events of what they may read: runs where they hold `run:read`, flow runs where they hold `flow_run:read`, and their own runs and flow runs otherwise.",
+            "Needs a sign-in. The caller is sent the events of what they may read: runs where they hold `run:read`, flow runs where they hold `flow_run:read`, and otherwise their own runs and flow runs, while they have a place in the tenant and are not suspended.",
           ),
         },
         schema: {
@@ -84,8 +84,9 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           try {
             await ctx.authorize("run:read", { tenantId: params.t });
           } catch (error) {
-            const standing = error instanceof HttpError && error.statusCode === 403;
-            if (!standing || ctx.principal.id === null) throw error;
+            // Their own runs, while they stand in the tenant. Anyone else is refused as before.
+            const refused = error instanceof HttpError && error.statusCode === 403;
+            if (!refused || !(await ctx.standsIn(params.t))) throw error;
             ownOnly = true;
           }
         }

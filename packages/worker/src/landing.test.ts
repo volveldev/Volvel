@@ -6,6 +6,7 @@ import {
   httpLanding,
   ipcLanding,
   Lander,
+  type LandingCall,
   LandingError,
   type LandingSession,
   type LandingTransport,
@@ -275,9 +276,9 @@ describe("the transports", () => {
         return new Response(JSON.stringify({ taken: true }), { status: 200 });
       },
     });
-    await http.chunk("s1", 1, new Uint8Array([1, 2]), 1);
+    await http.chunk(SESSION.session, 1, new Uint8Array([1, 2]), 1);
     expect(seen[0]).toMatchObject({
-      url: "http://cp.test/api/v1/worker/runs/r1/landing/s1/chunks/1?attempt=2",
+      url: `http://cp.test/api/v1/worker/runs/r1/landing/${SESSION.session}/chunks/1?attempt=2`,
       method: "PUT",
       headers: {
         authorization: "Bearer tok",
@@ -286,10 +287,92 @@ describe("the transports", () => {
         "x-landing-first-row": "1",
       },
     });
-    const refused = await http.chunk("s1", 2, new Uint8Array([1]), 11).catch((error) => error);
+    const refused = await http
+      .chunk(SESSION.session, 2, new Uint8Array([1]), 11)
+      .catch((error) => error);
     expect(refused).toBeInstanceOf(LandingError);
     expect(refused).toMatchObject({ status: 429, retryAfterSeconds: 1 });
     expect(refused.message).toContain("Every connection is copying.");
+  });
+
+  it("a landing session must be an id, and a chunk a whole number, before either is part of a path", async () => {
+    const seen: string[] = [];
+    const http = httpLanding({
+      url: "http://cp.test",
+      token: "tok",
+      holder: "/runs/r1",
+      attempt: 1,
+      fetch: async (input) => {
+        seen.push(String(input));
+        return new Response(JSON.stringify({ taken: true }), { status: 200 });
+      },
+    });
+    // What a script's process sends arrives here through `answerLanding`, as it says it.
+    const asked = [
+      {
+        op: "chunk",
+        session: "../../../tasks/t2/landing/x",
+        sequence: 1,
+        body: new Uint8Array([1]),
+        firstRow: 1,
+      },
+      {
+        op: "chunk",
+        session: `${SESSION.session}/..`,
+        sequence: 1,
+        body: new Uint8Array([1]),
+        firstRow: 1,
+      },
+      {
+        op: "chunk",
+        session: SESSION.session,
+        sequence: "../../commit",
+        body: new Uint8Array([1]),
+        firstRow: 1,
+      },
+      {
+        op: "chunk",
+        session: SESSION.session,
+        sequence: 0,
+        body: new Uint8Array([1]),
+        firstRow: 1,
+      },
+      { op: "commit", session: ".\t./.\t./.\t./r2/landing/x", chunks: 1, rows: 1 },
+      { op: "commit", session: 7, chunks: 1, rows: 1 },
+      { op: "abort", session: `${SESSION.session}?x=1`, reason: "no" },
+      {
+        op: "chunk",
+        session: SESSION.session,
+        sequence: 1,
+        body: new Uint8Array([1]),
+        firstRow: "1\r\nx-extra: 1",
+      },
+      {
+        op: "chunk",
+        session: SESSION.session,
+        sequence: 1,
+        body: new Uint8Array([1]),
+        firstRow: 0.5,
+      },
+    ] as unknown as LandingCall[];
+    for (const call of asked) {
+      expect(await answerLanding(http, call), JSON.stringify(call)).toEqual({
+        ok: false,
+        message: expect.stringMatching(
+          /landing session is named by its id|chunk is numbered|first row is numbered/,
+        ),
+      });
+    }
+    expect(seen).toEqual([]);
+    expect(await answerLanding(http, { op: "drop" } as unknown as LandingCall)).toEqual({
+      ok: false,
+      message: "A landing call is open, chunk, commit or abort.",
+    });
+    const commit = { op: "commit", session: SESSION.session, chunks: 1, rows: 1 } as LandingCall;
+    expect(await answerLanding(http, commit)).toEqual({ ok: true });
+    expect(seen).toEqual([
+      `http://cp.test/api/v1/worker/runs/r1/landing/${SESSION.session}/commit?attempt=1`,
+    ]);
   });
 
   it("through the worker, carries a chunk's bytes and a refusal's status both ways", async () => {

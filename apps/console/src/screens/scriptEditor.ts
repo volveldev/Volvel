@@ -215,13 +215,7 @@ export function retryWords(limit: number, delay: number, backoff: boolean): stri
 
 /** What a script reaches, by the list of its `uses` it is in. */
 export type ReachKind =
-  | "tables"
-  | "connections"
-  | "connectionGroups"
-  | "sources"
-  | "secrets"
-  | "variables"
-  | "events";
+  "tables" | "connections" | "connectionGroups" | "sources" | "secrets" | "variables" | "events";
 
 /** One thing the code uses, found by reading it. */
 export interface FoundUse {

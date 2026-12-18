@@ -648,12 +648,19 @@ describe("working locally", () => {
       expect((await fetch(`${server.url}portal/acme/sign-in`)).status).toBe(200);
       // The page's source is served as it is, compiled on the way.
       expect((await fetch(`${server.url}main.tsx`)).status).toBe(200);
-      // Its API calls reach the instance as the developer.
+      // Its API calls, with the token the page was given, reach the instance as the developer.
+      expect(context.token.token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
       // biome-ignore lint/suspicious/noExplicitAny: replies are read field by field
       const read = async (path: string): Promise<any> =>
-        (await fetch(`${server.url}${path}`)).json();
+        (
+          await fetch(`${server.url}${path}`, {
+            headers: { authorization: `Bearer ${context.token.token}` },
+          })
+        ).json();
       const me = await read("api/v1/me");
       expect(me.principal.email).toBe("alice@acme.example");
+      // Without it, a call is sent on as no one.
+      expect((await fetch(`${server.url}api/v1/me`)).status).toBe(401);
       const rows = await read(`api/v1${base}/rows/notices`);
       expect(rows.items).toHaveLength(1);
     } finally {

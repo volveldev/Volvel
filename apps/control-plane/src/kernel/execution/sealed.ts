@@ -13,10 +13,7 @@ import { tenantKey } from "../tenant-keys.js";
  * sealed again under its ID the moment it opens.
  */
 export type SealedKind =
-  | "connection"
-  | "connection-oauth"
-  | "connection-group-member"
-  | "data-source";
+  "connection" | "connection-oauth" | "connection-group-member" | "data-source";
 
 interface Where {
   table: "connection_binding" | "connection_group_member" | "data_source_binding";

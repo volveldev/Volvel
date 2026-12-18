@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -767,7 +768,7 @@ describe("the database", () => {
       store.rows
         .transaction()
         .execute(async (trx) => {
-          await sql`select set_config('app.claim', ${store.sign(JSON.stringify({ principal: "", groups: [], attrs: {}, exp, ...claim }))}, true)`.execute(
+          await sql`select set_config('app.claim', ${store.sign(JSON.stringify({ tenant, workspace: dev, principal: "", groups: [], attrs: {}, exp, ...claim }))}, true)`.execute(
             trx,
           );
           return write(trx);
@@ -787,6 +788,10 @@ describe("the database", () => {
     expect(await as({ principal: "someone", all: false }, insert)).toEqual({ code: "42501" });
     const other = await tableOf("sales/log");
     expect(await as({ all: true, build: other.id }, insert)).toEqual({ code: "42501" });
+    // Its own build, signed for another workspace, is refused too (decision 0032).
+    expect(await as({ all: true, build: table.id, workspace: randomUUID() }, insert)).toEqual({
+      code: "42501",
+    });
     // Reading it is as its rules say: open here.
     const read = await as({ all: false }, async (trx) =>
       Number(

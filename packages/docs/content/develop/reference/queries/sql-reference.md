@@ -40,11 +40,19 @@ A table you may not read is refused by name: "The query reads the table "<name>"
 | `TABLESAMPLE` | "TABLESAMPLE is not supported." |
 | A system column: `ctid`, `xmin`, `xmax`, `cmin`, `cmax`, `tableoid` | ""ctid" is a system column, which a query may not read." |
 | A table named with a schema | "A table is named by its path alone, such as "clinics". A schema may not be named." |
+| A column named with a schema, such as `q.clinics.id` | "A column is named alone or after its table, such as l.id. A schema may not be named." |
+| A name after a value in brackets, such as `(details).name` | "A name after a value in brackets, as in (x).name, is not supported. Name a column after its table, such as l.id, read a JSON field with ->>, and call a function that gives rows in FROM." |
+| A table's column whose name is a function not on the list, such as `l.pg_typeof` | ""pg_typeof" names the function pg_typeof(), which is not one a query may call. A column of that name is read without its table." |
+| A name after a function in `FROM` that is not a column it names, such as `t.x` after `unnest(tags) as t` | ""t" is a function in FROM, whose rows have no column "x" that the query names. Write t alone for the one value it gives, or name its columns, as in t(a, b)." |
+| A value in `FROM` that is not a function call, such as `cast('a' as text)` or `coalesce(x)` | "Only a function's rows may be read from in FROM, such as unnest(x) as u. Write a value in the SELECT list." |
 | A table that does not exist, or a typo | "There is no table "x" in this workspace. A table is named by its path, in double quotes when it has a "/" or a "-"." |
 | A function not on the list | "The function pg_sleep() is not one a query may call. Aggregates, window functions and the functions for numbers, text, dates, arrays and JSON are." |
-| A function or an operator named with a schema other than `pg_catalog` | "A function may not be named with a schema." and "An operator may not be named with a schema." |
+| A function or an operator named with a schema other than `pg_catalog`, also in `ORDER BY … USING` and before `ANY`, `ALL` or a subquery | "A function may not be named with a schema." and "An operator may not be named with a schema." |
 | A cast to a type not on the list, such as `regclass`, or a column of a function's column list of that type | "A value may not be cast to regclass." |
 | A type named with a schema | "A type may not be named with a schema." |
+| A name that is not plain, in a place where Volvel writes it without quotes: a `WITH` query's name, a window's name in `WINDOW` or `OVER`, a join's name, or an argument's name before `=>` | "A WITH query's name is written with lower-case letters, digits and _, such as recent_loans, without quotes.", and the same for a window, a join and an argument |
+| A word of SQL used as a plain name in one of those places, such as `with "select" as` | ""select" is a word of SQL, so Postgres does not read it as a name in this place. Use another name, such as select_1." |
+| A query that Volvel reads differently once it writes it again | "Volvel writes a query again from what it read, and this query does not read the same once it is written again, so it does not run. Write it in another way." |
 | `CURRENT_USER`, `SESSION_USER`, `CURRENT_ROLE`, `CURRENT_SCHEMA`, `CURRENT_CATALOG` | "Only the date and time keywords are allowed here, such as CURRENT_DATE. Who is asking is not something a query reads." |
 | `$0` | "A parameter is written $1, $2 and so on." |
 | Any other kind of expression the parser knows and this list does not | "<Kind> is not supported in a query." |

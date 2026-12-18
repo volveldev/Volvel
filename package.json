@@ -2,7 +2,7 @@
   "name": "volvel",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@9.15.0",
+  "packageManager": "pnpm@10.34.10",
   "engines": {
     "node": ">=26"
   },
@@ -23,7 +23,9 @@
     "check:licenses": "node scripts/check-licenses.mjs",
     "dev:console": "pnpm --filter @volvel/console dev",
     "e2e": "node e2e/run.mjs",
+    "mutation": "node scripts/mutation.mjs",
     "e2e:changed": "node e2e/run.mjs --only-changed=${E2E_BASE:-main}",
+    "fuzz": "tsc -b && node scripts/fuzz/run.mjs",
     "docs:check": "tsc -b && node packages/docs/check.mjs --staleness && node packages/docs/generate.mjs && node packages/docs/check.mjs",
     "docs:export": "tsc -b && pnpm --filter @volvel/docs build && node packages/docs/export.mjs",
     "docs:generate": "tsc -b && node packages/docs/generate.mjs",
@@ -34,11 +36,16 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@changesets/cli": "^3.1.0",
+    "@jazzer.js/core": "4.0.0",
     "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^26.0.0",
+    "fast-check": "^4.11.0",
     "jscpd": "5.4.4",
+    "knip": "6.56.2",
     "rolldown": "~1.3.4",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
@@ -46,7 +53,10 @@
   "pnpm": {
     "overrides": {
       "cross-spawn@<7.1.0": "^7.1.2",
-      "monaco-editor>dompurify": "3.5.0"
+      "monaco-editor>dompurify": "3.5.0",
+      "cmake-js>tar": "^8.1.8",
+      "@stryker-mutator/core>minimatch": "^11.0.10",
+      "typed-rest-client>qs": "^6.17.1"
     }
   }
 }

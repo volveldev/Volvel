@@ -358,3 +358,139 @@ describe("who may make a member's password link (phase 35, A3)", () => {
     expect(mel2.status, JSON.stringify(mel2.body)).toBe(201);
   });
 });
+
+describe("a password link holds only while the account stands as it did", () => {
+  const useLink = (url: string) =>
+    t.anonymous.post(`/member-password-links/${tokenOf(url)}`, { password: NEW_PASSWORD });
+
+  test("a password link ends when the account joins another tenant", async () => {
+    const a = await tenantWith("joinsa");
+    const b = await tenantWith("joinsb");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const added = await b.ann.post(`/tenants/${b.id}/members`, { email: "pat@joinsa.example" });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect((await t.anonymous.get(`/member-password-links/${tokenOf(made.body.url)}`)).status).toBe(
+      410,
+    );
+    expect((await useLink(made.body.url)).status).toBe(410);
+    await expect(t.signIn("pat@joinsa.example", NEW_PASSWORD)).rejects.toThrow();
+  });
+
+  test("a password link ends when the account joins another tenant, even one its owner proved", async () => {
+    const a = await tenantWith("proveda");
+    const b = await tenantWith("provedb");
+    await t.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", a.person)
+      .execute();
+    const made = await t.admin.post(`/tenants/${a.id}/access-grants`, {
+      reason: "Ticket",
+      roleId: roles.tenant_admin,
+    });
+    expect(made.status).toBe(201);
+    const link = await t.admin.post(`/members/${a.person}/password-link`, {});
+    expect(link.status, JSON.stringify(link.body)).toBe(201);
+    const added = await b.ann.post(`/tenants/${b.id}/members`, { email: "pat@proveda.example" });
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect((await useLink(link.body.url)).status).toBe(410);
+  });
+
+  test("a password link ends when the account is given access at the instance", async () => {
+    const a = await tenantWith("bound");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const bound = await t.admin.post("/bindings", {
+      memberId: a.person,
+      roleId: roles.operator_admin,
+    });
+    expect(bound.status, JSON.stringify(bound.body)).toBe(201);
+    expect((await useLink(made.body.url)).status).toBe(410);
+    await expect(t.signIn("pat@bound.example", NEW_PASSWORD)).rejects.toThrow();
+  });
+
+  test("a link handed back is refused once the account belongs to more than its maker's tenant", async () => {
+    const a = await tenantWith("morea");
+    const b = await tenantWith("moreb");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    // Written straight to the table, so that only the check made when the link is used stands.
+    await t.db
+      .insertInto("tenant_member")
+      .values({ tenant_id: b.id, member_id: a.person } as Any)
+      .execute();
+    expect((await useLink(made.body.url)).status).toBe(410);
+    await expect(t.signIn("pat@morea.example", NEW_PASSWORD)).rejects.toThrow();
+  });
+
+  test("a link handed back is refused once its maker no longer holds as much as the account", async () => {
+    const a = await tenantWith("lessheld");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await t.db
+      .deleteFrom("binding")
+      .where("principal_type", "=", "member")
+      .where("principal_id", "=", a.admin)
+      .execute();
+    expect((await useLink(made.body.url)).status).toBe(410);
+  });
+
+  test("an operator's link is refused once the account joins a tenant the operator has no grant on", async () => {
+    const a = await tenantWith("opgranta");
+    const b = await tenantWith("opgrantb");
+    await t.admin.post(`/tenants/${a.id}/access-grants`, {
+      reason: "Ticket",
+      roleId: roles.tenant_admin,
+    });
+    const made = await t.admin.post(`/members/${a.person}/password-link`, {});
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    // Written straight to the table, so that only the check made when the link is used stands.
+    await t.db
+      .insertInto("tenant_member")
+      .values({ tenant_id: b.id, member_id: a.person } as Any)
+      .execute();
+    expect((await useLink(made.body.url)).status).toBe(410);
+  });
+
+  test("a link that would be refused shows nothing about the account", async () => {
+    const a = await tenantWith("showsnothing");
+    const b = await tenantWith("showsnothingb");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    const token = tokenOf(made.body.url);
+    expect((await t.anonymous.get(`/member-password-links/${token}`)).status).toBe(200);
+    // Written straight to the table, so that only the check made when the link is read stands.
+    await t.db
+      .insertInto("tenant_member")
+      .values({ tenant_id: b.id, member_id: a.person } as Any)
+      .execute();
+    const read = await t.anonymous.get(`/member-password-links/${token}`);
+    expect(read.status).toBe(410);
+    expect(JSON.stringify(read.body)).not.toContain("showsnothing.example");
+    expect(read.body.name).toBeUndefined();
+  });
+
+  test("a link handed back still works while nothing has changed, and a mailed one needs no maker", async () => {
+    const a = await tenantWith("unchanged");
+    const made = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    expect((await useLink(made.body.url)).status).toBe(204);
+
+    t.kernel.mail.deliver = async (message) => {
+      sent.push(message);
+    };
+    sent.length = 0;
+    const mailed = await a.ann.post(`/tenants/${a.id}/members/${a.person}/password-link`, {});
+    t.kernel.mail.deliver = undefined;
+    expect(mailed.body.emailed).toBe(true);
+    const url = (sent[0]?.text.match(/\S*\/reset-password\/\S+/) ?? [""])[0];
+    await t.db
+      .deleteFrom("binding")
+      .where("principal_type", "=", "member")
+      .where("principal_id", "=", a.admin)
+      .execute();
+    expect(
+      (await t.anonymous.post(`/member-password-links/${tokenOf(url)}`, { password: PASSWORD }))
+        .status,
+    ).toBe(204);
+  });
+});

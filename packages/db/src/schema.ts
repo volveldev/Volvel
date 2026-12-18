@@ -269,11 +269,7 @@ export interface TenantResource {
 }
 
 export type TenantReleaseStatus =
-  | "applied"
-  | "awaiting_approval"
-  | "declined"
-  | "withdrawn"
-  | "superseded";
+  "applied" | "awaiting_approval" | "declined" | "withdrawn" | "superseded";
 
 export interface TenantReleaseTable {
   id: string;
@@ -996,12 +992,7 @@ export interface ModelRunTable {
 
 /** A landing session's status (decision 0016 §1). */
 export type LandingSessionStatus =
-  | "open"
-  | "committed"
-  | "writing"
-  | "written"
-  | "failed"
-  | "dropped";
+  "open" | "committed" | "writing" | "written" | "failed" | "dropped";
 
 /** A column a landing session stages: its name, its name in the table, and its Postgres type. */
 export interface LandingColumn {
@@ -1399,6 +1390,9 @@ export interface EndUserTokenTable {
   token_hash: string;
   /** The link went to the address by mail: using it proves the address. */
   mailed: Generated<boolean>;
+  /** Who of the tenant made the link for the person. Null where they asked for it themselves. */
+  made_by_type: string | null;
+  made_by_id: string | null;
   expires_at: Timestamp;
   used_at: Date | null;
   decided_at: Date | null;
@@ -1416,6 +1410,8 @@ export interface MemberPasswordTokenTable {
   /** Who made the link; it matters only for a link that was handed back. */
   made_by_type: string | null;
   made_by_id: string | null;
+  /** The tenant the link was made in; null where an operator made it at the instance. */
+  made_in_tenant_id: string | null;
   created_at: Generated<Date>;
 }
 
@@ -1704,12 +1700,7 @@ export interface AssistantMessageTable {
 }
 
 export type AssistantActionStatus =
-  | "pending"
-  | "running"
-  | "done"
-  | "declined"
-  | "failed"
-  | "expired";
+  "pending" | "running" | "done" | "declined" | "failed" | "expired";
 
 /** A write the assistant proposed, waiting for the person to confirm it (#262). */
 export interface AssistantActionTable {

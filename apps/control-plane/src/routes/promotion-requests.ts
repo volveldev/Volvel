@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { Type } from "typebox";
+import { isCaller } from "../kernel/authorize.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { previewPromotion, promote, promotionOf } from "../kernel/execution/promote.js";
 import { decidedWords, deciderLabel } from "../kernel/flows/decided-words.js";
@@ -9,7 +10,16 @@ import { pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
-import { AnyObject, Id, iso, isoOrNull, NullableString, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  countPreview,
+  Id,
+  iso,
+  isoOrNull,
+  NullableString,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 type Status = "pending" | "promoted" | "declined" | "withdrawn" | "superseded";
 /** A request's row as it is read. */
@@ -83,8 +93,7 @@ export async function visibleRequests(ctx: RequestContext, rows: Row[]) {
   const decides = new Map<string, boolean>();
   const visible: Row[] = [];
   for (const row of rows) {
-    const mine =
-      row.requested_by_type === ctx.principal.type && row.requested_by_id === ctx.principal.id;
+    const mine = isCaller(ctx.principal, row.requested_by_type, row.requested_by_id);
     if (!decides.has(row.target_workspace_id)) {
       decides.set(
         row.target_workspace_id,
@@ -183,7 +192,7 @@ export async function describeRequests(kernel: Kernel, ctx: RequestContext, rows
     comment: row.comment,
     sourceVersionNow: place.get(row.source_workspace_id)?.version ?? null,
     mayDecide: row.status === "pending" && (decides.get(row.target_workspace_id) ?? false),
-    mine: row.requested_by_type === ctx.principal.type && row.requested_by_id === ctx.principal.id,
+    mine: isCaller(ctx.principal, row.requested_by_type, row.requested_by_id),
   }));
 }
 
@@ -329,8 +338,11 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
         if (query.workspaceId) rows = rows.where("source_workspace_id", "=", query.workspaceId);
         const all = await rows.orderBy("created_at", "desc").limit(200).execute();
         const visible = await visibleRequests(ctx, all);
-        // Someone with no standing in the tenant is told it is not there.
-        if (visible.length === 0) await ctx.authorize("deployment:read", { tenantId: params.t });
+        // Someone with no standing in the tenant is told it is not there, though some were theirs.
+        const at = { tenantId: params.t };
+        if (visible.length === 0 || !(await ctx.standsIn(params.t))) {
+          await ctx.authorize("deployment:read", at);
+        }
         return { items: await describeRequests(kernel, ctx, visible) };
       },
     );
@@ -339,7 +351,7 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
       "/tenants/:t/promotion-requests/:id/preview",
       {
         config: {
-          access: access.custom("Needs `deployment:read` in the workspace the request is for."),
+          access: access.custom("Needs `promotion:write` in the workspace the request is for."),
         },
         schema: {
           summary: "What deciding a promotion request would do",
@@ -360,10 +372,12 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
       },
       async ({ ctx, params, query }) => {
         const row = await load(params.t, params.id);
-        await ctx.authorize("deployment:read", {
+        // The preview carries the promotion out: it is for one who may decide.
+        await ctx.authorize("promotion:write", {
           tenantId: params.t,
           workspaceId: row.target_workspace_id,
         });
+        await countPreview(kernel, ctx);
         const source = await sourceOf(row);
         return previewPromotion(
           kernel,
@@ -371,6 +385,7 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
           source,
           row.bundle_id,
           query.allowDelete?.split(",").filter(Boolean),
+          row.target_workspace_id,
         );
       },
     );
@@ -449,6 +464,8 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
           }
           const promoted = await promote(kernel, trx, audit, source, ctx.principal, {
             bundleId: row.bundle_id,
+            // Into the workspace the request names, which is where it was authorized.
+            targetId: row.target_workspace_id,
             ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
             ...(body.confirmBreaking ? { confirmBreaking: true } : {}),
           });
@@ -515,13 +532,13 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
       },
       async ({ ctx, params }, reply) => {
         const row = await load(params.t, params.id);
-        if (
-          row.requested_by_type !== ctx.principal.type ||
-          row.requested_by_id !== ctx.principal.id
-        ) {
+        if (!isCaller(ctx.principal, row.requested_by_type, row.requested_by_id)) {
           await findWorkspace(kernel, params.t, row.source_workspace_id);
           throw notFound("The promotion request");
         }
+        // Their own, while they stand in the tenant: someone who left it withdraws nothing there.
+        const at = { tenantId: params.t };
+        if (!(await ctx.standsIn(params.t))) await ctx.authorize("deployment:read", at);
         if (row.status !== "pending") throw conflict(`This request was ${row.status} already.`);
         await ctx.mutate(async (trx, audit) => {
           await trx

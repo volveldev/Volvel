@@ -236,7 +236,10 @@ export function formInputSchema(fields: readonly FormField[]): JsonSchema {
       fields.map((field) => [
         field.name,
         {
-          ...FORM_FIELD_SCHEMA[field.type](field),
+          // A type the schema does not know is said by the manifest's own check; here it is text.
+          ...(Object.hasOwn(FORM_FIELD_SCHEMA, field.type)
+            ? FORM_FIELD_SCHEMA[field.type](field)
+            : { type: "string" }),
           ...(field.label ? { title: field.label } : {}),
           ...(field.help ? { description: field.help } : {}),
         },

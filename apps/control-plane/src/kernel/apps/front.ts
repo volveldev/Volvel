@@ -26,10 +26,12 @@ import {
   APP_POLICY,
   CODE_APP_FILE_POLICY,
   CODE_APP_POLICY,
+  docsPictureType,
   keyOf,
   readFormAnswer,
   WIDGET_POLICY,
 } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MIN_PASSWORD_LENGTH } from "../../config.js";
 import { ANONYMOUS, type Db, type Principal, writeAudit } from "../audit.js";
@@ -91,7 +93,7 @@ import {
   withReturn,
 } from "./pages.js";
 import { SANDBOX_CORS_HEADERS } from "./sandbox-cors.js";
-import { actorOf, endAppSession, readCookie, signInEndUser } from "./sessions.js";
+import { actorOf, readCookie, signInEndUser, signOutOfApps } from "./sessions.js";
 import { tokenFor } from "./tokens.js";
 
 interface Tenant {
@@ -171,6 +173,31 @@ async function readForm(
 function safeReturn(raw: string | undefined | null): string | undefined {
   const path = ownPath(raw);
   return path !== undefined && path.length <= 2000 ? path : undefined;
+}
+
+/**
+ * The app and the file of a draft preview's address: `<app>/_draft/<file>`, or `_draft/<file>` at
+ * a hostname that names the app. Nothing for another address, or one with a line break. Found with
+ * `indexOf`, linear in the length of the address.
+ */
+export function draftPreview(
+  rest: string,
+  fixedApp?: string,
+): { app: string; file: string } | undefined {
+  if (/[\n\r\u2028\u2029]/.test(rest)) return undefined;
+  const MARK = "_draft";
+  const fileAfter = (end: number) =>
+    end === rest.length ? "" : rest[end] === "/" ? rest.slice(end + 1) : undefined;
+  if (fixedApp !== undefined) {
+    if (!rest.startsWith(MARK)) return undefined;
+    const file = fileAfter(MARK.length);
+    return file === undefined ? undefined : { app: fixedApp, file };
+  }
+  for (let at = rest.indexOf(`/${MARK}`, 1); at !== -1; at = rest.indexOf(`/${MARK}`, at + 1)) {
+    const file = fileAfter(at + 1 + MARK.length);
+    if (file !== undefined) return { app: rest.slice(0, at), file };
+  }
+  return undefined;
 }
 
 function decodeSegments(path: string): string[] | null {
@@ -691,17 +718,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
 
     if (sub === "/sign-out" && isPost) {
       const principal = await resolvePrincipal(kernel, request, tenant.id);
-      await db.transaction().execute(async (trx) => {
-        const ended = await endAppSession(trx, request, reply, tenant.id);
-        if (ended) {
-          await writeAudit(trx, actorOf(request, principal), {
-            action: "app_session.ended",
-            targetType: ended.type,
-            targetId: ended.id,
-            tenantId: tenant.id,
-          });
-        }
-      });
+      await signOutOfApps(db, request, reply, tenant.id, actorOf(request, principal));
       return redirect(reply, `${base}/sign-in`);
     }
 
@@ -961,14 +978,19 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     const missing = () => html(reply, 404, messagePage(look, NOT_FOUND(home)));
     // A docs app with the workspace's drafts laid over it, under `_draft`: a preview for its
     // writers. It is looked for first, since an app that is only a draft is in no bundle.
-    const preview =
-      fixedApp !== undefined
-        ? /^_draft(?:\/(.*))?$/.exec(rest)
-        : /^(.+?)\/_draft(?:\/(.*))?$/.exec(rest);
+    const preview = draftPreview(rest, fixedApp);
     if (preview) {
-      const appPath = fixedApp ?? (preview[1] as string);
-      const file = (fixedApp !== undefined ? preview[1] : preview[2]) ?? "";
-      return serveDraftDocs(request, reply, place, tenant, workspace, appPath, file, look, missing);
+      return serveDraftDocs(
+        request,
+        reply,
+        place,
+        tenant,
+        workspace,
+        preview.app,
+        preview.file,
+        look,
+        missing,
+      );
     }
     if (!workspace.active_bundle_id) return missing();
     const stored = await db
@@ -1120,32 +1142,32 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     }
 
     if (documents) {
-      // A picture kept beside the pages is one of the app's files, and is served as any app's file is.
+      // A picture kept beside the pages is one of the app's files.
       const pictures = appFiles(bundle, manifest.path);
-      if (!pictures.has(file))
-        return serveDocs(request, reply, {
-          look,
-          tenantId: tenant.id,
-          workspaceId: workspace.id,
-          principal,
-          bundleId: stored.id,
-          resources: bundle.manifests,
-          app: {
-            path: manifest.path,
-            key: keyOf(manifest),
-            title: body.title,
-            docs: body.docs as string,
-            ...(typeof body.feedback?.table === "string" ? { feedback: body.feedback.table } : {}),
-          },
-          base,
-          file,
-          pictures,
-        });
+      const picture = pictures.get(file);
+      if (picture) return serveDocsFile(request, reply, tenant.id, picture);
+      return serveDocs(request, reply, {
+        look,
+        tenantId: tenant.id,
+        workspaceId: workspace.id,
+        principal,
+        bundleId: stored.id,
+        resources: bundle.manifests,
+        app: {
+          path: manifest.path,
+          key: keyOf(manifest),
+          title: body.title,
+          docs: body.docs as string,
+          ...(typeof body.feedback?.table === "string" ? { feedback: body.feedback.table } : {}),
+        },
+        base,
+        file,
+        pictures,
+      });
     }
 
-    // The files that draw an interface. A docs app has none of them: what is left to serve
-    // of one, past this point, is a picture of its own.
-    const runtime = generated && !documents ? await kernel.screens.files() : undefined;
+    // The files that draw an interface. A docs app is served above, its pages and its files.
+    const runtime = generated ? await kernel.screens.files() : undefined;
     if (runtime && runtime.size === 0) {
       return html(
         reply,
@@ -1169,15 +1191,12 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     if (isPage) asset = files.get(entry);
     if (!asset) return missing();
 
-    // A docs app's files are the tenant's own. Where they are served at the console's address,
-    // the page's origin would be the console's, with the session of whoever opens it, so they are
-    // given none (as a widget's frame is): a script in them runs as no one in particular.
-    const tenantFilesAtConsole = documents && place.kind === "main";
     reply
       .header(
         "content-security-policy",
-        // An app written as code is sandboxed wherever it is served (decision 0008).
-        !generated ? CODE_APP_POLICY : tenantFilesAtConsole ? `${APP_POLICY}; sandbox` : APP_POLICY,
+        // An app written as code is sandboxed wherever it is served (decision 0008). An interface
+        // is drawn by the platform's own files.
+        generated ? APP_POLICY : CODE_APP_POLICY,
       )
       .header("x-content-type-options", "nosniff")
       .header("referrer-policy", "same-origin");
@@ -1263,6 +1282,38 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     return reply.code(200).header("content-type", asset.contentType).send(content);
   }
 
+  /**
+   * A file of a docs app: one of the pictures its pages show. It is the tenant's own, served at
+   * an address other tenants' apps share, so it is served sandboxed wherever it is (decision
+   * 0008), with no origin, no script and no network. Its type is the one its name says, from a
+   * fixed list: what the bundle says it is is not used.
+   */
+  async function serveDocsFile(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    tenantId: string,
+    asset: { path: string; sha256: string },
+  ) {
+    const etag = `"${asset.sha256}"`;
+    reply
+      .header("content-security-policy", CODE_APP_FILE_POLICY)
+      .header("x-content-type-options", "nosniff")
+      .header("referrer-policy", "same-origin")
+      .header("etag", etag)
+      // Private: the file was served to someone who may open the app, and to no cache for others.
+      .header(
+        "cache-control",
+        isHashedName(asset.path, asset.sha256)
+          ? "private, max-age=31536000, immutable"
+          : "private, no-cache",
+      );
+    if (request.headers["if-none-match"] === etag) return reply.code(304).send();
+    return reply
+      .code(200)
+      .header("content-type", docsPictureType(asset.path) ?? "application/octet-stream")
+      .send(await readAsset(kernel, tenantId, asset.sha256));
+  }
+
   /** A page's source among resources, by its path in the workspace. */
   function sourceIn(resources: readonly ResourceLike[], path: string): string | undefined {
     const found = resources.find((one) => one.kind === "doc" && one.path === path);
@@ -1293,12 +1344,16 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       origin: kernel.hosts.originOf(request),
     });
     if (feed === undefined) return undefined;
-    return reply
-      .code(200)
-      .header("content-type", "application/rss+xml; charset=utf-8")
-      .header("x-content-type-options", "nosniff")
-      .header("cache-control", preview ? "no-store" : "private, no-cache")
-      .send(feed);
+    return (
+      reply
+        .code(200)
+        .header("content-type", "application/rss+xml; charset=utf-8")
+        .header("x-content-type-options", "nosniff")
+        // Opened in a browser, the feed has no origin and runs nothing.
+        .header("content-security-policy", "default-src 'none'; sandbox")
+        .header("cache-control", preview ? "no-store" : "private, no-cache")
+        .send(feed)
+    );
   }
 
   /** A page's Markdown, for whoever may read the page. */
@@ -1401,7 +1456,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
           );
           // Kept as the workspace keeps a row its own code writes: nothing says who the reader is.
           const scope = { principalId: null, all: true };
-          await withData(kernel, at.tenantId, scope, (data) =>
+          await withData(kernel, at, scope, (data) =>
             insertRows(
               data,
               target,
@@ -1494,7 +1549,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     }
 
     // A page that was renamed: its old address sends the browser to the new one, for good.
-    const wanted = `${at.app.docs}/${at.file.replace(/\/+$/, "")}`;
+    const wanted = `${at.app.docs}/${trimTrailingSlashes(at.file)}`;
     const moved = await db
       .selectFrom("resource_alias")
       .innerJoin("resource", "resource.id", "resource_alias.resource_id")
@@ -1950,7 +2005,7 @@ const NOT_ALLOWED = {
 };
 const LINK_EXPIRED = (portal: string) => ({
   title: "This link no longer works",
-  text: "It has been used already, or it has run out. Ask for a new one.",
+  text: "It was used, it ran out or it was ended. Ask for a new one.",
   link: { href: `${portal}/sign-in`, label: "Sign in" },
 });
 const PROOF_EXPIRED = (portal: string) => ({

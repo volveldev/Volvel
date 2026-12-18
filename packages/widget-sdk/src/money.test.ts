@@ -46,6 +46,7 @@ describe("parseMoney", () => {
     expect(parseMoney("1,234.50", us)).toEqual({ ok: true, value: 123450 });
     expect(parseMoney("$ 12.00", us)).toEqual({ ok: true, value: 1200 });
     expect(parseMoney("12.00 USD", us)).toEqual({ ok: true, value: 1200 });
+    expect(parseMoney("12.00 US$!", us)).toEqual({ ok: true, value: 1200 });
     expect(parseMoney("-3.20", us)).toEqual({ ok: true, value: -320 });
   });
   it("is empty for nothing", () => {

@@ -1,7 +1,14 @@
 import { sql } from "@volvel/db";
 import { type Bundle, bundleDigest, PERMISSION_KINDS } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { HELD_AGAIN, heldAgain } from "./kernel/access-lock.js";
+import {
+  AccessLockNeeded,
+  changingAccess,
+  HELD_AGAIN,
+  heldAgain,
+  lockAccess,
+  mayRunAgain,
+} from "./kernel/access-lock.js";
 import type { Trx } from "./kernel/audit.js";
 import { type ApiResponse, startTestApp, type TestApp } from "./testing.js";
 
@@ -145,6 +152,59 @@ describe("which writes ask again (#327)", () => {
     expect(heldAgain("secret:write")).toBe("shared");
     expect(heldAgain("binding:read")).toBeUndefined();
     expect(heldAgain("data:write")).toBeUndefined();
+  });
+});
+
+describe("the access lock inside one transaction", () => {
+  /** The advisory locks this connection holds, by mode. */
+  const held = async (trx: Trx) =>
+    (
+      await sql<{ mode: string }>`
+        select mode from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+        order by mode`.execute(trx)
+    ).rows.map((row) => row.mode);
+
+  test("asked again as it is held, or shared when it is held alone, it is not taken again", async () => {
+    await t.db.transaction().execute(async (trx) => {
+      await lockAccess(trx, "place-a", "shared");
+      await lockAccess(trx, "place-a", "shared");
+      expect(await held(trx)).toEqual(["ShareLock"]);
+      await lockAccess(trx, "place-b", "exclusive");
+      await lockAccess(trx, "place-b", "shared");
+      await lockAccess(trx, "place-b", "exclusive");
+      expect(await held(trx)).toEqual(["ExclusiveLock", "ShareLock"]);
+      // Held alone, a change to access goes on.
+      mayRunAgain(trx);
+      await changingAccess(trx, "place-b");
+    });
+  });
+
+  test("shared, it is not then taken alone: the write path runs again, anything else is a mistake", async () => {
+    await t.db.transaction().execute(async (trx) => {
+      await lockAccess(trx, "place-c", "shared");
+      await expect(lockAccess(trx, "place-c", "exclusive")).rejects.toThrow(
+        "A change to access at place-c came inside a write that took its lock shared.",
+      );
+    });
+    await t.db.transaction().execute(async (trx) => {
+      mayRunAgain(trx);
+      await lockAccess(trx, "place-d", "shared");
+      const error = await lockAccess(trx, "place-d", "exclusive").catch((one: unknown) => one);
+      expect(error).toBeInstanceOf(AccessLockNeeded);
+      expect((error as AccessLockNeeded).place).toBe("place-d");
+    });
+  });
+
+  test("a change to access takes the lock alone, or has the write path run again with it", async () => {
+    await t.db.transaction().execute(async (trx) => {
+      await changingAccess(trx, "place-e");
+      expect(await held(trx)).toEqual(["ExclusiveLock"]);
+    });
+    await t.db.transaction().execute(async (trx) => {
+      mayRunAgain(trx);
+      await expect(changingAccess(trx, "place-f")).rejects.toBeInstanceOf(AccessLockNeeded);
+      expect(await held(trx)).toEqual([]);
+    });
   });
 });
 

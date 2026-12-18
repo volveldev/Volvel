@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
 
 /**
  * The credential in a file, such as a Compose or Docker secret: the first line, without
@@ -17,4 +17,32 @@ export function readTokenFile(path: string): string {
   const token = text.split("\n")[0]?.trim() ?? "";
   if (token === "") throw new Error(`The worker credential file ${path} is empty.`);
   return token;
+}
+
+/**
+ * What to do once the worker is the user its scripts run as, and its credential came from a
+ * file: nothing when that user cannot read the file, and otherwise a message. The worker reads
+ * its credential before it gives up root, and its scripts read no file it keeps for itself.
+ * `refuse` is true when the worker was started as root: the file can then be kept from the user
+ * it becomes, and the worker does not start until it is. Started as an ordinary user, the file is
+ * that user's, and the message is a warning.
+ */
+export function tokenFileAfterStart(
+  path: string,
+  startedAsRoot: boolean,
+): { refuse: boolean; message: string } | undefined {
+  try {
+    accessSync(path, constants.R_OK);
+  } catch {
+    return undefined;
+  }
+  return startedAsRoot
+    ? {
+        refuse: true,
+        message: `The worker credential file ${path} can be read by the user the worker runs scripts as. Make it readable by its owner alone (chmod 600), owned by a user other than uid ${process.getuid?.() ?? "of the worker"}, or give the credential with --token-stdin.`,
+      }
+    : {
+        refuse: false,
+        message: `The worker credential file ${path} can be read by the scripts this worker runs: they run as its user. Give the credential with --token-stdin instead.`,
+      };
 }

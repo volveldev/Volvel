@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@volvel/db";
 import { isOperator } from "./administer.js";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
-import { type AccessSource, explainAccess, grants } from "./authorize.js";
+import { type AccessSource, explainAccess, grants, makerMayStill } from "./authorize.js";
 import { checkPassword } from "./endusers.js";
 import { badRequest, conflict, forbiddenBecause, HttpError, notFound } from "./errors.js";
 import type { Kernel } from "./kernel.js";
@@ -18,7 +18,7 @@ const gone = () =>
   new HttpError(
     410,
     "link_expired",
-    "This link has been used or has run out. Ask the person who gave it to you for a new one.",
+    "This link was used, ran out or was ended. Ask the person who gave it to you for a new one.",
   );
 
 /**
@@ -56,6 +56,57 @@ export async function makeMemberResetLink(
     .forUpdate()
     .executeTakeFirst();
   if (!member) throw notFound("The member");
+  const tenants = await mayMakeLink(trx, member, input);
+  const refusedBy = await memberPasswordRefusedBy(trx, member.email);
+  if (refusedBy) {
+    throw conflict(
+      `${member.email} signs in with ${refusedBy.name}, and passwords are turned off for them. There is no password to reset.`,
+    );
+  }
+  await trx
+    .deleteFrom("member_password_token")
+    .where("member_id", "=", member.id)
+    .where("used_at", "is", null)
+    .execute();
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + MEMBER_RESET_HOURS * 3_600_000);
+  await trx
+    .insertInto("member_password_token")
+    .values({
+      id: newId(),
+      member_id: member.id,
+      token_hash: hash(token),
+      expires_at: expiresAt,
+      // A link that is not handed back goes to the account's own address and nowhere else.
+      mailed: !(input.returnsLink ?? true),
+      made_by_type: input.caller.id ? input.caller.type : null,
+      made_by_id: input.caller.id,
+      made_in_tenant_id: input.tenantId ?? null,
+    })
+    .execute();
+  // Who made it (the entry names the caller), and for whom. Never the token. Each tenant the
+  // member belongs to has the entry in its own log: the link is a way into all of them.
+  for (const tenantId of tenants.length > 0 ? tenants : [undefined]) {
+    await audit({
+      action: "member.password_link_created",
+      targetType: "member",
+      targetId: member.id,
+      ...(tenantId !== undefined ? { tenantId } : {}),
+      details: { email: member.email },
+    });
+  }
+  return { member, token, expiresAt };
+}
+
+/**
+ * The rules for making a member's password link, without making one. Returns the tenants the
+ * member belongs to. They are checked again when a link that was handed back is used.
+ */
+async function mayMakeLink(
+  trx: Trx,
+  member: { id: string; email: string; disabled_at: Date | null; proved_at: Date | null },
+  input: { caller: Principal; tenantId?: string; returnsLink?: boolean },
+): Promise<string[]> {
   if (input.tenantId !== undefined) {
     const inTenant = await trx
       .selectFrom("tenant_member")
@@ -110,44 +161,7 @@ export async function makeMemberResetLink(
     input.tenantId,
     input.returnsLink ?? true,
   );
-  const refusedBy = await memberPasswordRefusedBy(trx, member.email);
-  if (refusedBy) {
-    throw conflict(
-      `${member.email} signs in with ${refusedBy.name}, and passwords are turned off for them. There is no password to reset.`,
-    );
-  }
-  await trx
-    .deleteFrom("member_password_token")
-    .where("member_id", "=", member.id)
-    .where("used_at", "is", null)
-    .execute();
-  const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + MEMBER_RESET_HOURS * 3_600_000);
-  await trx
-    .insertInto("member_password_token")
-    .values({
-      id: newId(),
-      member_id: member.id,
-      token_hash: hash(token),
-      expires_at: expiresAt,
-      // A link that is not handed back goes to the account's own address and nowhere else.
-      mailed: !(input.returnsLink ?? true),
-      made_by_type: input.caller.id ? input.caller.type : null,
-      made_by_id: input.caller.id,
-    })
-    .execute();
-  // Who made it (the entry names the caller), and for whom. Never the token. Each tenant the
-  // member belongs to has the entry in its own log: the link is a way into all of them.
-  for (const tenantId of tenants.length > 0 ? tenants : [undefined]) {
-    await audit({
-      action: "member.password_link_created",
-      targetType: "member",
-      targetId: member.id,
-      ...(tenantId !== undefined ? { tenantId } : {}),
-      details: { email: member.email },
-    });
-  }
-  return { member, token, expiresAt };
+  return tenants;
 }
 
 /** Whether this operator holds an open access grant on each of these tenants. */
@@ -220,19 +234,71 @@ async function mayMakeLinkFor(
   }
 }
 
-/** Whose a link is, while it is still good. For showing the page. */
+/**
+ * Whether whoever made a link that was handed back could make it now, in the tenant it was made in
+ * (or at the instance): the same rules as when it was made, and the right to make one there.
+ */
+async function linkMayStillWork(
+  trx: Trx,
+  member: { id: string; email: string; disabled_at: Date | null; proved_at: Date | null },
+  link: {
+    made_by_type: string | null;
+    made_by_id: string | null;
+    made_in_tenant_id: string | null;
+  },
+): Promise<boolean> {
+  const tenantId = link.made_in_tenant_id ?? undefined;
+  const caller = await makerMayStill(
+    trx,
+    { type: link.made_by_type, id: link.made_by_id },
+    "member:write",
+    tenantId !== undefined ? { tenantId } : {},
+  );
+  if (!caller) return false;
+  try {
+    await mayMakeLink(trx, member, {
+      caller,
+      ...(tenantId !== undefined ? { tenantId } : {}),
+      returnsLink: true,
+    });
+  } catch (error) {
+    if (error instanceof HttpError) return false;
+    throw error;
+  }
+  return true;
+}
+
+/**
+ * Whose a link is, while it is still good. For showing the page. A link handed back that would be
+ * refused when used (see `linkMayStillWork`) shows nothing about the account.
+ */
 export async function readMemberResetToken(db: Db | Trx, token: string) {
-  const found = await db
-    .selectFrom("member_password_token")
-    .innerJoin("member", "member.id", "member_password_token.member_id")
-    .select(["member.email", "member.name", "member_password_token.expires_at"])
-    .where("member_password_token.token_hash", "=", hash(token))
-    .where("member_password_token.used_at", "is", null)
-    .where("member_password_token.expires_at", ">", new Date())
-    .where("member.disabled_at", "is", null)
-    .executeTakeFirst();
-  if (!found) throw gone();
-  return found;
+  const read = async (trx: Trx) => {
+    const found = await trx
+      .selectFrom("member_password_token")
+      .innerJoin("member", "member.id", "member_password_token.member_id")
+      .select([
+        "member.id",
+        "member.email",
+        "member.name",
+        "member.disabled_at",
+        "member.proved_at",
+        "member_password_token.expires_at",
+        "member_password_token.mailed",
+        "member_password_token.made_by_type",
+        "member_password_token.made_by_id",
+        "member_password_token.made_in_tenant_id",
+      ])
+      .where("member_password_token.token_hash", "=", hash(token))
+      .where("member_password_token.used_at", "is", null)
+      .where("member_password_token.expires_at", ">", new Date())
+      .where("member.disabled_at", "is", null)
+      .executeTakeFirst();
+    if (!found) throw gone();
+    if (!found.mailed && !(await linkMayStillWork(trx, found, found))) throw gone();
+    return { email: found.email, name: found.name, expires_at: found.expires_at };
+  };
+  return db.isTransaction ? read(db as Trx) : db.transaction().execute(read);
 }
 
 /**
@@ -247,21 +313,34 @@ export async function setMemberPasswordWithToken(
   input: { token: string; password: string },
 ) {
   checkPassword(input.password);
+  const found = await trx
+    .selectFrom("member_password_token")
+    .select("member_id")
+    .where("token_hash", "=", hash(input.token))
+    .executeTakeFirst();
+  if (!found) throw gone();
+  // The account first, then the link: in that order everywhere (see `holdAccount`). A change to
+  // where the account stands waits for this to finish, or this waits for it and sees it.
+  const member = await trx
+    .selectFrom("member")
+    .select(["id", "email", "disabled_at", "proved_at"])
+    .where("id", "=", found.member_id)
+    .forUpdate()
+    .executeTakeFirst();
   const taken = await trx
     .updateTable("member_password_token")
     .set({ used_at: new Date() })
     .where("token_hash", "=", hash(input.token))
     .where("used_at", "is", null)
     .where("expires_at", ">", new Date())
-    .returning(["member_id", "mailed", "made_by_type", "made_by_id"])
+    .returning(["member_id", "mailed", "made_by_type", "made_by_id", "made_in_tenant_id"])
     .executeTakeFirst();
   if (!taken) throw gone();
-  const member = await trx
-    .selectFrom("member")
-    .select(["id", "email", "disabled_at"])
-    .where("id", "=", taken.member_id)
-    .executeTakeFirst();
   if (!member || member.disabled_at) throw gone();
+  // A link handed back is a way in for whoever made it. It works only while they could still make
+  // it: the account belongs to that tenant alone and holds nothing at the instance, and they still
+  // hold as much as it does.
+  if (!taken.mailed && !(await linkMayStillWork(trx, member, taken))) throw gone();
   const refusedBy = await memberPasswordRefusedBy(trx, member.email);
   if (refusedBy) {
     throw new HttpError(

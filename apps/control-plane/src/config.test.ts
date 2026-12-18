@@ -77,6 +77,7 @@ describe("configuration", () => {
       authLimits: true,
       consoleDir: undefined,
       appsUrl: undefined,
+      contentSecurityPolicy: "enforce",
       limits: {
         runSlots: undefined,
         runMemoryFloorMb: undefined,
@@ -286,6 +287,16 @@ describe("configuration", () => {
 test("mail can be kept as files instead of sent, for development", () => {
   expect(loadConfig({ ...valid, MAIL_CAPTURE_DIR: "/tmp/mail" }).mailCaptureDir).toBe("/tmp/mail");
   expect(loadConfig(valid).mailCaptureDir).toBeUndefined();
+});
+
+test("#892 the console's content security policy is enforced unless the operator asks for reports only", () => {
+  expect(loadConfig(valid).contentSecurityPolicy).toBe("enforce");
+  expect(
+    loadConfig({ ...valid, CONTENT_SECURITY_POLICY: "report-only" }).contentSecurityPolicy,
+  ).toBe("report-only");
+  expect(problems({ ...valid, CONTENT_SECURITY_POLICY: "off" })).toContain(
+    "CONTENT_SECURITY_POLICY must be enforce or report-only.",
+  );
 });
 
 test("the assistant's scripted provider is offered only when a folder of scripts is named", () => {

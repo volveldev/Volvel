@@ -1,0 +1,106 @@
+name: Fuzz
+
+# The parsers of what tenants write, fuzzed for ten minutes each by Jazzer.js, every week
+# (#447, CONTRIBUTING.md "Fuzzing"). Each harness keeps the inputs that reached new code in a
+# cache, and starts from them the next week. The unit tests run a short fixed run of each.
+#
+# A failing input may be a security weakness, and this run's log and artifacts are public: the
+# run says only which harness failed. What failed is uploaded sealed with the public key in the
+# repository variable FUZZ_FINDINGS_PUBLIC_KEY, for the maintainers to open
+# (scripts/fuzz/seal.mjs). It is reported privately (SECURITY.md), never in an issue.
+on:
+  schedule:
+    - cron: "23 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      harness:
+        description: "One harness (scripts/fuzz/targets.mjs), or empty for every one"
+        required: false
+        default: ""
+      seconds:
+        description: "How long each harness runs"
+        required: false
+        default: "600"
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    name: The harnesses
+    runs-on: ubuntu-latest
+    outputs:
+      harnesses: ${{ steps.list.outputs.harnesses }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        env:
+          ONLY: ${{ inputs.harness }}
+        run: |
+          node --input-type=module -e '
+            import { HARNESSES, loadHarness } from "./scripts/fuzz/targets.mjs";
+            const only = process.env.ONLY ?? "";
+            if (only !== "") await loadHarness(only);
+            console.log(`harnesses=${JSON.stringify(only !== "" ? [only] : HARNESSES)}`);
+          ' >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: Fuzz ${{ matrix.harness }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: ${{ fromJSON(needs.list.outputs.harnesses) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -b
+      - name: The corpus of earlier runs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/fuzz/corpus/${{ matrix.harness }}
+          key: fuzz-corpus-${{ matrix.harness }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.harness }}-
+      - name: Fuzz
+        env:
+          HARNESS: ${{ matrix.harness }}
+          SECONDS_EACH: ${{ inputs.seconds || '600' }}
+        run: node scripts/fuzz/run.mjs "$HARNESS" --seconds "$SECONDS_EACH" --private
+      - name: Keep the corpus
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: reports/fuzz/corpus/${{ matrix.harness }}
+          key: fuzz-corpus-${{ matrix.harness }}-${{ github.run_id }}
+      - name: Seal what failed
+        id: seal
+        if: ${{ failure() && vars.FUZZ_FINDINGS_PUBLIC_KEY != '' }}
+        env:
+          HARNESS: ${{ matrix.harness }}
+          FUZZ_FINDINGS_PUBLIC_KEY: ${{ vars.FUZZ_FINDINGS_PUBLIC_KEY }}
+        run: node scripts/fuzz/seal.mjs seal "reports/fuzz/$HARNESS" "$RUNNER_TEMP/sealed.json"
+      - name: Say where what failed is
+        if: ${{ failure() && vars.FUZZ_FINDINGS_PUBLIC_KEY == '' }}
+        run: |
+          echo "The input that failed is not kept: set the repository variable FUZZ_FINDINGS_PUBLIC_KEY (an RSA public key, PEM) to receive it sealed, or run \`pnpm fuzz <harness>\` locally." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload what failed, sealed
+        if: ${{ failure() && steps.seal.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.harness }}-sealed
+          path: ${{ runner.temp }}/sealed.json
+          retention-days: 30

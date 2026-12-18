@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { newId, sql } from "@volvel/db";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
-import type { Audit, Db, Trx } from "./audit.js";
+import type { Audit, Db, Principal, Trx } from "./audit.js";
+import { makerMayStill } from "./authorize.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import type { Kernel } from "./kernel.js";
 import { endUserPasswordRefusedBy } from "./sso/people.js";
@@ -109,6 +110,8 @@ export async function createPasswordToken(
   trx: Trx,
   user: { id: string; tenantId: string },
   purpose: "invite" | "reset" | "prove",
+  /** Who of the tenant made it for the person. They must still hold `end_user:write` when it is used. */
+  madeBy?: Principal,
 ): Promise<{ token: string; expiresAt: Date }> {
   await trx
     .deleteFrom("end_user_token")
@@ -134,6 +137,8 @@ export async function createPasswordToken(
       purpose,
       token_hash: hash(token),
       expires_at: expiresAt,
+      made_by_type: madeBy?.id ? madeBy.type : null,
+      made_by_id: madeBy?.id ?? null,
     })
     .execute();
   return { token, expiresAt };
@@ -199,6 +204,8 @@ export async function createRequestedResetToken(
       expires_at: expiresAt,
       // Made only where mail is sent, and only ever sent to the address: never shown to anyone.
       mailed: true,
+      made_by_type: null,
+      made_by_id: null,
     })
     .execute();
   return { token, expiresAt };
@@ -248,7 +255,7 @@ export async function proveWithToken(
     throw new HttpError(
       410,
       "link_expired",
-      "This link has been used or has run out. Sign in to have a new one sent.",
+      "This link was used, ran out or was ended. Sign in to have a new one sent.",
     );
   }
   await markEndUserProved(trx, taken.end_user_id);
@@ -321,12 +328,38 @@ export async function readProofToken(db: Db | Trx, tenantId: string, token: stri
     .executeTakeFirst();
 }
 
+/**
+ * Whether a link someone of the tenant made and was handed back still works: they must still hold
+ * `end_user:write` there. A mailed link went only to the person, and one they asked for themselves
+ * has no maker: neither needs anything.
+ */
+async function makerStillMakes(
+  db: Db | Trx,
+  tenantId: string,
+  link: { mailed: boolean; made_by_type: string | null; made_by_id: string | null },
+): Promise<boolean> {
+  if (link.mailed || !link.made_by_id) return true;
+  return (
+    (await makerMayStill(db, { type: link.made_by_type, id: link.made_by_id }, "end_user:write", {
+      tenantId,
+    })) !== undefined
+  );
+}
+
 /** Who a link token is for, while it is still good. For showing the form. */
 export async function readPasswordToken(db: Db | Trx, tenantId: string, token: string) {
-  return db
+  const found = await db
     .selectFrom("end_user_token")
     .innerJoin("end_user", "end_user.id", "end_user_token.end_user_id")
-    .select(["end_user.id", "end_user.email", "end_user.name", "end_user_token.purpose"])
+    .select([
+      "end_user.id",
+      "end_user.email",
+      "end_user.name",
+      "end_user_token.purpose",
+      "end_user_token.mailed",
+      "end_user_token.made_by_type",
+      "end_user_token.made_by_id",
+    ])
     .where("end_user_token.token_hash", "=", hash(token))
     .where("end_user_token.purpose", "in", ["invite", "reset"])
     .where("end_user_token.tenant_id", "=", tenantId)
@@ -334,6 +367,8 @@ export async function readPasswordToken(db: Db | Trx, tenantId: string, token: s
     .where("end_user_token.expires_at", ">", new Date())
     .where("end_user.disabled_at", "is", null)
     .executeTakeFirst();
+  if (!found || !(await makerStillMakes(db, tenantId, found))) return undefined;
+  return { id: found.id, email: found.email, name: found.name, purpose: found.purpose };
 }
 
 /**
@@ -355,13 +390,13 @@ export async function setPasswordWithToken(
     .where("purpose", "in", ["invite", "reset"])
     .where("used_at", "is", null)
     .where("expires_at", ">", new Date())
-    .returning(["end_user_id", "purpose", "mailed"])
+    .returning(["end_user_id", "purpose", "mailed", "made_by_type", "made_by_id"])
     .executeTakeFirst();
-  if (!taken) {
+  if (!taken || !(await makerStillMakes(trx, input.tenantId, taken))) {
     throw new HttpError(
       410,
       "link_expired",
-      "This link has been used or has run out. Ask for a new one.",
+      "This link was used, ran out or was ended. Ask for a new one.",
     );
   }
   const invited = await trx

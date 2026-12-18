@@ -33,9 +33,9 @@ By the end you will have each kind of app of a repository open in your browser o
 
    The default port is 5174. If it is taken, the next free one is used, and the first line says which. `--port` chooses another (1 to 65535).
 
-2. Open the address. Change a file and save. An app of files reloads through Vite. An interface and a docs site reload the whole page when any file in the repository changes, except under `node_modules`, `.git`, `.platform` and `dist`.
+2. Open the address in a browser on this computer. The server answers only `localhost`, `127.0.0.1` and `[::1]`, and only its own pages: another computer, or a page of another site, gets no answer. Change a file and save. An app of files reloads through Vite. An interface and a docs site reload the whole page when any file in the repository changes, except under `node_modules`, `.git`, `.platform` and `dist`.
 
-3. Try the app as the person you are. Calls to `/api` go to the instance with your key, and `/portal` goes to the instance, so signing in at the tenant's pages brings you back to localhost. End-user sign-in changes who the page thinks you are: it does not change the calls, which still carry your key.
+3. Try the app as the person you are. The page's calls to `/api` go to the instance with your key, and `/portal` goes to the instance, so signing in at the tenant's pages brings you back to localhost. End-user sign-in changes who the page thinks you are: it does not change the calls, which still carry your key.
 
 4. If the repository does not build, the page says so instead of drawing: "This app cannot be drawn yet", then each problem, for example "src/index.ts:111: Unexpected ";"". It reloads when you fix the file. (An app of files shows the error in the browser's overlay.)
 
@@ -49,6 +49,7 @@ The page is built from `source` as Vite serves it. Its context says what a deplo
 - `principal.groups`, `principal.groupKeys` and `principal.attributes` are not filled. Deployed, a member's groups and an end user's groups and attributes are.
 - You have your own permissions, often `data_all`, so the tables' row rules show you every row. Check them as the people they are for: see [Decide who sees which rows](../../../console/how-to/data/row-rules).
 - Your key is not an app session. A guest's refusals ("Sign in to start a script") do not occur: you are signed in.
+- The page's `token` is made for this run of `volvel dev`, and does not end while it runs. A call that carries it goes to the instance with your key. A call without it goes as no one, as a deployed page's call without its token does. The helpers of `@volvel/app` send it. A `fetch` of your own sends the header that `appAuthorization()` gives. After `signOut()`, the page calls as no one until it reloads.
 
 ## An interface
 
@@ -56,11 +57,12 @@ An interface app is drawn from the interface's file in your repository, with the
 
 - The columns, and the names of the groups, come from the deployed interface when there is one. A table you have not deployed has none.
 - Field help is not drawn: the runtime is told there is none.
+- The page calls the API with a `token` made for this run, as a page of an app of files does. A call with it goes to the instance with your key. A call without it, such as a stylesheet's, goes as no one.
 - To draw with a different build of the screens, set `SCREENS_DIR` to its folder. If the CLI has no screens, the command stops: "The files that draw an interface are not in this install, and an interface app is drawn with them."
 
 ## A docs site
 
-A docs app is drawn from the Markdown pages under its folder, with the same renderer the instance uses, and with search. A page's raw Markdown is at its address with `.md` added, and search is at `_search`. A notice at the top of every page says what is not here: the product's own terms, readers' answers to "Was this page helpful?" and diagrams. Pictures beside the pages are served.
+A docs app is drawn from the Markdown pages under its folder, with the same renderer the instance uses, and with search. A page's raw Markdown is at its address with `.md` added, and search is at `_search`. A notice at the top of every page says what is not here: the product's own terms, readers' answers to "Was this page helpful?" and diagrams. Pictures beside the pages are served with the type their file name says, and a script in one does not run.
 
 ## What the content policy does here
 

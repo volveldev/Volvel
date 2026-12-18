@@ -30,6 +30,12 @@ export const ProblemIssue = Type.Object({
   column: Type.Optional(
     Type.Integer({ description: "For a problem in a model's SQL: the column, from 1." }),
   ),
+  verbatim: Type.Optional(
+    Type.Boolean({
+      description:
+        "For a problem in a model's SQL: the message quotes the SQL, or is Postgres's own words. Show it as text, not as Markdown.",
+    }),
+  ),
 });
 export type ProblemIssue = Static<typeof ProblemIssue>;
 

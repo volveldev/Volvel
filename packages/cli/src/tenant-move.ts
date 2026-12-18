@@ -6,6 +6,7 @@ import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
 
@@ -33,7 +34,7 @@ export function passphrase(io: Io): string {
   const value = io.env.VOLVEL_EXPORT_PASSPHRASE;
   if (!value) {
     throw new CliError(
-      "Set VOLVEL_EXPORT_PASSPHRASE to the passphrase for the export file. It protects every secret the tenant has: make it long, and pass it on separately from the file.",
+      "Set VOLVEL_EXPORT_PASSPHRASE to the passphrase for the export file. The passphrase protects the tenant's secrets. Make it long, and pass it on separately from the file.",
     );
   }
   return value;
@@ -180,7 +181,7 @@ export async function tenantExport(
     throw new CliError("This needs --tenant <slug> and --out <file>.");
   }
   const secret = passphrase(io);
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const found = await api.findTenant(settings, slug);
   const pause = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
 
@@ -260,8 +261,12 @@ export async function tenantExport(
     "API keys and worker credentials are never exported. Make new ones where the tenant goes.",
   );
   io.out(
-    "The passphrase protects the secrets in the file. Its rows, files and history are readable by anyone who has it: keep it somewhere safe.",
+    "The passphrase protects the tenant's secrets in the file. Anyone who has the file can read its rows, files and history.",
   );
+  io.out(
+    "A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.",
+  );
+  io.out("Keep the file somewhere safe.");
 }
 
 interface Inspection {
@@ -327,7 +332,7 @@ export async function tenantImport(
   const { size } = await stat(file).catch(() => {
     throw new CliError(`There is no file at ${file}.`);
   });
-  const base = `${settings.url.replace(/\/+$/, "")}/api/v1`;
+  const base = `${trimTrailingSlashes(settings.url)}/api/v1`;
   const headers = { authorization: `Bearer ${settings.token}` };
   // Asked first, because a key that is refused while a file is being sent cannot be told apart from a broken connection.
   const me = await api.request(settings.url, "/me", settings.token);
@@ -439,6 +444,7 @@ export async function tenantImport(
     pausedWorkspaces: number;
     cancelled: { runs: number; flowRuns: number };
     notCarried: string[];
+    leftOut?: { note: string } | null;
   };
   const rows = Object.values(report.counts).reduce((a, b) => a + b, 0);
   io.out(
@@ -450,6 +456,7 @@ export async function tenantImport(
       `${report.members.withoutPassword} of the accounts created have no password. Make each person a member password link (on the Members screen, or by the API) so that they can set one.`,
     );
   }
+  if (report.leftOut) io.out(report.leftOut.note);
   io.out(
     report.tenant.dataLocation
       ? `Its custom tables are in the database location "${report.tenant.dataLocation}".`

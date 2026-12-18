@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { type FlowBody, PATH_PATTERN } from "@volvel/manifest";
+import { type FlowBody, keyOf, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import type { Target } from "../kernel/authorize.js";
 import {
@@ -12,7 +12,7 @@ import {
   notFound,
 } from "../kernel/errors.js";
 import { cancelFlowRuns } from "../kernel/execution/bulk-cancel.js";
-import { bundleManifest, payloadSchemas } from "../kernel/execution/bundles.js";
+import { bundleManifest, loadUpgradedBundle, payloadSchemas } from "../kernel/execution/bundles.js";
 import { cancelOneFlowRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import {
@@ -22,7 +22,7 @@ import {
   REDACTED,
   redact,
 } from "../kernel/execution/redact.js";
-import { readPayload } from "../kernel/execution/runs.js";
+import { callerKey, readPayload } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -63,6 +63,7 @@ import { access, findWorkspace, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
+import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
   AnyObject,
   Id,
@@ -279,7 +280,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.workspace("flow_run:read"),
-          rateLimit: { max: 240, timeWindow: "1 minute" },
+          rateLimit: PREVIEW_LIMIT,
         },
         schema: {
           summary: "What an expression gives against a flow run",
@@ -855,6 +856,12 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           resourceId: target?.id,
         });
         if (ctx.principal.type === "anonymous") throw guestStart("flow");
+        // The caller's key, kept apart from everyone else's and from Volvel's own.
+        const idempotencyKey = callerKey(
+          "api",
+          ctx.principal.id ?? ctx.principal.type,
+          body.idempotencyKey,
+        );
         const started = await ctx.mutate(async (trx, audit) => {
           const result = await startFlowRun(kernel, trx, {
             tenantId: params.t,
@@ -863,7 +870,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             input: body.input ?? {},
             trigger: { type: "manual" },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey,
           });
           await audit({
             action: "flow_run.started",
@@ -984,9 +991,28 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .executeTakeFirst()
         : undefined;
       if (!bundle) throw notFound("The version to retry on");
-      const manifest = await bundleManifest(kernel, bundle, "flow", row.flow_path);
-      if (!manifest) throw conflict(`Version ${bundle.version} has no flow ${row.flow_path}.`);
+      const ranOn = await db
+        .selectFrom("bundle")
+        .select(["id", "storage_key"])
+        .where("id", "=", row.bundle_id)
+        .executeTakeFirstOrThrow();
+      const ran = await bundleManifest(kernel, ranOn, "flow", row.flow_path);
+      // The flow that ran, by the key its version gave it: on another version it may have been
+      // renamed, and its path given to another flow.
+      const key = ran ? keyOf(ran) : row.flow_path;
+      const flows = (await loadUpgradedBundle(kernel, bundle)).manifests.filter(
+        (manifest) => manifest.kind === "flow",
+      );
+      const manifest = flows.find((one) => keyOf(one) === key);
+      if (!manifest) {
+        throw conflict(
+          flows.some((one) => one.path === row.flow_path)
+            ? `In version ${bundle.version}, ${row.flow_path} is another flow. The flow that ran is not in that version.`
+            : `Version ${bundle.version} has no flow ${row.flow_path}.`,
+        );
+      }
       return {
+        path: manifest.path,
         bundleId: bundle.id,
         version: Number(bundle.version),
         body: manifest.body as unknown as FlowBody,
@@ -1218,7 +1244,8 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const result = await startFlowRun(kernel, trx, {
             tenantId: params.t,
             workspaceId: params.w,
-            flow: row.flow_path,
+            // The flow that ran, by the path it has in the version the retry runs on.
+            flow: target.path,
             triggerNode: row.trigger_node,
             input,
             trigger: { type: "retry", detail: { of: row.id, from: body.from } },
@@ -1261,15 +1288,16 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.custom(
-            "Needs `flow_run:read` in the workspace. Whoever started a flow run may always read how it ended, without its steps.",
+            "Needs `flow_run:read` in the workspace. Whoever started a flow run reads how it ended, without its steps, while they have a place in the tenant and are not suspended.",
           ),
           rateLimit: guestLimit,
         },
         schema: {
           summary: "One flow run, with every step",
           description:
-            "Needs `flow_run:read` in the workspace. Whoever started a flow run may always " +
-            "read how it ended and what it gave, without its steps: what each step produced " +
+            "Needs `flow_run:read` in the workspace. Whoever started a flow run reads how it " +
+            "ended and what it gave, while they have a place in the tenant and are not suspended. " +
+            "They read it without its steps: what each step produced " +
             "is the flow's own business.",
           tags: ["flows"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
@@ -1711,8 +1739,9 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "For the person who started a test run of a draft flow: they wrote the flow and are " +
             "trying it, so they need not be on the approver list. The step records that it was " +
             "decided by a test (`via: test`), with their name, and the audit entry says " +
-            "`test: true`. A run of the deployed flow answers 409, and a test run someone else " +
-            "started answers 403: use the ordinary route there.",
+            "`test: true`. Only a test run in a dev workspace is decided this way: a run of the " +
+            "deployed flow answers 409, and a test run someone else started answers 403. Use " +
+            "the ordinary route there.",
           tags: ["flows"],
           params: Type.Object({ t: Id, w: Id, id: Id, node: Type.String() }),
           body: Type.Object({
@@ -1726,12 +1755,28 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await authorizeRun(ctx, params, "flow_run:write");
         const run = await db
           .selectFrom("flow_run")
-          .select(["trigger_detail", "started_by_type", "started_by_id"])
-          .where("id", "=", params.id)
-          .where("workspace_id", "=", params.w)
+          .innerJoin("bundle", "bundle.id", "flow_run.bundle_id")
+          .innerJoin("workspace", "workspace.id", "flow_run.workspace_id")
+          .select([
+            "flow_run.trigger_detail",
+            "flow_run.started_by_type",
+            "flow_run.started_by_id",
+            "bundle.origin",
+            "workspace.type as workspace_type",
+          ])
+          .where("flow_run.id", "=", params.id)
+          .where("flow_run.workspace_id", "=", params.w)
           .executeTakeFirst();
         if (!run) throw notFound("The flow run");
-        if ((run.trigger_detail as { draft?: boolean } | null)?.draft !== true) {
+        // A test run of a draft in a dev workspace: it ran a bundle made to try a draft, or it
+        // was started by someone who may draft the flow. A run of what is deployed is decided by
+        // its approvers.
+        const tried =
+          (run.trigger_detail as { draft?: boolean } | null)?.draft === true &&
+          run.workspace_type === "dev" &&
+          (run.origin === "preview" ||
+            (await ctx.allowed("resource:write", { tenantId: params.t, workspaceId: params.w })));
+        if (!tried) {
           throw conflict(
             "Only a test run can be decided this way: this one ran from the deployed flow. Decide it as an approver, from the approvals list.",
           );

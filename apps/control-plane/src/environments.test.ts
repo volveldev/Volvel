@@ -658,6 +658,35 @@ describe("cloning a workspace", () => {
     expect((await gina.get(`/tenants/${tenant}/workspace-clones`)).status).toBe(404);
   });
 
+  test("a clone links to its source, so cloning asks what linking there asks", async () => {
+    // Una may make workspaces and read them, but not what is deployed in them.
+    const role = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "clone_maker",
+      permissions: ["workspace:read", "workspace:write"],
+    });
+    expect(role.status, JSON.stringify(role.body)).toBe(201);
+    const una = await alice.post(`/tenants/${tenant}/members`, {
+      email: "una@acme.example",
+      name: "Una",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: una.body.id,
+      roleId: role.body.id,
+    });
+    const maker = await t.signIn("una@acme.example", PASSWORD);
+    const refused = await cloned({ slug: "una-copy", name: "Una's copy" }, maker);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    const made = await t.db
+      .selectFrom("workspace")
+      .select("id")
+      .where("tenant_id", "=", tenant)
+      .where("slug", "=", "una-copy")
+      .execute();
+    expect(made).toEqual([]);
+  });
+
   test("deleting a clone removes its tables and files, and nothing of its source", async () => {
     const key = (
       await t.db
@@ -1302,6 +1331,151 @@ describe("large clones", () => {
     }
     expect(status).toBe("succeeded");
   }, 60_000);
+});
+
+describe("what a copy with safety off asks", () => {
+  let pat: Client;
+  let patId: string;
+  const roleId = async (name: string) =>
+    (
+      await t.db
+        .selectFrom("role")
+        .select("id")
+        .where("name", "=", name)
+        .where("builtin", "=", true)
+        .executeTakeFirstOrThrow()
+    ).id;
+  const bindAtShop = async (role: string) =>
+    (
+      await alice.post(`/tenants/${tenant}/bindings`, {
+        workspaceId: shop,
+        principalType: "member",
+        principalId: patId,
+        roleId: role,
+      })
+    ).body.id as string;
+
+  beforeAll(async () => {
+    // Pat may make workspaces in the tenant, and in production may change its secrets and
+    // connections, as a developer may, but may not promote there nor bind its data sources.
+    patId = (
+      await alice.post(`/tenants/${tenant}/members`, {
+        email: "pat@acme.example",
+        name: "Pat",
+        password: PASSWORD,
+      })
+    ).body.id;
+    const maker = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "workspace_maker",
+      permissions: ["workspace:read", "workspace:write"],
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: patId,
+      roleId: maker.body.id,
+    });
+    await bindAtShop(await roleId("developer"));
+    pat = await t.signIn("pat@acme.example", PASSWORD);
+  });
+
+  test("copying production with Safety off needs promotion rights there", async () => {
+    const refused = await pat.post(`${ws(shop)}/clones`, {
+      slug: "pat-live",
+      name: "Pat live",
+      safe: false,
+    });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain("promotion:write");
+    expect(
+      (await alice.get(`/tenants/${tenant}/workspaces`)).body.items.map((w: Any) => w.slug),
+    ).not.toContain("pat-live");
+    // With safety on, the copy holds no credential, and the same person may make it.
+    const safe = await cloned({ slug: "pat-safe", name: "Pat safe" }, pat);
+    expect(safe.body.status, JSON.stringify(safe.body)).toBe("succeeded");
+  });
+
+  test("a copy brings data-source passwords only for someone who may bind them", async () => {
+    // Now Pat may promote to production, but still may not bind its data sources.
+    await bindAtShop(await roleId("deployer"));
+    const refused = await pat.post(`${ws(shop)}/clones`, {
+      slug: "pat-no-sources",
+      name: "Pat no sources",
+      safe: false,
+    });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain("data_source:write");
+
+    // Once Pat may bind them, the copy brings them with their passwords.
+    const binder = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "source_binder",
+      permissions: ["data_source:write"],
+    });
+    const binding = await bindAtShop(binder.body.id);
+    const done = await cloned({ slug: "pat-live", name: "Pat live", safe: false }, pat);
+    expect(done.body.status, JSON.stringify(done.body)).toBe("succeeded");
+    expect(done.body.report).toMatchObject({ dataSources: 1, secrets: 1, connections: 1 });
+    expect(
+      (await alice.get(`${ws(done.body.workspaceId)}/data-source-bindings`)).body.items[0],
+    ).toMatchObject({ bound: true, hasPassword: true });
+
+    // The copying asks again when it starts: a copy waiting its turn, by someone who may no
+    // longer bind data sources when the turn comes, copies nothing.
+    const holder = (
+      await sql<{ id: string }>`
+        insert into workspace_clone (id, tenant_id, source_workspace_id, workspace_id, status,
+          with_data, safe, created_by_type)
+        values (gen_random_uuid(), ${tenant}, gen_random_uuid(), gen_random_uuid(), 'running',
+          true, true, 'member')
+        returning id
+      `.execute(t.db)
+    ).rows[0]?.id as string;
+    const asked = await pat.post(`${ws(shop)}/clones`, {
+      slug: "pat-later",
+      name: "Pat later",
+      withData: true,
+      safe: false,
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect(asked.body.status).toBe("queued");
+    expect((await alice.delete(`/tenants/${tenant}/bindings/${binding}`)).status).toBe(204);
+    await sql`update workspace_clone set status = 'succeeded' where id = ${holder}`.execute(t.db);
+    let later: Any = asked.body;
+    for (let i = 0; i < 200 && (later.status === "queued" || later.status === "running"); i++) {
+      await sleep(100);
+      later = (await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`)).body;
+    }
+    expect(later.status).toBe("failed");
+    expect(later.error).toBe("This needs the data_source:write permission.");
+    expect(
+      (await alice.get(`${ws(later.workspaceId)}/data-source-bindings`)).body.items,
+    ).not.toContainEqual(expect.objectContaining({ hasPassword: true }));
+  }, 60_000);
+
+  test("a failed copy shows plain words", async () => {
+    const source = (
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: "unreadable",
+        name: "Unreadable",
+        type: "dev",
+      })
+    ).body.id as string;
+    await alice.put(`${ws(source)}/secrets/TOKEN`, { value: "a value" });
+    // A stored value that no key opens: copying it stops the clone.
+    await t.db
+      .updateTable("secret")
+      .set({ ciphertext: Buffer.from("not a sealed value") })
+      .where("workspace_id", "=", source)
+      .execute();
+    const done = await cloned(
+      { slug: "unreadable-copy", name: "Copy", safe: false },
+      alice,
+      source,
+    );
+    expect(done.body.status).toBe("failed");
+    expect(done.body.error).toBe(
+      "An unexpected error stopped it. The instance's log has the details.",
+    );
+  });
 });
 
 describe("guards", () => {

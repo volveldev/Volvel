@@ -11,7 +11,6 @@ import {
   type WebhookVerify,
 } from "@volvel/manifest";
 import type { TriggerSource } from "@volvel/sdk";
-import { CronExpressionParser } from "cron-parser";
 import type { Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -20,8 +19,9 @@ import { observe } from "../metrics.js";
 import { revealSecret } from "../secrets.js";
 import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
+import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
 import { maskFor, redactText, secretStrings } from "./redact.js";
-import { type Relay, startRun, TAG_PATTERN } from "./runs.js";
+import { callerKey, type Relay, startRun, TAG_PATTERN } from "./runs.js";
 
 export interface ScheduleConfig {
   cron: string;
@@ -31,6 +31,11 @@ export interface ScheduleConfig {
   source?: string | undefined;
   /** `skip` passes over a time while the last run it started is still going. */
   overlap?: "allow" | "skip" | undefined;
+  /**
+   * What fixes the value an `H` in the cron line stands for (`scheduleSeed`). Never kept with the
+   * schedule's settings: it is worked out from what names the schedule each time.
+   */
+  seed?: string | undefined;
 }
 interface ScheduleBody extends ScheduleConfig {
   script?: string;
@@ -158,13 +163,20 @@ export const scheduleSource: TriggerSource<ScheduleConfig> = {
   type: "schedule",
   script: () => "",
   nextFire(config, after) {
-    const expression = CronExpressionParser.parse(config.cron, {
-      currentDate: after,
-      tz: config.timezone ?? "UTC",
-    });
-    return expression.next().toDate();
+    // An `H` stands for one value per schedule, the same each time its times are worked out,
+    // so that what a deploy checked is what then runs. Without a name, the line itself fixes it.
+    const zone = config.timezone ?? "UTC";
+    const next = nextCronTime(config.cron, zone, after, config.seed || `${config.cron} ${zone}`);
+    if (!(next.getTime() > after.getTime())) throw new Error("its next time does not go forward");
+    return next;
   },
 };
+
+/**
+ * What fixes a registered schedule's `H`: its resource and the key of its start. The same at every
+ * deploy and every run, so a schedule keeps its minute; two schedules seldom share one.
+ */
+export const scheduleSeed = (resourceId: string, key: string) => `${resourceId}:${key}`;
 
 export const webhookSource: TriggerSource<unknown> = {
   type: "webhook",
@@ -287,19 +299,110 @@ export function parseWebhookBody(request: WebhookRequest): unknown {
   return text;
 }
 
-/** Why the scheduler refuses a schedule, in the words a deploy uses. Undefined for a usable one. */
-export function scheduleProblem(schedule: ScheduleConfig, after = new Date()): string | undefined {
-  try {
-    if (schedule.cron.trim().split(/\s+/).length !== 5) throw new Error("it must have five fields");
-    scheduleSource.nextFire?.(schedule, after);
-    return undefined;
-  } catch (error) {
-    return `"${schedule.cron}" is not a usable cron expression: ${(error as Error).message}`;
+/** How far ahead a schedule's times are worked out before it is taken. */
+const CHECKED_AHEAD_MS = 366 * 24 * 3_600_000;
+/** Around a change of the clocks, a schedule is checked from every this often... */
+const CHECKED_STEP_MS = 60 * 60_000;
+/** ...from this long before the change to this long after it. */
+const CHECKED_AROUND_MS = 2 * 24 * 3_600_000;
+
+/** About when a zone's clocks change between two times. Each is found to within six hours. */
+function clockChanges(zone: string, from: number, until: number): number[] {
+  const changes: number[] = [];
+  const step = 6 * 3_600_000;
+  let before = zoneOffset(zone, from);
+  for (let at = from + step; at <= until + step; at += step) {
+    const now = zoneOffset(zone, at);
+    if (now !== before) changes.push(at);
+    before = now;
   }
+  return changes;
+}
+
+const dayAndTime = (at: Date) =>
+  `${at.toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} ${at.toISOString().slice(11, 16)} UTC`;
+
+/** Why a cron line cannot be read, in plain words where cron-parser's are not. */
+function lineProblem(cron: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const twice = /duplicate values found: (\S+)/.exec(message);
+  if (twice) {
+    const value = twice[1];
+    return /H/.test(cron)
+      ? `"${cron}" is not a usable cron expression: H stands for ${value} for this schedule, and the line already has ${value}. Use another value, or H on its own.`
+      : `"${cron}" is not a usable cron expression: it has ${value} twice in one field.`;
+  }
+  return `"${cron}" is not a usable cron expression: ${message}`;
+}
+
+/**
+ * Why the scheduler refuses a schedule, in the words a deploy uses. Undefined for a usable one.
+ * A usable one has a next time, later than the time it is worked out from, from any moment in
+ * the coming year: its first time is worked out, then its next time from every hour around each
+ * change of its zone's clocks in that year. Give `seed` to check a registered schedule's `H`.
+ */
+export function scheduleProblem(schedule: ScheduleConfig, after = new Date()): string | undefined {
+  const cron = schedule.cron;
+  const zone = schedule.timezone ?? "UTC";
+  if (!isTimeZone(zone))
+    return `"${zone}" is not a time zone. Use a name such as Europe/Berlin or UTC.`;
+  try {
+    if (cron.trim().split(/\s+/).length !== 5) throw new Error("it must have five fields");
+    scheduleSource.nextFire?.(schedule, after);
+  } catch (error) {
+    return lineProblem(cron, error);
+  }
+  const until = after.getTime() + CHECKED_AHEAD_MS;
+  const refused = (one: number) =>
+    `"${cron}" is not a usable cron expression in ${zone}: ` +
+    `its next time after ${dayAndTime(new Date(one))} cannot be worked out. Choose another time.`;
+  // A next time is later than the time it is worked out from by design (`nextCronTime`): what is
+  // left to check is the hours around each change of the clocks.
+  for (const change of clockChanges(zone, after.getTime(), until)) {
+    const start = Math.max(after.getTime(), change - CHECKED_AROUND_MS);
+    for (let one = start; one <= change + CHECKED_AROUND_MS; one += CHECKED_STEP_MS) {
+      try {
+        scheduleSource.nextFire?.(schedule, new Date(one));
+      } catch {
+        return refused(one);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** How long a schedule's check is remembered. */
+const CHECK_KEPT_MS = 60_000;
+/** The most checks remembered at once. */
+const CHECKS_KEPT = 2_000;
+const checks = new Map<string, { problem: string | undefined; until: number }>();
+
+/**
+ * `scheduleProblem` from now, remembered for a minute by the line, the zone, and the seed when
+ * the line has an `H`: a deploy of many schedules with the same line, or a preview asked for as
+ * the line is typed, checks it once.
+ */
+export function checkedSchedule(schedule: ScheduleConfig): string | undefined {
+  const zone = schedule.timezone ?? "UTC";
+  const key = JSON.stringify([
+    schedule.cron,
+    zone,
+    schedule.cron.includes("H") ? (schedule.seed ?? "") : "",
+  ]);
+  const now = Date.now();
+  const kept = checks.get(key);
+  if (kept && kept.until > now) return kept.problem;
+  const problem = scheduleProblem(schedule);
+  if (checks.size >= CHECKS_KEPT) {
+    for (const [one, value] of checks) if (value.until <= now) checks.delete(one);
+    if (checks.size >= CHECKS_KEPT) checks.clear();
+  }
+  checks.set(key, { problem, until: now + CHECK_KEPT_MS });
+  return problem;
 }
 
 function firstFire(schedule: ScheduleConfig, field: string): Date | null {
-  const problem = scheduleProblem(schedule);
+  const problem = checkedSchedule(schedule);
   if (problem) throw badRequest("The schedule is not valid.", [{ path: field, message: problem }]);
   return scheduleSource.nextFire?.(schedule, new Date()) ?? null;
 }
@@ -323,6 +426,7 @@ export function mergedNextRuns(
     const config = {
       cron: schedule.cron,
       ...(schedule.timezone ? { timezone: schedule.timezone } : {}),
+      ...(schedule.seed ? { seed: schedule.seed } : {}),
     };
     let next = schedule.from ?? scheduleSource.nextFire?.(config, after) ?? undefined;
     for (let i = 0; i < count && next; i += 1) {
@@ -478,11 +582,15 @@ async function register(
     const before = current?.config as
       | { cron?: string; timezone?: string; lastSkippedAt?: string; lastSkipReason?: string }
       | undefined;
+    // What fixes its `H`. A new key gives a new value, which is checked as a new time is.
+    const seed = scheduleSeed(resource.id, registration.key || registration.node);
     const sameTime =
       registration.schedule !== undefined &&
       current?.next_fire_at != null &&
       before?.cron === registration.schedule.cron &&
-      (before.timezone ?? "UTC") === (registration.schedule.timezone ?? "UTC");
+      (before.timezone ?? "UTC") === (registration.schedule.timezone ?? "UTC") &&
+      (!registration.schedule.cron.includes("H") ||
+        scheduleSeed(resource.id, keyOfRow(current)) === seed);
     const common = {
       target_kind: registration.target.kind,
       target_path: registration.target.path,
@@ -493,7 +601,7 @@ async function register(
           ? null
           : sameTime && current?.next_fire_at
             ? current.next_fire_at
-            : firstFire(registration.schedule, field)
+            : firstFire({ ...registration.schedule, seed }, field)
         : null,
       event_name: registration.event?.name ?? null,
       filter: registration.event?.filter ?? null,
@@ -1087,8 +1195,15 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
   // Paused for the whole instance: every schedule keeps its due time, and fires once on resuming.
   if (await instanceTriggersPaused(kernel)) return 0;
   const backlogLimit = kernel.config.limits.scheduleBacklogLimit;
+  // A tick looks at each schedule once, and ends in time: what is left is due at the next tick.
+  const picked: string[] = [];
+  const ends = Date.now() + TICK_MS;
   let fired = 0;
   for (;;) {
+    if (Date.now() > ends) {
+      kernel.log.warn({ fired }, "the scheduler's tick ran out of time: the rest fire at the next");
+      return fired;
+    }
     const last: Passed = {};
     let started: Awaited<ReturnType<typeof fireOneDue>>;
     try {
@@ -1098,20 +1213,25 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
       // The start is rolled back with all it did. The schedule moves on to its next time in
       // a transaction of its own, so that it is not the first due one again at every tick
       // and the schedules behind it still fire.
+      const next = nextFireFrom(error.config, now);
       kernel.log.error(
-        { schedule: error.label, err: error.cause },
+        { schedule: error.label, err: error.cause, next: next?.toISOString() ?? null },
         "a schedule could not start its run, and was moved on to its next time",
       );
       await recordRefusal(kernel, error.due, "error", error.message);
       await kernel.db
         .updateTable("trigger_state")
-        .set({ next_fire_at: scheduleSource.nextFire?.(error.config, now) ?? null })
+        .set({ next_fire_at: next })
         .where("resource_id", "=", error.due.resource_id)
         .where("node_id", "=", error.due.node_id)
         .execute();
+      if (last.timeProblem) await recordRefusal(kernel, error.due, "error", last.timeProblem);
       continue;
     }
     if (!started) return fired;
+    if (last.timeProblem && last.state) {
+      await recordRefusal(kernel, last.state, "error", last.timeProblem);
+    }
     // "Last fired" is when something started: not a time that was passed over or refused.
     if (started.kind !== "none" && last.which) {
       await kernel.db
@@ -1121,7 +1241,12 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
         .where("node_id", "=", last.which.nodeId)
         .execute();
     }
-    await kickStarted(kernel, [started]);
+    try {
+      await kickStarted(kernel, [started]);
+    } catch (error) {
+      // The run is started and queued: a worker takes it as it takes any other.
+      kernel.log.error({ err: error, run: started.id }, "a started run could not be moved on");
+    }
     fired += 1;
   }
 
@@ -1140,83 +1265,110 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
         // A trigger paused on its own keeps its due time too.
         .where(notPausedAlone)
         .where("trigger_state.next_fire_at", "<=", now)
+        .where(
+          sql<boolean>`not (trigger_state.resource_id::text || '#' || trigger_state.node_id = any(${picked}::text[]))`,
+        )
         .orderBy("trigger_state.next_fire_at")
         .limit(1)
         .forUpdate("trigger_state")
         .skipLocked()
         .executeTakeFirst();
       if (!due) return undefined;
+      picked.push(`${due.resource_id}#${due.node_id}`);
       last.which = { resourceId: due.resource_id, nodeId: due.node_id };
+      last.state = due;
       // Schedules registered before flows existed keep their settings on the resource.
       const config = (typeof due.config.cron === "string"
         ? due.config
         : due.body) as unknown as ScheduleConfig;
-      const fireTime = due.next_fire_at as Date;
-      await trx
-        .updateTable("trigger_state")
-        .set({ next_fire_at: scheduleSource.nextFire?.(config, now) ?? null })
-        .where("resource_id", "=", due.resource_id)
-        .where("node_id", "=", due.node_id)
-        .execute();
-      /** Passes over this time, and says why on the trigger. */
-      const skip = async (reason: "overlap" | "backlog") => {
+      const label = due.node_id ? `${due.path}#${due.node_id}` : due.path;
+      // Its `H` is fixed by what names it, as it was when it was deployed.
+      const timing = { ...config, seed: scheduleSeed(due.resource_id, keyOfRow(due)) };
+      // Whatever goes wrong with one schedule is that schedule's own: it is kept on it, and the
+      // schedules behind it, of any tenant, still fire.
+      try {
+        const fireTime = due.next_fire_at as Date;
+        // The time that is due fires even when the one after it cannot be worked out: the
+        // schedule then moves on to the first time that can, and says so.
+        let next: Date | null;
+        try {
+          next = scheduleSource.nextFire?.(timing, now) ?? null;
+        } catch (error) {
+          next = nextFireFrom(timing, now);
+          kernel.log.error(
+            { schedule: label, err: error, next: next?.toISOString() ?? null },
+            "a schedule's next time could not be worked out",
+          );
+          const why = lineProblem(String(timing.cron), error);
+          last.timeProblem = `${/[.!?]$/.test(why) ? why : `${why}.`} ${
+            next
+              ? `The scheduler moved it on to ${next.toISOString()}, the first time it could work out.`
+              : "It does not fire again until it is deployed with a line the scheduler can work out."
+          }`;
+        }
         await trx
           .updateTable("trigger_state")
-          .set({
-            config: sql`config || jsonb_build_object('lastSkippedAt', ${fireTime.toISOString()}::text, 'lastSkipReason', ${reason}::text)`,
-          })
+          .set({ next_fire_at: next })
           .where("resource_id", "=", due.resource_id)
           .where("node_id", "=", due.node_id)
           .execute();
-        return { kind: "none" as const, id: "" };
-      };
-      // A workspace whose queue is already long gains nothing from more: the time is passed
-      // over, so that a backlog, such as one left by an outage, cannot grow without end.
-      if (backlogLimit > 0 && (await queuedAtLeast(trx, due.workspace_id, backlogLimit))) {
-        return skip("backlog");
-      }
-      try {
-        const label = due.node_id ? `${due.path}#${due.node_id}` : due.path;
-        // "Skip a time while its last run goes" holds for a schedule with a source too: the runs
-        // it started carry the schedule's name as the trigger, not as the schedule.
-        if (config.source && config.overlap === "skip" && (await stillGoing(trx, due, label))) {
-          return skip("overlap");
+        /** Passes over this time, and says why on the trigger. */
+        const skip = async (reason: "overlap" | "backlog") => {
+          await trx
+            .updateTable("trigger_state")
+            .set({
+              config: sql`config || jsonb_build_object('lastSkippedAt', ${fireTime.toISOString()}::text, 'lastSkipReason', ${reason}::text)`,
+            })
+            .where("resource_id", "=", due.resource_id)
+            .where("node_id", "=", due.node_id)
+            .execute();
+          return { kind: "none" as const, id: "" };
+        };
+        // A workspace whose queue is already long gains nothing from more: the time is passed
+        // over, so that a backlog, such as one left by an outage, cannot grow without end.
+        if (backlogLimit > 0 && (await queuedAtLeast(trx, due.workspace_id, backlogLimit))) {
+          return skip("backlog");
         }
-        if (config.source) {
-          const made = await startSourceRun(kernel, trx, due, config, fireTime);
-          if (made === "busy") return { kind: "none" as const, id: "" };
-          return { kind: "script" as const, id: made.run.id };
-        }
-        if (config.overlap === "skip" && (await stillGoing(trx, due, label))) {
-          return skip("overlap");
-        }
-        return await startTarget(kernel, trx, due, {
-          input: scheduleInput(due, config, fireTime),
-          trigger: {
-            type: "schedule",
-            detail: {
-              trigger: due.node_id ? `${due.path}#${due.node_id}` : due.path,
-              scheduledFor: fireTime.toISOString(),
+        try {
+          // "Skip a time while its last run goes" holds for a schedule with a source too: the runs
+          // it started carry the schedule's name as the trigger, not as the schedule.
+          if (config.source && config.overlap === "skip" && (await stillGoing(trx, due, label))) {
+            return skip("overlap");
+          }
+          if (config.source) {
+            const made = await startSourceRun(kernel, trx, due, config, fireTime);
+            if (made === "busy") return { kind: "none" as const, id: "" };
+            return { kind: "script" as const, id: made.run.id };
+          }
+          if (config.overlap === "skip" && (await stillGoing(trx, due, label))) {
+            return skip("overlap");
+          }
+          return await startTarget(kernel, trx, due, {
+            input: scheduleInput(due, config, fireTime),
+            trigger: {
+              type: "schedule",
+              detail: {
+                trigger: due.node_id ? `${due.path}#${due.node_id}` : due.path,
+                scheduledFor: fireTime.toISOString(),
+              },
             },
-          },
-          idempotencyKey: `schedule:${due.resource_id}:${due.node_id}:${fireTime.toISOString()}`,
-        });
-      } catch (error) {
-        // A schedule that cannot start, such as one whose input no longer fits, must not block the rest.
-        if (!(error instanceof HttpError)) {
-          throw new ScheduleStartFailed(
-            error,
-            due,
-            due.node_id ? `${due.path}#${due.node_id}` : due.path,
-            config,
+            idempotencyKey: `schedule:${due.resource_id}:${due.node_id}:${fireTime.toISOString()}`,
+          });
+        } catch (error) {
+          // A schedule that cannot start, such as one whose input no longer fits, must not block the rest.
+          if (!(error instanceof HttpError)) {
+            throw new ScheduleStartFailed(error, due, label, timing);
+          }
+          kernel.log.warn(
+            { schedule: due.path, reason: error.message },
+            "a schedule could not start its run",
           );
+          await recordRefusal(kernel, due, "input", error.message);
+          return { kind: "none" as const, id: "" };
         }
-        kernel.log.warn(
-          { schedule: due.path, reason: error.message },
-          "a schedule could not start its run",
-        );
-        await recordRefusal(kernel, due, "input", error.message);
-        return { kind: "none" as const, id: "" };
+      } catch (error) {
+        if (error instanceof ScheduleStartFailed) throw error;
+        throw new ScheduleStartFailed(error, due, label, timing);
       }
     });
   }
@@ -1282,7 +1434,14 @@ async function startSourceRun(
 /** The schedule a pass took up, for what is written once its start is done. */
 interface Passed {
   which?: { resourceId: string; nodeId: string };
+  /** The schedule that was due. */
+  state?: TriggerRow & { path: string };
+  /** Why its next time could not be worked out, in words for its tenant. */
+  timeProblem?: string;
 }
+
+/** How long one tick of the scheduler goes on firing what is due. */
+const TICK_MS = 20_000;
 
 /** What went wrong that is not the schedule's own to fix, such as a bundle that cannot be read. */
 class ScheduleStartFailed extends Error {
@@ -1294,6 +1453,29 @@ class ScheduleStartFailed extends Error {
   ) {
     super(cause instanceof Error ? cause.message : String(cause));
   }
+}
+
+/** How far on a schedule whose next time cannot be worked out is looked at again, in hours. */
+const LOOKED_ON_HOURS = [0, 1, 6, 24, 48, 96, 192, 384, 768, 1536, 3072, 6144, 8784];
+/** The most time spent looking for one schedule's next time, so that one cannot hold up a tick. */
+const LOOKING_MS = 200;
+
+/**
+ * The next time of a schedule after `now`, or, when that cannot be worked out, the first that
+ * can from ever further on, up to a year. Null when there is none: it waits for a new deploy.
+ */
+function nextFireFrom(config: ScheduleConfig, now: Date): Date | null {
+  const ends = performance.now() + LOOKING_MS;
+  for (const hours of LOOKED_ON_HOURS) {
+    if (performance.now() > ends) break;
+    try {
+      const next = scheduleSource.nextFire?.(config, new Date(now.getTime() + hours * 3_600_000));
+      if (next && next.getTime() > now.getTime()) return next;
+    } catch {
+      // Further on, then.
+    }
+  }
+  return null;
 }
 
 /** Whether a workspace has at least `limit` runs waiting. Counts no further than that. */
@@ -1554,6 +1736,8 @@ export async function fireWebhook(
   const headers = Object.fromEntries(
     Object.entries(request.headers).filter(([name]) => !NOT_PASSED_ON.has(name)),
   );
+  // The sender's key, kept for this webhook alone and apart from Volvel's own keys.
+  const key = callerKey("hook", `${state.resource_id}:${state.node_id}`, idempotencyKey);
   const label = state.node_id ? `${state.path}#${state.node_id}` : state.path;
   if (config.source) {
     // The source decides, on a worker, whether this request starts anything and with what.
@@ -1572,7 +1756,7 @@ export async function fireWebhook(
         },
         trigger: { type: "webhook", detail: { trigger: label } },
         startedBy: { type: "trigger", id: null },
-        idempotencyKey,
+        idempotencyKey: key,
         relay: { resourceId: state.resource_id, node: state.node_id, mode: "webhook" },
       });
       return { kind: "script" as const, id: made.run.id };
@@ -1599,7 +1783,7 @@ export async function fireWebhook(
           type: "webhook",
           detail: { trigger: state.node_id ? `${state.path}#${state.node_id}` : state.path },
         },
-        idempotencyKey,
+        idempotencyKey: key,
       }),
     )
     .catch(async (error) => {

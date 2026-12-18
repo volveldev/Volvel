@@ -10,6 +10,7 @@ import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { INSTANCE_ROLES } from "../kernel/kinds.js";
+import { holdAccount } from "../kernel/sign-ins.js";
 import { releaseOne } from "../kernel/tenant/releases.js";
 import { listOf, pageOf } from "../pagination.js";
 import {
@@ -1219,6 +1220,10 @@ export async function insertBinding(
     if (!found) throw badRequest("The principal does not belong to this tenant.");
   }
 
+  // A role given to a member changes where the account stands: see `holdAccount`.
+  if (body.principalType === "member" && body.principalId) {
+    await holdAccount(trx, body.principalId);
+  }
   // Giving what is already given changes nothing: the one that is there is the answer.
   const held = await trx
     .selectFrom("binding")

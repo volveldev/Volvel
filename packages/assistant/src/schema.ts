@@ -99,21 +99,16 @@ export interface ToolSpec {
  * it reads, to other people (#380): it always asks, Auto too.
  * `bind` points a data source or connection somewhere, with a password the person types on the
  * card and the model never sees (#379): it always asks.
+ * `code` saves a draft of code, a script or a code model: a worker runs that code once it is
+ * saved, to read what it takes and gives, so it always asks, Auto too.
  */
 export type ToolEffect =
-  | "read"
-  | "draft"
-  | "operate"
-  | "decide"
-  | "cancel"
-  | "share"
-  | "remove"
-  | "bind"
-  | "ask";
+  "read" | "draft" | "code" | "operate" | "decide" | "cancel" | "share" | "remove" | "bind" | "ask";
 
 export const TOOL_EFFECTS: readonly ToolEffect[] = [
   "read",
   "draft",
+  "code",
   "operate",
   "decide",
   "cancel",

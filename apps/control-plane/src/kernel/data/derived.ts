@@ -1,6 +1,7 @@
 import { CompiledQuery, sql } from "@volvel/db";
 import {
   type ColumnType,
+  codeSpan,
   conversionSql,
   type DescribedSourceTable,
   type HISTORY_COLUMNS,
@@ -25,6 +26,7 @@ import {
   type DirectTable,
   describedColumnProblems,
   extractShape,
+  holdQuery,
   incrementalLookback,
   QueryRefused,
 } from "@volvel/sql";
@@ -147,18 +149,21 @@ export function extractTyped(
 
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
 function unheld(column: DescribedColumn, answer: SourceTypeAnswer): string {
-  const write = (conversion: SourceConversion) => `\`${conversionSql(column.name, conversion)}\``;
+  // A column's name is the source's or the SELECT's: each is shown as itself (`codeSpan`).
+  const write = (conversion: SourceConversion) => codeSpan(conversionSql(column.name, conversion));
+  const name = codeSpan(column.name);
+  const shown = column.shown;
   if (answer.conversion === "zone") {
-    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
+    return `${name} is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
   }
   if (!answer.conversion) {
-    return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as \`encode(${column.name}, 'hex')\` for text.`;
+    return `${name} is ${shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as ${codeSpan(`encode(${column.name}, 'hex')`)} for text.`;
   }
   const cast =
     answer.conversion === "json"
-      ? `${write("json")} for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
+      ? `${write("json")} for a json column, or ${codeSpan(`array_to_string(${column.name}, ', ')`)} for text`
       : write(answer.conversion);
-  return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
+  return `${name} is ${shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
 }
 
 /** An issue of a model's deploy, in the shape of a model's other problems (`modelIssue`). */
@@ -377,10 +382,33 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
  * (decision 0026 §5), against stand-in tables in `pg_temp`.
  */
 export async function describeSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
+  // Its names are read as a query's are when it runs (run.ts): Postgres's own functions only, not
+  // another schema's of the same name. The transaction's search path is put back after.
+  const before = await sql<{ path: string }>`select current_setting('search_path') as path`.execute(
+    trx,
+  );
+  await sql`select set_config('search_path', 'pg_catalog', true)`.execute(trx);
+  try {
+    return await describedSelect(trx, select);
+  } finally {
+    // When the SELECT is refused the transaction is over, and its setting goes with it.
+    await sql`select set_config('search_path', ${before.rows[0]?.path ?? ""}, true)`
+      .execute(trx)
+      .catch(() => {});
+  }
+}
+
+async function describedSelect(trx: Trx, select: string): Promise<DescribedColumn[]> {
   await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
-  // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
+  // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts),
+  // held whole in its place (`holdQuery`).
   await trx.executeQuery(
-    CompiledQuery.raw(`create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`),
+    CompiledQuery.raw(
+      await holdQuery(
+        select,
+        (query) => `create temporary view "${DESCRIBED}" as select * from (${query}) as vx_m`,
+      ),
+    ),
   );
   const described = await sql<DescribedColumn>`
     select a.attname::text as name, coalesce(bt.typname, t.typname)::text as type,

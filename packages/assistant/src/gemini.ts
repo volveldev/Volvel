@@ -13,6 +13,7 @@
  */
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { APICallError } from "@ai-sdk/provider";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type {
   AdapterOptions,
   ModelAdapterDefinition,
@@ -103,7 +104,7 @@ async function listModels(
   options: AdapterOptions,
   signal?: AbortSignal,
 ): Promise<ModelInfo[]> {
-  const base = (options.baseURL ?? GEMINI_BASE_URL).replace(/\/+$/, "");
+  const base = trimTrailingSlashes(options.baseURL ?? GEMINI_BASE_URL);
   const out: ModelInfo[] = [];
   let token: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {

@@ -17,6 +17,11 @@ import { installFrontDoor } from "./kernel/apps/front.js";
 import { fromSandbox, preflightFor, SANDBOX_CORS_HEADERS } from "./kernel/apps/sandbox-cors.js";
 import { SYSTEM } from "./kernel/audit.js";
 import { authOptions, signInFeatures } from "./kernel/auth.js";
+import {
+  consolePage,
+  installSecurityHeaders,
+  policyReportRoutes,
+} from "./kernel/console-policy.js";
 import { closeAllSources } from "./kernel/data/sources.js";
 import { helpFile } from "./kernel/docs/help-files.js";
 import { consoleDirectory } from "./kernel/docs/product.js";
@@ -117,6 +122,8 @@ export interface AppOptions {
   config: Config;
   /** Omit to disable logging. */
   logLevel?: LogLevel;
+  /** Where the log's lines go instead of standard output. For tests that read them. */
+  logStream?: { write(line: string): void };
   /** Receives every registered route. For tests. */
   onRoute?: (route: RouteOptions) => void;
   /** Builds the app only to describe it: see `describeApi`. */
@@ -134,6 +141,7 @@ export async function buildApp(options: AppOptions) {
     logger: options.logLevel
       ? {
           level: options.logLevel,
+          ...(options.logStream ? { stream: options.logStream } : {}),
           // An address can hold a secret: the log says the route, not the token.
           serializers: {
             req: (request) => ({
@@ -270,6 +278,8 @@ export async function buildApp(options: AppOptions) {
   app.addHook("onClose", () => kernel.mail.close());
   // Apps and their sign-in pages, at whichever address the request came to.
   installFrontDoor(app, kernel);
+  // The standard headers on every answer, and the console's content security policy on its pages.
+  installSecurityHeaders(app, kernel);
 
   // Applies only to routes that ask for it, such as public webhooks. Counted in Postgres,
   // so a limit holds across every replica.
@@ -404,6 +414,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(accessRoutes(kernel));
       await api.register(approvalLinkRoutes(kernel));
       await api.register(memberResetRoutes(kernel));
+      await api.register(policyReportRoutes(kernel));
       api.get(
         "/openapi.json",
         {
@@ -468,7 +479,8 @@ export async function buildApp(options: AppOptions) {
       cacheControl: false,
       // The documentation under help/ is answered by one handler, below: it knows which of its
       // names say what a file holds for ever, and answers a missing file as missing.
-      globIgnore: ["help/**"],
+      // The page itself is answered below, with a nonce of its own at each answer.
+      globIgnore: ["help/**", "index.html*"],
       setHeaders(response, path) {
         // A file under assets has a hash of its content in its name, so it never changes.
         const hashed =
@@ -478,24 +490,6 @@ export async function buildApp(options: AppOptions) {
           hashed ? "public, max-age=31536000, immutable" : "no-cache",
         );
       },
-    });
-    // The console holds a developer's widgets in frames, and a frame can send itself anywhere
-    // (`location.href = "https://x/?" + what it was given`): its own policy cannot stop that, the
-    // page that holds it can. A page of the console may frame the instance's own addresses only.
-    app.addHook("onSend", async (_request, reply, payload) => {
-      if (
-        String(reply.getHeader("content-type") ?? "").startsWith("text/html") &&
-        reply.getHeader("content-security-policy") === undefined
-      ) {
-        const own = new Set(["'self'", kernel.hosts.mainOrigin, kernel.hosts.appsOrigin]);
-        // The console is not drawn inside another site's page (clickjacking). It is never framed
-        // by anything but itself: the frames it holds are of its widgets, the docs and apps.
-        reply.header(
-          "content-security-policy",
-          `frame-src ${[...own].join(" ")}; frame-ancestors 'self'`,
-        );
-      }
-      return payload;
     });
     app.get(
       "/help/*",
@@ -524,13 +518,12 @@ export async function buildApp(options: AppOptions) {
     );
   }
   productDocsRoutes(app, kernel);
+  const page = consoleDir ? consolePage(consoleDir, kernel) : undefined;
   app.setNotFoundHandler((request, reply) => {
     const isApi = request.url === "/api" || request.url.startsWith("/api/");
     // The console is a single-page app: any other path is one of its screens.
     // The help's files, and /docs, have routes of their own: what is missing there is missing.
-    if (consoleDir && request.method === "GET" && !isApi) {
-      return reply.sendFile("index.html");
-    }
+    if (page && request.method === "GET" && !isApi) return page(request, reply);
     return notFoundHandler(request, reply);
   });
 

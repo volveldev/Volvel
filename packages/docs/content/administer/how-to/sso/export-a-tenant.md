@@ -31,13 +31,24 @@ By the end you have a file with everything the tenant has, sealed where it must 
 VOLVEL_EXPORT_PASSPHRASE='a passphrase of at least 12 characters' volvel tenant export --tenant fernhill --out fernhill.tar --history
 ```
 
-The command prints `Exported <slug> to <file> (<size> MB).`, then says whether history is in it. Leave `--history` off to leave the history out. Use this for a large tenant: the console's download is held in the browser's memory.
+When the file is whole, the command prints these lines. The full path of the file, its size and the speed are those of your export:
+
+```text
+Exported fernhill to /home/you/fernhill.tar (30.6 MB, 30.6 MB/s).
+It includes run, flow and event history.
+API keys and worker credentials are never exported. Make new ones where the tenant goes.
+The passphrase protects the tenant's secrets in the file. Anyone who has the file can read its rows, files and history.
+A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.
+Keep the file somewhere safe.
+```
+
+Without `--history`, the second line is "Run, flow and event history is not in it. Add --history to include it." Use the command line for a large tenant, because the console's download is held in the browser's memory.
 ::::
 :::
 
 ## What to do with the file
 
-The file as a whole is not encrypted. Only secrets and members' passwords are sealed by the passphrase. Rows, files, the audit log and history are readable by anyone who has the file, so keep it somewhere access is controlled. See [Export format](../../reference/sso/export-format) for what is in it.
+The file as a whole is not encrypted. Only secrets and members' passwords are sealed by the passphrase. Anyone who has the file can read its rows, files, audit log and history. A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value. Keep the file somewhere access is controlled. See [Export format](../../reference/sso/export-format) for what is in it.
 
 ## What it does not carry
 

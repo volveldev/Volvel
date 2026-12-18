@@ -1,7 +1,7 @@
 import { Button, Notice, SelectAll, selectionState, TextField } from "@volvel/ui";
 import { ArrowRight, History, Rocket, TriangleAlert } from "lucide-react";
-import { useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useNeeds } from "../kit/Can.tsx";
@@ -99,7 +99,7 @@ interface Ledger {
 }
 
 export interface PromotionPreview {
-  target: { id: string; name: string; type: string };
+  target: { id: string; name: string; type: Workspace["type"] };
   bundle: { digest: string; version: number };
   possible: boolean;
   refusal: Refusal | null;
@@ -258,7 +258,17 @@ export function Release({
       ) : step === "deploy" ? (
         <LedgerStep root={root} workspace={workspace} />
       ) : target ? (
-        <PromoteStep root={root} link={link} workspace={workspace} target={target} />
+        <PromoteStep
+          root={root}
+          link={link}
+          workspace={workspace}
+          target={target}
+          onStale={() => {
+            reload();
+            workspaces.reload();
+            drafts.reload();
+          }}
+        />
       ) : null}
     </div>
   );
@@ -929,12 +939,18 @@ function PromoteStep({
   root,
   link,
   workspace,
-  target,
+  target: linked,
+  onStale,
 }: {
   root: string;
   link: string;
   workspace: Workspace;
   target: Workspace;
+  /**
+   * Reads the page again: called when the check names another workspace than the page (the link
+   * moved since it loaded), and when a promotion was refused because something changed.
+   */
+  onStale: () => void;
 }) {
   /** Paths whoever promotes said may be deleted, after the preview refused to delete them. */
   const [allowed, setAllowed] = useState<string[]>([]);
@@ -954,6 +970,18 @@ function PromoteStep({
   const [problem, setProblem] = useState<string>();
   // What is drawn: the answer, or while it is asked again, the last one, dimmed as that.
   const data = preview.answer ?? preview.last;
+  // The workspace the check was made for is the one named, and the one a promotion is sent to.
+  // When the link moved after the page loaded, the check names the new one: the page reads it again.
+  const target = data?.target ?? linked;
+  const movedTo =
+    preview.answer && preview.answer.target.id !== linked.id ? preview.answer.target.id : undefined;
+  const stale = useRef(onStale);
+  stale.current = onStale;
+  useEffect(() => {
+    if (movedTo) stale.current();
+  }, [movedTo]);
+  /** Counts the refusals that said what runs here changed: the comparison below is read again. */
+  const [refused, setRefused] = useState(0);
   const moving = useNeeds({
     base: root,
     permission: "workspace:write",
@@ -1011,7 +1039,14 @@ function PromoteStep({
         )
       ) : (
         <CheckResult checking={preview.checking} words="Working out what promoting would do…">
-          {data ? <PreviewPanels data={data} targetName={target.name} link={link} /> : null}
+          {data ? (
+            <PreviewPanels
+              data={data}
+              targetName={target.name}
+              link={link}
+              onRetry={() => void preview.retry()}
+            />
+          ) : null}
         </CheckResult>
       )}
       {data ? (
@@ -1087,6 +1122,10 @@ function PromoteStep({
               setProblem(undefined);
               try {
                 const promoted = await api.post<NonNullable<typeof result>>(`${root}/promotions`, {
+                  // The bundle checked above: if this workspace deployed again since, it is refused.
+                  digest: preview.answer.bundle.digest,
+                  // The workspace checked above: if this workspace links elsewhere since, it is refused.
+                  targetId: preview.answer.target.id,
                   // Each was shown above and in the question just answered.
                   ...(breaking.length > 0 ? { confirmBreaking: true } : {}),
                   ...(allowed.length > 0 ? { allowDelete: allowed } : {}),
@@ -1124,6 +1163,13 @@ function PromoteStep({
                 );
               } catch (caught) {
                 setProblem(failureText(caught));
+                // Refused because what runs here, or where it goes, changed: check again and read
+                // the page again, so the panels and the comparison show what is there now.
+                if (caught instanceof ApiError && caught.status === 409) {
+                  void preview.retry();
+                  stale.current();
+                  setRefused((n) => n + 1);
+                }
               } finally {
                 setBusy(false);
               }
@@ -1148,8 +1194,28 @@ function PromoteStep({
           Change where this promotes to
         </Button>
       </div>
-      <DriftView root={root} hereName={workspace.name} />
+      {/* Read again when the link moves or a promotion was refused: it compares with what is there. */}
+      <DriftView key={`${linked.id}:${refused}`} root={root} hereName={workspace.name} />
     </div>
+  );
+}
+
+/**
+ * A check that gave way to another change in the workspace: not a refusal of what is sent, so it
+ * is said as a wait, with the way to check again (`onRetry`).
+ */
+export function BusyNotice({ detail, onRetry }: { detail: string; onRetry?: () => void }) {
+  return (
+    <Notice tone="attention">
+      <p className="m-0">{detail}</p>
+      {onRetry ? (
+        <div className="mt-2">
+          <Button size="small" onClick={onRetry}>
+            Check again
+          </Button>
+        </div>
+      ) : null}
+    </Notice>
   );
 }
 
@@ -1158,17 +1224,22 @@ export function PreviewPanels({
   data,
   targetName,
   link,
+  onRetry,
 }: {
   data: PromotionPreview;
   targetName: string;
   link: string;
+  /** Checks again: offered when the check gave way to another change there. */
+  onRetry?: () => void;
 }) {
   return (
     <div className="grid gap-5 xl:grid-cols-2">
       <section className="flex flex-col gap-2">
         <SectionLabel>What changes in {targetName}</SectionLabel>
         <Panel className="flex flex-col gap-2 p-4">
-          {data.refusal ? (
+          {data.refusal?.code === "busy" ? (
+            <BusyNotice detail={data.refusal.detail} {...(onRetry ? { onRetry } : {})} />
+          ) : data.refusal ? (
             <Notice tone="danger">
               <p className="m-0">
                 <strong>It cannot be promoted yet.</strong>
@@ -1197,6 +1268,10 @@ export function PreviewPanels({
                 link={link.replace(/\/workspaces\/[^/]+$/, `/workspaces/${data.target.id}`)}
               />
             </>
+          ) : data.canPromote === false ? (
+            <p className="m-0 text-ink-muted">
+              Only someone who can promote to {targetName} sees what changes there. Ask them below.
+            </p>
           ) : null}
         </Panel>
       </section>

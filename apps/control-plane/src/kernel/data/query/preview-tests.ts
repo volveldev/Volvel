@@ -5,7 +5,7 @@ import {
   type ModelBody,
   type ModelTest,
 } from "@volvel/manifest";
-import { type CheckedQuery, checkQuery, QueryRefused } from "@volvel/sql";
+import { type CheckedQuery, checkQuery, holdQuery, QueryRefused } from "@volvel/sql";
 import { HttpError } from "../../errors.js";
 import type { RequestContext } from "../../http.js";
 import type { Kernel } from "../../kernel.js";
@@ -183,7 +183,11 @@ export async function previewTests(
         });
         for (const name of checked.tables) await read(byView.get(name) ?? name);
         return {
-          text: `select count(*) over () as n, row_to_json(vx_s)::text as r from (${checked.sql}) as vx_s limit ${MODEL_SQL_TEST_SAMPLE}`,
+          text: await holdQuery(
+            checked.sql,
+            (query) =>
+              `select count(*) over () as n, row_to_json(vx_s)::text as r from (${query}) as vx_s limit ${MODEL_SQL_TEST_SAMPLE}`,
+          ),
           parameters: [],
         };
       }
@@ -260,7 +264,7 @@ export async function previewTests(
 
   await withData(
     kernel,
-    request.tenantId,
+    { tenantId: request.tenantId, workspaceId: request.workspaceId },
     request.scope,
     async (trx) => {
       // Nothing here can write; and a name means Postgres's own, nobody else's.
@@ -277,10 +281,15 @@ export async function previewTests(
         }
         await sql`select set_config('statement_timeout', ${String(left)}, true)`.execute(trx);
         const attempt = async (text: string, parameters: unknown[]) => {
+          // The SELECT that was checked, held whole as `this` (`holdQuery`).
+          const held = await holdQuery(
+            request.select,
+            (query) => `with ${THIS} as (${query}) ${text}`,
+          );
           await sql`savepoint vx_preview_test`.execute(trx);
           try {
             const found = await trx.executeQuery<{ n: string; r: string; times?: string }>(
-              CompiledQuery.raw(`with ${THIS} as (${request.select}) ${text}`, parameters),
+              CompiledQuery.raw(held, parameters),
             );
             await sql`release savepoint vx_preview_test`.execute(trx);
             return { found };

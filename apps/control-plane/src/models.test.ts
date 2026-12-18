@@ -381,6 +381,16 @@ describe("what the editor asks of a model: what it reads, and a sample of its ro
     expect(unique.body.keyRepeats).toEqual({ count: 0, examples: [] });
     const absent = await alice.post(`${ws()}/models/preview`, { sql: sqlOf, mergeKey: ["day"] });
     expect(absent.body.keyRepeats).toBeNull();
+    // SQL that ends in a comment, with no line after it, has its key counted all the same.
+    const noted = await alice.post(`${ws()}/models/preview`, {
+      sql: "select region, amount from orders where amount > 0 -- the orders",
+      mergeKey: ["region"],
+    });
+    expect(noted.status, JSON.stringify(noted.body)).toBe(200);
+    expect(noted.body.keyRepeats).toEqual({
+      count: 1,
+      examples: [{ values: ["north"], rows: 2 }],
+    });
   });
 
   test("a preview is refused as a query is, on its line, and writes nothing", async () => {

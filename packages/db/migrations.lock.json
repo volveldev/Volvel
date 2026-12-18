@@ -142,5 +142,6 @@
   "0141_assistant_turns_kept.sql": "ab3f76fb79e451f22ca6f03bae9627d337f9629efc8ccc9d620bee0a0648b28c",
   "0142_end_user_preferences.sql": "976bafb1e946a8daee858e52706211ff891e6e87425101d5abe93ea824a76a40",
   "0143_folder_files.sql": "300adf291e026fa1a59e2a95eab4dd41bba6da6fa819701cc108481f05b89fdf",
-  "0144_event_time.sql": "54f9d63f1621e2851410d5bfd5fde409c7cea526d1d7b994c43ebf2506f28cb9"
+  "0144_event_time.sql": "54f9d63f1621e2851410d5bfd5fde409c7cea526d1d7b994c43ebf2506f28cb9",
+  "0145_member_password_token_tenant.sql": "3334982abe1d69440660ce66845f903eec6331fc4b24f51f5695ea7416c44728"
 }

@@ -1,6 +1,7 @@
 import { isId, sql } from "@volvel/db";
 import {
   isExtractModel,
+  lastLineHas,
   MODEL_KIND,
   type ModelBody,
   type ModelExtract,
@@ -462,7 +463,7 @@ async function extractEnded(
     if (session?.status === "failed") {
       // A value the platform refused failed the run already, in the landing's words; the worker
       // says them again with the row's key.
-      if (/whose .+\. Nothing was written\.$/.test(failure.message)) {
+      if (lastLineHas(failure.message, "whose ", ". Nothing was written.", 1)) {
         await kernel.db
           .updateTable("model_run")
           .set({ error: JSON.stringify({ code: "bad_value", message: failure.message }) })

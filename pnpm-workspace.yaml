@@ -2,3 +2,21 @@ packages:
   - apps/*
   - packages/*
   - examples/*
+
+# A version published less than a day ago is not installed: most hijacked or squatted packages are
+# found and taken down within hours. pnpm then picks the newest version that is a day old, or
+# fails when the range allows none. Our own packages are built here, never fetched.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@volvel/*"
+
+# Only these dependencies run their install scripts; a new one that has a script fails the
+# install until it is added here with why it needs it.
+strictDepBuilds: true
+onlyBuiltDependencies:
+  # Checks that its binary for this platform is installed.
+  - esbuild
+
+# The image copies each app with its production dependencies (`pnpm deploy`, Dockerfile) as
+# pnpm 9 did, without injecting the workspace's packages into every node_modules.
+forceLegacyDeploy: true

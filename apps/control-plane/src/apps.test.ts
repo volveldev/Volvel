@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
@@ -230,11 +230,23 @@ async function uploadFiles(as: Client, base: string) {
   }
 }
 
+/**
+ * The link an invitation or a reset gave: handed back where no mail went, and otherwise read from
+ * the newest mail sent to `to`, as only the person has it.
+ */
+function linkFrom(made: { url: string | null }, to: string): string {
+  if (made.url) return made.url;
+  const sent = [...mail].reverse().find((one) => one.to === to.toLowerCase());
+  const link = /http\S+/.exec(sent?.text ?? "")?.[0];
+  if (!link) throw new Error(`No link was handed back, and no mail to ${to} holds one.`);
+  return link;
+}
+
 /** Makes an end user and sets their password through the invitation, as the person would. */
 async function endUser(app: TestApp, as: Client, of: string, slug: string, email: string) {
   const created = await as.post(`/tenants/${of}/end-users`, { email, name: email.split("@")[0] });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const link = new URL(created.body.invitation.url);
+  const link = new URL(linkFrom(created.body.invitation, email));
   const visitor = browser(app, MAIN);
   const set = await visitor.form(`/portal/${slug}/set-password`, {
     token: link.searchParams.get("token") as string,
@@ -741,11 +753,10 @@ describe("end users", () => {
       email: "ed@customer.example",
       hasPassword: false,
     });
-    // The instance sends mail here, so the link went to the person as well.
-    expect(created.body.invitation.emailed).toBe(true);
+    // The instance sends mail here, so the link went to the person, and only to them.
+    expect(created.body.invitation).toMatchObject({ emailed: true, url: null });
     expect(mail.at(-1)).toMatchObject({ to: "ed@customer.example" });
-    expect(mail.at(-1)?.text).toContain(created.body.invitation.url);
-    const link = new URL(created.body.invitation.url);
+    const link = new URL(linkFrom(created.body.invitation, "ed@customer.example"));
     expect(`${link.origin}${link.pathname}`).toBe("http://localhost:8080/portal/acme/set-password");
     const token = link.searchParams.get("token") as string;
 
@@ -851,6 +862,40 @@ describe("end users", () => {
       signUp: false,
     });
     expect((await api.post(`${base}/end-user-auth/sign-out`)).status).toBe(204);
+    expect((await api.get(`${base}/session`)).body.principal.type).toBe("anonymous");
+  });
+
+  test("signing out without a session of the tenant writes nothing", async () => {
+    const ended = async () =>
+      (
+        await t.db
+          .selectFrom("audit_entry")
+          .select("id")
+          .where("action", "=", "app_session.ended")
+          .execute()
+      ).length;
+    const before = await ended();
+    // Not signed in, at this tenant, at another and at one that is not there: the same answer.
+    for (const id of [tenant, other, "00000000-0000-4000-8000-000000000000"]) {
+      expect((await t.anonymous.post(`/tenants/${id}/end-user-auth/sign-out`)).status).toBe(204);
+    }
+    // Signed in to this tenant's apps, signing out of another tenant ends nothing.
+    const api = browser(t, MAIN);
+    const base = `/api/v1/tenants/${tenant}`;
+    expect(
+      (
+        await api.post(`${base}/end-user-auth/sign-in`, {
+          email: "ed@customer.example",
+          password: PASSWORD,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await api.post(`/api/v1/tenants/${other}/end-user-auth/sign-out`)).status).toBe(204);
+    expect(await ended()).toBe(before);
+    expect((await api.get(`${base}/session`)).body.principal.type).toBe("end_user");
+    // Their own sign-out ends their session, and that is recorded once.
+    expect((await api.post(`${base}/end-user-auth/sign-out`)).status).toBe(204);
+    expect(await ended()).toBe(before + 1);
     expect((await api.get(`${base}/session`)).body.principal.type).toBe("anonymous");
   });
 
@@ -1281,7 +1326,9 @@ describe("end users", () => {
       purpose: "reset",
     });
     expect(link.status).toBe(201);
-    expect(link.body.url).toContain("/portal/acme/set-password?token=");
+    expect(linkFrom(link.body, "eve@customer.example")).toContain(
+      "/portal/acme/set-password?token=",
+    );
 
     const disabled = await alice.patch(`/tenants/${tenant}/end-users/${eve.id}`, {
       name: "Eve A.",
@@ -1312,9 +1359,10 @@ describe("end users", () => {
     expect((await alice.get(`/tenants/${tenant}/end-users?search=eve`)).body.items).toEqual([]);
     // Her row stays, with the owner it had.
     expect((await alice.get(`${ws()}/rows/orders`)).body.items).toHaveLength(2);
-    // Another tenant's admin sees none of it.
+    // Another tenant's admin sees none of it: to her this tenant is not there, though its apps
+    // are open to anyone.
     const gina = await t.signIn("gina@globex.example", PASSWORD);
-    expect((await gina.get(`/tenants/${tenant}/end-users`)).status).toBe(403);
+    expect((await gina.get(`/tenants/${tenant}/end-users`)).status).toBe(404);
   });
 });
 
@@ -1757,7 +1805,7 @@ describe("rows ruled by group and by attribute", () => {
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const visitor = browser(t, MAIN);
       const set = await visitor.post(`${base}/end-user-auth/passwords`, {
-        token: new URL(created.body.invitation.url).searchParams.get("token"),
+        token: new URL(linkFrom(created.body.invitation, email)).searchParams.get("token"),
         password: PASSWORD,
       });
       expect(set.status, JSON.stringify(set.body)).toBe(200);
@@ -1865,6 +1913,10 @@ describe("branding", () => {
     const logo = await browser(t, MAIN).get(`/api/v1/tenants/${tenant}/portal/logo`);
     expect(logo.headers["content-type"]).toBe("image/png");
     expect(logo.bytes.equals(png)).toBe(true);
+    // Opened on its own, as the instance's logo is, it runs nothing.
+    expect(logo.headers["content-security-policy"]).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'",
+    );
     expect((await browser(t, MAIN).get("/portal/acme/sign-in")).body).toContain(
       `/api/v1/tenants/${tenant}/portal/logo`,
     );
@@ -2136,7 +2188,9 @@ describe("a hostname of the tenant's own", () => {
       email: "dora@customer.example",
       domainId,
     });
-    expect(link.body.invitation.url).toContain(`http://${DOMAIN}/_/set-password?token=`);
+    expect(linkFrom(link.body.invitation, "dora@customer.example")).toContain(
+      `http://${DOMAIN}/_/set-password?token=`,
+    );
     const moved = await alice.patch(`/tenants/${tenant}/domains/${domainId}`, { app: "status" });
     expect(moved.body.app).toBe("status");
     expect((await browser(t, DOMAIN).get("/")).body).toContain("Order status");
@@ -2296,6 +2350,177 @@ describe("a second address for apps", () => {
     expect(arrived.location).toBe("/apps/acme/main/portal/");
     expect((await there.get("/apps/acme/main/portal/")).status).toBe(200);
     expect((await there.get(`/api/v1/tenants/${id}/members`)).status).toBe(403);
+  });
+});
+
+describe("a docs app's own files, on an instance with an apps address", () => {
+  let s: TestApp;
+  const APPS = "apps.localhost:8080";
+  const GUIDE = "guide.acme.test";
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const SVG = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>',
+  );
+  /** Each docs app's files: the type the bundle says each is, the type its name says, and its content. */
+  const own = (app: string) => [
+    { app, path: "img/till.png", type: "text/html", named: "image/png", content: PNG },
+    { app, path: "img/plan.svg", type: "text/html", named: "image/svg+xml", content: SVG },
+  ];
+  const assets = [...own("help"), ...own("guide")];
+
+  const doc = (path: string) =>
+    manifest("doc", path, { source: "---\ntitle: Home\n---\n\n![The till](img/till.png)\n" });
+  const open = (app: string) =>
+    manifest("binding", `bindings/${app}`, {
+      role: "portal_user",
+      principal: { type: "anonymous" },
+      resource: app,
+    });
+  /** Two docs apps, `help` and `guide`, with the files given. */
+  const docsBundle = (files: { app: string; path: string; type: string; content: Buffer }[]) => {
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        doc("handbook/index"),
+        doc("manual/index"),
+        manifest("app", "help", { title: "Help", docs: "handbook" }),
+        manifest("app", "guide", { title: "Guide", docs: "manual" }),
+        open("help"),
+        open("guide"),
+      ],
+      code: "export {};",
+      assets: files.map((file) => ({
+        app: file.app,
+        path: file.path,
+        sha256: sha(file.content),
+        size: file.content.length,
+        contentType: file.type,
+      })),
+    };
+    return { ...unsigned, digest: bundleDigest(unsigned) };
+  };
+  /** Where the bundles are uploaded, and by whom. */
+  let at: { client: Client; base: string };
+
+  /** The sandbox the response is served in, or undefined when it has none. */
+  const sandboxOf = (headers: Record<string, unknown>) =>
+    String(headers["content-security-policy"] ?? "")
+      .split(";")
+      .map((directive) => directive.trim())
+      .find((directive) => directive.split(/\s+/)[0] === "sandbox");
+
+  beforeAll(async () => {
+    s = await startTestApp({ config: { appsUrl: "http://apps.localhost:8080" } });
+    const acme = await seed(s, "acme", "alice@acme.example");
+    const workspace = (
+      await acme.client.post(`/tenants/${acme.id}/workspaces`, {
+        slug: "main",
+        name: "Main",
+        type: "production",
+      })
+    ).body.id as string;
+    for (const file of [PNG, SVG]) {
+      const put = await acme.client.put(
+        `${ws(workspace, acme.id)}/bundle-assets/${sha(file)}`,
+        file,
+      );
+      expect(put.status, JSON.stringify(put.body)).toBeLessThan(300);
+    }
+    at = { client: acme.client, base: ws(workspace, acme.id) };
+    const uploaded = await acme.client.post(
+      `${ws(workspace, acme.id)}/bundles`,
+      docsBundle(assets),
+    );
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+    const deployed = await acme.client.post(`${ws(workspace, acme.id)}/deployments`, {
+      bundleId: uploaded.body.id,
+    });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    await s.db
+      .insertInto("app_domain")
+      .values({
+        id: randomUUID(),
+        tenant_id: acme.id,
+        workspace_id: workspace,
+        app_path: "guide",
+        hostname: GUIDE,
+        enabled: true,
+        verified_at: new Date(),
+        created_by_type: "system",
+        created_by_id: null,
+      })
+      .execute();
+  });
+  afterAll(async () => {
+    await s?.stop();
+  });
+
+  /** Every file of both apps, each at the address its app is served at. */
+  const served = async () => {
+    const answers = [];
+    for (const file of own("help")) {
+      answers.push({
+        file,
+        ...(await browser(s, APPS).get(`/apps/acme/main/help/${file.path}`)),
+      });
+    }
+    for (const file of own("guide")) {
+      answers.push({ file, ...(await browser(s, GUIDE).get(`/${file.path}`)) });
+    }
+    return answers;
+  };
+
+  test("a docs app's own files are sandboxed at every address", async () => {
+    for (const { file, status, headers } of await served()) {
+      expect(status, `${file.app}/${file.path}`).toBe(200);
+      // A sandbox that lets nothing run and gives the file no origin.
+      expect(sandboxOf(headers), `${file.app}/${file.path}`).toBe("sandbox");
+    }
+    // The pages that show them are still the generated docs pages, which show the picture.
+    const home = await browser(s, APPS).get("/apps/acme/main/help/");
+    expect(home.status).toBe(200);
+    expect(home.body).toContain('src="/apps/acme/main/help/img/till.png"');
+    expect((await browser(s, GUIDE).get("/")).body).toContain('src="/img/till.png"');
+  });
+
+  test("a docs app's file is served with the type its name says", async () => {
+    for (const { file, headers, bytes } of await served()) {
+      expect(headers["content-type"], `${file.app}/${file.path}`).toBe(file.named);
+      expect(headers["x-content-type-options"]).toBe("nosniff");
+      // The file as it was deployed, with nothing added to it.
+      expect(bytes.equals(file.content), `${file.app}/${file.path}`).toBe(true);
+    }
+  });
+
+  test("a docs app carries only pictures: a bundle that gives one another file is refused", async () => {
+    const page = Buffer.from("<!doctype html><title>A page</title>");
+    // The file is there: only what it is stands in the way.
+    expect(
+      (await at.client.put(`${at.base}/bundle-assets/${sha(page)}`, page)).status,
+    ).toBeLessThan(300);
+    const uploaded = await at.client.post(
+      `${at.base}/bundles`,
+      docsBundle([
+        ...assets,
+        { app: "help", path: "notes.html", type: "image/png", content: page },
+        { app: "guide", path: "index.html", type: "text/html", content: page },
+      ]),
+    );
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(400);
+    const said = (uploaded.body.errors as { path: string; message: string }[]).map(
+      (one) => `${one.path}: ${one.message}`,
+    );
+    expect(said).toContainEqual(
+      expect.stringMatching(/^help \(app\): notes\.html is not a picture\./),
+    );
+    expect(said).toContainEqual(
+      expect.stringMatching(/^guide \(app\): index\.html is not a picture\./),
+    );
   });
 });
 
@@ -2481,7 +2706,10 @@ describe("guards", () => {
 
   test("every change left an audit entry, and every new route was exercised", () => {
     expect(
-      t.unaudited.filter((route) => !/\/rows?\//.test(route)),
+      t.unaudited.filter(
+        // Signing out with no session of the tenant ends nothing, so it records nothing.
+        (route) => !/\/rows?\//.test(route) && !route.endsWith("/end-user-auth/sign-out"),
+      ),
       JSON.stringify(t.unaudited),
     ).toEqual([]);
     const apps = /\/(end-users|end-user-groups|end-user-auth|bundle-assets|portal|domains)(\/|$)/;

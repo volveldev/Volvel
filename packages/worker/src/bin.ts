@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { parseMachine } from "./machine.js";
 import { allowanceFromEnv } from "./source.js";
-import { readTokenFile } from "./token.js";
+import { readTokenFile, tokenFileAfterStart } from "./token.js";
 import { telemetryFromEnv } from "./trace.js";
 import { Worker } from "./worker.js";
 
@@ -31,6 +31,8 @@ Options:
                       other processes of the same user could read it.
   --token-file <path> Read the credential from the first line of a file, such as a
                       Compose or Docker secret. Not in the environment either.
+                      Started as root, the worker reads it, then runs as the user
+                      node, which must not be able to read it.
   --concurrency <n>   Runs handled at once. Default 4. VOLVEL_WORKER_CONCURRENCY also sets it.
   --idle-exit <s>     Exit after this many seconds with nothing to do. VOLVEL_WORKER_IDLE_EXIT also sets it.
 
@@ -73,23 +75,41 @@ delete process.env.VOLVEL_WORKER_TOKEN;
 // The image starts as root, so that the worker host may be (#29: Fly runs every process as the
 // image's user). A worker never runs scripts as root: started as root, it becomes the image's
 // `node` user once its credential is read, which a file only root may read allows.
-if (process.getuid?.() === 0) {
+const startedAsRoot = process.getuid?.() === 0;
+if (startedAsRoot) {
   try {
     process.setgroups?.([]);
     process.setgid?.("node");
     process.setuid?.("node");
   } catch (error) {
     console.error(
-      `volvel-worker was started as root and could not become the user node (${(error as Error).message}). Run it as an ordinary user, such as user: "1000:1000".`,
+      `volvel-worker was started as root and could not become the user node (${(error as Error).message}). Give the container CAP_SETUID and CAP_SETGID, or run it as an ordinary user with --token-stdin.`,
     );
     process.exit(2);
   }
 }
 
+// The worker reads its credential before it gives up root. Its scripts run as the user it becomes,
+// which must not be able to read the credential's file. Started as root, it does not start
+// until that user cannot.
+if (values["token-file"]) {
+  const after = tokenFileAfterStart(values["token-file"], startedAsRoot);
+  if (after?.refuse) {
+    console.error(after.message);
+    process.exit(2);
+  }
+  if (after) {
+    console.log(
+      JSON.stringify({ time: new Date().toISOString(), level: "warn", message: after.message }),
+    );
+  }
+}
+
 // Scripts run as this worker's own user. With the kernel's ptrace protection off, a
-// script's process could read this one's memory, credential included.
+// script's process could read this one's memory, credential included. A worker that gave up root
+// is not dumpable, and its scripts cannot attach to it whatever the setting: nothing to say.
 try {
-  if (readFileSync("/proc/sys/kernel/yama/ptrace_scope", "utf8").trim() === "0") {
+  if (!startedAsRoot && readFileSync("/proc/sys/kernel/yama/ptrace_scope", "utf8").trim() === "0") {
     console.log(
       JSON.stringify({
         time: new Date().toISOString(),

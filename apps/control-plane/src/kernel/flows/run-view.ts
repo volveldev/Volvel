@@ -4,6 +4,7 @@
  * tools (#264) both come through here.
  */
 import type { Db, Trx } from "../audit.js";
+import { isCaller, standsIn } from "../authorize.js";
 import { notFound } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -140,7 +141,12 @@ export async function listFlowRuns(
     workspaceId: params.w,
     ...(named ? { resourceId: named.id } : {}),
   };
-  const own = options.orOwn === true && !(await reader.allowed("flow_run:read", at));
+  // Their own flow runs, while they stand in the tenant.
+  const own =
+    options.orOwn === true &&
+    reader.principal.id !== null &&
+    !(await reader.allowed("flow_run:read", at)) &&
+    (await standsIn(db, reader.principal, params.t));
   let select = flowRunsOf(db, params.w);
   if (own) {
     select = select
@@ -170,7 +176,7 @@ export async function listFlowRuns(
 
 /**
  * One flow run with every step, masked, to someone with `flow_run:read` in the workspace or on
- * its flow. Whoever started it may always read how it ended and what it gave, without its steps:
+ * its flow. Whoever started it, while they stand in the tenant, reads how it ended and what it gave, without its steps:
  * what each step produced is the flow's own business.
  */
 export async function flowRunDetail(
@@ -189,11 +195,12 @@ export async function flowRunDetail(
     ...(row?.resource_id ? { resourceId: row.resource_id } : {}),
   };
   const mayReadAll = await ctx.allowed("flow_run:read", at);
+  // Their own, while they stand in the tenant.
   const own =
+    !mayReadAll &&
     row !== undefined &&
-    ctx.principal.id !== null &&
-    row.started_by_id === ctx.principal.id &&
-    row.started_by_type === ctx.principal.type;
+    isCaller(ctx.principal, row.started_by_type, row.started_by_id) &&
+    (await standsIn(db, ctx.principal, params.t));
   // To someone who may not read flow runs, one that is not theirs does not exist.
   if (!mayReadAll && !own) await ctx.authorize("flow_run:read", at);
   if (!row) throw notFound("The flow run");

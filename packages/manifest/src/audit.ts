@@ -67,6 +67,7 @@ export const AUDIT_ACTIONS = [
   "data_source.sampled",
   "data_source.served",
   "data_source.unbound",
+  "database_location.address_changed",
   "database_location.described",
   "database_location.removed",
   "database_location.set",
@@ -317,7 +318,7 @@ export const AUDIT_AREAS: readonly AuditArea[] = [
   { area: "sso", instance: "Single sign-on" },
   { area: "scim", instance: "Directory sync" },
   { area: "scim_token", instance: "Directory sync tokens" },
-  { area: "database_location", instance: "Database locations" },
+  { area: "database_location", tenant: "Database location", instance: "Database locations" },
 ];
 
 /** The area an action belongs to: the word before its first dot. */

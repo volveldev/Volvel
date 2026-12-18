@@ -6,6 +6,7 @@ import {
   conditionOwnColumn,
   isEnumType,
   type OnDelete,
+  ROW_RULE_ATTRIBUTE_PATTERN,
   type RowRule,
   RULE_PATH_MAX_STEPS,
   rulePath,
@@ -760,10 +761,80 @@ const SOMEONE_STORED = "->> 'principal'::text), ''::text) <> ''::text";
 const GROUPS = sql`(select jsonb_array_elements_text(coalesce(${CLAIM} -> 'groups', '[]'::jsonb)))`;
 const attribute = (name: string) => sql`(${CLAIM} -> 'attrs' ->> ${sql.lit(name)})`;
 
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** A workspace and the tenant it is in, which a table's policies name. */
+type Place = { tenantId: string; workspaceId: string };
+
+/**
+ * The words that keep a table's rows to its own workspace (decision 0032): the claim names the
+ * table's workspace and its tenant. Every policy the platform makes holds them, beside what the
+ * table's own rules say. A claim that names another workspace, or none, is let through nowhere.
+ * Written into the policy as text, so each ID is checked to be a UUID first.
+ */
+export function inWorkspace(at: Place) {
+  if (!UUID_TEXT.test(at.workspaceId) || !UUID_TEXT.test(at.tenantId)) {
+    throw new Error(
+      `A workspace's or tenant's ID is not a UUID: ${at.workspaceId}, ${at.tenantId}`,
+    );
+  }
+  return sql`((${CLAIM} ->> 'workspace') = ${sql.lit(at.workspaceId)} and (${CLAIM} ->> 'tenant') = ${sql.lit(at.tenantId)})`;
+}
+/** What the database writes for `inWorkspace` in a stored policy, to find the policies made before it. */
+const IN_WORKSPACE_STORED = "->> 'workspace'::text) =";
+/** The same words, as `inWorkspace` writes them into the body of a function. */
+const inWorkspaceText = (claim: string, at: Place) =>
+  `(${claim} ->> 'workspace') = ${literalText(at.workspaceId)} and (${claim} ->> 'tenant') = ${literalText(at.tenantId)}`;
+
 /** A name in SQL written out by hand, for the body of a function. */
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** A text value in SQL written out by hand, for the body of a function. */
 const literalText = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+const ATTRIBUTE_NAME = new RegExp(ROW_RULE_ATTRIBUTE_PATTERN);
+/**
+ * The name of the attribute a rule compares a column with, as the rule's schema allows it: a
+ * plain name. It is written into the policy and into a function's body, so a rule that names
+ * anything else is refused here, whoever compiles it.
+ */
+function attributeName(name: unknown): string {
+  if (typeof name !== "string" || !ATTRIBUTE_NAME.test(name)) {
+    throw badRequest(
+      "A row rule compares a column with an attribute whose name is not a plain name: lowercase letters, digits and _, starting with a letter.",
+    );
+  }
+  return name;
+}
+
+/**
+ * What is wrong, in words, with the parts of stored row rules that are written into SQL as text:
+ * the name of each attribute a rule compares with. Nothing when they are as a deploy checks them.
+ * Rules stored before they were checked are read with this before they are compiled again.
+ */
+export function storedRuleProblem(policy: unknown): string | undefined {
+  const { type, rules } = (policy ?? {}) as { type?: unknown; rules?: unknown };
+  if (type !== "rules") return undefined;
+  if (!Array.isArray(rules)) return "its rules are not a list";
+  for (const [index, rule] of rules.entries()) {
+    const when = (rule as { when?: unknown } | null)?.when;
+    if (typeof when !== "object" || when === null || !("equals" in when)) continue;
+    const name = (when.equals as { attribute?: unknown } | null)?.attribute;
+    if (typeof name !== "string" || !ATTRIBUTE_NAME.test(name)) {
+      return `rule ${index + 1} compares with an attribute whose name is not a plain name`;
+    }
+  }
+  return undefined;
+}
+
+/** The tag that opens and closes the body of a rule's function. */
+const BODY_TAG = "$rr$";
+/** The body of a rule's function between its tags, refused if it holds its own tag. */
+export function functionBody(text: string) {
+  if (text.includes(BODY_TAG)) {
+    throw new Error("A row rule's function could not be written.");
+  }
+  return sql.raw(`${BODY_TAG} ${text} ${BODY_TAG}`);
+}
 
 /**
  * The clause for a rule that reads a column of the row a reference points to, such as
@@ -794,7 +865,12 @@ async function throughReference(
   const own = await trx
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
-    .select(["data_column.physical_name", "data_column.reference_table", "data_table.workspace_id"])
+    .select([
+      "data_column.physical_name",
+      "data_column.reference_table",
+      "data_table.workspace_id",
+      "data_table.tenant_id",
+    ])
     .where("data_column.table_id", "=", tableId)
     .where("data_column.name", "=", steps[0] as string)
     .where("data_column.status", "=", "active")
@@ -836,7 +912,11 @@ async function throughReference(
   // attribute that rules read, shared by every rule that reads the same. A path of one step
   // past the reference keeps the name it was given before longer paths were taken.
   const kind =
-    "is" in when ? "principal" : "in" in when ? "groups" : `attr:${when.equals.attribute}`;
+    "is" in when
+      ? "principal"
+      : "in" in when
+        ? "groups"
+        : `attr:${attributeName(when.equals.attribute)}`;
   const first = passed[0] as { table: string; column: string };
   const name =
     passed.length === 1
@@ -866,11 +946,13 @@ async function throughReference(
       ? said("->> 'principal'")
       : "in" in when
         ? `${column} in (select jsonb_array_elements_text(coalesce(${claim} -> 'groups', '[]'::jsonb)))`
-        : said(`-> 'attrs' ->> ${literalText(when.equals.attribute)}`);
+        : said(`-> 'attrs' ->> ${literalText(attributeName(when.equals.attribute))}`);
+  // Only for a claim in the table's own workspace (decision 0032), as the policy that calls it.
+  const here = inWorkspaceText(claim, { tenantId: own.tenant_id, workspaceId: own.workspace_id });
   await sql`
     create or replace function ${fn}() returns setof uuid
     language sql stable security definer set search_path = pg_catalog, pg_temp
-    as ${sql.raw(`$rr$ select ${alias(0)}.id from ${from} where ${matches} $rr$`)}
+    as ${functionBody(`select ${alias(0)}.id from ${from} where ${here} and ${matches}`)}
   `.execute(trx);
   await sql`revoke all on function ${fn}() from public`.execute(trx);
   await sql`grant execute on function ${fn}() to ${sql.id(role)}`.execute(trx);
@@ -948,6 +1030,13 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
     const policy = table.policy as TablePolicy;
     if (policy.type !== "rules") continue;
     if (!policy.rules.some((rule) => rulePath(conditionColumn(rule.when) ?? "").through)) continue;
+    // Rules stored before they were checked, compiled again here, are named, not compiled.
+    const stored = storedRuleProblem(policy);
+    if (stored !== undefined) {
+      throw badRequest(
+        `The stored row rules of "${table.name}" are not valid: ${stored}. Deploy the table with valid rules.`,
+      );
+    }
     recompile.push(table);
     for (const problem of rulePathProblems(catalog, table, policy)) {
       refused.add(table.name);
@@ -1002,6 +1091,7 @@ function policyClauses(trx: Trx, role: string, schema: string, tableId: string) 
   const clause = async (rule: RowRule) => {
     const when = rule.when;
     if ("everyone" in when) return sql`true`;
+    if ("equals" in when) attributeName(when.equals.attribute);
     const path = rulePath(when.column);
     if (path.through !== undefined) {
       return throughReference(trx, role, schema, tableId, when.column, when);
@@ -1013,7 +1103,7 @@ function policyClauses(trx: Trx, role: string, schema: string, tableId: string) 
     }
     if ("in" in when) return sql`${column}::text in ${GROUPS}`;
     // An attribute no one has is empty, and equals no row's empty text.
-    const wanted = attribute(when.equals.attribute);
+    const wanted = attribute(attributeName(when.equals.attribute));
     return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
   };
   const any = async (rules: RowRule[]) =>
@@ -1076,22 +1166,25 @@ async function setPolicy(
   };
   const built = await trx
     .selectFrom("data_table")
-    .select("built_by")
+    .select(["built_by", "tenant_id", "workspace_id"])
     .where("id", "=", table.id)
-    .executeTakeFirst();
-  if (built?.built_by) {
+    .executeTakeFirstOrThrow();
+  // Whatever the table's rules say, only a claim for its own workspace reaches it (decision 0032).
+  const here = inWorkspace({ tenantId: built.tenant_id, workspaceId: built.workspace_id });
+  const only = (clause: Clause) => sql`${here} and (${clause})`;
+  if (built.built_by) {
     // A derived table is read as its rules say, and written only under the claim the runner signs
     // for this very table: not `all`, which every script without `.as()` holds, and not a person.
     await readAndWrite(
-      await derivedReadClause(trx, role, schema, table.id, policy),
-      sql`(${CLAIM} ->> 'build') = ${sql.lit(table.id)}`,
+      only(await derivedReadClause(trx, role, schema, table.id, policy)),
+      only(sql`(${CLAIM} ->> 'build') = ${sql.lit(table.id)}`),
     );
   } else if (policy.type === "owner") {
     // A caller sees and writes a row when it is theirs, or when they may see every row.
-    const allowed = sql`
+    const allowed = only(sql`
       ${everything}
       or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})
-    `;
+    `);
     await sql`
       create policy rows on ${target} for all to ${to}
       using (${allowed}) with check (${allowed})
@@ -1099,11 +1192,14 @@ async function setPolicy(
   } else if (policy.type === "rules") {
     // To change a row a person must be able to see it, so every rule lets them read.
     await readAndWrite(
-      sql`${everything} or ${await any(policy.rules)}`,
-      sql`${everything} or ${await any(policy.rules.filter((rule) => rule.allow !== "read"))}`,
+      only(sql`${everything} or ${await any(policy.rules)}`),
+      only(
+        sql`${everything} or ${await any(policy.rules.filter((rule) => rule.allow !== "read"))}`,
+      ),
     );
   } else {
-    await sql`create policy rows on ${target} for all to ${to} using (true) with check (true)`.execute(
+    // Open: every row of the table, for a claim in its workspace.
+    await sql`create policy rows on ${target} for all to ${to} using (${here}) with check (${here})`.execute(
       trx,
     );
   }
@@ -1114,94 +1210,275 @@ async function setPolicy(
     .execute();
 }
 
+/** How long an upgrade waits for one table before it lets others go first and tries again. */
+const UPGRADE_LOCK_WAIT_MS = 2_000;
+/** How many times it tries one table before leaving it to the next try. */
+const UPGRADE_TRIES = 5;
+/** Held while one replica upgrades a database's policies, so two never make the same function at once. */
+const UPGRADE_LOCK = 7_265_100_899;
+/** What the body of a rule's function holds once it checks the workspace (`inWorkspaceText`). */
+const IN_WORKSPACE_BODY = "->> 'workspace') = '";
+
+/** A table whose policies are not as they should be, and what is wrong with them. */
+interface OldPolicies {
+  schema: string;
+  table: string;
+  legacy: boolean;
+  missing: boolean;
+  unplaced: boolean;
+}
+
 /**
- * Compiles again every row policy that is not as it should be for this role. Two things
- * are wrong: a policy that still reads who is asking from the plain settings an earlier
- * version used, and an active table that has no policy for the role at all, as a table has
- * after `pg_dump` is restored where the role did not exist. Run once for a database when
- * it is opened: after it, a policy trusts only the signed claim, and every table has one.
+ * The tables whose row policies are not as they should be for this role. Four things are wrong:
+ * a policy that still reads who is asking from the plain settings an earlier version used; one
+ * compiled before a request from no person was kept from owning a row; one that does not keep
+ * the table's rows to its own workspace (decision 0032); and an active table that has no policy
+ * for the role at all, as a table has after `pg_dump` is restored where the role did not exist.
+ * With `schema`, only that workspace's tables.
  */
-export async function upgradePolicies(owner: Db, role: string): Promise<number> {
-  // Also those compiled before a request from no person was kept from owning a row: they
-  // read who is asking, and lack the check that someone is.
-  const old = await sql<{ schema: string; table: string; legacy: boolean; missing: boolean }>`
-    select schema, "table", bool_or(legacy) as legacy, bool_and(missing) as missing from (
+async function oldPolicies(db: Db | Trx, role: string, schema?: string) {
+  const policiesIn = schema ? sql`schemaname = ${schema}` : sql`schemaname ~ '^ws_[0-9a-f]{32}$'`;
+  const tablesIn = schema ? sql`t.schemaname = ${schema}` : sql`true`;
+  return (
+    await sql<OldPolicies>`
+    select schema, "table", bool_or(legacy) as legacy, bool_and(missing) as missing,
+      bool_or(unplaced) as unplaced
+    from (
     select schemaname as schema, tablename as "table",
       bool_or(coalesce(qual, '') like '%current_setting(''app.%'
         or coalesce(with_check, '') like '%current_setting(''app.%') as legacy,
-      false as missing
+      false as missing,
+      bool_or(not (coalesce(qual, '') like ${`%${IN_WORKSPACE_STORED}%`}
+        or coalesce(with_check, '') like ${`%${IN_WORKSPACE_STORED}%`}
+        or coalesce(qual, '') = 'false')) as unplaced
     from pg_policies
-    where schemaname ~ '^ws_[0-9a-f]{32}$'
+    where ${policiesIn} and policyname = any (${sql.val(POLICY_NAMES)})
     group by schemaname, tablename
     having bool_or(coalesce(qual, '') like '%current_setting(''app.%'
         or coalesce(with_check, '') like '%current_setting(''app.%')
       or (bool_or(coalesce(qual, '') like '%vx.claim%')
         and not bool_or(coalesce(qual, '') like ${`%${SOMEONE_STORED}%`}))
+      or bool_or(not (coalesce(qual, '') like ${`%${IN_WORKSPACE_STORED}%`}
+        or coalesce(with_check, '') like ${`%${IN_WORKSPACE_STORED}%`}
+        or coalesce(qual, '') = 'false'))
     union all
-    select t.schemaname, t.tablename, false, true from pg_tables t
+    select t.schemaname, t.tablename, false, true, false from pg_tables t
     join data_table d on d.physical_name = t.tablename
       and t.schemaname = 'ws_' || replace(d.workspace_id::text, '-', '')
-    where d.status = 'active'
+    where d.status = 'active' and ${tablesIn}
       and not exists (
         select 1 from pg_policies p
         where p.schemaname = t.schemaname and p.tablename = t.tablename and ${role} = any (p.roles)
       )
     ) found group by schema, "table"
-  `.execute(owner);
-  if (old.rows.length === 0) return 0;
-  let done = 0;
-  await owner.transaction().execute(async (trx) => {
-    for (const { schema, table, legacy, missing } of old.rows) {
-      const hex = schema.slice(3);
-      const workspaceId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-      const row = await trx
-        .selectFrom("data_table")
-        .select(["id", "physical_name", "policy", "status"])
-        .where("workspace_id", "=", workspaceId)
-        .where("physical_name", "=", table)
-        .executeTakeFirst();
-      if (!row) continue;
-      const kept = row.policy as TablePolicy;
-      const asksWho =
-        kept.type === "owner" ||
-        (kept.type === "rules" &&
-          kept.rules.some((rule) => "is" in rule.when || "equals" in rule.when));
-      if (!legacy && !missing && !asksWho) continue;
-      // A retired table is read by nobody, and its policy may name a column that is gone.
-      // It is then left with none, which lets nothing through, and is given its policy
-      // again when the table comes back.
-      const policy = row.policy as TablePolicy;
-      const named =
-        policy.type === "owner"
-          ? [policy.column]
-          : policy.type === "rules"
-            ? policy.rules.flatMap((rule) => conditionOwnColumn(rule.when) ?? [])
-            : [];
-      const there = await trx
-        .selectFrom("data_column")
-        .select("name")
-        .where("table_id", "=", row.id)
-        .where("status", "=", "active")
-        .execute();
-      const whole = named.every((name) => there.some((column) => column.name === name));
-      if (whole) {
-        if (missing) {
-          await sql`alter table ${sql.id(schema, table)} enable row level security`.execute(trx);
+  `.execute(db)
+  ).rows;
+}
+
+/**
+ * Brings every row policy of a database up to how it is made now (`oldPolicies` says what is
+ * wrong), and takes away the functions of rules made before them (`oldRuleFunctions`). Run when
+ * a database is opened, and again in the background until nothing is left: after it, a policy
+ * trusts only the signed claim, names its workspace, and every table has one.
+ *
+ * Each table is done in a transaction of its own. Changing a policy locks its table for a
+ * moment, and reads of it wait for that: so no table waits for another to be done, and an
+ * upgrade waits at most `lockWaitMs` for a table another statement holds. A table still held
+ * after `UPGRADE_TRIES`, or not reached within `budgetMs`, is given to `onLeft` for the next try.
+ * One replica upgrades a database at a time: another that finds it under way is told `onHeld`,
+ * and does nothing.
+ */
+export async function upgradePolicies(
+  owner: Db,
+  role: string,
+  options: {
+    onLeft?: (schema: string, table: string) => void;
+    onHeld?: () => void;
+    /** Told of each table whose stored rules are not valid, and so admit no rows. */
+    refused?: (table: { workspaceId: string; name: string }, reason: string) => void;
+    lockWaitMs?: number;
+    budgetMs?: number;
+  } = {},
+): Promise<number> {
+  return owner.connection().execute(async (db) => {
+    const locked = await sql<{ ok: boolean }>`
+      select pg_try_advisory_lock(${UPGRADE_LOCK}) as ok
+    `.execute(db);
+    if (!locked.rows[0]?.ok) {
+      options.onHeld?.();
+      return 0;
+    }
+    try {
+      const deadline = Date.now() + (options.budgetMs ?? Number.POSITIVE_INFINITY);
+      const wait = options.lockWaitMs ?? UPGRADE_LOCK_WAIT_MS;
+      let done = 0;
+      let left = false;
+      for (const found of await oldPolicies(db, role)) {
+        if (left || Date.now() > deadline) {
+          left = true;
+          options.onLeft?.(found.schema, found.table);
+          continue;
         }
-        await setPolicy(trx, role, schema, row, policy);
-      } else if (missing) {
-        // Nothing to drop, and no policy that could be made: it is left as it is.
-        continue;
-      } else {
-        const target = sql.id(schema, table);
-        for (const name of POLICY_NAMES) {
-          await sql`drop policy if exists ${sql.id(name)} on ${target}`.execute(trx);
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            const changed = await db.transaction().execute(async (trx) => {
+              await sql`select set_config('lock_timeout', ${`${wait}ms`}, true)`.execute(trx);
+              return upgradeTable(trx, role, found, options.refused);
+            });
+            if (changed) done += 1;
+            break;
+          } catch (error) {
+            // Another statement holds the table: it is let go, and tried again a moment later.
+            if ((error as { code?: string }).code !== "55P03") throw error;
+            const pause = wait * attempt;
+            if (attempt >= UPGRADE_TRIES || Date.now() + pause > deadline) {
+              options.onLeft?.(found.schema, found.table);
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, pause));
+          }
         }
       }
-      done += 1;
+      if (!(await oldRuleFunctions(db, role, wait))) options.onLeft?.("", "functions of rules");
+      return done;
+    } finally {
+      await sql`select pg_advisory_unlock(${UPGRADE_LOCK})`.execute(db);
     }
   });
-  return done;
+}
+
+/**
+ * Brings the policies of one workspace's tables up to how they are made now, in a deploy's
+ * transaction: a table the upgrade left because it was in use is taken at the workspace's next
+ * deploy, which waits for it as it waits for any table it changes.
+ */
+export async function upgradeWorkspacePolicies(trx: Trx, role: string, workspaceId: string) {
+  const schema = workspaceSchema(workspaceId);
+  for (const found of await oldPolicies(trx, role, schema)) await upgradeTable(trx, role, found);
+  await dropOldRuleFunctions(trx, role, schema);
+}
+
+/**
+ * Takes away the functions that rules which follow a reference called before they checked the
+ * workspace (decision 0032): one a rule still calls is made again with its table's policy, and
+ * one no rule calls any more is dropped. One still called by a table the upgrade could not reach
+ * yet is kept from the data role, which then reads nothing of that table until it is upgraded.
+ */
+async function oldRuleFunctions(db: Db, role: string, lockWaitMs: number): Promise<boolean> {
+  try {
+    await db.transaction().execute(async (trx) => {
+      await sql`select set_config('lock_timeout', ${`${lockWaitMs}ms`}, true)`.execute(trx);
+      await dropOldRuleFunctions(trx, role);
+    });
+    return true;
+  } catch (error) {
+    // Something holds one of them: they are taken at the next try.
+    if ((error as { code?: string }).code === "55P03") return false;
+    throw error;
+  }
+}
+
+async function dropOldRuleFunctions(trx: Trx, role: string, schema?: string) {
+  const old = await sql<{ schema: string; name: string }>`
+    select n.nspname as schema, p.proname as name
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where ${schema ? sql`n.nspname = ${schema}` : sql`n.nspname ~ '^ws_[0-9a-f]{32}$'`}
+      and p.proname like 'rr\_%' and p.pronargs = 0
+      and p.prosrc not like ${`%${IN_WORKSPACE_BODY}%`}
+  `.execute(trx);
+  for (const { schema: in_, name } of old.rows) {
+    const fn = sql.id(in_, name);
+    await sql`savepoint vx_rule_function`.execute(trx);
+    try {
+      await sql`drop function ${fn}()`.execute(trx);
+      await sql`release savepoint vx_rule_function`.execute(trx);
+    } catch (error) {
+      await sql`rollback to savepoint vx_rule_function`.execute(trx);
+      // A policy of a table not yet upgraded still calls it.
+      if ((error as { code?: string }).code !== "2BP01") throw error;
+      await sql`revoke all on function ${fn}() from public, ${sql.id(role)}`.execute(trx);
+    }
+  }
+}
+
+/** Compiles one table's policy again, in the transaction given. False when it was left as it is. */
+async function upgradeTable(
+  trx: Trx,
+  role: string,
+  found: OldPolicies,
+  refused: (table: { workspaceId: string; name: string }, reason: string) => void = () => {},
+): Promise<boolean> {
+  const { schema, table, legacy, missing, unplaced } = found;
+  const hex = schema.slice(3);
+  const workspaceId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  const target = sql.id(schema, table);
+  const dropAll = async () => {
+    for (const name of POLICY_NAMES) {
+      await sql`drop policy if exists ${sql.id(name)} on ${target}`.execute(trx);
+    }
+  };
+  const row = await trx
+    .selectFrom("data_table")
+    .select(["id", "name", "physical_name", "policy", "status"])
+    .where("workspace_id", "=", workspaceId)
+    .where("physical_name", "=", table)
+    .executeTakeFirst();
+  if (!row) {
+    // A table the catalog does not know has no policy that could be made: it is left with
+    // none, which lets nothing through.
+    await sql`alter table ${target} enable row level security`.execute(trx);
+    await dropAll();
+    return true;
+  }
+  // Rules stored before they were checked, and that a check now refuses, are not compiled:
+  // the table admits no rows until a deploy gives it rules that are valid. The other
+  // tables of the store go on as they are.
+  const problem = storedRuleProblem(row.policy);
+  if (problem !== undefined) {
+    await dropAll();
+    await sql`alter table ${target} enable row level security`.execute(trx);
+    await sql`create policy rows on ${target} for all to ${sql.id(role)} using (false) with check (false)`.execute(
+      trx,
+    );
+    refused(
+      { workspaceId, name: row.name },
+      `Its stored row rules are not valid (${problem}), so it admits no rows. Deploy the table with valid rules to replace them.`,
+    );
+    return true;
+  }
+  const kept = row.policy as TablePolicy;
+  const asksWho =
+    kept.type === "owner" ||
+    (kept.type === "rules" &&
+      kept.rules.some((rule) => "is" in rule.when || "equals" in rule.when));
+  if (!legacy && !missing && !unplaced && !asksWho) return false;
+  // A retired table is read by nobody, and its policy may name a column that is gone.
+  // It is then left with none, which lets nothing through, and is given its policy
+  // again when the table comes back.
+  const policy = row.policy as TablePolicy;
+  const named =
+    policy.type === "owner"
+      ? [policy.column]
+      : policy.type === "rules"
+        ? policy.rules.flatMap((rule) => conditionOwnColumn(rule.when) ?? [])
+        : [];
+  const there = await trx
+    .selectFrom("data_column")
+    .select("name")
+    .where("table_id", "=", row.id)
+    .where("status", "=", "active")
+    .execute();
+  const whole = named.every((name) => there.some((column) => column.name === name));
+  if (whole) {
+    if (missing) await sql`alter table ${target} enable row level security`.execute(trx);
+    await setPolicy(trx, role, schema, row, policy);
+  } else if (missing) {
+    // Nothing to drop, and no policy that could be made: it is left as it is.
+    return false;
+  } else {
+    await dropAll();
+  }
+  return true;
 }
 
 /** Makes a table's indexes the ones its definition lists. Only indexes the platform made are touched. */

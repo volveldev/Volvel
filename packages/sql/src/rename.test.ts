@@ -32,11 +32,29 @@ describe("renameTables", () => {
   });
 
   test("leaves a name the query defines, and a table that did not move", async () => {
-    const text =
-      'with "inventory/stock" as (select 1 as item) select * from "inventory/stock", pets';
-    const { sql, renamed } = await renameTables(text, moved);
+    // A name a WITH defines is a plain name, as a table's path may be.
+    const text = "with orders as (select 1 as item) select * from orders, pets";
+    const { sql, renamed } = await renameTables(
+      text,
+      new Map([...moved, ["orders", "shop/orders"]]),
+    );
     expect(sql).toBe(text);
     expect(renamed).toEqual([]);
+  });
+
+  test("renames every read of a long query, each at its own line", async () => {
+    const lines = ["select 1 as n from"];
+    for (let i = 0; i < 300; i += 1) lines.push(`${i ? ", " : ""}"inventory/stock" a${i}`);
+    const { sql, renamed } = await renameTables(lines.join("\n"), moved);
+    expect(renamed).toHaveLength(300);
+    expect(renamed[299]).toEqual({
+      line: 301,
+      column: 3,
+      from: "inventory/stock",
+      to: "stock/stock",
+    });
+    expect(sql.split("\n")[301 - 1]).toBe(', "stock/stock" a299');
+    expect(sql).not.toContain("inventory/stock");
   });
 
   test("quotes a bare name it renames", async () => {

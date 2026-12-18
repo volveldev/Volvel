@@ -693,9 +693,7 @@ export interface ViewSize {
 
 /** What raising an event gives. Checked by the host against the event's declaration. */
 export type EventPayload =
-  | { record: string }
-  | { group: Readonly<Record<string, unknown>> }
-  | Record<string, never>;
+  { record: string } | { group: Readonly<Record<string, unknown>> } | Record<string, never>;
 
 /**
  * How running an action went. `fields` says what was wrong with what was typed,

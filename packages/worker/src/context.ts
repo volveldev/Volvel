@@ -325,40 +325,64 @@ export function buildContext({
   };
 }
 
+/** What a run's code may read through its worker, by the first part of the path. */
+const RUN_READS = [
+  "connections",
+  "connection-group-members",
+  "connection-groups",
+  "secrets",
+  "variables",
+  "files",
+];
+/** What it may write: each is the whole of the path after the run's own. */
+const RUN_WRITES = ["data", "files", "events", "tags"];
+
 /**
- * The calls a runner may ask its worker to make: reads and writes of its own
- * run's connections, secrets, variables, data, files and events. Never its
- * heartbeat, logs or result, which only the worker reports, and never another run.
+ * The path the worker sends for a call a runner asks it to make, or undefined when the call is
+ * not one the runner's own run may make: reads and writes of its own run's connections, secrets,
+ * variables, data, files and events. Never its heartbeat, logs or result, which only the worker
+ * reports, and never another run.
+ *
+ * Each name in the path is one path segment. The worker builds the address itself, from the
+ * run's own and those names, each encoded whole. A name is not empty, `.` or `..`, and holds no
+ * control character or `\`.
  */
-export function allowedCall(job: Job, method: string, path: string): boolean {
-  const own = `/runs/${job.runId}/`;
-  if (!path.startsWith(own)) return false;
-  const rest = path.slice(own.length).split("?")[0] as string;
-  // A URL folds `..`, `%2e%2e` and, for http, `\` into a path elsewhere. None is allowed.
-  if (rest.includes("\\")) return false;
+export function ownCall(job: Job, method: string, path: string): string | undefined {
+  const own = `/runs/${encodeURIComponent(job.runId)}/`;
+  if (typeof path !== "string" || !path.startsWith(own)) return undefined;
+  const at = path.indexOf("?");
+  const rest = at === -1 ? path.slice(own.length) : path.slice(own.length, at);
+  const names: string[] = [];
   for (const segment of rest.split("/")) {
-    let decoded: string;
+    let name: string;
     try {
-      decoded = decodeURIComponent(segment);
+      name = decodeURIComponent(segment);
     } catch {
-      return false;
+      return undefined;
     }
-    // An encoded slash stays encoded in a URL; only the dot segments move it.
-    if (decoded === "." || decoded === "..") return false;
+    if (name === "" || name === "." || name === ".." || /[\p{Cc}\\]/u.test(name)) {
+      return undefined;
+    }
+    names.push(name);
   }
-  const [first] = rest.split("/");
+  const [first] = names;
   // A model's code reads: it stores no files and publishes no events (decision 0017 §3).
-  if (job.model && (first === "files" || first === "events")) return false;
+  if (job.model && (first === "files" || first === "events")) return undefined;
   if (method === "GET") {
-    return [
-      "connections",
-      "connection-group-members",
-      "connection-groups",
-      "secrets",
-      "variables",
-      "files",
-    ].includes(first as string);
+    if (!RUN_READS.includes(first as string)) return undefined;
+  } else if (method === "POST") {
+    if (names.length !== 1 || !RUN_WRITES.includes(first as string)) return undefined;
+  } else {
+    return undefined;
   }
-  if (method === "POST") return ["data", "files", "events", "tags"].includes(rest);
-  return false;
+  const built = `${own}${names.map(encodeURIComponent).join("/")}`;
+  // The address sent is the one built here, as a URL reads it.
+  if (new URL(built, "http://worker.invalid").pathname !== built) return undefined;
+  const query = at === -1 ? "" : new URLSearchParams(path.slice(at + 1)).toString();
+  return query ? `${built}?${query}` : built;
+}
+
+/** Whether a runner may ask its worker to make this call. See `ownCall`. */
+export function allowedCall(job: Job, method: string, path: string): boolean {
+  return ownCall(job, method, path) !== undefined;
 }

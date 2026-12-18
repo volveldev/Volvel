@@ -12,7 +12,7 @@
  * committed snapshot is on, one statement for the rows, bounded by a high mark read first; else
  * read committed, which the run record says. The reader never changes the database's settings.
  */
-import { connect as netConnect, type Socket } from "node:net";
+import { checkedConnector } from "@volvel/manifest/addresses";
 import {
   momentToWall,
   type SourceTypeAnswer,
@@ -108,7 +108,7 @@ export function openSqlServerReader(
   source: ServedSqlServer,
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
-  const { lookup, refuseLiteral } = sourceGuard(source.host, options.allowance);
+  const { check, refuseHost } = sourceGuard(source.host, options.allowance);
   const words = sourceWords(path, source, options.allowance);
   const schema = source.schema;
   const from = (table: string) => `${sqlserverName(schema)}.${sqlserverName(table)}`;
@@ -119,14 +119,21 @@ export function openSqlServerReader(
 
   const open = (): Promise<Connection> => {
     opening ??= (async () => {
-      refuseLiteral?.();
+      refuseHost();
       // The worker's own Azure identity is asked for its token first: a host with none is said
       // as that, not as a refused sign-in (decision 0025 §6).
       return sqlserverSignIn(source.signIn, options.allowance);
     })()
       .then((authentication) => connect(authentication))
       .then(async (made) => {
-        await batch(made, `set lock_timeout ${LOCK_MS}; set deadlock_priority low;`);
+        try {
+          await batch(made, `set lock_timeout ${LOCK_MS}; set deadlock_priority low;`);
+        } catch (error) {
+          // A connection whose session the server refuses is closed, never read from.
+          connection = undefined;
+          made.close();
+          throw error;
+        }
         return made;
       })
       .catch((error: unknown) => {
@@ -152,23 +159,9 @@ export function openSqlServerReader(
           connectTimeout: CONNECT_MS,
           requestTimeout: SOURCE_STATEMENT_MS,
           useUTC: true,
-          ...(lookup
-            ? {
-                // The socket is made here, so the guard's lookup decides where it goes.
-                connector: ((at?: { host: string; port: number }) =>
-                  new Promise<Socket>((done, fail) => {
-                    const socket = netConnect({
-                      ...(at ?? { host: source.host, port: source.port }),
-                      lookup,
-                    });
-                    socket.once("connect", () => {
-                      socket.removeAllListeners("error");
-                      done(socket);
-                    });
-                    socket.once("error", fail);
-                  })) as () => Promise<Socket>,
-              }
-            : {}),
+          // The socket is made here, so every server it goes to is checked: the host, and the
+          // one a login answered with a routing token sends it on to.
+          ...(check ? { connector: checkedConnector(source, check) } : {}),
         },
       });
       // A source that closes the connection must not take the task's process down. Its debug

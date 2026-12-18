@@ -6,11 +6,13 @@ import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
+import { callerKey } from "../kernel/execution/runs.js";
 import {
+  checkedSchedule,
   mergedNextRuns,
   NEXT_RUNS_MOST,
   type ScheduleConfig,
-  scheduleProblem,
+  scheduleSeed,
 } from "../kernel/execution/triggers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -28,6 +30,7 @@ import {
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
+import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
   Id,
   iso,
@@ -411,16 +414,20 @@ const NEXT_RUNS_COUNT = 5;
  * A model's next runs from its registered schedules: each from the time it holds, then as the
  * scheduler goes on from there, so the first is the soonest a schedule holds.
  */
-function registeredNextRuns(rows: { next_fire_at: Date | null; config: unknown }[]): Date[] {
+function registeredNextRuns(
+  rows: { resource_id: string; node_id: string; next_fire_at: Date | null; config: unknown }[],
+): Date[] {
   const schedules = rows.flatMap((row) => {
-    const config = (
-      typeof row.config === "string" ? JSON.parse(row.config) : row.config
-    ) as Partial<ScheduleConfig> | null;
+    const config = (typeof row.config === "string" ? JSON.parse(row.config) : row.config) as
+      | (Partial<ScheduleConfig> & { key?: string })
+      | null;
     if (!row.next_fire_at || typeof config?.cron !== "string") return [];
     return [
       {
         cron: config.cron,
         ...(config.timezone ? { timezone: config.timezone } : {}),
+        // Its `H` as the scheduler fixes it.
+        seed: scheduleSeed(row.resource_id, config.key || row.node_id),
         from: row.next_fire_at,
       },
     ];
@@ -847,6 +854,12 @@ export const pipelineRoutes =
           });
         }
         let id = "";
+        // The caller's key, kept apart from everyone else's and from a schedule's own.
+        const idempotencyKey = callerKey(
+          "api",
+          ctx.principal.id ?? ctx.principal.type,
+          body.idempotencyKey,
+        );
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {
             workspaceId: params.w,
@@ -857,7 +870,7 @@ export const pipelineRoutes =
             trigger: { type: "manual" },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             from,
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey,
             ...(body.full ? { fullRefresh: true } : {}),
           });
           await audit({
@@ -1394,7 +1407,13 @@ export const pipelineRoutes =
         const schedules = await db
           .selectFrom("trigger_state")
           .innerJoin("resource", "resource.id", "trigger_state.resource_id")
-          .select(["resource.path", "trigger_state.next_fire_at", "trigger_state.config"])
+          .select([
+            "resource.path",
+            "trigger_state.resource_id",
+            "trigger_state.node_id",
+            "trigger_state.next_fire_at",
+            "trigger_state.config",
+          ])
           .where("trigger_state.workspace_id", "=", params.w)
           .where("trigger_state.target_kind", "=", "model")
           .where("trigger_state.type", "=", "schedule")
@@ -1523,7 +1542,8 @@ export const pipelineRoutes =
     app.post(
       `${base}/models/next-runs`,
       {
-        config: { access: access.workspace("model_run:read") },
+        // Asked for as the triggers are edited, as the schedule preview is.
+        config: { access: access.workspace("model_run:read"), rateLimit: PREVIEW_LIMIT },
         schema: {
           summary: "When a model's triggers, as they are being edited, would start it next",
           description:
@@ -1581,7 +1601,7 @@ export const pipelineRoutes =
             cron: trigger.cron ?? "",
             ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
           };
-          const problem = scheduleProblem(schedule);
+          const problem = checkedSchedule(schedule);
           if (problem) problems.push({ index, message: problem });
           else schedules.push(schedule);
         });
@@ -1756,7 +1776,8 @@ export const pipelineRoutes =
           summary: "Resume a model, or a folder",
           description:
             "Lets its schedule and inputs changed start it again. A folder's pause and a " +
-            "model's own are separate: resuming one leaves the other.",
+            "model's own are separate: resuming one leaves the other. Answers 404 when there is " +
+            "no pause at the path.",
           tags: ["pipelines"],
           params: Type.Object({ t: Id, w: Id, "*": Type.String({ minLength: 1 }) }),
           response: { 204: NoContent },
@@ -1772,10 +1793,7 @@ export const pipelineRoutes =
             .where("path", "=", path)
             .where("node_id", "=", "")
             .executeTakeFirst();
-          if (Number(gone.numDeletedRows) === 0) {
-            ctx.mutated = true;
-            return;
-          }
+          if (Number(gone.numDeletedRows) === 0) throw notFound(`A pause on "${path}"`);
           await audit({
             action: "model.resumed",
             targetType: "model",

@@ -69,9 +69,9 @@ export function parseColor(input: string): Rgba | undefined {
   const named = NAMED.get(color);
   if (named) return fromHex(named);
   if (color.startsWith("#")) return fromHex(color.slice(1));
-  const fn = /^(rgba?|hsla?)\(\s*([^)]*)\)$/.exec(color);
+  const fn = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(color);
   if (!fn) return undefined;
-  const parts = (fn[2] as string).split(/\s*[,/]\s*|\s+/).filter(Boolean);
+  const parts = (fn[2] as string).split(/[\s,/]+/).filter(Boolean);
   if (parts.length < 3 || parts.length > 4) return undefined;
   const alpha = parts[3] === undefined ? 1 : amount(parts[3], 1);
   if (alpha === undefined) return undefined;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { type Kysely, type PlatformSchema, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -470,6 +471,15 @@ describe("what a query cannot do, tried against the database", () => {
     expect(slow.body.code).toBe("too_slow");
   }, 60_000);
 
+  test("a query runs as the text that was checked: a name that holds SQL is refused", async () => {
+    for (const text of [
+      `with "a AS (SELECT 1 AS z) SELECT z::text FROM a /*" as (select 1 as item) select '*/ --'`,
+      `select 1 as n from "lending/loans" window "w AS ()) vx_q, (SELECT 2) s offset 0 limit 1) a) b--" as ()`,
+    ]) {
+      expect(await refusedFor(alice, text)).toMatch(/is written with lower-case letters/);
+    }
+  });
+
   test("were a query to get past the reading of it, the database still holds", async () => {
     // What the route would never send, sent straight to the database as the role queries run as.
     const store = await t.kernel.data.forTenant(tenant);
@@ -503,24 +513,30 @@ describe("what a query cannot do, tried against the database", () => {
         })
       ).rows[0]?.n,
     ).toBe("0");
-    // A signed claim is Dave, and gives Dave's rows.
-    const signed = store.sign(
-      JSON.stringify({
-        principal: dave.id,
-        all: false,
-        groups: [],
-        attrs: {},
-        exp: Math.floor(Date.now() / 1000) + 60,
-      }),
-    );
-    expect(
+    // A signed claim is Dave in this workspace, and gives Dave's rows.
+    const claimOf = (place: object) =>
+      store.sign(
+        JSON.stringify({
+          ...place,
+          principal: dave.id,
+          all: false,
+          groups: [],
+          attrs: {},
+          exp: Math.floor(Date.now() / 1000) + 60,
+        }),
+      );
+    const counted = async (claim: string) =>
       (
         await asRole(async (trx) => {
-          await sql`select set_config('app.claim', ${signed}, true)`.execute(trx);
+          await sql`select set_config('app.claim', ${claim}, true)`.execute(trx);
           return sql<{ n: string }>`select count(*) as n from ${view}`.execute(trx);
         })
-      ).rows[0]?.n,
-    ).toBe("2");
+      ).rows[0]?.n;
+    const signed = claimOf({ tenant, workspace: dev });
+    expect(await counted(signed)).toBe("2");
+    // The same person, signed for no workspace or for another one, is given no row here.
+    expect(await counted(claimOf({}))).toBe("0");
+    expect(await counted(claimOf({ tenant, workspace: randomUUID() }))).toBe("0");
     // Changed after signing, or out of date, it is refused.
     const widened = signed.replace('"all":false', '"all":true');
     const old = store.sign(JSON.stringify({ principal: dave.id, all: true, exp: 1 }));

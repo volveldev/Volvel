@@ -537,6 +537,8 @@ describe("a folder of pages served as a docs app", () => {
     expect(feed.status).toBe(200);
     expect(feed.headers["content-type"]).toContain("application/rss+xml");
     expect(feed.headers["x-content-type-options"]).toBe("nosniff");
+    // Opened in a browser, the feed has no origin and runs nothing.
+    expect(feed.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
     expect(feed.body.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
     // Whole addresses, newest first, and what is in a title does not break the document.
     expect(feed.body).toContain(

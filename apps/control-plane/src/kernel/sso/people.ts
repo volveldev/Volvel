@@ -9,6 +9,7 @@ import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import {
   endSignInsOnFirstTie,
+  holdAccount,
   holdsAnyPlace,
   markProved,
   startOverIfUnproved,
@@ -379,6 +380,7 @@ async function ensureTenantMember(
       "The member exists but does not belong to this tenant, and the provider does not add people on first sign-in.",
     );
   }
+  await holdAccount(trx, memberId);
   const hadAPlace = await holdsAnyPlace(trx, memberId);
   await trx
     .insertInto("tenant_member")
@@ -421,6 +423,7 @@ export async function giveRole(
     .where("principal_id", "=", memberId)
     .where("role_id", "=", role.id);
   if (await held.executeTakeFirst()) return;
+  await holdAccount(trx, memberId);
   const id = newId();
   await trx
     .insertInto("binding")
@@ -457,10 +460,44 @@ export async function syncGroups(
   sent: string[],
 ): Promise<{ added: string[]; removed: string[] }> {
   const forMembers = principalType === "member";
+  // A provider reaches only its own tenant: its end users, and the groups the tenant has.
+  if (!forMembers) {
+    const own =
+      provider.tenantId !== null &&
+      (await trx
+        .selectFrom("end_user")
+        .select("id")
+        .where("id", "=", principalId)
+        .where("tenant_id", "=", provider.tenantId)
+        .executeTakeFirst());
+    if (!own) return { added: [], removed: [] };
+  }
   const maps = await trx
     .selectFrom("identity_group_map")
     .select(["claim_value", "member_group_id", "end_user_group_id"])
     .where("provider_id", "=", provider.id)
+    .where((eb) =>
+      provider.tenantId === null
+        ? eb.val(true)
+        : eb.or([
+            eb(
+              "member_group_id",
+              "in",
+              eb
+                .selectFrom("principal_group")
+                .select("id")
+                .where("tenant_id", "=", provider.tenantId),
+            ),
+            eb(
+              "end_user_group_id",
+              "in",
+              eb
+                .selectFrom("end_user_group")
+                .select("id")
+                .where("tenant_id", "=", provider.tenantId),
+            ),
+          ]),
+    )
     .execute();
   const groupOf = (map: (typeof maps)[number]) =>
     (forMembers ? map.member_group_id : map.end_user_group_id) as string | null;
@@ -562,6 +599,7 @@ async function setAttributes(
     .updateTable("end_user")
     .set({ attributes: JSON.stringify(after), updated_at: new Date() })
     .where("id", "=", userId)
+    .where("tenant_id", "=", provider.tenantId as string)
     .execute();
 }
 

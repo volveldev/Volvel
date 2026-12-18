@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { type Bundle, bundleDigest } from "@volvel/manifest";
 import { afterEach, describe, expect, it } from "vitest";
-import { allowedCall, type Job } from "./context.js";
+import { allowedCall, type Job, ownCall } from "./context.js";
 import { type MachineProbe, procProbe } from "./machine.js";
 import { Worker } from "./worker.js";
 
@@ -99,6 +99,43 @@ export const __vx_describe = (entry) =>
     });
     process.send({ t: "call", id: 999, method: "GET", path: "/secrets/api-key" });
   });
+
+/** Asks its worker, as its process may, for each path it is given, and says what each answered. */
+export const wanderer = {
+  async execute(input, ctx) {
+    const answers = [];
+    let next = 5000;
+    for (const template of input.paths) {
+      const id = (next += 1);
+      const path = template.replaceAll("OWN", ctx.run.id);
+      answers.push(
+        await new Promise((resolve) => {
+          const heard = (message) => {
+            if (message.t !== "reply" || message.id !== id) return;
+            process.off("message", heard);
+            resolve({ path, error: message.error ?? null });
+          };
+          process.on("message", heard);
+          process.send({ t: "call", id, method: "GET", path });
+        }),
+      );
+    }
+    answers.push({ variable: await ctx.variable(".\t./.\t./" + input.other + "/secrets/api-key").catch((error) => error.message) });
+    return answers;
+  },
+};
+
+/** Asks its worker for a landing call there is no such thing as, and says what it answered. */
+export const oddLanding = {
+  async execute() {
+    return await new Promise((resolve) => {
+      process.on("message", (message) => {
+        if (message.t === "landed" && message.id === 77) resolve(message.reply);
+      });
+      process.send({ t: "land", id: 77, call: { op: "drop-everything" } });
+    });
+  },
+};
 
 /** Reaches the control plane through its context. */
 export const caller = {
@@ -469,6 +506,150 @@ describe("a process per attempt", () => {
     expect(state.requests).toContain(`GET /runs/${runId}/secrets/api-key?attempt=1`);
     const event = state.bodies[state.requests.indexOf(`POST /runs/${runId}/events`)];
     expect(event).toEqual({ attempt: 1, event: "did.it", payload: { secret: "s3cret" } });
+  });
+});
+
+describe("a script's call reaches only its own run", () => {
+  const job = { runId: "r1" } as Job;
+  const away = [
+    "/runs/r1/secrets/.\t./.\t./r2/secrets/key",
+    "/runs/r1/secrets/.\r./.\n./r2/secrets/key",
+    "/runs/r1/secrets/\t../\n../r2/secrets/key",
+    "/runs/r1/secrets/..\r/..\n/r2/secrets/key",
+    "/runs/r1/secrets/.%09./.%0A./r2/secrets/key",
+    "/runs/r1/secrets/%2e%2e/%2E%2E/r2/secrets/key",
+    "/runs/r1/secrets/.%2e/%2e./r2/secrets/key",
+    "/runs/r1/secrets/../../r2/secrets/key",
+    "/runs/r1/secrets/./key",
+    "/runs/r1/variables/a/./../../../r2/secrets/key",
+    "/runs/r1/connections//r2",
+    "/runs/r1/secrets/key\u0000",
+  ];
+  it.each(away)("%j is refused", (path) => {
+    expect(ownCall(job, "GET", path)).toBeUndefined();
+  });
+  it("whatever the path a script asks for, what is sent stays under its own run", () => {
+    const names = ["key", "a b", "%2e%2e", "a%2Fb", "ü", "x?y", "#", ";", "'", "~"];
+    for (const name of names) {
+      for (const kind of ["secrets", "variables", "connections"]) {
+        const sent = ownCall(job, "GET", `/runs/r1/${kind}/${encodeURIComponent(name)}?attempt=1`);
+        expect(sent, name).toBeDefined();
+        const url = new URL(sent as string, "http://control.invalid/api/v1/worker/");
+        expect(url.pathname.startsWith(`/runs/r1/${kind}/`), sent).toBe(true);
+        expect(decodeURIComponent(url.pathname.split("/").at(-1) as string)).toBe(name);
+      }
+    }
+    expect(ownCall(job, "GET", "/runs/r1/variables/clinic/fees?attempt=1")).toBe(
+      "/runs/r1/variables/clinic/fees?attempt=1",
+    );
+  });
+  it("a script's process that asks for another run's path is refused, and nothing reaches the other run", async () => {
+    const other = randomUUID();
+    const state = await platform([
+      {
+        entry: "wanderer",
+        input: {
+          other,
+          paths: [
+            `/runs/OWN/secrets/.\t./.\t./${other}/secrets/api-key`,
+            `/runs/OWN/secrets/.\r./.\n./${other}/secrets/api-key`,
+            `/runs/OWN/secrets/%2e%2e/%2e%2e/${other}/secrets/api-key`,
+            `/runs/OWN/secrets/../../${other}/secrets/api-key`,
+          ],
+        },
+      },
+    ]);
+    await work(state, () => state.ended.length === 1);
+    const [runId] = state.runIds;
+    expect(state.ended[0]?.kind).toBe("complete");
+    expect(state.requests.filter((request) => request.includes(other))).toEqual([]);
+    const answers = state.ended[0]?.body.output as { error?: string | null }[];
+    for (const answer of answers.slice(0, 4)) {
+      expect(answer.error).toBe("This call is not open to a script.");
+    }
+    for (const request of state.requests) {
+      const path = request.split(" ")[1] as string;
+      if (path === "/claim" || path.startsWith("/bundles/")) continue;
+      expect(path.startsWith(`/runs/${runId}/`), request).toBe(true);
+    }
+  });
+});
+
+describe("a script's landing call the worker has no answer for", () => {
+  it("is refused, and the worker carries on", async () => {
+    const state = await platform([{ entry: "oddLanding" }, { entry: "caller" }]);
+    await work(state, () => state.ended.length === 2);
+    expect(state.ended[0]).toMatchObject({
+      kind: "complete",
+      body: {
+        output: { ok: false, message: expect.stringContaining("open, chunk, commit or abort") },
+      },
+    });
+    expect(state.ended[1]).toMatchObject({
+      kind: "complete",
+      body: { output: { secret: "s3cret" } },
+    });
+  });
+});
+
+describe("whatever names a call holds, what the worker sends stays under the run's own address", () => {
+  it("for many random paths", () => {
+    const job = { runId: "0d9b7a52-5b7e-4e43-9a0c-6a1f6c3e8b11" } as Job;
+    const own = `/api/v1/worker/runs/${job.runId}/`;
+    const pieces = [
+      ".",
+      "..",
+      "%2e",
+      "%2E",
+      "%2f",
+      "%5c",
+      "\\",
+      "/",
+      "\t",
+      "\n",
+      "\r",
+      "\u0000",
+      "\u007f",
+      "\u0085",
+      " ",
+      "?",
+      "#",
+      "%",
+      "%25",
+      "a",
+      "b",
+      "ü",
+      "runs",
+      "r2",
+      "%09",
+      "%0a",
+      "~",
+      "'",
+    ];
+    let seed = 42;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    let sent = 0;
+    for (let i = 0; i < 20000; i += 1) {
+      const segments: string[] = [];
+      for (let k = 0; k < 1 + random(6); k += 1) {
+        let segment = "";
+        for (let j = 0; j < 1 + random(3); j += 1) segment += pieces[random(pieces.length)];
+        segments.push(segment);
+      }
+      const kind = ["secrets", "variables", "connections", "connection-group-members", "files"][
+        random(5)
+      ];
+      const path = `/runs/${job.runId}/${kind}/${segments.join("/")}`;
+      const built = ownCall(job, "GET", path);
+      if (built === undefined) continue;
+      sent += 1;
+      const url = new URL(`http://control.invalid/api/v1/worker${built}`);
+      expect(url.pathname.startsWith(`${own}${kind}/`), JSON.stringify(path)).toBe(true);
+    }
+    expect(sent).toBeGreaterThan(100);
   });
 });
 

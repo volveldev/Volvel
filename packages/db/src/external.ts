@@ -1,4 +1,4 @@
-import { type LookupFunction, Socket } from "node:net";
+import type { Socket } from "node:net";
 import { Kysely, PostgresDialect } from "kysely";
 import pg from "pg";
 import { surviveLostConnections } from "./lost-connection.js";
@@ -12,26 +12,11 @@ export interface ExternalPostgres {
   /** Connect over TLS and check the server's certificate. */
   ssl?: boolean | undefined;
   /**
-   * Resolves the host when the connection is made. A lookup that refuses an
-   * address stops the connection to it: the address checked is the one used.
+   * Makes each connection's socket. The caller's maker judges every address the connection uses,
+   * when it is made, so the address checked is the one used; with it, the connection is only ever
+   * TCP, never a Unix socket.
    */
-  lookup?: LookupFunction | undefined;
-}
-
-/** A socket that resolves the host it is told to connect to with `lookup`. */
-function socketWith(lookup: LookupFunction) {
-  return () => {
-    const socket = new Socket();
-    const connect = socket.connect.bind(socket) as (...args: unknown[]) => Socket;
-    // pg connects with (port, host). The lookup goes in as an option of the same call.
-    (socket as unknown as { connect: (...args: unknown[]) => Socket }).connect = (
-      ...args: unknown[]
-    ) =>
-      typeof args[0] === "number" && typeof args[1] === "string"
-        ? connect({ port: args[0], host: args[1], lookup })
-        : connect(...args);
-    return socket;
-  };
+  stream?: (() => Socket) | undefined;
 }
 
 /**
@@ -53,7 +38,7 @@ export function openExternalPostgres(config: ExternalPostgres): Kysely<any> {
     connectionTimeoutMillis: 5_000,
     options: "-c statement_timeout=15000 -c TimeZone=UTC",
     application_name: "volvel",
-    ...(config.lookup ? { stream: socketWith(config.lookup) } : {}),
+    ...(config.stream ? { stream: config.stream } : {}),
   });
   // An idle connection the source closes must not take the control plane down.
   pool.on("error", () => {});

@@ -134,3 +134,12 @@ describe("a refusal counts each mistake once, by its kind", () => {
     expect(refusedCount(flows)).toBe("1 type error and 1 other error");
   });
 });
+
+test("a long refusal is read in under 500 ms", () => {
+  const message = `/body/nodes/total/values/sum x${" ".repeat(200_000)}y`;
+  const start = performance.now();
+  const { flows } = splitRefusal([{ path: "orders/handle (flow)", message }]);
+  expect(performance.now() - start).toBeLessThan(500);
+  expect(flows[0]?.typed).toBe(false);
+  expect(flows[0]?.node).toBe("total");
+});

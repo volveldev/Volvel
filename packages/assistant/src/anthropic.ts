@@ -17,6 +17,7 @@ import {
   type LanguageModelV4StreamPart,
   type SharedV4ProviderOptions,
 } from "@ai-sdk/provider";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type {
   AdapterOptions,
   ModelAdapterDefinition,
@@ -260,7 +261,7 @@ export const anthropicThinking = (level: Thinking, model: string): ThinkingOptio
   takesAdaptiveThinking(model) ? { providerOptions: { anthropic: { effort: EFFORT[level] } } } : {};
 
 const base = (options: AdapterOptions) =>
-  (options.baseURL ?? ANTHROPIC_BASE_URL).replace(/\/+$/, "");
+  trimTrailingSlashes(options.baseURL ?? ANTHROPIC_BASE_URL);
 
 interface ModelsPage {
   data?: { id?: unknown; display_name?: unknown }[];

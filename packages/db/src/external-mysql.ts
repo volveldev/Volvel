@@ -1,6 +1,6 @@
-import { type LookupFunction, connect as netConnect } from "node:net";
+import type { Socket } from "node:net";
 import { Kysely, MysqlDialect, type MysqlPool } from "kysely";
-import type { PoolOptions, TypeCastField } from "mysql2";
+import type { Pool, PoolConnection, PoolOptions, TypeCastField } from "mysql2";
 
 export interface ExternalMysql {
   host: string;
@@ -12,10 +12,53 @@ export interface ExternalMysql {
   /** Always encrypted: `verify` checks the server's certificate, `encrypt` does not. */
   tls: "verify" | "encrypt";
   /**
-   * Resolves the host when the connection is made. A lookup that refuses an address stops the
-   * connection to it: the address checked is the one used.
+   * Makes each connection's socket. The caller's maker judges every address the connection uses,
+   * when it is made, so the address checked is the one used.
    */
-  lookup?: LookupFunction | undefined;
+  stream?: (() => Socket) | undefined;
+}
+
+/**
+ * The session every connection reads in: UTC, read-only, statements cut off after fifteen
+ * seconds. MySQL's names first; MariaDB's older ones (`tx_read_only`, `max_statement_time` in
+ * seconds) when the server has no variable of the first name.
+ */
+const SESSION = [
+  "set session time_zone = '+00:00', session transaction_read_only = on, session max_execution_time = 15000",
+  "set session time_zone = '+00:00', session tx_read_only = 1, session max_statement_time = 15",
+];
+
+/** MySQL's error for a variable the server does not have. */
+const UNKNOWN_SYSTEM_VARIABLE = 1193;
+
+/**
+ * Gives a pool's connections out only once their session is set: a connection whose settings
+ * the server refuses is closed and never used, and the refusal is what the caller gets.
+ */
+function settled(pool: Pool): MysqlPool {
+  const set = new WeakSet<PoolConnection>();
+  const apply = (connection: PoolConnection, at: number, done: (error: unknown) => void) =>
+    connection.query(SESSION[at] as string, (error: { errno?: number } | null) => {
+      if (error && error.errno === UNKNOWN_SYSTEM_VARIABLE && at + 1 < SESSION.length) {
+        apply(connection, at + 1, done);
+      } else done(error);
+    });
+  return {
+    getConnection(callback) {
+      pool.getConnection((error, connection) => {
+        if (error || set.has(connection)) return callback(error, connection);
+        apply(connection, 0, (failed) => {
+          if (failed) {
+            connection.destroy();
+            return callback(failed, undefined as never);
+          }
+          set.add(connection);
+          callback(null, connection);
+        });
+      });
+    },
+    end: (callback) => pool.end(callback),
+  } as MysqlPool;
 }
 
 /** A day, month or year of 0: MySQL's zero date, which no moment is. */
@@ -88,23 +131,14 @@ export function openExternalMysql(config: ExternalMysql): Kysely<any> {
           charset: "utf8mb4",
           connectAttributes: { program_name: "volvel" },
           typeCast,
-          ...(config.lookup
-            ? {
-                stream: () =>
-                  netConnect({ host: config.host, port: config.port, lookup: config.lookup }),
-              }
-            : {}),
+          ...(config.stream ? { stream: config.stream } : {}),
         };
         const pool = mysql.createPool(options);
         pool.on("connection", (connection) => {
           // A connection the source closes must not take the control plane down.
           connection.on("error", () => {});
-          connection.query(
-            "set session time_zone = '+00:00', session transaction_read_only = on, session max_execution_time = 15000",
-            () => {},
-          );
         });
-        return pool as unknown as MysqlPool;
+        return settled(pool);
       },
     }),
   });

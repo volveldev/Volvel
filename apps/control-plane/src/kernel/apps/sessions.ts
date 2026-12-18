@@ -103,6 +103,32 @@ export async function endAppSession(
 }
 
 /**
+ * Signs out of a tenant's apps: ends the sign-in the request came with, as `endAppSession` does,
+ * and records that it ended. A request with no sign-in of this tenant ends nothing and writes nothing.
+ */
+export async function signOutOfApps(
+  db: Db,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  tenantId: string,
+  actor: Actor,
+  principal?: Principal,
+): Promise<{ type: string; id: string } | null> {
+  return db.transaction().execute(async (trx) => {
+    const ended = await endAppSession(trx, request, reply, tenantId, principal);
+    if (ended) {
+      await writeAudit(trx, actor, {
+        action: "app_session.ended",
+        targetType: ended.type,
+        targetId: ended.id,
+        tenantId,
+      });
+    }
+    return ended;
+  });
+}
+
+/**
  * Who the request's app cookie for this tenant stands for, or null. A sign-in
  * counts only at the address it was made at, and only while the person it
  * stands for is still there and not disabled.

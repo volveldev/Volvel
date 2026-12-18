@@ -308,6 +308,17 @@ const board = {
       },
     },
     {
+      id: "sql_noted",
+      type: "core/table",
+      at,
+      data: {
+        rows: {
+          // SQL that ends in a comment, with no line after it.
+          source: { sql: "select number, team from invoices order by number -- by number" },
+        },
+      },
+    },
+    {
       ...list,
       id: "recent",
       data: {
@@ -1302,6 +1313,18 @@ describe("a reader's filters by column (#731)", () => {
     expect((await sql([{ column: "team", op: "in", value: ["sales"] }])).rows).toEqual([
       expect.objectContaining({ team: "sales" }),
     ]);
+  });
+
+  test("SQL that ends in a comment keeps its filters and its count", async () => {
+    const noted = (filter: object[]) =>
+      rowsOf(alice, { of: "dashboard", path: "boards/by-team", widget: "sql_noted", filter });
+    const all = await noted([]);
+    expect(all.rows).toHaveLength(25);
+    expect(all.total).toBe(123);
+    const some = await noted([{ column: "number", op: "contains", value: "b-0" }]);
+    expect(some.rows).toHaveLength(25);
+    expect(some.total).toBe(100);
+    expect(some.rows.every((row: Any) => row.number.startsWith("B-0"))).toBe(true);
   });
 
   test("days are whole, from and to", async () => {

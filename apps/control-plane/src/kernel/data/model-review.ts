@@ -13,7 +13,7 @@ import {
   showsEveryRow,
   type TablePolicy,
 } from "@volvel/manifest";
-import { checkModels, extractShape } from "@volvel/sql";
+import { checkModels, extractShape, holdQuery } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { firstKeptDay } from "../backfill.js";
 import { workspaceReferences } from "../references.js";
@@ -551,9 +551,15 @@ async function windowReach(
     let plan: WindowPlanNode | undefined;
     try {
       await sql`set local enable_seqscan = off`.execute(data);
+      // Planned as a run plans it (model-run.ts): Postgres's own functions only.
+      await sql`select set_config('search_path', 'pg_catalog', true)`.execute(data);
       const found = await data.executeQuery<{ "QUERY PLAN": { Plan: WindowPlanNode }[] }>(
         CompiledQuery.raw(
-          `explain (format json, generic_plan) select * from (${select.sql}) as vx_q where vx_q.${name} >= $1::${type}`,
+          await holdQuery(
+            select.sql,
+            (query) =>
+              `explain (format json, generic_plan) select * from (${query}) as vx_q where vx_q.${name} >= $1::${type}`,
+          ),
         ),
       );
       plan = found.rows[0]?.["QUERY PLAN"][0]?.Plan;

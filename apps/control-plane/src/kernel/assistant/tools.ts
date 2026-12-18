@@ -106,6 +106,7 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
   ask_first: {
     read: "runs",
     draft: "asks",
+    code: "asks",
     operate: "asks",
     decide: "asks",
     cancel: "asks",
@@ -117,6 +118,8 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
   auto: {
     read: "runs",
     draft: "runs",
+    // A draft of code is read by a worker, which runs it, once it is saved: it always asks.
+    code: "asks",
     operate: "listed",
     decide: "asks",
     // Cancelling a run cannot be undone and can leave work half done: it always asks (#377).

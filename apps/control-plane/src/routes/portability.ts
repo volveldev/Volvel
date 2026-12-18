@@ -140,7 +140,9 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "custom table and file the tenant has, as JSON Lines and plain files, with a list " +
             "of contents and checksums. Secrets stay encrypted under the tenant's own key, " +
             "and the key travels wrapped with the passphrase, which is not stored anywhere: " +
-            "without it the secrets in the export cannot be read. Run, flow and event history " +
+            "without it the secrets in the export cannot be read. A value that a script or flow " +
+            "returned, passed between steps or wrote into a file is in the export as it was " +
+            "stored, in plain text. Run, flow and event history " +
             "is included when `history` is true. API keys and worker credentials are never " +
             "included. The format is described in docs/contracts/tenant-export.md.",
           tags: ["portability"],
@@ -553,6 +555,23 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 cancelled: Type.Object({ runs: Type.Integer(), flowRuns: Type.Integer() }),
                 pausedWorkspaces: Type.Integer(),
                 notCarried: Type.Array(Type.String()),
+                leftOut: Type.Union([
+                  Type.Object(
+                    {
+                      people: Type.Integer(),
+                      accounts: Type.Array(Type.String()),
+                      signInLinks: Type.Integer(),
+                      directoryRecords: Type.Integer(),
+                      directoryGroupPlaces: Type.Integer(),
+                      note: Type.String(),
+                    },
+                    {
+                      description:
+                        "For members who already had an account here: their single sign-on links and what directories pushed about them, which the import left out. `note` says it in words. Null when nothing was left out.",
+                    },
+                  ),
+                  Type.Null(),
+                ]),
               }),
             },
           },

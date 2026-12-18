@@ -245,19 +245,17 @@ export const groupValues = (groups: readonly { id: string; key: string; name: st
   ...new Set(groups.flatMap((group) => [group.id, group.key, group.name])),
 ];
 
-/**
- * Runs a request for a tenant's rows. It runs on a connection signed in as a
- * role that owns nothing, so every table's row policy applies, and the policy
- * is told who is asking for as long as the transaction lasts. Nothing run on
- * that connection can become the role that owns the tables.
- *
- * Who is asking is a signed claim, which the connection's role cannot make.
- * SQL that a caller wrote runs here only through `runQuery`, which has
- * parsed it, found it to be one SELECT over the workspace's own tables
- * calling allowed functions, and written it again (Decision 0003).
- */
 /** How long a claim outlives the statement it was made for. */
 const CLAIM_SECONDS = 300;
+
+/**
+ * The workspace a request for rows is for, and its tenant. The claim names both, and the
+ * database lets the request reach only that workspace's tables (decision 0032).
+ */
+export interface DataPlace {
+  tenantId: string;
+  workspaceId: string;
+}
 
 /**
  * Who is asking, signed with a key the rows connection's role cannot read. A policy takes it
@@ -266,11 +264,16 @@ const CLAIM_SECONDS = 300;
  */
 export function signedClaim(
   store: { sign(claim: string): string },
+  at: DataPlace,
   who: DataScope,
   timeoutMs: number,
 ): string {
   return store.sign(
     JSON.stringify({
+      // The workspace the request is for (decision 0032): every table's policy lets through only
+      // a claim that names the table's own workspace and tenant.
+      tenant: at.tenantId,
+      workspace: at.workspaceId,
       principal: who.principalId ?? "",
       all: who.all,
       groups: who.groups ?? [],
@@ -281,16 +284,31 @@ export function signedClaim(
   );
 }
 
+/**
+ * Runs a request for a tenant's rows. It runs on a connection signed in as a
+ * role that owns nothing, so every table's row policy applies, and the policy
+ * is told who is asking for as long as the transaction lasts. Nothing run on
+ * that connection can become the role that owns the tables.
+ *
+ * Who is asking, and for which workspace, is a signed claim, which the
+ * connection's role cannot make. Every table's policy reads only the rows of
+ * its own workspace, for a claim that names that workspace (decision 0032).
+ * SQL that a caller wrote runs here only through `runQuery`, which has
+ * parsed it, found it to be one SELECT over the workspace's own tables
+ * calling allowed functions, and written it again (Decision 0003).
+ */
 export async function withData<T>(
   kernel: Kernel,
-  tenantId: string,
+  at: DataPlace,
   scope: DataScope,
   run: (trx: AnyDb, actAs: (scope: DataScope) => Promise<void>) => Promise<T>,
   options: { timeoutMs?: number } = {},
 ): Promise<T> {
+  const { tenantId } = at;
   const store = await kernel.data.forTenant(tenantId);
   const timeoutMs = options.timeoutMs ?? kernel.config.limits.dataStatementTimeoutMs;
-  const claimFor = (who: DataScope) => signedClaim(store, who, timeoutMs);
+  // A page's action may act as another person, never in another workspace.
+  const claimFor = (who: DataScope) => signedClaim(store, at, who, timeoutMs);
   const work = () =>
     store.rows.transaction().execute(async (trx) => {
       // No one statement holds a connection for long: past the limit it is stopped.
@@ -546,9 +564,7 @@ function column(target: RowTarget, name: unknown, path: string): ColumnMeta {
 // ----- Filters -----
 
 export type Filter =
-  | { and: Filter[] }
-  | { or: Filter[] }
-  | { column: string; op: string; value?: unknown };
+  { and: Filter[] } | { or: Filter[] } | { column: string; op: string; value?: unknown };
 
 const COMPARE: Record<string, string> = {
   eq: "=",

@@ -1,0 +1,73 @@
+name: Tests kept
+
+# #440: a pull request that removes or weakens tests says why. `scripts/test-guard.mjs` reads the
+# diff against the base and lists each test file deleted, each assertion or case fewer, each skip
+# and `.only` added, and each change that narrows what runs; the description names each file under
+# `## Tests removed or weakened` with a reason. An added `.only` always fails. CONTRIBUTING.md,
+# "How CI runs", says more.
+#
+# It runs again when the description is edited, so it is a workflow of its own and not a job of
+# CI: an edit does not rerun CI. In the merge queue, as with **Conventional title**, each queued
+# pull request's own check, as the description is now, must have passed.
+#
+# It runs on `pull_request`, not `pull_request_target`: it reads only the diff and the
+# description, so it needs no secrets and no write token.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  guard:
+    name: Tests kept
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Each queued pull request's tests kept
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          # One squashed commit for each queued pull request, "title (#n)"; the last is named in the
+          # ref too (gh-readonly-queue/main/pr-n-sha).
+          subjects=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${QUEUE_BASE}...${QUEUE_HEAD}" --jq '.commits[].commit.message | split("\n")[0]')
+          prs=$( {
+            echo "${QUEUE_REF}" | sed -n -E 's|.*/pr-([0-9]+)-[0-9a-f]+$|\1|p'
+            echo "${subjects}" | sed -n -E 's/.*\(#([0-9]+)\)$/\1/p'
+          } | sort -un | xargs)
+          echo "Queued: ${prs}"
+          failed=0
+          for pr in ${prs}; do
+            sha=$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)
+            verdict=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?check_name=Tests%20kept" \
+              --jq '[.check_runs[] | select(.conclusion != null)] | sort_by(.completed_at) | last | .conclusion // "missing"')
+            echo "#${pr}: ${verdict}"
+            if [ "${verdict}" != "success" ]; then failed=1; fi
+          done
+          exit "${failed}"
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge base is needed for `base...head`; the files' contents are fetched as the diff
+          # reads them.
+          fetch-depth: 0
+          filter: blob:none
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Removed or weakened tests are named
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/test-guard.mjs "${BASE}" "${HEAD}"

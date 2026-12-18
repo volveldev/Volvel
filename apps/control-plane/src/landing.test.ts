@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { newId, sql } from "@volvel/db";
@@ -661,7 +662,7 @@ describe("a landing session", () => {
     const read = (claim: Record<string, unknown> | undefined) =>
       data.rows.transaction().execute(async (trx) => {
         if (claim) {
-          await sql`select set_config('app.claim', ${data.sign(JSON.stringify({ ...claim, exp: Math.floor(Date.now() / 1000) + 60 }))}, true)`.execute(
+          await sql`select set_config('app.claim', ${data.sign(JSON.stringify({ tenant, workspace: dev, ...claim, exp: Math.floor(Date.now() / 1000) + 60 }))}, true)`.execute(
             trx,
           );
         }
@@ -690,6 +691,17 @@ describe("a landing session", () => {
         build: await tableId("landed/replace"),
       }),
     ).toBe(3);
+    // Its own build, signed for another workspace, reads nothing (decision 0032).
+    expect(
+      await read({
+        workspace: randomUUID(),
+        principal: "",
+        all: true,
+        groups: [],
+        attrs: {},
+        build: await tableId("landed/replace"),
+      }),
+    ).toBe(0);
     // The data role may not write it.
     await expect(
       sql`insert into ${sql.raw(table)} (region) values ('x')`.execute(data.rows),

@@ -20,6 +20,7 @@
   "dependencies": {
     "@azure/identity": "^4.14.1",
     "@volvel/manifest": "workspace:*",
+    "@volvel/markup": "workspace:*",
     "@volvel/sdk": "workspace:*",
     "mysql2": "^3.26.1",
     "nodemailer": "^10.6.4",

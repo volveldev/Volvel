@@ -19,6 +19,7 @@ import { Environment } from "@marcbachmann/cel-js";
 import { plainParseError } from "./cel-errors.js";
 import type { FlowScope, ScopeField, ScopeType } from "./flow-scope.js";
 import { EXPRESSION_FUNCTIONS, EXPRESSION_NAMES } from "./flow-words.js";
+import { hasOwn, own } from "./own.js";
 
 /** A range of the expression as the author typed it: offsets into its text, the end excluded. */
 export interface SourceRange {
@@ -307,6 +308,16 @@ const list = (names: string[]): string => {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 };
 
+/**
+ * `a, b or c`: the list with its first " and " after its last comma said as " or ". Found with
+ * `indexOf`, since the names are a schema's values and may be long.
+ */
+export const orList = (names: string[]): string => {
+  const text = list(names);
+  const at = text.indexOf(" and ", text.lastIndexOf(",") + 1);
+  return at === -1 ? text : `${text.slice(0, at)} or ${text.slice(at + " and ".length)}`;
+};
+
 /** How far apart two names are, for the nearest one. */
 function distance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, index) => index);
@@ -439,7 +450,7 @@ class Walk {
     const path = pathOf(target);
     if (path === undefined) return false;
     if (/^steps\.[^.]+\.output$/.test(path)) return true;
-    return !path.includes(".") && !FIXED_ROOTS.has(path) && path in this.scope.roots;
+    return !path.includes(".") && !FIXED_ROOTS.has(path) && hasOwn(this.scope.roots, path);
   }
 
   // -- names ----------------------------------------------------------------------------------
@@ -448,7 +459,7 @@ class Walk {
     const name = node.args as string;
     const bound = env.bound.get(name);
     if (bound) return bound;
-    const root = this.scope.roots[name];
+    const root = own(this.scope.roots, name);
     if (root) {
       if (
         root.presence === "maybe" &&
@@ -537,7 +548,7 @@ class Walk {
       );
       return ANY;
     }
-    const found: ScopeField | undefined = ty.fields[field];
+    const found: ScopeField | undefined = own(ty.fields, field);
     if (found) {
       // An optional field of a union of starts is certain only when every start is typed: an
       // untyped start (the object is open) may send it.
@@ -559,7 +570,7 @@ class Walk {
     const known = Object.keys(ty.fields);
     if (targetPath !== undefined && /^steps\.[^.]+$/.test(targetPath)) {
       const step = targetPath.slice(6);
-      if (field === "output" && "error" in ty.fields) {
+      if (field === "output" && hasOwn(ty.fields, "error")) {
         this.add(
           range,
           "warning",
@@ -568,7 +579,7 @@ class Walk {
         );
         return ANY;
       }
-      if (field === "error" && "output" in ty.fields) {
+      if (field === "error" && hasOwn(ty.fields, "output")) {
         this.add(
           range,
           chain || guarded ? "warning" : "error",
@@ -696,7 +707,7 @@ class Walk {
       other.range,
       "warning",
       "not_a_value",
-      `${name} is one of ${list(ty.enum).replace(/ and ([^,]*)$/, " or $1")}, so it is never "${other.args}"`,
+      `${name} is one of ${orList(ty.enum)}, so it is never "${other.args}"`,
     );
   }
 
@@ -1272,7 +1283,7 @@ function checkShape(
   }
   // A value that is plainly the wrong kind for its field: text for a number, a number for text.
   for (const [name, value] of values) {
-    const wanted = shape.fields[name]?.type.kind;
+    const wanted = own(shape.fields, name)?.type.kind;
     if (wanted !== "string" && wanted !== "double" && wanted !== "bool") continue;
     const ty = infer(value);
     const concrete = ["string", "double", "int", "bool", "timestamp"].includes(ty.kind);
@@ -1287,7 +1298,7 @@ function checkShape(
   const names = Object.keys(shape.fields);
   if (shape.open === false) {
     for (const [name, range] of written) {
-      if (name in shape.fields) continue;
+      if (hasOwn(shape.fields, name)) continue;
       const near = nearest(name, names);
       into.push({
         range,
@@ -1297,7 +1308,7 @@ function checkShape(
       });
     }
   }
-  const missing = names.filter((name) => !shape.fields[name]?.optional && !written.has(name));
+  const missing = names.filter((name) => !own(shape.fields, name)?.optional && !written.has(name));
   if (missing.length > 0) {
     into.push({
       range: ast.range,

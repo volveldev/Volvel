@@ -13,7 +13,12 @@ import { badRequest, conflict, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash } from "../kernel/execution/basis.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { folderTitles, placeOf } from "../kernel/folders.js";
-import { access, reachedFromInside, type WorkspaceRef } from "../kernel/http.js";
+import {
+  access,
+  type RequestContext,
+  reachedFromInside,
+  type WorkspaceRef,
+} from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { refuseWorkspaceModelProblems } from "../kernel/models.js";
 import { requireAccessKindStanding, requireStanding } from "../kernel/pages/standing.js";
@@ -207,13 +212,16 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     /**
      * A dev workspace links to the workspace it promotes to: production, or
-     * another dev workspace such as QA. Links must lead somewhere and end.
+     * another dev workspace such as QA. Links must lead somewhere and end. A new link asks
+     * `deployment:read` where it leads, as asking for a promotion there does.
      */
     async function checkLink(
+      ctx: RequestContext,
       tenantId: string,
       type: string,
       linkedWorkspaceId: string | null,
       self?: string,
+      before: string | null = null,
     ) {
       if (linkedWorkspaceId === null) return;
       if (type !== "dev") throw badRequest("Only a dev workspace can link to another workspace.");
@@ -230,6 +238,9 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .executeTakeFirst();
         if (!target) throw badRequest("The linked workspace is not in this tenant.");
         next = target.linked_workspace_id;
+      }
+      if (linkedWorkspaceId !== before) {
+        await ctx.authorize("deployment:read", { tenantId, workspaceId: linkedWorkspaceId });
       }
     }
 
@@ -322,7 +333,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }, reply) => {
         const linked = body.linkedWorkspaceId ?? null;
-        await checkLink(params.t, body.type, linked);
+        await checkLink(ctx, params.t, body.type, linked);
         const workspace = await ctx.mutate(async (trx, audit) => {
           const row = await trx
             .insertInto("workspace")
@@ -454,7 +465,9 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "The type cannot be changed. While `triggersPaused` is true, nothing in the " +
             "workspace starts by itself: schedules do not fire, webhooks answer 503 and " +
             "events start no subscriber. A schedule that came due while paused fires once on resuming. `failureAlert` names a script to start and an HTTP " +
-            "connection to notify when a run fails for the last time.",
+            "connection to notify when a run fails for the last time. A new `linkedWorkspaceId` " +
+            "needs `deployment:read` in the workspace it links to, and sets aside this " +
+            "workspace's promotion requests that are still waiting.",
           tags: ["tenancy"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -501,7 +514,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             [{ path: "/timeZone", message: "Not a time zone." }],
           );
         }
-        await checkLink(params.t, current.type, linked, params.w);
+        await checkLink(ctx, params.t, current.type, linked, params.w, current.linked_workspace_id);
         const notify = body.failureAlert?.notify;
         if (notify) {
           // A run's failure is posted over HTTP: say now what would only fail when a run does.
@@ -550,6 +563,17 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .where("id", "=", params.w)
             .returningAll()
             .executeTakeFirstOrThrow();
+          // A request waiting to be promoted is for the workspace linked when it was made.
+          const setAside =
+            linked === current.linked_workspace_id
+              ? []
+              : await trx
+                  .updateTable("promotion_request")
+                  .set({ status: "superseded", decided_at: new Date() })
+                  .where("source_workspace_id", "=", params.w)
+                  .where("status", "=", "pending")
+                  .returning("id")
+                  .execute();
           if (updated.triggers_paused !== current.triggers_paused) {
             await audit({
               action: updated.triggers_paused
@@ -574,6 +598,9 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               modelRunsAtOnce: updated.model_runs_at_once,
               timeZone: updated.time_zone,
               failureAlert: updated.failure_alert,
+              ...(setAside.length > 0
+                ? { supersedesPromotionRequests: setAside.map((one) => one.id) }
+                : {}),
             },
           });
           return updated;

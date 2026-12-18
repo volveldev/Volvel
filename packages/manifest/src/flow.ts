@@ -1,5 +1,6 @@
 import { EXPRESSION_NAMES, ROW_OF, reservedStepNameReason, rowTableOf } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
+import { hasOwn, own } from "./own.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 import { type StepRetries, stepOptionsIssues } from "./step-options.js";
 
@@ -192,22 +193,81 @@ export type FlowNode =
   | { type: "fail"; message: string };
 
 /**
- * Headers a respond step may not set. A cookie would be set on the platform's
- * own address, and the others are the server's to decide.
+ * Headers a respond step may set, besides `x-` headers of its own and `location` on a redirect:
+ * what the answer is, how long it may be kept, and a file's name for a download. Not a cookie or a
+ * rule for the browser: the answer is sent from the instance's own address.
+ */
+export const RESPONSE_HEADERS_ALLOWED: readonly string[] = [
+  "content-type",
+  "content-language",
+  "content-disposition",
+  "cache-control",
+  "etag",
+  "last-modified",
+  "expires",
+  "vary",
+  "retry-after",
+];
+
+/** A header a respond step may set only when its status is a redirect (3xx). */
+export const RESPONSE_HEADER_REDIRECT = "location";
+
+/**
+ * `x-` headers a respond step may not set: the server's own, and those a browser or a proxy reads
+ * as a rule for the answer.
  */
 export const RESPONSE_HEADERS_REFUSED: readonly string[] = [
-  "set-cookie",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "keep-alive",
-  "upgrade",
-  "content-security-policy",
   "x-content-type-options",
-  "strict-transport-security",
-  "access-control-allow-origin",
-  "access-control-allow-credentials",
+  "x-frame-options",
+  "x-xss-protection",
+  "x-dns-prefetch-control",
+  "x-download-options",
+  "x-permitted-cross-domain-policies",
+  "x-robots-tag",
+  "x-powered-by",
+  "x-flow-run",
+  "x-request-id",
+  "x-trace-id",
+  "x-real-ip",
 ];
+
+/**
+ * Prefixes of `x-` headers a respond step may not set: the server's own, and those a proxy in
+ * front of it reads from the answer as an instruction (nginx `X-Accel-*`, Apache and lighttpd
+ * `X-Sendfile`, lighttpd `X-Lighttpd-*`, Envoy `x-envoy-*`, LiteSpeed `x-litespeed-*`), which
+ * it would then act on in place of sending the header on.
+ */
+const RESPONSE_HEADER_PREFIXES_REFUSED: readonly string[] = [
+  "x-forwarded-",
+  "x-volvel",
+  "x-ratelimit-",
+  "x-accel-",
+  "x-sendfile",
+  "x-lighttpd-",
+  "x-envoy-",
+  "x-litespeed-",
+];
+
+/**
+ * Whether a respond step with this status may set a header: one of `RESPONSE_HEADERS_ALLOWED`,
+ * `location` when the status is a redirect (3xx), or an `x-` header that is not the server's, a
+ * browser's, or one a proxy in front acts on. Checked when the flow is deployed and again when the step runs.
+ */
+export function responseHeaderAllowed(name: string, status = 200): boolean {
+  const lower = name.toLowerCase();
+  if (RESPONSE_HEADERS_ALLOWED.includes(lower)) return true;
+  if (lower === RESPONSE_HEADER_REDIRECT) return status >= 300 && status <= 399;
+  if (!/^x-[a-z0-9-]+$/.test(lower)) return false;
+  if (RESPONSE_HEADERS_REFUSED.includes(lower)) return false;
+  return !RESPONSE_HEADER_PREFIXES_REFUSED.some((prefix) => lower.startsWith(prefix));
+}
+
+/** Why a respond step may not set a header, for the build and the run to say alike. */
+export function responseHeaderRefusal(name: string): string {
+  return name.toLowerCase() === RESPONSE_HEADER_REDIRECT
+    ? `a flow may set the header "${name}" only on a redirect, with a status from 300 to 399`
+    : `a flow may not set the header "${name}": it may set ${RESPONSE_HEADERS_ALLOWED.join(", ")}, location on a redirect, and x- headers of its own, but not the server's or those a proxy in front acts on`;
+}
 
 export const OTHERWISE = "otherwise";
 
@@ -436,15 +496,15 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     if (problem !== undefined) issues.push({ path, message: `is not a JSON Schema: ${problem}` });
   };
   schemaAt("/body/output", body.output);
-  const triggers = ids.filter((id) => body.nodes[id]?.type === "trigger");
+  const triggers = ids.filter((id) => own(body.nodes, id)?.type === "trigger");
   if (triggers.length === 0) {
     issues.push({ path: "/body/nodes", message: "a flow needs at least one trigger node" });
   }
 
   body.edges.forEach((edge, index) => {
     const at = `/body/edges/${index}`;
-    const from = body.nodes[edge.from];
-    const to = body.nodes[edge.to];
+    const from = own(body.nodes, edge.from);
+    const to = own(body.nodes, edge.to);
     if (!from) issues.push({ path: `${at}/from`, message: `there is no node "${edge.from}"` });
     if (!to) issues.push({ path: `${at}/to`, message: `there is no node "${edge.to}"` });
     if (to?.type === "trigger") {
@@ -576,10 +636,10 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     }
     if (node.type === "respond") {
       for (const name of Object.keys(node.headers ?? {})) {
-        if (RESPONSE_HEADERS_REFUSED.includes(name.toLowerCase())) {
+        if (!responseHeaderAllowed(name, node.status ?? 200)) {
           issues.push({
             path: `${at}/headers/${name}`,
-            message: `a flow may not set the header "${name}"`,
+            message: responseHeaderRefusal(name),
           });
         }
       }
@@ -597,7 +657,7 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
         });
       }
       const reached = reachableFrom(body, id);
-      if (![...reached].some((other) => body.nodes[other]?.type === "respond")) {
+      if (![...reached].some((other) => own(body.nodes, other)?.type === "respond")) {
         issues.push({
           path: `${at}/trigger/respond`,
           message: "the webhook waits for the flow to answer, and no respond step follows it",
@@ -647,7 +707,7 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     }
     state.set(id, "visiting");
     for (const edge of body.edges) {
-      if (edge.from === id && body.nodes[edge.to]) visit(edge.to, [...trail, id]);
+      if (edge.from === id && hasOwn(body.nodes, edge.to)) visit(edge.to, [...trail, id]);
     }
     state.set(id, "done");
   };

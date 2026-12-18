@@ -20,6 +20,7 @@ import {
   stepTable,
 } from "./flow-schemas.js";
 import { RESERVED_STEP_NAMES, ROW_OF, rowTableOf } from "./flow-words.js";
+import { hasOwn, own, put } from "./own.js";
 import type { TableColumn } from "./table.js";
 
 export { RESERVED_STEP_NAMES, ROW_OF, rowTableOf };
@@ -143,8 +144,8 @@ function convert(schema: unknown, root: JsonSchema, depth: number): ScopeType {
 
 function fromAllOf(schema: JsonSchema, root: JsonSchema, depth: number): ScopeType {
   const parts = (schema.allOf as unknown[]).map((part) => convert(part, root, depth + 1));
-  const { allOf: _dropped, ...own } = schema;
-  if (Object.keys(own).length > 0) parts.push(convert(own, root, depth + 1));
+  const { allOf: _dropped, ...rest } = schema;
+  if (Object.keys(rest).length > 0) parts.push(convert(rest, root, depth + 1));
   const typed = parts.filter((part) => part.kind !== "any");
   if (typed.length === 1) return typed[0] as ScopeType;
   const objects = typed.filter((part): part is ObjectType => part.kind === "object");
@@ -153,10 +154,12 @@ function fromAllOf(schema: JsonSchema, root: JsonSchema, depth: number): ScopeTy
     let open: false | ScopeType = false;
     for (const part of objects) {
       for (const [name, field] of Object.entries(part.fields)) {
-        const before = fields[name];
-        fields[name] = before
-          ? { ...before, ...field, optional: before.optional && field.optional }
-          : field;
+        const before = own(fields, name);
+        put(
+          fields,
+          name,
+          before ? { ...before, ...field, optional: before.optional && field.optional } : field,
+        );
       }
       if (part.open !== false) open = part.open;
     }
@@ -181,7 +184,7 @@ function fromObject(schema: JsonSchema, root: JsonSchema, depth: number): ScopeT
       const sample = Array.isArray(note.examples) ? note.examples[0] : (note.const ?? note.default);
       if (sample !== undefined) field.sample = sample;
     }
-    fields[name] = field;
+    put(fields, name, field);
   }
   const extra = schema.additionalProperties;
   let open: false | ScopeType;
@@ -250,23 +253,23 @@ export function unionOfStarts(starts: readonly { name: string; type: ScopeType }
   const names = new Set(objects.flatMap((one) => Object.keys(one.type.fields)));
   const fields: Record<string, ScopeField> = {};
   for (const name of names) {
-    const senders = objects.filter((one) => name in one.type.fields);
-    const declared = senders.map((one) => one.type.fields[name] as ScopeField);
+    const senders = objects.filter((one) => hasOwn(one.type.fields, name));
+    const declared = senders.map((one) => own(one.type.fields, name) as ScopeField);
     const first = declared[0] as ScopeField;
     const agree =
       senders.length === objects.length &&
       declared.every((one) => typesEqual(one.type, first.type));
     const without = objects
-      .filter((one) => !(name in one.type.fields) && one.type.open === false)
+      .filter((one) => !hasOwn(one.type.fields, name) && one.type.open === false)
       .map((one) => one.name);
-    fields[name] = {
+    put(fields, name, {
       type: agree ? valuesOfAll(declared.map((one) => one.type)) : ANY,
       optional: !agree || declared.some((one) => one.optional),
       ...(first.description ? { description: first.description } : {}),
       ...(first.sample !== undefined ? { sample: first.sample } : {}),
       from: senders.map((one) => one.name),
       ...(without.length > 0 ? { without } : {}),
-    };
+    });
   }
   const allClosed = objects.every((one) => one.type.open === false);
   return { kind: "object", fields, open: allClosed ? false : ANY };
@@ -316,7 +319,7 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
   const incoming = new Map<string, { from: string; error: boolean; output: boolean }[]>();
   for (const id of Object.keys(body.nodes)) incoming.set(id, []);
   for (const edge of body.edges) {
-    if (!(edge.from in body.nodes) || !(edge.to in body.nodes)) continue;
+    if (!hasOwn(body.nodes, edge.from) || !hasOwn(body.nodes, edge.to)) continue;
     incoming.get(edge.to)?.push({
       from: edge.from,
       error: edge.error === true,
@@ -351,9 +354,9 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
         outcomes: new Set<Outcome>([edge.error ? "error" : "ok"]),
       });
       arrivals.push(before);
-      const from = body.nodes[edge.from];
+      const from = own(body.nodes, edge.from);
       const chosen = [...before].some(([name, reached]) => {
-        const type = body.nodes[name]?.type;
+        const type = own(body.nodes, name)?.type;
         return type === "branch" || type === "approval" || reached.outcomes.has("error");
       });
       if (!edge.error && !edge.output && !chosen && from?.type !== "branch") sure.add(before);
@@ -369,7 +372,7 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
     }
     for (const [name, reached] of merged) {
       reached.every =
-        (body.nodes[id]?.type === "join" &&
+        (own(body.nodes, id)?.type === "join" &&
           arrivals.some((arrival) => sure.has(arrival) && arrival.get(name)?.every === true)) ||
         arrivals.every((arrival) => arrival.get(name)?.every === true);
     }
@@ -394,12 +397,12 @@ export function startsReaching(
   nodeId: string,
   known?: FlowUpstream,
 ): string[] {
-  const node = body.nodes[nodeId];
+  const node = own(body.nodes, nodeId);
   if (!node) return [];
   if (node.type === "trigger") return [nodeId];
   const upstream = (known ?? upstreamOf(body)).get(nodeId);
   return Object.keys(body.nodes).filter(
-    (id) => body.nodes[id]?.type === "trigger" && upstream?.has(id),
+    (id) => own(body.nodes, id)?.type === "trigger" && upstream?.has(id),
   );
 }
 
@@ -425,10 +428,10 @@ function readPath(expression: string, scope: FlowScope): ScopeType | undefined {
   const text = expression.trim();
   if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(text)) return undefined;
   const [head, ...rest] = text.split(".") as [string, ...string[]];
-  let current: ScopeType | undefined = scope.roots[head]?.type;
+  let current: ScopeType | undefined = own(scope.roots, head)?.type;
   for (const part of rest) {
     if (current?.kind !== "object") return undefined;
-    const field: ScopeField | undefined = current.fields[part];
+    const field: ScopeField | undefined = own(current.fields, part);
     current = field?.type ?? (current.open === false ? undefined : current.open);
   }
   return current;
@@ -446,7 +449,7 @@ export function scopeAt(
   context: SchemaContext = {},
   options: ScopeOptions = {},
 ): FlowScope {
-  const node = body.nodes[nodeId];
+  const node = own(body.nodes, nodeId);
   const roots: Record<string, ScopeRoot> = {};
   const certain = (type: ScopeType): ScopeRoot => ({ type, presence: "certain" });
   const startType = (id: string): ScopeType =>
@@ -491,12 +494,12 @@ export function scopeAt(
     const fields: Record<string, ScopeField> = {};
     if (mayWork) fields.output = { type: output, optional: mayFail };
     if (mayFail) fields.error = { type: ERROR_TYPE, optional: mayWork };
-    stepFields[id] = {
+    put(stepFields, id, {
       type: { kind: "object", fields, open: false },
       optional: !reached.every,
-    };
+    });
     if (SHORT_PATHS && mayWork && IDENTIFIER.test(id) && !RESERVED_STEP_NAMES.includes(id)) {
-      roots[id] = { type: output, presence: reached.every && !mayFail ? "certain" : "maybe" };
+      put(roots, id, { type: output, presence: reached.every && !mayFail ? "certain" : "maybe" });
     }
   }
   roots.steps = certain({ kind: "object", fields: stepFields, open: false });

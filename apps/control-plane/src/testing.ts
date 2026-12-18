@@ -11,7 +11,7 @@ import { createTestDatabase } from "@volvel/db/testing";
 import { SDK_VERSION } from "@volvel/sdk";
 import type { RouteOptions } from "fastify";
 import { buildApp, describeApi as describe } from "./app.js";
-import type { Config } from "./config.js";
+import type { Config, LogLevel } from "./config.js";
 import { assistantTools, toolSpec } from "./kernel/assistant/tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { recentAuthLog } from "./kernel/auth.js";
@@ -22,6 +22,14 @@ import type { WorkspaceRef } from "./kernel/http.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
 import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { MemoryObjectStore, type ObjectStore } from "./storage.js";
+
+type App = Awaited<ReturnType<typeof buildApp>>;
+
+/**
+ * Names a row rule may not compare a column with: a person's attribute is a plain name, lowercase
+ * letters, digits and _, starting with a letter, at most 63 characters.
+ */
+export const NOT_PLAIN_NAMES = ["a b", "Region", "1st", "o'neil", "a$b c", "a".repeat(64)];
 
 export const ADMIN = { email: "operator@example.com", password: "operator-password-1" };
 
@@ -66,6 +74,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     consoleDir: undefined,
     screensDir: undefined,
     appsUrl: undefined,
+    contentSecurityPolicy: "enforce",
     mail: undefined,
     mailCaptureDir: undefined,
     assistantScriptsDir: undefined,
@@ -161,6 +170,10 @@ export async function startTestApp(
     prepare?: (database: Database) => Promise<void>;
     /** The size of the platform's connection pool. Default 6. */
     maxConnections?: number;
+    /** Logs at this level to `stream`, for a test that reads what the instance logs. */
+    log?: { level: LogLevel; stream: { write(line: string): void } };
+    /** Called with the app before it is ready: to add hooks, for a test that watches every answer. */
+    beforeReady?: (app: App) => void;
   } = {},
 ) {
   const testDb = await createTestDatabase();
@@ -182,7 +195,9 @@ export async function startTestApp(
     version: options.version ?? "1.2.3",
     config,
     onRoute: (route) => routes.push(route),
+    ...(options.log ? { logLevel: options.log.level, logStream: options.log.stream } : {}),
   });
+  options.beforeReady?.(app);
   await convertPipelineFiles(database.router.platform(), app.log);
   await bootstrapAdmin(app.kernel, app.log);
   await app.kernel.data.platform();
@@ -351,6 +366,47 @@ export async function startTestApp(
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;
+
+/** The password `tenantWith` gives each person it makes. */
+export const TENANT_PASSWORD = "a-good-long-password";
+
+/**
+ * A tenant, with these people as its tenant admins (directly), and a client signed in as each.
+ * The operator opens a grant to make them and closes it after, as an operator setting up a
+ * tenant would: the operator has no access to the tenant when it returns.
+ */
+export async function tenantWith(t: TestApp, slug: string, who: string[]) {
+  const roleId = (
+    await t.db
+      .selectFrom("role")
+      .select("id")
+      .where("builtin", "=", true)
+      .where("name", "=", "tenant_admin")
+      .executeTakeFirstOrThrow()
+  ).id;
+  const id = (await t.admin.post("/tenants", { slug, name: slug })).body.id as string;
+  const grant = await t.admin.post(`/tenants/${id}/access-grants`, { reason: "Setup", roleId });
+  const members: Record<string, string> = {};
+  for (const name of who) {
+    const made = await t.admin.post(`/tenants/${id}/members`, {
+      email: `${name}@${slug}.example`,
+      name,
+      password: TENANT_PASSWORD,
+    });
+    members[name] = made.body.id;
+    await t.admin.post(`/tenants/${id}/bindings`, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId,
+    });
+  }
+  await t.admin.delete(`/tenants/${id}/access-grants/${grant.body.id}`);
+  const clients: Record<string, Client> = {};
+  for (const name of who) {
+    clients[name] = await t.signIn(`${name}@${slug}.example`, TENANT_PASSWORD);
+  }
+  return { id, members, clients };
+}
 
 /** A tool as it is listed: by MCP, or to a provider for the assistant. */
 export interface ListedTool {

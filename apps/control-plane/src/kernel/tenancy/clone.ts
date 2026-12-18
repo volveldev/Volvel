@@ -8,6 +8,7 @@ import {
   workspaceSchema,
 } from "../data/apply.js";
 import { bindSource, boundConnector, readSourcePassword } from "../data/sources.js";
+import { HttpError } from "../errors.js";
 import {
   bindConnection,
   bindGroupMember,
@@ -22,6 +23,18 @@ import type { Kernel } from "../kernel.js";
 import { modelRanks } from "../models.js";
 import { putResource } from "../resources.js";
 import { revealSecret, setSecret } from "../secrets.js";
+
+/** A clone's failure in words written for the person who reads the clone. */
+class CloneStopped extends Error {}
+
+/**
+ * What a failed clone records: words written for people as they are, and for anything else one
+ * plain sentence. The error itself goes to the instance's log, where an operator reads it.
+ */
+function cloneFailure(error: unknown): string {
+  if (error instanceof HttpError || error instanceof CloneStopped) return error.message;
+  return "An unexpected error stopped it. The instance's log has the details.";
+}
 
 export interface CloneOptions {
   withData: boolean;
@@ -446,7 +459,7 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
     .execute();
   const ref = (id: string): WorkspaceRef => {
     const row = refs.find((candidate) => candidate.id === id);
-    if (!row) throw new Error("The workspace is gone.");
+    if (!row) throw new CloneStopped("The workspace it was copying from or to is gone.");
     return { id: row.id, tenantId: row.tenant_id, slug: row.slug };
   };
   try {
@@ -455,7 +468,9 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
       const giveUp = Date.now() + CLONE_TURN_LIMIT_MS;
       while (!(await takeTurn(kernel, cloneId))) {
         if (Date.now() > giveUp) {
-          throw new Error("It waited over an hour for other clones to finish. Try it again.");
+          throw new CloneStopped(
+            "It waited over an hour for other clones to finish. Try it again.",
+          );
         }
         await sleep(CLONE_TURN_LOOK_MS);
       }
@@ -483,7 +498,7 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
     kernel.log.error({ err: error, cloneId }, "a workspace clone failed");
     await kernel.db
       .updateTable("workspace_clone")
-      .set({ status: "failed", error: (error as Error).message, finished_at: new Date() })
+      .set({ status: "failed", error: cloneFailure(error), finished_at: new Date() })
       .where("id", "=", cloneId)
       .execute();
   }

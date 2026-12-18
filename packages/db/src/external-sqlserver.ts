@@ -1,4 +1,4 @@
-import { type LookupFunction, connect as netConnect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { Kysely, MssqlDialect } from "kysely";
 import * as tarn from "tarn";
 import * as tedious from "tedious";
@@ -20,10 +20,11 @@ export interface ExternalSqlServer {
   /** `verify` checks the server's certificate; `encrypt` encrypts without checking it. */
   tls: "verify" | "encrypt";
   /**
-   * Resolves the host when a connection is made. A lookup that refuses an address stops the
-   * connection to it: the address checked is the one used.
+   * Makes each connection's socket, to the host or to the server a login sends it on to
+   * (`to`). The caller's maker judges every address it uses, when it is made, so the address
+   * checked is the one used, for the host and for any server the host sends the connection on to.
    */
-  lookup?: LookupFunction | undefined;
+  connector?: ((to?: { host: string; port: number }) => Promise<Socket>) | undefined;
   /** Who the connection says it is, as the server lists its sessions. */
   appName?: string;
 }
@@ -75,7 +76,7 @@ export function sqlserverConnection(
   requestTimeout: number,
   signIn: Parameters<typeof sqlserverAuthentication>[0],
 ) {
-  const { lookup } = config;
+  const { connector } = config;
   const connection = new tedious.Connection({
     server: config.host,
     authentication: sqlserverAuthentication(signIn),
@@ -90,24 +91,9 @@ export function sqlserverConnection(
       requestTimeout,
       // Times as UTC, and no debug output: its payload debug prints the login (decision 0025 §5).
       useUTC: true,
-      ...(lookup
-        ? {
-            // The socket is made here, so the guard's lookup decides where it goes. `tedious` passes
-            // where to connect (a redirect may name another host), which its types leave out.
-            connector: ((options?: { host: string; port: number; localAddress?: string }) =>
-              new Promise<Socket>((resolve, reject) => {
-                const socket = netConnect({
-                  ...(options ?? { host: config.host, port: config.port }),
-                  lookup,
-                });
-                socket.once("connect", () => {
-                  socket.removeAllListeners("error");
-                  resolve(socket);
-                });
-                socket.once("error", reject);
-              })) as () => Promise<Socket>,
-          }
-        : {}),
+      // The socket is made here, so every server it goes to is checked: the host, and the one a
+      // login answered with a routing token sends it on to.
+      ...(connector ? { connector } : {}),
     },
   });
   return connection;

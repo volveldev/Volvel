@@ -376,6 +376,15 @@ export function upgradeSuite(part: number) {
           ).toBe(1);
         }
         if (level >= 12) {
+          // Every table's policies keep its rows to its own workspace (decision 0032).
+          const policies = await sql<{ line: string; placed: boolean }>`
+            select tablename || ' ' || policyname as line,
+              (coalesce(qual, '') || coalesce(with_check, '')) like '%->> ''workspace''::text) =%'
+                as placed
+            from pg_policies where schemaname ~ '^ws_[0-9a-f]{32}$'
+          `.execute(db);
+          expect(policies.rows.length).toBeGreaterThan(0);
+          expect(policies.rows.filter((row) => !row.placed)).toEqual([]);
           // Tables made under the earlier role are read and written through the new sign-in.
           const rows = (await member.get(`${ws()}/rows/legacy?sort=name`)).body;
           expect(

@@ -74,7 +74,7 @@ export function MemberResetLink({
             ) : (
               <p className="m-0">
                 It was emailed to {email}. It works once, until{" "}
-                <Time value={made.expiresAt} mode="stamp" zone />. You are not shown it.
+                <Time value={made.expiresAt} mode="stamp" zone />. The link is not shown here.
               </p>
             )}
             <div className="flex justify-end">

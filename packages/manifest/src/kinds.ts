@@ -1427,6 +1427,8 @@ const enumValue = {
 /** Columns every table has. A definition cannot declare them. */
 export const SYSTEM_COLUMNS = ["id", "created_at", "updated_at"] as const;
 
+/** The name of a person's attribute that a row rule compares a column with. */
+export const ROW_RULE_ATTRIBUTE_PATTERN = "^[a-z][a-z0-9_]{0,62}$";
 const columnName = "^[a-z][a-z0-9_]*$";
 /** A rule's column: one of the row's own, or a path through a reference, as `client.code`. */
 const ruleColumn = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$";
@@ -1539,7 +1541,7 @@ const policyOf = (fewestRules: 0 | 1) => ({
                         properties: {
                           attribute: {
                             type: "string",
-                            pattern: "^[a-z][a-z0-9_]{0,62}$",
+                            pattern: ROW_RULE_ATTRIBUTE_PATTERN,
                             description: "The name of the attribute of the person.",
                           },
                         },
@@ -1564,6 +1566,11 @@ const policyOf = (fewestRules: 0 | 1) => ({
   ],
 });
 const tablePolicy = policyOf(1);
+/**
+ * Every policy a table's catalog may hold: a table's, and a model's for its derived table, which
+ * may have no rules. What an import holds each table's stored policy to.
+ */
+export const storedTablePolicySchema = policyOf(0);
 
 /** The indexes a table keeps: a table's, and a derived table's. */
 const tableIndexes = {

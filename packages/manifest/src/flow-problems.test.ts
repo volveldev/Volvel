@@ -10,6 +10,7 @@ import {
   type ProblemNode,
   problemsAt,
   readDetail,
+  withoutTrailingComma,
   writeDetail,
 } from "./flow-problems.js";
 
@@ -111,5 +112,34 @@ describe("the flow checker", () => {
     ]);
     expect(writeDetail(rows ?? [])).toBe(text);
     expect(readDetail("trigger.detail")).toBeNull();
+  });
+});
+
+describe("a comma at the end of a detail's value", () => {
+  test("comes off with the white space around it", () => {
+    for (const [text, kept] of [
+      ["", ""],
+      ["a", "a"],
+      ["a,", "a"],
+      ["a ,", "a"],
+      ["a , ", "a"],
+      [" a,\n", " a"],
+      ["a,,", "a,"],
+      ["a, b", "a, b"],
+      [", ", ""],
+      [",", ""],
+      ["a ,x", "a ,x"],
+      ["  ", "  "],
+    ] as const) {
+      expect(withoutTrailingComma(text), text).toBe(kept);
+    }
+  });
+
+  test("a long value is read in under 500 ms", () => {
+    const text = `a${" ".repeat(200_000)}b`;
+    const start = performance.now();
+    const read = withoutTrailingComma(text);
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(read).toBe(text);
   });
 });

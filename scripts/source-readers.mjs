@@ -42,6 +42,7 @@ export const ALWAYS = [
   "apps/console/src/ListsPriority.test.ts",
   "apps/console/src/enforce.test.ts",
   "apps/console/src/keys.test.tsx",
+  "apps/control-plane/src/claims.test.ts",
   "apps/control-plane/src/config.test.ts",
   "apps/control-plane/src/guide.test.ts",
   "apps/control-plane/src/kernel/flows/platform-event-names.test.ts",
@@ -56,6 +57,8 @@ export const ALWAYS = [
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
   "scripts/duplication.test.mjs",
+  "scripts/unused.test.mjs",
+  "scripts/mutation.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
   "apps/console/src/SsoWords.test.tsx",
@@ -96,6 +99,7 @@ export const ALWAYS = [
   "scripts/release-version.test.mjs",
   "scripts/source-engines.test.mjs",
   "scripts/source-readers.test.mjs",
+  "scripts/test-guard.test.mjs",
   "scripts/unit-shards.test.mjs",
   "scripts/version-packages.test.mjs",
 ];
@@ -110,10 +114,33 @@ export const WHEN = {
     "apps/control-plane/src/kernel/tools/",
     "apps/control-plane/src/kernel/drafts.ts",
   ],
+  // Every route, read from the API's description (#444). Its imports reach the routes too; this
+  // keeps it in the fast lane for them whatever its imports become.
+  "apps/control-plane/src/tenant-404.test.ts": [
+    "apps/control-plane/src/routes/",
+    "apps/control-plane/src/kernel/authorize.ts",
+  ],
+  // Reads its set of queries, a fixture beside the package's source.
+  "packages/sql/src/written.test.ts": ["packages/sql/test/"],
   // Imported by a URL Vitest cannot follow.
   "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
   "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],
   // They run what the build made of their package.
+  // The fuzz harnesses' short runs (#447): the parsers they read, as built.
+  "scripts/fuzz/fuzz.test.mjs": [
+    "packages/manifest/src/",
+    "packages/markup/src/",
+    "packages/sql/src/",
+    "packages/sql/test/",
+    "packages/widget-sdk/src/",
+    "apps/control-plane/src/kernel/data/apply.ts",
+    "apps/control-plane/src/kernel/egress.ts",
+    "apps/control-plane/src/kernel/execution/cron-times.ts",
+    "apps/control-plane/src/kernel/execution/triggers.ts",
+    "apps/control-plane/src/kernel/flows/expressions.ts",
+    "apps/control-plane/src/kernel/sso/metadata.ts",
+    "apps/control-plane/src/kernel/tenancy/tar.ts",
+  ],
   "apps/control-plane/src/commands.test.ts": ["apps/control-plane/src/"],
   "packages/compose/src/compose.test.ts": ["packages/sdk/"],
   "packages/worker/src/host.test.ts": ["packages/worker/src/"],
@@ -143,6 +170,18 @@ export const WHEN = {
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
+  // Secret values are looked for everywhere (#445): the places a value can land, and the worker
+  // and the assistant's provider package, which it runs as they were built.
+  "apps/control-plane/src/secret-canaries.test.ts": [
+    "apps/control-plane/src/kernel/execution/",
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/conversations.ts",
+    "apps/control-plane/src/kernel/tenancy/export.ts",
+    "apps/control-plane/src/kernel/audit.ts",
+    "apps/control-plane/src/problem.ts",
+    "packages/worker/src/",
+    "packages/assistant/src/",
+  ],
   // One file each, outside what they import.
   "apps/console/src/Portal.test.tsx": ["packages/ui/src/tokens.css"],
   "apps/control-plane/src/apps.test.ts": ["packages/ui/src/tokens.css"],
@@ -189,6 +228,8 @@ export const DOCS_ONLY_BUILT = new Set([
 
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
+  "apps/control-plane/src/console-files.test.ts":
+    "writes a console of its own into a temporary folder and serves it; console-policy.ts reads the page only from the folder it is given",
   "packages/cli/src/model-run.test.ts":
     "runs `volvel run <model>` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
   "packages/cli/src/sources.test.ts":
@@ -203,10 +244,14 @@ export const NOT_READERS = {
     "passes its own reader to collectEntries and checks fixed entries; it reads no file",
   "scripts/osv-ignores.test.mjs":
     "checks fixed text; osv-scanner.toml is read by the Audit workflow, not by the test",
+  "scripts/image-scan.test.mjs":
+    "checks reports it makes; Trivy's reports are read by the release workflow, not by the test",
   "apps/console/src/editor/nodeTypes.test.ts":
     "runs the compiler from node_modules, which changes only with the lockfile (the full lane)",
   "apps/control-plane/src/assistant-tools-operate.test.ts":
     "reads kernel/tools/workspace-tools.ts, which it also imports",
+  "apps/control-plane/src/kernel/apps/draft-preview.test.ts":
+    "imports kernel/apps/front.ts, which serves built files from disk; the test calls draftPreview alone and reads no file",
   "packages/cli/src/cli.test.ts": "reads only the folders it makes",
   "packages/cli/src/pull.test.ts": "reads only the folders it makes",
   "packages/cli/src/access.test.ts":

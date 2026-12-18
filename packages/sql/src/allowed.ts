@@ -100,6 +100,30 @@ export const ALLOWED_FUNCTIONS: ReadonlySet<string> = new Set(
   FUNCTION_GROUPS.flatMap((group) => group.functions),
 );
 
+/**
+ * The functions of Postgres that take one value of any type, a table's row among them. One that is
+ * not on the list above is refused after a table, as `t.pg_typeof`. These are Postgres 18's; the
+ * control plane adds each database's own when it opens it (`addWholeRowFunctions`), and its
+ * `query-names.test.ts` checks both against the catalog.
+ */
+const wholeRowFunctions = new Set(
+  words(`any_out any_value anycompatible_out anycompatiblenonarray_out anyelement_out
+    anynonarray_out array_agg concat count cume_dist datemultirange dense_rank first_value
+    hash_record int4multirange int8multirange json_agg json_agg_strict json_build_array
+    json_build_object jsonb_agg jsonb_agg_strict jsonb_build_array jsonb_build_object lag
+    last_value lead max min mode num_nonnulls num_nulls nummultirange percent_rank
+    pg_collation_for pg_column_compression pg_column_size pg_column_toast_chunk_id
+    pg_get_publication_tables pg_restore_attribute_stats pg_restore_relation_stats pg_typeof
+    quote_literal quote_nullable rank record_out record_send row_to_json to_json to_jsonb
+    tsmultirange tstzmultirange`),
+);
+export const WHOLE_ROW_FUNCTIONS: ReadonlySet<string> = wholeRowFunctions;
+
+/** Adds functions a database has that take a whole row, as another Postgres or an extension gives. */
+export function addWholeRowFunctions(names: Iterable<string>): void {
+  for (const name of names) wholeRowFunctions.add(name);
+}
+
 /** The types a value may be cast to. The object-identifier types, which read the catalog, are not among them. */
 export const ALLOWED_TYPES: ReadonlySet<string> = new Set(
   words(`text varchar bpchar char name

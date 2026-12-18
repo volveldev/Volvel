@@ -8,12 +8,31 @@ import {
   sql,
   type Transaction,
 } from "@volvel/db";
+import { addWholeRowFunctions } from "@volvel/sql";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";
 import { HttpError, notFound } from "../errors.js";
 import { upgradePolicies } from "./apply.js";
 import { TenantGate } from "./gate.js";
+
+/**
+ * Tells the SQL checker which functions this database has that may take a whole row: each whose
+ * first parameter is of a pseudo-type, a row's type or a domain, and each that takes a VARIADIC
+ * list. A name here that is a column too is then read without its table.
+ *
+ * They are learned when a store opens. A function added to the database later is learned when a
+ * store opens next, as at the next start. The set only grows: nothing learned is forgotten.
+ */
+export async function learnWholeRowFunctions(db: Kysely<PlatformSchema>): Promise<void> {
+  const { rows } = await sql<{ name: string }>`
+    select distinct p.proname as name from pg_catalog.pg_proc p
+    join pg_catalog.pg_type t on t.oid = p.proargtypes[0]
+    where p.pronargs >= 1 and p.pronargs - p.pronargdefaults <= 1
+      and (t.typtype in ('c', 'p', 'd') or p.provariadic <> 0)
+  `.execute(db);
+  addWholeRowFunctions(rows.map((row) => row.name));
+}
 
 /** A connection to the database that holds a tenant's custom tables and their catalog. */
 export type DataDb = Kysely<PlatformSchema> | Transaction<PlatformSchema>;
@@ -63,6 +82,12 @@ export async function rollbackDataTransactions(trx: object): Promise<void> {
 
 /** How long what a replica knows of where tables live is trusted before it is read again. */
 const STALE_MS = 2000;
+/** How long opening the platform database waits for its row policies' upgrade; the rest is done in the background. */
+const UPGRADE_BUDGET_MS = 15_000;
+/** The same for a dedicated database, which is opened for the request that first needs it. */
+const UPGRADE_OPEN_BUDGET_MS = 3_000;
+/** How often what an upgrade left is tried again. */
+const UPGRADE_RETRY_MS = 60_000;
 
 const unreachable = (name: string, error: unknown) =>
   new HttpError(
@@ -85,6 +110,8 @@ export class DataStores {
   readonly #log: FastifyBaseLogger;
   #platform: Promise<DataStore> | undefined;
   readonly #dedicated = new Map<string, Promise<DataStore>>();
+  /** The stores whose upgrade left something, tried again in the background. */
+  readonly #retries = new Map<DataStore, ReturnType<typeof setInterval>>();
   /**
    * Where each tenant keeps its tables, as last read. Another replica may move a tenant (deleted
    * and imported elsewhere) or change a location's address, so what is remembered is read again
@@ -147,17 +174,88 @@ export class DataStores {
     return this.#vault.sealForInstance(`database-location:${name}`, connectionString);
   }
 
-  /** Brings a store's row policies up to how who is asking is now told. Once, when it is opened. */
-  async #upgraded(store: DataStore, writable = true): Promise<DataStore> {
+  /**
+   * Readies a store when it is opened. It learns the store's functions that take a whole row, for
+   * the SQL check, on every store. On a writable one it then brings the row policies up to how
+   * they are made now: they read the signed claim, and keep each table's rows to its own workspace
+   * (decision 0032), for at most `budgetMs`; what is left, a table in use or another replica's
+   * upgrade under way, is tried again in the background each minute until nothing is.
+   */
+  async #upgraded(
+    store: DataStore,
+    writable = true,
+    budgetMs = UPGRADE_BUDGET_MS,
+  ): Promise<DataStore> {
+    await learnWholeRowFunctions(store.owner);
     if (!writable) return store;
-    const changed = await upgradePolicies(store.owner, store.role);
-    if (changed > 0) this.#log.info({ tables: changed }, "row policies now read the signed claim");
+    await this.#upgradeOnce(store, budgetMs);
     return store;
+  }
+
+  /** One try at a store's upgrade. True when nothing is left to do. */
+  async #upgradeOnce(store: DataStore, budgetMs: number): Promise<boolean> {
+    const began = Date.now();
+    let left = 0;
+    let held = false;
+    const changed = await upgradePolicies(store.owner, store.role, {
+      budgetMs,
+      onLeft: () => {
+        left += 1;
+      },
+      onHeld: () => {
+        held = true;
+      },
+      refused: (table, reason) =>
+        this.#log.warn(
+          { workspaceId: table.workspaceId, table: table.name },
+          `Table "${table.name}": ${reason}`,
+        ),
+    });
+    if (changed > 0) {
+      this.#log.info(
+        { tables: changed, ms: Date.now() - began },
+        "row policies brought up to date: each table's rows are kept to its workspace",
+      );
+    }
+    if (left > 0) {
+      this.#log.warn(
+        { tables: left },
+        "some tables were in use, so their row policies were not brought up to date yet; they are tried again in a minute",
+      );
+    }
+    const finished = left === 0 && !held;
+    if (finished) this.#stopRetry(store);
+    else this.#retryLater(store);
+    return finished;
+  }
+
+  #retryLater(store: DataStore) {
+    if (this.#retries.has(store)) return;
+    let running = false;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = true;
+      this.#upgradeOnce(store, UPGRADE_BUDGET_MS)
+        .catch((error) =>
+          this.#log.warn({ err: error }, "row policies could not be brought up to date"),
+        )
+        .finally(() => {
+          running = false;
+        });
+    }, UPGRADE_RETRY_MS);
+    timer.unref();
+    this.#retries.set(store, timer);
+  }
+
+  #stopRetry(store: DataStore) {
+    clearInterval(this.#retries.get(store));
+    this.#retries.delete(store);
   }
 
   /** Opens a connection string as a data store, setting it up if it is new. Does not remember it. */
   async connect(connectionString: string): Promise<DataStore> {
-    return this.#upgraded(await this.#open(connectionString));
+    // Opened for a request, which waits for this: most of a long upgrade is done in the background.
+    return this.#upgraded(await this.#open(connectionString), true, UPGRADE_OPEN_BUDGET_MS);
   }
 
   /**
@@ -266,7 +364,12 @@ export class DataStores {
     const store = this.#dedicated.get(name);
     this.#dedicated.delete(name);
     this.#versions.delete(name);
-    await store?.then((opened) => opened.close()).catch(() => {});
+    await store
+      ?.then((opened) => {
+        this.#stopRetry(opened);
+        return opened.close();
+      })
+      .catch(() => {});
   }
 
   forgetTenant(tenantId: string): void {
@@ -338,6 +441,8 @@ export class DataStores {
   }
 
   async close(): Promise<void> {
+    for (const timer of this.#retries.values()) clearInterval(timer);
+    this.#retries.clear();
     for (const store of [this.#platform, ...this.#dedicated.values()]) {
       await store?.then((opened) => opened.close()).catch(() => {});
     }

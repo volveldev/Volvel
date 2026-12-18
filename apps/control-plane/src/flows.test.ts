@@ -14,6 +14,7 @@ import {
 } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { startRun as startRunDirect } from "./kernel/execution/runs.js";
 import { fireDueSchedules } from "./kernel/execution/triggers.js";
 import { advanceDueFlows, startFlowRun } from "./kernel/flows/engine.js";
 import { publishEvent, publishPlatformEvent } from "./kernel/flows/events.js";
@@ -84,6 +85,7 @@ export const sink = { execute: async (input) => ({ got: input }) };
 export const finished = { execute: async (input) => ({ got: input }) };
 export const publisher = { execute: async (input, ctx) => { await ctx.events.publish(input.event, input.payload); return { published: true }; } };
 export const leaky = { execute: async (input) => ({ echo: input.say }) };
+export const keyed = { execute: async (input, ctx) => ({ key: ctx.run.idempotencyKey }) };
 export const big = { execute: async () => ({ blob: "x".repeat(300 * 1024) }) };
 export const flaky = { execute: async (input, ctx) => { if (ctx.run.attempt < 3) throw new Error("Not yet, try " + ctx.run.attempt); return { tries: ctx.run.attempt }; } };
 `;
@@ -113,6 +115,7 @@ function bundle(
       uses: { connections: [], secrets: [], variables: [], events: ["orders/placed"] },
     }),
     script("big", "big"),
+    script("keyed", "keyed"),
     // Fails twice, then succeeds: only a step that gives it retries sees it through.
     script("flaky", "flaky", { timeoutSeconds: 60 }),
     script("leaky", "leaky", {
@@ -3209,5 +3212,379 @@ describe("schedules that start flows", () => {
       ]),
     );
     expect(both.status).toBe(400);
+  });
+});
+
+describe("who decides an approval, and what an idempotency key stands for", () => {
+  /** The production workspace the first test makes, with the flow `gated` deployed. */
+  let at = "";
+  test("a deployed flow's approvals are decided only by its approvers", async () => {
+    const prod = (
+      await alice.post(`/tenants/${tenant}/workspaces`, {
+        slug: "main-prod",
+        name: "Prod",
+        type: "production",
+      })
+    ).body.id as string;
+    at = `/tenants/${tenant}/workspaces/${prod}`;
+    const member = (await alice.get(`/tenants/${tenant}/members`)).body.items.find(
+      (one: Any) => one.email === "bob@acme.example",
+    );
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      workspaceId: prod,
+      principalType: "member",
+      principalId: member.id,
+      roleId: roles.developer,
+    });
+    const manifests = [
+      flow(
+        "gated",
+        {
+          start: manual,
+          hook: { type: "trigger", trigger: { type: "webhook" } },
+          gate: { type: "approval", title: "Pay the supplier" },
+          paid: set({ paid: "true" }),
+        },
+        [
+          ["start", "gate"],
+          ["hook", "gate"],
+          ["gate", "paid", { output: "approved" }],
+        ],
+      ),
+    ];
+    const unsigned = {
+      formatVersion: formatFor(1, manifests),
+      sdkVersion: "0.2.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests,
+      code: "",
+    };
+    const uploaded = await alice.post(`${at}/bundles`, {
+      ...unsigned,
+      digest: bundleDigest(unsigned),
+    });
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBe(201);
+    const live = await alice.post(`${at}/deployments`, { bundleId: uploaded.body.id });
+    expect(live.status, JSON.stringify(live.body)).toBe(201);
+
+    const waitingAt = async (id: string) =>
+      until(
+        async () => (await alice.get(`${at}/flow-runs/${id}`)).body as Any,
+        (r) => step(r, "gate")?.status === "waiting",
+      );
+    // A developer runs the deployed flow from the test route: it is an ordinary run of it.
+    const tried = await bob.post(`${at}/test-runs`, { flow: "gated", input: {} });
+    expect(tried.status, JSON.stringify(tried.body)).toBe(201);
+    const id = tried.body.runId as string;
+    const waiting = await waitingAt(id);
+    expect(waiting.trigger.draft).not.toBe(true);
+    expect(
+      (await bob.post(`${at}/flow-runs/${id}/approvals/gate`, { decision: "approve" })).status,
+    ).toBe(403);
+    expect(
+      (
+        await bob.post(`${at}/flow-runs/${id}/approvals/gate/test-decision`, {
+          decision: "approve",
+        })
+      ).status,
+    ).toBe(409);
+    // Tested again from the approval, it is the same.
+    const again = await bob.post(`${at}/test-runs`, {
+      flow: "gated",
+      testFrom: { flowRunId: id, node: "gate" },
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    {
+      const second = again.body.runId as string;
+      expect((await waitingAt(second)).trigger.draft).not.toBe(true);
+      expect(
+        (
+          await bob.post(`${at}/flow-runs/${second}/approvals/gate/test-decision`, {
+            decision: "approve",
+          })
+        ).status,
+      ).toBe(409);
+      await alice.post(`${at}/flow-runs/${second}/cancel`, {});
+    }
+    // Its approver decides it.
+    expect(
+      (await alice.post(`${at}/flow-runs/${id}/approvals/gate`, { decision: "approve" })).status,
+    ).toBe(204);
+    expect(
+      (
+        await until(
+          async () => (await alice.get(`${at}/flow-runs/${id}`)).body as Any,
+          (r) => r.status !== "running",
+        )
+      ).status,
+    ).toBe("succeeded");
+  });
+
+  test("outside a dev workspace a test run starts only at the manual trigger", async () => {
+    expect(at).not.toBe("");
+    const fromHook = await bob.post(`${at}/test-runs`, {
+      flow: "gated",
+      triggerNode: "hook",
+      input: {},
+    });
+    expect(fromHook.status, JSON.stringify(fromHook.body)).toBe(409);
+    expect(fromHook.body.detail).toMatch(/manual trigger/);
+    const fromStart = await bob.post(`${at}/test-runs`, { flow: "gated", input: {} });
+    expect(fromStart.status, JSON.stringify(fromStart.body)).toBe(201);
+    await alice.post(`${at}/flow-runs/${fromStart.body.runId}/cancel`, {});
+  });
+
+  test("a caller's key never stands in for a flow step or a schedule", async () => {
+    const past = new Date(Date.now() - 60_000).toISOString();
+    // A step's own key, sent by a caller before the step starts, is refused.
+    const id = await start("approved-then-fail", { failUntil: past }, bob);
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    const early = await bob.post(`${ws()}/runs`, {
+      script: "risky",
+      input: { fail: false },
+      idempotencyKey: `flow:${id}:b:`,
+    });
+    expect(early.status).toBe(400);
+    expect(
+      (await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, { decision: "approve" })).status,
+    ).toBe(204);
+    const done = await finished(id);
+    expect(done.status).toBe("succeeded");
+    const ran = (await alice.get(`${ws()}/runs/${step(done, "b").runId}`)).body;
+    expect(ran.trigger.type).toBe("flow");
+    expect(ran.id).not.toBe(early.body?.id);
+
+    // A run kept under a step's key before keys from callers had a space of their own is not
+    // taken as the step: the step starts its own run, and the flow goes on.
+    const second = await start("approved-then-fail", { failUntil: past }, bob);
+    await until(
+      () => read(second),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    const earlier = await t.db.transaction().execute((trx) =>
+      startRunDirect(t.kernel, trx, {
+        tenantId: tenant,
+        workspaceId: dev,
+        script: "risky",
+        input: { fail: false },
+        trigger: { type: "manual" },
+        startedBy: { type: "member", id: null },
+        idempotencyKey: `flow:${second}:b:`,
+      }),
+    );
+    await alice.post(`${ws()}/flow-runs/${second}/approvals/gate`, { decision: "approve" });
+    const after = await finished(second);
+    expect(after.status, JSON.stringify(step(after, "b"))).toBe("succeeded");
+    const own = step(after, "b").runId;
+    expect(own).toBeTruthy();
+    expect(own).not.toBe(earlier.run.id);
+    const ownRun = (await alice.get(`${ws()}/runs/${own}`)).body;
+    expect(ownRun.trigger.type).toBe("flow");
+
+    // A schedule's key for its next time, sent by a caller, is refused, and the schedule starts
+    // its own run at that time.
+    const deployed = await deploy(
+      bundle("keys", (m) => [
+        ...m,
+        manifest("schedule", "typed-keyed", {
+          flow: "typed",
+          cron: "45 * * * *",
+          input: { sku: "S", quantity: 1 },
+        }),
+      ]),
+    );
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const keyed = (await alice.get(`${ws()}/triggers`)).body.items.find(
+      (x: Any) => x.path === "typed-keyed",
+    );
+    const resource = await t.db
+      .selectFrom("resource")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("path", "=", "typed-keyed")
+      .executeTakeFirstOrThrow();
+    const claimed = await bob.post(`${ws()}/flow-runs`, {
+      flow: "typed",
+      input: { sku: "Z", quantity: 9 },
+      idempotencyKey: `schedule:${resource.id}::${new Date(keyed.nextFireAt).toISOString()}`,
+    });
+    expect(claimed.status).toBe(400);
+    await fireDueSchedules(t.kernel, new Date(new Date(keyed.nextFireAt).getTime() + 1000));
+    const runs = await until(
+      async () => (await alice.get(`${ws()}/flow-runs?flow=typed`)).body.items as Any[],
+      (items) => items.some((r) => r.trigger?.trigger === "typed-keyed"),
+    );
+    const scheduled = runs.find((r) => r.trigger?.trigger === "typed-keyed");
+    expect(scheduled?.trigger.type).toBe("schedule");
+    expect(scheduled?.id).not.toBe(claimed.body?.id);
+  });
+
+  test("the same key from another caller starts its own run", async () => {
+    const script = { script: "double", input: { n: 2 }, idempotencyKey: "nightly-1" };
+    const alices = await alice.post(`${ws()}/runs`, script);
+    expect(alices.status).toBe(201);
+    const bobs = await bob.post(`${ws()}/runs`, script);
+    expect(bobs.status).toBe(201);
+    expect(bobs.body.id).not.toBe(alices.body.id);
+    // The same caller sending it again gets their first run back.
+    const repeated = await alice.post(`${ws()}/runs`, script);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.id).toBe(alices.body.id);
+    expect((await bob.post(`${ws()}/runs`, script)).body.id).toBe(bobs.body.id);
+
+    const flowRun = {
+      flow: "typed",
+      input: { sku: "K", quantity: 1 },
+      idempotencyKey: "nightly-1",
+    };
+    const alicesFlow = await alice.post(`${ws()}/flow-runs`, flowRun);
+    expect(alicesFlow.status).toBe(201);
+    const bobsFlow = await bob.post(`${ws()}/flow-runs`, flowRun);
+    expect(bobsFlow.status).toBe(201);
+    expect(bobsFlow.body.id).not.toBe(alicesFlow.body.id);
+    const repeatedFlow = await alice.post(`${ws()}/flow-runs`, flowRun);
+    expect(repeatedFlow.status).toBe(200);
+    expect(repeatedFlow.body.id).toBe(alicesFlow.body.id);
+  });
+  test("a caller reads back its key as it sent it, and Volvel's own keys as they are", async () => {
+    const sent = { script: "keyed", input: {}, idempotencyKey: "k1" };
+    const alices = await alice.post(`${ws()}/runs`, sent);
+    expect(alices.status).toBe(201);
+    const bobs = await bob.post(`${ws()}/runs`, sent);
+    expect(bobs.status).toBe(201);
+    expect(bobs.body.id).not.toBe(alices.body.id);
+    for (const [who, id] of [
+      [alice, alices.body.id],
+      [bob, bobs.body.id],
+    ] as const) {
+      const ran = await until(
+        async () => (await who.get(`${ws()}/runs/${id}`)).body as Any,
+        (r) => r.status === "succeeded",
+      );
+      // The API and the script both give the key as sent; Volvel keeps it apart by caller.
+      expect(ran.idempotencyKey).toBe("k1");
+      expect(ran.output).toEqual({ key: "k1" });
+      const kept = await t.db
+        .selectFrom("run")
+        .select("idempotency_key")
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow();
+      expect(kept.idempotency_key).toMatch(/^api:.+:k1$/);
+    }
+    // A key Volvel made, such as a flow step's, reads back as it is kept.
+    const flowRun = await finished(
+      await start("retrying", { n: 2, failUntil: new Date(0).toISOString() }),
+    );
+    expect(flowRun.status).toBe("succeeded");
+    const step = await t.db
+      .selectFrom("run")
+      .select(["id", "idempotency_key"])
+      .where("flow_run_id", "=", flowRun.id)
+      .where("step_node", "=", "a")
+      .executeTakeFirstOrThrow();
+    expect(step.idempotency_key.startsWith("flow:")).toBe(true);
+    expect((await alice.get(`${ws()}/runs/${step.id}`)).body.idempotencyKey).toBe(
+      step.idempotency_key,
+    );
+  });
+  test("a rerun starts the script that ran, not whatever has its old name", async () => {
+    const first = await alice.post(`${ws()}/runs`, { script: "sink", input: { n: 1 } });
+    expect(first.status).toBe(201);
+    await until(
+      async () => (await alice.get(`${ws()}/runs/${first.body.id}`)).body as Any,
+      (r) => r.status === "succeeded",
+    );
+    // "sink" is renamed (its key stays), and another script is given its old path.
+    const moved = await deploy(
+      bundle("moved", (m) => [
+        ...m.map((one) =>
+          one.kind === "script" && one.path === "sink"
+            ? { ...one, path: "sink-moved", key: "sink" }
+            : one,
+        ),
+        { ...script("sink", "leaky"), key: "sink-other" },
+      ]),
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(201);
+    const other = await t.db
+      .selectFrom("resource")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("path", "=", "sink")
+      .executeTakeFirstOrThrow();
+    for (const bundleChoice of ["active", "original"] as const) {
+      const again = await alice.post(`${ws()}/runs/${first.body.id}/rerun`, {
+        bundle: bundleChoice,
+      });
+      expect(again.status, `${bundleChoice}: ${JSON.stringify(again.body)}`).toBe(201);
+      const row = await t.db
+        .selectFrom("run")
+        .select(["resource_id", "script_path"])
+        .where("id", "=", again.body.id)
+        .executeTakeFirstOrThrow();
+      expect(row.resource_id, bundleChoice).not.toBe(other.id);
+      expect(row.script_path, bundleChoice).toBe(bundleChoice === "active" ? "sink-moved" : "sink");
+    }
+    expect((await deploy(bundle())).status).toBe(201);
+  });
+
+  test("a retry starts the flow that ran, not whatever has its old name", async () => {
+    const first = await finished(await start("cutting", { text: "abcd" }));
+    expect(first.status).toBe("succeeded");
+    const ranAs = await t.db
+      .selectFrom("flow_run")
+      .select("resource_id")
+      .where("id", "=", first.id)
+      .executeTakeFirstOrThrow();
+    // "cutting" is renamed (its key stays), and another flow is given its old path.
+    const other = flow("cutting", { start: manual, leak: run("leaky") }, [["start", "leak"]]);
+    const moved = await deploy(
+      bundle("moved-flow", (m) => [
+        ...m.map((one) =>
+          one.kind === "flow" && one.path === "cutting"
+            ? { ...one, path: "cutting-moved", key: "cutting" }
+            : one,
+        ),
+        { ...other, key: "cutting-other" },
+      ]),
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(201);
+    for (const bundleChoice of ["active", "original"] as const) {
+      const again = await alice.post(`${ws()}/flow-runs/${first.id}/retry`, {
+        from: "start",
+        bundle: bundleChoice,
+      });
+      expect(again.status, `${bundleChoice}: ${JSON.stringify(again.body)}`).toBe(201);
+      const row = await t.db
+        .selectFrom("flow_run")
+        .select(["resource_id", "flow_path"])
+        .where("id", "=", again.body.id)
+        .executeTakeFirstOrThrow();
+      expect(row.resource_id, bundleChoice).toBe(ranAs.resource_id);
+      expect(row.flow_path, bundleChoice).toBe(
+        bundleChoice === "active" ? "cutting-moved" : "cutting",
+      );
+      expect((await finished(again.body.id)).status, bundleChoice).toBe("succeeded");
+    }
+    // A version where the flow that ran is gone and another has its path: the retry is refused.
+    const gone = await deploy(
+      bundle("gone-flow", (m) => [
+        ...m.filter((one) => !(one.kind === "flow" && one.path === "cutting")),
+        { ...other, key: "cutting-other" },
+      ]),
+    );
+    expect(gone.status, JSON.stringify(gone.body)).toBe(201);
+    const plan = await alice.get(`${ws()}/flow-runs/${first.id}/retry-plan?bundle=active`);
+    expect(plan.status).toBe(409);
+    const refused = await alice.post(`${ws()}/flow-runs/${first.id}/retry`, {
+      from: "start",
+      bundle: "active",
+    });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.detail).toMatch(/another flow/);
+    expect((await deploy(bundle())).status).toBe(201);
   });
 });

@@ -27,7 +27,7 @@ import {
 } from "./page.js";
 import { patternProblems, schemaCostProblems } from "./pattern-guard.js";
 import { BUILTIN_ROLE_NAMES } from "./permissions.js";
-import { KindRegistry, validateJson } from "./registry.js";
+import { jsonSchemaProblem, KindRegistry } from "./registry.js";
 import {
   checkTable,
   conditionColumn,
@@ -183,7 +183,15 @@ export type PlatformEventName = (typeof EVENT_LIST)[number]["name"];
  */
 export const CORE_PREFIX = "core/";
 
-const registry = registerPlatformKinds(new KindRegistry());
+// Compiled when first needed: the console imports this module for its helpers, and its content
+// security policy refuses the code Ajv makes (#892). Only a check of a bundle compiles.
+let platformRegistry: KindRegistry | undefined;
+const registry = {
+  validateManifest(manifest: unknown) {
+    platformRegistry ??= registerPlatformKinds(new KindRegistry());
+    return platformRegistry.validateManifest(manifest);
+  },
+};
 
 interface ScriptUses {
   connections?: string[];
@@ -491,11 +499,10 @@ export function checkBundleManifests(
     }
     if (manifest.kind === "connector") {
       // A schema that cannot be compiled would fail every binding later, with no word of why.
-      try {
-        validateJson((manifest.body as { configSchema: object }).configSchema, {});
-      } catch (error) {
+      const problem = jsonSchemaProblem((manifest.body as { configSchema: unknown }).configSchema);
+      if (problem !== undefined) {
         problems.push(
-          `${manifest.path} (connector): /body/configSchema is not a JSON Schema: ${(error as Error).message}`,
+          `${manifest.path} (connector): /body/configSchema is not a JSON Schema: ${problem}`,
         );
       }
     }
@@ -718,6 +725,28 @@ export const WIDGET_FRAME_FILE = "frame.html";
 const RESERVED_ASSET_PREFIX = "_/";
 
 /**
+ * The files a docs app may carry: the pictures its pages show, by extension, and the type each
+ * is served as. The type comes from here, never from the bundle.
+ */
+const DOCS_PICTURE_TYPES: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+};
+
+/** The type a docs app's file is served as, by its name, or undefined when it is not a picture. */
+export function docsPictureType(path: string): string | undefined {
+  const dot = path.lastIndexOf(".");
+  if (dot <= path.lastIndexOf("/")) return undefined;
+  const extension = path.slice(dot).toLowerCase();
+  return Object.hasOwn(DOCS_PICTURE_TYPES, extension) ? DOCS_PICTURE_TYPES[extension] : undefined;
+}
+
+/**
  * Everything wrong with the files a bundle lists for its apps: a file for an
  * app that is not in the bundle, an app whose page is not among its files, or
  * the same file listed twice.
@@ -768,6 +797,15 @@ export function checkBundleAssets(
     if (!owner) {
       problems.push(
         `assets: ${asset.path} belongs to "${asset.app}", which is not an app or a widget in this bundle.`,
+      );
+    }
+    if (
+      owner &&
+      typeof (owner.body as { docs?: unknown }).docs === "string" &&
+      docsPictureType(asset.path) === undefined
+    ) {
+      problems.push(
+        `${asset.app} (app): ${asset.path} is not a picture. A docs app's files are the pictures its pages show: ${Object.keys(DOCS_PICTURE_TYPES).join(", ")}.`,
       );
     }
     const unnamed = assetPathProblem(asset.path);

@@ -54,6 +54,7 @@ export {
   CORE_PREFIX,
   checkBundleAssets,
   checkBundleManifests,
+  docsPictureType,
   keyMissing,
   PLATFORM_EVENT_PREFIX,
   PLATFORM_EVENTS,
@@ -146,8 +147,12 @@ export {
   flowGrants,
   flowReferences,
   OTHERWISE,
+  RESPONSE_HEADER_REDIRECT,
+  RESPONSE_HEADERS_ALLOWED,
   RESPONSE_HEADERS_REFUSED,
   reachableFrom,
+  responseHeaderAllowed,
+  responseHeaderRefusal,
   upgradeFlowBody,
   type WebhookVerify,
 } from "./flow.js";
@@ -315,12 +320,14 @@ export {
   type QueryParameter,
   type QueryParameterType,
   queryKind,
+  ROW_RULE_ATTRIBUTE_PATTERN,
   registerPlatformKinds,
   roleKind,
   SECRET_NAME_PATTERN,
   SYSTEM_COLUMNS,
   scheduleKind,
   scriptKind,
+  storedTablePolicySchema,
   THEME_TOKENS,
   THEME_VALUE_PATTERN,
   TRIGGER_SOURCE_MODES,
@@ -332,6 +339,8 @@ export {
   WIDGET_ENTRY_PATTERN,
   widgetKind,
 } from "./kinds.js";
+export { lastLineHas } from "./last-line.js";
+export { codeSpan, literal } from "./markdown-words.js";
 export {
   columnTypeOf,
   isCodeModel,
@@ -438,6 +447,7 @@ export {
   rewriteReferences,
 } from "./references.js";
 export {
+  jsonSchemaProblem,
   type KindDefinition,
   KindRegistry,
   type ManifestIssue,
@@ -520,4 +530,5 @@ export {
   tenantName,
   tenantOrder,
 } from "./tenant.js";
+export { splitAs, withoutRange } from "./text-parts.js";
 export { checkWidget, type WidgetBody } from "./widget.js";

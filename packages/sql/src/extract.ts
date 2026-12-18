@@ -1,5 +1,7 @@
 import {
+  codeSpan,
   type DescribedSourceTable,
+  literal,
   type ModelExtract,
   type SourceColumnType,
   type SourceConversion,
@@ -40,7 +42,7 @@ export interface ExtractShape {
 
 const COLUMN_NAME = /^[a-z][a-z0-9_]*$/;
 const COLUMN_NAME_MAX = 55;
-const code = (name: string) => `\`${name}\``;
+const code = codeSpan;
 
 /** Whether `zone` is a time zone Postgres and the platform both know. */
 export function knownZone(zone: string): boolean {
@@ -86,7 +88,7 @@ export function extractShape(
         problems.push({
           field: `/body/extract/${field}/${name}`,
           message: byName.has(name)
-            ? `${code(name)} is not among the columns the extract copies. Add it to \`columns\`, or take it out of \`${field}\`.`
+            ? `${code(name)} is not among the columns the extract copies. Add it to \`columns\`, or take it out of ${codeSpan(field)}.`
             : `${code(name)} is not a column of ${sourceLabel}, as a worker last read it.${listedOut}`,
         });
       }
@@ -125,20 +127,20 @@ export function extractShape(
     } else if (zone !== undefined && !knownZone(zone)) {
       problems.push({
         field: `/body/extract/zones/${column.name}`,
-        message: `"${zone}" is not a time zone. Name one as the IANA list does, as \`America/Los_Angeles\` or \`Europe/Madrid\`.`,
+        message: `"${literal(String(zone))}" is not a time zone. Name one as the IANA list does, as \`America/Los_Angeles\` or \`Europe/Madrid\`.`,
       });
     }
     if (reserved.has(name)) {
       problems.push({
         field,
-        message: `${code(name)} is a column every derived table has of its own. Give the source's ${code(column.name)} another name under \`extract.rename\`, as \`${column.name}: ${column.name === "id" ? `${table.name}_id` : column.name === "updated_at" ? "changed_at" : "made_at"}\`.`,
+        message: `${code(name)} is a column every derived table has of its own. Give the source's ${code(column.name)} another name under \`extract.rename\`, as ${codeSpan(`${column.name}: ${column.name === "id" ? `${table.name}_id` : column.name === "updated_at" ? "changed_at" : "made_at"}`)}.`,
       });
       continue;
     }
     if (!COLUMN_NAME.test(name) || name.length > COLUMN_NAME_MAX) {
       problems.push({
         field,
-        message: `"${name}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. Give it another under \`extract.rename\`.`,
+        message: `"${literal(String(name))}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. Give it another under \`extract.rename\`.`,
       });
       continue;
     }
@@ -166,7 +168,7 @@ export function extractShape(
   // A MySQL table that keeps no snapshot is read all the same, not as one moment (decision 0023 §5).
   if (table.engine) {
     lines.push(
-      `\`${table.name}\` is ${table.engine}, which keeps no snapshot: rows written during the copy may be missed or read twice, and writes to it wait while it is read.`,
+      `${codeSpan(table.name)} is ${table.engine}, which keeps no snapshot: rows written during the copy may be missed or read twice, and writes to it wait while it is read.`,
     );
   }
   if (problems.length === 0 && columns.length === 0) {

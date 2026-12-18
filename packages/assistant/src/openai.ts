@@ -16,6 +16,7 @@
  */
 import { createOpenAI } from "@ai-sdk/openai";
 import { APICallError } from "@ai-sdk/provider";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type {
   AdapterOptions,
   ModelAdapterDefinition,
@@ -68,8 +69,7 @@ export function openaiSuggestedModel(ids: readonly string[]): string | undefined
   return best?.id;
 }
 
-const baseOf = (options: AdapterOptions) =>
-  (options.baseURL ?? OPENAI_BASE_URL).replace(/\/+$/, "");
+const baseOf = (options: AdapterOptions) => trimTrailingSlashes(options.baseURL ?? OPENAI_BASE_URL);
 
 async function listModels(
   key: string,

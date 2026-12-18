@@ -204,8 +204,7 @@ export function ordered<Item extends PageRef | Folder>(
 
 /** Where a link written on one page leads, within a set. */
 export type Target =
-  | { path: string; anchor?: string }
-  | { missing: "page" | "topic" | "outside"; wanted: string };
+  { path: string; anchor?: string } | { missing: "page" | "topic" | "outside"; wanted: string };
 
 /** A path with `.` and `..` worked out, or nothing when it climbs out of the root. */
 function normalize(from: string[], to: string): string[] | undefined {

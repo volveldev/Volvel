@@ -1,11 +1,13 @@
 import {
   type BundleManifest,
   CODE_MODEL_FIELDS,
+  codeSpan,
   type DescribedSourceTable,
   fileAt,
   HISTORY_COLUMNS,
   isCodeModel,
   isExtractModel,
+  literal,
   lookbackParts,
   MODEL_KIND,
   MODEL_TEST_THIS,
@@ -119,6 +121,11 @@ export interface ModelProblem {
   message: string;
   /** Where in the SQL, from 1, when the problem is at a place in it. */
   sql?: { line: number; column: number };
+  /**
+   * The message quotes what the SQL says, in Postgres's words or the refusal's (`QueryRefused`):
+   * shown in Markdown as text, escaped whole, never as formatting.
+   */
+  verbatim?: true;
   /** Where in the model's file, when it was read from one. `line` is missing when it is not known. */
   file?: { name: string; line?: number; column?: number };
 }
@@ -175,7 +182,8 @@ export interface ModelCheck {
 const COLUMN_NAME = /^[a-z][a-z0-9_]*$/;
 const COLUMN_NAME_MAX = 55;
 const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-const quoted = (names: readonly string[]) => names.map((name) => `\`${name}\``).join(", ");
+const quoted = (names: readonly string[]) =>
+  names.map((name) => `${codeSpan(String(name))}`).join(", ");
 const listed = (names: readonly string[]) =>
   names.length <= 1
     ? (names[0] ?? "")
@@ -230,8 +238,9 @@ export async function checkModels(
   const reads = new Map<string, ModelRead[]>();
 
   for (const model of models) {
-    const say = (field: string, message: string, sql?: { line: number; column: number }): void => {
-      problems.push(located(model, field, message, sql));
+    const say: Say = (field, message, sql, verbatim) => {
+      const problem = located(model, field, message, sql);
+      problems.push(verbatim ? { ...problem, verbatim: true } : problem);
     };
     const body = model.body;
     const writeMode = body.writeMode ?? "replace";
@@ -289,6 +298,7 @@ export async function checkModels(
         error.line !== undefined && error.column !== undefined
           ? { line: error.line, column: error.column }
           : undefined,
+        error.verbatim,
       );
     }
     const inputs: ModelRead[] = [];
@@ -312,7 +322,7 @@ export async function checkModels(
         if (read.name === model.path) {
           say(
             "/body/sql",
-            `A model may not read the table it builds, "${read.name}". Read the tables its rows come from.`,
+            `A model may not read the table it builds, "${literal(String(read.name))}". Read the tables its rows come from.`,
             at,
           );
         } else if (kind === "unknown" && !scope.anyTable) {
@@ -363,7 +373,7 @@ export async function checkModels(
           model,
           code ? (at === -1 ? "/body/reads" : `/body/reads/${at}`) : "/body/sql",
           `Models may not read each other in a circle: ${[...round, path]
-            .map((one) => `"${one}"`)
+            .map((one) => `"${literal(String(one))}"`)
             .join(", which reads ")
             .replace(
               ", which reads ",
@@ -397,14 +407,24 @@ export async function checkModels(
 function noTable(name: string, scope: ModelScope, near: readonly string[] = [], built = true) {
   const where = scope.repository ? "this repository" : "this workspace";
   const suggested =
-    near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : "";
+    near.length > 0
+      ? ` Did you mean ${listed(near.map((one) => `"${literal(String(one))}"`))}?`
+      : "";
   const pulled = scope.repository
     ? " A table made in the console is in the repository once `volvel pull` has written it."
     : "";
-  return `There is no table "${name}" in ${where}${built ? ", and no model builds one" : ""}.${suggested}${pulled}`;
+  return `There is no table "${literal(String(name))}" in ${where}${built ? ", and no model builds one" : ""}.${suggested}${pulled}`;
 }
 
 /** A problem placed where it is: in the file, when the model was read from one. */
+/** How a check says a problem: where, in words, where in the SQL, and whether it quotes the SQL. */
+type Say = (
+  field: string,
+  message: string,
+  sql?: { line: number; column: number },
+  verbatim?: boolean,
+) => void;
+
 function located(
   model: ModelInput,
   field: string,
@@ -465,7 +485,7 @@ async function checkSqlTests(
   model: ModelInput,
   scope: ModelScope,
   known: ReadonlySet<string>,
-  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
+  say: Say,
 ): Promise<void> {
   const names = new Set<string>();
   for (const [index, test] of (model.body.tests ?? []).entries()) {
@@ -473,7 +493,7 @@ async function checkSqlTests(
     if (names.has(test.name)) {
       say(
         `/body/tests/${index}/name`,
-        `Two tests are called \`${test.name}\`. Give each SQL test a name of its own.`,
+        `Two tests are called ${codeSpan(String(test.name))}. Give each SQL test a name of its own.`,
       );
     }
     names.add(test.name);
@@ -493,6 +513,7 @@ async function checkSqlTests(
         error.line !== undefined && error.column !== undefined
           ? { line: error.line, column: error.column }
           : undefined,
+        error.verbatim,
       );
       continue;
     }
@@ -514,7 +535,7 @@ async function checkSqlTests(
       if (read.name === model.path) {
         say(
           field,
-          `A test reads the rows the run is writing as \`this\`, not by the model's path "${read.name}".`,
+          `A test reads the rows the run is writing as \`this\`, not by the model's path "${literal(String(read.name))}".`,
           at,
         );
       } else if (!known.has(read.name) && !scope.anyTable) {
@@ -540,7 +561,7 @@ function checkBody(
   if (scope.tables.has(model.path)) {
     say(
       "/path",
-      `"${model.path}" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.`,
+      `"${literal(String(model.path))}" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.`,
     );
   }
   const keyed = writeMode === "merge" || writeMode === "history";
@@ -574,12 +595,12 @@ function checkBody(
     if (at !== undefined && key.has(at)) {
       say(
         "/body/history/at",
-        `\`${at}\` is part of the key, so it cannot also date a change. Name the column that says when a row changed.`,
+        `${codeSpan(String(at))} is part of the key, so it cannot also date a change. Name the column that says when a row changed.`,
       );
     } else if (at !== undefined && (HISTORY_COLUMNS as readonly string[]).includes(at)) {
       say(
         "/body/history/at",
-        `\`${at}\` is a column Volvel writes for each version. Name a column of the SELECT that says when a row changed.`,
+        `${codeSpan(String(at))} is a column Volvel writes for each version. Name a column of the SELECT that says when a row changed.`,
       );
     }
     (track ?? []).forEach((name, index) => {
@@ -592,7 +613,11 @@ function checkBody(
             : (HISTORY_COLUMNS as readonly string[]).includes(name)
               ? "is a column Volvel writes for each version"
               : undefined;
-      if (why) say(`/body/history/track/${index}`, `\`${name}\` ${why}. Take it out of \`track\`.`);
+      if (why)
+        say(
+          `/body/history/track/${index}`,
+          `${codeSpan(String(name))} ${why}. Take it out of \`track\`.`,
+        );
     });
   }
   if (body.incremental && isCodeModel(body)) {
@@ -640,7 +665,7 @@ function checkBody(
     if (modelPaths.has(target)) {
       say(
         `/body/columns/${name}/references`,
-        `"${target}" is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.`,
+        `"${literal(String(target))}" is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.`,
       );
     } else if (!scope.tables.has(target) && !scope.anyTable) {
       say(`/body/columns/${name}/references`, noTable(target, scope, [], false));
@@ -660,7 +685,7 @@ function checkBody(
   for (const type of ["manual", "inputs"] as const) {
     const at = triggers.flatMap((one, index) => (one.type === type ? [index] : []));
     for (const index of at.slice(1)) {
-      say(`/body/triggers/${index}`, `A model has one \`${type}\` trigger at most.`);
+      say(`/body/triggers/${index}`, `A model has one ${codeSpan(String(type))} trigger at most.`);
     }
   }
   const manual = triggers.findIndex((one) => one.type === "manual");
@@ -692,7 +717,7 @@ function checkBody(
   if (body.renamedFrom !== undefined && modelPaths.has(body.renamedFrom)) {
     say(
       "/body/renamedFrom",
-      `"${body.renamedFrom}" is still a model, so it cannot also be this model's old path.`,
+      `"${literal(String(body.renamedFrom))}" is still a model, so it cannot also be this model's old path.`,
     );
   }
 }
@@ -715,14 +740,14 @@ function checkExtract(
     const near = nearestNames(extract.source, scope.sources);
     say(
       "/body/extract/source",
-      `There is no data source "${extract.source}" in ${where}.${near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : ""}`,
+      `There is no data source "${literal(String(extract.source))}" in ${where}.${near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${literal(String(one))}"`))}?` : ""}`,
     );
     return undefined;
   }
   if (scope.bound && !scope.bound.has(extract.source)) {
     say(
       "/body/extract/source",
-      `The data source "${extract.source}" is not set up in ${where}: a worker has nothing to read. Set up its connection under Data, Data sources.`,
+      `The data source "${literal(String(extract.source))}" is not set up in ${where}: a worker has nothing to read. Set up its connection under Data, Data sources.`,
     );
   }
   (body.triggers ?? []).forEach((trigger, index) => {
@@ -737,7 +762,7 @@ function checkExtract(
   if (table === null) {
     say(
       "/body/extract/table",
-      `There is no table "${extract.table}" in the data source "${extract.source}", as a worker last read it.`,
+      `There is no table "${literal(String(extract.table))}" in the data source "${literal(String(extract.source))}", as a worker last read it.`,
     );
     return undefined;
   }
@@ -796,7 +821,7 @@ function checkShape(model: ModelInput, say: (field: string, message: string) => 
       fine = false;
       say(
         `/body/${field}`,
-        `\`${field}\` is only a code model's (\`language: typescript\`). An extract's columns are its source table's: take \`${field}\` out.`,
+        `${codeSpan(String(field))} is only a code model's (\`language: typescript\`). An extract's columns are its source table's: take ${codeSpan(String(field))} out.`,
       );
     }
     return fine;
@@ -825,8 +850,8 @@ function checkShape(model: ModelInput, say: (field: string, message: string) => 
     say(
       `/body/${field}`,
       field === "entry" || field === "source"
-        ? `\`${field}\` is a code model's, and this model has \`sql\`. A model has SQL or code, never both: take one out, and say \`language: typescript\` for code.`
-        : `\`${field}\` is only a code model's (\`language: typescript\`). A SQL model's inputs and columns are its SELECT's: take \`${field}\` out.`,
+        ? `${codeSpan(String(field))} is a code model's, and this model has \`sql\`. A model has SQL or code, never both: take one out, and say \`language: typescript\` for code.`
+        : `${codeSpan(String(field))} is only a code model's (\`language: typescript\`). A SQL model's inputs and columns are its SELECT's: take ${codeSpan(String(field))} out.`,
     );
   }
   return fine;
@@ -850,7 +875,7 @@ function codeReads(
     if (name === model.path) {
       say(
         `/body/reads/${index}`,
-        `A model may not read the table it builds, "${name}". Read the tables its rows come from.`,
+        `A model may not read the table it builds, "${literal(String(name))}". Read the tables its rows come from.`,
       );
     } else if (kind === "unknown" && !scope.anyTable) {
       say(`/body/reads/${index}`, noTable(name, scope, nearestNames(name, known)));
@@ -864,10 +889,7 @@ function codeReads(
  * type the one map gives a column. Its columns' names, and the body's names of them, are checked
  * as a SQL model's are. The names, in order, when there is an output to read them from.
  */
-function checkOutput(
-  model: ModelInput,
-  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
-): string[] | undefined {
+function checkOutput(model: ModelInput, say: Say): string[] | undefined {
   const output = model.body.output;
   if (output === undefined) {
     say(
@@ -927,11 +949,7 @@ export function describedColumnProblems(
 }
 
 /** The columns the SELECT gives, and the body's names of them. */
-function checkColumns(
-  model: ModelInput,
-  checked: CheckedQuery,
-  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
-): void {
+function checkColumns(model: ModelInput, checked: CheckedQuery, say: Say): void {
   const columns = checked.columns ?? [];
   const where = (column: { line?: number; column?: number }) =>
     column.line !== undefined && column.column !== undefined
@@ -957,25 +975,25 @@ function checkColumns(
     } else if (reserved.has(column.name)) {
       say(
         inBody,
-        `\`${column.name}\` is a column every derived table has of its own. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
+        `${codeSpan(String(column.name))} is a column every derived table has of its own. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
         where(column),
       );
     } else if (versioned && (HISTORY_COLUMNS as readonly string[]).includes(column.name)) {
       say(
         inBody,
-        `\`${column.name}\` is a column Volvel writes for each version of a history model's rows. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
+        `${codeSpan(String(column.name))} is a column Volvel writes for each version of a history model's rows. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
         where(column),
       );
     } else if (!COLUMN_NAME.test(column.name) || column.name.length > COLUMN_NAME_MAX) {
       say(
         inBody,
-        `"${column.name}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. ${code ? "Rename the field in its `output`." : "Name it with AS."}`,
+        `"${literal(String(column.name))}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. ${code ? "Rename the field in its `output`." : "Name it with AS."}`,
         where(column),
       );
     } else if (count === 2) {
       say(
         inBody,
-        `The SELECT gives \`${column.name}\` twice. Name one of them otherwise with AS.`,
+        `The SELECT gives ${codeSpan(String(column.name))} twice. Name one of them otherwise with AS.`,
         where(column),
       );
     }
@@ -999,7 +1017,7 @@ function checkColumns(
         : ["the SELECT does not give", "It gives"];
     say(
       field,
-      `names \`${name}\`, which ${not}.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} ${it} ${quoted(names)}.`,
+      `names ${codeSpan(String(name))}, which ${not}.${near.length > 0 ? ` Did you mean ${codeSpan(String(near[0]))}?` : ""} ${it} ${quoted(names)}.`,
     );
   };
   const body = model.body;
@@ -1065,7 +1083,7 @@ export function incrementalLookback(
       problems: [
         {
           field: "/body/incremental/by",
-          message: `\`${by}\` is ${shown}. A model reads past the highest value of a timestamp, a date or an integer column: choose one of those, or cast it, as \`${by}::date\`.`,
+          message: `${codeSpan(String(by))} is ${shown}. A model reads past the highest value of a timestamp, a date or an integer column: choose one of those, or cast it, as ${codeSpan(`${by}::date`)}.`,
         },
       ],
     };
@@ -1076,12 +1094,12 @@ export function incrementalLookback(
   if (type === "integer") {
     if (lookback === undefined) {
       return refuse(
-        `\`${by}\` is an integer, which has no lookback of its own: say how far below the highest value a run reads again, for rows that arrive late, as \`lookback: 1000\`.`,
+        `${codeSpan(String(by))} is an integer, which has no lookback of its own: say how far below the highest value a run reads again, for rows that arrive late, as \`lookback: 1000\`.`,
       );
     }
     if (typeof lookback !== "number") {
       return refuse(
-        `\`${by}\` is an integer, so its lookback is a number, as \`lookback: 1000\`, not "${lookback}".`,
+        `${codeSpan(String(by))} is an integer, so its lookback is a number, as \`lookback: 1000\`, not "${literal(String(lookback))}".`,
       );
     }
     return { lookback: { type: "integer", by: lookback }, problems: [] };
@@ -1089,14 +1107,14 @@ export function incrementalLookback(
   const parts = typeof lookback === "string" ? lookbackParts(lookback) : undefined;
   if (lookback !== undefined && !parts) {
     return refuse(
-      `\`${by}\` is a ${type}, so its lookback is a duration, as \`lookback: 2 days\`${type === "timestamp" ? " or `6 hours`" : ""}, not ${JSON.stringify(lookback)}.`,
+      `${codeSpan(String(by))} is a ${type}, so its lookback is a duration, as \`lookback: 2 days\`${type === "timestamp" ? " or `6 hours`" : ""}, not ${JSON.stringify(lookback)}.`,
     );
   }
   const { amount, unit } = parts ?? { amount: 1, unit: "day" as const };
   if (type === "date") {
     if (unit !== "day" && unit !== "week") {
       return refuse(
-        `\`${by}\` is a date, which has no hours: look back by days, as \`lookback: 2 days\`.`,
+        `${codeSpan(String(by))} is a date, which has no hours: look back by days, as \`lookback: 2 days\`.`,
       );
     }
     return {

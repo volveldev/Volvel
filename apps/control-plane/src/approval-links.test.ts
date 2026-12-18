@@ -114,6 +114,7 @@ beforeAll(async () => {
   await member("dave", approver);
   const finance = (await alice.post(`/tenants/${tenant}/groups`, { name: "Finance" })).body.id;
   await alice.put(`/tenants/${tenant}/groups/${finance}/members/${ids.bob}`, {});
+  ids.finance = finance;
   await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
   // Dave is suspended: he is asked nothing.
   await alice.patch(`/tenants/${tenant}/members/${ids.dave}`, { suspended: true });
@@ -332,6 +333,83 @@ describe("deciding from the link", () => {
     await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: false });
     expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
       200,
+    );
+  });
+
+  test("an approval link shows nothing to someone no longer a member", async () => {
+    await asking(undefined, 2);
+    const bob = linkOf(mailTo("bob@acme.example")[0] as Message);
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).body.title).toBe(
+      "Refund the Brooks family",
+    );
+    // Bob leaves the tenant: his link shows no title, amount, flow or tenant.
+    await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: true });
+    const shown = await t.anonymous.get(`/approval-links/${bob}`);
+    expect(shown.status).toBe(403);
+    expect(shown.body.detail).toMatch(/no longer decide/);
+    for (const told of ["Refund the Brooks family", "120", "refunds/approve", "Acme"]) {
+      expect(JSON.stringify(shown.body)).not.toContain(told);
+    }
+    // Nor to a member who is no longer among the approvers.
+    await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: false });
+    const bindings = (await alice.get(`/tenants/${tenant}/bindings`)).body.items as {
+      id: string;
+      principalId: string;
+      roleId: string;
+    }[];
+    const approving = bindings.find(
+      (one) => one.principalId === ids.bob && one.roleId === ids.approverRole,
+    );
+    expect(approving).toBeDefined();
+    await alice.delete(`/tenants/${tenant}/bindings/${approving?.id}`);
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).status).toBe(403);
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: ids.bob,
+      roleId: ids.approverRole,
+    });
+    // Back, he sees it again, and may decide.
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).status).toBe(200);
+    expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
+      200,
+    );
+  });
+
+  test("a link of an account that was disabled is refused, and works again once it is enabled", async () => {
+    await asking(undefined, 2);
+    const bob = linkOf(mailTo("bob@acme.example")[0] as Message);
+    expect((await t.admin.patch(`/members/${ids.bob}`, { disabled: true })).status).toBe(200);
+    const refused = await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" });
+    expect(refused.status).toBe(403);
+    expect(refused.body.detail).toMatch(/no longer decide/);
+    expect((await t.admin.patch(`/members/${ids.bob}`, { disabled: false })).status).toBe(200);
+    expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
+      200,
+    );
+  });
+
+  test("a member who leaves the group the step names is refused, though their role may decide", async () => {
+    await asking({ groups: ["Finance"] }, 1);
+    const bob = linkOf(mailTo("bob@acme.example")[0] as Message);
+    const group = `/tenants/${tenant}/groups/${ids.finance}/members/${ids.bob}`;
+    expect((await alice.delete(group)).status).toBeLessThan(300);
+    const refused = await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" });
+    expect(refused.status).toBe(403);
+    expect((await alice.put(group, {})).status).toBeLessThan(300);
+    expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
+      200,
+    );
+  });
+
+  test("the links of a run that was canceled are gone", async () => {
+    const run = await asking(undefined, 2);
+    const bob = linkOf(mailTo("bob@acme.example")[0] as Message);
+    const canceled = await alice.post(`${ws()}/flow-runs/${run}/cancel`, {});
+    expect(canceled.status, JSON.stringify(canceled.body)).toBeLessThan(300);
+    await flowRun(run, (body) => body.status !== "running");
+    expect((await t.anonymous.get(`/approval-links/${bob}`)).status).toBe(410);
+    expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
+      410,
     );
   });
 

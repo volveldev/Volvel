@@ -1,4 +1,8 @@
-import { RESPONSE_HEADERS_REFUSED } from "@volvel/manifest";
+import {
+  RESPONSE_HEADER_REDIRECT,
+  RESPONSE_HEADERS_ALLOWED,
+  responseHeaderAllowed,
+} from "@volvel/manifest";
 import * as fuzzy from "@volvel/markup/fuzzy";
 import { Button, ComboboxField, type Option } from "@volvel/ui";
 import { useState } from "react";
@@ -24,6 +28,12 @@ export const STATUSES: [number, string][] = [
   [201, "Created"],
   [202, "Accepted"],
   [204, "No Content"],
+  // A redirect: the one answer that may set `location`.
+  [301, "Moved Permanently"],
+  [302, "Found"],
+  [303, "See Other"],
+  [307, "Temporary Redirect"],
+  [308, "Permanent Redirect"],
   [400, "Bad Request"],
   [401, "Unauthorized"],
   [403, "Forbidden"],
@@ -33,21 +43,11 @@ export const STATUSES: [number, string][] = [
   [500, "Internal Server Error"],
 ];
 
-/** Header names an answer usually sets; none a flow is refused. */
-export const COMMON_HEADERS = [
-  "content-type",
-  "cache-control",
-  "location",
-  "etag",
-  "last-modified",
-  "expires",
-  "retry-after",
-  "content-disposition",
-  "content-language",
-  "link",
-  "vary",
-  "x-request-id",
-].filter((name) => !RESPONSE_HEADERS_REFUSED.includes(name));
+/** Header names an answer usually sets; none a flow is refused. `location` only on a redirect. */
+export const COMMON_HEADERS = [...RESPONSE_HEADERS_ALLOWED, RESPONSE_HEADER_REDIRECT];
+
+/** Whether a status is a redirect, the only answer that may say where to go. */
+const redirect = (status: number) => status >= 300 && status <= 399;
 
 const statusText = (status: number) => STATUSES.find(([code]) => code === status)?.[1];
 
@@ -60,14 +60,19 @@ export function statusOf(typed: string): number | undefined {
 }
 
 /** Why a header's name cannot be used, or nothing. Names are the same name whatever their case. */
-export function headerProblem(rows: readonly NamedRow[], at: number): string | undefined {
+export function headerProblem(
+  rows: readonly NamedRow[],
+  at: number,
+  status = 200,
+): string | undefined {
   const name = rows[at]?.name ?? "";
   if (!name.trim()) return "A name is needed.";
   if (rows.some((row, other) => other < at && row.name.toLowerCase() === name.toLowerCase()))
     return `The header "${name}" is set twice. Each needs its own.`;
   if (!/^[A-Za-z0-9-]+$/.test(name)) return "Letters, digits and hyphens only.";
-  if (RESPONSE_HEADERS_REFUSED.includes(name.toLowerCase()))
-    return `A flow may not set the header "${name}".`;
+  if (name.toLowerCase() === RESPONSE_HEADER_REDIRECT && !redirect(status))
+    return `A flow sets "${name}" only on a redirect: choose a status from 300 to 399.`;
+  if (!responseHeaderAllowed(name, status)) return `A flow may not set the header "${name}".`;
   return undefined;
 }
 
@@ -273,7 +278,7 @@ export function AnswerInput({
   const [rows, setRows] = useMapRows(
     headers,
     (values) => onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
-    (list, at) => !headerProblem(list, at),
+    (list, at) => !headerProblem(list, at, status ?? 200),
   );
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -288,19 +293,26 @@ export function AnswerInput({
           addLabel="Header"
           max={MAX_HEADERS}
           nameLabel="Header name"
-          nameProblem={headerProblem}
+          nameProblem={(list, at) => headerProblem(list, at, status ?? 200)}
           nameInput={(props) => (
             <OpenCombobox
               label={props.label}
               labelHidden
               field={props.name}
               value={props.value || undefined}
-              options={COMMON_HEADERS.map((name) => ({ value: name, label: name }))}
+              options={COMMON_HEADERS.map((name) => ({
+                value: name,
+                label: responseHeaderAllowed(name, status ?? 200)
+                  ? name
+                  : `${name} (on a redirect only)`,
+              }))}
               usable={(typed) => /^[A-Za-z0-9-]+$/.test(typed)}
               typedLabel={(typed) =>
-                RESPONSE_HEADERS_REFUSED.includes(typed.toLowerCase())
-                  ? `${typed} (a flow may not set it)`
-                  : typed
+                responseHeaderAllowed(typed, status ?? 200)
+                  ? typed
+                  : typed.toLowerCase() === RESPONSE_HEADER_REDIRECT
+                    ? `${typed} (on a redirect only)`
+                    : `${typed} (a flow may not set it)`
               }
               error={props.error}
               // A box left with nothing chosen keeps the name it had: a header is renamed, not emptied.
@@ -311,8 +323,11 @@ export function AnswerInput({
           )}
           fresh={(list) => {
             const free =
-              COMMON_HEADERS.find((name) => !list.some((row) => row.name.toLowerCase() === name)) ??
-              "x-header";
+              COMMON_HEADERS.find(
+                (name) =>
+                  responseHeaderAllowed(name, status ?? 200) &&
+                  !list.some((row) => row.name.toLowerCase() === name),
+              ) ?? "x-header";
             return { name: free, value: "" };
           }}
           expressionOf={(row) => ({
@@ -324,8 +339,11 @@ export function AnswerInput({
           unfinished="This header has no value yet. Choose the text it sends, or remove it."
           notes={
             <p className="m-0 text-meta text-ink-muted">
-              Each header's value is one line of text. Some headers are the server's to set, and a
-              flow may not: {RESPONSE_HEADERS_REFUSED.slice(0, 3).join(", ")} and others.
+              Each header's value is one line of text. A flow can set{" "}
+              {RESPONSE_HEADERS_ALLOWED.join(", ")}, and headers of its own whose names start with
+              x-. It cannot set the x- headers of the server or of a proxy, such as x-forwarded-for
+              and x-accel-redirect. It can set location only on a redirect, with a status from 300
+              to 399.
             </p>
           }
         />

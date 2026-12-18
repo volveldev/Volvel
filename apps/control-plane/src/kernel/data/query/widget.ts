@@ -8,6 +8,7 @@ import {
   type VisualBucket,
   type VisualQuery,
 } from "@volvel/manifest";
+import type { ToCheckAgain } from "@volvel/sql";
 import { followRecordedKey } from "../../dashboard-queries.js";
 import { badRequest, notFound } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
@@ -187,7 +188,8 @@ export function writeVisual(
 }
 
 export interface WidgetQuery {
-  text: string;
+  /** Checked whole by `runQuery` before it runs (`ToCheckAgain`). */
+  text: string | ToCheckAgain;
   parameters: unknown[];
   /** The names of the result's columns, in order, when the query is built from menus. */
   columns?: string[];

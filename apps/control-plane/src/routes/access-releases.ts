@@ -9,6 +9,7 @@ import type { Kernel } from "../kernel/kernel.js";
 import {
   type AccessAsk,
   type AccessSummary,
+  askedBy,
   currentAccess,
   decideRelease,
   releaseAccess,
@@ -384,16 +385,14 @@ export function accessReleaseRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params }) => {
-        const all = await ctx.allowed("access:read", { tenantId: params.t });
-        // Whoever may not read access reads what they asked for, and nothing else.
-        const rows = (await load(params.t)).filter(
-          (row) =>
-            all ||
-            (row.created_by_type === ctx.principal.type &&
-              row.created_by_id === ctx.principal.id) ||
-            row.asked_through === ctx.principal.id,
-        );
-        if (!all && rows.length === 0) await ctx.authorize("access:read", { tenantId: params.t });
+        const at = { tenantId: params.t };
+        const all = await ctx.allowed("access:read", at);
+        // Whoever may not read access reads what they asked for, and nothing else. Someone with
+        // no standing in the tenant reads nothing, and is answered as for a tenant that is not there.
+        const rows = (await load(params.t)).filter((row) => all || askedBy(row, ctx.principal));
+        if (!all && (rows.length === 0 || !(await ctx.standsIn(params.t)))) {
+          await ctx.authorize("access:read", at);
+        }
         const who = await names(rows.flatMap((row) => [row.created_by_id, row.decided_by_id]));
         return { items: rows.map((row) => show(row, who)) };
       },
@@ -439,12 +438,11 @@ export function accessReleaseRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .where("id", "=", params.id)
                 .executeTakeFirst()
             : undefined;
+        // Their own, while they stand in the tenant: someone who left it withdraws nothing there.
+        const at = { tenantId: params.t };
         const theirs =
-          asked !== undefined &&
-          ((asked.created_by_type === ctx.principal.type &&
-            asked.created_by_id === ctx.principal.id) ||
-            (ctx.principal.type === "member" && asked.asked_through === ctx.principal.id));
-        if (!theirs) await ctx.authorize("access:write", { tenantId: params.t });
+          asked !== undefined && askedBy(asked, ctx.principal) && (await ctx.standsIn(params.t));
+        if (!theirs) await ctx.authorize("access:write", at);
         return ctx.mutate((trx, audit) =>
           decideRelease(
             trx,

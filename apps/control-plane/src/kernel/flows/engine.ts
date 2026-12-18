@@ -10,6 +10,8 @@ import {
   keyOf,
   OTHERWISE,
   reachableFrom,
+  responseHeaderAllowed,
+  responseHeaderRefusal,
   type StepRetries,
   stepOptionsOf,
   validateJson,
@@ -24,6 +26,7 @@ import {
   cancelRun,
   MAX_TAGS,
   refuseUnstorable,
+  sameStart,
   startRun,
   storable,
   storePayload,
@@ -58,6 +61,11 @@ export interface StartFlowRun {
   /** Use the flow from this bundle, not the workspace's active one. For sub-flows. */
   bundleId?: string | undefined;
   parent?: { flowRunId: string; node: string; item: string } | undefined;
+  /**
+   * For a step: the key it starts under when an earlier flow run that is not this step's has
+   * `idempotencyKey`. Such a flow run was kept before the keys of callers had a space of their own.
+   */
+  keyIfTaken?: string | undefined;
   /** Tags the flow run starts with, from its trigger or the run it repeats. */
   tags?: string[] | undefined;
   /** The flow run this one retries. With `seed`, what it already did is kept. */
@@ -185,20 +193,38 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
     .where("key", "=", keyOf(manifest))
     .executeTakeFirst();
 
-  const key = request.idempotencyKey ?? randomUUID();
-  if (request.idempotencyKey !== undefined) {
+  let key = request.idempotencyKey ?? randomUUID();
+  const formerFlows =
+    request.idempotencyKey !== undefined && resource ? await formerPaths(trx, resource.id) : [];
+  for (const candidate of request.idempotencyKey === undefined
+    ? []
+    : [request.idempotencyKey, ...(request.keyIfTaken ? [request.keyIfTaken] : [])]) {
+    key = candidate;
     const earlier = await trx
       .selectFrom("flow_run")
       .selectAll()
       .where("workspace_id", "=", request.workspaceId)
       // The same request sent again after the flow was renamed finds its first run.
-      .where("flow_path", "in", [
-        request.flow,
-        ...(resource ? await formerPaths(trx, resource.id) : []),
-      ])
+      .where("flow_path", "in", [request.flow, ...formerFlows])
       .where("idempotency_key", "=", key)
       .executeTakeFirst();
-    if (earlier) return { created: false, flowRun: earlier, alias };
+    if (!earlier) break;
+    const same = sameStart(
+      {
+        flowRunId: earlier.parent_flow_run_id,
+        node: earlier.parent_node,
+        item: earlier.parent_item,
+        triggerType: earlier.trigger_type,
+      },
+      { step: request.parent, triggerType: request.trigger.type },
+    );
+    if (same) return { created: false, flowRun: earlier, alias };
+    // A step whose key an older flow run has starts under its other key.
+    if (candidate === request.keyIfTaken || !request.keyIfTaken) {
+      throw conflict(
+        `Another run of ${request.flow} was started with the same idempotency key. This one was not started.`,
+      );
+    }
   }
 
   const id = newId();
@@ -1041,6 +1067,11 @@ class Advance {
           given.body = node.body ? await this.#evaluate("body", node.body) : null;
           const body = given.body;
           for (const [name, expression] of Object.entries(node.headers ?? {})) {
+            // Checked again here: a flow deployed before the rule, or written past the build.
+            if (!responseHeaderAllowed(name, node.status ?? 200)) {
+              const why = responseHeaderRefusal(name);
+              throw new StepFailure(`${why.charAt(0).toUpperCase()}${why.slice(1)}.`);
+            }
             const value = await this.#evaluate(`header ${name}`, expression);
             if (typeof value !== "string" || /[\r\n]/.test(value)) {
               throw new StepFailure(`The header "${name}" must be one line of text.`);
@@ -1113,6 +1144,8 @@ class Advance {
         startedBy: { type: "flow", id: null },
         // Starting the same step twice gives the same run.
         idempotencyKey: `flow:${this.#flowRun.id}:${step.node_id}:${step.item_key}`,
+        // A run kept with that key before the upgrade is not this step's: it starts anew.
+        keyIfTaken: `flow:${this.#flowRun.id}:${step.node_id}:${step.item_key}:own`,
         bundleId: this.#flowRun.bundle_id,
         step: { flowRunId: this.#flowRun.id, node: step.node_id, item: step.item_key },
         // The step's own retries and time limit, where it sets them, in place of the script's.
@@ -1174,6 +1207,8 @@ class Advance {
         },
         startedBy: { type: "flow", id: null },
         idempotencyKey: `flow:${this.#flowRun.id}:${step.node_id}:${step.item_key}`,
+        // A run kept with that key before the upgrade is not this step's: it starts anew.
+        keyIfTaken: `flow:${this.#flowRun.id}:${step.node_id}:${step.item_key}:own`,
         bundleId: this.#flowRun.bundle_id,
         parent: { flowRunId: this.#flowRun.id, node: step.node_id, item: step.item_key },
         tags: this.#flowRun.tags,

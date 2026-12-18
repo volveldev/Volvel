@@ -12,7 +12,13 @@ import { access, reachedFromInside } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { createMember } from "../kernel/members.js";
 import { effectivePolicy } from "../kernel/retention.js";
-import { holdsAnyPlace, startOverIfUnproved, stripIfNoMembership } from "../kernel/sign-ins.js";
+import {
+  endPasswordLinks,
+  holdAccount,
+  holdsAnyPlace,
+  startOverIfUnproved,
+  stripIfNoMembership,
+} from "../kernel/sign-ins.js";
 import { accessResource, freeKey, releaseOne } from "../kernel/tenant/releases.js";
 import {
   afterName,
@@ -352,10 +358,13 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             details: { slug: row.slug, name: row.name, dataLocation: body.dataLocation ?? null },
           });
           if (creator) {
+            await holdAccount(trx, creator);
             await trx
               .insertInto("tenant_member")
               .values({ tenant_id: row.id, member_id: creator })
               .execute();
+            // A new place: password links made for the account as it stood before end.
+            await endPasswordLinks(trx, creator);
             await audit({
               action: "tenant_member.added",
               targetType: "member",
@@ -824,6 +833,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }
           // An account that was already here is read before it gains this place: where nobody has
           // proved it, what could sign in as it ends. One made by this very request is not.
+          await holdAccount(trx, found.id);
           const hadAPlace = existing ? await holdsAnyPlace(trx, found.id) : false;
           await trx
             .insertInto("tenant_member")
@@ -919,6 +929,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params }, reply) => {
         await ctx.mutate((trx, audit) =>
           keepingAnAdmin(trx, params.t, async () => {
+            await holdAccount(trx, params.memberId);
             const removed = await trx
               .deleteFrom("tenant_member")
               .where("tenant_id", "=", params.t)
@@ -1514,6 +1525,13 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ params }) => {
+        const account = await db
+          .selectFrom("service_account")
+          .select("id")
+          .where("id", "=", params.id)
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        if (!account) throw notFound("The service account");
         const rows = await db
           .selectFrom("api_key")
           .selectAll("api_key")

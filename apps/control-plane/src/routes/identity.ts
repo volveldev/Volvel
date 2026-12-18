@@ -15,7 +15,7 @@ import { INSTANCE_ONLY_ROLE } from "../kernel/kinds.js";
 import { createMember, setMemberDisabled } from "../kernel/members.js";
 import { generateApiKey } from "../kernel/principal.js";
 import { effectivePolicy } from "../kernel/retention.js";
-import { holdsAnyPlace, startOverIfUnproved } from "../kernel/sign-ins.js";
+import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../kernel/sign-ins.js";
 import { nameOwnedBy } from "../kernel/sso/people.js";
 import { makeRecoveryCodes, ownsATenant } from "../kernel/sso/recovery.js";
 import {
@@ -425,9 +425,10 @@ const toAuditEntry = (
   targetType: row.target_type,
   targetId: row.target_id,
   // A tenant that is gone is not in its table: its creation and its deletion kept its name.
+  // A database location is known by its name, which its entries keep in their details.
   targetLabel:
     nameOf(row.target_type, row.target_id) ??
-    (row.target_type === "tenant" &&
+    ((row.target_type === "tenant" || row.target_type === "database_location") &&
     typeof (row.details as { name?: unknown } | null)?.name === "string"
       ? (row.details as { name: string }).name
       : null),
@@ -1292,6 +1293,7 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (member.disabled_at) {
             throw badRequest("That account is disabled. Enable it before making it an operator.");
           }
+          await holdAccount(trx, body.memberId);
           const hadAPlace = await holdsAnyPlace(trx, body.memberId);
           await trx
             .insertInto("binding")

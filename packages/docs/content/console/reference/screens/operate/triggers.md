@@ -102,6 +102,16 @@ The **New schedule** sheet saves a draft (**Save draft**) that runs once it is d
 
 Where 200 or more runs are already queued in the workspace, a schedule skips that time and says so under **Backlog**. The limit is the operator's setting `SCHEDULE_BACKLOG_LIMIT`; 0 turns it off. A trigger source starts at most 100 runs a tick.
 
+### When the clocks change
+
+A schedule reads its cron line on the clock of its time zone. When the clocks of the zone change, these rules apply:
+
+- **The clocks go forward.** A time that the clock skips fires once, at the moment the clocks land. For example, `30 2 * * *` in `America/New_York` fires at 03:00 on the day the clocks go from 02:00 to 03:00.
+- **The clocks go back.** A time that the clock shows twice fires once, the first time. A line whose hour is `*` fires each real hour, so the repeated hour fires too. For example, `30 1 * * *` in `America/New_York` fires once on the day that 01:30 shows twice, but `30 * * * *` fires at both.
+- **Each next time is later than the last.** This is true in every zone, also in zones whose clocks change by 30 minutes or by 2 hours.
+
+`H` in a cron line stands for one value. Each schedule keeps the same value. A deploy checks the line with that value. If the scheduler does not find a schedule's next time, the run that is due starts. The trigger then shows the problem, and the other schedules fire as usual.
+
 ## States
 
 | State | What the screen shows |

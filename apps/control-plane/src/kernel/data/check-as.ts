@@ -48,7 +48,7 @@ export async function countSeenRows(
     try {
       await store.owner.transaction().execute(async (trx) => {
         await sql`select
-          set_config('app.claim', ${signedClaim(store, scope, timeoutMs)}, true),
+          set_config('app.claim', ${signedClaim(store, at, scope, timeoutMs)}, true),
           set_config('statement_timeout', ${String(timeoutMs)}, true),
           set_config('TimeZone', 'UTC', true)`.execute(trx);
         const kept = await derivedReadClause(

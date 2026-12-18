@@ -235,7 +235,7 @@ export function SideSheet({
                     {title}
                   </Base.Title>
                   {description ? (
-                    <Base.Description className="m-0 text-meta text-ink-muted">
+                    <Base.Description className="m-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
                       {typeof description === "string" ? (
                         <CodeText>{description}</CodeText>
                       ) : (

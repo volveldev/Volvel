@@ -308,6 +308,13 @@ describe("a start's schema", () => {
     expect(valid(schema, { who: "x", agree: false, day: "tomorrow" })).not.toEqual([]);
     expect(valid(schema, { who: "x", agree: false, kind: "c" })).not.toEqual([]);
     expect(valid(schema, { who: "x" })).not.toEqual([]);
+    // A field type the form does not know, as a manifest not yet checked may hold, is read as text.
+    const odd = give({
+      type: "form",
+      title: "Visit",
+      fields: [{ name: "who", label: "Who", type: "toString" as "text" }],
+    }) as { properties: Record<string, object> };
+    expect(odd.properties.who).toEqual({ type: "string", title: "Who" });
   });
 
   test("an event gives its payload: the platform's own, or the workspace's by the context", () => {

@@ -60,9 +60,41 @@ export const changedSinceReadWords = (source: string) =>
  * The table a statement reads, for the worker's words when it is gone: the row layer names it
  * first, after `from`, quoted in its dialect.
  */
-function tableOf(statement: string): string {
-  const found = /\bfrom\s+(?:(["`[])[^"`\]]+["`\]]\.)?["`[]([^"`\]]+)["`\]]/i.exec(statement);
-  return found?.[2] ?? "";
+export function tableOf(statement: string): string {
+  const isOpen = (char: string | undefined) => char === '"' || char === "`" || char === "[";
+  const isClose = (char: string | undefined) => char === '"' || char === "`" || char === "]";
+  // The first closing mark at or after a place. The places asked for only grow, so the text
+  // is read once whatever the number of `from`s: linear in the length of the statement.
+  let close = -1;
+  const closeFrom = (at: number) => {
+    if (close < at) {
+      close = at;
+      while (close < statement.length && !isClose(statement[close])) close += 1;
+    }
+    return close;
+  };
+  // A quoted name at a place: its text and where the text after it starts.
+  const quotedAt = (at: number) => {
+    if (!isOpen(statement[at])) return undefined;
+    const end = closeFrom(at + 1);
+    if (end >= statement.length || end === at + 1) return undefined;
+    return { name: statement.slice(at + 1, end), next: end + 1 };
+  };
+  const words = /from/gi;
+  for (let found = words.exec(statement); found !== null; found = words.exec(statement)) {
+    const at = found.index;
+    words.lastIndex = at + 1;
+    if (at > 0 && /\w/.test(statement[at - 1] as string)) continue;
+    let after = at + 4;
+    while (after < statement.length && /\s/.test(statement[after] as string)) after += 1;
+    if (after === at + 4) continue;
+    const first = quotedAt(after);
+    if (!first) continue;
+    // `"schema"."table"` names the table second.
+    const second = statement[first.next] === "." ? quotedAt(first.next + 1) : undefined;
+    return (second ?? first).name;
+  }
+  return "";
 }
 
 /** The key a read is shared by: the binding as it stands, the statement and its values. */

@@ -1,5 +1,8 @@
 import { Type } from "typebox";
-import { badRequest } from "../kernel/errors.js";
+import { badRequest, HttpError } from "../kernel/errors.js";
+import type { RequestContext } from "../kernel/http.js";
+import type { Kernel } from "../kernel/kernel.js";
+import { countHit } from "../kernel/ratelimit.js";
 
 export const Id = Type.String({ format: "uuid" });
 export const Time = Type.String({ format: "date-time" });
@@ -136,3 +139,29 @@ export const ModelReviews = Type.Array(
       "For each model the deploy changes, or whose table changes because a table it reads does: what changed, whether its table is rebuilt or carries on, its columns, and what reads it.",
   },
 );
+
+/** Previews of a deploy or a promotion one person may ask for in a minute, all kinds together. */
+const PREVIEWS_A_MINUTE = 30;
+
+/**
+ * Counts a preview of a deploy or a promotion against the one count its caller has for them
+ * all, and refuses with 429 past it. Each preview carries the change out and takes it back,
+ * so each holds locks while it runs.
+ */
+export async function countPreview(kernel: Kernel, ctx: RequestContext): Promise<void> {
+  const { principal } = ctx;
+  const { hits, ttl } = await countHit(
+    kernel.db,
+    `preview:${principal.type}:${principal.id ?? ""}`,
+    60_000,
+  );
+  if (hits > PREVIEWS_A_MINUTE) {
+    throw new HttpError(
+      429,
+      "rate_limited",
+      `That is ${PREVIEWS_A_MINUTE} previews in a minute. Wait, then check again.`,
+      undefined,
+      { "retry-after": String(Math.max(1, Math.ceil(ttl / 1000))) },
+    );
+  }
+}

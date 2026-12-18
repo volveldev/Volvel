@@ -1070,6 +1070,8 @@ describe("files", () => {
       "attachment; filename*=UTF-8''orders%202026.csv",
     );
     expect(download.headers["x-content-type-options"]).toBe("nosniff");
+    // Opened on its own, a file has no origin and runs nothing.
+    expect(download.headers["content-security-policy"]).toBe("default-src 'none'; sandbox");
   });
 
   test("any kind of bytes is stored exactly, and a JSON file is not mistaken for a request", async () => {

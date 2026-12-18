@@ -15,12 +15,12 @@ The file is named `<slug>-<date>.tar`, for example `sso-wave-2026-11-23.tar`. It
 
 | Field | What it takes |
 | --- | --- |
-| **Passphrase** | At least 12 characters: "Use at least 12 characters." shows at the field below that. It protects every secret in the file, and the password of each member who belongs to this tenant alone. It is not stored. |
+| **Passphrase** | At least 12 characters: "Use at least 12 characters." shows at the field below that. The passphrase protects the tenant's secrets, and the password of each member who belongs to this tenant alone. Volvel does not keep the passphrase. |
 | **Passphrase again** | Must match: "The two do not match." |
 | **Run, flow and event history** | **Leave it out** (default) or **Include it**. "History can make the file much larger." |
 | **Export tenant** | Runs the export and downloads the file. It reads "Exporting…" and is disabled while it works, and while the passphrases are short or differ. |
 
-When the file is downloaded, a notice says: "The export was downloaded. API keys and worker credentials are never in an export: make new ones wherever the tenant goes." Under the form a paragraph says the passphrase protects the secrets and members' passwords in the file, that a member who also belongs to another tenant or runs the instance is exported without a password, and that the rest of the file, rows and files included, can be read by anyone who has it.
+When the file is downloaded, a notice says: "The export was downloaded. API keys and worker credentials are never in an export: make new ones wherever the tenant goes." Under the form a paragraph says that the passphrase protects the tenant's secrets and members' passwords in the file. A member who also belongs to another tenant, or runs the instance, is exported without a password. Anyone who has the file can read the rest of the file, rows and files included. The paragraph then says: "A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value. Keep the file somewhere safe."
 
 The browser holds the whole file in memory before it saves it. For a large tenant, use the command line.
 

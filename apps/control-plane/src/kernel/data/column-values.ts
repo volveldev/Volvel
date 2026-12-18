@@ -1,7 +1,13 @@
 import { sql } from "@volvel/db";
 import { badRequest } from "../errors.js";
 import type { Kernel } from "../kernel.js";
-import { type ColumnMeta, type DataScope, type RowTarget, withData } from "./rows.js";
+import {
+  type ColumnMeta,
+  type DataPlace,
+  type DataScope,
+  type RowTarget,
+  withData,
+} from "./rows.js";
 
 /**
  * What a column holds, counted for the editor that offers a choice of it: the values with how
@@ -68,7 +74,7 @@ const containing = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 export async function columnValues(
   kernel: Kernel,
-  tenantId: string,
+  at: DataPlace,
   scope: DataScope,
   target: RowTarget,
   column: ColumnMeta,
@@ -110,7 +116,7 @@ export async function columnValues(
     : sql`select ${cell(column)} as v from ${from(target)}`;
   const result = await withData(
     kernel,
-    tenantId,
+    at,
     scope,
     (data) =>
       sql<{
@@ -175,7 +181,7 @@ export interface ColumnCounts {
 /** How many different values each plain column has, in one statement over the same sample. */
 export async function columnCounts(
   kernel: Kernel,
-  tenantId: string,
+  at: DataPlace,
   scope: DataScope,
   target: RowTarget,
 ): Promise<ColumnCounts> {
@@ -183,7 +189,7 @@ export async function columnCounts(
   const counted = target.columns.filter(isListable);
   const result = await withData(
     kernel,
-    tenantId,
+    at,
     scope,
     (data) => {
       const picked = counted.map(

@@ -18,6 +18,7 @@
  * that engine's half of the map: MySQL's is `source-types-mysql.ts`, SQL Server's
  * `source-types-sqlserver.ts`.
  */
+import { codeSpan } from "./markdown-words.js";
 import type { SourceConnectorName } from "./source-connectors.js";
 import { type MysqlColumnFacts, type MysqlType, mysqlColumnType } from "./source-types-mysql.js";
 
@@ -29,14 +30,7 @@ export * from "./source-zones.js";
 
 /** The column types a source's value can become: the ones a value read as text can be cast to. */
 export type SourceColumnType =
-  | "integer"
-  | "number"
-  | "text"
-  | "boolean"
-  | "timestamp"
-  | "date"
-  | "json"
-  | "uuid";
+  "integer" | "number" | "text" | "boolean" | "timestamp" | "date" | "json" | "uuid";
 
 /**
  * How a value is turned into its column's type, as the reader writes it in its own SQL: never an
@@ -210,21 +204,21 @@ export function sourceTypeLine(
 ): string | undefined {
   switch (answer.note) {
     case "numeric":
-      return `\`${column}\` is numeric, kept as a number: about 15 significant digits are kept.`;
+      return `${codeSpan(column)} is numeric, kept as a number: about 15 significant digits are kept.`;
     case "zone":
-      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}${sourceType.type === "datetime2" && sourceType.scale === 7 ? " It is kept to the microsecond." : ""}`;
+      return `${codeSpan(column)} is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}${sourceType.type === "datetime2" && sourceType.scale === 7 ? " It is kept to the microsecond." : ""}`;
     case "case":
-      return `\`${column}\` is citext, kept as text: comparing its values is no longer blind to case.`;
+      return `${codeSpan(column)} is citext, kept as text: comparing its values is no longer blind to case.`;
     case "as-text":
-      return `\`${column}\` is ${sourceType.type}, which a table's column cannot hold: it is kept as its text.`;
+      return `${codeSpan(column)} is ${sourceType.type}, which a table's column cannot hold: it is kept as its text.`;
     case "domain":
-      return `\`${column}\` is the domain ${sourceType.domain}, kept as ${answer.type}: the domain's check is not kept.`;
+      return `${codeSpan(column)} is the domain ${sourceType.domain}, kept as ${answer.type}: the domain's check is not kept.`;
     case "left-out":
-      return `\`${column}\` is ${sourceType.type}, which a table's column cannot hold: it is left out.`;
+      return `${codeSpan(column)} is ${sourceType.type}, which a table's column cannot hold: it is left out.`;
     case "zero-date":
-      return `\`${column}\` is a MySQL ${sourceType.type}: a zero date (0000-00-00) is read as empty.`;
+      return `${codeSpan(column)} is a MySQL ${sourceType.type}: a zero date (0000-00-00) is read as empty.`;
     case "unsigned":
-      return `\`${column}\` is bigint unsigned, kept as an integer: a value past 9223372036854775807 is refused, with its row's key.`;
+      return `${codeSpan(column)} is bigint unsigned, kept as an integer: a value past 9223372036854775807 is refused, with its row's key.`;
     default:
       return undefined;
   }

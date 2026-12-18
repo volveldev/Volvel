@@ -17,7 +17,7 @@ import { type ExportManifest, manifestText } from "./kernel/tenancy/export.js";
 import { removeExpiredImports, STAGE_DIR } from "./kernel/tenancy/staging.js";
 import { OWNED_TABLES } from "./kernel/tenancy/tables.js";
 import { TAR_END, tarEntry, tarIndex, tarRead } from "./kernel/tenancy/tar.js";
-import { type Client, startTestApp, type TestApp } from "./testing.js";
+import { type Client, NOT_PLAIN_NAMES, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 const PASSPHRASE = "correct horse battery staple";
@@ -516,7 +516,7 @@ const importInto = (operator: Client, bytes: Buffer, query = "", passphrase = PA
     "x-export-passphrase": passphrase,
   });
 /** The archive with its list of contents changed, as a different version would have written it. */
-async function withManifest(change: (manifest: ExportManifest) => void): Promise<Buffer> {
+async function withManifest(change: (manifest: ExportManifest) => unknown): Promise<Buffer> {
   const path = join(dir, `m-${Math.random()}.tar`);
   await writeFile(path, archive);
   const file = await open(path);
@@ -524,10 +524,12 @@ async function withManifest(change: (manifest: ExportManifest) => void): Promise
     const last = (await tarIndex(file)).at(-1);
     if (!last) throw new Error("empty");
     const changed = JSON.parse((await tarRead(file, last)).toString("utf8"));
-    change(changed);
+    // A change that returns something puts that in the list's place.
+    const replaced = change(changed);
+    const written = replaced === undefined ? changed : replaced;
     return Buffer.concat([
       archive.subarray(0, last.offset - 512),
-      ...tarEntry("manifest.json", Buffer.from(JSON.stringify(changed))),
+      ...tarEntry("manifest.json", Buffer.from(JSON.stringify(written))),
       TAR_END,
     ]);
   } finally {
@@ -697,6 +699,34 @@ describe("an export that should not be imported", () => {
     ).toEqual([]);
   });
 
+  test("a list of contents of the wrong shape is refused in words, not with an error", async () => {
+    const before = await tenantsOnB();
+    const shapes: [string, (manifest: ExportManifest) => unknown, RegExp][] = [
+      ["null", () => null, /not a tenant export/],
+      ["a list", () => [], /not a tenant export/],
+      ["a number", () => 7, /not a tenant export/],
+      ["without entries", (m) => ({ ...m, entries: undefined }), /cannot be read/],
+      ["entries that are not a list", (m) => ({ ...m, entries: { a: 1 } }), /cannot be read/],
+      ["an entry that is null", (m) => ({ ...m, entries: [null, ...m.entries] }), /cannot be read/],
+      [
+        "an entry without a path",
+        (m) => ({ ...m, entries: [{ bytes: 1, sha256: "x" }, ...m.entries] }),
+        /cannot be read/,
+      ],
+      ["counts that are null", (m) => ({ ...m, counts: null }), /cannot be read/],
+      ["counts that are not numbers", (m) => ({ ...m, counts: { member: "1" } }), /cannot be read/],
+      ["without notCarried", (m) => ({ ...m, notCarried: undefined }), /cannot be read/],
+      ["a format version that is an object", (m) => ({ ...m, formatVersion: {} }), /format/],
+    ];
+    for (const [what, change, detail] of shapes) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.code, what).toBe("import_refused");
+      expect(refused.body.detail, what).toMatch(detail);
+    }
+    expect(await tenantsOnB()).toBe(before);
+  });
+
   test("an import that goes wrong part way leaves nothing behind", async () => {
     // The list of contents claims a row that is not there, which is only found after loading.
     const wrongCount = await importInto(
@@ -766,6 +796,8 @@ describe("p35 an archive that is not what its maker says it is", () => {
   });
 
   test("a link may not name an account the export does not list (B11)", async () => {
+    // A link of an account the archive does list, but that was here already, is left out: see
+    // "sign-in links and pushed records, for accounts already here and for new ones".
     const provider = "0199d0aa-0000-7000-8000-0000000000c1";
     // An account on this instance that the archive's own members do not match.
     const listed = new Set(lines(archiveFiles.get("members.0001.jsonl")).map((one) => one.email));
@@ -905,6 +937,410 @@ describe("p35 an archive that is not what its maker says it is", () => {
   });
 });
 
+describe("an import refuses identity records for people the archive does not list", () => {
+  const provider = "0199d0aa-0000-7000-8000-0000000000d1";
+  let listedMembers: Set<string>;
+  /** A member of this instance whom the archive's own members do not match. */
+  let stranger: string;
+  /** An end user of another tenant on this instance. */
+  let strangerEndUser: string;
+  beforeAll(async () => {
+    // These tests make their own export, so that they run alone.
+    if (!archive) {
+      const exported = await alice.post(`/tenants/${tenant}/exports`, {
+        passphrase: PASSPHRASE,
+        history: true,
+      });
+      expect(exported.status).toBe(200);
+      archive = exported.bytes;
+    }
+    await altered((files) => {
+      listedMembers = new Set(lines(files.get("members.0001.jsonl")).map((one) => one.email));
+    });
+    const member = (await b.db.selectFrom("member").select(["id", "email"]).execute()).find(
+      (one) => !listedMembers.has(one.email),
+    );
+    if (!member) throw new Error("no member outside the archive");
+    stranger = member.id;
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    strangerEndUser =
+      (
+        await b.db
+          .selectFrom("end_user")
+          .select("id")
+          .where("tenant_id", "=", other.id)
+          .where("email", "=", "erin@elsewhere.example")
+          .executeTakeFirst()
+      )?.id ??
+      (
+        await b.db
+          .insertInto("end_user")
+          .values({
+            id: newId(),
+            tenant_id: other.id,
+            email: "erin@elsewhere.example",
+            name: "Erin",
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow()
+      ).id;
+  });
+
+  const withProvider = (
+    files: Map<string, Buffer>,
+    changed: ExportManifest,
+    audience: "members" | "end_users",
+  ) => {
+    const now = new Date().toISOString();
+    files.set(
+      "platform/identity_provider.0001.jsonl",
+      jsonl([
+        {
+          id: provider,
+          tenant_id: tenant,
+          audience,
+          protocol: "oidc",
+          name: "Directory",
+          config: {},
+          enabled: false,
+          enforce: false,
+          provision: false,
+          paused: true,
+          scim: {},
+          created_at: now,
+          updated_at: now,
+        },
+      ]),
+    );
+    changed.counts.identity_provider = 1;
+  };
+  const scimUser = (principalType: "member" | "end_user", principalId: string) => ({
+    id: "0199d0aa-0000-7000-8000-0000000000d2",
+    provider_id: provider,
+    tenant_id: tenant,
+    external_id: "pushed-1",
+    user_name: "pushed@elsewhere.example",
+    email: "pushed@elsewhere.example",
+    display_name: null,
+    given_name: null,
+    family_name: null,
+    active: true,
+    principal_type: principalType,
+    principal_id: principalId,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  const refused = async (bytes: Buffer, detail: RegExp) => {
+    const result = await importInto(operatorB, bytes);
+    expect(result.status, JSON.stringify(result.body)).toBe(400);
+    expect(result.body.detail).toMatch(detail);
+    expect(await b.db.selectFrom("tenant").select("id").where("id", "=", tenant).execute()).toEqual(
+      [],
+    );
+  };
+
+  test("a pushed record may not name an end user of another tenant", async () => {
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "end_users");
+        files.set("platform/scim_user.0001.jsonl", jsonl([scimUser("end_user", strangerEndUser)]));
+        changed.counts.scim_user = 1;
+      }),
+      /scim_user holds a link to someone the export does not list/,
+    );
+  });
+
+  test("a pushed record may not name a member the archive does not list", async () => {
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "members");
+        files.set("platform/scim_user.0001.jsonl", jsonl([scimUser("member", stranger)]));
+        changed.counts.scim_user = 1;
+      }),
+      /scim_user holds a link to someone the export does not list/,
+    );
+  });
+
+  test("a group may not hold a member the archive does not list", async () => {
+    await refused(
+      await altered((files) => {
+        const rows = lines(files.get("platform/group_member.0001.jsonl"));
+        expect(rows.length).toBeGreaterThan(0);
+        (rows[0] as Any).member_id = stranger;
+        files.set("platform/group_member.0001.jsonl", jsonl(rows));
+      }),
+      /group_member holds a member the export does not list/,
+    );
+  });
+
+  test("a group of end users may not hold an end user the archive does not list", async () => {
+    const group = "0199d0aa-0000-7000-8000-0000000000d3";
+    await refused(
+      await altered((files, changed) => {
+        files.set(
+          "platform/end_user_group.0001.jsonl",
+          jsonl([
+            {
+              id: group,
+              tenant_id: tenant,
+              name: "customers",
+              description: "",
+              key: null,
+              managed_by: "release",
+              sso_values: [],
+              created_at: new Date().toISOString(),
+            },
+          ]),
+        );
+        files.set(
+          "platform/end_user_group_member.0001.jsonl",
+          jsonl([
+            { group_id: group, end_user_id: strangerEndUser, created_at: new Date().toISOString() },
+          ]),
+        );
+        changed.counts.end_user_group = 1;
+        changed.counts.end_user_group_member = 1;
+      }),
+      /end_user_group_member holds an end user the export does not list/,
+    );
+  });
+
+  test("a pushed group may not hold a pushed user the archive does not list", async () => {
+    // A pushed user of another tenant on this instance.
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    const otherProvider = newId();
+    await b.db
+      .insertInto("identity_provider")
+      .values({
+        id: otherProvider,
+        tenant_id: other.id,
+        audience: "end_users",
+        protocol: "oidc",
+        name: "Elsewhere",
+        config: JSON.stringify({}),
+      })
+      .execute();
+    const otherUser = newId();
+    await b.db
+      .insertInto("scim_user")
+      .values({
+        id: otherUser,
+        provider_id: otherProvider,
+        tenant_id: other.id,
+        user_name: "erin@elsewhere.example",
+        email: "erin@elsewhere.example",
+        active: true,
+        principal_type: "end_user",
+        principal_id: strangerEndUser,
+      })
+      .execute();
+    const group = "0199d0aa-0000-7000-8000-0000000000d4";
+    await refused(
+      await altered((files, changed) => {
+        withProvider(files, changed, "end_users");
+        files.set(
+          "platform/scim_group.0001.jsonl",
+          jsonl([
+            {
+              id: group,
+              provider_id: provider,
+              tenant_id: tenant,
+              external_id: null,
+              display_name: "customers",
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+          ]),
+        );
+        files.set(
+          "platform/scim_group_member.0001.jsonl",
+          jsonl([{ group_id: group, user_id: otherUser }]),
+        );
+        changed.counts.scim_group = 1;
+        changed.counts.scim_group_member = 1;
+      }),
+      /scim_group_member holds a pushed user the export does not list/,
+    );
+  });
+
+  test("an import's identity records name only the archive's own providers", async () => {
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    // A provider of another tenant on this instance.
+    const foreign = newId();
+    await b.db
+      .insertInto("identity_provider")
+      .values({
+        id: foreign,
+        tenant_id: other.id,
+        audience: "members",
+        protocol: "oidc",
+        name: "Elsewhere staff",
+        config: JSON.stringify({}),
+      })
+      .execute();
+    const now = new Date().toISOString();
+    let aliceInArchive = "";
+    let handlers = "";
+    await altered((files) => {
+      aliceInArchive = lines(files.get("members.0001.jsonl")).find(
+        (one) => one.email === "alice@acme.example",
+      ).id;
+      handlers = lines(files.get("platform/principal_group.0001.jsonl"))[0].id;
+    });
+    const rows: Record<string, Any> = {
+      identity_domain: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        audience: "members",
+        domain: "acme.example",
+        verified_at: null,
+        checked_at: null,
+        check_error: null,
+        record_gone_at: null,
+        created_at: now,
+      },
+      identity_link: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        subject: "foreign-subject",
+        principal_type: "member",
+        principal_id: aliceInArchive,
+        email: "alice@acme.example",
+        created_at: now,
+        last_signed_in_at: null,
+      },
+      identity_group_map: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        claim_value: "staff",
+        member_group_id: handlers,
+        end_user_group_id: null,
+        managed_by: "hand",
+        created_at: now,
+      },
+      scim_user: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        external_id: null,
+        user_name: "alice@acme.example",
+        email: "alice@acme.example",
+        display_name: null,
+        given_name: null,
+        family_name: null,
+        active: true,
+        principal_type: "member",
+        principal_id: aliceInArchive,
+        created_at: now,
+        updated_at: now,
+      },
+      scim_group: {
+        id: newId(),
+        provider_id: foreign,
+        tenant_id: tenant,
+        external_id: null,
+        display_name: "staff",
+        created_at: now,
+        updated_at: now,
+      },
+    };
+    for (const [table, row] of Object.entries(rows)) {
+      const bytes = await altered((files, changed) => {
+        files.set(`platform/${table}.0001.jsonl`, jsonl([row]));
+        changed.counts[table] = 1;
+      });
+      const result = await importInto(operatorB, bytes);
+      expect(result.status, `${table}: ${JSON.stringify(result.body)}`).toBe(400);
+      expect(result.body.detail).toMatch(
+        new RegExp(`${table} holds a row of an identity provider that is not in this export`),
+      );
+      expect(
+        await b.db.selectFrom("tenant").select("id").where("id", "=", tenant).execute(),
+      ).toEqual([]);
+    }
+  });
+
+  test("a group map may name only the archive's own groups", async () => {
+    const other = await b.db
+      .selectFrom("tenant")
+      .select("id")
+      .where("slug", "=", "elsewhere")
+      .executeTakeFirstOrThrow();
+    const memberGroup = newId();
+    const endUserGroup = newId();
+    await b.db
+      .insertInto("principal_group")
+      .values({ id: memberGroup, tenant_id: other.id, name: "Elsewhere staff" })
+      .execute();
+    await b.db
+      .insertInto("end_user_group")
+      .values({ id: endUserGroup, tenant_id: other.id, name: "elsewhere-customers" })
+      .execute();
+    for (const [audience, column, group] of [
+      ["members", "member_group_id", memberGroup],
+      ["end_users", "end_user_group_id", endUserGroup],
+    ] as const) {
+      await refused(
+        await altered((files, changed) => {
+          withProvider(files, changed, audience);
+          files.set(
+            "platform/identity_group_map.0001.jsonl",
+            jsonl([
+              {
+                id: newId(),
+                provider_id: provider,
+                tenant_id: tenant,
+                claim_value: "everyone",
+                member_group_id: null,
+                end_user_group_id: null,
+                [column]: group,
+                managed_by: "hand",
+                created_at: new Date().toISOString(),
+              },
+            ]),
+          );
+          changed.counts.identity_group_map = 1;
+        }),
+        /identity_group_map holds a group the export does not list/,
+      );
+    }
+  });
+
+  test("a binding may not name someone the archive does not list", async () => {
+    for (const [principalType, principalId] of [
+      ["member", () => stranger],
+      ["end_user", () => strangerEndUser],
+    ] as const) {
+      await refused(
+        await altered((files) => {
+          const rows = lines(files.get("platform/binding.0001.jsonl"));
+          const one = rows.find((row) => row.principal_type === "member") as Any;
+          expect(one).toBeDefined();
+          one.principal_type = principalType;
+          one.principal_id = principalId();
+          files.set("platform/binding.0001.jsonl", jsonl(rows));
+        }),
+        /a binding names someone the export does not list/,
+      );
+    }
+  });
+});
+
 describe("an export that someone changed, who knows its passphrase", () => {
   const refusedWith = async (bytes: Buffer, detail: RegExp, query = "") => {
     const refused = await importInto(operatorB, bytes, query);
@@ -1011,6 +1447,280 @@ describe("an export that someone changed, who knows its passphrase", () => {
     );
     await nothingWritten();
   });
+
+  test("a path that is nearly one this format has is refused", async () => {
+    for (const path of [
+      // Rows of a table in one of the export's own workspaces, but not where such rows are kept.
+      `x/data/${main}/t_x.0001.jsonl`,
+      `data/${main}/t_x/more.0001.jsonl`,
+      // A table this format exports, but not named as its rows are.
+      "platform/secret",
+      "secret.0001.jsonl",
+    ]) {
+      await refusedWith(
+        await altered((files) => files.set(path, jsonl([{ id: "x" }]))),
+        new RegExp(
+          `holds a file that this format does not have: ${path.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`,
+        ),
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a list of contents that does not name a valid tenant, or names a workspace that is not valid, is refused", async () => {
+    const tenants: [string, (m: Any) => void][] = [
+      [
+        "no tenant",
+        (m) => {
+          delete m.tenant;
+        },
+      ],
+      [
+        "a tenant id that is not an id",
+        (m) => {
+          m.tenant.id = "not-an-id";
+        },
+      ],
+      [
+        "a slug that is not text",
+        (m) => {
+          m.tenant.slug = 5;
+        },
+      ],
+      [
+        "a slug that is not a slug",
+        (m) => {
+          m.tenant.slug = "Not A Slug";
+        },
+      ],
+      [
+        "a name that is not text",
+        (m) => {
+          m.tenant.name = 5;
+        },
+      ],
+    ];
+    for (const [what, change] of tenants) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.detail, what).toMatch(/does not name a valid tenant/);
+    }
+    const workspaces: [string, (m: Any) => void][] = [
+      [
+        "workspaces that are not a list",
+        (m) => {
+          m.workspaces = { a: 1 };
+        },
+      ],
+      [
+        "a workspace that is null",
+        (m) => {
+          m.workspaces.push(null);
+        },
+      ],
+      [
+        "a workspace id that is not an id",
+        (m) => {
+          m.workspaces.push({ ...m.workspaces[0], id: "x" });
+        },
+      ],
+    ];
+    for (const [what, change] of workspaces) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.detail, what).toMatch(/names a workspace that is not valid/);
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle is held to its own digest, to the digest its row says, and to the rules of each kind", async () => {
+    /** The archive with its first bundle changed, its digest made again or not, and its row's. */
+    const withBundle = (
+      change: (bundle: Any) => void,
+      digests: { bundle: boolean; row: boolean },
+    ) =>
+      altered((files) => {
+        const rows = lines(files.get("platform/bundle.0001.jsonl"));
+        const row = rows[0] as Any;
+        const path = `objects/${row.storage_key}`;
+        const content = JSON.parse((files.get(path) as Buffer).toString("utf8"));
+        change(content);
+        if (digests.bundle) {
+          const { digest: _digest, ...unsigned } = content;
+          content.digest = bundleDigest(unsigned);
+        }
+        if (digests.row) {
+          row.digest = content.digest;
+          files.set("platform/bundle.0001.jsonl", jsonl(rows));
+        }
+        files.set(path, Buffer.from(JSON.stringify(content)));
+      });
+    const notValid = /the bundle .* is not a valid bundle/;
+    const changeCode = (bundle: Any) => {
+      bundle.code = `${bundle.code}\n// changed`;
+    };
+    // Its code changed, and the digest it carries left as it was.
+    await refusedWith(await withBundle(changeCode, { bundle: false, row: false }), notValid);
+    // Its digest made again, but the row still says the digest it had.
+    await refusedWith(await withBundle(changeCode, { bundle: true, row: false }), notValid);
+    // A bundle of a shape no upload takes, with its digests made to match.
+    await refusedWith(
+      await withBundle(
+        (bundle) => {
+          bundle.manifests = "none";
+        },
+        { bundle: true, row: true },
+      ),
+      notValid,
+    );
+    // A model whose query is not text, with its digests made to match.
+    await refusedWith(
+      await withBundle(
+        (bundle) => {
+          bundle.manifests.push({
+            kind: "model",
+            schemaVersion: 1,
+            path: "not_a_model",
+            ownership: "code",
+            body: { sql: 42 },
+          });
+        },
+        { bundle: true, row: true },
+      ),
+      notValid,
+    );
+    await nothingWritten();
+  });
+
+  test("a table or model definition that is not valid is refused", async () => {
+    for (const change of [
+      // A body its kind's schema refuses.
+      (row: Any) => {
+        row.body = { columns: 5 };
+      },
+      // Rules the table's schema refuses.
+      (row: Any) => {
+        row.body = {
+          ...row.body,
+          policy: {
+            type: "rules",
+            rules: [{ allow: "read", when: { column: "label", equals: { attribute: "a b" } } }],
+          },
+        };
+      },
+      // A model whose query is not text.
+      (row: Any) => {
+        row.kind = "model";
+        row.body = { sql: 42 };
+      },
+    ]) {
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/resource.0001.jsonl"));
+          const scratch = rows.find((one: Any) => one.kind === "table" && one.path === "scratch");
+          expect(scratch).toBeDefined();
+          change(scratch);
+          files.set("platform/resource.0001.jsonl", jsonl(rows));
+        }),
+        /resource holds a table or model definition that is not valid/,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle that is not one an upload would take is refused", async () => {
+    // Its rows say where each bundle is kept and the digest it has.
+    const withRules = (bundle: Any) => ({
+      ...bundle,
+      manifests: bundle.manifests.map((one: Any) =>
+        one.kind === "table" && one.path === "orders"
+          ? {
+              ...one,
+              body: {
+                ...one.body,
+                policy: {
+                  type: "rules",
+                  rules: [
+                    { allow: "read", when: { column: "owner_id", equals: { attribute: "a b" } } },
+                  ],
+                },
+              },
+            }
+          : one,
+      ),
+    });
+    for (const redigest of [false, true]) {
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/bundle.0001.jsonl"));
+          const row = rows[0] as Any;
+          const path = `objects/${row.storage_key}`;
+          const changed = withRules(JSON.parse((files.get(path) as Buffer).toString("utf8")));
+          if (redigest) {
+            const { digest: _digest, ...unsigned } = changed;
+            changed.digest = bundleDigest(unsigned);
+            row.digest = changed.digest;
+            files.set("platform/bundle.0001.jsonl", jsonl(rows));
+          }
+          files.set(path, Buffer.from(JSON.stringify(changed)));
+        }),
+        /the bundle .* is not a valid bundle/,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test.each(NOT_PLAIN_NAMES)(
+    "a row rule that compares with the attribute %j is refused by a deploy, the resources API and an import",
+    async (attribute) => {
+      const rules = {
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "owner_id", equals: { attribute } } }],
+      };
+      // A deploy.
+      const content = bundle(ordersV2, "v2");
+      const manifests = content.manifests.map((one) =>
+        one.path === "orders" ? { ...one, body: { ...one.body, policy: rules } } : one,
+      );
+      const { digest: _digest, ...unsigned } = { ...content, manifests };
+      const uploaded = await alice.post(`${ws(main)}/bundles`, {
+        ...unsigned,
+        digest: bundleDigest(unsigned),
+      });
+      const deployed =
+        uploaded.status < 300
+          ? await alice.post(`${ws(main)}/deployments`, { bundleId: uploaded.body.id })
+          : uploaded;
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(400);
+      // The resources API.
+      const put = await alice.put(`${ws(main)}/resources/scratch`, {
+        kind: "table",
+        schemaVersion: 1,
+        ownership: "ui",
+        body: { columns: { label: { type: "text" }, owner_id: { type: "uuid" } }, policy: rules },
+      });
+      expect(put.status, JSON.stringify(put.body)).toBe(400);
+      // An import: the stored rules of a table, and the rules in its definition.
+      await refusedWith(
+        await altered((files) => {
+          const tables = lines(files.get("data/catalog/data_table.0001.jsonl"));
+          (tables[0] as Any).policy = rules;
+          files.set("data/catalog/data_table.0001.jsonl", jsonl(tables));
+        }),
+        /row rules that are not valid/,
+      );
+      await refusedWith(
+        await altered((files) => {
+          const rows = lines(files.get("platform/resource.0001.jsonl"));
+          const scratch = rows.find((one: Any) => one.kind === "table" && one.path === "scratch");
+          scratch.body = { ...scratch.body, policy: rules };
+          files.set("platform/resource.0001.jsonl", jsonl(rows));
+        }),
+        /a table or model definition that is not valid/,
+      );
+      await nothingWritten();
+    },
+  );
 
   test("an object no row names is refused, and so is a name with no object", async () => {
     await refusedWith(
@@ -2024,6 +2734,187 @@ describe("p35 round four: an import brings no passwords unless the operator says
     });
     expect(added.status, JSON.stringify(added.body)).toBe(201);
     await keeping.signIn("alice@acme.example", PASSWORD);
+  });
+});
+
+describe("sign-in links and pushed records, for accounts already here and for new ones", () => {
+  const provider = "0199d0aa-0000-7000-8000-0000000000e1";
+  const group = "0199d0aa-0000-7000-8000-0000000000e2";
+  let c: TestApp;
+  let bobOnC: string;
+  let aliceInArchive: string;
+  let imported: Any;
+  beforeAll(async () => {
+    // These tests make their own export, so that they run alone.
+    if (!archive) {
+      const exported = await alice.post(`/tenants/${tenant}/exports`, {
+        passphrase: PASSPHRASE,
+        history: true,
+      });
+      expect(exported.status).toBe(200);
+      archive = exported.bytes;
+    }
+    // A third instance, where Bob already has an account (proved by him) and Alice has none.
+    c = await startTestApp();
+    const rolesC = await rolesOf(c);
+    const other = await c.admin.post("/tenants", { slug: "other", name: "Other" });
+    const grant = await c.admin.post(`/tenants/${other.body.id}/access-grants`, {
+      reason: "Setup",
+      roleId: rolesC.tenant_admin,
+    });
+    bobOnC = (
+      await c.admin.post(`/tenants/${other.body.id}/members`, {
+        email: "bob@acme.example",
+        name: "Bob at Other",
+        password: "bobs-other-password",
+      })
+    ).body.id;
+    await c.admin.delete(`/tenants/${other.body.id}/access-grants/${grant.body.id}`);
+    await c.db
+      .updateTable("member")
+      .set({ proved_at: new Date() })
+      .where("id", "=", bobOnC)
+      .execute();
+
+    const bytes = await altered((files, changed) => {
+      const members = lines(files.get("members.0001.jsonl"));
+      aliceInArchive = members.find((one) => one.email === "alice@acme.example").id;
+      const bobInArchive = members.find((one) => one.email === "bob@acme.example").id;
+      const now = new Date().toISOString();
+      files.set(
+        "platform/identity_provider.0001.jsonl",
+        jsonl([
+          {
+            id: provider,
+            tenant_id: tenant,
+            audience: "members",
+            protocol: "oidc",
+            name: "Directory",
+            config: {},
+            enabled: false,
+            enforce: false,
+            provision: false,
+            paused: true,
+            scim: {},
+            created_at: now,
+            updated_at: now,
+          },
+        ]),
+      );
+      const person = (n: number, id: string, email: string) => ({
+        link: {
+          id: `0199d0aa-0000-7000-8000-0000000000f${n}`,
+          provider_id: provider,
+          tenant_id: tenant,
+          subject: `subject-${n}`,
+          principal_type: "member",
+          principal_id: id,
+          email,
+          created_at: now,
+          last_signed_in_at: null,
+        },
+        pushed: {
+          id: `0199d0aa-0000-7000-8000-0000000000a${n}`,
+          provider_id: provider,
+          tenant_id: tenant,
+          external_id: `pushed-${n}`,
+          user_name: email,
+          email,
+          display_name: null,
+          given_name: null,
+          family_name: null,
+          active: true,
+          principal_type: "member",
+          principal_id: id,
+          created_at: now,
+          updated_at: now,
+        },
+      });
+      const people = [
+        person(1, aliceInArchive, "alice@acme.example"),
+        person(2, bobInArchive, "bob@acme.example"),
+      ];
+      files.set("platform/identity_link.0001.jsonl", jsonl(people.map((one) => one.link)));
+      files.set("platform/scim_user.0001.jsonl", jsonl(people.map((one) => one.pushed)));
+      files.set(
+        "platform/scim_group.0001.jsonl",
+        jsonl([
+          {
+            id: group,
+            provider_id: provider,
+            tenant_id: tenant,
+            external_id: null,
+            display_name: "staff",
+            created_at: now,
+            updated_at: now,
+          },
+        ]),
+      );
+      files.set(
+        "platform/scim_group_member.0001.jsonl",
+        jsonl(people.map((one) => ({ group_id: group, user_id: one.pushed.id }))),
+      );
+      changed.counts.identity_provider = 1;
+      changed.counts.identity_link = 2;
+      changed.counts.scim_user = 2;
+      changed.counts.scim_group = 1;
+      changed.counts.scim_group_member = 2;
+    });
+    imported = await importInto(c.admin, bytes);
+  }, 120_000);
+  afterAll(async () => {
+    await c?.stop();
+  });
+
+  const linksOf = (id: string) =>
+    c.db.selectFrom("identity_link").select("subject").where("principal_id", "=", id).execute();
+  const pushedOf = (id: string) =>
+    c.db.selectFrom("scim_user").select("id").where("principal_id", "=", id).execute();
+
+  test("an import ties no sign-in to an account already here", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(imported.body.members).toMatchObject({ created: 2, linked: 1 });
+    expect(await linksOf(bobOnC)).toEqual([]);
+    // The instance's log says what was left out.
+    const entry = await c.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "tenant.imported")
+      .executeTakeFirstOrThrow();
+    const leftOut = {
+      people: 1,
+      accounts: ["bob@acme.example"],
+      signInLinks: 1,
+      directoryRecords: 1,
+      directoryGroupPlaces: 1,
+      note:
+        "bob@acme.example already had an account on this instance. The import did not bring in " +
+        "their 1 single sign-on link, 1 record that a directory pushed over SCIM and 1 place in a " +
+        "pushed group. A person is tied to the provider again at their next sign-in through it, " +
+        "after its domain is proved here. A directory pushes them again.",
+    };
+    expect((entry.details as Any).leftOut).toEqual(leftOut);
+    // The answer says the same, for the console and the command line.
+    expect(imported.body.leftOut).toEqual(leftOut);
+  });
+
+  test("an import brings no SCIM record for an account already here", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(await pushedOf(bobOnC)).toEqual([]);
+    const inGroup = await c.db
+      .selectFrom("scim_group_member")
+      .select("user_id")
+      .where("group_id", "=", group)
+      .execute();
+    expect(inGroup).toEqual([{ user_id: "0199d0aa-0000-7000-8000-0000000000a1" }]);
+  });
+
+  test("links and SCIM records still travel for the people the import creates", async () => {
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    expect(await linksOf(aliceInArchive)).toEqual([{ subject: "subject-1" }]);
+    expect(await pushedOf(aliceInArchive)).toEqual([
+      { id: "0199d0aa-0000-7000-8000-0000000000a1" },
+    ]);
   });
 });
 

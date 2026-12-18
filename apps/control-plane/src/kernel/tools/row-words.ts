@@ -51,7 +51,7 @@ const namesRows = (schema: unknown): boolean =>
 
 /**
  * The input with each row it names by ID shown by the row's display value, as the caller may read
- * it. The input itself is not changed.
+ * it, and its ID: "Hartley's (01J…)". The input itself is not changed.
  */
 export async function rowsInWords(
   kernel: Kernel,
@@ -92,11 +92,15 @@ export async function rowsInWords(
         await ctx.allowed("data_all:read", where),
       );
       const chosen = [...ids].slice(0, ROWS_MAX);
-      const read = await withData(kernel, workspace.tenantId, scope, (data) =>
-        findRows(data, described, {
-          filter: { column: "id", op: "in", value: chosen },
-          limit: chosen.length,
-        }),
+      const read = await withData(
+        kernel,
+        { tenantId: workspace.tenantId, workspaceId: workspace.id },
+        scope,
+        (data) =>
+          findRows(data, described, {
+            filter: { column: "id", op: "in", value: chosen },
+            limit: chosen.length,
+          }),
       );
       for (const row of read.items) {
         const shown = row[display];
@@ -110,8 +114,9 @@ export async function rowsInWords(
       // A table that cannot be read now keeps its IDs: the card is still true.
     }
   }
-  return mapRows(root, input, (table, id) => names.get(`${table}:${id}`)) as Record<
-    string,
-    unknown
-  >;
+  // The id stays beside the label: Do it runs with the id, and two rows may share a label.
+  return mapRows(root, input, (table, id) => {
+    const name = names.get(`${table}:${id}`);
+    return name === undefined ? undefined : `${name} (${id})`;
+  }) as Record<string, unknown>;
 }

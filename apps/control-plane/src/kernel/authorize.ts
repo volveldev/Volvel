@@ -164,6 +164,65 @@ function answerWithoutReading(
   return undefined;
 }
 
+/**
+ * Whether what a row says made it (a principal's type and ID) is this caller. A caller with no ID
+ * of their own, such as someone not signed in, made nothing.
+ */
+export const isCaller = (principal: Principal, type: string, id: string | null) =>
+  principal.id !== null && type === principal.type && id === principal.id;
+
+/**
+ * Whether the caller stands in a tenant, whatever they may do there: what a caller made themselves
+ * (a run, a request) is theirs to read only while they do. A member stands there while they are a
+ * member of it and not suspended, or while a binding names them or a group they are in, or while
+ * an access grant of theirs holds. A tenant's service account stands in its tenant; an instance
+ * account where a binding names it or a grant of its holds. An end user stands in their tenant.
+ * A binding to anyone, or to every end user, makes nobody stand anywhere.
+ */
+export async function standsIn(
+  db: Db | Trx,
+  principal: Principal,
+  tenantId: string,
+): Promise<boolean> {
+  const id = principal.id;
+  if (id === null) return false;
+  if (principal.appTenantId !== undefined && principal.appTenantId !== tenantId) return false;
+  if (principal.type === "end_user") return principal.tenantId === tenantId;
+  if (principal.type === "service_account" && !isInstanceAccount(principal)) {
+    return principal.tenantId === tenantId;
+  }
+  if (principal.type !== "member" && principal.type !== "service_account") return false;
+  if (principal.type === "member") {
+    const membership = await sql<{ suspended: boolean }>`
+      select suspended_at is not null as suspended from tenant_member
+      where tenant_id = ${tenantId} and member_id = ${id}
+    `.execute(db);
+    const row = membership.rows[0];
+    if (row) return !row.suspended;
+  }
+  const named =
+    principal.type === "member"
+      ? sql`(
+          (b.principal_type = 'member' and b.principal_id = ${id})
+          or (b.principal_type = 'group' and b.principal_id in (
+            select group_id from group_member where member_id = ${id}
+          ))
+        )`
+      : sql`(b.principal_type = 'service_account' and b.principal_id = ${id})`;
+  const found = await sql`
+    select 1 from binding b where b.tenant_id = ${tenantId} and ${named}
+    union all
+    select 1 from access_grant g
+    where ${mayHoldGrant(principal)} and ${grantHeldBy(principal)}
+      and g.tenant_id = ${tenantId} and g.revoked_at is null and g.expires_at > now()
+    limit 1
+  `.execute(db);
+  return found.rows.length > 0;
+}
+
+/** Bindings to everyone at once: they relate nobody to the tenant by themselves. */
+const TO_EVERYONE = new Set(["anonymous", "end_users"]);
+
 /** A service account of the instance (#36): one with no tenant of its own. */
 export const isInstanceAccount = (principal: Principal) =>
   principal.type === "service_account" && principal.tenantId === undefined;
@@ -231,7 +290,10 @@ function decide(
   const standing = granting.find((row) => row.access_grant_id === null);
   const viaGrant = granting.find((row) => row.access_grant_id !== null);
 
-  let related = rows.some((row) => row.scope_type !== "instance");
+  // A binding to anyone, or to every end user, relates nobody to the tenant.
+  let related = rows.some(
+    (row) => row.scope_type !== "instance" && !TO_EVERYONE.has(row.principal_type ?? ""),
+  );
   let askMembership = false;
   if (!related && tenantId !== null) {
     if (
@@ -322,6 +384,7 @@ export async function check(
           select 1 from tenant_member where tenant_id = ${tenantId} and member_id = ${id}
           union all
           select 1 from binding b where b.tenant_id = ${tenantId} and ${principalMatch}
+            and b.principal_type not in ('anonymous', 'end_users')
           limit 1
         `.execute(db),
   );
@@ -441,6 +504,7 @@ export async function checkMany(
       union
       select b.tenant_id from binding b
       where b.tenant_id in (${idList(toAsk)}) and ${matchPrincipal(principal)}
+        and b.principal_type not in ('anonymous', 'end_users')
     `.execute(db);
     for (const row of rows.rows) standingIn.add(row.tenant_id);
   }
@@ -661,3 +725,42 @@ export const refusedToGive = (permission: string, place: Place = {}) =>
   forbiddenBecause(
     `You do not hold ${permission} ${place.resourceId ? "on that resource" : place.workspaceId ? "in that workspace" : "in this tenant"}, so you cannot give it. A role, and a binding to one, gives only what the person who makes it holds.`,
   );
+
+/**
+ * Whether the principal who made something (a link, say) may still do `permission` at `target`
+ * now: they still exist, are not turned off, and hold it. False for anyone else but a member or a
+ * service account.
+ */
+export async function makerMayStill(
+  db: Db | Trx,
+  maker: { type: string | null; id: string | null },
+  permission: string,
+  target: Target,
+): Promise<Principal | undefined> {
+  if (!maker.id) return undefined;
+  let principal: Principal;
+  if (maker.type === "member") {
+    const row = await db
+      .selectFrom("member")
+      .select("disabled_at")
+      .where("id", "=", maker.id)
+      .executeTakeFirst();
+    if (!row || row.disabled_at) return undefined;
+    principal = { type: "member", id: maker.id };
+  } else if (maker.type === "service_account") {
+    const row = await db
+      .selectFrom("service_account")
+      .select(["tenant_id", "disabled_at"])
+      .where("id", "=", maker.id)
+      .executeTakeFirst();
+    if (!row || row.disabled_at) return undefined;
+    principal = {
+      type: "service_account",
+      id: maker.id,
+      ...(row.tenant_id ? { tenantId: row.tenant_id } : {}),
+    };
+  } else {
+    return undefined;
+  }
+  return (await check(db, principal, permission, target)).allowed ? principal : undefined;
+}

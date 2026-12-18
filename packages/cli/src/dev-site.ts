@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import {
@@ -8,7 +9,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildApp,
@@ -32,10 +33,25 @@ import {
   searchPage,
 } from "@volvel/docs-site";
 import { appPolicy } from "@volvel/manifest";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { contentTypeOf } from "./apps.js";
 import { buildRepository } from "./build.js";
+import { closeBoth, listenOnLoopback, ownHost, ownOrigin, says } from "./dev-guard.js";
 import { BuildError } from "./errors.js";
 import { writeEnvTypes } from "./types.js";
+
+/** The type of a picture beside the docs pages, by its name; anything else is only bytes. */
+const PICTURE_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+};
+export const pictureType = (file: string) =>
+  PICTURE_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
 
 export interface SiteApp {
   path: string;
@@ -127,7 +143,8 @@ export const DOCS_NOTICE =
  */
 export async function startSiteServer(options: SiteServerOptions) {
   const directory = resolve(options.directory);
-  const instance = options.instance.url.replace(/\/+$/, "");
+  const instance = trimTrailingSlashes(options.instance.url);
+  const instanceOrigin = new URL(instance).origin;
   const { app } = options;
   const screens = app.kind === "interface" ? screensDirectory(options.screens) : undefined;
   if (app.kind === "interface" && !screens) {
@@ -209,6 +226,9 @@ export async function startSiteServer(options: SiteServerOptions) {
     // A platform that cannot watch a folder serves the files as they were read.
   }
 
+  // The token this run gives the pages it serves. A call that carries it is sent on as the
+  // developer; any other call, as no one. A page of another site never sees it.
+  const pageToken = randomBytes(32).toString("base64url");
   const context = {
     api: "/api/v1",
     tenant: {
@@ -220,6 +240,9 @@ export async function startSiteServer(options: SiteServerOptions) {
     base: "/",
     portal: `/portal/${options.tenant.slug}`,
     principal: { id: null, ...options.principal },
+    // As a page of an app written as code: the page calls the API with this token, and this
+    // server puts the developer's key in its place on the way to the instance.
+    token: { token: pageToken, expiresAt: "9999-12-31T23:59:59.000Z" },
   };
 
   const send = (
@@ -252,7 +275,19 @@ export async function startSiteServer(options: SiteServerOptions) {
     headers: Record<string, string>,
     rewrite?: (body: Buffer) => Buffer,
   ) => {
-    const target = new URL(request.url ?? "/", instance);
+    // Only the path and the query are the request's: the address is always the instance's own.
+    const asked = new URL(request.url ?? "/", "http://localhost");
+    const target = new URL(instanceOrigin);
+    target.pathname = asked.pathname;
+    target.search = asked.search;
+    if (target.origin !== instanceOrigin) {
+      return send(
+        response,
+        400,
+        "text/plain; charset=utf-8",
+        "volvel dev sends calls only to the instance.",
+      );
+    }
     const make = target.protocol === "https:" ? httpsRequest : httpRequest;
     const upstream = make(
       target,
@@ -293,9 +328,25 @@ export async function startSiteServer(options: SiteServerOptions) {
     `^/api/v1/tenants/${options.tenant.id}/workspaces/${options.workspace.id}/interfaces/(.+?)(?:\\?.*)?$`,
   );
 
-  const server: Server = createServer(async (request, response) => {
+  // The port it listens on, known once it listens. Only a page of this server, at an address of
+  // this computer, may use it: the calls it sends on carry the developer's token.
+  let ownPort = options.port;
+  const refuse = (response: ServerResponse, why: string) =>
+    send(response, 403, "text/plain; charset=utf-8", why);
+
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
     try {
+      if (!ownHost(request.headers.host, ownPort)) {
+        return refuse(response, `volvel dev answers only at http://localhost:${ownPort}/.`);
+      }
+      const origin = request.headers.origin;
+      if (origin !== undefined && !ownOrigin(origin, ownPort)) {
+        return refuse(response, "volvel dev answers only the pages it serves.");
+      }
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (url.origin !== "http://localhost") {
+        return send(response, 400, "text/plain; charset=utf-8", "Ask for a path, as /api/v1/me.");
+      }
       const path = decodeURIComponent(url.pathname);
       if (path === "/_dev/reload.js") {
         return send(response, 200, "text/javascript; charset=utf-8", RELOAD);
@@ -317,9 +368,31 @@ export async function startSiteServer(options: SiteServerOptions) {
       const loaded = await current;
 
       if (path.startsWith("/api/")) {
+        // A browser says where a request comes from. A call that another site's page makes, even
+        // one with no Origin such as a picture's, is not this server's.
+        const site = request.headers["sec-fetch-site"];
+        if (site !== undefined && site !== "same-origin" && site !== "none") {
+          return refuse(response, "volvel dev answers only the pages it serves.");
+        }
+        const fromPage = says(request.headers.authorization, `Bearer ${pageToken}`);
+        // The page renews its token as when deployed; here the run's token lasts the run.
+        if (fromPage && path === "/api/v1/app-token") {
+          return send(
+            response,
+            200,
+            "application/json; charset=utf-8",
+            JSON.stringify(context.token),
+          );
+        }
+        // A call without the page's token, such as a stylesheet's or a picture's, goes as no one.
+        // The page acts with its token alone: no cookie of this address goes on.
+        delete request.headers.authorization;
+        delete request.headers.cookie;
         const call = interfaceCall.exec(request.url ?? "");
         const mine = app.kind === "interface" && call?.[1] === app.of && request.method === "GET";
-        const headers = { authorization: `Bearer ${options.instance.token}` };
+        const headers: Record<string, string> = fromPage
+          ? { authorization: `Bearer ${options.instance.token}` }
+          : {};
         if (!mine) return forward(request, response, headers);
         // The definition is the file's. What the instance adds to it (the columns of its tables,
         // the names of its groups) is the deployed interface's, kept when there is one.
@@ -353,7 +426,7 @@ export async function startSiteServer(options: SiteServerOptions) {
       if (app.kind === "interface" && screens) {
         const wanted = path.replace(/^\/+/, "");
         const file = wanted === "" ? undefined : normalize(join(screens, wanted));
-        if (file?.startsWith(screens) && existsSync(file) && extname(file) !== "") {
+        if (file?.startsWith(`${screens}${sep}`) && existsSync(file) && extname(file) !== "") {
           if (extname(file) !== ".html") {
             return send(response, 200, contentTypeOf(file), await readFile(file), {
               "cache-control": "no-cache",
@@ -402,7 +475,11 @@ export async function startSiteServer(options: SiteServerOptions) {
       const picture = loaded.pictures.get(file);
       if (picture) {
         const content = loaded.files.get(picture.sha256);
-        if (content) return send(response, 200, picture.contentType, content);
+        // As the instance serves it: the type the name says, never read as a page.
+        if (content)
+          return send(response, 200, pictureType(file), content, {
+            "content-security-policy": "sandbox",
+          });
       }
       const drawn: SiteView = {
         title: docs.app.title,
@@ -466,31 +543,20 @@ export async function startSiteServer(options: SiteServerOptions) {
         `volvel dev could not answer: ${(error as Error).message}`,
       );
     }
-  });
-  // As the Vite server does for an app of files: the next port when this one is taken.
-  for (let port = options.port; ; port += 1) {
-    const listening = await new Promise<boolean>((done, failed) => {
-      server.once("error", (error: NodeJS.ErrnoException) =>
-        error.code === "EADDRINUSE" && port < options.port + 20 && options.port !== 0
-          ? done(false)
-          : failed(error),
-      );
-      server.listen(port, () => done(true));
-    });
-    if (listening) break;
-  }
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : options.port;
+  };
+  // On this computer only, at the next port when this one is taken, as the Vite server does.
+  const ipv4: Server = createServer(handle);
+  const ipv6: Server = createServer(handle);
+  ownPort = await listenOnLoopback(ipv4, ipv6, options.port);
   return {
     app,
-    url: `http://localhost:${port}/`,
+    url: `http://localhost:${ownPort}/`,
     close: () =>
       new Promise<void>((done) => {
         watcher?.close();
         clearTimeout(pending);
         for (const listener of listeners) listener.end();
-        server.close(() => done());
-        server.closeAllConnections();
+        void closeBoth(ipv4, ipv6).then(done);
       }),
   };
 }

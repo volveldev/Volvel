@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import {
   canSignalOtherUsers,
   formatMachine,
@@ -126,7 +127,7 @@ export class WorkerHost {
 
   constructor(options: WorkerHostOptions) {
     this.#options = options;
-    this.#url = options.url.replace(/\/+$/, "");
+    this.#url = trimTrailingSlashes(options.url);
     this.#log = options.log ?? (() => {});
     this.#bin = options.workerBin ?? fileURLToPath(new URL("./bin.js", import.meta.url));
     this.#probe = options.probe ?? procProbe;

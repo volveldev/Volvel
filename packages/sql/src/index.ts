@@ -1,6 +1,7 @@
 export {
   ALLOWED_FUNCTIONS,
   ALLOWED_TYPES,
+  addWholeRowFunctions,
   FUNCTION_GROUPS,
   type FunctionGroup,
 } from "./allowed.js";
@@ -27,9 +28,13 @@ export {
   type CheckedQuery,
   checkQuery,
   type DirectTable,
+  holdQuery,
   type OutputColumn,
   QueryRefused,
   type QueryScope,
   type TableRead,
+  type ToCheckAgain,
+  textToCheck,
+  writtenAgain,
 } from "./parse.js";
 export { type RenamedTable, renameTables } from "./rename.js";

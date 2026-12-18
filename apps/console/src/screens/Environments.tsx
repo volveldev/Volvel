@@ -702,7 +702,7 @@ function CloneDialog({
             hint={
               safety === "on"
                 ? "The copy gets no connection, data source or secret value."
-                : "The copy gets this workspace's connections and secrets. This is recorded in the audit log."
+                : "The copy gets this workspace's connections, data source passwords and secrets. This is recorded in the audit log."
             }
             options={[
               { value: "on", label: "On: the copy cannot reach real systems" },
@@ -866,7 +866,7 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             autoComplete="new-password"
             onChange={setPassphrase}
             error={tooShort ? "Use at least 12 characters." : undefined}
-            hint="At least 12 characters. It protects every secret in the file, and the password of each member who belongs to this tenant alone. It is not stored: without it they cannot be read. Pass it on separately from the file."
+            hint="At least 12 characters. The passphrase protects the tenant's secrets, and the password of each member who belongs to this tenant alone. Volvel does not keep the passphrase. Without it, nobody can read those secrets and passwords. Pass it on separately from the file."
           />
           <TextField
             label="Passphrase again"
@@ -906,11 +906,14 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             </Button>
           </div>
           <p className="m-0 text-body-sm text-ink-muted">
-            The passphrase protects the secrets and members' passwords in the file. A member who
-            also belongs to another tenant, or runs the instance, is exported without a password.
-            The rest of the file, rows and files included, can be read by anyone who has the file,
-            so keep it somewhere safe. For a large tenant, use the command line instead:{" "}
-            <Code>{"volvel tenant export"}</Code>.
+            The passphrase protects the tenant's secrets and members' passwords in the file. A
+            member who also belongs to another tenant, or runs the instance, is exported without a
+            password. Anyone who has the file can read the rest of the file, rows and files
+            included. A tenant's own script or flow can return a value, pass it between steps or
+            write it into a file. The export holds that value as given, in plain text, even if it is
+            a secret. Volvel masks the secret where it shows the value. Keep the file somewhere
+            safe. For a large tenant, use the command line instead:{" "}
+            <Code nowrap>{"volvel tenant export"}</Code>.
           </p>
         </form>
       </Can>
@@ -919,6 +922,9 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
 }
 
 // ----- For operators: database locations and import -----
+
+/** The most a reason for moving a location to another database may say: the API's own limit. */
+const LOCATION_REASON_MAX = 500;
 
 interface Location {
   name: string;
@@ -930,7 +936,21 @@ interface Location {
   problem: string | null;
 }
 
-/** What is said of a location whose address is not changed: the database stays, and so does its sign-in. */
+/**
+ * The words of the Edit dialog for one location. Where no tenant keeps its tables, a new address
+ * is saved as given. Where tenants do, the dialog says that the same database moves at once, and
+ * that another database needs a reason, which each of those tenants sees in its audit log.
+ */
+export function editLocationWords(row: Pick<Location, "name" | "host" | "database" | "tenants">) {
+  const now = row.host ? `Now ${row.database} on ${row.host}.` : "Its address cannot be read.";
+  if (row.tenants === 0) {
+    return `${now} No tenant keeps its tables here, so a new address is saved as given.`;
+  }
+  const who = row.tenants === 1 ? "1 tenant keeps its" : `${row.tenants} tenants keep their`;
+  return `${now} ${who} tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log.`;
+}
+
+/** Changes what a location is for, or its address: the dialog says first what a new address does to its tenants. */
 function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
@@ -944,7 +964,7 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
         initial={{ description: row.description }}
         config={{
           action: "Edit location",
-          description: `Now ${row.database} on ${row.host}. The address is stored encrypted and never shown: leave it empty to keep it, or give a new one to point ${row.name} at another database. A new address is refused unless it holds what the tenants here keep.`,
+          description: editLocationWords(row),
           fields: [
             { name: "description", label: "What it is for", required: false },
             {
@@ -953,18 +973,27 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
               type: "password",
               required: false,
               placeholder: "postgres://user:password@host:5432/database",
-              hint: "Stored encrypted, and never shown again.",
+              hint: "Leave it empty to keep the address. Stored encrypted, and never shown again.",
+            },
+            {
+              name: "reason",
+              label: "Reason for the move",
+              required: false,
+              maxLength: LOCATION_REASON_MAX,
+              hint: "Needed for another database. The admins of each tenant here see it.",
+              when: (values) => row.tenants > 0 && Boolean(values.connectionString),
             },
           ],
-          submit: ({ description = "", connectionString }) =>
+          submit: ({ description = "", connectionString, reason }) =>
             api.put(`/instance/database-locations/${row.name}`, {
               description,
               ...(connectionString ? { connectionString } : {}),
+              ...(connectionString && reason?.trim() ? { reason: reason.trim() } : {}),
             }),
+          done: () => `${row.name} is saved.`,
         }}
         onCreated={() => {
           setOpen(false);
-          notify.success(`${row.name} is saved.`);
           onDone();
         }}
       />
@@ -1042,7 +1071,7 @@ export function DatabaseLocations() {
       create={{
         action: "Register database",
         description:
-          "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. Registering a name again changes its address.",
+          "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. To change the address of a location, use Edit on its row.",
         fields: [
           {
             name: "name",
@@ -1123,6 +1152,8 @@ interface ImportReport {
   cancelled: { runs: number; flowRuns: number };
   pausedWorkspaces: number;
   notCarried: string[];
+  /** Links and pushed records of accounts already here, which the import left out. */
+  leftOut?: { note: string } | null;
 }
 
 /** What became of the passwords of the members an import created, in words a person can act on. */
@@ -1417,6 +1448,7 @@ export function TenantImport() {
               <PasswordsAfterImport tenantId={report.tenant.id} members={report.members} />
             </Notice>
           ) : null}
+          {report.leftOut ? <Notice tone="attention">{report.leftOut.note}</Notice> : null}
           <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
             <li>
               Its custom tables are in{" "}
@@ -1696,7 +1728,7 @@ export function TenantImport() {
             </div>
             <p className="m-0 text-body-sm text-ink-muted">
               The export must come from an instance at the same version as this one. For a large
-              file, use the command line: <Code>{"volvel tenant import <file>"}</Code>.
+              file, use the command line: <Code nowrap>{"volvel tenant import <file>"}</Code>.
             </p>
           </form>
         </div>

@@ -1,4 +1,4 @@
-import { PARSE_SENTENCE } from "@volvel/manifest";
+import { PARSE_SENTENCE, withoutRange } from "@volvel/manifest";
 import { inWords } from "./refusalWords.ts";
 
 /** What a refusal names: a place and a sentence. */
@@ -40,7 +40,6 @@ export interface FlowRefusal {
  */
 export type RefusalKind = "type" | "parse" | "expression" | "other";
 
-const OFFSET = /\s*\(at \d+-\d+\)$/;
 /**
  * The checker's sentences for an expression it could not read, as `flow-check` words them: the
  * parser's mistakes in plain words (#220), and an older server's "this is not a complete expression".
@@ -88,11 +87,11 @@ export function flowRefusal(entry: RefusalItem): FlowRefusal | undefined {
   if (!flow) return undefined;
   const at = /^\/body\/nodes\/([^/\s]+)(?:\/(\S+))?\s+(.*)$/s.exec(entry.message);
   // Where in the text an expression went wrong means nothing to a person who sees the field.
-  const clean = (text: string) => text.replace(OFFSET, "");
+  const clean = withoutRange;
   const node = at?.[1];
   const where = at?.[2];
   const sentence = clean(at ? (at[3] as string) : entry.message);
-  const typed = OFFSET.test(entry.message);
+  const typed = withoutRange(entry.message) !== entry.message;
   return {
     flow,
     ...(node ? { node } : {}),

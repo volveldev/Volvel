@@ -16,7 +16,7 @@ What an instance needs from the machine and the services around it.
 | Docker | Docker with Compose, for the Compose file. |
 | Capabilities, control plane | `CAP_SETUID` and `CAP_SETGID` (Docker gives them by default), so that workers it starts can run as a user of their own. Without them it starts on plain Node and says so. |
 | Capabilities, worker host | `SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE`, `KILL`, `NET_ADMIN` (the firewall is written with nftables, which the image carries), running as root (`user: "0:0"`) with `cap_drop: [ALL]`. The Compose file gives them. An older Compose file without `CHOWN`, `DAC_OVERRIDE` and `KILL` starts no worker. |
-| User | The image starts as root. The control plane becomes `node` before it starts. Only the worker host stays root. Where the platform refuses an image whose user is root (Kubernetes `runAsNonRoot`), run the control plane as user `1000`: it then has nothing to drop. The worker host needs root. A standalone worker's own image, `volvel/worker`, runs as `node`, uid 1000. |
+| User | The image starts as root. The control plane becomes `node` before it starts. Only the worker host stays root. Where the platform refuses an image whose user is root (Kubernetes `runAsNonRoot`), run the control plane as user `1000`: it then has nothing to drop. The worker host needs root. A standalone worker's own image, `volvel/worker`, starts as root, reads its credential and then runs as `node`, uid 10001. For that it needs the capabilities `SETUID` and `SETGID`, and `DAC_OVERRIDE` when root does not own the credential's file. Docker gives all three by default. The image names no user of its own, so Kubernetes `runAsNonRoot` refuses it. With `runAsUser: 10001` it starts, and it warns that its scripts can read the file: give it the credential with `--token-stdin`. |
 | Port | 8080 inside the container. `VOLVEL_BIND` (default `127.0.0.1:8080`) says where it is published. |
 
 ## Postgres
@@ -25,6 +25,7 @@ What an instance needs from the machine and the services around it.
 | --- | --- |
 | Version | 16 or later. CI runs 16 and 18, and the release rehearsal runs 18. The bundled service is `postgres:18`. |
 | The user | Owns the database and has `CREATEROLE`. It need not be a superuser. |
+| Encoding | The database and the client encoding are UTF-8. |
 | Extensions | `pg_trgm` is optional: where it is not available, error search of runs works without its index. |
 | Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, and more for each dedicated database and data source. Under the server's `max_connections`. |
 | Not supported | A transaction pooler between the instance and Postgres. |

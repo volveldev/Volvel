@@ -26,6 +26,10 @@
     "./fuzzy": {
       "types": "./dist/fuzzy.d.ts",
       "default": "./dist/fuzzy.js"
+    },
+    "./slashes": {
+      "types": "./dist/slashes.d.ts",
+      "default": "./dist/slashes.js"
     }
   },
   "files": [
@@ -50,10 +54,10 @@
     }
   },
   "devDependencies": {
-    "@types/markdown-it": "^14.2.0",
     "@types/prismjs": "^1.26.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "happy-dom": "^21.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

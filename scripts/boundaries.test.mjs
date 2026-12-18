@@ -169,6 +169,12 @@ const ALLOWED = [
     to: "@volvel/db/testing-sources",
     why: "a test starts a throwaway SQL Server with the shared test helper; the worker itself never imports @volvel/db",
   },
+  {
+    file: "packages/worker/src/source-hosts.test.ts",
+    rule: 3,
+    to: "@volvel/db/testing-sources",
+    why: "a test starts a SQL Server stand-in that sends the connection on, with the shared test helper; the worker itself never imports @volvel/db",
+  },
   ...["context", "extensions", "http", "index", "oauth2", "smtp", "tables"].map((name) => ({
     file: "apps/console/src/editor/monaco.ts",
     rule: 2,
