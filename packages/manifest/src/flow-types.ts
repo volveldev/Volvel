@@ -21,6 +21,7 @@ import {
   schemaToScopeType,
   scopeAtPath,
 } from "./flow-scope.js";
+import { own } from "./own.js";
 
 export interface FlowTypeProblem {
   /** The flow's manifest path. */
@@ -116,7 +117,7 @@ export function checkFlowBodyTypes(
     const scope = scopeAtPath(body, path, context, { upstream });
     if (!scope) continue;
     const field = path.replace(/^\/body\/nodes\/[^/]+\//, "");
-    const node = body.nodes[path.split("/")[3] as string];
+    const node = own(body.nodes, path.split("/")[3] as string);
     const result = checkExpression(expression, scope, expectationOf(node, field, context));
     const errors: Diagnostic[] = result.diagnostics.filter((one) => one.severity === "error");
     // A wait gives text or a moment; the checker takes one kind.

@@ -516,7 +516,7 @@ const importInto = (operator: Client, bytes: Buffer, query = "", passphrase = PA
     "x-export-passphrase": passphrase,
   });
 /** The archive with its list of contents changed, as a different version would have written it. */
-async function withManifest(change: (manifest: ExportManifest) => void): Promise<Buffer> {
+async function withManifest(change: (manifest: ExportManifest) => unknown): Promise<Buffer> {
   const path = join(dir, `m-${Math.random()}.tar`);
   await writeFile(path, archive);
   const file = await open(path);
@@ -524,10 +524,12 @@ async function withManifest(change: (manifest: ExportManifest) => void): Promise
     const last = (await tarIndex(file)).at(-1);
     if (!last) throw new Error("empty");
     const changed = JSON.parse((await tarRead(file, last)).toString("utf8"));
-    change(changed);
+    // A change that returns something puts that in the list's place.
+    const replaced = change(changed);
+    const written = replaced === undefined ? changed : replaced;
     return Buffer.concat([
       archive.subarray(0, last.offset - 512),
-      ...tarEntry("manifest.json", Buffer.from(JSON.stringify(changed))),
+      ...tarEntry("manifest.json", Buffer.from(JSON.stringify(written))),
       TAR_END,
     ]);
   } finally {
@@ -695,6 +697,34 @@ describe("an export that should not be imported", () => {
         .where("email", "=", "alice@acme.example")
         .execute(),
     ).toEqual([]);
+  });
+
+  test("a list of contents of the wrong shape is refused in words, not with an error", async () => {
+    const before = await tenantsOnB();
+    const shapes: [string, (manifest: ExportManifest) => unknown, RegExp][] = [
+      ["null", () => null, /not a tenant export/],
+      ["a list", () => [], /not a tenant export/],
+      ["a number", () => 7, /not a tenant export/],
+      ["without entries", (m) => ({ ...m, entries: undefined }), /cannot be read/],
+      ["entries that are not a list", (m) => ({ ...m, entries: { a: 1 } }), /cannot be read/],
+      ["an entry that is null", (m) => ({ ...m, entries: [null, ...m.entries] }), /cannot be read/],
+      [
+        "an entry without a path",
+        (m) => ({ ...m, entries: [{ bytes: 1, sha256: "x" }, ...m.entries] }),
+        /cannot be read/,
+      ],
+      ["counts that are null", (m) => ({ ...m, counts: null }), /cannot be read/],
+      ["counts that are not numbers", (m) => ({ ...m, counts: { member: "1" } }), /cannot be read/],
+      ["without notCarried", (m) => ({ ...m, notCarried: undefined }), /cannot be read/],
+      ["a format version that is an object", (m) => ({ ...m, formatVersion: {} }), /format/],
+    ];
+    for (const [what, change, detail] of shapes) {
+      const refused = await importInto(operatorB, await withManifest(change));
+      expect(refused.status, `${what}: ${JSON.stringify(refused.body)}`).toBe(400);
+      expect(refused.body.code, what).toBe("import_refused");
+      expect(refused.body.detail, what).toMatch(detail);
+    }
+    expect(await tenantsOnB()).toBe(before);
   });
 
   test("an import that goes wrong part way leaves nothing behind", async () => {

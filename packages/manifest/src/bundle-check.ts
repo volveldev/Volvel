@@ -27,7 +27,7 @@ import {
 } from "./page.js";
 import { patternProblems, schemaCostProblems } from "./pattern-guard.js";
 import { BUILTIN_ROLE_NAMES } from "./permissions.js";
-import { KindRegistry, validateJson } from "./registry.js";
+import { jsonSchemaProblem, KindRegistry } from "./registry.js";
 import {
   checkTable,
   conditionColumn,
@@ -499,11 +499,10 @@ export function checkBundleManifests(
     }
     if (manifest.kind === "connector") {
       // A schema that cannot be compiled would fail every binding later, with no word of why.
-      try {
-        validateJson((manifest.body as { configSchema: object }).configSchema, {});
-      } catch (error) {
+      const problem = jsonSchemaProblem((manifest.body as { configSchema: unknown }).configSchema);
+      if (problem !== undefined) {
         problems.push(
-          `${manifest.path} (connector): /body/configSchema is not a JSON Schema: ${(error as Error).message}`,
+          `${manifest.path} (connector): /body/configSchema is not a JSON Schema: ${problem}`,
         );
       }
     }

@@ -5,6 +5,7 @@
  * so a step or a start that has no words here does not compile.
  */
 import type { FlowNode, FlowTrigger } from "./flow.js";
+import { own } from "./own.js";
 
 /** A step of a flow: what the canvas calls it and what it does. */
 export interface FlowStepWords {
@@ -201,7 +202,7 @@ const ROOT_USES: Record<string, string> = {
 export function reservedStepNameReason(name: string): string | undefined {
   if (!RESERVED_STEP_NAMES.includes(name)) return undefined;
   const way = `Choose another name, such as "${name}_step".`;
-  const use = ROOT_USES[name];
+  const use = own(ROOT_USES, name);
   return use
     ? `"${name}" is a name an expression already reads, for ${use}, so a step cannot be called that. ${way}`
     : `"${name}" is a word CEL keeps, so a step cannot be called that. ${way}`;

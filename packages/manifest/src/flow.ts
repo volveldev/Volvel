@@ -1,5 +1,6 @@
 import { EXPRESSION_NAMES, ROW_OF, reservedStepNameReason, rowTableOf } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
+import { hasOwn, own } from "./own.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 import { type StepRetries, stepOptionsIssues } from "./step-options.js";
 
@@ -436,15 +437,15 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     if (problem !== undefined) issues.push({ path, message: `is not a JSON Schema: ${problem}` });
   };
   schemaAt("/body/output", body.output);
-  const triggers = ids.filter((id) => body.nodes[id]?.type === "trigger");
+  const triggers = ids.filter((id) => own(body.nodes, id)?.type === "trigger");
   if (triggers.length === 0) {
     issues.push({ path: "/body/nodes", message: "a flow needs at least one trigger node" });
   }
 
   body.edges.forEach((edge, index) => {
     const at = `/body/edges/${index}`;
-    const from = body.nodes[edge.from];
-    const to = body.nodes[edge.to];
+    const from = own(body.nodes, edge.from);
+    const to = own(body.nodes, edge.to);
     if (!from) issues.push({ path: `${at}/from`, message: `there is no node "${edge.from}"` });
     if (!to) issues.push({ path: `${at}/to`, message: `there is no node "${edge.to}"` });
     if (to?.type === "trigger") {
@@ -597,7 +598,7 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
         });
       }
       const reached = reachableFrom(body, id);
-      if (![...reached].some((other) => body.nodes[other]?.type === "respond")) {
+      if (![...reached].some((other) => own(body.nodes, other)?.type === "respond")) {
         issues.push({
           path: `${at}/trigger/respond`,
           message: "the webhook waits for the flow to answer, and no respond step follows it",
@@ -647,7 +648,7 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     }
     state.set(id, "visiting");
     for (const edge of body.edges) {
-      if (edge.from === id && body.nodes[edge.to]) visit(edge.to, [...trail, id]);
+      if (edge.from === id && hasOwn(body.nodes, edge.to)) visit(edge.to, [...trail, id]);
     }
     state.set(id, "done");
   };

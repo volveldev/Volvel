@@ -168,6 +168,37 @@ async function readMembers(checked: Checked): Promise<ExportedMember[]> {
   return members;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Whether a list of contents has the parts the rest of the import reads, each of the right kind:
+ * the list of files, the counts, and the words. The tenant and the workspaces are checked with
+ * the files, in `checkLayout`.
+ */
+function wellFormed(
+  manifest: Record<string, unknown>,
+): manifest is ExportManifest & Record<string, unknown> {
+  const { entries, counts, notCarried } = manifest;
+  return (
+    Array.isArray(entries) &&
+    entries.every(
+      (one) =>
+        isRecord(one) &&
+        typeof one.path === "string" &&
+        Number.isSafeInteger(one.bytes) &&
+        typeof one.sha256 === "string",
+    ) &&
+    isRecord(counts) &&
+    Object.values(counts).every((n) => Number.isSafeInteger(n)) &&
+    Array.isArray(notCarried) &&
+    notCarried.every((one) => typeof one === "string") &&
+    typeof manifest.history === "boolean" &&
+    typeof manifest.migrationLevel === "number" &&
+    typeof manifest.coreVersion === "string"
+  );
+}
+
 /** An archive on disk that has been checked from end to end. */
 interface Checked {
   file: FileHandle;
@@ -191,18 +222,22 @@ async function check(file: FileHandle): Promise<Checked> {
   if (last?.path !== "manifest.json") {
     throw refuse("The export is incomplete: it does not end with its list of contents.");
   }
-  let manifest: ExportManifest;
+  let read: unknown;
   try {
-    manifest = JSON.parse((await tarRead(file, last)).toString("utf8"));
+    read = JSON.parse((await tarRead(file, last)).toString("utf8"));
   } catch {
     throw refuse("The export's list of contents cannot be read.");
   }
-  if (manifest.format !== EXPORT_FORMAT) throw refuse("This file is not a tenant export.");
-  if (!EXPORT_FORMATS_READ.includes(manifest.formatVersion)) {
+  if (!isRecord(read) || read.format !== EXPORT_FORMAT) {
+    throw refuse("This file is not a tenant export.");
+  }
+  if (!EXPORT_FORMATS_READ.includes(read.formatVersion as number)) {
     throw refuse(
-      `This export is in format ${manifest.formatVersion}. This instance reads formats ${EXPORT_FORMATS_READ.join(" and ")}.`,
+      `This export is in format ${String(read.formatVersion).slice(0, 20)}. This instance reads formats ${EXPORT_FORMATS_READ.join(" and ")}.`,
     );
   }
+  if (!wellFormed(read)) throw refuse("The export's list of contents cannot be read.");
+  const manifest = read;
   const byPath = new Map(index.slice(0, -1).map((entry) => [entry.path, entry]));
   if (byPath.size !== manifest.entries.length) {
     throw refuse("The export does not hold exactly the files it lists.");

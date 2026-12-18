@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { patternProblems, schemaCostProblems } from "./pattern-guard.js";
+import { patternProblems, schemaCostProblems, schemaProblem } from "./pattern-guard.js";
 import { compiledSchemaCount, jsonSchemaProblem, validateJson } from "./registry.js";
 
 /**
@@ -104,4 +104,238 @@ describe("p35 a tenant's JSON Schema is checked without harm to the other tenant
     const own = { type: "array", uniqueItems: true, items: { type: "object" } };
     expect(validateJson(own, [{ a: 1 }, { a: 2 }], "", true)).toEqual([]);
   });
+});
+
+describe("a schema that refers to itself is refused in words, and a check never throws", () => {
+  /** Each checks the same value against itself before it goes into a part of it, without end. */
+  const loops: object[] = [
+    { $ref: "" },
+    { $ref: "#" },
+    { anyOf: [{ $ref: "#" }] },
+    { allOf: [{ not: { $ref: "#" } }] },
+    JSON.parse('{"if": {"type": "string"}, "then": {"$ref": "#"}}'),
+    { $defs: { a: { $ref: "#/$defs/a" } }, $ref: "#/$defs/a" },
+    {
+      $defs: { a: { $ref: "#/$defs/b" }, b: { oneOf: [{ $ref: "#/$defs/a" }] } },
+      $ref: "#/$defs/a",
+    },
+    { dependentSchemas: { a: { $ref: "#" } } },
+    // A $ref may name any part of the schema, also one under a word it does not read.
+    { const: { $ref: "#" }, $ref: "#/const" },
+  ];
+
+  test.each(loops.map((schema) => [JSON.stringify(schema), schema]))(
+    "%s is refused at save and at the check, with the same words",
+    (_, schema) => {
+      const problem = jsonSchemaProblem(schema);
+      expect(problem).toMatch(/refers back to itself/);
+      expect(schemaCostProblems({ input: { type: "object", ...schema } }, "/body")).not.toEqual([]);
+      expect(validateJson(schema, 1)).toEqual([{ path: "/", message: problem }]);
+      expect(validateJson(schema, { a: [1] }, "/input")).toEqual([
+        { path: "/input", message: problem },
+      ]);
+    },
+  );
+
+  test.each([
+    [{ $dynamicRef: "#" }, /\$dynamicRef/],
+    [{ $recursiveRef: "#" }, /\$recursiveRef/],
+    [{ properties: { a: { $dynamicRef: "#a" } } }, /\$dynamicRef/],
+    [{ $ref: "https://example.com/s.json" }, /does not name a part of the same schema/],
+    [{ $defs: { a: { $id: "https://x.example/a", $ref: "#" } } }, /\$id below the top/],
+  ])("%j is a reference a tenant's schema has no use for", (schema, words) => {
+    expect(jsonSchemaProblem(schema)).toMatch(words);
+    expect(validateJson(schema, 1)[0]?.message).toMatch(words);
+  });
+
+  test("a $ref to an $anchor, or to the schema's own $id, works at save and at the check", () => {
+    const anchored = {
+      type: "object",
+      properties: { home: { $ref: "#address" }, work: { $ref: "#address" } },
+      $defs: {
+        address: {
+          $anchor: "address",
+          type: "object",
+          properties: { city: { type: "string" } },
+          required: ["city"],
+        },
+      },
+    };
+    const byId = {
+      $id: "https://tenant.example/schemas/order",
+      type: "object",
+      properties: {
+        a: { $ref: "https://tenant.example/schemas/order#/$defs/amount" },
+        b: { $ref: "order#/$defs/amount" },
+        c: { $ref: "https://tenant.example/schemas/order#amount" },
+        next: { $ref: "https://tenant.example/schemas/order" },
+      },
+      $defs: { amount: { $anchor: "amount", type: "integer" } },
+    };
+    for (const schema of [anchored, byId]) {
+      expect(jsonSchemaProblem(schema)).toBeUndefined();
+      expect(schemaCostProblems({ input: schema })).toEqual([]);
+    }
+    expect(validateJson(anchored, { home: { city: "Fernhill" } })).toEqual([]);
+    expect(validateJson(anchored, { home: {} })).not.toEqual([]);
+    expect(validateJson(byId, { a: 1, b: 2, c: 3, next: { a: 4 } })).toEqual([]);
+    expect(validateJson(byId, { next: { b: "x" } })).not.toEqual([]);
+  });
+
+  test("a loop through an $anchor, or through the schema's own $id, is refused", () => {
+    const loops = [
+      { $ref: "#me", $anchor: "me" },
+      { $defs: { a: { $anchor: "a", anyOf: [{ $ref: "#a" }] } }, $ref: "#a" },
+      { $id: "https://tenant.example/s", allOf: [{ $ref: "https://tenant.example/s" }] },
+      { $id: "https://tenant.example/s", $ref: "s#" },
+    ];
+    for (const schema of loops) {
+      expect(jsonSchemaProblem(schema), JSON.stringify(schema)).toMatch(/refers back to itself/);
+      expect(validateJson(schema, 1)[0]?.message).toMatch(/refers back to itself/);
+    }
+  });
+
+  test("a $ref that names no part of the schema is refused in words", () => {
+    for (const schema of [
+      { $ref: "#nowhere" },
+      { $ref: "#/$defs/nowhere" },
+      { $ref: "other.json" },
+      { $id: "https://tenant.example/s", $ref: "https://tenant.example/other#/a" },
+    ]) {
+      expect(jsonSchemaProblem(schema)).toMatch(/does not name a part of the same schema/);
+      expect(validateJson(schema, 1)[0]?.message).toMatch(
+        /does not name a part of the same schema/,
+      );
+    }
+  });
+
+  test("a schema that refers to itself through a property or an item is kept", () => {
+    const tree = {
+      type: "object",
+      properties: { name: { type: "string" }, children: { type: "array", items: { $ref: "#" } } },
+      required: ["name"],
+    };
+    const linked = {
+      $defs: { node: { type: "object", properties: { next: { $ref: "#/$defs/node" } } } },
+      $ref: "#/$defs/node",
+    };
+    expect(jsonSchemaProblem(tree)).toBeUndefined();
+    expect(jsonSchemaProblem(linked)).toBeUndefined();
+    expect(validateJson(tree, { name: "a", children: [{ name: "b", children: [] }] })).toEqual([]);
+    expect(validateJson(tree, { name: "a", children: [{}] })).not.toEqual([]);
+    expect(validateJson(linked, { next: { next: {} } })).toEqual([]);
+    // Words a schema does not read, and a property named like a keyword, are not references.
+    expect(
+      jsonSchemaProblem({
+        type: "object",
+        properties: { $ref: { type: "string" }, $id: { type: "string" } },
+        examples: [{ $ref: "#", $dynamicRef: "#" }],
+      }),
+    ).toBeUndefined();
+    expect(
+      jsonSchemaProblem({
+        $id: "https://tenant.example/input",
+        $ref: "#/$defs/a",
+        $defs: { a: {} },
+      }),
+    ).toBeUndefined();
+  });
+
+  test("a value nested deeper than the check can follow is a problem, not an error", () => {
+    const tree = { type: "object", properties: { a: { $ref: "#" } } };
+    let deep: Record<string, unknown> = {};
+    const top = deep;
+    for (let i = 0; i < 50_000; i++) {
+      const next = {};
+      deep.a = next;
+      deep = next;
+    }
+    expect(validateJson(tree, top, "/input")).toEqual([
+      { path: "/input", message: "is nested too deeply to be checked against the schema" },
+    ]);
+  });
+
+  test("a schema that is not one is a problem at the check, not an error", () => {
+    expect(validateJson({ type: "nothing" }, 1)[0]?.message).toMatch(/could not be checked/);
+    expect(validateJson({ type: "object", required: "a" }, {})[0]?.message).toMatch(
+      /could not be checked/,
+    );
+  });
+
+  /** The seeds of the schema fuzz harness: none of the checks throws on them. */
+  const seeds: [unknown, unknown][] = [
+    [
+      {
+        type: "object",
+        properties: { name: { type: "string", pattern: "^[a-z]+$" } },
+        required: ["name"],
+      },
+      { name: "fern" },
+    ],
+    [{ type: "string", pattern: "^(a+)+$" }, `${"a".repeat(40)}!`],
+    [{ type: "string", pattern: "(a)\\1" }, "aa"],
+    [{ type: "string", pattern: "(?=a)a" }, "a"],
+    [{ type: "array", items: { type: "object" }, uniqueItems: true }, [{}, {}]],
+    [{ type: "array", items: { type: "integer" }, uniqueItems: true, maxItems: 3 }, [1, 2, 2]],
+    [{ $defs: { a: { $ref: "#/$defs/a" } }, $ref: "#/$defs/a" }, 1],
+    [{ $ref: "https://example.com/s.json" }, 1],
+    [
+      {
+        anyOf: [{ type: "string" }, { type: "number" }],
+        oneOf: [{ const: 1 }, { enum: ["a", null] }],
+      },
+      1,
+    ],
+    [
+      {
+        type: "object",
+        patternProperties: { "^x-": { type: "string" } },
+        additionalProperties: false,
+      },
+      { "x-a": "b" },
+    ],
+    [
+      JSON.parse(
+        '{"type":"object","properties":{"__proto__":{"type":"string"},"constructor":{"type":"number"}}}',
+      ),
+      { constructor: 1 },
+    ],
+    [{ type: "string", format: "email", minLength: 1, maxLength: 100 }, "a@b.c"],
+    [{ type: "number", multipleOf: 0.1, minimum: 0, exclusiveMaximum: 1e308 }, 0.3],
+    [
+      { type: "object", properties: { "a'b\"c\\d": { type: "string", default: "`$" + "{x}`" } } },
+      {},
+    ],
+    [
+      JSON.parse(
+        '{"if": {"type": "string"}, "then": {"minLength": 2}, "else": {"type": "number"}}',
+      ),
+      "a",
+    ],
+    [
+      {
+        type: "object",
+        dependentRequired: { a: ["b"] },
+        propertyNames: { pattern: "^[a-z]{1,9}$" },
+      },
+      { a: 1 },
+    ],
+    ...loops.map((schema): [unknown, unknown] => [schema, 1]),
+    [{ $dynamicRef: "#" }, 1],
+    [null, 1],
+    ["a", 1],
+    [[{ $ref: "#" }], 1],
+  ];
+
+  test.each(seeds.map(([schema, value]) => [JSON.stringify(schema), schema, value]))(
+    "%s: no check throws",
+    (_, schema, value) => {
+      expect(() => schemaProblem(schema)).not.toThrow();
+      expect(() => schemaCostProblems(schema)).not.toThrow();
+      expect(() => patternProblems(schema)).not.toThrow();
+      if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return;
+      expect(() => jsonSchemaProblem(schema)).not.toThrow();
+      expect(Array.isArray(validateJson(schema, value))).toBe(true);
+    },
+  );
 });

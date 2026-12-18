@@ -443,6 +443,7 @@ export {
   rewriteReferences,
 } from "./references.js";
 export {
+  jsonSchemaProblem,
   type KindDefinition,
   KindRegistry,
   type ManifestIssue,
