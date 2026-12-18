@@ -39,7 +39,7 @@ Choosing a row opens the inspector (eyebrow **Database location**, title the nam
 
 ### Register database
 
-The dialog's line reads "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. Registering a name again changes its address."
+The dialog's line reads "Volvel connects first and prepares the database. The user must own it and be allowed to create roles. To change the address of a location, use Edit on its row."
 
 | Field | What it takes |
 | --- | --- |
@@ -53,14 +53,26 @@ A registration is refused when the address is the instance's own database ("That
 
 ### Edit location
 
-The dialog says "Now DATABASE on HOST." and that the address is stored encrypted and never shown.
+The dialog starts with "Now DATABASE on HOST." Then it says what a new address does:
+
+- With no tenant there: "No tenant keeps its tables here, so a new address is saved as given."
+- With tenants there: "N tenants keep their tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log."
 
 | Field | What it takes |
 | --- | --- |
 | **What it is for** | Optional. Changing only this connects to nothing. |
-| **New connection string** | Optional. Empty keeps the stored address. A new address points the name at another database. |
+| **New connection string** | Optional. Empty keeps the stored address. Stored encrypted and never shown again. |
+| **Reason for the move** | Shows when tenants keep their tables here and a new connection string is typed. At most 500 characters. Needed when the new address reaches another database. |
 
-A new address is refused unless the new database already holds every table and workspace of the tenants that keep tables under that name. The refusal reads "N tenants keep their tables under "NAME", and that database does not hold them (N tables and N workspaces missing). Restore a copy of the tenants' database there first, or move the tenants." The result is "NAME is saved."  With one tenant the sentence begins "1 tenant keeps their tables under".'
+How a new address is saved depends on the tenants there:
+
+- **No tenant keeps its tables here.** The new address is saved as given.
+- **The same database.** Volvel asks the old server and the new server which database they are: the Postgres system identifier and the database name. Each server has 5 seconds to answer. When both answer with the same pair, the new address is saved at once. A new host name for the server, or a replica that took over, is this case.
+- **Another database, or the old server does not answer.** The move needs a reason. Without one, the **Reason for the move** field says "Give a reason. Each tenant's admins see it in their audit log." With a reason, the new database must also hold every table and workspace of the tenants there. Otherwise the move is refused with "N tenants keep their tables under "NAME", and that database does not hold them (N tables and N workspaces missing). Restore a copy of the tenants' database there first, or move the tenants." When the move is saved, each tenant there gets the entry `database_location.address_changed` in its own audit log, with the old and the new database and host and the reason. The instance's log gets `database_location.set` with the same reason.
+
+The result is "NAME is saved."
+
+Only an operator signed in to the console changes the address of a location. An API key, of a service account of the instance or of a member, can register a location, change its description or remove it. A new address sent with an API key is refused with 403.
 
 A tenant cannot be pointed at another location after it is made. To move one, see [Move a tenant](../../how-to/instance/moving-a-tenant).
 
@@ -82,6 +94,7 @@ A location that holds several tenants gives each of them its own share of connec
 | --- | --- |
 | See the list and a location | `instance:read` at the instance. |
 | **Register database**, **Edit**, **Remove** | `instance:write` at the instance. |
+| A new address for a registered location | `instance:write`, signed in to the console. An API key is refused. |
 
 The list of names and descriptions that **Create tenant** and [Import a tenant](import) offer is read with `instance:read`.
 

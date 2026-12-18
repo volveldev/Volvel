@@ -62,7 +62,7 @@ test("a location's description is edited without its address, and its tenants ar
   show(<DatabaseLocations />);
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const said = await answer("Edit location", "for Acme, the big one");
-  expect(said).toContain("leave it empty to keep it");
+  expect(said).toContain("Leave it empty to keep the address");
   await waitFor(() =>
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       description: "for Acme, the big one",
@@ -93,6 +93,93 @@ test("the tenant list is narrowed to a location, and says so when none is there 
 });
 
 const location_search = () => globalThis.location.search;
+
+test("a location with tenants says what a new address does, and asks for a reason only once one is typed", async () => {
+  routes["PUT /api/v1/instance/database-locations/acme-db"] = () => ({});
+  show(<DatabaseLocations />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(
+    "Now acme on db.internal:5432. 1 tenant keeps their tables here.",
+  );
+  expect(dialog.textContent).toContain(
+    "A new address of the same database, such as a new host name, is saved as given.",
+  );
+  expect(dialog.textContent).toContain("For another database, give a reason");
+  // Nothing to explain while the address stays.
+  expect(within(dialog).queryByLabelText(/Reason for the move/)).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText(/New connection string/), {
+    target: { value: "postgres://u:p@db2.internal/acme" },
+  });
+  const reason = await within(dialog).findByLabelText(/Reason for the move/);
+  expect(dialog.textContent).toContain("The admins of each tenant here see it.");
+  fireEvent.change(reason, { target: { value: "  The old server is retired.  " } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Edit location" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      description: "for Acme",
+      connectionString: "postgres://u:p@db2.internal/acme",
+      reason: "The old server is retired.",
+    }),
+  );
+});
+
+test("the server's call for a reason is said at the reason field", async () => {
+  routes["PUT /api/v1/instance/database-locations/acme-db"] = () => ({});
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "PUT") {
+      return new Response(
+        JSON.stringify({
+          type: "about:blank",
+          title: "Bad Request",
+          status: 400,
+          code: "bad_request",
+          requestId: "r1",
+          detail: "The new address reaches another database.",
+          errors: [
+            {
+              path: "/body/reason",
+              message: "Give a reason. Each tenant's admins see it in their audit log.",
+            },
+          ],
+        }),
+        { status: 400, headers: { "content-type": "application/problem+json" } },
+      );
+    }
+    const handler = routes[`${method} ${address.split("?")[0]}`];
+    return new Response(JSON.stringify(handler ? handler(undefined) : {}), { status: 200 });
+  });
+  show(<DatabaseLocations />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(/New connection string/), {
+    target: { value: "postgres://u:p@db2.internal/acme" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Edit location" }));
+  expect(
+    await within(dialog).findByText(
+      "Give a reason. Each tenant's admins see it in their audit log.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a location no tenant uses takes a new address as given, with no reason asked", async () => {
+  routes["GET /api/v1/instance/database-locations"] = () => ({
+    items: [{ ...location, tenants: 0 }],
+  });
+  routes["PUT /api/v1/instance/database-locations/acme-db"] = () => ({});
+  show(<DatabaseLocations />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(
+    "No tenant keeps its tables here, so a new address is saved as given.",
+  );
+  fireEvent.change(within(dialog).getByLabelText(/New connection string/), {
+    target: { value: "postgres://u:p@db2.internal/acme" },
+  });
+  expect(within(dialog).queryByLabelText(/Reason for the move/)).toBeNull();
+});
 
 test("p31 fc: the Register database dialog says Volvel, never the platform", async () => {
   show(<DatabaseLocations />);
