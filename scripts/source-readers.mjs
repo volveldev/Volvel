@@ -86,8 +86,10 @@ export const ALWAYS = [
   "packages/ui/src/contrast.test.ts",
   "packages/ui/src/docColors.test.ts",
   "packages/ui/src/forced-colors.test.tsx",
+  "packages/worker/src/confine.test.ts",
   "packages/worker/src/firewall.test.ts",
   "packages/worker/src/host-bin.test.ts",
+  "packages/worker/src/sweep.test.ts",
   "packages/worker/src/token.test.ts",
   "packages/worker/src/version.test.ts",
   // A module they import reads the repository's files.
