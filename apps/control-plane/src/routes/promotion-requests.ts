@@ -10,7 +10,16 @@ import { pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
-import { AnyObject, Id, iso, isoOrNull, NullableString, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  countPreview,
+  Id,
+  iso,
+  isoOrNull,
+  NullableString,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 type Status = "pending" | "promoted" | "declined" | "withdrawn" | "superseded";
 /** A request's row as it is read. */
@@ -342,7 +351,7 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
       "/tenants/:t/promotion-requests/:id/preview",
       {
         config: {
-          access: access.custom("Needs `deployment:read` in the workspace the request is for."),
+          access: access.custom("Needs `promotion:write` in the workspace the request is for."),
         },
         schema: {
           summary: "What deciding a promotion request would do",
@@ -363,10 +372,12 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
       },
       async ({ ctx, params, query }) => {
         const row = await load(params.t, params.id);
-        await ctx.authorize("deployment:read", {
+        // The preview carries the promotion out: it is for one who may decide.
+        await ctx.authorize("promotion:write", {
           tenantId: params.t,
           workspaceId: row.target_workspace_id,
         });
+        await countPreview(kernel, ctx);
         const source = await sourceOf(row);
         return previewPromotion(
           kernel,
@@ -374,6 +385,7 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
           source,
           row.bundle_id,
           query.allowDelete?.split(",").filter(Boolean),
+          row.target_workspace_id,
         );
       },
     );
@@ -452,6 +464,8 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
           }
           const promoted = await promote(kernel, trx, audit, source, ctx.principal, {
             bundleId: row.bundle_id,
+            // Into the workspace the request names, which is where it was authorized.
+            targetId: row.target_workspace_id,
             ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
             ...(body.confirmBreaking ? { confirmBreaking: true } : {}),
           });

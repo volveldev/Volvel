@@ -7,7 +7,10 @@ import { answer, show } from "./testing.tsx";
 
 afterEach(cleanup);
 
-const preview = (more: Partial<PromotionPreview> = {}, type = "production"): PromotionPreview => ({
+const preview = (
+  more: Partial<PromotionPreview> = {},
+  type: "production" | "dev" = "production",
+): PromotionPreview => ({
   target: { id: "w2", name: "Clinics", type },
   bundle: { digest: "abc", version: 12 },
   possible: true,

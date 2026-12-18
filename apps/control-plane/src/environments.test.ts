@@ -658,6 +658,35 @@ describe("cloning a workspace", () => {
     expect((await gina.get(`/tenants/${tenant}/workspace-clones`)).status).toBe(404);
   });
 
+  test("a clone links to its source, so cloning asks what linking there asks", async () => {
+    // Una may make workspaces and read them, but not what is deployed in them.
+    const role = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "clone_maker",
+      permissions: ["workspace:read", "workspace:write"],
+    });
+    expect(role.status, JSON.stringify(role.body)).toBe(201);
+    const una = await alice.post(`/tenants/${tenant}/members`, {
+      email: "una@acme.example",
+      name: "Una",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: una.body.id,
+      roleId: role.body.id,
+    });
+    const maker = await t.signIn("una@acme.example", PASSWORD);
+    const refused = await cloned({ slug: "una-copy", name: "Una's copy" }, maker);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    const made = await t.db
+      .selectFrom("workspace")
+      .select("id")
+      .where("tenant_id", "=", tenant)
+      .where("slug", "=", "una-copy")
+      .execute();
+    expect(made).toEqual([]);
+  });
+
   test("deleting a clone removes its tables and files, and nothing of its source", async () => {
     const key = (
       await t.db

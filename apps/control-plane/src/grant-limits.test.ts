@@ -533,7 +533,12 @@ describe("the other ways a bundle or an access change comes to be the one that h
   });
 
   test("a clone that would make roles in a new workspace needs what making them needs", async () => {
-    const cloner = await role("workspace_cloner", ["workspace:write", "workspace:read"]);
+    // A clone links to its source, so it also reads what is deployed there.
+    const cloner = await role("workspace_cloner", [
+      "workspace:write",
+      "workspace:read",
+      "deployment:read",
+    ]);
     const quin = await person("quin", [{ roleId: cloner }]);
     const asked = await quin.client.post(`${ws()}/clones`, { slug: "dev-copy", name: "Dev copy" });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);

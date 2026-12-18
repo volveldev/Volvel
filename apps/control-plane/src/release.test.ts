@@ -157,6 +157,67 @@ describe("looking before deploying (CLI-MP1)", () => {
   });
 });
 
+describe("previews give way", () => {
+  test("a deploy preview that waits on a lock says the workspace is busy", async () => {
+    const uploaded = await alice.post(`${ws()}/bundles?preview=true`, bundle("busy"));
+    expect(uploaded.status).toBe(201);
+    // Something else holds the workspace, as a deploy does while it runs.
+    let release = () => {};
+    const released = new Promise<void>((done) => {
+      release = done;
+    });
+    let held = () => {};
+    const holding = new Promise<void>((done) => {
+      held = done;
+    });
+    const holder = t.db.transaction().execute(async (trx) => {
+      await trx.selectFrom("workspace").select("id").where("id", "=", dev).forUpdate().execute();
+      held();
+      await released;
+    });
+    await holding;
+    const started = Date.now();
+    try {
+      const seen = await Promise.race([
+        alice.get(`${ws()}/deployment-preview?bundleId=${uploaded.body.id}`),
+        new Promise<null>((done) => setTimeout(() => done(null), 12_000)),
+      ]);
+      expect(seen, "the preview waited for the lock").not.toBeNull();
+      expect(seen?.status).toBe(200);
+      expect(seen?.body).toMatchObject({ possible: false, refusal: { code: "busy" } });
+      expect(Date.now() - started).toBeLessThan(10_000);
+    } finally {
+      release();
+      await holder;
+    }
+  }, 20_000);
+
+  test("one person's previews of deploys and promotions share one limit a minute", async () => {
+    const member = await alice.post(`/tenants/${tenant}/members`, {
+      email: "rita@acme.example",
+      name: "rita",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: member.body.id,
+      roleId: roles.tenant_admin,
+    });
+    const rita = await t.signIn("rita@acme.example", PASSWORD);
+    const missing = "00000000-0000-4000-8000-000000000000";
+    const answers: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      answers.push((await rita.get(`${ws()}/deployment-preview?bundleId=${missing}`)).status);
+    }
+    expect(answers).not.toContain(429);
+    expect((await rita.get(`${ws()}/promotion-preview`)).status).toBe(429);
+    // Another person is not held to rita's count.
+    expect((await alice.get(`${ws()}/deployment-preview?bundleId=${missing}`)).status).not.toBe(
+      429,
+    );
+  });
+});
+
 describe("promoting", () => {
   test("needs promotion:write, which a developer does not hold", async () => {
     await alice.put(`${ws(prod)}/connection-bindings/erp`, {

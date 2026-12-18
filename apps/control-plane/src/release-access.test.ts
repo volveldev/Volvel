@@ -1,6 +1,8 @@
-import { newId } from "@volvel/db";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { newId, sql } from "@volvel/db";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { mutate } from "./kernel/audit.js";
 import { check, explainAccess, grants, reaches } from "./kernel/authorize.js";
+import { promote } from "./kernel/execution/promote.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -670,6 +672,288 @@ describe("what a member started", () => {
     for (const path of paths) expect((await henry.client.get(path)).status, path).toBe(403);
     await alice.patch(`/tenants/${tenant}/members/${henry.id}`, { suspended: false });
     for (const path of paths) expect((await henry.client.get(path)).status, path).toBe(200);
+  });
+});
+
+describe("a promotion request and the link it was made on", () => {
+  let feature: string;
+  let staging: string;
+  let maria: Client; // runs the feature workspace, and only reads staging
+  let sam: Client; // promotes into staging
+  const requestFrom = async () => {
+    const asked = await maria.post(`${ws(feature)}/promotion-requests`, { note: "For staging" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    expect(asked.body.target).toMatchObject({ id: staging });
+    return asked.body.id as string;
+  };
+  const prodBundle = async () =>
+    (
+      await t.db
+        .selectFrom("workspace")
+        .select("active_bundle_id")
+        .where("id", "=", prod)
+        .executeTakeFirstOrThrow()
+    ).active_bundle_id;
+  // The link as it could stand when a request is decided: moved since, by any path.
+  const linkTo = (workspace: string) =>
+    t.db
+      .updateTable("workspace")
+      .set({ linked_workspace_id: workspace })
+      .where("id", "=", feature)
+      .execute();
+
+  beforeAll(async () => {
+    const make = async (slug: string, name: string) =>
+      (await alice.post(`/tenants/${tenant}/workspaces`, { slug, name, type: "dev" })).body
+        .id as string;
+    feature = await make("feature", "Feature");
+    staging = await make("staging", "Staging");
+    expect((await alice.patch(ws(feature), { linkedWorkspaceId: staging })).status).toBe(200);
+    const put = await alice.put(`${ws(feature)}/drafts/orders/size`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { description: "How many, from the feature" },
+    });
+    expect(put.status, JSON.stringify(put.body)).toBeLessThan(300);
+    const deployed = await alice.post(`${ws(feature)}/changes/deploy`, {});
+    expect(deployed.status, JSON.stringify(deployed.body)).toBeLessThan(300);
+    const member = async (email: string, bound: [string, string][]) => {
+      const created = await alice.post(`/tenants/${tenant}/members`, {
+        email,
+        name: email.split("@")[0],
+        password: PASSWORD,
+      });
+      for (const [role, workspaceId] of bound) {
+        const binding = await alice.post(`/tenants/${tenant}/bindings`, {
+          principalType: "member",
+          principalId: created.body.id,
+          roleId: roles[role],
+          workspaceId,
+        });
+        expect(binding.status, JSON.stringify(binding.body)).toBe(201);
+      }
+      return t.signIn(email, PASSWORD);
+    };
+    maria = await member("maria@acme.example", [
+      ["workspace_admin", feature],
+      ["viewer", staging],
+    ]);
+    sam = await member("sam@acme.example", [["deployer", staging]]);
+  });
+
+  test("an approved request deploys only into the workspace it names", async () => {
+    const asked = await requestFrom();
+    const before = await prodBundle();
+    await linkTo(prod);
+    try {
+      const decided = await sam.post(`/tenants/${tenant}/promotion-requests/${asked}/decision`, {
+        decision: "promote",
+      });
+      expect(decided.status, JSON.stringify(decided.body)).toBe(409);
+      expect(await prodBundle()).toBe(before);
+      const promotedFromFeature = await t.db
+        .selectFrom("deployment")
+        .select("id")
+        .where("workspace_id", "=", prod)
+        .where("promoted_from_workspace_id", "=", feature)
+        .execute();
+      expect(promotedFromFeature).toEqual([]);
+    } finally {
+      await linkTo(staging);
+    }
+    // Where the link still leads, the same request is promoted there.
+    const decided = await sam.post(`/tenants/${tenant}/promotion-requests/${asked}/decision`, {
+      decision: "promote",
+    });
+    expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+    expect((await alice.get(`${ws(staging)}/resources/orders/size`)).body.body.description).toBe(
+      "How many, from the feature",
+    );
+    expect(await prodBundle()).toBe(before);
+  });
+
+  test("a request's preview shows the workspace it names", async () => {
+    const asked = await requestFrom();
+    await linkTo(prod);
+    try {
+      const preview = await sam.get(`/tenants/${tenant}/promotion-requests/${asked}/preview`);
+      expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+      expect(preview.body).toMatchObject({
+        target: { id: staging, name: "Staging" },
+        possible: false,
+        refusal: { code: "conflict" },
+      });
+    } finally {
+      await linkTo(staging);
+    }
+    const preview = await sam.get(`/tenants/${tenant}/promotion-requests/${asked}/preview`);
+    expect(preview.body).toMatchObject({ target: { id: staging }, possible: true });
+  });
+
+  test("a direct promotion goes only to the workspace it was checked for", async () => {
+    const preview = (await alice.get(`${ws(feature)}/promotion-preview`)).body;
+    expect(preview.target).toMatchObject({ id: staging });
+    const before = await prodBundle();
+    // The console sends the workspace its preview showed; the link moved since.
+    await linkTo(prod);
+    try {
+      const refused = await alice.post(`${ws(feature)}/promotions`, {
+        targetId: preview.target.id,
+        digest: preview.bundle.digest,
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(await prodBundle()).toBe(before);
+    } finally {
+      await linkTo(staging);
+    }
+    // Where the link still leads, the answer names the workspace promoted into.
+    const promoted = await alice.post(`${ws(feature)}/promotions`, {
+      targetId: preview.target.id,
+      digest: preview.bundle.digest,
+    });
+    expect(promoted.status, JSON.stringify(promoted.body)).toBe(201);
+    expect(promoted.body.workspaceId).toBe(staging);
+    expect(await prodBundle()).toBe(before);
+  });
+
+  test("a direct promotion whose link moves while it waits promotes nothing", async () => {
+    const before = await prodBundle();
+    let sent: ReturnType<Client["post"]> | undefined;
+    // A change to access holds the tenant's lock: the promotion is let in, then waits for it.
+    await t.db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtext('volvel:access'), hashtext(${tenant}))`.execute(
+        trx,
+      );
+      sent = alice.post(`${ws(feature)}/promotions`, {});
+      await vi.waitFor(
+        async () => {
+          const waiting = await sql<{ n: number }>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and wait_event = 'advisory'`.execute(t.db);
+          expect(waiting.rows[0]?.n).toBeGreaterThanOrEqual(1);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+      await trx
+        .updateTable("workspace")
+        .set({ linked_workspace_id: prod })
+        .where("id", "=", feature)
+        .execute();
+    });
+    try {
+      const answered = await (sent as ReturnType<Client["post"]>);
+      // Refused, so nothing names Staging while Production changed.
+      expect(answered.status, JSON.stringify(answered.body)).toBe(409);
+      expect(await prodBundle()).toBe(before);
+    } finally {
+      await linkTo(staging);
+    }
+  }, 30_000);
+
+  test("changing a workspace's link sets aside its waiting promotion requests", async () => {
+    const asked = await requestFrom();
+    // Linking to a workspace one cannot see is refused.
+    expect((await maria.patch(ws(feature), { linkedWorkspaceId: prod })).status).toBe(403);
+    const status = async () =>
+      (
+        await t.db
+          .selectFrom("promotion_request")
+          .select("status")
+          .where("id", "=", asked)
+          .executeTakeFirstOrThrow()
+      ).status;
+    expect(await status()).toBe("pending");
+    // Renaming keeps the request waiting; changing the link sets it aside.
+    expect((await maria.patch(ws(feature), { name: "Feature branch" })).status).toBe(200);
+    expect(await status()).toBe("pending");
+    const before = await prodBundle();
+    expect((await alice.patch(ws(feature), { linkedWorkspaceId: prod })).status).toBe(200);
+    expect(await status()).toBe("superseded");
+    const decided = await sam.post(`/tenants/${tenant}/promotion-requests/${asked}/decision`, {
+      decision: "promote",
+    });
+    expect(decided.status).toBe(409);
+    expect(await prodBundle()).toBe(before);
+    const audit = await t.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "workspace.updated")
+      .where("target_id", "=", feature)
+      .orderBy("occurred_at", "desc")
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({ supersedesPromotionRequests: [asked] });
+  });
+});
+
+describe("previewing and promoting", () => {
+  test("a reader cannot preview a promotion", async () => {
+    await variable("orders/size", "How many, read only");
+    await deployDev();
+    // Dave reads production but may not promote there: he is told what he may ask for, no more.
+    const read = await dave.get(`${ws()}/promotion-preview`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toMatchObject({
+      target: { id: prod },
+      canPromote: false,
+      possible: false,
+      refusal: null,
+      summary: null,
+    });
+    expect(read.body.bundle.version).toBeGreaterThan(0);
+    // One who may promote is shown what it would change.
+    const full = (await alice.get(`${ws()}/promotion-preview`)).body;
+    expect(full).toMatchObject({ canPromote: true, possible: true });
+    expect(full.summary).not.toBeNull();
+    // A request's preview is for those who decide it.
+    const asked = (await dave.post(`${ws()}/promotion-requests`, {})).body.id;
+    expect((await dave.get(`/tenants/${tenant}/promotion-requests/${asked}/preview`)).status).toBe(
+      403,
+    );
+    expect(
+      (await alice.get(`/tenants/${tenant}/promotion-requests/${asked}/preview`)).body,
+    ).toMatchObject({ possible: true });
+    await dave.delete(`/tenants/${tenant}/promotion-requests/${asked}`);
+  });
+
+  test("only one who may promote into a workspace promotes into it, whatever calls the kernel", async () => {
+    const before = await t.db
+      .selectFrom("workspace")
+      .select("active_bundle_id")
+      .where("id", "=", prod)
+      .executeTakeFirstOrThrow();
+    const principal = { type: "member" as const, id: daveId };
+    const source = { id: dev, tenantId: tenant, slug: "dev" };
+    await expect(
+      mutate(t.kernel.db, { principal }, (trx, audit) =>
+        promote(t.kernel, trx, audit, source, principal),
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    const after = await t.db
+      .selectFrom("workspace")
+      .select("active_bundle_id")
+      .where("id", "=", prod)
+      .executeTakeFirstOrThrow();
+    expect(after.active_bundle_id).toBe(before.active_bundle_id);
+  });
+
+  test("a promotion is refused when the bundle changed since its preview", async () => {
+    const checked = (await alice.get(`${ws()}/promotion-preview`)).body.bundle;
+    await variable("orders/tone", "How it sounds, after the check");
+    await deployDev();
+    const prodBefore = (await alice.get(`${ws(prod)}/resources/orders/tone`)).body.body.description;
+    const refused = await alice.post(`${ws()}/promotions`, { digest: checked.digest });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect((await alice.get(`${ws(prod)}/resources/orders/tone`)).body.body.description).toBe(
+      prodBefore,
+    );
+    const now = (await alice.get(`${ws()}/promotion-preview`)).body.bundle;
+    expect(now.version).toBeGreaterThan(checked.version);
+    const promoted = await alice.post(`${ws()}/promotions`, { digest: now.digest });
+    expect(promoted.status, JSON.stringify(promoted.body)).toBe(201);
+    expect((await alice.get(`${ws(prod)}/resources/orders/tone`)).body.body.description).toBe(
+      "How it sounds, after the check",
+    );
   });
 });
 
