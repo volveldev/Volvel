@@ -82,7 +82,11 @@
       "entry": ["src/**/*.types.ts"],
       "ignoreBinaries": [
         // The firewall of a worker's host (reach.ts), installed on the host, not by npm.
-        "nft"
+        "nft",
+        // Removes a worker's user's System V objects (sweep.ts): util-linux, in the image.
+        "ipcrm",
+        // Builds volvel-confine for the tests that run it, as the image's build does; on every runner.
+        "cc"
       ]
     },
     "packages/*": {},

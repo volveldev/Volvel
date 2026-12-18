@@ -723,8 +723,7 @@
     "packages/worker/src/machine.ts": ["criticalMb"],
     "packages/worker/src/read-source.ts": ["READ_OPS", "SELECT_BYTES_MOST", "SELECT_ROWS_MOST"],
     "packages/worker/src/source.ts": ["AddressRefused"],
-    "packages/worker/src/sqlserver-sign-in.ts": ["azureIdentityToken"],
-    "packages/worker/src/sweep.ts": ["SHARED_PLACES"]
+    "packages/worker/src/sqlserver-sign-in.ts": ["azureIdentityToken"]
   },
   "types": {
     "apps/console/src/assistant/access.ts": ["AssistantState"],

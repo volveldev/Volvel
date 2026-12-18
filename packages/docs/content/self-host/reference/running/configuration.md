@@ -90,7 +90,7 @@ These are read by Compose, not by the instance.
 
 The standalone worker (the program of the image `volvel/worker`) takes `--url`, `--token`, `--token-stdin`, `--token-file <path>`, `--concurrency` (4, or `VOLVEL_WORKER_CONCURRENCY`) and `--idle-exit` (`VOLVEL_WORKER_IDLE_EXIT`).
 
-The worker host (`volvel-worker-host`) takes `--url`, `--run-slots`, `--memory-floor` and `--max-workers`, each also a variable, and reads `WORKER_HOST_TOKEN`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX`, `WORKER_EGRESS_ALLOW` and `WORKER_SOURCE_ALLOW`.
+The worker host (`volvel-worker-host`) takes `--url`, `--run-slots`, `--memory-floor` and `--max-workers`, each also a variable, and reads `WORKER_HOST_TOKEN`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX`, `WORKER_EGRESS_ALLOW`, `WORKER_SOURCE_ALLOW` and `VOLVEL_CONFINE` (where `volvel-confine` is, `/usr/local/bin/volvel-confine` by default).
 
 ## Where the settings are checked
 

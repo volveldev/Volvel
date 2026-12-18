@@ -1,10 +1,11 @@
-import { type spawn as Spawn, spawn } from "node:child_process";
+import { type spawn as Spawn, spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { WorkerHost } from "./host.js";
 import { type Reach, SlotReach } from "./reach.js";
@@ -187,7 +188,114 @@ describe("the worker host", () => {
     expect(ended.sort()).toEqual(["a", "b", "c"]);
   });
 
-  test("a worker's user is emptied before another worker is given it, and one that cannot be is never given again (#29)", async () => {
+  test.skipIf(process.platform !== "linux" || spawnSync("cc", ["--version"]).status !== 0)(
+    "a worker started through volvel-confine, and the scripts it starts, cannot make an abstract unix socket or System V memory",
+    async () => {
+      const confine = join(scratch, "volvel-confine");
+      const source = fileURLToPath(
+        new URL("../../../deploy/image/volvel-confine.c", import.meta.url),
+      );
+      expect(spawnSync("cc", ["-O2", "-o", confine, source]).status).toBe(0);
+      leases = [{ id: "a", tenantId: "t-a", token: "vxw_a", idleExitSeconds: 1 }];
+      const bin = join(scratch, "tries.cjs");
+      await writeFile(
+        bin,
+        `const net = require("node:net");
+const { spawnSync } = require("node:child_process");
+process.stdin.resume();
+net.createServer().listen("\\0volvel-host-test").on("error", (error) => {
+  console.log("worker abstract " + error.code);
+  const script = spawnSync(process.execPath, ["-e", "require('node:net').connect('\\\\0volvel-host-test').on('error', (e) => console.log('script connect ' + e.code))"], { encoding: "utf8" });
+  console.log(script.stdout.trim());
+  const shm = spawnSync("ipcmk", ["-M", "4096"], { encoding: "utf8" });
+  console.log("worker shmget " + (shm.error ? "no ipcmk" : shm.status === 0 ? "made" : "refused"));
+  process.exit(0);
+});`,
+      );
+      const logged: string[] = [];
+      const host = new WorkerHost({
+        url,
+        token: TOKEN,
+        user: self(),
+        scratchRoot: scratch,
+        workerBin: bin,
+        confine,
+        leaseWaitSeconds: 0,
+        maxWorkers: 1,
+        sweep: () => ({ killed: 0, removed: [], left: [] }),
+        log: (_level, message) => logged.push(message),
+      });
+      const running = host.run();
+      for (let i = 0; i < 100 && ended.length < 1; i++) await sleep(50);
+      await host.stop(1);
+      await running;
+      expect(logged).toContain("worker abstract EACCES");
+      expect(logged).toContain("script connect EACCES");
+      expect(logged.find((line) => line.startsWith("worker shmget"))).not.toBe(
+        "worker shmget made",
+      );
+    },
+  );
+
+  test("a user that could not be emptied is swept again later, and given again once it is empty; every worker starts through the confining program", async () => {
+    leases = [
+      { id: "a", tenantId: "t-a", token: "vxw_a", idleExitSeconds: 1 },
+      { id: "b", tenantId: "t-b", token: "vxw_b", idleExitSeconds: 1 },
+    ];
+    const bin = join(scratch, "quick.mjs");
+    await writeFile(bin, "process.stdin.resume(); setTimeout(() => process.exit(0), 100);");
+    const own = self();
+    const order: string[] = [];
+    const commands: string[][] = [];
+    const recording = ((command: string, args: string[], options: Record<string, unknown>) => {
+      order.push(`start ${options.uid as number}`);
+      commands.push([command, ...args]);
+      const { uid: _uid, gid: _gid, ...rest } = options;
+      // The confining program is not here: what it would start is started instead.
+      return spawn(args[0] as string, args.slice(1), {
+        ...rest,
+        uid: own.uid,
+        gid: own.gid,
+      } as never);
+    }) as unknown as typeof Spawn;
+    const logged: { level: string; message: string }[] = [];
+    let sweeps = 0;
+    const host = new WorkerHost({
+      url,
+      token: TOKEN,
+      user: { uid: 20000, gid: 30000, count: 1 },
+      scratchRoot: scratch,
+      spawn: recording,
+      workerBin: bin,
+      confine: "/usr/local/bin/volvel-confine",
+      leaseWaitSeconds: 0,
+      maxWorkers: 1,
+      resweepMs: 100,
+      log: (level, message) => logged.push({ level, message }),
+      sweep: () => {
+        order.push("sweep");
+        sweeps += 1;
+        // The first worker leaves a System V segment that is still held; the next sweep finds it gone.
+        if (sweeps === 2) return { killed: 0, removed: [], left: [], objectsLeft: ["shm 7"] };
+        return { killed: 0, removed: [], left: [] };
+      },
+    });
+    const running = host.run();
+    for (let i = 0; i < 100 && ended.length < 2; i++) await sleep(50);
+    await host.stop(1);
+    await running;
+    expect(order.slice(0, 5)).toEqual(["sweep", "start 20000", "sweep", "sweep", "start 20000"]);
+    expect(ended.sort()).toEqual(["a", "b"]);
+    expect(logged.filter((one) => /could not be emptied/.test(one.message))).toHaveLength(2);
+    expect(commands[0]).toEqual([
+      "/usr/local/bin/volvel-confine",
+      process.execPath,
+      bin,
+      "--token-stdin",
+    ]);
+  });
+
+  test("a worker's user is emptied before another worker is given it, and one that cannot be is not given again until it is (#29)", async () => {
     leases = [
       { id: "a", tenantId: "t-a", token: "vxw_a", idleExitSeconds: 1 },
       { id: "b", tenantId: "t-b", token: "vxw_b", idleExitSeconds: 1 },
