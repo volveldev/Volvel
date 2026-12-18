@@ -17,7 +17,12 @@ export const IMAGES = [
 /** What the worker's image must be: what the issue that made it (#596) holds it to. */
 export function workerImageProblems(reference, config, ran) {
   const problems = [];
-  if (config.User !== "node") problems.push(`${reference}: runs as "${config.User}", not node.`);
+  // It starts as root to read its credential's file, and becomes node, uid 10001, before it runs a
+  // script: not uid 1000, the uid a person's own file on the machine often has.
+  if (config.User && config.User !== "root" && config.User !== "0")
+    problems.push(
+      `${reference}: starts as "${config.User}", not root, so it cannot read a credential its scripts cannot.`,
+    );
   if (!config.Healthcheck?.Test?.join(" ").includes("volvel-worker-alive"))
     problems.push(`${reference}: has no health check on volvel-worker-alive.`);
   if (JSON.stringify(config.Entrypoint) !== JSON.stringify(["node", "dist/bin.js"]))
@@ -103,6 +108,10 @@ function check(tags, registry) {
           "THIRD_PARTY_NOTICES.md naming pg": holds(
             reference,
             "grep -q '^## pg ' /app/THIRD_PARTY_NOTICES.md",
+          ),
+          "its user node, as uid 10001": holds(
+            reference,
+            'test "$(id -u node):$(id -g node)" = 10001:10001',
           ),
           "@volvel/manifest beside it": holds(
             reference,
