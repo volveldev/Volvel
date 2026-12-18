@@ -118,6 +118,8 @@ export const MODULES = [
       // Whether the maker of a link may still do what it does.
       `${CP}/end-user-links.test.ts`,
       `${CP}/member-reset.test.ts`,
+      // What an account of the instance may never do there, whatever its role says.
+      `${CP}/instance-accounts.test.ts`,
     ],
     floor: 77,
   },
@@ -142,6 +144,8 @@ export const MODULES = [
       // End users' groups and attributes, and acting as someone else.
       `${CP}/reference-groups.test.ts`,
       `${CP}/models-check-as.test.ts`,
+      // The claim a request is signed with, and an end user's scope.
+      `${CP}/kernel/data/rows.test.ts`,
     ],
     floor: 44,
   },
