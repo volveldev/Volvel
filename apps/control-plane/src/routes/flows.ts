@@ -63,6 +63,7 @@ import { access, findWorkspace, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
+import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
   AnyObject,
   Id,
@@ -279,7 +280,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: {
           access: access.workspace("flow_run:read"),
-          rateLimit: { max: 240, timeWindow: "1 minute" },
+          rateLimit: PREVIEW_LIMIT,
         },
         schema: {
           summary: "What an expression gives against a flow run",

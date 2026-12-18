@@ -7,10 +7,11 @@ import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
 import {
+  checkedSchedule,
   mergedNextRuns,
   NEXT_RUNS_MOST,
   type ScheduleConfig,
-  scheduleProblem,
+  scheduleSeed,
 } from "../kernel/execution/triggers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -28,6 +29,7 @@ import {
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
+import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
   Id,
   iso,
@@ -411,16 +413,20 @@ const NEXT_RUNS_COUNT = 5;
  * A model's next runs from its registered schedules: each from the time it holds, then as the
  * scheduler goes on from there, so the first is the soonest a schedule holds.
  */
-function registeredNextRuns(rows: { next_fire_at: Date | null; config: unknown }[]): Date[] {
+function registeredNextRuns(
+  rows: { resource_id: string; node_id: string; next_fire_at: Date | null; config: unknown }[],
+): Date[] {
   const schedules = rows.flatMap((row) => {
-    const config = (
-      typeof row.config === "string" ? JSON.parse(row.config) : row.config
-    ) as Partial<ScheduleConfig> | null;
+    const config = (typeof row.config === "string" ? JSON.parse(row.config) : row.config) as
+      | (Partial<ScheduleConfig> & { key?: string })
+      | null;
     if (!row.next_fire_at || typeof config?.cron !== "string") return [];
     return [
       {
         cron: config.cron,
         ...(config.timezone ? { timezone: config.timezone } : {}),
+        // Its `H` as the scheduler fixes it.
+        seed: scheduleSeed(row.resource_id, config.key || row.node_id),
         from: row.next_fire_at,
       },
     ];
@@ -1394,7 +1400,13 @@ export const pipelineRoutes =
         const schedules = await db
           .selectFrom("trigger_state")
           .innerJoin("resource", "resource.id", "trigger_state.resource_id")
-          .select(["resource.path", "trigger_state.next_fire_at", "trigger_state.config"])
+          .select([
+            "resource.path",
+            "trigger_state.resource_id",
+            "trigger_state.node_id",
+            "trigger_state.next_fire_at",
+            "trigger_state.config",
+          ])
           .where("trigger_state.workspace_id", "=", params.w)
           .where("trigger_state.target_kind", "=", "model")
           .where("trigger_state.type", "=", "schedule")
@@ -1523,7 +1535,8 @@ export const pipelineRoutes =
     app.post(
       `${base}/models/next-runs`,
       {
-        config: { access: access.workspace("model_run:read") },
+        // Asked for as the triggers are edited, as the schedule preview is.
+        config: { access: access.workspace("model_run:read"), rateLimit: PREVIEW_LIMIT },
         schema: {
           summary: "When a model's triggers, as they are being edited, would start it next",
           description:
@@ -1581,7 +1594,7 @@ export const pipelineRoutes =
             cron: trigger.cron ?? "",
             ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
           };
-          const problem = scheduleProblem(schedule);
+          const problem = checkedSchedule(schedule);
           if (problem) problems.push({ index, message: problem });
           else schedules.push(schedule);
         });

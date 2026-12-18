@@ -67,6 +67,7 @@ import {
 import { noReaderFor, type TaskRow, toTask } from "../kernel/execution/tasks.js";
 import { pauseTrigger, resumeTrigger } from "../kernel/execution/trigger-pauses.js";
 import {
+  checkedSchedule,
   fireScheduleNow,
   fireWebhook,
   kickStarted,
@@ -88,6 +89,7 @@ import { METRICS, metricHeader } from "../kernel/metric-list.js";
 import { labelText } from "../kernel/metrics.js";
 import { ownPath } from "../kernel/return-path.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
+import { PREVIEW_LIMIT } from "./preview-limit.js";
 import { describeRequests, PromotionRequest, visibleRequests } from "./promotion-requests.js";
 import {
   AnyObject,
@@ -2395,7 +2397,8 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       `${base}/schedule-preview`,
       {
-        config: { access: access.workspace("trigger:read") },
+        // Asked for as the line is typed, as an expression's value is.
+        config: { access: access.workspace("trigger:read"), rateLimit: PREVIEW_LIMIT },
         schema: {
           summary: "When a cron expression would fire next",
           description: "The next five times, worked out as the scheduler works them out.",
@@ -2409,6 +2412,14 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ query }) => {
+        // Checked as a deploy checks it, so that a time shown here is one the scheduler can keep.
+        const problem = checkedSchedule({
+          cron: query.cron,
+          ...(query.timezone ? { timezone: query.timezone } : {}),
+        });
+        if (problem) {
+          throw badRequest("The schedule is not valid.", [{ path: "/cron", message: problem }]);
+        }
         try {
           return { times: nextFireTimes(query.cron, query.timezone).map(iso) };
         } catch (error) {
