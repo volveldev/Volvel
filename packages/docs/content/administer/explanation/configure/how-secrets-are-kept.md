@@ -18,7 +18,7 @@ Every encrypted value is bound to where it belongs. A secret is bound to its ten
 
 The credential of a connection, its OAuth tokens, the credential of a connection group member and the password of a data source are bound to the ID of their row, not to a name. A rename, a promotion or a clone does not make one unreadable. A credential that no key opens makes the connection answer 422 `connection_unusable`: "The stored … cannot be read. Someone with connection:write has to enter it again." Saving the connection without typing it again is refused the same way.
 
-An **export** carries a tenant's values. The tenant key is wrapped again with a passphrase of at least 12 characters, which the file's author gives and the instance does not store. Without it the secrets in the file cannot be read.
+An **export** carries a tenant's values. The tenant key is wrapped again with a passphrase of at least 12 characters, which the file's author gives and the instance does not store. Without it the secrets in the file cannot be read. A value that a script or flow returned or wrote into a file is not sealed: see [Masking](#masking).
 
 ## Who can use a value
 
@@ -37,6 +37,8 @@ A webhook whose secret is not set tells the sender only "The signature does not 
 A value a run was given is hidden when the worker reports the run's log lines and its error. It is matched as it is, URL-encoded, escaped for JSON and as base64, and each long line of a multi-line value is matched on its own. It is replaced with `[redacted]`. The run's pages in the console show the masked text. A field is also hidden when its key names a secret, such as `password`, `token`, `api_key` or a name that ends in one, or when its schema marks it `writeOnly`, `format: password` or `x-secret`.
 
 Masking finds text. It does not stop a script from sending a value somewhere. A script that has a secret can write it to a table, to a file or to an API, and a line that was written before a secret was rotated is not masked by its new value. Treat the right to list a secret in a script as the right to use it.
+
+Volvel stores what your own code gives back as it was given. This includes a value that a script returns, a value that a flow passes from one step to the next or puts in an approval's detail, and a file that a script writes. If that value is a secret, it is in the run, the flow's steps or the file as plain text, and a tenant export carries it. The console masks it when it shows it. A downloaded file holds what the script wrote. Do not return a secret from a script, and do not pass one between steps.
 
 A value shorter than 4 characters is hidden only where it stands as a whole word, so that it does not blank every text.
 

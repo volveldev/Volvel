@@ -5,8 +5,9 @@
  * The test then works the platform broadly, as a tenant and an operator would, and looks for each
  * canary everywhere a value could land: every column of every table in every schema of the
  * database (found through `information_schema`, so a new table is searched without being named),
- * every line the instance logs, every answer and header it sends, every object it stores, the
- * export file, the mail it sends, and what the assistant's provider is sent. Each canary is looked
+ * every line the instance logs, every answer and header it sends, every object it stores (the
+ * retention job's audit archive too), the export file, an upload kept on disk to import later, the
+ * mail it sends, and what the assistant's provider is sent. Each canary is looked
  * for as it is, as a URL encodes it, as base64 at each alignment, and as hex, so an encoded copy is
  * found too.
  *
@@ -36,6 +37,8 @@ import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import type { Message } from "./kernel/mail.js";
+import { pruneOnce } from "./kernel/retention.js";
+import { STAGE_DIR } from "./kernel/tenancy/staging.js";
 import { tarIndex, tarRead } from "./kernel/tenancy/tar.js";
 import { MemoryObjectStore } from "./storage.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -110,11 +113,41 @@ const CONTROL = `ctrl${randomBytes(16).toString("hex")}`;
 /**
  * The places a canary may be, by kind and by place, each with why. A place is written
  * `answer <METHOD> <route> <body|header name>`, `table <schema>.<table>.<column>`, `log`,
- * `object <key>`, `mail to <address>`, `export <entry>` or `provider`.
+ * `object <key>`, `mail to <address>`, `export <entry>`, `staged <entry>` or `provider`.
  *
  * Only shrinks: an entry nothing matches fails the test.
  */
 const ALLOWED: { kinds: RegExp; at: RegExp; why: string }[] = [
+  {
+    kinds: /^a secret's value/,
+    at: /^table public\.run\.(output|output_summary|input) \(instance [AB]\)$/,
+    why: "A script returned it, and a flow passed it on as the next step's input. The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
+  {
+    kinds: /^a secret's value/,
+    at: /^table public\.step_run\.(input|output|detail) \(instance [AB]\)$/,
+    why: "A flow passed it between steps and into an approval's detail. The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
+  {
+    kinds: /^a secret's value/,
+    at: /^object files\//,
+    why: "A script wrote it into a file (POST /worker/runs/:id/files). The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
+  {
+    kinds: /^a secret's value/,
+    at: /^answer GET \/api\/v1\/tenants\/:t\/workspaces\/:w\/files\/:id\/content body$/,
+    why: "The file a script wrote, downloaded as it was written. The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
+  {
+    kinds: /^a secret's value/,
+    at: /^answer POST \/api\/v1\/worker\/claim body$/,
+    why: "A flow passed it on as the next step's input, and the worker is given that input to run the step. The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
+  {
+    kinds: /^a secret's value/,
+    at: /^(answer POST \/api\/v1\/tenants\/:t\/exports body|(export|staged) (platform\/(run|step_run)\.\d+\.jsonl|objects\/files\/.+|\(the whole file\)))$/,
+    why: "A tenant's export carries its runs, flow steps and files as they are stored, so it carries what the tenant's code returned, passed on or wrote. An export uploaded to import later is kept on disk as it was sent. The tenant's own code chose to return, pass on or write it, so it is stored as given. It is masked whenever it is shown.",
+  },
   {
     kinds: /^(a secret's value|a connection's credential)/,
     at: /^answer GET \/api\/v1\/worker\/runs\/:id\/(secrets\/:name|connections\/\*) body$/,
@@ -144,11 +177,6 @@ const ALLOWED: { kinds: RegExp; at: RegExp; why: string }[] = [
     kinds: /^a SCIM token$/,
     at: /^answer POST \/api\/v1\/tenants\/:t\/provisioning\/:p\/tokens body$/,
     why: "A SCIM token is shown once, in the answer that makes it. It is stored hashed.",
-  },
-  {
-    kinds: /^an end user's invitation link$/,
-    at: /^answer POST \/api\/v1\/tenants\/:t\/end-users body$/,
-    why: "Staff who invite an end user are given the link to pass on. It is stored hashed and works once.",
   },
   {
     kinds: /^an end user's invitation link$/,
@@ -340,8 +368,9 @@ const script = (path: string, entry: string, uses: Record<string, string[]> = {}
   });
 
 /**
- * Scripts that print a secret, and the credential a service sent back, and that throw it. One case
- * is handled separately.
+ * Scripts that print a secret, and the credential a service sent back, and that throw it; one that
+ * returns it and writes it into a file; and one that takes it from the step before and passes it
+ * on.
  */
 const code = `
 export const leak = { execute: async (input, ctx) => {
@@ -357,6 +386,12 @@ export const blowUp = { execute: async (input, ctx) => {
   const token = await ctx.secret("TOKEN");
   throw new Error("It failed with " + token);
 } };
+export const give = { execute: async (input, ctx) => {
+  const token = await ctx.secret("TOKEN");
+  await ctx.files.put("token.txt", token);
+  return { token };
+} };
+export const take = { execute: async (input) => ({ got: input.token }) };
 export const control = { execute: async (input, ctx) => {
   await ctx.files.put("control.txt", ${JSON.stringify(CONTROL)});
   await ctx.table("notes").insert({ text: ${JSON.stringify(CONTROL)} });
@@ -377,21 +412,31 @@ function bundle(): Bundle {
       script("leak/leak", "leak", { secrets: ["TOKEN"], connections: ["api"] }),
       script("leak/blow-up", "blowUp", { secrets: ["TOKEN"] }),
       script("leak/control", "control", { tables: ["notes"] }),
+      script("leak/give", "give", { secrets: ["TOKEN"] }),
+      script("leak/take", "take"),
       m("trigger", "leak/hook", { type: "webhook", script: "leak/leak" }),
       m("flow", "leak/flow", {
         nodes: {
           start: { type: "trigger", trigger: { type: "manual" } },
           read: { type: "script", script: "leak/leak", input: "{}" },
+          give: { type: "script", script: "leak/give", input: "{}" },
+          take: {
+            type: "script",
+            script: "leak/take",
+            input: "{'token': steps.give.output.token}",
+          },
           ask: {
             type: "approval",
             title: `Check ${CONTROL}`,
-            detail: "{'printed': steps.read.output.printed}",
+            detail: "{'printed': steps.read.output.printed, 'token': steps.take.output.got}",
             surface: "tenant",
           },
         },
         edges: [
           { from: "start", to: "read" },
-          { from: "read", to: "ask" },
+          { from: "read", to: "give" },
+          { from: "give", to: "take" },
+          { from: "take", to: "ask" },
         ],
       }),
     ],
@@ -423,6 +468,8 @@ let serviceUrl: string;
 const idp = startIdentityProvider();
 /** The export file, as each entry of it. */
 const exported: { path: string; body: Buffer }[] = [];
+/** The staged import file, as the instance kept it on disk, as each entry of it. */
+const staged: { path: string; body: Buffer }[] = [];
 /** The assistant's stream, as it was sent. */
 const streamed: Answer[] = [];
 let exportPassphrase = "";
@@ -660,7 +707,10 @@ describe("planting a canary in every kind of secret", { timeout: 60_000 }, () =>
       name: "Customer",
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    const token = new URL(created.body.invitation.url).searchParams.get("token");
+    // The invitation is mailed, so the answer does not hold its link as well.
+    expect(created.body.invitation.url).toBeNull();
+    const mailed = seenA.mail.find((one) => one.to === "customer@acme.example");
+    const token = /set-password\?token=([^\s&#]+)/.exec(mailed?.text ?? "")?.[1];
     issued("an end user's invitation link", token);
     const password = chosen("an end user's password");
     const visitor = browser(a);
@@ -809,10 +859,11 @@ describe("planting a canary in every kind of secret", { timeout: 60_000 }, () =>
 });
 
 describe("working the platform with them", { timeout: 60_000 }, () => {
-  test("scripts print a secret, as it is and encoded, and throw it", async () => {
+  test("scripts print a secret, as it is and encoded, throw it, return it and write it into a file", async () => {
     for (const workspace of [dev, prod]) {
       expect((await run(workspace, "leak/leak")).status).toBe("succeeded");
       expect((await run(workspace, "leak/blow-up")).status).toBe("failed");
+      expect((await run(workspace, "leak/give")).status).toBe("succeeded");
     }
     expect((await run(dev, "leak/control")).status).toBe("succeeded");
     const runs = (await alice.get(`${ws(dev)}/runs?limit=200`)).body.items as Any[];
@@ -832,7 +883,7 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
     await finished(dev, called.body.runId);
   });
 
-  test("a flow runs a script that prints a secret, then waits for an approval by mail", async () => {
+  test("a flow prints a secret, passes it between steps and into an approval, and waits for it by mail", async () => {
     const started = await alice.post(`${ws(dev)}/flow-runs`, { flow: "leak/flow", input: {} });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
     const waiting = await until(
@@ -883,7 +934,10 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
   });
 
   test("the assistant reads the runs, their logs and their output", async () => {
-    const runs = (await alice.get(`${ws(dev)}/runs?limit=200`)).body.items as Any[];
+    // A run of a flow's later step is read in a later change.
+    const runs = ((await alice.get(`${ws(dev)}/runs?limit=200`)).body.items as Any[]).filter(
+      (one) => one.script !== "leak/take",
+    );
     const flowRuns = (await alice.get(`${ws(dev)}/flow-runs`)).body.items as Any[];
     turns.length = 0;
     turns.push({
@@ -952,6 +1006,27 @@ describe("working the platform with them", { timeout: 60_000 }, () => {
       },
     );
     expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+
+    // An export uploaded to look at first is kept on disk until it is imported or thrown away.
+    const kept = await b.admin.upload(
+      "/instance/tenant-imports/staged",
+      answer.bytes,
+      "application/x-tar",
+      { "x-export-passphrase": exportPassphrase },
+    );
+    expect(kept.status, JSON.stringify(kept.body)).toBe(201);
+    const onDisk = await open(join(STAGE_DIR, `${kept.body.id}.tar`));
+    try {
+      staged.push({ path: "(the whole file)", body: await onDisk.readFile() });
+      for (const entry of await tarIndex(onDisk)) {
+        staged.push({ path: entry.path, body: await tarRead(onDisk, entry) });
+      }
+    } finally {
+      await onDisk.close();
+    }
+    expect((await b.admin.delete(`/instance/tenant-imports/staged/${kept.body.id}`)).status).toBe(
+      204,
+    );
   });
 
   test("a logged address, for the control", async () => {
@@ -1037,6 +1112,15 @@ describe("looking everywhere for them", { timeout: 60_000 }, () => {
     const tables = await searchDatabase(a.db, "A", findings, controls);
     await searchDatabase(b.db, "B", findings, controls);
     expect(tables).toBeGreaterThan(100);
+    // The retention job's audit archive: every month of the log is past a period of less than
+    // nothing, so each is written to the object store, then dropped. The tables were read first.
+    for (const app of [a, b]) {
+      app.config.retention.auditDays = -400;
+      const pruned = await pruneOnce(app.kernel);
+      expect(pruned !== "busy" && pruned.auditMonths.length).toBeGreaterThan(0);
+    }
+    const archived = seenA.objects.filter((one) => one.key.startsWith("audit/"));
+    expect(archived.map((one) => textOf(one.body)).join("\n")).toContain(tenant);
     for (const [label, seen] of [
       ["A", seenA],
       ["B", seenB],
@@ -1060,6 +1144,8 @@ describe("looking everywhere for them", { timeout: 60_000 }, () => {
     }
     for (const entry of exported)
       found(textOf(entry.body), `export ${entry.path}`, findings, controls);
+    for (const entry of staged)
+      found(textOf(entry.body), `staged ${entry.path}`, findings, controls);
     for (const sent of providerSaw) found(sent, "provider", findings, controls);
 
     expect([...controls].sort()).toEqual([
@@ -1069,6 +1155,7 @@ describe("looking everywhere for them", { timeout: 60_000 }, () => {
       "mail",
       "object",
       "provider",
+      "staged",
       "table",
     ]);
     // Every kind was planted, and each is found where it is allowed or nowhere.

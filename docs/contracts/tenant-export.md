@@ -57,9 +57,9 @@ A custom table's rows carry every column the table has in the database, includin
 
 The wrapping key is `scrypt(passphrase, salt)`, 32 bytes, with the passphrase normalized to Unicode NFKC. The associated data is the text `tenant-export:<tenant id>`.
 
-Every secret, connection credential, data source password and webhook token in the export is ciphertext under the tenant's data key, in the same layout (version byte, nonce, tag, ciphertext), with associated data `secret:<tenant id>:<workspace id>:<name>`. No secret in the file is readable without the passphrase, and the passphrase is not stored anywhere.
+Every secret, connection credential, data source password and webhook token in the export is ciphertext under the tenant's data key, in the same layout (version byte, nonce, tag, ciphertext), with associated data `secret:<tenant id>:<workspace id>:<name>`. These values are not readable without the passphrase, and the passphrase is not stored anywhere.
 
-**The file as a whole is not encrypted.** Rows, files, the audit log and history are in it as plain JSON and plain bytes, which is what makes it readable without the platform. Whoever holds the file can read them. In particular, history holds each run's input and output exactly as they were, so anything a caller sent to a webhook is there. Treat an export as you would a copy of the database: keep it somewhere access is controlled, and encrypt it yourself if it travels.
+**The file as a whole is not encrypted.** Rows, files, the audit log and history are in it as plain JSON and plain bytes, which is what makes it readable without the platform. Whoever holds the file can read them. In particular, history holds each run's input and output exactly as they were, so anything a caller sent to a webhook is there. A secret value that the tenant's own script or flow returned, passed between steps or wrote into a file is there in plain text too, in the run, the flow's steps or the file. Treat an export as you would a copy of the database: keep it somewhere access is controlled, and encrypt it yourself if it travels.
 
 The instance's own master key is never in an export.
 
