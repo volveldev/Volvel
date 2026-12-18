@@ -4,7 +4,12 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import { newId, sql } from "@volvel/db";
-import { envDeclarations, PATH_PATTERN, validateJson } from "@volvel/manifest";
+import {
+  envDeclarations,
+  PATH_PATTERN,
+  responseHeaderAllowed,
+  validateJson,
+} from "@volvel/manifest";
 import { procProbe } from "@volvel/worker";
 import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
@@ -56,7 +61,13 @@ import {
   shownPayloads,
   toRun,
 } from "../kernel/execution/run-view.js";
-import { readPayload, type ScriptBody, startRun } from "../kernel/execution/runs.js";
+import {
+  callerKey,
+  readPayload,
+  type ScriptBody,
+  shownKey,
+  startRun,
+} from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -1587,6 +1598,12 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           resourceId: target?.id,
         });
         if (ctx.principal.type === "anonymous") throw guestStart("script");
+        // The caller's key, kept apart from everyone else's and from Volvel's own.
+        const idempotencyKey = callerKey(
+          "api",
+          ctx.principal.id ?? ctx.principal.type,
+          body.idempotencyKey,
+        );
         const result = await ctx.mutate(async (trx, audit) => {
           const started = await startRun(kernel, trx, {
             tenantId: params.t,
@@ -1595,7 +1612,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             input: body.input ?? {},
             trigger: { type: "manual" },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-            idempotencyKey: body.idempotencyKey,
+            idempotencyKey,
             priority: body.priority,
             startAfter: body.startAfter ? new Date(body.startAfter) : undefined,
           });
@@ -1678,16 +1695,32 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .executeTakeFirst();
           if (!named) throw notFound("The bundle");
         }
+        const bundleId =
+          body.bundleId ?? (body.bundle === "active" ? undefined : original.bundle_id);
+        // The script that ran, by the path it has now: it may have been renamed, and another
+        // script given its old path. From another bundle it must be that script still.
+        const script = original.resource_id
+          ? ((
+              await db
+                .selectFrom("resource")
+                .select("path")
+                .where("id", "=", original.resource_id)
+                .where("workspace_id", "=", params.w)
+                .executeTakeFirst()
+            )?.path ?? original.script_path)
+          : original.script_path;
         const result = await ctx.mutate(async (trx, audit) => {
           const started = await startRun(kernel, trx, {
             tenantId: params.t,
             workspaceId: params.w,
-            script: original.script_path,
+            // In its own bundle the script is where it was when it ran.
+            script: bundleId === original.bundle_id ? original.script_path : script,
             input,
             trigger: { type: "rerun", detail: { of: original.id } },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-            bundleId: body.bundleId ?? (body.bundle === "active" ? undefined : original.bundle_id),
+            bundleId,
             tags: original.tags,
+            ...(original.resource_id ? { sameResource: original.resource_id } : {}),
           });
           await audit({
             action: "run.rerun",
@@ -1824,7 +1857,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           input: shown.input,
           output: shown.output,
           alert: row.alert,
-          idempotencyKey: row.idempotency_key,
+          idempotencyKey: shownKey(row.idempotency_key),
           peakMemoryMb: row.peak_memory_mb ?? null,
           reruns: (
             await db
@@ -3952,7 +3985,12 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .code(answer.status)
                 .headers({
                   "content-type": text ? "text/plain; charset=utf-8" : "application/json",
-                  ...answer.headers,
+                  // Only the headers a flow may set, whenever its answer was kept.
+                  ...Object.fromEntries(
+                    Object.entries(answer.headers).filter(([name]) =>
+                      responseHeaderAllowed(name, answer.status),
+                    ),
+                  ),
                   "content-security-policy": "default-src 'none'; sandbox",
                   "x-content-type-options": "nosniff",
                   "x-flow-run": outcome.started.id,

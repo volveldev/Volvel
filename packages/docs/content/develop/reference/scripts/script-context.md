@@ -32,7 +32,7 @@ This page is the same for a script written in the console, whose function is `ex
 | --- | --- |
 | `id` | The run's ID. |
 | `attempt` | 1 on the first attempt. A retry is a new attempt of the same run. |
-| `idempotencyKey` | The same across all attempts of one run. Pass it to systems you call so that a retry does not repeat what the first attempt did. |
+| `idempotencyKey` | The same across all attempts of one run. For a run that a caller started with a key, it is the key as the caller sent it. Two callers can send the same key, so two runs can have the same value. For other runs it is a key that Volvel made, such as `flow:…` for a flow step. To give another system a key that is different for each run, use `id`. |
 | `trigger` | `{ type, … }`: what started the run, such as `manual`. |
 | `startedBy` | `{ type, id }`: `member`, `end_user` or `service_account` with their ID, or `system` for a schedule, a webhook or an event. |
 | `tag(...tags)` | Labels the run so it can be found by them. At most 10 per run, each 1 to 64 characters of `a-z`, `0-9` and `_.:-`. A step of a flow labels its flow run too. |

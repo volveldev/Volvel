@@ -1500,7 +1500,11 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "`withAllDrafts`), deploys nothing, and starts one " +
             "run of the script, or of the flow from its manual trigger, from that bundle. Read " +
             "the run as any other. A script needs `code:write`; a flow needs `flow_run:write`, " +
-            "and `code:write` too while code is among the drafts, since the flow may run it.",
+            "and `code:write` too while code is among the drafts, since the flow may run it. " +
+            "With no draft to try, what is deployed runs. The run is marked a test " +
+            "(`trigger.draft`) only in a dev workspace, and when it runs a draft or a local " +
+            "build, or was started by someone with `resource:write`; any other is an ordinary run. " +
+            "Outside a dev workspace, a flow's test run starts only at its manual trigger.",
           tags: ["authoring"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -1567,14 +1571,17 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
         const kind = body.flow !== undefined ? ("flow" as const) : ("script" as const);
         const path = (body.flow ?? body.script) as string;
+        const dev =
+          (
+            await db
+              .selectFrom("workspace")
+              .select("type")
+              .where("id", "=", workspace.id)
+              .executeTakeFirstOrThrow()
+          ).type === "dev";
         if (body.bundleId !== undefined) {
           // Code from a developer's machine, not yet reviewed: tried in a dev workspace only.
-          const row = await db
-            .selectFrom("workspace")
-            .select("type")
-            .where("id", "=", workspace.id)
-            .executeTakeFirstOrThrow();
-          if (row.type !== "dev") {
+          if (!dev) {
             throw new HttpError(
               409,
               "production_workspace",
@@ -1647,6 +1654,34 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 body.bundleId ?? activeId,
               )
             : undefined;
+        // Outside a dev workspace a test run starts where a run started by hand does: at the
+        // flow's manual trigger. Another trigger's input is what its own senders give.
+        const startAt = from?.triggerNode ?? body.triggerNode;
+        if (!dev && kind === "flow" && startAt !== undefined) {
+          const ranFrom = activeId
+            ? await db
+                .selectFrom("bundle")
+                .select(["id", "storage_key"])
+                .where("id", "=", activeId)
+                .executeTakeFirst()
+            : undefined;
+          const flowBody = (composed
+            ? composed.manifests.find((one) => one.kind === "flow" && one.path === path)
+            : ranFrom
+              ? await bundleManifest(kernel, ranFrom, "flow", path)
+              : undefined
+          )?.body as unknown as FlowBody | undefined;
+          const node = flowBody?.nodes[startAt] as
+            | { type?: string; trigger?: { type?: string } }
+            | undefined;
+          if (node?.type !== "trigger" || node.trigger?.type !== "manual") {
+            throw new HttpError(
+              409,
+              "production_workspace",
+              "Outside a dev workspace, a test run starts at the flow's manual trigger, as a run started by hand does.",
+            );
+          }
+        }
         // A test run refuses the definite type errors of the flow run and of the drafts in the
         // bundle, and of no other flow.
         const enforced = new Set<string>([path]);
@@ -1662,8 +1697,16 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ).map((row) => row.path))
             enforced.add(one);
         }
+        // A test of what is deployed, with no draft to try, is a test run only for someone who
+        // could have drafted the change (and so decide its approvals as themselves anyway).
+        const mayDraft =
+          dev &&
+          (await ctx.allowed("resource:write", {
+            tenantId: workspace.tenantId,
+            workspaceId: workspace.id,
+          }));
         const result = await ctx.mutate(async (trx, audit) => {
-          const bundleId = composed
+          const stored = composed
             ? (
                 await storeBundle(
                   kernel,
@@ -1675,12 +1718,21 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "preview",
                   enforced,
                 )
-              ).bundle.id
-            : ((body.bundleId ?? activeId) as string);
+              ).bundle
+            : await trx
+                .selectFrom("bundle")
+                .select(["id", "origin"])
+                .where("id", "=", (body.bundleId ?? activeId) as string)
+                .where("workspace_id", "=", workspace.id)
+                .executeTakeFirstOrThrow();
+          const bundleId = stored.id;
+          // A test run of a draft, or of a local build, in a dev workspace: its approvals may be
+          // decided by the person who started it. A run of what is deployed is an ordinary run.
+          const draft = dev && (stored.origin === "preview" || mayDraft);
           const sample = from ? from.sample : body.sample;
           const detail = {
-            draft: true,
-            ...(composed ? {} : { local: true }),
+            ...(draft ? { draft: true } : {}),
+            ...(body.bundleId !== undefined ? { local: true } : {}),
             ...(kind === "flow" && typeof sample === "string" ? { sample } : {}),
           };
           const startedBy = { type: ctx.principal.type, id: ctx.principal.id };

@@ -160,7 +160,55 @@ export async function expireLinks(trx: Db | Trx, flowRunId: string, node: string
     .execute();
 }
 
-/** A link that still works, with what it asks. Undefined when it does not. */
+/** Why a link's member may not decide: the same words on reading and on deciding. */
+function noLongerDecides() {
+  const refused = forbidden("approval:write");
+  refused.message =
+    "You may no longer decide this approval. Ask someone who may, or open the console.";
+  return refused;
+}
+
+/**
+ * The member a link was sent to, while they may still decide its approval: a member of the
+ * tenant, neither disabled nor suspended, with `approval:write` of their own, and among the
+ * step's approvers. Throws 403 when they may not.
+ */
+async function stillDecides(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  memberId: string,
+  step: { detail: unknown },
+) {
+  const member = await db
+    .selectFrom("member")
+    .leftJoin("tenant_member", (join) =>
+      join
+        .onRef("tenant_member.member_id", "=", "member.id")
+        .on("tenant_member.tenant_id", "=", at.tenantId),
+    )
+    .select([
+      "member.id",
+      "member.name",
+      "member.email",
+      "member.disabled_at",
+      "tenant_member.member_id as membership",
+      "tenant_member.suspended_at",
+    ])
+    .where("member.id", "=", memberId)
+    .executeTakeFirst();
+  if (!member || member.disabled_at || !member.membership || member.suspended_at)
+    throw noLongerDecides();
+  const may = await check(db, { type: "member", id: member.id }, "approval:write", at);
+  if (!may.allowed || may.accessGrantId) throw noLongerDecides();
+  const named = approversOf((step.detail ?? {}) as Record<string, unknown>);
+  if (!(await isApprover(db, at, member.id, named))) throw noLongerDecides();
+  return member;
+}
+
+/**
+ * A link that still works, with what it asks. Undefined when it does not. Throws 403, and shows
+ * nothing, when its member may no longer decide, as deciding would.
+ */
 export async function readLink(db: Db | Trx, token: string) {
   const link = await db
     .selectFrom("approval_link")
@@ -170,6 +218,8 @@ export async function readLink(db: Db | Trx, token: string) {
       "approval_link.flow_run_id",
       "approval_link.node_id",
       "approval_link.member_id",
+      "approval_link.tenant_id",
+      "approval_link.workspace_id",
       "approval_link.expires_at",
       "member.name as member_name",
       "member.email as member_email",
@@ -181,6 +231,12 @@ export async function readLink(db: Db | Trx, token: string) {
   if (!link) return undefined;
   const step = await waitingStep(db, link.flow_run_id, link.node_id);
   if (step?.status !== "waiting" || step.flow_status !== "running") return undefined;
+  await stillDecides(
+    db,
+    { tenantId: link.tenant_id, workspaceId: link.workspace_id },
+    link.member_id,
+    step,
+  );
   return { link, step };
 }
 
@@ -202,31 +258,7 @@ export async function takeLink(trx: Trx, token: string) {
   const step = await waitingStep(trx, taken.flow_run_id, taken.node_id);
   if (step?.status !== "waiting" || step.flow_status !== "running") throw linkGone();
   const at = { tenantId: taken.tenant_id, workspaceId: taken.workspace_id };
-  const member = await trx
-    .selectFrom("member")
-    .leftJoin("tenant_member", (join) =>
-      join
-        .onRef("tenant_member.member_id", "=", "member.id")
-        .on("tenant_member.tenant_id", "=", at.tenantId),
-    )
-    .select([
-      "member.id",
-      "member.name",
-      "member.email",
-      "member.disabled_at",
-      "tenant_member.member_id as membership",
-      "tenant_member.suspended_at",
-    ])
-    .where("member.id", "=", taken.member_id)
-    .executeTakeFirst();
-  const refused = forbidden("approval:write");
-  refused.message =
-    "You may no longer decide this approval. Ask someone who may, or open the console.";
-  if (!member || member.disabled_at || !member.membership || member.suspended_at) throw refused;
-  const may = await check(trx, { type: "member", id: member.id }, "approval:write", at);
-  if (!may.allowed || may.accessGrantId) throw refused;
-  const named = approversOf((step.detail ?? {}) as Record<string, unknown>);
-  if (!(await isApprover(trx, at, member.id, named))) throw refused;
+  const member = await stillDecides(trx, at, taken.member_id, step);
   return { taken, step, member };
 }
 

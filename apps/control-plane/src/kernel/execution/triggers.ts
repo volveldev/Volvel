@@ -21,7 +21,7 @@ import { decryptFor, encryptFor } from "./bindings.js";
 import { instanceTriggersPaused } from "./control.js";
 import { isTimeZone, nextCronTime, zoneOffset } from "./cron-times.js";
 import { maskFor, redactText, secretStrings } from "./redact.js";
-import { type Relay, startRun, TAG_PATTERN } from "./runs.js";
+import { callerKey, type Relay, startRun, TAG_PATTERN } from "./runs.js";
 
 export interface ScheduleConfig {
   cron: string;
@@ -1736,6 +1736,8 @@ export async function fireWebhook(
   const headers = Object.fromEntries(
     Object.entries(request.headers).filter(([name]) => !NOT_PASSED_ON.has(name)),
   );
+  // The sender's key, kept for this webhook alone and apart from Volvel's own keys.
+  const key = callerKey("hook", `${state.resource_id}:${state.node_id}`, idempotencyKey);
   const label = state.node_id ? `${state.path}#${state.node_id}` : state.path;
   if (config.source) {
     // The source decides, on a worker, whether this request starts anything and with what.
@@ -1754,7 +1756,7 @@ export async function fireWebhook(
         },
         trigger: { type: "webhook", detail: { trigger: label } },
         startedBy: { type: "trigger", id: null },
-        idempotencyKey,
+        idempotencyKey: key,
         relay: { resourceId: state.resource_id, node: state.node_id, mode: "webhook" },
       });
       return { kind: "script" as const, id: made.run.id };
@@ -1781,7 +1783,7 @@ export async function fireWebhook(
           type: "webhook",
           detail: { trigger: state.node_id ? `${state.path}#${state.node_id}` : state.path },
         },
-        idempotencyKey,
+        idempotencyKey: key,
       }),
     )
     .catch(async (error) => {

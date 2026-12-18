@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { BundleManifest } from "./bundle.js";
 import { bundleExpressions } from "./bundle-check.js";
-import { checkFlow, type FlowBody, flowExpressions, upgradeFlowBody } from "./flow.js";
+import {
+  checkFlow,
+  type FlowBody,
+  flowExpressions,
+  responseHeaderAllowed,
+  upgradeFlowBody,
+} from "./flow.js";
 import { RESERVED_STEP_NAMES } from "./flow-scope.js";
 import { registerPlatformKinds } from "./kinds.js";
 import { KindRegistry } from "./registry.js";
@@ -230,5 +236,31 @@ describe("short paths: a step's name is a root of every expression after it", ()
       expect.arrayContaining(["item", "index", "quote"]),
     );
     expect(roots("/body/nodes/each/items")).not.toContain("item");
+  });
+});
+
+describe("the headers a respond step may set", () => {
+  test("headers a proxy in front acts on are not set by a flow", () => {
+    for (const name of [
+      "X-Accel-Redirect",
+      "X-Accel-Buffering",
+      "X-Sendfile",
+      "X-Sendfile2",
+      "X-Lighttpd-Send-File",
+      "x-envoy-upstream-service-time",
+      "X-LiteSpeed-Location",
+      "X-Forwarded-Host",
+      "X-Volvel-Tenant",
+    ]) {
+      expect(responseHeaderAllowed(name), name).toBe(false);
+    }
+  });
+
+  test("a flow's own x- headers and the listed ones are set", () => {
+    for (const name of ["X-Order", "x-accelerated", "X-Sender", "Content-Type", "Cache-Control"]) {
+      expect(responseHeaderAllowed(name), name).toBe(true);
+    }
+    expect(responseHeaderAllowed("Location", 302)).toBe(true);
+    expect(responseHeaderAllowed("Location", 201)).toBe(false);
   });
 });
