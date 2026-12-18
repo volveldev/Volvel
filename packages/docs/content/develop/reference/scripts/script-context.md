@@ -14,7 +14,7 @@ This page is the same for a script written in the console, whose function is `ex
 | --- | --- |
 | `ctx.connection<Client>(path)` | A client for a connection the script declared. An `http` or `oauth2` connection gives an `HttpClient`; a connector of your own gives what its `create` returns. |
 | `ctx.connections(group)` | `.get(key)` is a client for the member of a connection group with that key, and throws when the group has none. `.keys()` is the members, as `{ key, label }`, at most 1,000. |
-| `ctx.secret(name)` | The value of a secret the script declared, as a string. |
+| `ctx.secret(name)` | The value of a secret the script declared, as a string. Do not return it or write it into a file: Volvel stores what a script returns and writes as it was given (see [How secrets and credentials are kept](../../../administer/explanation/configure/how-secrets-are-kept#masking)). |
 | `ctx.variable(path)` | The value of a variable the script declared. Always a string. |
 | `ctx.table(table)` | A `TableClient` for a table the script declared. Typed when given the table's definition. |
 | `ctx.source(path).table(name)` | A `TableClient` for a table of a data source the script declared. `as` has no effect there. For a source reached only through workers, see below. |

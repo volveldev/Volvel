@@ -185,7 +185,7 @@ A package also lists in its `package.json` each package of the workspace that it
 
 - A run started by a person or an API key is audited. A run started by a schedule or a webhook is recorded on the run itself.
 - Delivery is at-least-once. Anything that reacts to a run must be safe to see it twice.
-- A secret value or a credential must never reach a log line, a run record or an audit entry. `execution.test.ts` checks this.
+- Volvel must not write a secret value or a credential to a log line, a run record or an audit entry. One exception is a value that the tenant's own code returns, passes between steps or writes into a file. Volvel stores that value as it was given, keeps it in the tenant's export, and masks it when it shows it. `secret-canaries.test.ts` checks this. It gives each kind of secret a random value of its own and uses the platform with them. Then it looks for each value in every table, log line, answer, stored object, mail and export file, also when the value is encoded. A value may be found only at a place in its `ALLOWED` list, and each place there has its reason. When the test finds a value, keep the value out of that place, or mask it with `kernel/execution/redact.ts`. `execution.test.ts` checks runs, run logs and the audit log too.
 
 ## Flows
 

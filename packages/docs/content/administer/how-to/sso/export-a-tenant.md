@@ -37,7 +37,7 @@ The command prints `Exported <slug> to <file> (<size> MB).`, then says whether h
 
 ## What to do with the file
 
-The file as a whole is not encrypted. Only secrets and members' passwords are sealed by the passphrase. Rows, files, the audit log and history are readable by anyone who has the file, so keep it somewhere access is controlled. See [Export format](../../reference/sso/export-format) for what is in it.
+The file as a whole is not encrypted. Only secrets and members' passwords are sealed by the passphrase. Rows, files, the audit log and history are readable by anyone who has the file, so keep it somewhere access is controlled. This includes a secret value that a script or flow returned, passed between steps or wrote into a file. See [Export format](../../reference/sso/export-format) for what is in it.
 
 ## What it does not carry
 

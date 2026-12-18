@@ -866,7 +866,7 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             autoComplete="new-password"
             onChange={setPassphrase}
             error={tooShort ? "Use at least 12 characters." : undefined}
-            hint="At least 12 characters. It protects every secret in the file, and the password of each member who belongs to this tenant alone. It is not stored: without it they cannot be read. Pass it on separately from the file."
+            hint="At least 12 characters. It protects each secret as it is stored, and the password of each member who belongs to this tenant alone. It is not stored: without it they cannot be read. Pass it on separately from the file."
           />
           <TextField
             label="Passphrase again"
@@ -909,7 +909,8 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             The passphrase protects the secrets and members' passwords in the file. A member who
             also belongs to another tenant, or runs the instance, is exported without a password.
             The rest of the file, rows and files included, can be read by anyone who has the file,
-            so keep it somewhere safe. For a large tenant, use the command line instead:{" "}
+            so keep it somewhere safe. This includes a secret value that a script or flow returned
+            or wrote into a file. For a large tenant, use the command line instead:{" "}
             <Code>{"volvel tenant export"}</Code>.
           </p>
         </form>
