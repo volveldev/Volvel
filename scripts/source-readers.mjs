@@ -127,9 +127,13 @@ export const WHEN = {
   "scripts/fuzz/fuzz.test.mjs": [
     "packages/manifest/src/",
     "packages/markup/src/",
+    "packages/sql/src/",
+    "packages/sql/test/",
     "packages/widget-sdk/src/",
     "apps/control-plane/src/kernel/data/apply.ts",
     "apps/control-plane/src/kernel/egress.ts",
+    "apps/control-plane/src/kernel/execution/cron-times.ts",
+    "apps/control-plane/src/kernel/execution/triggers.ts",
     "apps/control-plane/src/kernel/flows/expressions.ts",
     "apps/control-plane/src/kernel/sso/metadata.ts",
     "apps/control-plane/src/kernel/tenancy/tar.ts",
