@@ -1283,7 +1283,8 @@ describe("a draft", () => {
     const tools = await assistantTools(t.kernel, caller(), workspace());
     const draft = tools.find((one) => one.name === "draft_resource");
     if (!draft) throw new Error("The assistant is not offered draft_resource");
-    const source = `export default { execute: async () => ({ key: ${JSON.stringify(TOKEN)} }) };\n`;
+    // TOKEN holds only hex, base64url and "/+=", so it sits in a string literal as it is.
+    const source = `export default { execute: async () => ({ key: "${TOKEN}" }) };\n`;
     await draft.call({ kind: "script", path: "pass/literal", source });
     const refused = await summaryOf(draft, {
       kind: "script",
