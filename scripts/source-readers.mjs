@@ -54,6 +54,7 @@ export const ALWAYS = [
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
   "packages/manifest/src/name.test.ts",
+  "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
   "scripts/workflows.test.mjs",
