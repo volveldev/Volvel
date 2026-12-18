@@ -34,7 +34,7 @@ export function passphrase(io: Io): string {
   const value = io.env.VOLVEL_EXPORT_PASSPHRASE;
   if (!value) {
     throw new CliError(
-      "Set VOLVEL_EXPORT_PASSPHRASE to the passphrase for the export file. It protects each secret as it is stored: make it long, and pass it on separately from the file.",
+      "Set VOLVEL_EXPORT_PASSPHRASE to the passphrase for the export file. The passphrase protects the tenant's secrets. Make it long, and pass it on separately from the file.",
     );
   }
   return value;
@@ -261,8 +261,12 @@ export async function tenantExport(
     "API keys and worker credentials are never exported. Make new ones where the tenant goes.",
   );
   io.out(
-    "The passphrase protects the secrets in the file. Its rows, files and history are readable by anyone who has it, with any secret value a script or flow returned or wrote into a file: keep it somewhere safe.",
+    "The passphrase protects the tenant's secrets in the file. Anyone who has the file can read its rows, files and history.",
   );
+  io.out(
+    "A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.",
+  );
+  io.out("Keep the file somewhere safe.");
 }
 
 interface Inspection {
