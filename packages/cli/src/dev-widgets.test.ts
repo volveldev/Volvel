@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { request as httpRequest } from "node:http";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WIDGET_POLICY } from "@volvel/manifest";
@@ -126,4 +127,46 @@ describe("volvel dev previews a widget", () => {
     expect(broken.problems.join("\n")).toContain("view.tsx");
     await reader.cancel();
   });
+});
+
+/** The status of a request sent to an address of this computer with the given `Host`. */
+const statusAt = (address: string, port: number, host: string) =>
+  new Promise<number>((done, failed) => {
+    const call = httpRequest(
+      { host: address, port, path: "/_dev/widgets", headers: { host }, timeout: 2000 },
+      (reply) => {
+        reply.resume();
+        done(reply.statusCode ?? 0);
+      },
+    );
+    call.on("timeout", () => call.destroy(new Error("timed out")));
+    call.on("error", failed);
+    call.end();
+  });
+
+/** This computer's address on its network, if it has one: where another computer reaches it. */
+const networkAddress = Object.values(networkInterfaces())
+  .flat()
+  .find((one) => one?.family === "IPv4" && !one.internal)?.address;
+
+describe("volvel dev previews widgets on this computer only", () => {
+  test("a request addressed to another host name is refused", async () => {
+    const { url } = await serve(await repository());
+    const port = Number(new URL(url).port);
+    expect(await statusAt("127.0.0.1", port, `elsewhere.example:${port}`)).toBe(403);
+    expect(await statusAt("127.0.0.1", port, "elsewhere.example")).toBe(403);
+    for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]) {
+      expect(await statusAt("127.0.0.1", port, host), host).toBe(200);
+    }
+  });
+
+  test.skipIf(networkAddress === undefined)(
+    "it is not reached at this computer's network address",
+    async () => {
+      const { url } = await serve(await repository());
+      const port = Number(new URL(url).port);
+      await expect(statusAt(networkAddress as string, port, `localhost:${port}`)).rejects.toThrow();
+      expect(await statusAt("127.0.0.1", port, `localhost:${port}`)).toBe(200);
+    },
+  );
 });
