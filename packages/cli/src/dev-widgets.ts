@@ -1,12 +1,13 @@
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BundleManifest, WIDGET_FRAME_FILE, WIDGET_POLICY } from "@volvel/manifest";
 import { build as esbuild } from "esbuild";
 import { contentTypeOf } from "./apps.js";
 import { buildRepository } from "./build.js";
+import { closeBoth, listenOnLoopback, ownHost } from "./dev-guard.js";
 import { PREVIEW_CSS } from "./dev-widgets-css.js";
 import { BuildError } from "./errors.js";
 import { buildWidgets, WidgetBuildFailure } from "./widget-build.js";
@@ -257,8 +258,19 @@ export async function startWidgetServer(options: WidgetServerOptions) {
   const html = (response: ServerResponse, status: number, body: string) =>
     send(response, status, "text/html; charset=utf-8", body);
 
-  const server: Server = createServer(async (request, response) => {
+  // The port it listens on, known once it listens. It answers only at an address of this
+  // computer, as the other servers of `volvel dev` do.
+  let ownPort = options.port;
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
     try {
+      if (!ownHost(request.headers.host, ownPort)) {
+        return send(
+          response,
+          403,
+          "text/plain; charset=utf-8",
+          `volvel dev answers only at http://localhost:${ownPort}/.`,
+        );
+      }
       const url = new URL(request.url ?? "/", "http://localhost");
       const path = decodeURIComponent(url.pathname);
       if (path === "/") {
@@ -396,29 +408,18 @@ export async function startWidgetServer(options: WidgetServerOptions) {
         `volvel dev could not answer: ${(error as Error).message}`,
       );
     }
-  });
-  for (let port = options.port; ; port += 1) {
-    const listening = await new Promise<boolean>((done, failed) => {
-      server.once("error", (error: NodeJS.ErrnoException) =>
-        error.code === "EADDRINUSE" && port < options.port + 20 && options.port !== 0
-          ? done(false)
-          : failed(error),
-      );
-      server.listen(port, () => done(true));
-    });
-    if (listening) break;
-  }
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : options.port;
+  };
+  const ipv4: Server = createServer(handle);
+  const ipv6: Server = createServer(handle);
+  ownPort = await listenOnLoopback(ipv4, ipv6, options.port);
   return {
-    url: `http://localhost:${port}/_dev/widgets`,
+    url: `http://localhost:${ownPort}/_dev/widgets`,
     close: () =>
       new Promise<void>((done) => {
         watcher?.close();
         clearTimeout(pending);
         for (const listener of listeners) listener.end();
-        server.close(() => done());
-        server.closeAllConnections();
+        void closeBoth(ipv4, ipv6).then(done);
       }),
   };
 }
