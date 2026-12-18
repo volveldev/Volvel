@@ -166,3 +166,6 @@ e2e/.auth
 # Generated at release by scripts/third-party-notices.mjs
 THIRD_PARTY_NOTICES.md
 .claude/worktrees/
+
+# What `pnpm fuzz` keeps and finds (scripts/fuzz/run.mjs)
+reports/
