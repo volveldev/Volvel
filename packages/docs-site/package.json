@@ -37,5 +37,8 @@
     "@volvel/docs-engine": "workspace:*",
     "@volvel/markup": "workspace:*",
     "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
   }
 }

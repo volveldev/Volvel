@@ -18,8 +18,7 @@ import {
  * What a table or list that does nothing when a row is clicked can be offered:
  * "Open record detail" when the app has a page that shows one record of its
  * table, else "Make an Invoice detail", which makes one. This is the one
- * helper the inspector's Actions tab calls for the `rowClick` event, and the
- * builder's own offer beside the inspector (`RowClickOffer`) calls too.
+ * helper the inspector's Actions tab calls for the `rowClick` event.
  */
 export function rowClickOffer(
   context: PageContext,

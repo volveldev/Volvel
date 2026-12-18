@@ -89,7 +89,7 @@ const OPENS_AS: { value: PageKind; label: string; icon: typeof File; line: strin
  * "When a row is clicked" (board 3), for a table or list: do nothing, open the record's
  * detail (the page it is, and how it opens), go to a page, or run an action. Each choice
  * is one change of the widget, that Undo takes back whole. The table's drawer places this
- * in its Actions section; `RowClickOffer` mounts it beside the inspector until it does.
+ * in its Actions section.
  */
 export function RowClickEditor({
   root,
