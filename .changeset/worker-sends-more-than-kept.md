@@ -20,5 +20,4 @@
 
 - **A secret at the cut of a long message is now masked whole.**
   This is true for the message and the stack that your script fails with. It is also true for a log
-  line so large that the worker cuts it and sends it again. Before, the first part of a secret
-  across the 8,000th character was stored as plain text.
+  line so large that the worker cuts it and sends it again.
