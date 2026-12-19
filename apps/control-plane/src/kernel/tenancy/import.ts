@@ -520,9 +520,7 @@ function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
   } catch {
     return false;
   }
-  if (typeof bundle !== "object" || bundle === null || !Array.isArray(bundle.manifests)) {
-    return false;
-  }
+  if (!Array.isArray(bundle?.manifests)) return false;
   if (bundleDigest(bundle) !== bundle.digest || bundle.digest !== digest) return false;
   // A resource's file stored before it had to be one a build finds is left out, and the resource
   // is the console's file, rather than the archive being refused. The rest is held to the shape
@@ -530,7 +528,7 @@ function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
   const sources = {
     ...bundle,
     manifests: bundle.manifests.map((manifest) =>
-      typeof manifest === "object" && manifest !== null ? withRepositorySource(manifest) : manifest,
+      manifest?.source ? withRepositorySource(manifest) : manifest,
     ),
   };
   if (validateJson(Bundle, sources, "/body", true).length > 0) return false;

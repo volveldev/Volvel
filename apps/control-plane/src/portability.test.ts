@@ -1635,6 +1635,46 @@ describe("an export that someone changed, who knows its passphrase", () => {
       ),
       notValid,
     );
+    // A bundle that is JSON and no object, and one that is not JSON at all.
+    for (const stored of ["null", "{ not json"]) {
+      await refusedWith(
+        await altered((files) => {
+          const row = lines(files.get("platform/bundle.0001.jsonl"))[0] as Any;
+          files.set(`objects/${row.storage_key}`, Buffer.from(stored));
+        }),
+        notValid,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle whose resource file is not one a build finds is taken, with the file left out", async () => {
+    const response = await importInto(
+      operatorB,
+      await altered((files, changed) => {
+        const rows = lines(files.get("platform/bundle.0001.jsonl"));
+        const row = rows[0] as Any;
+        const path = `objects/${row.storage_key}`;
+        const content = JSON.parse((files.get(path) as Buffer).toString("utf8"));
+        content.formatVersion = 4;
+        content.manifests = content.manifests.map((one: Any, index: number) =>
+          index === 0
+            ? { ...one, source: { file: ".git/hooks/api.connection.yaml", generated: false } }
+            : index === 1
+              ? { ...one, source: { file: "src/batch.variable.yaml", generated: false } }
+              : one,
+        );
+        const { digest: _digest, ...unsigned } = content;
+        content.digest = bundleDigest(unsigned);
+        row.digest = content.digest;
+        files.set("platform/bundle.0001.jsonl", jsonl(rows));
+        files.set(path, Buffer.from(JSON.stringify(content)));
+        // Found only after loading, past every bundle: the bundles themselves were taken.
+        (changed.counts.secret as number) += 1;
+      }),
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(500);
+    expect(response.body.detail).toContain("secret should have 3 rows and has 2");
     await nothingWritten();
   });
 
