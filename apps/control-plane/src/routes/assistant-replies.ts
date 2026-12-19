@@ -20,6 +20,12 @@ import {
   resultMessageOf,
   runReply,
 } from "../kernel/assistant/loop.js";
+import {
+  isRefusal,
+  type Masking,
+  maskingFor,
+  workspaceOfCall,
+} from "../kernel/assistant/masking.js";
 import { permissionsText, type Standing, standingIn } from "../kernel/assistant/may.js";
 import { ScreenContext } from "../kernel/assistant/screen.js";
 import { screenContext, systemText } from "../kernel/assistant/system.js";
@@ -60,6 +66,7 @@ import {
   HttpError,
   notFound,
 } from "../kernel/errors.js";
+import { REDACTED, redactKnown, redactText } from "../kernel/execution/redact.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id } from "./shared.js";
@@ -392,6 +399,12 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         autoSteps: kernel.config.limits.assistantAutoSteps,
         draftOpen: (diff: JSONValue | undefined) =>
           workspace ? draftOpenWords(ctx, workspace, diff) : undefined,
+        masking: maskingFor(
+          kernel,
+          db,
+          tenantId,
+          workspace ? { id: workspace.id, slug: workspace.slug } : undefined,
+        ),
       };
     };
 
@@ -428,6 +441,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             action,
             wroteAgain ? WROTE_AGAIN_RESULT : EXPIRED_RESULT,
             true,
+            null,
           ),
         );
       }
@@ -513,6 +527,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               tenantId: params.t,
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
+              masking: setup.masking,
               provider: settings.provider,
               adapter: assistantAdapter(kernel, settings.provider, signal, {
                 tenantId: params.t,
@@ -868,6 +883,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
                   action,
                   action.tool === ASK_PERSON ? SKIPPED_RESULT : DECLINED_RESULT,
                   true,
+                  null,
                 ),
               );
             } else if (body.decision === "answer") {
@@ -875,7 +891,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             } else if (body.decision === "applied") {
               await settleApplied(action, tool as AssistantTool, emit, keep);
             } else {
-              await doAction(action, tool as AssistantTool, emit, keep, body.secret);
+              const masking = maskingFor(
+                kernel,
+                db,
+                params.t,
+                workspace ? { id: workspace.id, slug: workspace.slug } : undefined,
+              );
+              await doAction(masking, action, tool as AssistantTool, emit, keep, body.secret);
             }
             const waiting = await db
               .selectFrom("assistant_action")
@@ -906,6 +928,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               tenantId: params.t,
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
+              masking: setup.masking,
               provider: settings.provider,
               adapter: assistantAdapter(kernel, settings.provider, signal, {
                 tenantId: params.t,
@@ -1170,7 +1193,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("id", "=", action.id)
           .execute(),
       );
-      await keep((one) => answerCall(one, action.conversation_id, action, content, false));
+      await keep((one) => answerCall(one, action.conversation_id, action, content, false, null));
       emit({
         type: "tool",
         id: action.call_id,
@@ -1212,7 +1235,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("id", "=", action.id)
           .execute(),
       );
-      await keep((one) => answerCall(one, action.conversation_id, action, content, false));
+      await keep((one) => answerCall(one, action.conversation_id, action, content, false, null));
       emit({
         type: "tool",
         id: action.call_id,
@@ -1227,6 +1250,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
      * idempotency key. Its result is kept, and sent back to the model.
      */
     async function doAction(
+      masking: Masking,
       action: {
         id: string;
         message_id: string;
@@ -1235,6 +1259,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         input: unknown;
         diff: unknown;
         conversation_id: string;
+        masked: boolean;
       },
       tool: AssistantTool,
       emit: (event: ReplyEvent) => void,
@@ -1242,7 +1267,12 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       /** What the person typed in the card's secure field (#379): passed to the call, never kept. */
       secret?: string,
     ) {
-      const settle = async (status: "done" | "failed", content: JSONValue, isError: boolean) => {
+      const settle = async (
+        status: "done" | "failed",
+        content: JSONValue,
+        isError: boolean,
+        workspaceId: string | null = null,
+      ) => {
         await keep((one) =>
           one
             .updateTable("assistant_action")
@@ -1250,7 +1280,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             .where("id", "=", action.id)
             .execute(),
         );
-        await keep((one) => answerCall(one, action.conversation_id, action, content, isError));
+        await keep((one) =>
+          answerCall(one, action.conversation_id, action, content, isError, workspaceId),
+        );
       };
       // A schema that changed since the change was proposed is the tool's refusal, in words.
       // `run` and `start` are resolved again, by path, to the tool they run now (#371).
@@ -1266,6 +1298,20 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         return settle("failed", resolved.problem, true);
       }
       const input = resolved.input;
+      // What is kept of a call is masked: where a value of the call was kept as `[redacted]`, the
+      // real value is not kept, and nothing is done with the mask in its place. `[redacted]` the
+      // call itself held is done as it is.
+      if (action.masked) {
+        const words = `This holds a value that was shown masked as ${REDACTED}, so it was not done: the real value is not kept. Do it in the console with the value, or have the script read the secret by its name.`;
+        emit({
+          type: "tool",
+          id: action.call_id,
+          name: tool.name,
+          phase: "failed",
+          summary: words,
+        });
+        return settle("failed", words, true);
+      }
       emit({
         type: "tool",
         id: action.call_id,
@@ -1273,13 +1319,30 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         phase: "running",
         summary: `Doing it: ${tool.name}…`,
       });
+      /** The tool ran: what fails after it is its answer being masked, not the change. */
+      let ran: { isError: boolean } | undefined;
       try {
         // A draft is saved over what was read when it was proposed: the change the person saw.
-        const answer = await callTool(resolved.tool, input, {
+        const called = await callTool(resolved.tool, input, {
           idempotencyKey: action.id,
           ...(action.diff !== null && action.diff !== undefined ? { proposal: action.diff } : {}),
           ...(secret !== undefined ? { secret } : {}),
         });
+        ran = called;
+        // Masked as every tool's answer is, by the workspace the call names, before it is kept or
+        // sent to the provider. A refusal read nothing: its result says no workspace, and it is
+        // masked by the workspaces a tool read before in the conversation, never by the one named.
+        const named = workspaceOfCall(action.input as JSONValue);
+        const refused = isRefusal(called);
+        const workspaceId = refused ? null : ((await masking.idOf(named)) ?? null);
+        const known = refused
+          ? await masking.ofConversation(action.conversation_id)
+          : await masking.of(named);
+        const answer = {
+          ...called,
+          content: redactKnown(called.content, known),
+          ...(called.words !== undefined ? { words: redactText(called.words, known) } : {}),
+        };
         emit({
           type: "tool",
           id: action.call_id,
@@ -1289,13 +1352,26 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             ? `${tool.name} did not work${answer.words ? `: ${answer.words}` : "."}`
             : `Done: ${tool.name}.`,
         });
-        await settle(answer.isError ? "failed" : "done", answer.content, answer.isError);
-      } catch (error) {
         await settle(
-          "failed",
-          "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
-          true,
+          answer.isError ? "failed" : "done",
+          answer.content,
+          answer.isError,
+          workspaceId,
         );
+      } catch (error) {
+        if (ran) {
+          await settle(
+            ran.isError ? "failed" : "done",
+            "It was done, but its answer cannot be shown: the secret values to hide in it could not be read. See what it did in the console.",
+            ran.isError,
+          );
+        } else {
+          await settle(
+            "failed",
+            "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+            true,
+          );
+        }
         throw error;
       }
     }

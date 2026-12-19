@@ -11,6 +11,38 @@ const SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
 /** A tool's name as an agent sees it: what MCP clients accept, in one case. */
 export const MCP_NAME_PATTERN = "^[a-z][a-z0-9_]{0,63}$";
 
+/** Folders a build never reads, beside every folder whose name starts with ".". */
+export const NOT_THE_REPOSITORY: ReadonlySet<string> = new Set(["node_modules", "dist", "build"]);
+
+/** A name in a path: it does not start with ".", and holds no "/", "\\", ":" or control character. */
+const NAME = "[^/\\\\:.\\x00-\\x1f][^/\\\\:\\x00-\\x1f]*";
+
+const GIT_SHORT_NAME = "(?!(?:.*/)?[Gg][Ii][Tt]~1(?:/|$))";
+
+/**
+ * A path inside a repository, from its root, that a file may be written at: names joined by "/".
+ * No name is empty or starts with "." (so no "..", ".git" or ".github"), none holds a backslash,
+ * a ":" or a control character, and none is `git~1`, the short name some systems give `.git`.
+ * The path does not start with "/" or a drive. So it never leads out of the folder it is read
+ * from, or into what git keeps there.
+ */
+export const REPOSITORY_PATH_PATTERN = `^${GIT_SHORT_NAME}${NAME}(?:/${NAME})*$`;
+const repositoryPath = new RegExp(REPOSITORY_PATH_PATTERN);
+
+/** Whether a file may be written at a path from the repository's root (`REPOSITORY_PATH_PATTERN`). */
+export const isRepositoryPath = (path: string): boolean => repositoryPath.test(path);
+
+/**
+ * Where a resource's file is kept, as a bundle says it (`source.file`): a path a file may be
+ * written at (`REPOSITORY_PATH_PATTERN`) in no folder a build never reads (`NOT_THE_REPOSITORY`),
+ * since a build finds no resource there.
+ */
+export const SOURCE_FILE_PATTERN = `^(?!(?:.*/)?(?:${[...NOT_THE_REPOSITORY].join("|")})/)${GIT_SHORT_NAME}${NAME}(?:/${NAME})*$`;
+const sourceFile = new RegExp(SOURCE_FILE_PATTERN);
+
+/** Whether a bundle's `source.file` is one a build could have found (`SOURCE_FILE_PATTERN`). */
+export const isSourceFile = (path: string): boolean => sourceFile.test(path);
+
 /**
  * What a resource says about itself beside its kind, path and body. All of it
  * is optional, and a bundle that carries any of it is in format 4.
@@ -44,6 +76,7 @@ export const named = {
         file: Type.String({
           minLength: 1,
           maxLength: 500,
+          pattern: SOURCE_FILE_PATTERN,
           description: "The file that defines the resource, relative to the repository root.",
         }),
         generated: Type.Boolean({

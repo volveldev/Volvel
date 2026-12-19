@@ -30,14 +30,7 @@ export * from "./source-zones.js";
 
 /** The column types a source's value can become: the ones a value read as text can be cast to. */
 export type SourceColumnType =
-  | "integer"
-  | "number"
-  | "text"
-  | "boolean"
-  | "timestamp"
-  | "date"
-  | "json"
-  | "uuid";
+  "integer" | "number" | "text" | "boolean" | "timestamp" | "date" | "json" | "uuid";
 
 /**
  * How a value is turned into its column's type, as the reader writes it in its own SQL: never an

@@ -2,6 +2,7 @@ import type { Message, Part } from "@volvel/assistant";
 import { type AssistantStop, type AssistantThinking, newId, sql } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
+import { type Known, redactJoined, redactKnown } from "./execution/redact.js";
 import { cutUtf8 } from "./utf8-cut.js";
 
 /**
@@ -176,9 +177,35 @@ export type ReadablePart =
   | { type: "tool_result"; callId: string; name: string; content: unknown; isError: boolean };
 
 /** What the browser is sent of a stored message's parts. Provider-private data never is. */
-export function readableParts(parts: unknown[]): ReadablePart[] {
+/**
+ * Parts with every known value masked (`redactKnown`): a text, a call's input, a result. What is
+ * stored or sent to the provider is masked so, and so is what was stored before. The text parts
+ * are masked as the one text they are read as, so a value written across two is masked too.
+ * Reasoning is sent back as the provider wrote it, which it checks; it is never shown.
+ */
+export function maskedParts<T extends Part>(parts: T[], known: Known | undefined): T[] {
+  if (!known || known.length === 0) return parts;
+  const texts: string[] = [];
+  for (const part of parts) if (part.type === "text") texts.push(part.text);
+  const masked = redactJoined(texts, known);
+  let next = 0;
+  return parts.map((part) => {
+    switch (part.type) {
+      case "text":
+        return { ...part, text: masked[next++] as string };
+      case "tool_call":
+        return { ...part, input: redactKnown(part.input, known) };
+      case "tool_result":
+        return { ...part, content: redactKnown(part.content, known) };
+      default:
+        return part;
+    }
+  });
+}
+
+export function readableParts(parts: unknown[], known?: Known): ReadablePart[] {
   const readable: ReadablePart[] = [];
-  for (const part of parts as Part[]) {
+  for (const part of maskedParts(parts as Part[], known)) {
     switch (part.type) {
       case "text":
         readable.push({ type: "text", text: part.text });

@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chown, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { touchAlive } from "./alive.js";
 import {
   canSignalOtherUsers,
   formatMachine,
@@ -71,6 +72,15 @@ export interface WorkerHostOptions {
   log?: WorkerLog;
   /** The worker to start. Default: the one beside this file. */
   workerBin?: string;
+  /**
+   * The program each worker is started through (`volvel-confine` in the image): it takes unix
+   * sockets made with socket() and System V IPC from the worker and every script it runs. The
+   * worker host's program always gives it, and checks it first; without it, as in tests, the
+   * worker is started directly.
+   */
+  confine?: string;
+  /** How long a user that could not be emptied waits before it is swept again. Default 60 s. */
+  resweepMs?: number;
   /** How long one lease request waits. Lower in tests. */
   leaseWaitSeconds?: number;
   /**
@@ -122,6 +132,9 @@ export class WorkerHost {
   /** The live leases, for reading again where their tenants' sources are. */
   readonly #leases = new Map<string, Lease>();
   #reachTimer: NodeJS.Timeout | undefined;
+  /** Slots whose user could not be emptied, and the timers that sweep them again. */
+  readonly #unswept = new Set<number>();
+  readonly #resweeps = new Set<NodeJS.Timeout>();
   #stopping = false;
   #asking: AbortController | undefined;
 
@@ -241,6 +254,8 @@ export class WorkerHost {
     this.#resting?.abort();
     this.#guard.stop();
     if (this.#reachTimer) clearInterval(this.#reachTimer);
+    for (const timer of this.#resweeps) clearTimeout(timer);
+    this.#resweeps.clear();
     await Promise.all(
       [...this.#workers.entries()].map(
         ([leaseId, child]) =>
@@ -337,9 +352,7 @@ export class WorkerHost {
       // The control plane answered: the host is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-host-alive");
       // Only the host's own: it is in a place every worker's user may list.
-      await writeFile(beat, `${new Date().toISOString()}\n`, { mode: 0o600 })
-        .then(() => chmod(beat, 0o600))
-        .catch(() => {});
+      await touchAlive(beat, 0o600).catch(() => {});
       return lease;
     } catch (error) {
       if (this.#stopping) return null;
@@ -352,24 +365,50 @@ export class WorkerHost {
   /** The sweep in use: the options', or the real one when this process is root. */
   #sweep(user: { uid: number; gid: number }): SweepResult | undefined {
     if (this.#options.sweep) return this.#options.sweep(user);
-    return process.getuid?.() === 0 ? sweepUser(user) : undefined;
+    if (process.getuid?.() !== 0) return undefined;
+    return sweepUser(user, this.#options.confine ? { confine: this.#options.confine } : {});
   }
 
   /**
-   * Empties the user of `slot` and gives the slot back. A user that still has a process after
-   * every try is never given again by this host: better one worker fewer than one tenant's
-   * process waiting for another's.
+   * Empties the user of `slot` and gives the slot back. A user that still has a process or a
+   * System V object after every try is not given again until a later sweep empties it: better one
+   * worker fewer for a while than one tenant's process waiting for another's.
    */
   #empty(slot: number, tenantId?: string): void {
     const user = { uid: this.#options.user.uid + slot, gid: this.#options.user.gid + slot };
     const swept = this.#sweep(user);
-    if (swept && swept.left.length > 0) {
-      this.#log("error", "a worker's user could not be emptied: it is not given again", {
-        ...user,
-        ...(tenantId ? { tenantId } : {}),
-        left: swept.left,
-      });
+    if (swept && (swept.left.length > 0 || (swept.objectsLeft?.length ?? 0) > 0)) {
+      // Held back, and swept again later: a process may yet end, and a System V object may yet
+      // go once nothing holds it. Said once, not at every try.
+      if (!this.#unswept.has(slot)) {
+        this.#log(
+          "error",
+          "a worker's user could not be emptied: it is not given again until it is",
+          {
+            ...user,
+            ...(tenantId ? { tenantId } : {}),
+            left: swept.left,
+            ...(swept.objectsLeft?.length ? { objectsLeft: swept.objectsLeft } : {}),
+          },
+        );
+      }
+      this.#unswept.add(slot);
+      if (!this.#stopping) {
+        const timer = setTimeout(() => {
+          this.#resweeps.delete(timer);
+          this.#empty(slot, tenantId);
+        }, this.#options.resweepMs ?? 60_000);
+        timer.unref?.();
+        this.#resweeps.add(timer);
+      }
       return;
+    }
+    if (this.#unswept.delete(slot)) {
+      this.#log(
+        "info",
+        "a worker's user that could not be emptied is empty now, and given again",
+        user,
+      );
     }
     if (swept && (swept.killed > 0 || swept.removed.length > 0)) {
       this.#log("warn", "a worker left processes or files behind: they were removed", {
@@ -434,29 +473,40 @@ export class WorkerHost {
     // fails its extract with the source's words.
     if (reach) await reach.open(uid, lease.reach ?? [], { tenantId: lease.tenantId });
     let child: ChildProcess;
+    // A host that runs as root starts the worker as root, and the worker becomes its user once it
+    // has read its credential (`VOLVEL_WORKER_USER`, in bin.ts), then checks its user (decision
+    // 0033 §6). A host that is not root starts the worker as its user.
+    const asRoot = process.getuid?.() === 0;
     try {
-      child = (this.#options.spawn ?? spawn)(process.execPath, [this.#bin, "--token-stdin"], {
-        env: {
-          ...env,
-          HOME: home,
-          TMPDIR: home,
-          VOLVEL_URL: this.#url,
-          VOLVEL_WORKER_IDLE_EXIT: String(lease.idleExitSeconds),
-          VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
-          // So that a task refuses a private source the host does not open, with words that
-          // say who can open it, before it tries to connect.
-          ...(reach
-            ? {
-                VOLVEL_SOURCE_ALLOW: reach.allow,
-                VOLVEL_SOURCE_ALLOW_SETTING: "WORKER_SOURCE_ALLOW",
-              }
-            : {}),
+      const command = [process.execPath, this.#bin, "--token-stdin"];
+      const confine = this.#options.confine;
+      child = (this.#options.spawn ?? spawn)(
+        confine ?? (command[0] as string),
+        confine ? command : command.slice(1),
+        {
+          env: {
+            ...env,
+            HOME: home,
+            TMPDIR: home,
+            VOLVEL_URL: this.#url,
+            VOLVEL_WORKER_IDLE_EXIT: String(lease.idleExitSeconds),
+            VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
+            ...(asRoot ? { VOLVEL_WORKER_USER: `${uid}:${gid}` } : {}),
+            ...(confine ? { VOLVEL_CONFINE: confine } : {}),
+            // So that a task refuses a private source the host does not open, with words that
+            // say who can open it, before it tries to connect.
+            ...(reach
+              ? {
+                  VOLVEL_SOURCE_ALLOW: reach.allow,
+                  VOLVEL_SOURCE_ALLOW_SETTING: "WORKER_SOURCE_ALLOW",
+                }
+              : {}),
+          },
+          stdio: ["pipe", "pipe", "pipe"],
+          cwd: home,
+          ...(asRoot ? {} : { uid, gid }),
         },
-        stdio: ["pipe", "pipe", "pipe"],
-        cwd: home,
-        uid,
-        gid,
-      });
+      );
     } catch (error) {
       // Node throws at once when it may not switch to the worker's user: this is not an
       // unreachable control plane, and the lease is over.

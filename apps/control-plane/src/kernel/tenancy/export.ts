@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
+import type { Part } from "@volvel/assistant";
 import { type Kysely, type PlatformSchema, sql, type Transaction } from "@volvel/db";
+import { maskedParts } from "../conversations.js";
 import { workspaceSchema } from "../data/apply.js";
 import { notFound } from "../errors.js";
+import { type Known, redactKnown, redactText } from "../execution/redact.js";
+import { knownIn } from "../execution/served.js";
 import type { Kernel } from "../kernel.js";
 import { tenantKey } from "../tenant-keys.js";
 import { OWNED_TABLES, type OwnedTable } from "./tables.js";
@@ -142,6 +146,36 @@ const part = (n: number) => String(n).padStart(4, "0");
  * The tenant's secrets stay encrypted under the tenant's key. The key itself
  * travels wrapped with the passphrase.
  */
+/**
+ * The columns masked in a table's rows as they travel, by every value the tenant holds. A
+ * message's reasoning is left out: it is the provider's, never shown, and kept only to be sent
+ * back to it.
+ */
+const MASKED: Record<string, (known: Known) => (line: string) => string> = {
+  assistant_conversation: (known) => (line) => {
+    const row = JSON.parse(line) as { title?: unknown };
+    return typeof row.title === "string"
+      ? JSON.stringify({ ...row, title: redactText(row.title, known) })
+      : line;
+  },
+  assistant_message: (known) => (line) => {
+    const row = JSON.parse(line) as { parts?: unknown };
+    if (!Array.isArray(row.parts)) return line;
+    const shown = (row.parts as Part[]).filter((one) => one.type !== "reasoning");
+    return JSON.stringify({ ...row, parts: maskedParts(shown, known) });
+  },
+  assistant_action: (known) => (line) => {
+    const row = JSON.parse(line) as Record<string, unknown>;
+    const out = { ...row };
+    for (const column of ["input", "summary", "diff", "result"]) {
+      if (row[column] !== null && row[column] !== undefined) {
+        out[column] = redactKnown(row[column], known);
+      }
+    }
+    return JSON.stringify(out);
+  },
+};
+
 export async function* exportTenant(
   kernel: Kernel,
   tenantId: string,
@@ -160,6 +194,9 @@ export async function* exportTenant(
   // A tenant that never stored a secret is given its key now, so that every export has
   // one and an import can always tell a right passphrase from a wrong one.
   await tenantKey(kernel.db, kernel.vault, tenantId);
+  // The values every workspace of the tenant holds, masked in its conversations with the
+  // assistant as they travel: those kept before they were masked too.
+  const known = await knownIn(kernel, kernel.db, { tenantId });
   const migrationLevel = await kernel.migrationLevel();
 
   const trx = await snapshot(kernel.db);
@@ -194,6 +231,7 @@ export async function* exportTenant(
     prefix: string,
     countAs: string,
     query: ReturnType<typeof sql>,
+    change?: (line: string) => string,
   ) {
     const cursor = sql.raw(`export_cursor_${++cursors}`);
     await sql`declare ${cursor} no scroll cursor for ${query}`.execute(db);
@@ -203,7 +241,8 @@ export async function* exportTenant(
     counts[countAs] = 0;
     for (;;) {
       const fetched = await sql<{ line: string }>`fetch 500 from ${cursor}`.execute(db);
-      for (const { line } of fetched.rows) {
+      for (const fetchedRow of fetched.rows) {
+        const line = change ? change(fetchedRow.line) : fetchedRow.line;
         lines.push(line);
         bytes += line.length + 1;
       }
@@ -326,7 +365,13 @@ export async function* exportTenant(
 
     for (const entry of OWNED_TABLES) {
       if (entry.export === "never" || (entry.export === "history" && !options.history)) continue;
-      yield* rows(trx, `platform/${entry.table}`, entry.table, table(entry));
+      yield* rows(
+        trx,
+        `platform/${entry.table}`,
+        entry.table,
+        table(entry),
+        MASKED[entry.table]?.(known),
+      );
     }
 
     // The catalog of custom tables, then every table's rows: retired tables and columns too.

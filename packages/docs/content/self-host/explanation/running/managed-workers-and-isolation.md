@@ -33,23 +33,38 @@ The worker host is the only program of the image that stays root. The image star
 
 ### A user is emptied before it is handed on
 
-A worker's user is taken from the range and given again after its worker ends. Before that, the host kills every process of the user and removes its files from `/tmp`, `/var/tmp` and `/dev/shm`. It does the same for every user of the range when it starts. So a process a script left behind does not outlive its worker, and the next tenant's worker does not share a user with it.
+A worker's user is taken from the range and given again after its worker ends. Before that, the host kills every process of the user and removes its files from `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm` and `/dev/mqueue`. It also removes the user's System V shared memory, message queues and semaphores. It does the same for every user of the range when it starts. So a process a script left behind does not outlive its worker, and the next tenant's worker does not share a user with it.
 
-Workers write in no place they share. In the worker host's container, `/tmp`, `/var/tmp` and `/dev/shm` are closed to them: each keeps its temporary files in its own directory, its `HOME` and `TMPDIR`. So one tenant's script cannot leave a file for another's to read, or one under a name another's will use.
+Workers write in no place they share. In the worker host's container, `/tmp`, `/var/tmp`, `/run/lock` (also named `/var/lock`), `/dev/shm` and `/dev/mqueue` are closed to them: each keeps its temporary files in its own directory, its `HOME` and `TMPDIR`. So one tenant's script cannot leave a file for another's to read, or one under a name another's will use. At start, the host also looks for any other place every user can write, closes it, and names it in the warning "a place every user could write was closed to workers". The image's build stops if the image has such a place that the host does not know.
 
-If a process of the user is still there after every try, the host logs the error "a worker's user could not be emptied" and never gives that user again. When it finds something left, it logs the warning "a worker left processes or files behind: they were removed".
+If a process or a System V object of the user is still there after every try, the host logs the error "a worker's user could not be emptied" and does not give that user again until a later sweep empties it. It sweeps the user again every 60 seconds. When it finds something left, it logs the warning "a worker left processes or files behind: they were removed".
+
+### What a worker's process cannot do
+
+The host starts each worker through `volvel-confine`, a small program in the image. The worker and every script it runs inherit its limits:
+
+- No new privileges: no program can raise them again.
+- `socket()` makes IPv4, IPv6 and netlink routing sockets only. So a script cannot make a unix socket, and cannot listen on an abstract unix socket, which has no owner check, or connect to one. It cannot make a vsock socket, which reaches the virtual machine's host on Fly where the firewall does not see it, or a packet socket. Pipes to a child process still work.
+- No System V shared memory, message queues or semaphores.
+- No `io_uring`, which can make a socket without `socket()`.
+- None of the other system calls that Docker's default seccomp profile refuses and that a worker does not use, such as the keyring calls, `ptrace`, `bpf`, new namespaces and `mount`. On Fly, no seccomp profile runs, so this list is the only one. The source, `deploy/image/volvel-confine.c`, gives each call with its reason.
+- On a kernel with Landlock ABI 6 or later, no abstract unix socket and no signal outside the worker's own processes.
+
+At start, the host runs `volvel-confine --check` and logs "workers are confined" with what the kernel gave. If the program is missing, or its limits do not hold, the host logs an error and starts no worker. `VOLVEL_CONFINE` names another path to it.
+
+The worker host's container also sets kernel limits for workers: no System V objects (`kernel.shmmni`, `kernel.msgmni` and `kernel.sem` at 0), and no port below 1024 (`net.ipv4.ip_unprivileged_port_start`). Where the host is the machine, as on Fly, it also turns `io_uring` off (`kernel.io_uring_disabled` at 2). `deploy/compose/compose.yaml` sets them as `sysctls`. Where `/proc/sys` can be written, as on Fly, the host sets them itself. Where neither is done, the host logs a warning that names each one.
 
 ### The firewall
 
 With `NET_ADMIN`, the host writes one nftables table, `inet volvel_workers`, at start. It loads the table at once, all of it or none, and reads it back. The rules match the worker's user. If they cannot be loaded, the host logs an error and stops: no worker starts without them. Open to a worker are:
 
 - the control plane, on its own port only (from `VOLVEL_URL` or `--url`);
-- the name servers, on port 53 only. Docker's name server at `127.0.0.11` is open on any port, because Docker rewrites the port;
+- the name servers, on port 53 only. On the worker host itself, only Docker's name server at `127.0.0.11` is open. Docker moves its port before the rules see the packet, so the rule matches the address and port that the worker first connected to, and only a connection that Docker moved. Any other name server on the worker host, such as `127.0.0.53` or `::1`, is refused, and the host logs a warning that names it;
 - what `WORKER_EGRESS_ALLOW` lists: networks and host names, comma separated, on any port, empty unless you set it;
 - a data source the worker's own tenant has bound, on that source's port only, when its address is inside `WORKER_SOURCE_ALLOW` (below);
 - the public internet.
 
-Refused are every private, loopback, link-local and special IPv4 and IPv6 range (cloud metadata among them; mapped, NAT64, 6to4, Teredo and site-local forms too), and the machine's own addresses.
+Refused are every private, loopback, link-local and special IPv4 and IPv6 range (cloud metadata among them; mapped, NAT64, 6to4, Teredo and site-local forms too), and the machine's own addresses. Loopback, link-local, broadcast, multicast and the machine's own addresses are refused before `WORKER_EGRESS_ALLOW` is read, so no entry of it opens them. The kernel's routing table says which addresses are local, broadcast or multicast. On a kernel without nftables' `fib` match, the host logs a warning and lists the machine's own and broadcast IPv4 addresses from `/proc/net/fib_trie` instead.
 
 The host looks the names up again every 30 seconds and refills the allowed addresses when an answer changes, such as a control plane machine that was replaced or restarted. A lookup that fails leaves workers with less access, never more. When the control plane's name gives no address yet, the host warns and keeps looking.
 
@@ -90,7 +105,9 @@ An instance whose tenants write code and do not trust each other runs `MANAGED_W
 
 ## Process mode
 
-Without a worker host, the control plane starts workers itself. They can reach whatever the control plane reaches. So it starts one only for a tenant whose code only the operator writes. A tenant whose code is written by anyone else, a member or a group with `code:write` who holds no instance-wide role, or any service account, gets none. Its Workers page says it runs on standalone workers only.
+Without a worker host, the control plane starts workers itself. They can reach whatever the control plane reaches. So it starts one only for a tenant whose code only the operator writes.
+
+A worker in process mode runs without the limits of a worker host. The control plane does not start it through `volvel-confine`, so its system calls are not filtered as [What a worker's process cannot do](#what-a-workers-process-cannot-do) says. The rules of [The firewall](#the-firewall) are not loaded for it. Use process mode only for tenants whose code you write. For any other tenant, run a worker host. A tenant whose code is written by anyone else, a member or a group with `code:write` who holds no instance-wide role, or any service account, gets none. Its Workers page says it runs on standalone workers only.
 
 A worker in this mode reads a data source for an extract through the control plane's own egress guard: a private address is refused unless `EGRESS_ALLOW` lists it, as for the control plane's own reads.
 

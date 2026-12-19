@@ -1,0 +1,20 @@
+{
+  "path": ["apps", "packages"],
+  "format": ["typescript", "tsx", "javascript", "jsx"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/*.test.*",
+    "**/*.suite.*",
+    "**/*.spec.*",
+    "**/generated/**",
+    "**/fixtures/**",
+    "**/e2e-results/**",
+    "temp/**",
+    ".claude/**"
+  ],
+  "minTokens": 50,
+  "minLines": 5,
+  "reporters": ["json", "console"],
+  "output": "node_modules/.cache/jscpd"
+}

@@ -43,6 +43,16 @@ RUN node scripts/third-party-notices.mjs --out /repo/THIRD_PARTY_NOTICES.md
 # It includes the worker, which the control plane starts for tenants that have work.
 RUN pnpm --filter @volvel/control-plane deploy --prod /out
 
+# The program the worker host starts each managed worker through: no unix sockets made with
+# socket(), no System V IPC, no new privileges (deploy/image/volvel-confine.c). Static, so it needs
+# nothing from the final stage.
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS confine
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev \
+  && rm -rf /var/lib/apt/lists/*
+COPY deploy/image/volvel-confine.c /src/volvel-confine.c
+RUN gcc -O2 -Wall -Werror -static -o /volvel-confine /src/volvel-confine.c
+
 # The worker by itself, published as volvel/worker: `docker build --target worker .`. A plain
 # `docker build .` builds the instance's image below, and skips these two stages.
 # The worker and the production dependencies of it and of the workspace packages it uses, with
@@ -128,4 +138,13 @@ COPY --from=build /repo/packages/screens/runtime/dist ./screens
 EXPOSE 8080
 COPY --chmod=755 deploy/image/volvel-start /usr/local/bin/volvel-start
 COPY --chmod=755 deploy/image/volvel-worker-host /usr/local/bin/volvel-worker-host
+COPY --from=confine --chmod=755 /volvel-confine /usr/local/bin/volvel-confine
+# Every place in the image that every user may write is one the worker host closes to workers and
+# its sweep empties (`places` in volvel-worker-host, #29). The build stops at any other, such as
+# one a newer base image brings, until it is added there and to `SHARED_PLACES`.
+RUN places="$(sed -n 's/^places="\(.*\)"$/\1/p' /usr/local/bin/volvel-worker-host)" \
+  && test -n "$places" \
+  && for found in $(find / -xdev \( -path /proc -o -path /sys \) -prune -o -perm -0002 ! -type l ! -type c ! -type b -print); do \
+    case " $places " in *" $found "*) ;; *) echo "Every user may write $found, and the worker host does not close it." >&2; exit 1 ;; esac; \
+  done
 CMD ["volvel-start", "dist/main.js"]

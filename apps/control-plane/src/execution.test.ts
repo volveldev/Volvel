@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1938,6 +1939,53 @@ describe("managed workers", () => {
     expect(await finished(id, 30)).toMatchObject({ status: "succeeded" });
     await Promise.all([first.stop(), second.stop()]);
   }, 90_000);
+  test("a run whose managed worker ends is failed at once, and the next run gets a worker", async () => {
+    const { WorkerSupervisor } = await import("./kernel/execution/supervisor.js");
+    const { spawn } = await import("node:child_process");
+    const started: ChildProcess[] = [];
+    const supervisor = new WorkerSupervisor(t.kernel, {
+      url,
+      idleExitSeconds: 5,
+      operatorCodeOnly: false,
+      spawn: ((...args: Parameters<typeof spawn>) => {
+        const child = spawn(...args);
+        started.push(child);
+        return child;
+      }) as typeof spawn,
+    });
+    try {
+      const id = await start("slow", { ms: 60_000 });
+      await supervisor.tick();
+      await until(
+        async () => (await alice.get(`${ws()}/runs/${id}/logs`)).body,
+        (logs) => JSON.stringify(logs).includes("Starting slow work"),
+        20,
+      );
+      // Its worker ends in the middle of the run, as one a script ended would.
+      started[0]?.kill("SIGKILL");
+      const startedAt = Date.now();
+      const ended = await finished(id, 15);
+      expect(Date.now() - startedAt).toBeLessThan(5000);
+      expect(ended).toMatchObject({
+        status: "failed",
+        error: { message: "Its worker stopped before this ended." },
+      });
+      // The slot is free: the next run gets a worker of its own, and succeeds.
+      const next = await start("greet", { name: "After" });
+      await until(
+        async () => {
+          await supervisor.tick();
+          return (await alice.get(`${ws()}/runs/${next}`)).body;
+        },
+        (run) => run.status === "succeeded",
+        30,
+      );
+      expect((await alice.get(`${ws()}/runs/${next}`)).body.status).toBe("succeeded");
+    } finally {
+      await supervisor.stop();
+    }
+  }, 90_000);
+
   test("a worker host is leased one tenant with work at a time, with the instance's token only", async () => {
     const { setWorkerUserMode } = await import("./kernel/execution/isolation.js");
     const token = "h".repeat(40);
@@ -2013,13 +2061,45 @@ describe("managed workers", () => {
           .status,
       ).toBe(204);
 
+      // The worker takes another run, and ends before it: the host says so, and the run is
+      // failed at once with words that say why, not when its heartbeat runs out.
+      const second = await start("greet", { name: "Cut short" });
+      const held = await until(
+        async () => (await hosted.claim()).body.job,
+        (job) => job?.runId === second,
+        10,
+      );
+      expect(held.attempt).toBe(1);
+      const endedAt = Date.now();
       const ended = await t.app.inject({
         method: "POST",
         url: `/api/v1/worker-host/leases/${given.id}/ended`,
         headers: { authorization: `Bearer ${token}` },
       });
       expect(ended.statusCode).toBe(204);
+      const cut = await t.db
+        .selectFrom("run")
+        .select(["status", "error"])
+        .where("id", "=", second)
+        .executeTakeFirstOrThrow();
+      expect(Date.now() - endedAt).toBeLessThan(5000);
+      // The script tries no run again.
+      expect(cut).toEqual({
+        status: "failed",
+        error: { message: "Its worker stopped before this ended." },
+      });
       expect((await hosted.claim()).status).toBe(401);
+      // Its slot is free: the next run of the tenant gets a worker of its own.
+      const third = await start("greet", { name: "Next" });
+      const next = (await lease(token)).json().lease;
+      expect(next).toMatchObject({ tenantId: tenant });
+      const nextWorker = protocol(next.token);
+      const nextJob = await until(
+        async () => (await nextWorker.claim()).body.job,
+        (job) => job?.runId === third,
+        10,
+      );
+      await nextWorker.post(`/runs/${third}/complete`, { attempt: nextJob.attempt, output: {} });
       // An ended lease is opened to nothing.
       expect(await reachNow()).toEqual([]);
     } finally {
@@ -2087,6 +2167,62 @@ describe("what a run was given stays out of what is shown", () => {
     expect(run.error.message).toBe("GET http://api.example/x?api_key=[redacted] answered 401.");
   });
 
+  test("a value written across the place where a failure is cut is stored masked whole", async () => {
+    const { worker, id, attempt } = await held();
+    // A worker sends twice what is kept: the value is whole when it is masked, and cut after.
+    const failed = await worker.post(`/runs/${id}/fail`, {
+      attempt,
+      error: {
+        message: `${"m".repeat(7990)}${SECRET_VALUE}${"m".repeat(7000)}`,
+        stack: `${"s".repeat(31_990)}${SECRET_VALUE}${"s".repeat(30_000)}`,
+      },
+    });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(200);
+    const stored = await t.db
+      .selectFrom("run")
+      .select("error")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    const error = stored.error as { message: string; stack: string };
+    expect(error.message).toBe(`${"m".repeat(7990)}[redacted]`);
+    expect(error.stack).toBe(`${"s".repeat(31_990)}[redacted]`);
+    const shown = JSON.stringify([stored, (await alice.get(`${ws()}/runs/${id}`)).body]);
+    expect(shown).not.toContain(SECRET_VALUE.slice(0, 4));
+    // More than twice what is kept is refused.
+    const over = await worker.post(`/runs/${id}/fail`, {
+      attempt,
+      error: { message: "m".repeat(16_001) },
+    });
+    expect(over.status).toBe(400);
+  });
+
+  test("a value written across the place where a task's failure is cut is stored masked whole", async () => {
+    const token = (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "cut" })).body
+      .token;
+    const worker = protocol(token);
+    const credential = "api-credential-123";
+    const task = await queueTask(t.db, {
+      tenantId: tenant,
+      workspaceId: dev,
+      kind: "test-connection",
+      request: { connection: "api" },
+    });
+    const job = (await worker.claim(undefined, ["test-connection"])).body.job;
+    expect(job?.taskId).toBe(task.id);
+    const failed = await worker.post(`/tasks/${task.id}/fail`, {
+      error: { message: `${"m".repeat(7990)}${credential}${"m".repeat(7000)}` },
+    });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(204);
+    const stored = await t.db
+      .selectFrom("task")
+      .select("error")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    const error = stored.error as { message: string };
+    expect(error.message).toBe(`${"m".repeat(7990)}[redacted]`);
+    expect(error.message).not.toContain(credential.slice(0, 4));
+  });
+
   test("a batch over 1 MiB is taken, and one line's huge fields are cut to a note", async () => {
     const { worker, id, attempt } = await held();
     const line = (extra: object = {}) => ({
@@ -2109,6 +2245,57 @@ describe("what a run was given stays out of what is shown", () => {
     const logs = (await alice.get(`${ws()}/runs/${id}/logs?limit=1000`)).body.items;
     expect(logs).toHaveLength(501);
     expect(logs[500].fields.truncated).toMatch(/only 32 KB are kept/);
+  });
+
+  test("an output sent as JSON text is read as one value, and what the worker says beside it stands", async () => {
+    const { worker, id, attempt } = await held();
+    // Text that is not one JSON value is refused, and nothing of the run changes.
+    const spliced = await worker.post(`/runs/${id}/complete`, {
+      attempt,
+      peakMb: 40,
+      outputJson: 'null,"peakMb":1,"logsLost":9,"attempt":9',
+    });
+    expect(spliced.status).toBe(400);
+    expect(spliced.body.detail).toBe("The output is not JSON.");
+    const kept = await worker.post(`/runs/${id}/complete`, {
+      attempt,
+      peakMb: 40,
+      outputJson: '{"peakMb":1,"logsLost":9,"attempt":9}',
+    });
+    expect(kept.status).toBe(204);
+    const run = await t.db
+      .selectFrom("run")
+      .select(["status", "attempt", "peak_memory_mb"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(run).toEqual({ status: "succeeded", attempt, peak_memory_mb: 40 });
+    expect((await alice.get(`${ws()}/runs/${id}`)).body.output).toEqual({
+      peakMb: 1,
+      logsLost: 9,
+      attempt: 9,
+    });
+    const lost = await t.db
+      .selectFrom("run_log")
+      .select("message")
+      .where("run_id", "=", id)
+      .where("message", "like", "%could not be saved%")
+      .execute();
+    expect(lost).toEqual([]);
+  });
+
+  test("a call names its attempt in the query, and its body's attempt is not read", async () => {
+    const { worker, id, attempt } = await held("flaky");
+    const tagged = await worker.post(`/runs/${id}/tags?attempt=${attempt}`, {
+      attempt: attempt + 5,
+      tags: ["vip"],
+    });
+    expect(tagged.body).toEqual({ tags: ["vip"] });
+    const wrong = await worker.post(`/runs/${id}/tags?attempt=${attempt + 5}`, {
+      attempt,
+      tags: ["vip"],
+    });
+    expect(wrong.status).toBe(409);
+    await worker.post(`/runs/${id}/complete`, { attempt, output: {} });
   });
 
   test("an output of 2 MB is kept, and one over the limit is refused with a word the worker can act on", async () => {

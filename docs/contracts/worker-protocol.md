@@ -1,6 +1,6 @@
 # Worker protocol
 
-Version 1. Last updated: 2026-11-14
+Version 1. Last updated: 2026-12-19
 
 This is one of the platform's two language-neutral contracts. The other is the manifest format in `schemas/`. A worker written in any language that follows this document can run a workspace's code. The control plane needs no change for it.
 
@@ -13,6 +13,7 @@ The machine-readable form of every route below is in the API description at `/ap
 - **Delivery is at-least-once.** A run may be attempted more than once, and two attempts can overlap for a moment after a worker is presumed lost. Code must be safe to run twice. Each run carries an idempotency key that is the same on every attempt.
 - **A run reaches what its script declared, and what its flow step handed it.** Added in 0.5.0. A step of a flow can hand its script connections, tables and events with `with`, when the script says in `node.takes` that it takes such things. Where a route below answers only for something the script declared, it answers for these too, for that run alone. A worker needs to do nothing for this.
 - **An attempt is identified by the run ID and an attempt number.** Every report names both. A report for an attempt that is no longer in progress is refused with 409 and changes nothing.
+- **A call that a script asks for names its attempt in the query.** Added in 0.14.0. Send `?attempt=N` on `events`, `data`, `files` and `tags`, and send the script's body as the script wrote it. The control plane reads the attempt in the query first. An `attempt` in the body is read only when the query has none, as an older worker sends it. A worker does not write its own values into text that a script made.
 
 ## Credentials
 
@@ -68,9 +69,13 @@ Response: `{"cancelled": false}` while the attempt is this worker's. `{"cancelle
 
 A worker that sends no heartbeat for 30 seconds loses the job. The job is then offered again, as the next attempt, if the run has attempts left.
 
+A worker that the control plane or a worker host starts is watched as well. When it ends, each run and task that it holds is failed at once with "Its worker stopped before this ended." If the run has attempts left, it is offered again. Added in 0.14.0.
+
 ### `POST /runs/{runId}/logs`
 
-Request: `attempt`, and `entries`: up to 500 of `{time, level, message, fields}`. `level` is `debug`, `info`, `warn` or `error`. Send logs in batches, not one request per line, and keep a batch under about 512 KB: a request may hold up to 4 MB, and an older control plane only 1 MiB. A line's `message` is cut at 8,000 characters and its `fields` at 32 KB (a note replaces fields over it). Before this limit was stated, a line or a batch over 1 MiB was answered 413: a worker that gets 413 should send the batch again in smaller parts, and drop a single line that is still refused, counting it in `logsLost`, so that one line never holds back the lines after it. The control plane masks the values a run was given, and secret-looking fields, in what it stores.
+Request: `attempt`, and `entries`: up to 500 of `{time, level, message, fields}`. `level` is `debug`, `info`, `warn` or `error`. Send logs in batches, not one request per line, and keep a batch under about 512 KB: a request may hold up to 4 MB, and an older control plane only 1 MiB. A line's `message` is cut at 8,000 characters and its `fields` at 32 KB (a note replaces fields over it). Before this limit was stated, a line or a batch over 1 MiB was answered 413: a worker that gets 413 should send the batch again in smaller parts, send a single line that is still refused again with its `message` cut to 16,000 characters and large `fields` replaced by a note, and drop it only if that is refused too, counting it in `logsLost`, so that one line never holds back the lines after it. A worker should cut a line's `message` well below the body limit before it sends it: a line at the limit, in its JSON envelope, is over it. The control plane masks the values a run was given, and secret-looking fields, in what it stores. It masks a message before it cuts it. A worker that cuts a message sends more than 8,000 characters of it, so that a value written across the 8,000th character is whole when it is masked. A line cut to 8,000 characters can keep the first part of such a value, not masked.
+
+The reference worker keeps 64 KB of a line's message: more than the control plane keeps, so a value written across the 8,000th character is still whole when the control plane masks it, and little enough that a batch of about 512 KB and one line more stays far under the 4 MB limit. It sends lines when 512 KB of them wait, and at each heartbeat. It keeps 16 MB of lines that wait to be sent. Past that, the oldest lines go first, and it counts them in `logsLost`.
 
 ### `GET /runs/{runId}/secrets/{name}?attempt=N`
 
@@ -102,7 +107,7 @@ A worker that predates these routes still runs every script that does not use a 
 
 Publishes an event on behalf of the running script.
 
-Request: `attempt`, `event` (the event's name), `payload`.
+Request: `?attempt=N` in the query, then `event` (the event's name) and `payload`.
 
 Response: `{"eventId", "started"}`, where `started` is how many subscribers were started. The event is stored and its subscribers are started before the response is sent.
 
@@ -118,7 +123,7 @@ Request:
 
 | Field | Meaning |
 | --- | --- |
-| `attempt` | As everywhere |
+| `attempt` | In the query, `?attempt=N`, as for every call a script asks for. An older worker sends it here |
 | `table` | The table's path. For an external source, the table's name there |
 | `source` | Optional. The path of an external data source. Without it, `table` is a workspace table |
 | `op` | `find`, `get`, `insert`, `update`, `delete` or `aggregate` |
@@ -146,7 +151,7 @@ Answers only for a table or a source the script declared in its manifest, and 40
 
 Stores a file in the workspace.
 
-Request: `attempt`, `name`, `base64` (the bytes), and optionally `contentType`. At most 25 MB.
+Request: `?attempt=N` in the query, then `name`, `base64` (the bytes), and optionally `contentType`. At most 25 MB.
 
 Response: the stored file: `{"id", "name", "contentType", "sizeBytes", "createdAt"}`. The `id` is what a `file` column holds.
 
@@ -160,15 +165,15 @@ The data and file routes were added after version 1 was published. A worker that
 
 Labels the run, and its flow run when it is a step of one, so it can be found by them.
 
-Request: `attempt`, `tags`: up to 10 strings of `a-z`, `0-9` and `_.:-`, at most 64 characters each. Response: `{"tags"}`, every tag the run now has; a run keeps at most 10. A bad tag is answered 400 with the tag named.
+Request: `?attempt=N` in the query, and `tags`: up to 10 strings of `a-z`, `0-9` and `_.:-`, at most 64 characters each. Response: `{"tags"}`, every tag the run now has; a run keeps at most 10. A bad tag is answered 400 with the tag named.
 
 ### `POST /runs/{runId}/complete`
 
-Request: `attempt`, `output`, and optionally `logsLost`: how many log lines the worker held but could not deliver. A control plane that predates it ignores it. The run's log then says how many are missing. The run succeeds. The output may be up to 10 MB as JSON; one over it is answered 413, so a worker checks first and reports `fail` with the words "The output is larger than 10 MB". 409 means the attempt was no longer in progress and the output was not recorded.
+Request: `attempt`, `outputJson`, and optionally `logsLost`: how many log lines the worker held but could not deliver. A control plane that predates it ignores it. The run's log then says how many are missing. The run succeeds. `outputJson` is the output as JSON text, in one string: the text that the script's process made, which the worker does not read. Text that is not one JSON value is answered 400 "The output is not JSON." A worker older than 0.14.0 sends `output`, the value itself, and that still works. The output may be up to 10 MB as JSON; one over it is answered 413, so a worker checks first and reports `fail` with the words "The output is larger than 10 MB". 409 means the attempt was no longer in progress and the output was not recorded.
 
 ### `POST /runs/{runId}/fail`
 
-Request: `attempt`, `error`: `{message, stack}`, optionally `retry`, and optionally `logsLost`, as for `complete`. `retry: false` says that running the script again would repeat work it already did (its output was too large to report): the run fails now, whatever attempts it has left. A control plane that predates it ignores it and retries as the script says; a worker that omits it is retried as before.
+Request: `attempt`, `error`: `{message, stack}`, optionally `retry`, and optionally `logsLost`, as for `complete`. The control plane takes a `message` of up to 16,000 characters and a `stack` of up to 64,000. It masks the values the run was given in each. Then it keeps 8,000 characters of the message and 32,000 of the stack. Send up to 16,000 and 64,000: a value written across the place where the control plane cuts is then whole when it is masked. Since 0.14.0. A control plane older than that answers 400 to more than 8,000 and 32,000, and an older worker sends no more than that. `retry: false` says that running the script again would repeat work it already did (its output was too large to report): the run fails now, whatever attempts it has left. A control plane that predates it ignores it and retries as the script says; a worker that omits it is retried as before.
 
 Response: `{"final": false}` when the run will be retried, `{"final": true}` when it has no attempts left.
 
@@ -206,11 +211,11 @@ For `deliver` and `test-connection`: the connection the task names, as for a run
 
 ### `POST /tasks/{taskId}/complete`
 
-Request: `result`, JSON of at most 256 KB in the shape its kind gives. 409 means the task was no longer in progress.
+Request: `resultJson`, the result as JSON text in one string, of at most 256 KB in the shape its kind gives. A worker older than 0.14.0 sends `result`, the value itself, and that still works. 409 means the task was no longer in progress.
 
 ### `POST /tasks/{taskId}/fail`
 
-Request: `error`: `{message}`.
+Request: `error`: `{message}`. As for a run, the control plane takes a `message` of up to 16,000 characters, masks the values the task was given, and keeps 8,000 characters. Send up to 16,000. Since 0.14.0. A control plane older than that answers 400 to more than 8,000.
 
 ## What a worker must do
 
@@ -218,8 +223,9 @@ Request: `error`: `{message}`.
 2. Get the bundle for the job, by digest, from its cache or the control plane.
 3. Start sending heartbeats.
 4. Run the script named by `script.entry` with `input`, giving it a way to read its declared secrets, variables and connections, a logger, the run's details, and a signal that fires on cancellation or when `timeoutSeconds` has passed. A script that does not stop when the signal fires must be stopped anyway: the reference worker runs each attempt in a process of its own, ends it a few seconds after the signal, and never gives that process the worker credential.
-5. Send any remaining logs, then report `complete` or `fail`. Keep lines that could not be sent and try them again; report any that are finally given up as `logsLost`.
-6. On `cancelled: true` or a 409, stop and report nothing.
+5. Make the calls that the script asks for. The reference worker has 16 calls of one script in progress at most. With 16 in progress, it reads nothing more from the script's process until one ends, so the next call waits in that process.
+6. Send any remaining logs, then report `complete` or `fail`. Keep lines that could not be sent and try them again; report any that are finally given up as `logsLost`.
+7. On `cancelled: true` or a 409, stop and report nothing.
 
 A worker that takes tasks does the same for a task job, with the task's routes. A worker that knows no task kinds sends no `kinds`, and is never given one.
 

@@ -366,6 +366,10 @@ export class WidgetRegistry {
   readonly #versions = new Map<string, DeployedWidgetVersion[]>();
   /** Tenant widgets the repository no longer defines: drawn where placed, never offered. */
   readonly #retired = new Set<string>();
+  /** Deployed widgets, or versions of them, that are not used, and why: by type, and by `type@version`. */
+  readonly #unusable = new Map<string, string>();
+  /** Deployed widgets left out whole, as their type is not a tenant's: why, for each. */
+  readonly #refused: string[] = [];
 
   constructor(definitions: Iterable<WidgetDefinition> = []) {
     for (const definition of definitions) this.add(definition);
@@ -389,15 +393,35 @@ export class WidgetRegistry {
     const next = new WidgetRegistry(this.#byType.values());
     for (const [type, versions] of this.#versions) next.#versions.set(type, versions);
     for (const type of this.#retired) next.#retired.add(type);
+    for (const [key, why] of this.#unusable) next.#unusable.set(key, why);
+    next.#refused.push(...this.#refused);
     for (const widget of deployed) {
-      if (WidgetRegistry.packOf(widget.type) !== TENANT_PACK) {
-        throw new Error(`${widget.type} is not a tenant widget: those are "${TENANT_PACK}/<name>"`);
+      if (WidgetRegistry.packOf(widget.type) !== TENANT_PACK || next.#byType.has(widget.type)) {
+        // Left out, and said: the platform's widget of that type, if any, stays as it is.
+        next.#refused.push(
+          `"${widget.type}" is not used: a widget of your own is "${TENANT_PACK}/<name>", deployed once`,
+        );
+        continue;
       }
-      const versions = [...widget.versions].sort((a, b) => compareVersions(a.version, b.version));
+      // A version is drawn and checked as the widget it was deployed as, and as no other.
+      const versions: DeployedWidgetVersion[] = [];
+      for (const one of [...widget.versions].sort((a, b) =>
+        compareVersions(a.version, b.version),
+      )) {
+        if (one.definition?.type === widget.type) versions.push(one);
+        else
+          next.#unusable.set(
+            `${widget.type}@${one.version}`,
+            `version ${one.version} of "${widget.type}" was deployed as another widget's type, so it is not used`,
+          );
+      }
       // A widget the repository dropped keeps its versions for the pages that place them, and is no longer offered.
       const current =
         versions.find((one) => one.version === widget.current) ?? versions[versions.length - 1];
-      if (!current) throw new Error(`${widget.type} has no deployed version`);
+      if (!current) {
+        next.#unusable.set(widget.type, `"${widget.type}" has no version that can be used`);
+        continue;
+      }
       next.add(current.definition);
       next.#versions.set(widget.type, versions);
       if (widget.current === null) next.#retired.add(widget.type);
@@ -412,6 +436,22 @@ export class WidgetRegistry {
       if (versions) return versions.find((one) => one.version === version)?.definition;
     }
     return this.#byType.get(type);
+  }
+
+  /**
+   * Why a deployed widget, or the version of it a page names, is not used: a definition whose
+   * type is not the type it was deployed as is left out, said here, never thrown.
+   */
+  unusable(type: string, version?: string): string | undefined {
+    return (
+      (version !== undefined ? this.#unusable.get(`${type}@${version}`) : undefined) ??
+      this.#unusable.get(type)
+    );
+  }
+
+  /** The deployed widgets left out whole, and why. */
+  refused(): readonly string[] {
+    return this.#refused;
   }
 
   /** The versions of a tenant's widget that are deployed, oldest first; none for a platform widget. */
@@ -693,9 +733,7 @@ export interface ViewSize {
 
 /** What raising an event gives. Checked by the host against the event's declaration. */
 export type EventPayload =
-  | { record: string }
-  | { group: Readonly<Record<string, unknown>> }
-  | Record<string, never>;
+  { record: string } | { group: Readonly<Record<string, unknown>> } | Record<string, never>;
 
 /**
  * How running an action went. `fields` says what was wrong with what was typed,

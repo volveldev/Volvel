@@ -241,6 +241,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # jscpd's count of copied code (scripts/duplication.json) may only go down.
+      - name: Duplicated code is not more than the baseline
+        run: node scripts/duplication.mjs check
       # Volvel's own rules (scripts/opengrep/), with the pinned Opengrep checked against its SHA-256.
       - name: Opengrep holds the repository's rules
         run: |
@@ -250,13 +253,17 @@ jobs:
         if: ${{ !cancelled() && hashFiles('opengrep.sarif') != '' }}
         # A pull request from a fork, or Dependabot's, has no token that may write them.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: opengrep.sarif
           category: opengrep
       - name: Every test file is in exactly one unit shard
         run: node scripts/unit-shards.mjs check "${UNIT_SHARDS}"
       - run: pnpm build
+      # knip's unused files, exports and dependencies (scripts/unused.json) may only go down. After the
+      # build: the docs' generators and the fuzz targets import other packages' built files.
+      - name: No new unused files, exports or dependencies
+        run: node scripts/unused.mjs check
       - run: pnpm typecheck
       # What `pnpm check:schemas` does, without building a second time.
       - name: The schemas are up to date
@@ -484,6 +491,132 @@ jobs:
         run: |
           docker compose -f deploy/compose/compose.yaml ps --status running worker-host | grep -q worker-host
           docker compose -f deploy/compose/compose.yaml logs worker-host | grep -q "worker host started"
+      # On the real kernel, with the host's rules loaded, as two of the workers' users: 10255 serves
+      # on every address of the worker host, over TCP and UDP, as a script may, and 10256 is another
+      # tenant's worker.
+      - name: A worker reaches the name servers on port 53 alone, and no other worker's sockets
+        run: |
+          wh() { docker compose -f deploy/compose/compose.yaml exec -T "$@"; }
+          wh --user 10255:10255 worker-host node -e '
+            const port = 4455;
+            require("node:net").createServer((s) => s.end("served\n")).listen(port);
+            for (const type of ["udp4", "udp6"]) {
+              const u = require("node:dgram").createSocket({ type, ipv6Only: type === "udp6" });
+              u.on("error", () => {});
+              u.on("message", (m) => console.log("received " + m));
+              u.bind(port);
+            }
+            setTimeout(() => process.exit(0), 60000);' > listener.log 2>&1 &
+          # Before a refusal counts, the listener is up, and reached by what the rules do not hold.
+          listening() { wh worker-host sh -c "cat /proc/net/tcp /proc/net/tcp6 | grep -q ':1167 .* 0A '"; }
+          for i in $(seq 1 20); do listening && break; sleep 0.5; done
+          listening
+          wh worker-host node -e 'const s = require("node:dgram").createSocket("udp4"); s.send("control", 4455, "127.0.0.1", () => s.close())'
+          wh --user 10256:10256 worker-host node - <<'EOF'
+          const net = require("node:net");
+          const dgram = require("node:dgram");
+          const fs = require("node:fs");
+          const { networkInterfaces } = require("node:os");
+          const servers = fs.readFileSync("/etc/resolv.conf", "utf8").match(/^nameserver\s+\S+/gm).map((l) => l.split(/\s+/)[1]);
+          const own = Object.values(networkInterfaces()).flat().map((a) => a.address);
+          // This machine's broadcast addresses, as its routing table lists them.
+          const broadcast = [...fs.readFileSync("/proc/net/fib_trie", "utf8").matchAll(/\|-- (\S+)\n\s+\/32 link BROADCAST/g)].map((m) => m[1]);
+          const reach = (host, localAddress) => new Promise((done) => {
+            const s = net.connect({ host, port: 4455, ...(localAddress ? { localAddress } : {}) });
+            s.setTimeout(2000, () => { s.destroy(); done(false); });
+            s.on("data", () => { s.destroy(); done(true); });
+            s.on("error", () => done(false));
+          });
+          const send = (host) => new Promise((done) => {
+            const s = dgram.createSocket(host.includes(":") ? "udp6" : "udp4");
+            s.on("error", () => { s.close(); done(); });
+            s.bind(0, () => {
+              try { s.setBroadcast(true); } catch {}
+              s.send("from another worker", 4455, host, () => { s.close(); done(); });
+            });
+          });
+          (async () => {
+            let failed = false;
+            for (const host of new Set(["127.0.0.1", "::1", ...servers, ...own])) {
+              for (const from of host === "127.0.0.11" ? [undefined, host] : [undefined]) {
+                if (await reach(host, from)) { console.error(`another worker's socket answered at ${host}`); failed = true; }
+              }
+            }
+            const ipv6 = Object.entries(networkInterfaces()).find(([name, a]) => name !== "lo" && a.some((x) => x.family === "IPv6"));
+            const targets = ["127.0.0.1", ...own.filter((a) => !a.startsWith("fe80")), ...broadcast, "255.255.255.255", "224.0.0.1", ...(ipv6 ? [`ff02::1%${ipv6[0]}`] : [])];
+            for (const host of targets) await send(host);
+            console.log(`sent to ${targets.join(", ")}`);
+            const { address } = await require("node:dns").promises.lookup("control-plane");
+            console.log(`control-plane is ${address}, looked up through ${servers.join(", ")}`);
+            process.exit(failed ? 1 : 0);
+          })();
+          EOF
+          sleep 1
+          cat listener.log
+          grep -q "received control" listener.log
+          if grep -q "from another worker" listener.log; then echo "Another worker's datagram arrived."; exit 1; fi
+      - name: No place every user may write is left open to workers, and no unix socket or System V IPC
+        run: |
+          wh() { docker compose -f deploy/compose/compose.yaml exec -T "$@"; }
+          open="$(wh worker-host find / \( -path /proc -o -path /sys \) -prune -o -perm -0002 ! -type l ! -type c ! -type b -print)"
+          test -z "$open" || { echo "Every user may write: $open"; exit 1; }
+          writable="$(wh --user 10256:10256 worker-host find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print 2>/dev/null || true)"
+          test -z "$writable" || { echo "A worker's user may write: $writable"; exit 1; }
+          # Every worker is started through volvel-confine, which the host checked at start.
+          docker compose -f deploy/compose/compose.yaml logs worker-host | grep -q "workers are confined"
+          wh --user 10256:10256 worker-host volvel-confine node -e '
+            require("node:net").createServer().listen("\0volvel-ci").on("error", (e) => { console.log("abstract " + e.code); process.exit(e.code === "EACCES" ? 0 : 1); }).on("listening", () => process.exit(1));'
+          if wh --user 10256:10256 worker-host volvel-confine ipcmk -M 4096; then exit 1; fi
+          # A unix socket made through io_uring, without socket(): refused with io_uring itself.
+          cat > uring.c <<'EOF'
+          #include <linux/io_uring.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/mman.h>
+          #include <sys/socket.h>
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          int main(void) {
+            struct io_uring_params p;
+            memset(&p, 0, sizeof p);
+            int ring = syscall(__NR_io_uring_setup, 4, &p);
+            if (ring < 0) { perror("io_uring_setup"); return 1; }
+            char *sq = mmap(0, p.sq_off.array + p.sq_entries * sizeof(unsigned), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring, IORING_OFF_SQ_RING);
+            char *cq = mmap(0, p.cq_off.cqes + p.cq_entries * sizeof(struct io_uring_cqe), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring, IORING_OFF_CQ_RING);
+            struct io_uring_sqe *sqe = mmap(0, p.sq_entries * sizeof *sqe, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring, IORING_OFF_SQES);
+            unsigned *tail = (unsigned *)(sq + p.sq_off.tail), *mask = (unsigned *)(sq + p.sq_off.ring_mask);
+            memset(sqe, 0, sizeof *sqe);
+            sqe->opcode = IORING_OP_SOCKET; sqe->fd = AF_UNIX; sqe->off = SOCK_STREAM;
+            ((unsigned *)(sq + p.sq_off.array))[*tail & *mask] = 0;
+            __atomic_store_n(tail, *tail + 1, __ATOMIC_RELEASE);
+            if (syscall(__NR_io_uring_enter, ring, 1, 1, IORING_ENTER_GETEVENTS, NULL, 0) < 0) { perror("io_uring_enter"); return 1; }
+            int fd = ((struct io_uring_cqe *)(cq + p.cq_off.cqes))[*(unsigned *)(cq + p.cq_off.head) & *(unsigned *)(cq + p.cq_off.ring_mask)].res;
+            printf("IORING_OP_SOCKET: %s\n", fd < 0 ? strerror(-fd) : "a unix socket");
+            return fd < 0;
+          }
+          EOF
+          gcc -O2 -static -o uring uring.c
+          wh worker-host sh -c 'cat > /tmp/uring && chmod 755 /tmp/uring' < uring
+          # Refused by volvel-confine itself (ENOSYS), not only by Docker's profile (EPERM): on Fly no
+          # profile runs.
+          uring="$(wh --user 10256:10256 worker-host volvel-confine /tmp/uring 2>&1 || true)"
+          echo "$uring"
+          echo "$uring" | grep -q "io_uring_setup: Function not implemented"
+          wh worker-host rm -f /tmp/uring
+          # And the container's own limits: no System V segment can be made at all, nor a low port taken.
+          if wh --user 10256:10256 worker-host ipcmk -M 4096; then exit 1; fi
+          if wh --user 10256:10256 worker-host node -e '
+            require("node:net").createServer().listen(53).on("listening", () => process.exit(0)).on("error", () => process.exit(1))'; then
+            echo "A worker's user took port 53."; exit 1
+          fi
+          # What a worker's user leaves that outlives its process is gone when the user is handed on.
+          wh -d --user 10254:10254 worker-host node -e 'setInterval(() => {}, 1000)'
+          sleep 1
+          wh worker-host node --input-type=module -e '
+            const { sweepUser, processesOf } = await import("/app/node_modules/@volvel/worker/dist/sweep.js");
+            const swept = sweepUser({ uid: 10254, gid: 10254 });
+            console.log(JSON.stringify(swept));
+            if (processesOf(10254).length || !swept.killed) process.exit(1);'
       - name: The console is served, and the bootstrap admin can sign in
         run: |
           curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="app">'

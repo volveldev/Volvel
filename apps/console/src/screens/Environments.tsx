@@ -866,7 +866,7 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             autoComplete="new-password"
             onChange={setPassphrase}
             error={tooShort ? "Use at least 12 characters." : undefined}
-            hint="At least 12 characters. It protects every secret in the file, and the password of each member who belongs to this tenant alone. It is not stored: without it they cannot be read. Pass it on separately from the file."
+            hint="At least 12 characters. The passphrase protects the tenant's secrets, and the password of each member who belongs to this tenant alone. Volvel does not keep the passphrase. Without it, nobody can read those secrets and passwords. Pass it on separately from the file."
           />
           <TextField
             label="Passphrase again"
@@ -906,11 +906,14 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             </Button>
           </div>
           <p className="m-0 text-body-sm text-ink-muted">
-            The passphrase protects the secrets and members' passwords in the file. A member who
-            also belongs to another tenant, or runs the instance, is exported without a password.
-            The rest of the file, rows and files included, can be read by anyone who has the file,
-            so keep it somewhere safe. For a large tenant, use the command line instead:{" "}
-            <Code>{"volvel tenant export"}</Code>.
+            The passphrase protects the tenant's secrets and members' passwords in the file. A
+            member who also belongs to another tenant, or runs the instance, is exported without a
+            password. Anyone who has the file can read the rest of the file, rows and files
+            included. A tenant's own script or flow can return a value, pass it between steps or
+            write it into a file. The export holds that value as given, in plain text, even if it is
+            a secret. Volvel masks the secret where it shows the value. Keep the file somewhere
+            safe. For a large tenant, use the command line instead:{" "}
+            <Code nowrap>{"volvel tenant export"}</Code>.
           </p>
         </form>
       </Can>
@@ -1725,7 +1728,7 @@ export function TenantImport() {
             </div>
             <p className="m-0 text-body-sm text-ink-muted">
               The export must come from an instance at the same version as this one. For a large
-              file, use the command line: <Code>{"volvel tenant import <file>"}</Code>.
+              file, use the command line: <Code nowrap>{"volvel tenant import <file>"}</Code>.
             </p>
           </form>
         </div>

@@ -74,6 +74,8 @@ export const ALLOWED = {
     "packages/cli/src/convert.ts": 1,
     // The worker host starts workers, each as a user of its own, and ends what they leave.
     "packages/worker/src/host.ts": 1,
+    // And runs volvel-confine --check at start, so that no worker starts without its limits.
+    "packages/worker/src/host-bin.ts": 1,
     "packages/worker/src/sweep.ts": 1,
     // And loads the per-user nftables sets that open a tenant's data sources to its worker (decision 0018).
     "packages/worker/src/reach.ts": 1,

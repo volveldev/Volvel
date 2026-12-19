@@ -11,4 +11,4 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Passphrase env | `packages/cli/src/example.test.ts:565` | second agent, code, 2026-11-23 | holds |
 | File not encrypted | `docs/contracts/tenant-export.md:62` | second agent, code, 2026-11-23 | holds |
 | notCarried | `docs/contracts/tenant-export.md:128` | second agent, code, 2026-11-23 | holds |
-| volvel tenant export prints Exported <slug> to <file> and what history holds; short passphrase and unset variable refused with the page's words; --history; the archive lists key.json, members, platform/, manifest.json last | `packages/cli/src/cli.ts:836` | second agent, run, 2026-11-23 | holds (CLI from this tree) |
+| volvel tenant export prints Exported <slug> to <file> (<size>, <speed>/s), what history holds and the closing lines the page gives; short passphrase and unset variable refused with the page's words; --history; the archive lists key.json, members, platform/, manifest.json last | `packages/cli/src/cli.ts:836` | second agent, run, 2026-11-23 | holds (CLI from this tree) |

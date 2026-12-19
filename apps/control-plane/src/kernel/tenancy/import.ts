@@ -9,6 +9,7 @@ import {
   type ModelBody,
   storedTablePolicySchema,
   validateJson,
+  withRepositorySource,
 } from "@volvel/manifest";
 import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
@@ -519,9 +520,19 @@ function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
   } catch {
     return false;
   }
-  if (validateJson(Bundle, bundle, "/body", true).length > 0) return false;
+  if (!Array.isArray(bundle?.manifests)) return false;
   if (bundleDigest(bundle) !== bundle.digest || bundle.digest !== digest) return false;
-  return upgradeBundle(bundle).manifests.every(
+  // A resource's file stored before it had to be one a build finds is left out, and the resource
+  // is the console's file, rather than the archive being refused. The rest is held to the shape
+  // an upload is before anything reads it.
+  const sources = {
+    ...bundle,
+    manifests: bundle.manifests.map((manifest) =>
+      manifest?.source ? withRepositorySource(manifest) : manifest,
+    ),
+  };
+  if (validateJson(Bundle, sources, "/body", true).length > 0) return false;
+  return upgradeBundle(sources).manifests.every(
     (manifest) =>
       (manifest.kind !== "table" && manifest.kind !== MODEL_KIND) ||
       kernel.kinds.validateManifest(manifest).ok,
@@ -1250,6 +1261,15 @@ export async function importTenant(
         .updateTable("tenant_assistant")
         .set({ enabled: false })
         .where("tenant_id", "=", tenantId)
+        .execute();
+
+      // A change the assistant proposed that waits is not done here: the reply it would go on with
+      // was made with reasoning the export leaves out, which a provider needs to go on.
+      await trx
+        .updateTable("assistant_action")
+        .set({ status: "expired", decided_at: new Date() })
+        .where("tenant_id", "=", tenantId)
+        .where("status", "=", "pending")
         .execute();
 
       // A provider was told the addresses of the instance the tenant came from, and a

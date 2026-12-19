@@ -24,6 +24,7 @@ import { checkedConnect, checkedConnector, checkedSocket } from "@volvel/manifes
 import type { Db, Trx } from "../audit.js";
 import { checkHost, egressCheck } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
+import { checkConfigShape } from "../execution/json-walk.js";
 import { openRow, sealRow } from "../execution/sealed.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
@@ -90,6 +91,7 @@ export async function bindSource(
    */
   reaching: { reach?: SourceReach | undefined; pool?: string | null | undefined } = {},
 ): Promise<{ created: boolean; credentialDropped: boolean; reachChanged: boolean }> {
+  checkConfigShape(config);
   const existing = await trx
     .selectFrom("data_source_binding")
     .select(["id", "credential", "config", "connector", "reach", "pool"])

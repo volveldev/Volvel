@@ -1,0 +1,107 @@
+// What knip reads to find unused files, exports and dependencies (scripts/unused.mjs, #438).
+// Each workspace names its entry points: the files that something outside its imports starts
+// from. An export of an entry is never reported, so a published package's public exports are
+// entries here, not lines in the baseline. Everything knip cannot see is ignored below with why.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/**/*.mjs",
+        "e2e/**/*.{spec,setup,suite}.ts",
+        // Copied into a tenant repository by widget-frame.spec.ts, and built there.
+        "e2e/widget-frame-fixture/**/*.ts"
+      ],
+      "project": ["scripts/**/*.mjs", "e2e/**/*.{ts,mjs}", "*.{ts,mjs}"],
+      "vitest": { "config": ["vitest.config.ts"] },
+      "playwright": { "config": ["e2e/playwright.config.ts"] },
+      "ignoreDependencies": [
+        // scripts/fuzz/run.mjs finds Jazzer's binary through its package.json, by name.
+        "@jazzer.js/core",
+        // scripts/duplication.mjs runs node_modules/.bin/jscpd by its path.
+        "jscpd",
+        // Only a type in a JSDoc comment of stryker.config.mjs; it comes with @stryker-mutator/core.
+        "@stryker-mutator/api",
+        // e2e/scenes/instance.ts loads it from packages/db, which lists it.
+        "pg",
+        // The `$schema` of .changeset/config.json; it comes with @changesets/cli.
+        "@changesets/config"
+      ],
+      "ignoreBinaries": [
+        // Run by tests that make a certificate; installed on every runner and in the image.
+        "openssl"
+      ]
+    },
+    "apps/control-plane": {
+      "entry": ["src/main.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "apps/console": {
+      "entry": ["src/main.tsx"],
+      "project": ["src/**/*.{ts,tsx,css}", "*.mjs"],
+      "ignoreDependencies": [
+        // vite.config.ts reads its built pages from packages/docs/dist; listed so pnpm builds it first.
+        "@volvel/docs",
+        // Read by `@import "tailwindcss"` in the CSS, through @tailwindcss/vite.
+        "tailwindcss"
+      ]
+    },
+    "packages/cli": {
+      "project": ["src/**/*.ts", "*.mjs"],
+      "ignoreDependencies": [
+        // Its tests build and check the example; listed so pnpm installs what it needs.
+        "@volvel/example-acme",
+        // bundle.mjs copies the parser's WebAssembly file, found from packages/sql, which lists them.
+        "libpg-query",
+        "pgsql-parser"
+      ]
+    },
+    "packages/docs": {
+      "entry": ["*.mjs", "generators/*.mjs"],
+      "project": ["*.mjs", "generators/*.mjs", "src/**/*.ts"]
+    },
+    "packages/screens": {
+      "entry": ["runtime/*.{ts,tsx}"],
+      "project": ["src/**/*.{ts,tsx,css}", "runtime/**/*.{ts,tsx,css}"],
+      "ignoreDependencies": [
+        // Read by `@import "tailwindcss"` in the runtime's CSS, through @tailwindcss/vite.
+        "tailwindcss"
+      ]
+    },
+    "packages/manifest": {
+      "entry": ["src/emit-cli.ts"]
+    },
+    "packages/ui": {
+      "ignoreDependencies": [
+        // tokens.css is read by the Tailwind of the app that imports it (the console, a tenant's app).
+        "tailwindcss"
+      ]
+    },
+    "packages/worker": {
+      // Compiled by tsc, never run: it checks each define* takes every field of its kind.
+      "entry": ["src/**/*.types.ts"],
+      "ignoreBinaries": [
+        // The firewall of a worker's host (reach.ts), installed on the host, not by npm.
+        "nft",
+        // Removes a worker's user's System V objects (sweep.ts): util-linux, in the image.
+        "ipcrm",
+        // Builds volvel-confine for the tests that run it, as the image's build does; on every runner.
+        "cc"
+      ]
+    },
+    "packages/*": {},
+    "examples/*": {
+      // A tenant repository: volvel.yaml and the CLI name its files, not imports.
+      "entry": ["**/*.{ts,tsx,mjs,js}"],
+      "ignoreDependencies": [
+        // The CLI loads them from the tenant repository to build its apps (packages/cli/src/apps.ts).
+        "vite",
+        "@vitejs/plugin-react",
+        "@tailwindcss/vite",
+        "tailwindcss"
+      ]
+    }
+  },
+  // Tests run the root's TypeScript compiler by its path, node_modules/.bin/tsc.
+  "ignoreDependencies": ["tsc"]
+}

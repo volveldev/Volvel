@@ -124,14 +124,60 @@ export async function claimManagedSlot(kernel: Kernel, tenantId: string) {
   });
 }
 
-/** A managed worker exited: its credential is of no further use. */
+/**
+ * A managed worker exited: its credential is of no further use, and what it held is ended now,
+ * not when its heartbeat runs out. A run is failed, and tried again as its script says; a task
+ * is failed.
+ */
 export async function endManagedSlot(kernel: Kernel, credentialId: string) {
-  return kernel.db
+  const revoked = await kernel.db
     .updateTable("worker_credential")
     .set({ revoked_at: new Date() })
     .where("id", "=", credentialId)
     .where("managed", "=", true)
     .executeTakeFirst();
+  if (Number(revoked.numUpdatedRows) > 0) await endWorkHeldBy(kernel, credentialId);
+  return revoked;
+}
+
+/** The words a run or task gets when its worker ended before it. */
+const WORKER_ENDED = "Its worker stopped before this ended.";
+
+/** Fails every run and task that a worker of this credential holds: that worker has ended. */
+async function endWorkHeldBy(kernel: Kernel, credentialId: string) {
+  const { failRun } = await import("./runs.js");
+  const { endTask } = await import("./tasks.js");
+  const held = (table: "run" | "task") =>
+    kernel.db
+      .selectFrom(table)
+      .innerJoin("worker", "worker.id", `${table}.worker_id`)
+      .innerJoin("worker_credential", "worker_credential.id", "worker.credential_id")
+      .select([
+        `${table}.id as id`,
+        `${table}.attempt as attempt`,
+        "worker_credential.tenant_id as tenantId",
+        "worker_credential.pool as pool",
+      ])
+      .where("worker.credential_id", "=", credentialId)
+      .where(`${table}.status`, "=", "running")
+      .execute();
+  for (const run of await held("run")) {
+    const scope = { credentialId, tenantId: run.tenantId, workspaceId: null, pool: run.pool };
+    await failRun(kernel, scope, run.id, run.attempt, { message: WORKER_ENDED }).catch((error) =>
+      kernel.log.warn(
+        { err: error, runId: run.id },
+        "a run of a worker that ended could not be failed",
+      ),
+    );
+  }
+  for (const task of await held("task")) {
+    await endTask(kernel, undefined, task.id, { error: { message: WORKER_ENDED } }).catch((error) =>
+      kernel.log.warn(
+        { err: error, taskId: task.id },
+        "a task of a worker that ended could not be failed",
+      ),
+    );
+  }
 }
 
 /**
@@ -333,14 +379,21 @@ export class WorkerSupervisor {
     const credential = await claimManagedSlot(this.#kernel, tenantId);
     if (!credential) return;
     const user = this.#options.user;
+    const own = (await this.mode()) === "isolated" && user && user !== "same" ? user : undefined;
+    // A control plane that runs as root starts the worker as root, and the worker becomes its
+    // user itself once it has read its credential (VOLVEL_WORKER_USER, in the worker's bin.ts),
+    // as a worker host does. On node-cp, which may switch users but is not root, the worker is
+    // started as its user (decision 0033 §6).
+    const asRoot = own !== undefined && process.getuid?.() === 0;
     let child: ChildProcess;
     try {
       child = (this.#options.spawn ?? spawn)(this.#node, [this.#bin, "--token-stdin"], {
-        env: this.environment(),
+        env: {
+          ...this.environment(),
+          ...(asRoot ? { VOLVEL_WORKER_USER: `${own.uid}:${own.gid}` } : {}),
+        },
         stdio: ["pipe", "pipe", "pipe"],
-        ...((await this.mode()) === "isolated" && user && user !== "same"
-          ? { uid: user.uid, gid: user.gid }
-          : {}),
+        ...(own && !asRoot ? { uid: own.uid, gid: own.gid } : {}),
       });
     } catch (error) {
       // Node throws at once when it may not switch users. The credential made for this worker

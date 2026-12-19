@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { patternProblems, schemaCostProblems, schemaProblem } from "./pattern-guard.js";
-import { compiledSchemaCount, jsonSchemaProblem, validateJson } from "./registry.js";
+import { patternProblems, re2RegExp, schemaCostProblems, schemaProblem } from "./pattern-guard.js";
+import {
+  compiledSchemaCount,
+  jsonSchemaProblem,
+  TENANT_SCHEMA_OPTIONS,
+  tenantValidator,
+  validateJson,
+} from "./registry.js";
 
 /**
  * What "at once" is held to. A pattern that backtracks takes seconds to years on these texts, so
@@ -338,4 +344,51 @@ describe("a schema that refers to itself is refused in words, and a check never 
       expect(Array.isArray(validateJson(schema, value))).toBe(true);
     },
   );
+});
+
+describe("a tenant's schema is compiled to a check, never to code kept or run elsewhere", () => {
+  // Ajv can print the code it makes (`code.source`), hand it to a hook (`code.process`) or write it
+  // out as a module (standalone). A tenant's schema is only ever compiled in memory, with RE2.
+  test("the options of a tenant's schema hold RE2 and nothing else in `code`, and cannot change", () => {
+    expect(Object.keys(TENANT_SCHEMA_OPTIONS.code)).toEqual(["regExp"]);
+    expect(TENANT_SCHEMA_OPTIONS.code.regExp).toBe(re2RegExp);
+    expect(Object.isFrozen(TENANT_SCHEMA_OPTIONS)).toBe(true);
+    expect(Object.isFrozen(TENANT_SCHEMA_OPTIONS.code)).toBe(true);
+  });
+
+  test("a tenant's compiled check keeps no source", () => {
+    const validate = tenantValidator({ type: "string", pattern: "^[a-z]+$" });
+    expect(validate("abc")).toBe(true);
+    expect(validate.source).toBeUndefined();
+  });
+
+  // Every place that makes an Ajv, by file and by its line. A new one fails here until it is added
+  // on purpose, with the options it is built with looked at.
+  const KNOWN_AJV = [
+    "packages/manifest/src/page.ts: const configAjv = new Ajv2020({ allErrors: true, strict: false });",
+    "packages/manifest/src/registry.ts: readonly #ajv = new Ajv2020({ allErrors: true, strict: false, verbose: true });",
+    "packages/manifest/src/registry.ts: const validate = new Ajv2020(own ? OWN_OPTIONS : OPTIONS).compile(schema);",
+    "packages/manifest/src/registry.ts: new Ajv2020(OPTIONS).compile(schema as object);",
+  ];
+
+  test("an Ajv is made only in the places known to make one", async () => {
+    const { readdir, readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const root = join(import.meta.dirname, "..", "..", "..");
+    const found: string[] = [];
+    for (const top of ["apps", "packages", "scripts"]) {
+      for (const entry of await readdir(join(root, top), { recursive: true })) {
+        const path = String(entry).split("\\").join("/");
+        if (!/\.(ts|tsx|js|mjs|cjs)$/.test(path) || /\.d\.ts$/.test(path)) continue;
+        if (/(^|\/)(node_modules|dist|build|coverage|\.next)\//.test(path)) continue;
+        if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(path)) continue;
+        const text = await readFile(join(root, top, path), "utf8");
+        for (const line of text.split("\n")) {
+          if (/new\s+Ajv\w*\s*\(|Ajv2020\s*\(/.test(line))
+            found.push(`${top}/${path}: ${line.trim()}`);
+        }
+      }
+    }
+    expect(found.sort()).toEqual([...KNOWN_AJV].sort());
+  });
 });

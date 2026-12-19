@@ -40,6 +40,7 @@ let manifest: ExportManifest;
 let fileId: string;
 let bobOnB: string;
 let conversationId: string;
+let waitingActionId: string;
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
 type Any = any;
@@ -341,6 +342,34 @@ beforeAll(async () => {
     usage: { input: 12, output: 3 },
     stop: "end",
   });
+  // A change it proposed, which waits for Bob.
+  const proposed = await appendMessage(a.db, {
+    conversationId,
+    tenantId: tenant,
+    role: "assistant",
+    parts: [{ type: "tool_call", id: "call_wait", name: "run", input: { path: "orders/sync" } }],
+    provider: "scripted",
+    model: "scripted-quick",
+    stop: "waiting",
+  });
+  waitingActionId = newId();
+  await a.db
+    .insertInto("assistant_action")
+    .values({
+      id: waitingActionId,
+      tenant_id: tenant,
+      conversation_id: conversationId,
+      message_id: proposed.id,
+      call_id: "call_wait",
+      position: 0,
+      workspace_id: main,
+      tool: "run",
+      input: JSON.stringify({ path: "orders/sync" }),
+      permission: null,
+      summary: "Run orders/sync.",
+      diff: null,
+    })
+    .execute();
 
   // Main: the first definition with rows, then the second, so that a renamed and a retired column exist.
   await deploy(alice, main, bundle(ordersV1, "v1"));
@@ -432,7 +461,7 @@ beforeAll(async () => {
   ).body.id;
   await operatorB.delete(`/tenants/${elsewhere.body.id}/access-grants/${grantB.body.id}`);
   // Bob's own account: he proved it is his (a mailed link), so an import that puts him in another
-  // tenant leaves it as it is. An account nobody proved would start again (planted-accounts.test.ts).
+  // tenant leaves it as it is. An account nobody proved would start again (placed-accounts.test.ts).
   await b.db
     .updateTable("member")
     .set({ proved_at: new Date() })
@@ -1573,6 +1602,23 @@ describe("an export that someone changed, who knows its passphrase", () => {
       ),
       notValid,
     );
+    // A manifest that is not an object, and a flow with no body, with their digests made to match.
+    for (const malformed of [
+      (bundle: Any) => {
+        bundle.manifests = [null];
+      },
+      (bundle: Any) => {
+        bundle.manifests.push({
+          kind: "flow",
+          schemaVersion: 1,
+          path: "no_body",
+          ownership: "code",
+          body: null,
+        });
+      },
+    ]) {
+      await refusedWith(await withBundle(malformed, { bundle: true, row: true }), notValid);
+    }
     // A model whose query is not text, with its digests made to match.
     await refusedWith(
       await withBundle(
@@ -1589,6 +1635,46 @@ describe("an export that someone changed, who knows its passphrase", () => {
       ),
       notValid,
     );
+    // A bundle that is JSON and no object, and one that is not JSON at all.
+    for (const stored of ["null", "{ not json"]) {
+      await refusedWith(
+        await altered((files) => {
+          const row = lines(files.get("platform/bundle.0001.jsonl"))[0] as Any;
+          files.set(`objects/${row.storage_key}`, Buffer.from(stored));
+        }),
+        notValid,
+      );
+    }
+    await nothingWritten();
+  });
+
+  test("a bundle whose resource file is not one a build finds is taken, with the file left out", async () => {
+    const response = await importInto(
+      operatorB,
+      await altered((files, changed) => {
+        const rows = lines(files.get("platform/bundle.0001.jsonl"));
+        const row = rows[0] as Any;
+        const path = `objects/${row.storage_key}`;
+        const content = JSON.parse((files.get(path) as Buffer).toString("utf8"));
+        content.formatVersion = 4;
+        content.manifests = content.manifests.map((one: Any, index: number) =>
+          index === 0
+            ? { ...one, source: { file: ".git/hooks/api.connection.yaml", generated: false } }
+            : index === 1
+              ? { ...one, source: { file: "src/batch.variable.yaml", generated: false } }
+              : one,
+        );
+        const { digest: _digest, ...unsigned } = content;
+        content.digest = bundleDigest(unsigned);
+        row.digest = content.digest;
+        files.set("platform/bundle.0001.jsonl", jsonl(rows));
+        files.set(path, Buffer.from(JSON.stringify(content)));
+        // Found only after loading, past every bundle: the bundles themselves were taken.
+        (changed.counts.secret as number) += 1;
+      }),
+    );
+    expect(response.status, JSON.stringify(response.body)).toBe(500);
+    expect(response.body.detail).toContain("secret should have 3 rows and has 2");
     await nothingWritten();
   });
 
@@ -1935,6 +2021,28 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
         (line) => !line.includes('"action": "tenant.imported"'),
       );
       expect(here.length, entry.table).toBe(there.length);
+      if (entry.table === "assistant_action") {
+        // A change that waited arrives expired (the next test).
+        const read = (line: string) => {
+          const { status: _, decided_at: __, ...row } = JSON.parse(line) as Record<string, unknown>;
+          return row;
+        };
+        expect(here.map(read), entry.table).toEqual(
+          there.map((line) => read(expected(line, entry.table))),
+        );
+        continue;
+      }
+      if (entry.table === "assistant_message") {
+        // A message's reasoning stays behind: it is the provider's, and never shown.
+        const read = (line: string) => {
+          const row = JSON.parse(line) as { parts: { type?: string }[] };
+          return { ...row, parts: row.parts.filter((part) => part.type !== "reasoning") };
+        };
+        expect(here.map(read), entry.table).toEqual(
+          there.map((line) => read(expected(line, entry.table))),
+        );
+        continue;
+      }
       if (entry.table === "run") {
         // The finished run is identical. The two that were queued are recorded as canceled.
         const finishedThere = there.filter((line) => line.includes('"status": "succeeded"'));
@@ -1975,7 +2083,11 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
   });
 
   test("a conversation with the assistant arrives with history, named to the member here (#261)", async () => {
-    expect(manifest.counts).toMatchObject({ assistant_conversation: 1, assistant_message: 2 });
+    expect(manifest.counts).toMatchObject({
+      assistant_conversation: 1,
+      assistant_message: 3,
+      assistant_action: 1,
+    });
     const here = await b.db
       .selectFrom("assistant_conversation")
       .selectAll()
@@ -1993,11 +2105,24 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
       .where("conversation_id", "=", conversationId)
       .where("seq", "=", 2)
       .executeTakeFirstOrThrow();
-    expect(reply.parts[0]).toEqual({
-      type: "reasoning",
-      text: "Count them.",
-      meta: { scripted: { signature: "kept" } },
-    });
+    // Its reasoning stays behind: the provider's, never shown. What it wrote arrives.
+    expect(reply.parts).toEqual([{ type: "text", text: "Three." }]);
+  });
+
+  test("a change the assistant proposed that waits arrives expired, so no reply goes on from it", async () => {
+    const there = await a.db
+      .selectFrom("assistant_action")
+      .select(["status"])
+      .where("id", "=", waitingActionId)
+      .executeTakeFirstOrThrow();
+    expect(there.status).toBe("pending");
+    const here = await b.db
+      .selectFrom("assistant_action")
+      .select(["status", "decided_at"])
+      .where("id", "=", waitingActionId)
+      .executeTakeFirstOrThrow();
+    expect(here.status).toBe("expired");
+    expect(here.decided_at).not.toBeNull();
   });
 
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {

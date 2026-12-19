@@ -16,6 +16,7 @@ import {
   stepOptionsOf,
   validateJson,
 } from "@volvel/manifest";
+import { put } from "@volvel/manifest/own";
 import type { Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import { bundleManifest } from "../execution/bundles.js";
@@ -32,6 +33,7 @@ import {
   storePayload,
   takeCanceled,
 } from "../execution/runs.js";
+import { heldKnown } from "../execution/served.js";
 import { inputWords } from "../input-words.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
@@ -912,7 +914,7 @@ class Advance {
           else if (node.inputs) {
             const fields: Record<string, unknown> = {};
             for (const [name, expression] of Object.entries(node.inputs)) {
-              fields[name] = await this.#evaluate(`input ${name}`, expression);
+              put(fields, name, await this.#evaluate(`input ${name}`, expression));
             }
             input = fields;
           }
@@ -923,7 +925,7 @@ class Advance {
           const output: Record<string, unknown> = {};
           seen = output;
           for (const [name, expression] of Object.entries(node.values)) {
-            output[name] = await this.#evaluate(name, expression);
+            put(output, name, await this.#evaluate(name, expression));
           }
           await record();
           await this.#succeed(step, output);
@@ -1393,7 +1395,17 @@ class Advance {
         status,
         output: stored.inline ?? JSON.stringify({ stored: stored.ref }),
         output_ref: stored.ref,
-        output_summary: summarize(output),
+        // Masked by every value the workspace holds, as the flow run's page masks it: read only,
+        // as this is the flow's transaction.
+        output_summary: summarize(
+          output,
+          undefined,
+          200,
+          await heldKnown(this.#kernel, this.#trx, {
+            tenantId: this.#flowRun.tenant_id,
+            workspaceId: this.#flowRun.workspace_id,
+          }),
+        ),
         error: error ? JSON.stringify(storable(error)) : null,
         finished_at: new Date(),
       })

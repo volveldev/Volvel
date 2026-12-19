@@ -28,9 +28,7 @@ export interface Rule {
   when: Condition;
 }
 export type Policy =
-  | { type: "open" }
-  | { type: "owner"; column: string }
-  | { type: "rules"; rules: Rule[] };
+  { type: "open" } | { type: "owner"; column: string } | { type: "rules"; rules: Rule[] };
 
 type Kind = "everyone" | "principal" | "groups" | "attribute";
 const kindOf = (when: Condition): Kind =>

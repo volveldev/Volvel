@@ -1,14 +1,21 @@
 /**
  * Runs one attempt of one script, or one task, in a process of its own that the
  * worker can end at any moment. It holds no credential: every call to the
- * control plane is asked of the worker over IPC, and the worker makes it only
- * for this run. A task asks for nothing: what it needs, it is given at start.
+ * control plane is asked of the worker on their pipe (see `runner-channel.ts`), and
+ * the worker makes it only for this run. A task asks for nothing: what it needs, it is given at start.
  */
 
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 import type { BundleManifest } from "@volvel/manifest";
 import type { ScriptContext } from "@volvel/sdk";
+import {
+  BULK_BYTES,
+  LOG_MESSAGE_BYTES,
+  SENT_MESSAGE_CHARS,
+  SENT_REASON_CHARS,
+  SENT_STACK_CHARS,
+} from "./channel.js";
 import {
   type Bound,
   buildContext,
@@ -25,6 +32,7 @@ import {
   type LandingTransport,
 } from "./landing.js";
 import { codeModelOf, landModel, previewModel } from "./model.js";
+import { fromWorker, toWorker } from "./runner-channel.js";
 import type {
   ReadColumn,
   ServedSource,
@@ -53,33 +61,119 @@ export type ToRunner =
   | { t: "landed"; id: number; reply: LandingReply }
   | { t: "abort"; message: string };
 
-/** What the runner sends back. */
+/**
+ * What the runner sends back, as the head of a message (see `openChannel`). What a value holds
+ * crosses after it, as bytes: JSON text, which the worker passes on or reads only when it is
+ * small, or a chunk of landed rows. The worker reads no object a script made.
+ */
 export type FromRunner =
+  /** A call. Its body, if it has one, follows as JSON text. */
+  | { t: "call"; id: number; method: "GET" | "POST"; path: string }
+  /** A landing call. A chunk's bytes follow. */
+  | { t: "land"; id: number; call: LandingHead }
+  /** A log line. Its message follows, `messageBytes` of UTF-8, then its fields as JSON text. */
+  | { t: "log"; time: string; level: LogEntry["level"]; messageBytes: number }
+  /** The script's end. Its output follows as JSON text, unless it was `over` the limit, in bytes. */
+  | { t: "done"; over?: number }
+  /** The script's failure. What a check read follows as JSON text, if anything. */
+  | { t: "failed"; error: { message: string; stack?: string } };
+
+/** A landing call as it is sent: a chunk without its bytes. */
+export type LandingHead =
+  Exclude<LandingCall, { op: "chunk" }> | Omit<Extract<LandingCall, { op: "chunk" }>, "body">;
+
+/** What the runner says, before it is written for the channel. */
+type Said =
   | { t: "call"; id: number; method: "GET" | "POST"; path: string; body?: unknown }
-  /** A landing call: a chunk's bytes travel as a buffer, not as JSON. */
   | { t: "land"; id: number; call: LandingCall }
   | { t: "log"; entry: LogEntry }
-  | { t: "done"; output: unknown }
+  /** `output` is the output as JSON text, or undefined for none. */
+  | { t: "done"; output: string | undefined }
   | { t: "failed"; error: { message: string; stack?: string; described?: unknown } };
 
-/**
- * What crosses to the worker is what JSON would carry, as before the channel took buffers: a
- * call's body and a log line's fields are made plain here, so a Date is its text and a class's
- * `toJSON` is used. Only a landing call's chunk is sent as bytes.
- */
-const plain = (value: unknown) =>
-  value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
+/** A value as JSON text, or undefined when JSON has nothing for it or cannot write it. */
+function jsonOf(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
+}
 
-const send = (message: FromRunner) =>
-  new Promise<void>((resolve) => {
-    if (!process.send) return resolve();
-    let made = message;
-    if (message.t === "call" && message.body !== undefined) {
-      made = { ...message, body: plain(message.body) };
-    } else if (message.t === "log") {
-      made = { ...message, entry: plain(message.entry) as LogEntry };
+/** A log line's fields as JSON text. Fields that JSON cannot hold keep a note in their place. */
+function fieldsText(fields: Record<string, unknown> | undefined): string {
+  if (fields === undefined) return "";
+  return (
+    jsonOf(fields) ??
+    JSON.stringify({ dropped: "These fields could not be written as JSON, and were not kept." })
+  );
+}
+
+/** A message as it is written: its head, and the bytes after it. */
+function written(said: Said): [FromRunner, Uint8Array | undefined] {
+  switch (said.t) {
+    case "call": {
+      const { body, ...head } = said;
+      // A body that JSON cannot write throws here, and the call fails with it.
+      if (body === undefined) return [head, undefined];
+      const bytes = Buffer.from(JSON.stringify(body));
+      if (bytes.length > BULK_BYTES) {
+        throw new Error(
+          `The body of this call is ${(bytes.length / 1024 / 1024).toFixed(1)} MB, and a script can send ${BULK_BYTES / 1024 / 1024} MB at most.`,
+        );
+      }
+      return [head, bytes];
     }
-    process.send(made, undefined, {}, () => resolve());
+    case "land": {
+      if (said.call.op === "chunk") {
+        const { body, ...call } = said.call;
+        return [{ t: "land", id: said.id, call }, body];
+      }
+      const call =
+        said.call.op === "abort"
+          ? { ...said.call, reason: said.call.reason.slice(0, SENT_REASON_CHARS) }
+          : said.call;
+      return [{ t: "land", id: said.id, call }, undefined];
+    }
+    case "log": {
+      const message = Buffer.from(said.entry.message.slice(0, LOG_MESSAGE_BYTES)).subarray(
+        0,
+        LOG_MESSAGE_BYTES,
+      );
+      const fields = Buffer.from(fieldsText(said.entry.fields));
+      return [
+        { t: "log", time: said.entry.time, level: said.entry.level, messageBytes: message.length },
+        Buffer.concat([message, fields]),
+      ];
+    }
+    case "done": {
+      if (said.output === undefined) return [{ t: "done" }, undefined];
+      const output = Buffer.from(said.output);
+      if (output.length > BULK_BYTES) return [{ t: "done", over: output.length }, undefined];
+      return [{ t: "done" }, output];
+    }
+    case "failed": {
+      const { message, stack, described } = said.error;
+      const read = described === undefined ? undefined : jsonOf(described);
+      const bytes = read === undefined ? undefined : Buffer.from(read);
+      return [
+        {
+          t: "failed",
+          error: {
+            message: message.slice(0, SENT_MESSAGE_CHARS),
+            ...(stack ? { stack: stack.slice(0, SENT_STACK_CHARS) } : {}),
+          },
+        },
+        bytes && bytes.length <= BULK_BYTES ? bytes : undefined,
+      ];
+    }
+  }
+}
+
+const send = (said: Said) =>
+  new Promise<void>((resolve) => {
+    const [head, bulk] = written(said);
+    resolve(toWorker.send(head, bulk));
   });
 
 const waiting = new Map<
@@ -107,7 +201,7 @@ export function runnerLanding(): LandingTransport {
 const abort = new AbortController();
 let finished = false;
 
-async function finish(message: FromRunner) {
+async function finish(message: Said) {
   if (finished) return;
   finished = true;
   await send(message);
@@ -120,7 +214,7 @@ function failure(error: unknown) {
   return {
     message: caught.message,
     ...(caught.stack ? { stack: caught.stack } : {}),
-    ...(described !== undefined ? { described: JSON.parse(JSON.stringify(described)) } : {}),
+    ...(described !== undefined ? { described } : {}),
   };
 }
 
@@ -161,10 +255,7 @@ async function run(job: Job, bundleFile: string, manifests: BundleManifest[]) {
     }
     const output = await script.execute(job.input, contextOf(job, exports, manifests));
     // What crosses back is what the control plane would store: JSON.
-    await finish({
-      t: "done",
-      output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)),
-    });
+    await finish({ t: "done", output: output === undefined ? undefined : JSON.stringify(output) });
   } catch (error) {
     await finish({ t: "failed", error: failure(error) });
   }
@@ -182,8 +273,14 @@ function contextOf(job: Job, exports: Record<string, unknown>, manifests: Bundle
     call: <T>(method: "GET" | "POST", path: string, body?: unknown) =>
       new Promise<T>((resolve, reject) => {
         next += 1;
-        waiting.set(next, { resolve: resolve as (value: unknown) => void, reject });
-        void send({ t: "call", id: next, method, path, ...(body === undefined ? {} : { body }) });
+        const id = next;
+        waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
+        send({ t: "call", id, method, path, ...(body === undefined ? {} : { body }) }).catch(
+          (error: unknown) => {
+            waiting.delete(id);
+            reject(error);
+          },
+        );
       }),
   });
 }
@@ -198,7 +295,7 @@ async function runModel(job: Job, exports: Record<string, unknown>, manifests: B
   const output = job.preview
     ? await previewModel(model, ctx, job.preview)
     : await landModel(model, ctx, runnerLanding(), abort.signal);
-  await finish({ t: "done", output: JSON.parse(JSON.stringify(output)) });
+  await finish({ t: "done", output: JSON.stringify(output) });
 }
 
 /** What `describe` finds in code that declares nothing. */
@@ -283,10 +380,7 @@ async function task(message: Extract<ToRunner, { t: "task" }>) {
         }
       }
     }
-    await finish({
-      t: "done",
-      output: result === undefined ? null : JSON.parse(JSON.stringify(result)),
-    });
+    await finish({ t: "done", output: JSON.stringify(result ?? null) });
   } catch (error) {
     await finish({ t: "failed", error: failure(error) });
   }
@@ -409,7 +503,7 @@ async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
   }
 }
 
-process.on("message", (message: ToRunner) => {
+fromWorker.on("message", (message) => {
   if (message.t === "start") {
     void run(message.job, message.bundleFile, message.manifests);
   } else if (message.t === "task") {
@@ -437,5 +531,3 @@ process.on("uncaughtException", (error) => {
 process.on("unhandledRejection", (error) => {
   void finish({ t: "failed", error: failure(error) });
 });
-// Without its worker there is no one to report to.
-process.on("disconnect", () => process.exit(1));

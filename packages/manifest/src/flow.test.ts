@@ -264,3 +264,35 @@ describe("the headers a respond step may set", () => {
     expect(responseHeaderAllowed("Location", 201)).toBe(false);
   });
 });
+
+describe("the names of a step's fields", () => {
+  const body = (step: object) =>
+    ({
+      nodes: { start: manual, step },
+      edges: [{ from: "start", to: "step" }],
+    }) as unknown as FlowBody;
+
+  test("constructor and valueOf are names like any other", () => {
+    expect(checkFlow(body({ type: "set", values: { constructor: "1", valueOf: "2" } }))).toEqual(
+      [],
+    );
+    expect(
+      checkFlow(body({ type: "script", script: "a/b", inputs: { constructor: "1" } })),
+    ).toEqual([]);
+  });
+
+  test("__proto__ is refused as an input or a value, naming where", () => {
+    // As a saved flow is: JSON, where `__proto__` is a key like any other.
+    const set = checkFlow(body(JSON.parse('{"type":"set","values":{"__proto__":"1"}}')));
+    expect(set).toEqual([
+      {
+        path: "/body/nodes/step/values/__proto__",
+        message: "`__proto__` is not a name for a field: give it another name",
+      },
+    ]);
+    const script = checkFlow(
+      body(JSON.parse('{"type":"script","script":"a/b","inputs":{"__proto__":"1"}}')),
+    );
+    expect(script.map((one) => one.path)).toEqual(["/body/nodes/step/inputs/__proto__"]);
+  });
+});

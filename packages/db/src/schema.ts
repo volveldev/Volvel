@@ -269,11 +269,7 @@ export interface TenantResource {
 }
 
 export type TenantReleaseStatus =
-  | "applied"
-  | "awaiting_approval"
-  | "declined"
-  | "withdrawn"
-  | "superseded";
+  "applied" | "awaiting_approval" | "declined" | "withdrawn" | "superseded";
 
 export interface TenantReleaseTable {
   id: string;
@@ -996,12 +992,7 @@ export interface ModelRunTable {
 
 /** A landing session's status (decision 0016 §1). */
 export type LandingSessionStatus =
-  | "open"
-  | "committed"
-  | "writing"
-  | "written"
-  | "failed"
-  | "dropped";
+  "open" | "committed" | "writing" | "written" | "failed" | "dropped";
 
 /** A column a landing session stages: its name, its name in the table, and its Postgres type. */
 export interface LandingColumn {
@@ -1709,12 +1700,7 @@ export interface AssistantMessageTable {
 }
 
 export type AssistantActionStatus =
-  | "pending"
-  | "running"
-  | "done"
-  | "declined"
-  | "failed"
-  | "expired";
+  "pending" | "running" | "done" | "declined" | "failed" | "expired";
 
 /** A write the assistant proposed, waiting for the person to confirm it (#262). */
 export interface AssistantActionTable {
@@ -1738,6 +1724,8 @@ export interface AssistantActionTable {
   auto: Generated<boolean>;
   /** When the person undid what Auto saved (#288). */
   undone_at: Date | null;
+  /** The kept input differs from the model's call: a value in it was masked. */
+  masked: Generated<boolean>;
 }
 
 /** The tokens one person used in one tenant in one month (#262). Never lowered. */

@@ -10,6 +10,7 @@ import {
   docsRoots,
   fileOf,
   ignoredFolder,
+  isRepositoryPath,
   isResourceFile,
   keyOf,
   movedFile,
@@ -347,9 +348,18 @@ async function rememberFolder(db: Db, tenantId: string, repository: Repository) 
 
 type Entry = { mode: string; path: string; oid: string; type: "blob" | "tree" | "commit" };
 
+/** The names of a file's path, which is to be one inside the repository: anything else is refused. */
+function segmentsOf(path: string): string[] {
+  if (!isRepositoryPath(path)) {
+    throw new Error(`"${path}" is not a path inside the repository, so nothing was written.`);
+  }
+  return path.split("/");
+}
+
 /** A tree of the given files, nested by their paths. Nothing for no files. */
 async function writeFiles(gitdir: string, files: readonly ResourceFile[]): Promise<string | null> {
   if (files.length === 0) return null;
+  for (const file of files) segmentsOf(file.path);
   const here: Entry[] = [];
   const below = new Map<string, ResourceFile[]>();
   for (const file of files) {
@@ -1171,7 +1181,11 @@ export async function push(
       const tree = await patchTree(
         tip.gitdir,
         rootTree,
-        changes.map((change) => ({ segments: change.path.split("/"), content: change.content })),
+        // A file the branch holds may be removed as git names it; one written is named as a path is.
+        changes.map((change) => ({
+          segments: change.content === null ? change.path.split("/") : segmentsOf(change.path),
+          content: change.content,
+        })),
       );
       const message = `${options.message ?? "Deploy from the console"}\n\nWorkspace: ${workspace.slug}\n`;
       let commit: string;
@@ -1858,7 +1872,7 @@ export async function pushRelease(
       ...files
         .filter((file) => sides.theirs[file.path] !== sides.mine[file.path])
         .map((file) => ({
-          segments: file.path.split("/"),
+          segments: segmentsOf(file.path),
           content: file.content as string | null,
         })),
       ...Object.keys(sides.theirs)

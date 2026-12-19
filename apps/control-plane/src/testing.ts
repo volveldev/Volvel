@@ -11,7 +11,7 @@ import { createTestDatabase } from "@volvel/db/testing";
 import { SDK_VERSION } from "@volvel/sdk";
 import type { RouteOptions } from "fastify";
 import { buildApp, describeApi as describe } from "./app.js";
-import type { Config } from "./config.js";
+import type { Config, LogLevel } from "./config.js";
 import { assistantTools, toolSpec } from "./kernel/assistant/tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { recentAuthLog } from "./kernel/auth.js";
@@ -22,6 +22,8 @@ import type { WorkspaceRef } from "./kernel/http.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
 import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { MemoryObjectStore, type ObjectStore } from "./storage.js";
+
+type App = Awaited<ReturnType<typeof buildApp>>;
 
 /**
  * Names a row rule may not compare a column with: a person's attribute is a plain name, lowercase
@@ -168,6 +170,10 @@ export async function startTestApp(
     prepare?: (database: Database) => Promise<void>;
     /** The size of the platform's connection pool. Default 6. */
     maxConnections?: number;
+    /** Logs at this level to `stream`, for a test that reads what the instance logs. */
+    log?: { level: LogLevel; stream: { write(line: string): void } };
+    /** Called with the app before it is ready: to add hooks, for a test that watches every answer. */
+    beforeReady?: (app: App) => void;
   } = {},
 ) {
   const testDb = await createTestDatabase();
@@ -189,7 +195,9 @@ export async function startTestApp(
     version: options.version ?? "1.2.3",
     config,
     onRoute: (route) => routes.push(route),
+    ...(options.log ? { logLevel: options.log.level, logStream: options.log.stream } : {}),
   });
+  options.beforeReady?.(app);
   await convertPipelineFiles(database.router.platform(), app.log);
   await bootstrapAdmin(app.kernel, app.log);
   await app.kernel.data.platform();

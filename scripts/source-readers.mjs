@@ -54,8 +54,11 @@ export const ALWAYS = [
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
   "packages/manifest/src/name.test.ts",
+  "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/duplication.test.mjs",
+  "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
   "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
@@ -85,8 +88,10 @@ export const ALWAYS = [
   "packages/ui/src/contrast.test.ts",
   "packages/ui/src/docColors.test.ts",
   "packages/ui/src/forced-colors.test.tsx",
+  "packages/worker/src/confine.test.ts",
   "packages/worker/src/firewall.test.ts",
   "packages/worker/src/host-bin.test.ts",
+  "packages/worker/src/sweep.test.ts",
   "packages/worker/src/token.test.ts",
   "packages/worker/src/version.test.ts",
   // A module they import reads the repository's files.
@@ -169,6 +174,18 @@ export const WHEN = {
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
+  // Secret values are looked for everywhere (#445): the places a value can land, and the worker
+  // and the assistant's provider package, which it runs as they were built.
+  "apps/control-plane/src/secret-canaries.test.ts": [
+    "apps/control-plane/src/kernel/execution/",
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/conversations.ts",
+    "apps/control-plane/src/kernel/tenancy/export.ts",
+    "apps/control-plane/src/kernel/audit.ts",
+    "apps/control-plane/src/problem.ts",
+    "packages/worker/src/",
+    "packages/assistant/src/",
+  ],
   // One file each, outside what they import.
   "apps/console/src/Portal.test.tsx": ["packages/ui/src/tokens.css"],
   "apps/control-plane/src/apps.test.ts": ["packages/ui/src/tokens.css"],

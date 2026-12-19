@@ -1015,3 +1015,136 @@ describe("the columns a confirmation's words name (#280)", () => {
     ]);
   });
 });
+
+describe("a tenant widget's settings are checked as every other tenant schema is", () => {
+  /** What "at once" is held to, as in schema-safety.test.ts: a pattern that backtracks takes seconds here. */
+  const SOON_MS = 1000;
+  const hint = { "x-volvel": { tab: "display", control: "text", label: "Name" } };
+  // As a workspace has it stored: what was deployed is not checked again when a page uses it.
+  const stored = (type: string, config: Record<string, unknown>): WidgetDefinition =>
+    ({
+      type,
+      version: "1.0.0",
+      title: "Named",
+      description: "A name",
+      category: "understand",
+      icon: "gauge",
+      surfaces: ["app", "dashboard"],
+      data: {},
+      config,
+      events: {},
+      layout: { min: { w: 2, h: 2 }, default: { w: 3, h: 3 } },
+    }) as never;
+  const deployed = (...definitions: WidgetDefinition[]) =>
+    coreRegistry().withDeployed(
+      definitions.map((definition) => ({
+        type: definition.type,
+        current: "1.0.0",
+        versions: [{ version: "1.0.0", definition }],
+      })),
+    );
+  const placed = (type: string, config: Record<string, unknown>): PageWidget => ({
+    id: "w",
+    type,
+    version: "1.0.0",
+    at: { x: 0, y: 0, w: 3, h: 3 },
+    config,
+  });
+  const issues = (registry: WidgetRegistry, widget: PageWidget) =>
+    checkInterface(body([widget]), tableOf, registry);
+
+  it("a pattern that backtracks is run on RE2: a page that uses the widget is checked at once", () => {
+    const named = stored("x/named", {
+      type: "object",
+      properties: { name: { type: "string", pattern: "^(a+)+$", ...hint } },
+    });
+    const started = performance.now();
+    const found = issues(deployed(named), placed("x/named", { name: `${"a".repeat(27)}!` }));
+    expect(performance.now() - started).toBeLessThan(SOON_MS);
+    expect(found).toEqual([
+      expect.objectContaining({ path: expect.stringContaining("/config/name") }),
+    ]);
+    expect(issues(deployed(named), placed("x/named", { name: "aaa" }))).toEqual([]);
+  });
+
+  it("settings whose schema cannot be run give a problem to show, never an error", () => {
+    const ahead = stored("x/ahead", {
+      type: "object",
+      properties: { name: { type: "string", pattern: "^(?=a)", ...hint } },
+    });
+    const unique = stored("x/unique", {
+      type: "object",
+      properties: { names: { type: "array", uniqueItems: true, items: { type: "object" } } },
+    });
+    for (const [registry, widget] of [
+      [deployed(ahead), placed("x/ahead", { name: "a" })],
+      [deployed(unique), placed("x/unique", { names: [] })],
+    ] as const) {
+      const found = issues(registry, widget);
+      expect(found).toHaveLength(1);
+      expect(found[0]?.path).toMatch(/\/config$/);
+    }
+  });
+
+  it("a deployed widget is used only as the type it was deployed as", () => {
+    const moved = stored("core/moved", {
+      type: "object",
+      properties: { name: { type: "string", pattern: "^(a+)+$", ...hint } },
+    });
+    const registry = coreRegistry().withDeployed([
+      { type: "x/moved", current: "1.0.0", versions: [{ version: "1.0.0", definition: moved }] },
+    ]);
+    const started = performance.now();
+    const asCore = issues(registry, {
+      ...placed("core/moved", { name: `${"a".repeat(27)}!` }),
+      version: undefined,
+    } as unknown as PageWidget);
+    expect(performance.now() - started).toBeLessThan(SOON_MS);
+    expect(asCore.map((one) => one.message)).toEqual(['there is no widget called "core/moved"']);
+    expect(issues(registry, placed("x/moved", {})).map((one) => one.message)).toEqual([
+      expect.stringContaining("was deployed as another widget's type"),
+    ]);
+  });
+
+  it("settings are checked as a tenant's unless the definition is the platform's own", () => {
+    // A definition that names a platform type is not the platform's because of its name.
+    const lookalike = stored("core/lookalike", {
+      type: "object",
+      properties: { name: { type: "string", pattern: "^(a+)+$", ...hint } },
+    });
+    const { version: _, ...unversioned } = lookalike as WidgetDefinition & { version?: string };
+    const registry = new WidgetRegistry([
+      ...coreRegistry().list(),
+      unversioned as WidgetDefinition,
+    ]);
+    const started = performance.now();
+    const found = issues(registry, {
+      // 30: the engine that backtracks is faster once warm, and still takes seconds here.
+      ...placed("core/lookalike", { name: `${"a".repeat(30)}!` }),
+      version: undefined,
+    } as unknown as PageWidget);
+    expect(performance.now() - started).toBeLessThan(SOON_MS);
+    expect(found).toEqual([
+      expect.objectContaining({ path: expect.stringContaining("/config/name") }),
+    ]);
+  });
+
+  it("two workspaces' widgets whose settings have the same $id are each checked by their own", () => {
+    const id = "https://example.com/settings.json";
+    const first = stored("x/first", {
+      $id: id,
+      type: "object",
+      properties: { name: { type: "string", ...hint } },
+    });
+    const second = stored("x/second", {
+      $id: id,
+      type: "object",
+      properties: { name: { type: "number", ...hint } },
+    });
+    expect(issues(deployed(first), placed("x/first", { name: "a" }))).toEqual([]);
+    expect(issues(deployed(second), placed("x/second", { name: 1 }))).toEqual([]);
+    expect(issues(deployed(second), placed("x/second", { name: "a" }))).toEqual([
+      expect.objectContaining({ path: expect.stringContaining("/config/name") }),
+    ]);
+  });
+});

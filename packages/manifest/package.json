@@ -16,6 +16,10 @@
       "types": "./dist/action.d.ts",
       "default": "./dist/action.js"
     },
+    "./own": {
+      "types": "./dist/own.d.ts",
+      "default": "./dist/own.js"
+    },
     "./parts": {
       "types": "./dist/parts.d.ts",
       "default": "./dist/parts.js"
@@ -47,7 +51,7 @@
     "@volvel/widgets-core": "workspace:*",
     "@volvel/widgets-labs": "workspace:*",
     "ajv": "^8.20.0",
-    "typebox": "^1.4.8",
+    "typebox": "^1.4.10",
     "yaml": "^2.9.1"
   },
   "sideEffects": false

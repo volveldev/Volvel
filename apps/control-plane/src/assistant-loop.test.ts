@@ -1475,6 +1475,8 @@ describe("the conversation as it is sent", () => {
           name: "write_note",
           content: "This was not done.",
           isError: true,
+          // It read no workspace.
+          workspaceId: null,
         },
       ],
     });

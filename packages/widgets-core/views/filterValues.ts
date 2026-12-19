@@ -75,6 +75,7 @@ export function valueFor(
   filter: { name: string; default?: unknown },
   values: Readonly<Record<string, unknown>>,
 ): unknown {
-  const set = values[filter.name];
+  // Only what the page set itself: a filter named `constructor` is not every object's own.
+  const set = Object.hasOwn(values, filter.name) ? values[filter.name] : undefined;
   return set === undefined ? filter.default : set;
 }

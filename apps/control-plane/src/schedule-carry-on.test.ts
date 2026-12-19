@@ -282,7 +282,7 @@ test("every five minutes on the Chatham Islands goes forward through its change 
   }
 });
 
-test("a deploy of a hundred schedules in a zone whose clocks change takes less than 2 seconds", async () => {
+test("a deploy of a hundred schedules in a zone whose clocks change takes less than 5 seconds", async () => {
   const { ws, workspaceId } = await tenant("hundred");
   const started = performance.now();
   const deployed = await deploy(
@@ -297,6 +297,8 @@ test("a deploy of a hundred schedules in a zone whose clocks change takes less t
   );
   const took = performance.now() - started;
   expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
-  expect(took).toBeLessThan(2_000);
+  // 0.8 s on a developer's machine and up to 2.1 s on a shared CI runner; checking every line
+  // again, as before, took 5.4 s here and 17 s on CI, so 5 s still tells the two apart.
+  expect(took).toBeLessThan(5_000);
   expect(await nextOf(workspaceId)).toHaveLength(100);
 });

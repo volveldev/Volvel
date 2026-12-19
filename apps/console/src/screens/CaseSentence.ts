@@ -54,15 +54,7 @@ export interface Sentence {
 
 /** What kind of control the value of an operator takes. */
 export type ValueKind =
-  | "none"
-  | "text"
-  | "number"
-  | "enum"
-  | "enums"
-  | "texts"
-  | "time"
-  | "range"
-  | "cel";
+  "none" | "text" | "number" | "enum" | "enums" | "texts" | "time" | "range" | "cel";
 
 export interface OpInfo {
   op: Op;

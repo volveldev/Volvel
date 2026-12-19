@@ -248,14 +248,7 @@ export const stateStroke = (state: string): string => {
 };
 
 export type TagTone =
-  | "dev"
-  | "production"
-  | "draft"
-  | "repository"
-  | "live"
-  | "neutral"
-  | "attention"
-  | "danger";
+  "dev" | "production" | "draft" | "repository" | "live" | "neutral" | "attention" | "danger";
 
 const TAGS: Record<TagTone, string> = {
   dev: "border-action/45 text-action",
@@ -369,9 +362,21 @@ export function EnvTag({ type }: { type: "production" | "dev" }) {
   );
 }
 
-/** A name as it is typed: a path, a header, a command. `wrap` lets a long one break anywhere. */
-export function Code({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
-  return <code className={`font-mono text-code${wrap ? " break-all" : ""}`}>{children}</code>;
+/**
+ * A name as it is typed: a path, a header, a command. `wrap` lets a long one break anywhere.
+ * `nowrap` keeps a short command such as `volvel tenant export` on one line in a paragraph.
+ */
+export function Code({
+  children,
+  wrap = false,
+  nowrap = false,
+}: {
+  children: ReactNode;
+  wrap?: boolean;
+  nowrap?: boolean;
+}) {
+  const extra = wrap ? " break-all" : nowrap ? " whitespace-nowrap" : "";
+  return <code className={`font-mono text-code${extra}`}>{children}</code>;
 }
 
 /** Counts, durations, identifiers and versions are set in the code face, so columns line up. */

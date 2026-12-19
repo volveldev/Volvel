@@ -140,7 +140,9 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "custom table and file the tenant has, as JSON Lines and plain files, with a list " +
             "of contents and checksums. Secrets stay encrypted under the tenant's own key, " +
             "and the key travels wrapped with the passphrase, which is not stored anywhere: " +
-            "without it the secrets in the export cannot be read. Run, flow and event history " +
+            "without it the secrets in the export cannot be read. A value that a script or flow " +
+            "returned, passed between steps or wrote into a file is in the export as it was " +
+            "stored, in plain text. Run, flow and event history " +
             "is included when `history` is true. API keys and worker credentials are never " +
             "included. The format is described in docs/contracts/tenant-export.md.",
           tags: ["portability"],

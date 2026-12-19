@@ -124,9 +124,32 @@ describe("a workspace's registry: the platform's packs and the widgets it deploy
     const platform = new WidgetRegistry([base]);
     platform.withDeployed([deployed]);
     expect(platform.get("x/goal")).toBeUndefined();
-    expect(() => platform.withDeployed([{ ...deployed, type: "labs/goal" }])).toThrow(
-      /declared twice|is not a tenant/,
-    );
+    const refused = platform.withDeployed([{ ...deployed, type: "labs/goal" }]);
+    expect(refused.get("labs/goal")).toBe(base);
+    expect(refused.unusable("labs/goal")).toBeUndefined();
+    expect(refused.refused()).toEqual([expect.stringMatching(/"labs\/goal" is not used/)]);
+  });
+
+  it("uses a deployed version only as the type it was deployed as, and says so of one that is not", () => {
+    const other = { ...mine("1.0.0"), type: "labs/goal" } as WidgetDefinition;
+    const wrong: DeployedWidget = {
+      type: "x/moved",
+      current: "1.0.0",
+      versions: [{ version: "1.0.0", definition: other }],
+    };
+    const registry = new WidgetRegistry([base]).withDeployed([wrong, deployed]);
+    expect(registry.get("labs/goal")).toBe(base);
+    expect(registry.get("x/moved")).toBeUndefined();
+    expect(registry.unusable("x/moved", "1.0.0")).toMatch(/deployed as another widget's type/);
+    expect(registry.unusable("x/moved")).toMatch(/has no version that can be used/);
+    expect(registry.get("x/goal")?.version).toBe("1.2.0");
+
+    const mixed = new WidgetRegistry([base]).withDeployed([
+      { ...deployed, versions: [...deployed.versions, { version: "2.0.0", definition: other }] },
+    ]);
+    expect(mixed.versionsOf("x/goal")).toEqual(["1.0.0", "1.2.0"]);
+    expect(mixed.unusable("x/goal", "2.0.0")).toMatch(/deployed as another widget's type/);
+    expect(mixed.unusable("x/goal", "1.2.0")).toBeUndefined();
   });
 
   it("orders versions as numbers", () => {

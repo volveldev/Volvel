@@ -15,6 +15,7 @@ import {
   upgradeFlowBody,
   validateJson,
   withoutRange,
+  withRepositorySource,
 } from "@volvel/manifest";
 import { checkModels, modelProblemText, modelsOf } from "@volvel/sql";
 import type { ProblemIssue } from "../../problem.js";
@@ -36,7 +37,12 @@ export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
  * now (decision 0031). The stored bundle is not touched, since its digest is of what was
  * uploaded; it is upgraded each time it is read. Pure, and a bundle already upgraded is the same.
  */
-export function upgradeBundle(bundle: Bundle): Bundle {
+export function upgradeBundle(stored: Bundle): Bundle {
+  // A resource's file stored before it had to be a path inside the repository is not its file:
+  // the resource is the console's like any other, and a deploy that carries it is not refused.
+  const bundle = stored.manifests.some((manifest) => withRepositorySource(manifest) !== manifest)
+    ? { ...stored, manifests: stored.manifests.map(withRepositorySource) }
+    : stored;
   // A bundle from a CLI before 0.13, or one rolled back to or promoted from then, names a
   // pipeline's file as the kind `pipeline` at the folder's path. Kept for three minor releases.
   const folders = bundle.manifests.some((manifest) => manifest.kind === PIPELINE_KIND)
