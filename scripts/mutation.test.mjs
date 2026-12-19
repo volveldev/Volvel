@@ -43,6 +43,13 @@ describe("the modules of the mutation tests", () => {
     expect(workflow).toMatch(/schedule:/);
   });
 
+  test("until 1.0.0, a pull request runs them only when labeled mutation (owner, 2026-12-19)", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/mutation.yml"), "utf8");
+    expect(workflow).toContain("contains(github.event.pull_request.labels.*.name, 'mutation')");
+    expect(workflow).not.toContain("'full-ci'");
+    expect(workflow).not.toContain("changeset-release/main");
+  });
+
   test("the workflow keeps what survived from the public: sealed, never cached, never in an issue", () => {
     const workflow = readFileSync(join(ROOT, ".github/workflows/mutation.yml"), "utf8");
     expect(workflow).toContain('node scripts/fuzz/seal.mjs seal "reports/mutation/$MODULE"');

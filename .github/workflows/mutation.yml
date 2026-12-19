@@ -2,13 +2,14 @@ name: Mutation
 
 # Mutation testing of the modules that decide who may do what, keep tenants apart, seal secrets
 # and guard the network (scripts/mutation.mjs, CONTRIBUTING.md "Mutation testing"). A run takes
-# far longer than a pull request should wait, so it is not part of CI and never of "CI passed":
+# far longer than a pull request should wait, so it is not part of CI and never of "CI passed".
+# Until 1.0.0 it runs only (owner, 2026-12-19):
 #
 # - every Monday, every module, whole: no run keeps what it found in the Actions cache, because a
 #   pull request from a fork can read the cache, and what survived is for the maintainers only;
-# - on a pull request labeled `mutation` or `full-ci`, the modules whose code or tests it changes
-#   (every module when it changes how they are run); on the release pull request, every module;
-# - by hand, for the modules named.
+# - by hand, for the modules named;
+# - on a pull request labeled `mutation`, the modules whose code or tests it changes (every
+#   module when it changes how they are run). `full-ci` and the release pull request do not run it.
 #
 # Each module runs in a job of its own, side by side. A module whose score is below its floor
 # fails its job, and a failed weekly run opens or updates one issue that names the module and
@@ -38,8 +39,7 @@ jobs:
     name: Which modules to run
     if: >-
       github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'mutation') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'mutation')
     runs-on: ubuntu-latest
     outputs:
       modules: ${{ steps.plan.outputs.modules }}
@@ -55,10 +55,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
           MODULES: ${{ inputs.modules }}
         run: |
-          if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REF" != "changeset-release/main" ]; then
+          if [ "$EVENT" = "pull_request" ]; then
             modules=$(node scripts/mutation.mjs plan --changed "origin/$BASE_REF")
           elif [ -n "$MODULES" ]; then
             modules=$(node -e 'console.log(JSON.stringify(process.argv[1].split(",").map((m) => m.trim()).filter(Boolean)))' "$MODULES")
