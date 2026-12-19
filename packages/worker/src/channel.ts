@@ -7,6 +7,14 @@ import { deserialize, serialize } from "node:v8";
  */
 export const BULK_BYTES = 36 * 1024 * 1024;
 
+/**
+ * The most bytes of a log line's message that are sent, and kept by the worker. The control plane
+ * keeps 8,000 characters of a message, masked: this is more than that, so a secret written across
+ * the 8,000th character is still whole when it is masked, and small enough that a request of log
+ * lines never goes over the control plane's body limit for one.
+ */
+export const LOG_MESSAGE_BYTES = 64 * 1024;
+
 /** The bytes before each message that say how long its head is. */
 const LENGTH_BYTES = 4;
 

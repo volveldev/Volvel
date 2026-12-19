@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 import type { BundleManifest } from "@volvel/manifest";
 import type { ScriptContext } from "@volvel/sdk";
-import { BULK_BYTES } from "./channel.js";
+import { BULK_BYTES, LOG_MESSAGE_BYTES } from "./channel.js";
 import {
   type Bound,
   buildContext,
@@ -85,9 +85,6 @@ type Said =
   | { t: "done"; output: string | undefined }
   | { t: "failed"; error: { message: string; stack?: string; described?: unknown } };
 
-/** The most of a log line's message that is sent, in bytes: the control plane keeps less. */
-const MESSAGE_BYTES = 4 * 1024 * 1024;
-
 /** A value as JSON text, or undefined when JSON has nothing for it or cannot write it. */
 function jsonOf(value: unknown): string | undefined {
   try {
@@ -133,9 +130,9 @@ function written(said: Said): [FromRunner, Uint8Array | undefined] {
       return [{ t: "land", id: said.id, call }, undefined];
     }
     case "log": {
-      const message = Buffer.from(said.entry.message.slice(0, MESSAGE_BYTES)).subarray(
+      const message = Buffer.from(said.entry.message.slice(0, LOG_MESSAGE_BYTES)).subarray(
         0,
-        MESSAGE_BYTES,
+        LOG_MESSAGE_BYTES,
       );
       const fields = Buffer.from(fieldsText(said.entry.fields));
       return [

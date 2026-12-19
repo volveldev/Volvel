@@ -1,3 +1,4 @@
+import { LOG_MESSAGE_BYTES } from "./channel.js";
 import type { LogEntry } from "./context.js";
 import type { LandingCall } from "./landing.js";
 
@@ -108,9 +109,6 @@ function landingCall(call: unknown, bulk: Buffer | undefined): LandingCall | und
  * problem, in place of the message. Nothing here walks a value the process made: each is a string,
  * a number, or bytes.
  */
-/** The most bytes kept of a log line's message. */
-const MESSAGE_BYTES = 4 * 1024 * 1024;
-
 export function readFromRunner(
   message: unknown,
   bulk: Buffer | undefined,
@@ -135,8 +133,10 @@ export function readFromRunner(
       const entry: Omit<LogEntry, "fields"> = {
         time: message.time,
         level: message.level as LogEntry["level"],
-        // The runner sends 4 MB of a message at most, and no more is kept of one.
-        message: bulk.subarray(0, Math.min(message.messageBytes, MESSAGE_BYTES)).toString("utf8"),
+        // The runner sends 64 KB of a message at most, and no more is kept of one.
+        message: bulk
+          .subarray(0, Math.min(message.messageBytes, LOG_MESSAGE_BYTES))
+          .toString("utf8"),
       };
       const line = JSON.stringify(entry);
       // The fields are one JSON object, checked above: written in as the last key.

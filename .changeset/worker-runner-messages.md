@@ -14,8 +14,8 @@
 ### For tenant developers
 
 - **A log line keeps a note in place of fields that JSON cannot hold.** A `BigInt` or an object that holds itself are examples. Fields that are not an object also keep a note. The run goes on.
-- **A log line keeps 4 MB of its message.** The control plane keeps 8,000 characters of it, as it did.
-- **A worker keeps 16 MB of log lines that wait to be sent.** A script can write more between two heartbeats. Then the oldest lines go first. The run says how many lines it lost.
+- **A long log line is kept, cut.** The control plane keeps the first 8,000 characters of its message, as it did. The worker sends 64 KB of a message at most. If the control plane refuses a line because of its size, the worker sends the line again, cut.
+- **A worker sends log lines at each heartbeat, and also as soon as 512 KB of them wait.** It keeps 16 MB of lines that the control plane did not take. Past that, the oldest lines go first. The run says how many lines it lost.
 - **A script's process has 16 calls in progress at most.** A call past the 16th waits until one ends. The calls of the SDK wait in the same way.
 - **A call with a body of more than 36 MB fails, and the run goes on.** The error says the size. A call with a body that JSON cannot write also fails, and the run goes on.
 - **A script's process that sends its worker a message that the runner does not send fails its run.** The run's error starts with "Its worker stopped the script: its process sent", then says what was wrong. The calls of the SDK are not changed.
