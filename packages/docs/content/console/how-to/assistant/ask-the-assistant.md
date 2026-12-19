@@ -78,7 +78,7 @@ When the change is a draft that is open in its editor in this tab, the card says
 - A run it canceled shows the run as **Canceled**, with "Open the run".
 - A trigger it paused or resumed says "Paused." or "Resumed.", with "Open the trigger" and its path. When the workspace's or the instance's pause still holds it, the line says so.
 - A draft says "Saved as a draft. Nothing is deployed." or, after **Apply**, "Applied in the editor. Nothing is deployed.", with **Open the draft**. Deploying is still yours to do.
-- A dashboard of yours it made or changed says "Made. It is yours alone until you share it." or "Saved.", with **Open the dashboard**. One it shared says who sees it now, such as "Shown to the group Front desk (2 members).", and one it deleted says "Deleted.".
+- A dashboard of yours it created or changed says "Created. Only you see it until you share it." or "Saved.", with **Open the dashboard**. One it shared says who sees it now, such as "Shown to the group Front desk (2 members).", and one it deleted says "Deleted.".
 - A delete says "Saved a draft that deletes it. Nothing is removed until someone deploys it.", with **Open the Deploy screen**. A deleted draft says "Draft deleted.", with the same link.
 
 ### What it read
@@ -142,7 +142,7 @@ A draft that is open in an editor, yours in another tab or someone else's, still
 Each thing Auto did is a quiet line under the reply, in the past tense, such as "Saved a draft of the flow `inventory/large-orders` (new)." Under it is the result, "Saved as a draft. Nothing is deployed." with **Open the draft**, and **Undo** for a draft.
 
 - **Undo** puts the draft back as it was. The line then says "You undid this" and the time, and "The flow is back as it was."
-- **Undo** is refused, and the line says why, when someone saved the draft since: "This flow was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there." It is refused too when the draft is open in an editor: open it there and use the editor's Undo, or close it and press **Undo** again.
+- **Undo** is refused, and the line says why, when someone saved the draft since: "Someone saved this flow after the assistant did, and Undo would lose that work. Open the flow to change it." It is refused too when the draft is open in an editor: open it there and use the editor's Undo, or close it and press **Undo** again.
 
 When the task ends, the line under the reply sums up: "Auto did these 3 things by itself in this task: … Each is listed above, with Undo for a draft."
 
