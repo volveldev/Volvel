@@ -1,0 +1,73 @@
+name: CodeQL
+
+# CodeQL reads the code for weaknesses, with the extended security queries (#442). Its alerts are
+# in the Security tab, where only maintainers see them, and SECURITY.md says how each is answered.
+# Each language keeps the category it had under default setup, so the answers given there stay.
+# This is not part of CI passed: an alert is answered, and does not stop a merge by itself.
+#
+# Every push to main is read, whatever it changed. A pull request that changes only what the
+# "Nothing" lane of ci.yml skips (docs, changesets, issue templates, Markdown at the root) is not.
+# The weekly run is for new queries on code nobody has changed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - ".changeset/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "*.md"
+      - "LICENSE"
+  merge_group:
+  schedule:
+    - cron: "37 4 * * 1"
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Writes the results to code scanning.
+      security-events: write
+      # Reads this run's details, which the upload names.
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          # The script of the simple-english skill (.claude/skills/), which default setup read too.
+          - language: python
+            build-mode: none
+          # volvel-confine, the program every managed worker starts through. It is one file, built
+          # here as the Dockerfile builds it, without -static, which CodeQL does not need.
+          - language: c-cpp
+            build-mode: manual
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Build volvel-confine
+        if: matrix.language == 'c-cpp'
+        run: gcc -O2 -Wall -Werror -o "$RUNNER_TEMP/volvel-confine" deploy/image/volvel-confine.c
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
