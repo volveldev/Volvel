@@ -100,3 +100,30 @@ describe("x-order: the order of a schema's fields", () => {
     ]);
   });
 });
+
+describe("a property with a name every object has", () => {
+  test("a property named __proto__ keeps its place in x-order, and is copied as a property", () => {
+    const schema = JSON.parse(`{
+      "type": "object",
+      "properties": {
+        "b": { "type": "string" },
+        "__proto__": { "type": "integer" },
+        "constructor": { "type": "boolean" }
+      },
+      "x-order": ["constructor", "__proto__", "b"]
+    }`);
+    const ordered = withFieldOrder(schema);
+    expect(ordered["x-order"]).toEqual(["constructor", "__proto__", "b"]);
+    expect(Object.keys(ordered.properties)).toEqual(["b", "__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(ordered.properties)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(ordered.properties, "__proto__")?.value).toEqual({
+      type: "integer",
+    });
+    expect(orderedNames(ordered)).toEqual(["constructor", "__proto__", "b"]);
+    expect(Object.keys(withoutFieldOrder(ordered).properties)).toEqual([
+      "constructor",
+      "__proto__",
+      "b",
+    ]);
+  });
+});

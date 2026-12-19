@@ -605,6 +605,20 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
         message: "a foreach runs either a script or a flow: give exactly one",
       });
     }
+    // A field is a key of the object the step gives on. `__proto__` names what every object
+    // inherits, so a reader of the step's output could take it for that.
+    const fieldNames =
+      node.type === "script"
+        ? { field: "inputs", names: Object.keys(node.inputs ?? {}) }
+        : node.type === "set"
+          ? { field: "values", names: Object.keys(node.values) }
+          : undefined;
+    if (fieldNames?.names.includes("__proto__")) {
+      issues.push({
+        path: `${at}/${fieldNames.field}/__proto__`,
+        message: "`__proto__` is not a name for a field: give it another name",
+      });
+    }
     if (node.type === "script" && node.input !== undefined && node.inputs !== undefined) {
       issues.push({
         path: `${at}/inputs`,
