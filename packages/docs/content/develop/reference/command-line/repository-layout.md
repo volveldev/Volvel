@@ -82,7 +82,7 @@ ignore:
 With that file, `volvel build` of a repository that holds `src/lending/items.table.yaml` and `handbook/support/refunds.md` (a page with a title) lists the table `lending/items` and the doc `support/refunds`, and does not read `scratch/`.
 
 - `roots`, `ignore` and `docs` are lists of folders as text. A leading `./` or `/` and a trailing `/` are dropped.
-- `entry` and `resources` are one path as text, inside the repository, with `/` between its folders. A path with `..` or `\` in it, or one that starts with a drive such as `C:`, is refused, and the build says that the path "cannot climb out of" the repository.
+- `entry` and `resources` are each one path as text, inside the repository, with `/` between its folders. The build refuses a path that has `..` or `\` in it, or that starts with a drive such as `C:`. It says that the path "cannot climb out of" the repository.
 - A flag of a command wins over the file: `--entry <file>` and `--resources <folder>`. `pull` takes only `--resources`.
 - If `resources` names a folder other than `platform`, that folder is the one that always gives paths; a `platform/` folder is then just a folder. A resource file in it is outside every folder that gives a path, and the build says so, naming the folder that does give paths (here `other`): `platform/cli-ideas.table.yaml: is outside every folder that gives a resource its path (other). Say its path in the file, as path: <path>, or keep it under one of them.`
 - When the workspace follows a Git branch, the instance reads `volvel.yaml` too. A `resources` there decides where Git sync writes, and the Repository page shows the folder as read-only. `entry` is for the CLI only: the instance never builds code.

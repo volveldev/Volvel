@@ -42,8 +42,8 @@ A content security policy is a header that tells the browser what a page can loa
 
 | Directive | What it allows |
 | --- | --- |
-| `script-src 'self' 'nonce-…'` | The console's own script files, and the inline scripts of that one page. Each answer has a new nonce (a random value). No `eval`. |
-| `style-src 'self' 'unsafe-inline'` | The console's stylesheet, and styles that the console's code sets as it draws. |
+| `script-src 'self' 'nonce-…'` | The console's own script files, and the inline scripts of that page. Each answer has a new nonce, a random value. No `eval`. |
+| `style-src 'self' 'unsafe-inline'` | The console's stylesheet, and the styles that the console's code sets as it draws a page. |
 | `img-src 'self' data: blob: https:` | Pictures from the instance, pictures that the console makes, and pictures at an https address, such as a picture in a doc. |
 | `connect-src 'self'`, `worker-src 'self'`, `font-src 'self' data:` | Requests, background workers and fonts from the instance only. |
 | `frame-src` | The instance's own addresses: `PUBLIC_URL` and `APPS_URL`. |
@@ -52,19 +52,19 @@ A content security policy is a header that tells the browser what a page can loa
 `CONTENT_SECURITY_POLICY` sets what the browser does when a page breaks the policy:
 
 - With `enforce` (the default), the browser refuses what breaks the policy.
-- With `report-only`, the browser allows what breaks the script, style, picture and request rules, and only reports it. The rules for frames, plugins and `<base>` are refused in both modes.
+- With `report-only`, the browser reports what breaks the rules for scripts, styles, pictures and requests, and does not refuse it. The browser refuses what breaks the rules for frames, plugins and `<base>` in both modes.
 
-In both modes, the browser sends a report to `/api/v1/instance/policy-reports`. The instance writes each report to its log at the level `warn`, with the message "a page of the console broke its content security policy". The log entry has the page address without its query, the directive, and what was refused. The instance reads at most 16 KB of one report. It logs at most 30 reports a minute from one address, and 300 a minute in all.
+In both modes, the browser sends a report to `/api/v1/instance/policy-reports`. The instance writes each report to its log at the level `warn`, with the message "a page of the console broke its content security policy". The log entry has the page's address without its query, the directive, and what the policy refused. The instance reads at most 16 KB of each report. It logs at most 30 reports a minute from one address, and at most 300 a minute in total.
 
-If a page of the console does not work and its log entries name the policy, set `CONTENT_SECURITY_POLICY=report-only` and restart the instance. Then report the log entries as a problem in Volvel.
+If a page of the console does not work and the log entries for it name the policy, set `CONTENT_SECURITY_POLICY=report-only` and restart the instance. Then report the problem to Volvel, with the log entries.
 
-Every answer of the instance also has these headers, unless the route sets its own:
+Each answer of the instance also has these headers, unless its route sets its own:
 
 - `X-Content-Type-Options: nosniff`.
 - `Referrer-Policy: strict-origin-when-cross-origin`.
 - `Strict-Transport-Security: max-age=31536000`, on the instance's own addresses, when `PUBLIC_URL` starts with `https:`.
 
-The pages of the console and of the documentation also have `Cross-Origin-Opener-Policy: same-origin`. Apps send headers of their own, as before.
+The pages of the console and of the documentation also have `Cross-Origin-Opener-Policy: same-origin`. Apps send their own headers, as before.
 
 ## What the Compose file passes
 
