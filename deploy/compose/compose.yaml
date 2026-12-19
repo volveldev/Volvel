@@ -131,9 +131,9 @@ services:
     user: "0:0"
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL, NET_ADMIN]
-    # Kernel limits for this container alone: no System V shared memory, message queues or
-    # semaphores for workers to share, and no port below 1024 for a worker's script to take, such
-    # as a name server's.
+    # Kernel limits for this container alone. Workers get no System V shared memory, message
+    # queues or semaphores to share. A worker's script cannot take a port below 1024, such as
+    # the port of a name server.
     sysctls:
       kernel.shmmni: 0
       kernel.msgmni: 0

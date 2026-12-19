@@ -21,9 +21,9 @@ services:
     stop_grace_period: 300s
     # The credential is read from a secret file, not the environment: an environment is
     # shown by `docker inspect` and read by other processes of the same user. The worker starts
-    # as root and reads the file, then runs as `node`, uid 10001, and so do the scripts it runs.
-    # They must not be able to read the file: keep it readable by its owner alone (the `umask 077`
-    # above). A worker that is started as root and can still read the file does not start.
+    # as root and reads the file. Then it runs as `node`, uid 10001, and so do the scripts that
+    # it runs. The scripts must not read the file, so keep it readable by its owner alone (the
+    # `umask 077` above). If `node` can still read the file, the worker does not start.
     command: [--token-file, /run/secrets/worker_token]
     environment:
       VOLVEL_URL: ${VOLVEL_URL:?set VOLVEL_URL in .env}

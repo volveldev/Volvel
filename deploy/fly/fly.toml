@@ -41,10 +41,10 @@ kill_timeout = 60
     timeout = "5s"
     grace_period = "30s"
 
-# With MANAGED_WORKERS=process (the default) scripts run on this machine beside the
-# control plane: 1 GB gives three run slots; each 160 MB more gives one more. They run without
-# the worker host's system call filter and firewall: use this only for tenants whose code you
-# write (deploy/fly/README.md).
+# With MANAGED_WORKERS=process (the default), scripts run on this machine beside the
+# control plane. 1 GB gives three run slots, and each 160 MB more gives one more slot. These
+# scripts run without the worker host's system call filter and firewall. Use this only for
+# tenants whose code you write (see deploy/fly/README.md).
 # RUN_SLOTS sets them outright. See /docs/self-host/explanation/running/sizing-and-scaling on an instance.
 # A shared CPU serves a burst and not a load: it is enough to try the instance. For anything
 # past that use `performance-1x` with 2048mb here and for the database.
