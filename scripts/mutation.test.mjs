@@ -38,11 +38,16 @@ describe("the modules of the mutation tests", () => {
 
   test("the weekly workflow runs them", () => {
     const workflow = readFileSync(join(ROOT, ".github/workflows/mutation.yml"), "utf8");
-    expect(workflow).toContain("scripts/mutation.mjs plan");
+    expect(workflow).toContain("scripts/mutation.mjs plan --changed");
     expect(workflow).toContain("pnpm mutation --module");
     expect(workflow).toMatch(/schedule:/);
-    // Until 1.0.0 no pull request runs it (owner, 2026-12-19).
-    expect(workflow).not.toMatch(/^\s*pull_request:/m);
+  });
+
+  test("until 1.0.0, a pull request runs them only when labeled mutation (owner, 2026-12-19)", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/mutation.yml"), "utf8");
+    expect(workflow).toContain("contains(github.event.pull_request.labels.*.name, 'mutation')");
+    expect(workflow).not.toContain("'full-ci'");
+    expect(workflow).not.toContain("changeset-release/main");
   });
 
   test("the workflow keeps what survived from the public: sealed, never cached, never in an issue", () => {
