@@ -554,7 +554,6 @@
       "eventSource",
       "hashToken",
       "manualSource",
-      "parseWebhookBody",
       "pausedAlone",
       "webhookSource"
     ],

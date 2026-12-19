@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { filtersFromSearch, searchWithFilters } from "./filterAddress.ts";
+import {
+  columnFiltersFromSearch,
+  filtersFromSearch,
+  searchWithColumnFilters,
+  searchWithFilters,
+} from "./filterAddress.ts";
+import { valueFor } from "./filters.ts";
 
 describe("a page's filters in its address", () => {
   test("each filter is one parameter, its value as JSON", () => {
@@ -36,5 +42,37 @@ describe("a page's filters in its address", () => {
   test("a value written is the value read back", () => {
     const values = { a: [1, 2], b: "with space/and?marks=&", c: false };
     expect(filtersFromSearch(searchWithFilters("", values))).toEqual(values);
+  });
+});
+
+describe("names in an address are read as names like any other", () => {
+  const filter = encodeURIComponent(
+    JSON.stringify([{ column: "client", op: "contains", value: "a" }]),
+  );
+
+  test("a link with cf.__proto__ or f.__proto__ is read, and changes nothing else", () => {
+    const columns = columnFiltersFromSearch(`?cf.__proto__=${filter}&cf.table=${filter}`);
+    expect(Object.keys(columns)).toEqual(["__proto__", "table"]);
+    expect(Object.getPrototypeOf(columns)).toBe(null);
+    expect(columns.table).toEqual([{ column: "client", op: "contains", value: "a" }]);
+    const values = filtersFromSearch('?f.__proto__={"a":1}&f.q="x"');
+    expect(Object.keys(values)).toEqual(["__proto__", "q"]);
+    expect((values as { a?: unknown }).a).toBeUndefined();
+  });
+
+  test("a widget whose id is constructor has only the filters set for it", () => {
+    expect(columnFiltersFromSearch("?cf.other=x").constructor).toBeUndefined();
+    const search = searchWithColumnFilters("", "constructor", [
+      { column: "client", op: "contains", value: "a" },
+    ]);
+    expect(columnFiltersFromSearch(search).constructor).toEqual([
+      { column: "client", op: "contains", value: "a" },
+    ]);
+  });
+
+  test("a filter named constructor that is not set has its default", () => {
+    expect(valueFor({ name: "constructor", default: "all" }, {})).toBe("all");
+    expect(valueFor({ name: "constructor" }, {})).toBeUndefined();
+    expect(valueFor({ name: "constructor" }, { constructor: "set" })).toBe("set");
   });
 });
