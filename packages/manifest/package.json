@@ -39,10 +39,6 @@
     "./source-words": {
       "types": "./dist/source-words.d.ts",
       "default": "./dist/source-words.js"
-    },
-    "./own": {
-      "types": "./dist/own.d.ts",
-      "default": "./dist/own.js"
     }
   },
   "files": [
