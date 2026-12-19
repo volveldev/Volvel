@@ -425,10 +425,12 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
     atOnce: 0,
     mostAtOnce: 0,
   };
+  // The body is read as bytes and decoded once: a character can be split across two parts of a
+  // request, and a part decoded alone gives replacement characters in its place.
   const rawBody = async (request: IncomingMessage) => {
-    let text = "";
-    for await (const chunk of request) text += chunk;
-    return text;
+    const parts: Buffer[] = [];
+    for await (const chunk of request) parts.push(chunk as Buffer);
+    return Buffer.concat(parts).toString("utf8");
   };
   const reply = (response: ServerResponse, status: number, body?: unknown) => {
     response.writeHead(status, { "content-type": "application/json" });
