@@ -1045,7 +1045,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           new HttpError(
             409,
             "draft_changed",
-            `This ${noun} was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there.`,
+            `Someone saved this ${noun} after the assistant did, and Undo would lose that work. Open the ${noun} to change it.`,
           );
         const now = await db
           .selectFrom("resource_draft")
@@ -1072,7 +1072,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           // Code is never put back unasked: a worker runs it once it is saved. Auto never makes
           // such a change by itself (`code` asks); this holds for one kept from before.
           throw conflict(
-            `What this ${noun} was before is code, which a worker runs once it is saved, so Undo does not put it back here. Open the ${noun} and use History to restore it.`,
+            `Undo does not restore code here, because a worker runs code as soon as it is saved. Open the ${noun} and use History to restore the earlier version.`,
           );
         } else if (proposal.body.before) {
           await saveDraftAs(kernel, caller, workspace, {
@@ -1302,7 +1302,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       // real value is not kept, and nothing is done with the mask in its place. `[redacted]` the
       // call itself held is done as it is.
       if (action.masked) {
-        const words = `This holds a value that was shown masked as ${REDACTED}, so it was not done: the real value is not kept. Do it in the console with the value, or have the script read the secret by its name.`;
+        const words = `This was not done. It holds a value that the assistant saw masked as ${REDACTED}, and the real value is not kept. Do it in the console with the real value, or have the script read the secret by its name.`;
         emit({
           type: "tool",
           id: action.call_id,
@@ -1362,13 +1362,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         if (ran) {
           await settle(
             ran.isError ? "failed" : "done",
-            "It was done, but its answer cannot be shown: the secret values to hide in it could not be read. See what it did in the console.",
+            "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console.",
             ran.isError,
           );
         } else {
           await settle(
             "failed",
-            "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+            "It failed on the instance and was not done. An operator can see why in the instance's logs.",
             true,
           );
         }

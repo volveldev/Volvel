@@ -359,14 +359,14 @@ describe("the transports", () => {
       expect(await answerLanding(http, call), JSON.stringify(call)).toEqual({
         ok: false,
         message: expect.stringMatching(
-          /landing session is named by its id|chunk is numbered|first row is numbered/,
+          /Name the landing session|Number the chunks|Number a chunk's first row/,
         ),
       });
     }
     expect(seen).toEqual([]);
     expect(await answerLanding(http, { op: "drop" } as unknown as LandingCall)).toEqual({
       ok: false,
-      message: "A landing call is open, chunk, commit or abort.",
+      message: "A landing call is one of open, chunk, commit or abort.",
     });
     const commit = { op: "commit", session: SESSION.session, chunks: 1, rows: 1 } as LandingCall;
     expect(await answerLanding(http, commit)).toEqual({ ok: true });

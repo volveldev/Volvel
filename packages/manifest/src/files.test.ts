@@ -700,12 +700,12 @@ describe("volvel.yaml's entry and resources stay inside the repository (D65)", (
     for (const bad of ["../outside", "platform/../../x", ".."]) {
       const read = parseRepositoryConfig(`resources: ${bad}\n`);
       expect(read.problems, bad).toEqual([
-        "volvel.yaml: resources is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
+        "volvel.yaml: resources must be a path inside the repository, with `/` between its folders. It cannot use `..` to leave the repository.",
       ]);
       expect(read.config.resources).toBeUndefined();
     }
     expect(parseRepositoryConfig("entry: ../src/index.ts\n").problems).toEqual([
-      "volvel.yaml: entry is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
+      "volvel.yaml: entry must be a path inside the repository, with `/` between its folders. It cannot use `..` to leave the repository.",
     ]);
     expect(parseRepositoryConfig("resources: infra/volvel\n").config.resources).toBe(
       "infra/volvel",
@@ -715,7 +715,7 @@ describe("volvel.yaml's entry and resources stay inside the repository (D65)", (
   test("a path with a backslash or a drive is a problem too, by the rule a resource's file follows", () => {
     for (const bad of ["'infra\\volvel'", "C:/volvel", "'c:volvel'", "infra//volvel"]) {
       expect(parseRepositoryConfig(`resources: ${bad}\n`).problems, bad).toEqual([
-        "volvel.yaml: resources is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
+        "volvel.yaml: resources must be a path inside the repository, with `/` between its folders. It cannot use `..` to leave the repository.",
       ]);
     }
   });

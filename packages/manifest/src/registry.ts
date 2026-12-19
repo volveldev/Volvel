@@ -277,7 +277,7 @@ export function validateJson(
 function uncheckable(error: unknown): string {
   if (error instanceof RangeError) return "is nested too deeply to be checked against the schema";
   const message = error instanceof Error ? error.message : String(error);
-  return `could not be checked: the schema is not one that can be run (${message.replace(/^schema is invalid: /, "").slice(0, 200)})`;
+  return `could not be checked: Volvel cannot use this schema (${message.replace(/^schema is invalid: /, "").slice(0, 200)})`;
 }
 
 /** Why a value is not a JSON Schema (draft 2020-12), in Ajv's words; nothing when it is one. */

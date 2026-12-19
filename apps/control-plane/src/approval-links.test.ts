@@ -329,7 +329,7 @@ describe("deciding from the link", () => {
     await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: true });
     const refused = await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" });
     expect(refused.status).toBe(403);
-    expect(refused.body.detail).toMatch(/no longer decide/);
+    expect(refused.body.detail).toMatch(/no longer approve or reject/);
     await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: false });
     expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
       200,
@@ -346,7 +346,7 @@ describe("deciding from the link", () => {
     await alice.patch(`/tenants/${tenant}/members/${ids.bob}`, { suspended: true });
     const shown = await t.anonymous.get(`/approval-links/${bob}`);
     expect(shown.status).toBe(403);
-    expect(shown.body.detail).toMatch(/no longer decide/);
+    expect(shown.body.detail).toMatch(/no longer approve or reject/);
     for (const told of ["Refund the Brooks family", "120", "refunds/approve", "Acme"]) {
       expect(JSON.stringify(shown.body)).not.toContain(told);
     }
@@ -381,7 +381,7 @@ describe("deciding from the link", () => {
     expect((await t.admin.patch(`/members/${ids.bob}`, { disabled: true })).status).toBe(200);
     const refused = await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" });
     expect(refused.status).toBe(403);
-    expect(refused.body.detail).toMatch(/no longer decide/);
+    expect(refused.body.detail).toMatch(/no longer approve or reject/);
     expect((await t.admin.patch(`/members/${ids.bob}`, { disabled: false })).status).toBe(200);
     expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
       200,

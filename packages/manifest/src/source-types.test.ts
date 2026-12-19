@@ -52,7 +52,7 @@ describe("the one type map", () => {
   test("citext is text, converted, and its comparisons are no longer blind to case", () => {
     const answer = sourceColumnType({ type: "citext", typtype: "b", category: "S" });
     expect(answer).toEqual({ type: "text", conversion: "text", note: "case" });
-    expect(sourceTypeLine("email", { type: "citext" }, answer)).toMatch(/blind to case/);
+    expect(sourceTypeLine("email", { type: "citext" }, answer)).toMatch(/case-sensitive/);
   });
 
   test("an enum is text, converted", () => {

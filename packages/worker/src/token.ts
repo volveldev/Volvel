@@ -43,7 +43,7 @@ export function tokenFileAfterStart(
       }
     : {
         refuse: false,
-        message: `The worker credential file ${path} can be read by the scripts this worker runs: they run as its user. Give the credential with --token-stdin instead.`,
+        message: `The scripts this worker runs can read the worker credential file ${path}, because they run as the same user. Give the credential with --token-stdin instead.`,
       };
 }
 

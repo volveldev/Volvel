@@ -193,7 +193,7 @@ describe("making and changing", () => {
     const input = { title: "Orders", body: { widgets: [stat("count", "Orders")] } };
     const { summary, diff } = await describeOf("ada", "save_my_dashboard", input);
     expect(summary).toBe(
-      'Make a dashboard of yours, "Orders", in `dev`, with 1 widget. It is yours alone until you share it.',
+      'Create your dashboard "Orders" in `dev`, with 1 widget. Only you see it until you share it.',
     );
     expect(diff).toMatchObject({ kind: "dashboard", id: null, beforeLabel: "Nothing yet" });
     expect(diff.after).toContain("type: core/stat");
@@ -219,7 +219,7 @@ describe("making and changing", () => {
     const input = { id, changes: [{ set: "widgets.count.title", to: "All orders" }] };
     const { summary, diff } = await describeOf("ada", "save_my_dashboard", input);
     expect(summary).toBe(
-      'Save your dashboard "Orders": 2 lines changed. A dashboard of yours keeps no earlier versions.',
+      'Save your dashboard "Orders": 2 lines changed. Your dashboards keep no earlier versions.',
     );
     expect(diff.before).toContain("title: Orders");
     expect(diff.after).toContain("title: All orders");

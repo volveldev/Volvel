@@ -1063,7 +1063,7 @@ describe("the inspector of a flow's steps", () => {
       "reply",
       /What will be sent/,
     );
-    expect(screen.getByText('A flow may not set the header "set-cookie".')).toBeTruthy();
+    expect(screen.getByText('A flow cannot set the header "set-cookie".')).toBeTruthy();
     const preview = screen.getByRole("region", { name: "What will be sent" });
     expect(within(preview).getByText("202 Accepted")).toBeTruthy();
     await waitFor(() => expect(document.querySelector("[data-gives]")).not.toBeNull());

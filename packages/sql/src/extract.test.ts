@@ -72,7 +72,7 @@ describe("an extract's columns, through the one type map (decision 0018 §6)", (
     expect(shape.lines).toEqual([
       "`seen_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another.",
       "`fee_amt` is numeric, kept as a number: about 15 significant digits are kept.",
-      "`notes` is citext, kept as text: comparing its values is no longer blind to case.",
+      "`notes` is citext, kept as text: comparisons of its values are now case-sensitive.",
       "`photo` is bytea, which a table's column cannot hold: it is left out.",
     ]);
   });

@@ -1298,7 +1298,7 @@ describe("a flow that answers the request that started it", () => {
         },
         [{ from: "hook", to: "say" }],
       ),
-    ).toContain("may not set the header");
+    ).toContain("cannot set the header");
     expect((await alice.delete(`${ws(dev)}/drafts/badly`)).status).toBeLessThan(300);
   });
 
@@ -1381,7 +1381,7 @@ describe("a flow that answers the request that started it", () => {
       await sleep(50);
     }
     expect(run.status).toBe("failed");
-    expect(run.error?.message).toContain('may not set the header "Set-Cookie"');
+    expect(run.error?.message).toContain('cannot set the header "Set-Cookie"');
     // The bundle is kept in memory: it is put back as it was stored.
     say.headers = kept;
   });

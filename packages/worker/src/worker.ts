@@ -326,7 +326,10 @@ function startScript(
       heard(message);
       return undefined;
     },
-    (problem) => refused(new Error(`Its worker stopped the script: its process sent ${problem}.`)),
+    (problem) =>
+      refused(
+        new Error(`The worker stopped the script, because the script's process sent ${problem}.`),
+      ),
   );
   // Scripts give way to the control plane and to the worker that reports on them.
   if (child.pid !== undefined) {
@@ -1126,7 +1129,7 @@ export class Worker {
           void channel.send({
             t: "reply",
             id: message.id,
-            error: "This call is not open to a task.",
+            error: "A task cannot make this call.",
           });
         } else if (message.t === "land") {
           // Except to land its model run's rows, under its own task (decision 0016 §8): the
@@ -1209,7 +1212,7 @@ export class Worker {
     // The path the worker sends is its own, built from the names in the one the script asked for.
     const own = ownCall(job, message.method, message.path);
     if (own === undefined) {
-      reply({ t: "reply", id: message.id, error: "This call is not open to a script." });
+      reply({ t: "reply", id: message.id, error: "A script cannot make this call." });
       return;
     }
     // The attempt is the worker's to say, not the script's: it goes in the query, which the

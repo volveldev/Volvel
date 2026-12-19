@@ -208,7 +208,7 @@ export function sourceTypeLine(
     case "zone":
       return `${codeSpan(column)} is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}${sourceType.type === "datetime2" && sourceType.scale === 7 ? " It is kept to the microsecond." : ""}`;
     case "case":
-      return `${codeSpan(column)} is citext, kept as text: comparing its values is no longer blind to case.`;
+      return `${codeSpan(column)} is citext, kept as text: comparisons of its values are now case-sensitive.`;
     case "as-text":
       return `${codeSpan(column)} is ${sourceType.type}, which a table's column cannot hold: it is kept as its text.`;
     case "domain":
@@ -218,7 +218,7 @@ export function sourceTypeLine(
     case "zero-date":
       return `${codeSpan(column)} is a MySQL ${sourceType.type}: a zero date (0000-00-00) is read as empty.`;
     case "unsigned":
-      return `${codeSpan(column)} is bigint unsigned, kept as an integer: a value past 9223372036854775807 is refused, with its row's key.`;
+      return `${codeSpan(column)} is bigint unsigned, kept as an integer: a value above 9223372036854775807 is refused, and the refusal names its row's key.`;
     default:
       return undefined;
   }

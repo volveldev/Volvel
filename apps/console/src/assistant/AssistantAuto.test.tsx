@@ -286,7 +286,7 @@ describe("what Auto did by itself (#288)", () => {
     const made = autoDraft({
       tool: "save_my_dashboard",
       summary:
-        'Make a dashboard of yours, "Orders", in `sandbox`, with 1 widget. It is yours alone until you share it.',
+        'Create your dashboard "Orders" in `sandbox`, with 1 widget. Only you see it until you share it.',
       diff: {
         kind: "dashboard",
         id: null,
@@ -307,7 +307,7 @@ describe("what Auto did by itself (#288)", () => {
       if (!found) throw new Error("no line");
       return found;
     });
-    expect(line.textContent).toMatch(/^Done by itself: Made a dashboard of yours, "Orders"/);
+    expect(line.textContent).toMatch(/^Done by itself: Created your dashboard "Orders"/);
     expect(
       within(line).getByRole("link", { name: "Open the dashboard" }).getAttribute("href"),
     ).toBe(link);

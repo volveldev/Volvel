@@ -72,7 +72,7 @@ export function headerProblem(
   if (!/^[A-Za-z0-9-]+$/.test(name)) return "Letters, digits and hyphens only.";
   if (name.toLowerCase() === RESPONSE_HEADER_REDIRECT && !redirect(status))
     return `A flow sets "${name}" only on a redirect: choose a status from 300 to 399.`;
-  if (!responseHeaderAllowed(name, status)) return `A flow may not set the header "${name}".`;
+  if (!responseHeaderAllowed(name, status)) return `A flow cannot set the header "${name}".`;
   return undefined;
 }
 

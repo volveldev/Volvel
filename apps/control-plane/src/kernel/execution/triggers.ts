@@ -1303,8 +1303,8 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
           const why = lineProblem(String(timing.cron), error);
           last.timeProblem = `${/[.!?]$/.test(why) ? why : `${why}.`} ${
             next
-              ? `The scheduler moved it on to ${next.toISOString()}, the first time it could work out.`
-              : "It does not fire again until it is deployed with a line the scheduler can work out."
+              ? `The scheduler moved its next start to ${next.toISOString()}, the first time it could calculate.`
+              : "It does not start again until you deploy it with a cron line the scheduler can calculate."
           }`;
         }
         await trx

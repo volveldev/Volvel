@@ -1213,7 +1213,7 @@ export function parseRepositoryConfig(text: string | undefined): {
     // The CLI builds from it and git sync writes to it: neither may leave the repository.
     if (!isRepositoryPath(path)) {
       problems.push(
-        `${REPOSITORY_CONFIG}: ${name} is a path inside the repository, with \`/\` between its folders: it cannot climb out of it with \`..\`.`,
+        `${REPOSITORY_CONFIG}: ${name} must be a path inside the repository, with \`/\` between its folders. It cannot use \`..\` to leave the repository.`,
       );
       continue;
     }

@@ -681,7 +681,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "Found by carrying the deploy out and taking it all back, so it is exactly what " +
             "the deploy would do: the resources and tables it would change, or why it would be refused. " +
             "Nothing is changed. It waits up to 5 seconds for a lock, then is refused with `busy`. " +
-            "One person gets 30 previews of deploys and promotions a minute, together.",
+            "Each person can preview at most 30 deploys and promotions a minute, in total.",
           tags: ["deploys"],
           params: WorkspaceParams,
           querystring: Type.Object({

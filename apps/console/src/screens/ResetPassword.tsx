@@ -31,7 +31,7 @@ export function ResetPassword({ token }: { token: string }) {
       .catch((error: ApiError) =>
         setGone(
           error.status === 410 || error.status === 400
-            ? "This link was used, ran out or was ended. Ask the person who gave it to you for a new one."
+            ? "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one."
             : failureText(error),
         ),
       );
@@ -92,7 +92,7 @@ export function ResetPassword({ token }: { token: string }) {
                     const failure = error as ApiError;
                     if (failure.status === 410) {
                       setGone(
-                        "This link was used, ran out or was ended. Ask the person who gave it to you for a new one.",
+                        "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one.",
                       );
                     } else setProblem(failureText(error));
                   } finally {
