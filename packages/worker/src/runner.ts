@@ -74,8 +74,7 @@ export type FromRunner =
 
 /** A landing call as it is sent: a chunk without its bytes. */
 export type LandingHead =
-  | Exclude<LandingCall, { op: "chunk" }>
-  | Omit<Extract<LandingCall, { op: "chunk" }>, "body">;
+  Exclude<LandingCall, { op: "chunk" }> | Omit<Extract<LandingCall, { op: "chunk" }>, "body">;
 
 /** What the runner says, before it is written for the channel. */
 type Said =
