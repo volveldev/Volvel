@@ -6,7 +6,7 @@ Report a suspected vulnerability privately, and not in a public issue, with GitH
 
 Say what you found, how to reproduce it, and which version you tested.
 
-Code scanning (CodeQL) alerts in the Security tab are answered within the same 3 working days as a report. Each alert gets one of four answers:
+CodeQL reads the code with GitHub's extended security queries (`.github/workflows/codeql.yml`). It reads each pull request that changes code, each push to `main`, and `main` once a week. Its alerts are in the Security tab, under code scanning. They are answered within the same 3 working days as a report. Each alert gets one of four answers:
 
 1. **A weakness that an attacker can use.** A private security advisory is drafted, and the fix is made in the advisory's private fork. The alert closes with the fix.
 2. **A true pattern that no outside input reaches**, such as in a test or a build script. The alert is dismissed as *won't fix* or *used in tests*, with a reason that a reader can check.
