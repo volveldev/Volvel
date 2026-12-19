@@ -82,6 +82,25 @@ import { AnyObject, Id, NoContent, Time } from "./shared.js";
 const Attempt = Type.Integer({ minimum: 1 });
 const RunParams = Type.Object({ id: Id });
 const AttemptQuery = Type.Object({ attempt: Attempt });
+/**
+ * A call a script asks its worker to make names its attempt in the query, beside a body that is
+ * the script's own (decision 0033 §3). An older worker names it in the body.
+ */
+const CallAttempt = Type.Object({ attempt: Type.Optional(Attempt) });
+const attemptOf = (query: { attempt?: number }, body: { attempt?: number }): number => {
+  const attempt = query.attempt ?? body.attempt;
+  if (attempt === undefined) throw badRequest("A call names its attempt: `?attempt=`.");
+  return attempt;
+};
+
+/** JSON text sent as a string, read: a value the worker passed on as the script's process sent it. */
+const readJson = (text: string, what: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw badRequest(`${what} is not JSON.`);
+  }
+};
 
 const Job = Type.Object({
   kind: Type.Optional(Type.Literal("run", { description: "Absent from an older control plane." })),
@@ -164,7 +183,8 @@ const MAX_LOG_FIELDS_BYTES = 32_000;
 const LOGS_BODY_LIMIT = 4 * 1024 * 1024;
 /** The largest output a run may report, and the most rows or arguments one data call may carry. */
 export const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
-const OUTPUT_BODY_LIMIT = MAX_OUTPUT_BYTES + 64 * 1024;
+/** An output sent as a JSON string, `outputJson`, is its JSON text escaped: up to twice as long. */
+const OUTPUT_BODY_LIMIT = 2 * MAX_OUTPUT_BYTES + 64 * 1024;
 const DATA_BODY_LIMIT = 8 * 1024 * 1024;
 /** The most rows one insert of the data route takes. Many more go through landing (decision 0016). */
 export const DATA_INSERT_ROWS_MOST = 1000;
@@ -522,15 +542,31 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description: `The result is JSON of at most ${MAX_RESULT_BYTES / 1024} KB, in the shape its kind gives.`,
           tags: ["worker protocol"],
           params: TaskParams,
-          body: Type.Object({ result: Type.Unknown() }),
+          body: Type.Object({
+            result: Type.Optional(Type.Unknown()),
+            resultJson: Type.Optional(
+              Type.String({
+                description:
+                  "The result as JSON text, in place of `result`: as the task's process sent it, which the worker does not read.",
+              }),
+            ),
+          }),
           response: { 204: NoContent },
         },
       },
       async ({ worker, params, body }, reply) => {
-        if (Buffer.byteLength(JSON.stringify(body.result ?? null)) > MAX_RESULT_BYTES) {
+        if (
+          body.resultJson !== undefined &&
+          Buffer.byteLength(body.resultJson) > MAX_RESULT_BYTES
+        ) {
           throw badRequest(`A task's result may be at most ${MAX_RESULT_BYTES / 1024} KB.`);
         }
-        await endTask(kernel, worker, params.id, { result: body.result ?? null });
+        const result =
+          body.resultJson !== undefined ? readJson(body.resultJson, "The result") : body.result;
+        if (Buffer.byteLength(JSON.stringify(result ?? null)) > MAX_RESULT_BYTES) {
+          throw badRequest(`A task's result may be at most ${MAX_RESULT_BYTES / 1024} KB.`);
+        }
+        await endTask(kernel, worker, params.id, { result: result ?? null });
         return reply.code(204).send(null);
       },
     );
@@ -1104,12 +1140,17 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description: "The event is stored and its subscribers are started before this answers.",
           tags: ["worker protocol"],
           params: RunParams,
-          body: Type.Object({ attempt: Attempt, event: Type.String(), payload: AnyObject }),
+          querystring: CallAttempt,
+          body: Type.Object({
+            attempt: Type.Optional(Attempt),
+            event: Type.String(),
+            payload: AnyObject,
+          }),
           response: { 200: Type.Object({ eventId: Id, started: Type.Integer() }) },
         },
       },
-      async ({ worker, params, body }) => {
-        const { run, may } = await pinned(worker, params.id, body.attempt);
+      async ({ worker, params, query, body }) => {
+        const { run, may } = await pinned(worker, params.id, attemptOf(query, body));
         if (isModelWork(run)) {
           throw forbiddenBecause("A model's code publishes no events: a script or a flow does.");
         }
@@ -1142,21 +1183,22 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             `at most ${MAX_TAGS}; past that, the newest are not kept, and the answer says so.`,
           tags: ["worker protocol"],
           params: RunParams,
+          querystring: CallAttempt,
           body: Type.Object({
-            attempt: Attempt,
+            attempt: Type.Optional(Attempt),
             tags: Type.Array(Type.String(), { minItems: 1, maxItems: MAX_TAGS }),
           }),
           response: { 200: Type.Object({ tags: Type.Array(Type.String()) }) },
         },
       },
-      async ({ worker, params, body }) => {
+      async ({ worker, params, query, body }) => {
         const bad = body.tags.filter((tag) => !TAG_PATTERN.test(tag));
         if (bad.length > 0) {
           throw badRequest(
             `A tag is up to 64 characters of a-z, 0-9 and _.:- only: ${bad.map((tag) => JSON.stringify(tag)).join(", ")}.`,
           );
         }
-        const run = await activeRun(db, worker, params.id, body.attempt);
+        const run = await activeRun(db, worker, params.id, attemptOf(query, body));
         const merged = async (table: "run" | "flow_run", id: string) => {
           const current = await db
             .selectFrom(table)
@@ -1186,8 +1228,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "Without it, the script acts as the workspace and reaches every row.",
           tags: ["worker protocol"],
           params: RunParams,
+          querystring: CallAttempt,
           body: Type.Object({
-            attempt: Attempt,
+            attempt: Type.Optional(Attempt),
             table: Type.String(),
             source: Type.Optional(
               Type.String({
@@ -1208,8 +1251,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: Type.Object({ result: Type.Unknown() }) },
         },
       },
-      async ({ worker, params, body }) => {
-        const { run, body: script, may } = await pinned(worker, params.id, body.attempt);
+      async ({ worker, params, query, body }) => {
+        const { run, body: script, may } = await pinned(worker, params.id, attemptOf(query, body));
         // A model's run reads; its rows reach a table only by being landed (decision 0017).
         if (isModelWork(run) && (!["find", "get", "aggregate"].includes(body.op) || body.as)) {
           throw forbiddenBecause(
@@ -1329,7 +1372,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     .insertInto("run_log")
                     .values({
                       run_id: run.id,
-                      attempt: body.attempt,
+                      attempt: run.attempt,
                       logged_at: new Date(),
                       level: "info",
                       message: words,
@@ -1411,8 +1454,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description: "Keeps the bytes in the run's workspace and answers the file's id.",
           tags: ["worker protocol"],
           params: RunParams,
+          querystring: CallAttempt,
           body: Type.Object({
-            attempt: Attempt,
+            attempt: Type.Optional(Attempt),
             name: Type.String({ minLength: 1, maxLength: 255 }),
             contentType: Type.Optional(Type.String({ maxLength: 255 })),
             base64: Type.String({ description: "The file's bytes, base64 encoded." }),
@@ -1420,8 +1464,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ worker, params, body }) => {
-        const { run } = await pinned(worker, params.id, body.attempt);
+      async ({ worker, params, query, body }) => {
+        const { run } = await pinned(worker, params.id, attemptOf(query, body));
         if (isModelWork(run)) {
           throw forbiddenBecause("A model's code stores no files: a script or a flow does.");
         }
@@ -1476,6 +1520,12 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body: Type.Object({
             attempt: Attempt,
             output: Type.Optional(Type.Unknown()),
+            outputJson: Type.Optional(
+              Type.String({
+                description:
+                  "The output as JSON text, in place of `output`: as the script's process sent it, which the worker does not read.",
+              }),
+            ),
             logsLost: LogsLost,
             peakMb: PeakMb,
           }),
@@ -1483,14 +1533,19 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ worker, params, body }, reply) => {
-        await completeRun(
-          kernel,
-          worker,
-          params.id,
-          body.attempt,
-          body.output ?? null,
-          body.peakMb,
-        );
+        // Over the limit answers 413, as Fastify did when the limit was the body's: the worker
+        // then reports the failure, saying the output is too large.
+        const json = body.outputJson ?? JSON.stringify(body.output ?? null);
+        if (Buffer.byteLength(json) > MAX_OUTPUT_BYTES) {
+          throw new HttpError(
+            413,
+            "payload_too_large",
+            `The output may be at most ${MAX_OUTPUT_BYTES / 1024 / 1024} MB as JSON.`,
+          );
+        }
+        const output =
+          body.outputJson !== undefined ? readJson(body.outputJson, "The output") : body.output;
+        await completeRun(kernel, worker, params.id, body.attempt, output ?? null, body.peakMb);
         await recordLostLogs(params.id, body.attempt, body.logsLost);
         return reply.code(204).send(null);
       },
