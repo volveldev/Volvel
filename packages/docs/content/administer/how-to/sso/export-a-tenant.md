@@ -38,7 +38,7 @@ Exported fernhill to /home/you/fernhill.tar (30.6 MB, 30.6 MB/s).
 It includes run, flow and event history.
 API keys and worker credentials are never exported. Make new ones where the tenant goes.
 The passphrase protects the tenant's secrets in the file. Anyone who has the file can read its rows, files and history.
-A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.
+If a script or flow returned a secret, passed it between steps or wrote it into a file, the export holds it in plain text. Volvel masks secrets where it shows them, but not in the export.
 Keep the file somewhere safe.
 ```
 

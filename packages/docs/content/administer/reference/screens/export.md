@@ -15,7 +15,7 @@ The file is named `<slug>-<date>.tar`, for example `sso-wave-2026-11-23.tar`. It
 
 | Field | What it takes |
 | --- | --- |
-| **Passphrase** | At least 12 characters: "Use at least 12 characters." shows at the field below that. The passphrase protects the tenant's secrets, and the password of each member who belongs to this tenant alone. Volvel does not keep the passphrase. |
+| **Passphrase** | At least 12 characters: "Use at least 12 characters." shows at the field below that. The passphrase protects the tenant's secrets, and the passwords of members who belong to no other tenant. Volvel does not keep the passphrase. |
 | **Passphrase again** | Must match: "The two do not match." |
 | **Run, flow and event history** | **Leave it out** (default) or **Include it**. "History can make the file much larger." |
 | **Export tenant** | Runs the export and downloads the file. It reads "Exporting…" and is disabled while it works, and while the passphrases are short or differ. |
@@ -24,8 +24,8 @@ When the file is downloaded, a notice says: "The export was downloaded. API keys
 
 - The passphrase protects the tenant's secrets and the members' passwords in the file.
 - A member who also belongs to another tenant, or who runs the instance, is exported without a password.
-- Anyone who has the file can read the rest of it, rows and files included.
-- A value that the tenant's own scripts and flows returned, passed between steps or wrote into a file is in the export as plain text, even if it is a secret. Volvel masks the secret where it shows the value.
+- The passphrase does not protect the rest: anyone who has the file can read its rows and files.
+- If a script or flow returned a secret, passed it between steps or wrote it into a file, the export holds it in plain text. Volvel masks secrets where it shows them, but not in the export.
 - Keep the file somewhere safe.
 - For a large tenant, use the command line: `volvel tenant export`. The browser holds the whole file in memory before it saves it.
 

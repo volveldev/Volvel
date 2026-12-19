@@ -46,7 +46,7 @@ The **End users** screen shows each person's address as **Proved** or **Not prov
 
 ### If it does not work
 
-- The link says it was used, ran out or was ended: select the person and press **New invitation link** or **Password reset link** again.
+- The link says it no longer works: select the person and press **New invitation link** or **Password reset link** again.
 - `email` cannot be given as an attribute: it is built in, and holds the person's address once it is proved. Saving it is refused.
 - An attribute name must be lowercase letters, digits and underscores, starting with a letter. A name that is not, or is given twice, is refused at the field, and **Save** sends nothing: "<name> cannot be a name. Use lowercase letters, digits and underscores, starting with a letter, up to 63 characters." or "<name> is given twice. Each name takes one value."
 

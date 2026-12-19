@@ -214,9 +214,9 @@ Each thing Auto did by itself is a quiet line under the reply, with no buttons t
 
 | Undo is refused when | The line says |
 | --- | --- |
-| Someone saved the draft since | "This flow was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there." |
+| Someone saved the draft since | "Someone saved this flow after the assistant did, and Undo would lose that work. Open the flow to change it." |
 | The draft is open in an editor | "This flow is open in an editor, so Undo here would save behind it. Open it and use the editor's Undo, or close it there and press Undo again." |
-| The model was code before the assistant changed it | "What this model was before is code, which a worker runs once it is saved, so Undo does not put it back here. Open the model and use History to restore it." |
+| The model was code before the assistant changed it | "Undo does not restore code here, because a worker runs code as soon as it is saved. Open the model and use History to restore the earlier version." |
 
 What Auto did is recorded in the audit log as you, with `mode: "auto"` beside `via: "assistant"`.
 
