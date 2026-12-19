@@ -473,6 +473,10 @@ export class WorkerHost {
     // fails its extract with the source's words.
     if (reach) await reach.open(uid, lease.reach ?? [], { tenantId: lease.tenantId });
     let child: ChildProcess;
+    // A host that runs as root starts the worker as root, and the worker becomes its user once it
+    // has read its credential (`VOLVEL_WORKER_USER`, in bin.ts), then checks its user (decision
+    // 0033 §6). A host that is not root starts the worker as its user.
+    const asRoot = process.getuid?.() === 0;
     try {
       const command = [process.execPath, this.#bin, "--token-stdin"];
       const confine = this.#options.confine;
@@ -487,6 +491,8 @@ export class WorkerHost {
             VOLVEL_URL: this.#url,
             VOLVEL_WORKER_IDLE_EXIT: String(lease.idleExitSeconds),
             VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
+            ...(asRoot ? { VOLVEL_WORKER_USER: `${uid}:${gid}` } : {}),
+            ...(confine ? { VOLVEL_CONFINE: confine } : {}),
             // So that a task refuses a private source the host does not open, with words that
             // say who can open it, before it tries to connect.
             ...(reach
@@ -498,8 +504,7 @@ export class WorkerHost {
           },
           stdio: ["pipe", "pipe", "pipe"],
           cwd: home,
-          uid,
-          gid,
+          ...(asRoot ? {} : { uid, gid }),
         },
       );
     } catch (error) {

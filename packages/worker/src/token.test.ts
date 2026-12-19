@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { readTokenFile, tokenFileAfterStart } from "./token.js";
+import { readTokenFile, tokenFileAfterStart, userProblem } from "./token.js";
 
 test("a credential file gives its first line, and says what is wrong with one that does not", async () => {
   const dir = await mkdtemp(join(tmpdir(), "worker-token-"));
@@ -67,10 +67,34 @@ test("the worker's own image starts as root to read its credential, and runs its
   expect(stage).not.toMatch(/^USER /m);
   expect(stage).toMatch(/usermod --uid 10001 --gid 10001 node/);
   const bin = await readFile(fileURLToPath(new URL("../src/bin.ts", import.meta.url)), "utf8");
-  // It becomes that user before it checks the file, and before it runs anything.
-  expect(bin.indexOf('process.setuid?.("node")')).toBeGreaterThan(-1);
+  // It becomes that user, or the one a worker host names, before it checks the file, and before
+  // it runs anything.
+  expect(bin).toContain('{ uid: "node", gid: "node" }');
+  expect(bin.indexOf("process.setuid?.(user.uid)")).toBeGreaterThan(-1);
   expect(bin.indexOf("tokenFileAfterStart(")).toBeGreaterThan(
-    bin.indexOf('process.setuid?.("node")'),
+    bin.indexOf("process.setuid?.(user.uid)"),
   );
   expect(bin.indexOf("new Worker(")).toBeGreaterThan(bin.indexOf("tokenFileAfterStart("));
+});
+
+test("a worker that became its user starts only as that user, with no capability, and its /proc files root's", () => {
+  const status = (uid: string, gid: string, caps: string) =>
+    `Name:\tnode\nUid:\t${uid}\nGid:\t${gid}\nCapInh:\t0000000000000000\nCapEff:\t${caps}\n`;
+  const none = "0000000000000000";
+  expect(userProblem(status("1000\t1000\t1000\t1000", "1000\t1000\t1000\t1000", none), 0)).toBe(
+    undefined,
+  );
+  expect(userProblem(status("1000\t0\t1000\t1000", "1000\t1000\t1000\t1000", none), 0)).toBe(
+    "it still holds the root user",
+  );
+  expect(userProblem(status("1000\t1000\t1000\t1000", "1000\t1000\t0\t1000", none), 0)).toBe(
+    "it still holds the root group",
+  );
+  expect(
+    userProblem(status("1000\t1000\t1000\t1000", "1000\t1000\t1000\t1000", "00000000000000c0"), 0),
+  ).toBe("it still holds capabilities");
+  expect(userProblem(status("1000\t1000\t1000\t1000", "1000\t1000\t1000\t1000", none), 1000)).toBe(
+    "its files in /proc belong to its own user",
+  );
+  expect(userProblem("Name:\tnode\n", 0)).toBe("it still holds the root user");
 });
