@@ -88,12 +88,12 @@ collect() {
   for server in $(awk '/^nameserver/ {print $2}' "$resolv"); do
     case "$server" in
       # Docker's name server shares 127.0.0.11 with everything that listens on every address
-      # here, other workers' scripts among them. Docker moves port 53 to the port its server
-      # listens on before these rules see the packet, so it is matched by where the connection
+      # here, other workers' scripts among them. Before these rules see the packet, Docker moves
+      # port 53 to the port that its server listens on. So the rule matches where the connection
       # was first sent, that address on port 53, and only when Docker moved it.
       127.0.0.11) local4="$local4 $server" ;;
-      # Any other name server on this machine is not moved: a worker's script that takes its
-      # port would answer for it. Workers are refused it.
+      # Docker does not move the port of any other name server on this machine. A worker's
+      # script that takes that port would answer in its place, so workers are refused it.
       127.* | ::1)
         case " $said_local " in *" $server "*) ;; *)
           said_local="$said_local $server"
@@ -255,11 +255,14 @@ else
   log warn "no NET_ADMIN: workers are kept from the instance's services by the container network alone, and may reach link-local addresses such as cloud metadata"
 fi
 
-# Limits of the kernel that workers share: no System V shared memory, message queue or semaphore
-# set can be made at all (volvel-confine refuses the calls too), no port below 1024 can be
-# taken by a worker's script, and no io_uring (the machine's setting, so only where this is the
-# machine, as on Fly; volvel-confine refuses it too). Docker sets them from compose.yaml's `sysctls`; where /proc/sys can
-# be written, as on Fly, they are set here; where neither, the host says so.
+# Limits of the kernel that workers share:
+# - No System V shared memory, message queue or semaphore set can be made at all.
+#   volvel-confine refuses the calls too.
+# - A worker's script cannot take a port below 1024.
+# - No io_uring. This is the machine's setting, so it is set only where this container is the
+#   machine, as on Fly. volvel-confine refuses io_uring too.
+# Docker sets these from the `sysctls` of compose.yaml. Where /proc/sys can be written, as on
+# Fly, they are set here. Where neither works, the host says so.
 if [ "$(id -u)" = 0 ]; then
   while read -r name value; do
     file="/proc/sys/$(printf '%s' "$name" | tr . /)"
