@@ -15,6 +15,17 @@ export const BULK_BYTES = 36 * 1024 * 1024;
  */
 export const LOG_MESSAGE_BYTES = 64 * 1024;
 
+/**
+ * What is sent of a failure's message and stack, and of the reason a landing session is dropped,
+ * in characters. The control plane masks the values a run was given in each, and then keeps half
+ * of it: 8,000 characters of a message, 32,000 of a stack and 2,000 of a reason. A value written
+ * across the place where it cuts is still whole when it is masked. A control plane older than
+ * 0.14.0 takes no more than it keeps.
+ */
+export const SENT_MESSAGE_CHARS = 16_000;
+export const SENT_STACK_CHARS = 64_000;
+export const SENT_REASON_CHARS = 4000;
+
 /** The bytes before each message that say how long its head is. */
 const LENGTH_BYTES = 4;
 

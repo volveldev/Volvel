@@ -1087,6 +1087,10 @@ export interface RunFailure {
   stack?: string;
 }
 
+/** What is kept of a failure's message and stack, in characters, after they are masked. */
+export const KEPT_FAILURE_MESSAGE = 8000;
+export const KEPT_FAILURE_STACK = 32_000;
+
 export async function failRun(
   kernel: Kernel,
   scope: WorkerScope,
@@ -1102,7 +1106,12 @@ export async function failRun(
   await keepPeak(kernel, run, peakMb);
   // What the script was given never reaches the record, the alerts or the handler: an error
   // that quotes a URL with its key, or a header, is stored without it.
-  const error = redactError(reported, await servedValues(kernel, kernel.db, run));
+  // Masked first and cut after: a value written across the place where it is cut is masked whole.
+  const masked = redactError(reported, await servedValues(kernel, kernel.db, run));
+  const error: RunFailure = {
+    message: masked.message.slice(0, KEPT_FAILURE_MESSAGE),
+    ...(masked.stack ? { stack: masked.stack.slice(0, KEPT_FAILURE_STACK) } : {}),
+  };
   const queue = queueName(run.workspace_id, run.pool);
   // A failure that must not be retried ends the job as done, and the run as failed.
   const taken = retry

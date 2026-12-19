@@ -42,6 +42,8 @@ import {
   completeRun,
   failRun,
   isModelWork,
+  KEPT_FAILURE_MESSAGE,
+  KEPT_FAILURE_STACK,
   MAX_TAGS,
   PREVIEW_CAPS,
   PREVIEW_TRIGGER,
@@ -173,6 +175,13 @@ const MAX_WAIT_SECONDS = 25;
 /** How long a waiting claim goes without looking, when nothing it hears of wakes it. */
 const CLAIM_LOOK_MS = 1000;
 const MAX_LOG_MESSAGE = 8000;
+/**
+ * What a failure's message and stack may hold as sent: twice what is kept of them. Each is masked
+ * whole and then cut, so a value written across the place where it is cut is masked whole. A
+ * worker older than 0.14.0 sends no more than is kept.
+ */
+const SENT_FAILURE_MESSAGE = 2 * KEPT_FAILURE_MESSAGE;
+const SENT_FAILURE_STACK = 2 * KEPT_FAILURE_STACK;
 /** The most a log line's `fields` keep, as JSON. A line over it keeps a note in their place. */
 const MAX_LOG_FIELDS_BYTES = 32_000;
 /**
@@ -582,7 +591,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           params: TaskParams,
           body: Type.Object({
             error: Type.Object({
-              message: Type.String({ maxLength: 8000 }),
+              message: Type.String({ maxLength: SENT_FAILURE_MESSAGE }),
               described: Type.Optional(
                 Type.Unknown({
                   description:
@@ -605,7 +614,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           Buffer.byteLength(JSON.stringify(described)) <= MAX_RESULT_BYTES;
         await endTask(kernel, worker, params.id, {
           error: {
-            message: redactText(body.error.message, known),
+            // Masked first and cut after, as a run's failure is.
+            message: redactText(body.error.message, known).slice(0, KEPT_FAILURE_MESSAGE),
             ...(kept ? { described } : {}),
           },
         });
@@ -1563,8 +1573,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body: Type.Object({
             attempt: Attempt,
             error: Type.Object({
-              message: Type.String({ maxLength: 8000 }),
-              stack: Type.Optional(Type.String({ maxLength: 32000 })),
+              message: Type.String({ maxLength: SENT_FAILURE_MESSAGE }),
+              stack: Type.Optional(Type.String({ maxLength: SENT_FAILURE_STACK })),
             }),
             retry: Type.Optional(
               Type.Boolean({

@@ -73,7 +73,7 @@ A worker that the control plane or a worker host starts is watched as well. When
 
 ### `POST /runs/{runId}/logs`
 
-Request: `attempt`, and `entries`: up to 500 of `{time, level, message, fields}`. `level` is `debug`, `info`, `warn` or `error`. Send logs in batches, not one request per line, and keep a batch under about 512 KB: a request may hold up to 4 MB, and an older control plane only 1 MiB. A line's `message` is cut at 8,000 characters and its `fields` at 32 KB (a note replaces fields over it). Before this limit was stated, a line or a batch over 1 MiB was answered 413: a worker that gets 413 should send the batch again in smaller parts, send a single line that is still refused again with its `message` cut to 8,000 characters and large `fields` replaced by a note, and drop it only if that is refused too, counting it in `logsLost`, so that one line never holds back the lines after it. A worker should cut a line's `message` well below the body limit before it sends it: a line at the limit, in its JSON envelope, is over it. The control plane masks the values a run was given, and secret-looking fields, in what it stores.
+Request: `attempt`, and `entries`: up to 500 of `{time, level, message, fields}`. `level` is `debug`, `info`, `warn` or `error`. Send logs in batches, not one request per line, and keep a batch under about 512 KB: a request may hold up to 4 MB, and an older control plane only 1 MiB. A line's `message` is cut at 8,000 characters and its `fields` at 32 KB (a note replaces fields over it). Before this limit was stated, a line or a batch over 1 MiB was answered 413: a worker that gets 413 should send the batch again in smaller parts, send a single line that is still refused again with its `message` cut to 16,000 characters and large `fields` replaced by a note, and drop it only if that is refused too, counting it in `logsLost`, so that one line never holds back the lines after it. A worker should cut a line's `message` well below the body limit before it sends it: a line at the limit, in its JSON envelope, is over it. The control plane masks the values a run was given, and secret-looking fields, in what it stores. It masks a message before it cuts it. A worker that cuts a message sends more than 8,000 characters of it, so that a value written across the 8,000th character is whole when it is masked. A line cut to 8,000 characters can keep the first part of such a value, not masked.
 
 The reference worker keeps 64 KB of a line's message: more than the control plane keeps, so a value written across the 8,000th character is still whole when the control plane masks it, and little enough that a batch of about 512 KB and one line more stays far under the 4 MB limit. It sends lines when 512 KB of them wait, and at each heartbeat. It keeps 16 MB of lines that wait to be sent. Past that, the oldest lines go first, and it counts them in `logsLost`.
 
@@ -173,7 +173,7 @@ Request: `attempt`, `outputJson`, and optionally `logsLost`: how many log lines 
 
 ### `POST /runs/{runId}/fail`
 
-Request: `attempt`, `error`: `{message, stack}`, optionally `retry`, and optionally `logsLost`, as for `complete`. `retry: false` says that running the script again would repeat work it already did (its output was too large to report): the run fails now, whatever attempts it has left. A control plane that predates it ignores it and retries as the script says; a worker that omits it is retried as before.
+Request: `attempt`, `error`: `{message, stack}`, optionally `retry`, and optionally `logsLost`, as for `complete`. The control plane takes a `message` of up to 16,000 characters and a `stack` of up to 64,000. It masks the values the run was given in each. Then it keeps 8,000 characters of the message and 32,000 of the stack. Send up to 16,000 and 64,000: a value written across the place where the control plane cuts is then whole when it is masked. Since 0.14.0. A control plane older than that answers 400 to more than 8,000 and 32,000, and an older worker sends no more than that. `retry: false` says that running the script again would repeat work it already did (its output was too large to report): the run fails now, whatever attempts it has left. A control plane that predates it ignores it and retries as the script says; a worker that omits it is retried as before.
 
 Response: `{"final": false}` when the run will be retried, `{"final": true}` when it has no attempts left.
 
@@ -215,7 +215,7 @@ Request: `resultJson`, the result as JSON text in one string, of at most 256 KB 
 
 ### `POST /tasks/{taskId}/fail`
 
-Request: `error`: `{message}`.
+Request: `error`: `{message}`. As for a run, the control plane takes a `message` of up to 16,000 characters, masks the values the task was given, and keeps 8,000 characters. Send up to 16,000. Since 0.14.0. A control plane older than that answers 400 to more than 8,000.
 
 ## What a worker must do
 

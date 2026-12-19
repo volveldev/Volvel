@@ -38,6 +38,8 @@ From the repository root:
 fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile
 ```
 
+On one machine with `MANAGED_WORKERS=process`, the control plane starts workers itself. These workers run without the worker host's system call filter and firewall, and they reach what the control plane reaches. Use this setup only for tenants whose code you write. For any other tenant, run the worker host, as below. The documentation page "Workers, users and what a script can reach" (`/docs/self-host/explanation/running/managed-workers-and-isolation`) says what the worker host adds.
+
 Managed workers run in a second process group, `workers`, on machines of their own, started by the worker host. Fly gives every machine of an app the same private network, so set the machines' firewall rules (the worker host adds them at start when it has `NET_ADMIN`, which Fly machines have) and keep the database in an app of its own, as a Fly Postgres app is. Set the shared secret once:
 
 ```sh

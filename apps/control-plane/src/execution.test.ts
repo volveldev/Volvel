@@ -2167,6 +2167,62 @@ describe("what a run was given stays out of what is shown", () => {
     expect(run.error.message).toBe("GET http://api.example/x?api_key=[redacted] answered 401.");
   });
 
+  test("a value written across the place where a failure is cut is stored masked whole", async () => {
+    const { worker, id, attempt } = await held();
+    // A worker sends twice what is kept: the value is whole when it is masked, and cut after.
+    const failed = await worker.post(`/runs/${id}/fail`, {
+      attempt,
+      error: {
+        message: `${"m".repeat(7990)}${SECRET_VALUE}${"m".repeat(7000)}`,
+        stack: `${"s".repeat(31_990)}${SECRET_VALUE}${"s".repeat(30_000)}`,
+      },
+    });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(200);
+    const stored = await t.db
+      .selectFrom("run")
+      .select("error")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    const error = stored.error as { message: string; stack: string };
+    expect(error.message).toBe(`${"m".repeat(7990)}[redacted]`);
+    expect(error.stack).toBe(`${"s".repeat(31_990)}[redacted]`);
+    const shown = JSON.stringify([stored, (await alice.get(`${ws()}/runs/${id}`)).body]);
+    expect(shown).not.toContain(SECRET_VALUE.slice(0, 4));
+    // More than twice what is kept is refused.
+    const over = await worker.post(`/runs/${id}/fail`, {
+      attempt,
+      error: { message: "m".repeat(16_001) },
+    });
+    expect(over.status).toBe(400);
+  });
+
+  test("a value written across the place where a task's failure is cut is stored masked whole", async () => {
+    const token = (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "cut" })).body
+      .token;
+    const worker = protocol(token);
+    const credential = "api-credential-123";
+    const task = await queueTask(t.db, {
+      tenantId: tenant,
+      workspaceId: dev,
+      kind: "test-connection",
+      request: { connection: "api" },
+    });
+    const job = (await worker.claim(undefined, ["test-connection"])).body.job;
+    expect(job?.taskId).toBe(task.id);
+    const failed = await worker.post(`/tasks/${task.id}/fail`, {
+      error: { message: `${"m".repeat(7990)}${credential}${"m".repeat(7000)}` },
+    });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(204);
+    const stored = await t.db
+      .selectFrom("task")
+      .select("error")
+      .where("id", "=", task.id)
+      .executeTakeFirstOrThrow();
+    const error = stored.error as { message: string };
+    expect(error.message).toBe(`${"m".repeat(7990)}[redacted]`);
+    expect(error.message).not.toContain(credential.slice(0, 4));
+  });
+
   test("a batch over 1 MiB is taken, and one line's huge fields are cut to a note", async () => {
     const { worker, id, attempt } = await held();
     const line = (extra: object = {}) => ({

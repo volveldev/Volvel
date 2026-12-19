@@ -105,7 +105,9 @@ An instance whose tenants write code and do not trust each other runs `MANAGED_W
 
 ## Process mode
 
-Without a worker host, the control plane starts workers itself. They can reach whatever the control plane reaches. So it starts one only for a tenant whose code only the operator writes. A tenant whose code is written by anyone else, a member or a group with `code:write` who holds no instance-wide role, or any service account, gets none. Its Workers page says it runs on standalone workers only.
+Without a worker host, the control plane starts workers itself. They can reach whatever the control plane reaches. So it starts one only for a tenant whose code only the operator writes.
+
+A worker in process mode runs without the limits of a worker host. The control plane does not start it through `volvel-confine`, so its system calls are not filtered as [What a worker's process cannot do](#what-a-workers-process-cannot-do) says. The rules of [The firewall](#the-firewall) are not loaded for it. Use process mode only for tenants whose code you write. For any other tenant, run a worker host. A tenant whose code is written by anyone else, a member or a group with `code:write` who holds no instance-wide role, or any service account, gets none. Its Workers page says it runs on standalone workers only.
 
 A worker in this mode reads a data source for an extract through the control plane's own egress guard: a private address is refused unless `EGRESS_ALLOW` lists it, as for the control plane's own reads.
 

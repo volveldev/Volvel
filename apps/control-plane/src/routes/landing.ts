@@ -55,6 +55,15 @@ const ChunkParams = Type.Object({
 });
 const RunAttempt = Type.Object({ attempt: Type.Integer({ minimum: 1 }) });
 const NoQuery = Type.Object({});
+/**
+ * What is kept of the reason a session is dropped, in characters, and what a worker may send of
+ * it: twice that. The reason is masked whole and then cut, so a value written across the cut is
+ * masked whole. A worker older than 0.14.0 sends no more than is kept.
+ */
+const KEPT_REASON = 2000;
+const SENT_REASON = 2 * KEPT_REASON;
+const keptReason = (reason: string, known: Parameters<typeof redactText>[1]) =>
+  redactText(reason, known).slice(0, KEPT_REASON);
 
 /** The attempt that lands rows, the model run it is the work of, and what it was given. */
 interface Held {
@@ -232,15 +241,16 @@ export function landingRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             tags: ["worker protocol"],
             params: SessionParams,
             querystring: query,
-            body: Type.Object({ reason: Type.String({ maxLength: 2000 }) }),
+            body: Type.Object({ reason: Type.String({ maxLength: SENT_REASON }) }),
             response: { 204: NoContent },
           },
         },
         async ({ worker, params, query: asked, body }, reply) => {
           const found = await held(worker, params.id, asked);
           const session = await openSession(kernel, found.holder, params.session);
-          // What the job was given is masked, as in its failure.
-          await abortLanding(kernel, session, redactText(body.reason, await found.known()));
+          // What the job was given is masked, as in its failure: first, and the reason is cut
+          // after, so a value written across the cut is masked whole.
+          await abortLanding(kernel, session, keptReason(body.reason, await found.known()));
           return reply.code(204).send(null);
         },
       );
