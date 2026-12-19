@@ -4,15 +4,16 @@
 
 ### For operators
 
-- **The console sends a strict content security policy.** A page of the console runs only the
-  console's own scripts. The browser refuses any other script, `eval`, plugins and a `<base>`
-  element. The browser reports what it refuses to the instance, and the instance writes each
-  report to its log. If the console does not work in a browser and the log shows the policy as
-  the cause, set `CONTENT_SECURITY_POLICY=report-only` for a short time. Then report the log
-  entries as a problem in Volvel.
-- **Every answer of the instance has the standard security headers.** They are
+- **The browser now runs only the console's own scripts on a console page.** The console sends a
+  strict content security policy. The browser refuses any other script, `eval`, plugins and a
+  `<base>` element. It reports each refusal to the instance, and the instance writes the report to
+  its log.
+- **If the policy stops the console from working in a browser, you can relax it for a short time.**
+  First, look in the log. If the log shows the policy as the cause, set
+  `CONTENT_SECURITY_POLICY=report-only`, and report the log entries to Volvel as a problem.
+- **Every answer from the instance now has the standard security headers.** These are
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`. The
-  console's pages and the documentation also have `Cross-Origin-Opener-Policy: same-origin`. If
-  `PUBLIC_URL` starts with `https:`, the instance's own addresses also send
-  `Strict-Transport-Security`, so the browser uses only https for a year. Apps keep the headers
-  they had.
+  console's pages and the documentation also send `Cross-Origin-Opener-Policy: same-origin`. Apps
+  keep the headers that they had.
+- **An instance whose `PUBLIC_URL` starts with `https:` tells the browser to use only https for a
+  year.** The instance's own addresses send `Strict-Transport-Security`.
