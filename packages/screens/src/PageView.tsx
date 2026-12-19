@@ -1,5 +1,6 @@
 import type { Page, PageFilter, PageWidget, WidgetIn } from "@volvel/manifest";
 import { type ActingUser, type Condition, conditionWords } from "@volvel/manifest/action";
+import { own } from "@volvel/manifest/own";
 import { childrenOf, isContainer, type Roles, tabsOf, topLevel } from "@volvel/manifest/parts";
 import { EmptyState, Panel, useFlip } from "@volvel/ui";
 import { EyeOff, GripHorizontal } from "@volvel/ui/icons";
@@ -1853,7 +1854,7 @@ export function PageView({
     tab: { open: openTab, choose: chooseTab },
     fold: { folded: foldedNow, set: setFolded },
     columnFilters: {
-      of: (widget) => columnFiltersNow[widget],
+      of: (widget) => own(columnFiltersNow, widget),
       set: (widget, filters) => {
         if (filtersHost) filtersHost.set(widget, filters);
         else

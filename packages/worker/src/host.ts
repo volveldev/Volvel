@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chown, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { touchAlive } from "./alive.js";
 import {
   canSignalOtherUsers,
   formatMachine,
@@ -351,9 +352,7 @@ export class WorkerHost {
       // The control plane answered: the host is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-host-alive");
       // Only the host's own: it is in a place every worker's user may list.
-      await writeFile(beat, `${new Date().toISOString()}\n`, { mode: 0o600 })
-        .then(() => chmod(beat, 0o600))
-        .catch(() => {});
+      await touchAlive(beat, 0o600).catch(() => {});
       return lease;
     } catch (error) {
       if (this.#stopping) return null;

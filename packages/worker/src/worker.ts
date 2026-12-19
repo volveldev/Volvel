@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { Bundle, BundleManifest } from "@volvel/manifest";
 import { bundleDigest } from "@volvel/manifest/digest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { ownFolder, touchAlive } from "./alive.js";
 import { BULK_BYTES, type Channel, type ChannelLimits, openChannel } from "./channel.js";
 import {
   type Bound,
@@ -517,7 +518,8 @@ export class Worker {
 
   /** Works until `stop()` is called, the credential is refused, or it has been idle long enough. */
   async run(): Promise<"stopped" | "idle" | "refused"> {
-    await mkdir(this.#cacheDir, { recursive: true });
+    // A folder this worker makes for itself, unless it was given one.
+    await ownFolder(this.#cacheDir, this.#options.cacheDir === undefined);
     let reason: "stopped" | "idle" | "refused" = "stopped";
     const concurrency = this.#options.concurrency ?? 4;
     const slots = Array.from({ length: concurrency }, async (_, slot) => {
@@ -703,7 +705,7 @@ export class Worker {
       );
       // The control plane answered: this worker is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-worker-alive");
-      await writeFile(beat, `${new Date().toISOString()}\n`).catch(() => {});
+      await touchAlive(beat).catch(() => {});
       return reply.job;
     } catch (error) {
       if (this.#stopping) return null;

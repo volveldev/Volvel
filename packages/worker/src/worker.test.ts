@@ -1203,6 +1203,72 @@ describe("a standalone worker's health (HOST-MP7)", () => {
   });
 });
 
+describe("a standalone worker's files in the shared temp folder", () => {
+  it("writes its heartbeat into the file itself, never through a link put in its place", async () => {
+    const { mkdtemp, readFile, rm, symlink, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const folder = await mkdtemp(join(tmpdir(), "worker-alive-"));
+    const elsewhere = join(folder, "elsewhere");
+    await writeFile(elsewhere, "kept\n");
+    const heartbeatFile = join(folder, "alive");
+    await symlink(elsewhere, heartbeatFile);
+    const control = await platform([]);
+    const worker = new Worker({
+      url: control.url,
+      token: "wt-secret",
+      claimWaitSeconds: 0,
+      heartbeatFile,
+    });
+    const running = worker.run();
+    await until(
+      () => control.requests.filter((request) => request === "POST /claim").length >= 2,
+      15_000,
+    );
+    worker.stop();
+    await running;
+    expect(await readFile(elsewhere, "utf8")).toBe("kept\n");
+    await rm(folder, { recursive: true });
+  });
+
+  it("keeps its bundles in a folder of its own that only its user may read", async () => {
+    const { stat } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const control = await platform([]);
+    const worker = new Worker({ url: control.url, token: "wt-secret", claimWaitSeconds: 0 });
+    const running = worker.run();
+    await until(() => control.requests.some((request) => request === "POST /claim"), 15_000);
+    const folder = await stat(join(tmpdir(), `volvel-worker-${worker.id}`));
+    worker.stop();
+    await running;
+    expect(folder.isDirectory()).toBe(true);
+    expect(folder.mode & 0o777).toBe(0o700);
+    expect(folder.uid).toBe(process.getuid?.() ?? folder.uid);
+  });
+
+  it("does not keep its bundles through a link, or in a folder already there", async () => {
+    const { mkdtemp, mkdir, rm, symlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const folder = await mkdtemp(join(tmpdir(), "worker-cache-"));
+    const real = join(folder, "real");
+    await mkdir(real);
+    const linked = join(folder, "linked");
+    await symlink(real, linked);
+    const control = await platform([]);
+    const through = new Worker({ url: control.url, token: "wt-secret", cacheDir: linked });
+    await expect(through.run()).rejects.toThrow(/not a folder of this worker's own/);
+    // Its default folder is new each time: one already there is refused.
+    const worker = new Worker({ url: control.url, token: "wt-secret" });
+    await symlink(real, join(tmpdir(), `volvel-worker-${worker.id}`));
+    await expect(worker.run()).rejects.toThrow(/EEXIST/);
+    await rm(join(tmpdir(), `volvel-worker-${worker.id}`));
+    expect(control.requests).toEqual([]);
+    await rm(folder, { recursive: true });
+  });
+});
+
 describe("a machine shared with other workers", () => {
   /** A machine whose free memory the test sets. */
   const machine = (available: { mb: number }): MachineProbe => ({
