@@ -4,6 +4,638 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.14.0, released 2026-12-19
+
+### For operators
+
+- **The browser now runs only the console's own scripts on a console page.** The console sends a
+  strict content security policy. The browser refuses any other script, `eval`, plugins and a
+  `<base>` element. It reports each refusal to the instance, and the instance writes the report to
+  its log.
+- **If the policy stops the console from working in a browser, you can relax it for a short time.**
+  First, look in the log. If the log shows the policy as the cause, set
+  `CONTENT_SECURITY_POLICY=report-only`, and report the log entries to Volvel as a problem.
+- **Every answer from the instance now has the standard security headers.** These are
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`. The
+  console's pages and the documentation also send `Cross-Origin-Opener-Policy: same-origin`. Apps
+  keep the headers that they had.
+- **An instance whose `PUBLIC_URL` starts with `https:` tells the browser to use only https for a
+  year.** The instance's own addresses send `Strict-Transport-Security`.
+
+- **The database now keeps each workspace's rows to that workspace.** The row policy of each table
+  checks that a request is for the table's own workspace and tenant. A request that names another
+  workspace, or no workspace, reads no rows and changes no rows.
+- **The first start on this version updates the row policies of every table.** Before it starts to
+  answer requests, the instance updates the tables one at a time, for up to 15 seconds. Each table
+  is locked for a moment.
+- **The instance finishes the other tables in the background.** These are the tables that another
+  statement holds, and the tables not reached in the 15 seconds. The instance tries again each
+  minute until no table is left, and a deploy of a workspace also does the tables of that workspace.
+  The log line "row policies brought up to date" gives the number of tables and the time it took.
+- **A filter on an open table can use fewer indexes.** Postgres now uses an index only for a filter
+  whose operator is safe to run before the row policy. This is because the workspace check is part
+  of the row policy of each table. Equality and ranges on a column of the same type still use their
+  index.
+- **Some other filters on an open table now read the whole table.** Examples are `LIKE 'abc%'`,
+  `lower(name) = …`, a JSON containment, and a comparison between two types, such as a date column
+  and a timestamp. Tables with row rules already worked this way.
+
+- **A database location moves to a new address of the same database at once.** Volvel compares the
+  Postgres system identifier and the database name on the old and the new server. If they are the
+  same, Volvel saves the new address.
+- **A move to any other database needs a reason, and every tenant in the location is told.** Send
+  the reason as `reason`. Each tenant that keeps its tables in the location gets an entry with that
+  reason in its own audit log.
+- **Only an operator who is signed in to the console can change the address of a location.** A new
+  address sent with an API key is refused with 403. An API key can still register a location, change
+  its description and remove it. If a script of yours changes the address of a location, change the
+  address in the console instead.
+- **The Edit dialog on Database locations says what a new address does.** If the move needs a
+  reason, the dialog shows **Reason for the move**.
+
+- **To build Volvel from source, you now need pnpm 10.34 or later.** Before, pnpm 9 was enough.
+  Install pnpm 10.34 or later, then run `pnpm install --frozen-lockfile` as before. The image and
+  the published packages do not change.
+- **A build does not use a version of a dependency in its first day.** pnpm does not install a
+  version that is less than one day old, except Volvel's own packages. So a version that is
+  withdrawn on its first day does not get into a build.
+
+- **An import now refuses a file whose identity records name someone that the file does not list.**
+  These records are directory records, the members of pushed groups, the groups that a provider maps
+  to, group memberships, memberships in end-user groups, and bindings. If one of them names a
+  person, a group or an identity provider that is not in the file, the import refuses the file. The
+  refusal names the table.
+- **A file that a tenant export made passes this check.**
+- **Directory sync now changes only the end users of its own tenant.** Over SCIM, a directory can
+  send a change, such as a new email address, or turn a person off. Such a change now goes only to
+  an end user of the tenant that owns the provider. The same is true for the groups that a directory
+  pushes.
+- **An import no longer ties an existing account to single sign-on.** A member who already has an
+  account on the instance keeps it, as before. The import leaves out their single sign-on links, and
+  what a directory pushed about them over SCIM. The import's result and its entry in the tenant's
+  audit log name these people and say what was left out.
+- **These members are tied again at their next sign-in through the provider.** First, prove the
+  domain of the provider on this instance. The directory then pushes them again.
+- **For the people that an import creates, the file still brings their links and pushed records.**
+
+- **Long text no longer slows the control plane more than its length.** The control plane reads long
+  addresses, form answers, request bodies and messages in one pass.
+- **A secret value longer than 16 KB is masked only in the form that it was given.** Volvel masks a
+  shorter secret in more forms: in a URL, in JSON, in base64, and without its `Bearer`, `Basic` or
+  `Token` word.
+- **Two secret values that overlap in a text now become one `[redacted]`.** Volvel finds all the
+  secret values in one pass over the text.
+- **If the secret values of a run hold more than 2 MB of text together, Volvel masks the whole
+  text.**
+
+- **A password link stops working when the account changes.**
+  When a member's account joins another tenant or gets access at the instance, its unused password
+  links end. If the person still needs a link, make a new one.
+- **A link that the console showed to its maker is checked again when someone opens it.**
+  Where the instance sends no mail, the console shows the link to the person who made it. When the
+  link is opened, Volvel checks the rules below again. If a rule fails, the link says that it ran
+  out.
+- **Such a link works only while these rules hold.**
+  The account belongs only to the tenant where the link was made, and holds nothing at the instance.
+  The maker still holds as much as the account. If an operator made the link, the operator still has
+  access to each tenant of the account.
+- **Links of this kind that were made before the upgrade stop working.**
+  Make a new link for each person who still needs one.
+
+- **Importing a tenant checks every table and model definition first.**
+  Volvel checks the definitions and the bundles in an export archive as a deploy checks them. It
+  also checks each table's row rules before it puts them in place.
+- **An import refuses a row rule that names an attribute that is not a plain name.**
+  A plain name starts with a lowercase letter, and holds only lowercase letters, digits and `_`. The
+  whole archive is refused, and nothing is written.
+- **A table whose stored row rules are not valid admits no rows.**
+  Volvel looks for such tables when a data store opens. The instance log names each one, and the
+  other tables work as before.
+- **To fix such a table, deploy it with valid rules.**
+  A deploy that needs to compile such rules again is refused, and its message names the table.
+
+- **A problem with one schedule no longer holds up the others.**
+  Sometimes the scheduler cannot find a schedule's next time. The run that is due still starts. Then
+  the schedule moves on to a later time that the scheduler finds, and the other schedules that are
+  due fire.
+- **The schedule keeps its problem, and its tenant sees it.**
+  The console shows the problem where it says why a trigger did not start a run.
+- **One tick of the scheduler ends after 20 seconds.**
+  The schedules that are still due fire at the next tick.
+- **Previews of schedule times have a limit for each person.**
+  The schedule preview, the next runs of a model and the value of an expression take 240 requests a
+  minute from one signed-in person. Before, the value of an expression had this limit for each
+  address.
+
+- **Volvel checks every server that a data source connects to.**
+  A SQL Server can redirect a connection to another server, and Volvel now checks that server as it
+  checks the source's host. The control plane checks it against `EGRESS_ALLOW`, and a worker checks
+  it against `WORKER_SOURCE_ALLOW`. If the setting does not allow the server, Volvel refuses the
+  connection.
+
+- **The worker's image now runs as `node`, uid 10001, after it reads its credential file as root.**
+  Its scripts run as `node` too, so they cannot read a file that only its owner can read. Before,
+  the image ran as `node`, uid 1000, and the file had to be readable by uid 1000.
+- **Keep `worker-token` at mode 600.**
+  The `umask 077` step in the guide makes it so. If your own user is uid 10001, give the file to
+  root.
+- **A worker that is started as root does not start while its scripts' user can read its credential file.**
+  It names the file and says how to fix it. A worker that is started as another user logs a warning
+  instead. `--token-stdin` keeps the credential away from the worker's scripts.
+- **Kubernetes `runAsNonRoot` refuses the worker's image.**
+  The image names no user of its own. With `runAsUser: 10001` it starts and logs a warning, so give
+  it the credential with `--token-stdin`.
+- **The start as root needs the capabilities `SETUID` and `SETGID`.**
+  It also needs `DAC_OVERRIDE` when root does not own the credential file. Docker gives all three by
+  default. `docker exec` into the container opens a shell as root.
+
+- **A managed worker reaches name servers only on port 53.**
+  On the worker host itself, only Docker's name server at `127.0.0.11` is open to workers. The host
+  refuses any other name server on the worker host, such as `127.0.0.53`, and logs a warning that
+  names it.
+- **The firewall refuses more addresses to workers.**
+  It refuses loopback, link-local, broadcast and multicast addresses, and the worker host's own
+  addresses. `WORKER_EGRESS_ALLOW` does not open them.
+- **The worker host starts each worker through `volvel-confine`.**
+  This program is in the image, and `VOLVEL_CONFINE` can name another path to it. At start, the host
+  checks it and logs "workers are confined". If the program is missing, or its limits do not hold,
+  the host starts no worker.
+- **The worker host sets kernel limits for workers.**
+  `deploy/compose/compose.yaml` now sets `sysctls` on the worker host: no System V IPC, and no port
+  below 1024 for workers. If you run the worker host with your own Compose file, add the same
+  `sysctls`.
+- **Where it can, the worker host sets these limits itself.**
+  It does so on Fly, and there it also turns `io_uring` off. It logs a warning for each limit that
+  it cannot set.
+- **The worker host closes every place that every user can write.**
+  This now includes `/run/lock`, `/var/lock` and `/dev/mqueue`. At start, the host also finds any
+  other such place, closes it and logs a warning. The image build stops if the image has such a
+  place that the host does not know.
+- **The worker host empties a worker's user before it gives the user to another worker.**
+  This now includes the user's System V objects. If something stays, the host holds the user back
+  and sweeps it again every 60 seconds. Before, it held the user back until the host restarted.
+
+- **A bad message from a script's process fails only that run.**
+  The worker now talks to each script's process on a pipe of its own, and it limits the size of each
+  message. If a message is not in the form that Volvel's runner writes, that run fails. The worker
+  goes on to the next run.
+- **A run whose worker stops now fails at once.**
+  If its script allows retries, the run is tried again. This is true for a worker that the control
+  plane or a worker host starts. A run on a worker that you start yourself ends 30 seconds after the
+  worker's last heartbeat.
+- **A script's process is stopped 6 seconds after its run's time limit.**
+  The worker also stops the processes that the script started. The time counts from the start of the
+  process, and the worker stops it even when it sends nothing.
+- **A worker that starts as root switches to the user that `VOLVEL_WORKER_USER` names.**
+  A worker host or a control plane that runs as root starts each worker in this way. The worker then
+  checks its user, and does not start if it still holds the root user, the root group or a
+  capability. `VOLVEL_WORKER_USER` must name a user and a group other than root.
+- **With `volvel-confine`, each script's process is confined too.**
+  A worker host that uses `volvel-confine` starts each script's process through it. With Landlock
+  ABI 6 or later, each process has a Landlock domain of its own, with the signal scope, inside its
+  worker's.
+- **Upgrade the instance before your standalone workers.**
+  If a newer worker reports to an older instance, its run output is saved as empty.
+
+- **A clone with Safety off needs more permissions.**
+  Such a clone copies the secret values, connection credentials and data source passwords of the
+  workspace. It now also needs `data_source:write` there, and `promotion:write` when it is a
+  production workspace. A role that cloned with Safety off before can be refused now, so add these
+  permissions to the role, or clone with Safety on.
+- **A clone checks its permissions again when it starts copying.**
+  If someone loses one of them while the clone waits its turn, the clone stops and names the
+  permission. Nothing is copied.
+- **A clone that fails gives its reason in plain words.**
+  For an unexpected error, it shows "An unexpected error stopped it. The instance's log has the
+  details." The error itself is in the instance's log.
+
+- **SECURITY.md now describes the assistant and pipelines.** It says what the assistant sends to its
+  model provider, and which changes wait for a person on a card. It says how the database keeps each
+  workspace's rows to that workspace, and who writes the derived table of a model.
+- **SECURITY.md now says how Volvel is tested for security.** It lists the checks that run on every
+  pull request, and the tests for each of these controls. The security pages of the documentation
+  say the same.
+- **SECURITY.md says what happens to a security problem that Volvel finds to be real.** The problem
+  gets a private security notice on GitHub. After a release with the fix is out, the notice is
+  published. For now, it is published without a CVE ID.
+
+- **The `volvel/volvel` and `volvel/worker` images now have Debian's security updates.** At each
+  build, an image gets the security updates of its Debian base.
+- **The images no longer contain `npm` or `npx`.** Volvel does not use them. If one of your scripts
+  runs `npm` in a Volvel container, install the tools that it needs in an image of your own.
+
+- **An import refuses a damaged list of contents with a reason.** This is a `manifest.json` that is
+  not an object, or that has no list of files. The import gives its usual words, such as "The
+  export's list of contents cannot be read.", and not an internal error.
+
+- **A worker without a worker host keeps its bundle folder to its own user.**
+  Only that user can read the folder. The worker does not use a folder that is a link, or a folder
+  that another user owns.
+- **Health check files are written directly, not through a link.**
+  This is true for a worker without a worker host, and for the worker host itself.
+
+- **A secret at the cut of a long message is now masked whole.**
+  The control plane masks secret values in a failure's message and stack, and in the reason that a
+  landing session was dropped. Then it cuts these texts to 8,000, 32,000 and 2,000 characters, as
+  before. A worker now sends up to twice those lengths, so a secret across the cut is masked as one
+  value.
+- **Upgrade the control plane before the workers.**
+  A control plane older than this release refuses a failure's message of more than 8,000 characters.
+  An older worker works with this control plane.
+- **Process mode is for tenants whose code you write.**
+  With `MANAGED_WORKERS=process`, the control plane starts workers without the worker host's system
+  call filter and firewall. The documentation and `deploy/fly/README.md` now say so.
+
+### For tenant developers
+
+- **Listing the API keys of a service account that is not in your tenant now answers 404.** Before,
+  the list came back empty.
+- **Resuming a model that is not paused now answers 404.** Before, the API answered 500. The
+  console's **Resume** button calls this route: `DELETE …/models/pauses/<path>`.
+
+- **The assistant now asks before it saves a script or a code model, also in Auto.** A worker runs
+  the code of such a draft to read its input and output. The card now says so. In Auto, the
+  assistant still saves other drafts without asking.
+- **An assistant card now shows each value in full.** A long value shows 12 lines, and **Show all**
+  shows the rest. The values in the card's sentence show as plain text, without formatting.
+- **Undo in Auto deletes a draft that the assistant was the last to save.** If a person saved the
+  draft after the assistant, Undo changes nothing and says so.
+
+- **The assistant now masks a secret wherever the console does.** The console and the assistant mask
+  each value of 8 characters or more that the workspace holds: its secrets, connection credentials
+  and data source passwords. They mask it in every run, step, flow run and log line.
+- **A secret that passes from one step to the next is masked too.** A script that did not ask
+  for the secret can get its value from a step before it and pass it on. The value is masked there
+  too.
+- **A secret is masked in other forms too.** These forms are a URL, base64, hex, upper case, and
+  JSON inside JSON.
+- **The assistant masks a tool's answer before the model provider gets it.** It masks the answer by
+  the values of the workspace that the tool read, before it sends the answer and before it keeps it.
+  It also masks what the model writes, by the values of each workspace that a tool read in the
+  conversation. You see these masked, and they are kept masked.
+- **What was masked stays masked, also after you lose access to a workspace.** In a conversation
+  from before this release, the earlier messages are masked by the values of every workspace in the
+  tenant.
+- **A secret that is a JSON object is also masked by its fields.** An example is the key file of a
+  Google Cloud service account. Each text field of 8 characters or more is masked wherever it shows,
+  and each line of 32 characters or more in a field. Fields that are the same in all key files, such
+  as `type` and `token_uri`, are not masked. Another field that is also a common word or address is
+  masked in all text.
+- **If Volvel cannot read the secret values, it shows nothing in clear.** Volvel masks with the
+  values of the last read, as long as the secrets did not change since then. If they changed, the
+  request fails with the code `busy`. Try again after some seconds.
+- **If the assistant made a change but cannot show its answer, it says that it made the change.**
+- **The settings of a connection, a connection group member or a data source now have a size
+  limit.** Settings over 32 levels deep, or with over 10,000 values, get a 400.
+- **What you type is not masked.** The assistant shows it to you as you typed it, and sends it to
+  the model provider as you typed it.
+- **The assistant does not write `[redacted]` over a value.** It refuses a change that puts
+  `[redacted]` in place of a value that it saw masked, and says why. Change that part in the editor.
+- **Do it refuses a change whose input held a value that the assistant masked.** Text `[redacted]`
+  that you or the model wrote goes through as written.
+- **A tenant export masks the conversations with the assistant.** This includes the conversations
+  from before this release. The export leaves out the model's reasoning.
+- **On import, a change that the assistant proposed and that waited for you arrives expired.** Ask
+  the assistant again.
+- **The operations list masks a run's output summary in the same way.** This is true for the run of
+  a script and for the run of a flow.
+- **Masking does not find every form of a value:**
+  - A value split over two log lines is not masked.
+  - A value in another encoding, such as UTF-16, is not masked.
+  - If a secret is also a common word, such as `postgres`, that word is masked in all text.
+  - After you change a secret, its old value is no longer masked in output that was kept before the
+    change.
+  - A value longer than 16 KB is masked whole and line by line, but not in base64 or hex. A part of
+    it that is not a whole line is not masked, such as a part of one long line.
+
+- **Volvel now runs a query only as the text that it checked.** Volvel checks a query, then writes
+  its SQL again to run it. It now reads that SQL again before it runs it. If the SQL does not give
+  the same query, Volvel refuses the query.
+- **Some names in a query must now be plain names.** These are the name of a `WITH` query, a window
+  in `WINDOW` and `OVER`, a join, and an argument before `=>`. Write them with lower-case letters,
+  digits and `_`, without quotes. Volvel refuses a name such as `"Recent loans"` there.
+- **Other quoted names still work.** A column's `AS` name, for example, can still have spaces and
+  capital letters in double quotes. A word of SQL in double quotes, such as `"select"`, is still a
+  name in the places above. Most of the names that Volvel now refuses already failed at run time.
+- **Write a type after `pg_catalog.` in lower case.** Volvel refuses `pg_catalog."INT4"`. Write
+  `pg_catalog.int4` or `int`.
+- **Filters and row counts now work for SQL that ends in a comment.** An example is SQL that ends
+  with `-- by number`. A table's filters by column and its count of rows now work for that SQL. A
+  model preview also counts the repeated keys of that SQL.
+
+- **Other computers on your network can no longer reach `volvel dev`.** It listens on `127.0.0.1`
+  and `::1`. The widget preview of `volvel dev --widgets` does the same. To open your app on another
+  device, such as a phone, deploy the app.
+- **`volvel dev` answers only requests for this computer, from its own pages.** It answers a request
+  for `localhost`, `127.0.0.1` or `[::1]` at its port. It refuses a request for another host name,
+  and a request that a page of another site sends. Open the app at the address that `volvel dev`
+  shows.
+- **`volvel dev` sends your token only to your instance.** It makes each call from the path and the
+  query of the request. A request whose path names another address gets an error.
+- **The pages of an app now call the API with a token of their own.** In `volvel dev`, the pages of
+  an interface or of an app made of files get a token for this run. A deployed page of an app made
+  of files also has its own token. For a call with this token, `volvel dev` sends your token to the
+  instance, and for a call without it, it sends no token.
+- **In your own `fetch` call, send the `Authorization` header that `appAuthorization()` gives.** The
+  helpers of `@volvel/app` already send the token.
+- **In `volvel dev`, a picture beside the docs pages is served as the instance serves it.** Its type
+  comes from its file name, and a script in it does not run.
+
+- **A docs app now holds only pictures.** The types are `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
+  `.avif` and `.svg`. If a bundle gives a docs app another file, the upload is refused, and the
+  error names the app and the file. `volvel build` already puts only pictures in a docs app.
+- **A picture in a docs app is served by the type that its file name gives.** The type comes from
+  the extension, not from the bundle. The picture is served in a sandbox at each address: the
+  console's address, the apps address and a hostname that you registered. A page of your
+  documentation shows it as before.
+
+- **An idempotency key now belongs to the caller that sent it.** The same key from another person or
+  API key starts its own run. The same key from the same caller still returns the first run. A
+  webhook keeps the keys of its senders apart from the keys of other webhooks.
+- **A run shows its idempotency key as the caller sent it.** The run API and
+  `ctx.run.idempotencyKey` show it. A run that Volvel started, such as a flow step or a schedule,
+  shows Volvel's own key, such as `flow:…` or `schedule:…`.
+- **A key that starts with one of Volvel's own prefixes gets a 400 answer.** Volvel uses these
+  prefixes, such as `flow:` and `schedule:`, for the runs that it starts. Any key without one of
+  these prefixes is from a caller.
+- **Two runs can now have the same `ctx.run.idempotencyKey`.** Two callers can send the same key. If
+  a script gives the key to another system, and two callers can start the script, give that system
+  `ctx.run.id`.
+- **After the upgrade, a key that you sent before the upgrade starts a new run.** Runs from before
+  this release keep their keys in the old form, without the caller. So Volvel does not find the
+  earlier run.
+- **Only a test run in a dev workspace lets you decide its approvals yourself.** A test run of a
+  draft or of a local build in a dev workspace is a test run. A run of what is deployed is an
+  ordinary run, also from `test-runs`, and its approvers decide its approvals. In a dev workspace, a
+  person with `resource:write` can still test a deployed flow as a test run.
+- **Outside a dev workspace, a test run of a flow starts only at its manual trigger.**
+- **An Answer step can set fewer headers.** It can set `content-type`, `content-language`,
+  `content-disposition`, `cache-control`, `etag`, `last-modified`, `expires`, `vary` and
+  `retry-after`. It can set `location` only with a status from 300 to 399. It can also set headers
+  whose names start with `x-`, except the headers of the server, such as `x-forwarded-for` and
+  `x-flow-run`.
+- **A flow does not set the headers that a proxy in front of Volvel acts on.** These are the names
+  that start with `x-accel-`, `x-sendfile`, `x-lighttpd-`, `x-envoy-` or `x-litespeed-`.
+- **A deploy refuses any other header, such as `link` and `set-cookie`.** In a flow deployed before
+  this release, the Answer step fails on such a header. Remove the header from the step.
+- **A rerun starts the script that ran.** If the script was renamed, a rerun on the active version
+  starts it at its new path. It does not start another script that now has the old path.
+- **A retry starts the flow that ran.** If the flow was renamed, a retry on the active version or on
+  another version starts it at its new path. If that version has no such flow and another flow has
+  the old path, the retry gets a 409 answer.
+- **An approval link shows nothing to a person who can no longer decide.** The link page answers 403
+  for a member who was suspended, who lost `approval:write`, or who is no longer an approver.
+- **You can now type a header name or a status in an Answer step.** Before, the box put the chosen
+  name back after the first letter. The other lists that search as you type, such as **Who** in
+  **Give access**, are fixed too.
+- **The status list of an Answer step now has the redirect statuses.** These are 301, 302, 303, 307
+  and 308. When the status is not a redirect, the list of header names marks `location` "on a
+  redirect only".
+
+- **An email field accepts the same addresses as before.** A form now checks the length of an answer
+  first. Then it checks the shape: no spaces, one `@`, and a `.` after it with text on both sides.
+
+- **People outside a tenant get 404 from its list of access changes.**
+  This is the same answer as for a tenant that does not exist.
+  A caller who is not signed in gets 401. A member without `access:read` sees only the access changes that they asked for.
+- **A person who leaves a tenant can no longer act on their own requests there.**
+  When they list their promotion requests, or withdraw a promotion request or an access change that
+  waits, they get 404. A suspended member gets 403 for the same requests.
+- **A person reads their own runs and flow runs only while they belong to the tenant.**
+  This includes the run event stream. A member who was removed gets 404. A suspended member gets 403.
+- **An app that is open to anyone no longer makes a person part of its tenant.**
+  A person with no other place in that tenant now gets 404 there, the same as for a tenant that does
+  not exist. Before, they got 403.
+- **An operator whose access grant is revoked or expired is no longer part of the tenant.**
+  `GET /tenants/{t}/access/member/{id}` answers 404 for them.
+- **Signing out without a session writes no audit entry.**
+  `POST /tenants/{t}/end-user-auth/sign-out` ends the request's session of that tenant, and writes
+  one `app_session.ended` entry to the audit log. A request without a session of that tenant gets
+  204, and the audit log gets no entry.
+
+- **A member's password link stops working when the member's account changes.**
+  When the member joins another tenant or gets access at the instance, their unused password links
+  end. If they still need a link, make a new one.
+- **A link that the console showed to you works only while two rules hold.**
+  The member belongs to your tenant alone, and you hold as much as they do. If a rule fails, the
+  link says that it ran out. Make a new one.
+- **When the instance sends no mail, an end user's link works only while its maker can still make it.**
+  The console shows an invitation or a reset link to the person who made it. The link works while
+  that person holds `end_user:write` in the tenant, and otherwise says that it ran out. Links that
+  went by mail, and links that end users ask for themselves, do not change.
+- **An end user's emailed link is not shown to staff.**
+  When the instance sends mail, an invitation or a reset link goes to the end user only. The console
+  says that the link was emailed, and the API answers `url: null` with `emailed: true`. When the
+  instance sends no mail, you get the link to pass on, as before.
+- **Only a link that went by mail proves an end user's email address.**
+  A link that went by mail proves it, as before. A link that you pass on does not prove it.
+- **A link that staff made before the upgrade no longer proves an address.**
+  Before this release, staff saw an end user's invitation or reset link even when it was also
+  emailed. After the upgrade, such a link that nobody used still works, but it does not prove the
+  person's email address.
+
+- **A promotion request goes only to the workspace that it names.**
+  If the workspace that asked now links to another workspace, the decision is refused with 409 and
+  nothing is deployed. Ask for the promotion again.
+- **When you change where a workspace promotes to, its waiting requests are superseded.**
+  The new link needs `deployment:read` in the workspace that it goes to.
+- **Only people who can promote see what a promotion changes.**
+  Other people see the version and the target workspace, and they can ask for the promotion. The
+  preview of a request needs `promotion:write` in its workspace.
+- **A promotion can name the version and the workspace that you checked.**
+  Send the preview's `bundle.digest` as `digest`, and its `target.id` as `targetId`, to
+  `POST …/promotions`. If the workspace deployed again after the check, or now links to another
+  workspace, the promotion is refused with 409.
+- **The console sends both values, and checks again after a 409.**
+  The **Promote to** button sends `digest` and `targetId`. When it gets a 409, the console checks
+  the promotion again, and shows the workspace and the version that are there now.
+- **A direct promotion goes only to the workspace that was checked.**
+  If the link changes while the promotion waits, the promotion is refused with 409 and nothing is
+  deployed.
+- **To copy a workspace, you need `deployment:read` in it.**
+  The copy links to the workspace that it came from, so it needs the same permission as a new link.
+- **A preview waits up to 5 seconds for a busy workspace.**
+  A preview of a deploy or a promotion waits for a workspace that another change holds. After 5
+  seconds, it is refused with `busy`, and the console says that the workspace is busy and shows
+  **Check again**.
+- **Each person can get 30 previews a minute.**
+  This counts previews of deploys and promotions together.
+
+- **`volvel pull` writes files only inside the repository.**
+  It does not write a file whose path leads out of the repository, or out of the folder that you
+  pull into. It also does not write through a link to a place outside them. It lists each such file
+  with "is not a path inside the repository, so it was not written".
+- **A deploy refuses a resource's file whose path is not a plain path in the repository.**
+  The path in `source.file` starts at the root of the repository, with `/` between its folders. A
+  path that starts with `/`, or that has an empty folder name, a `\` or a `:`, is refused. A name in
+  the path cannot be `git~1` or start with `.`, as `..` and `.git` do.
+- **A deploy also refuses a resource's file in `node_modules`, `dist` or `build`.**
+  `volvel build` does not read these folders. A bundle that `volvel build` makes already follows all
+  of these rules.
+- **`entry` and `resources` in `volvel.yaml` must be paths inside the repository too.**
+  A path that leads out with `..`, or that has a name that starts with `.`, is refused.
+- **A resource whose file breaks these rules stays in the console's folder.**
+  Such a file can come from an earlier deploy or from a tenant import. `volvel pull` and Git sync
+  write the resource in the console's folder, and a deploy from the console keeps it there.
+- **A secret value under a key such as `constructor` is now masked.**
+  A schema can mark every value of an object as secret with `additionalProperties`. Then every key
+  of the object is masked, also a key with the name of a built-in property of JavaScript objects.
+  The run's texts mask the value too.
+
+- **A time that the clocks skip now fires at the moment the clocks jump.**
+  A schedule reads its cron line on the clock of its time zone. On the spring day in London, the
+  clocks go from 01:00 to 02:00, so `15 1 * * *` in `Europe/London` now fires at 01:00 UTC. Before,
+  it fired at 01:15 UTC.
+- **A schedule's times stay in order when the clocks change.**
+  A time that the clock shows twice fires once, the first time. A line whose hour is `*` fires each
+  real hour. This is also true in zones whose clocks change by 30 minutes or by 2 hours, such as
+  `Australia/Lord_Howe` and `Antarctica/Troll`.
+- **A deploy checks a schedule for the coming year.**
+  A deploy and the schedule preview refuse a cron line if the scheduler finds no next time at some
+  point in the next year.
+- **`H` in a cron line now keeps one value for each schedule.**
+  Before, `H` took a new value each time the scheduler read the line. Now the value comes from the
+  schedule's resource and its key, and it stays the same at each run and after each deploy. So two
+  schedules with the same line usually run at different times.
+- **A deploy checks `H` again when you change a schedule's key.**
+  If `H` stands for a value that the line already has, such as `3` in `0 3,H * * *`, the deploy says
+  so.
+- **The value of `H` changes once, after you upgrade.**
+  A schedule that you deployed before keeps its next time. After that run, it uses its new value and
+  keeps it.
+
+- **A data source's host is a host name or an IP address.**
+  A path, such as `/var/run/postgresql`, is refused by the binding and by the worker. Volvel
+  connects to a source over the network, not through a Unix socket.
+- **Check the host of each data source binding before you upgrade.**
+  A host that is not a host name or an IP address now fails a deploy of the binding and a read from
+  the source. For example, a host with a space at the end fails. To fix it, edit the host so that it
+  holds only the server's name or address, and deploy again.
+- **A MySQL connection is closed if the server refuses its session settings.**
+  The control plane sets each MySQL session to UTC and read-only, with a limit of 15 seconds for
+  each statement. If the server refuses these settings, Volvel closes the connection and shows the
+  error from the server. Before, Volvel used the connection without the settings.
+
+- **A query refuses a field name after a value in brackets.**
+  Volvel now refuses `(details).name` and `(x).lower` in a query. Write a column after its table,
+  such as `l.id`, and read a JSON field with `->>`. For the fields of a function's rows, call the
+  function in `FROM`, such as `jsonb_each(details) as e`, and use `e.key`.
+- **A query names a column alone or after its table.**
+  Volvel now refuses a column with a schema in front, such as `q.clinics.id`. It also refuses a
+  table followed by the name of a function that a query cannot call, such as `l.pg_typeof`. To read
+  a column with such a name, write the name without its table.
+- **After a function in `FROM`, its name alone gives its value.**
+  After `unnest(tags) as t`, write `t` for the value. To use a name after `t.`, name the columns, as
+  in `unnest(tags) as t(tag)`, and then write `t.tag`. The columns `key` and `value` of `jsonb_each`
+  and `jsonb_array_elements` still work.
+- **`FROM` takes only a function call.**
+  Volvel now refuses a value such as `cast('a' as text)` there.
+- **A query refuses an operator with a schema in more places.**
+  Volvel already refused `OPERATOR(public.+)` in an expression. Now it also refuses it in
+  `ORDER BY … USING`, and before `ANY`, `ALL` or a subquery. `OPERATOR(pg_catalog.<)` and an
+  operator without a schema still work.
+
+- **A deploy checks a widget's settings as it checks every other schema.**
+  It checks the `config` of a widget and its event payloads as it checks the input of a script. It
+  refuses a pattern that RE2 does not run, and the problem gives its place, for example
+  `/body/config/$defs/name/pattern`.
+- **Each widget's settings are checked on their own.**
+  Two widgets can give their `config` the same `$id`. Each page is checked against the settings of
+  its own widget.
+- **A widget whose settings cannot be checked shows a problem on the page.**
+  A widget from an earlier deploy can have a pattern in its settings that RE2 does not run. A page
+  that places the widget shows the problem at `/config`, and the check of the page does not fail.
+
+- **The worker builds each call's address itself.**
+  It builds it from the run's own address and the names in the call. It refuses a name that is
+  empty, `.` or `..`, or that holds a control character. The calls of the SDK do not change.
+- **A landing call names its session by its ID.**
+  The worker refuses a landing call whose session is not an ID. It also refuses a chunk number or a
+  first row that is not a whole number from 1.
+
+- **A script on a managed worker cannot make a unix socket or use System V IPC.**
+  `socket()` makes only IPv4, IPv6 and netlink routing sockets. A unix socket, a vsock socket or any
+  other kind fails with `EACCES`, and so does `net.createServer().listen()` on a socket path.
+- **Some other system calls fail on a managed worker too.**
+  System V shared memory, message queues, semaphores and the kernel keyring fail with `EPERM`, and
+  `io_uring` fails with `ENOSYS`. The other system calls that Docker refuses by default are refused
+  on every platform, Fly included.
+- **Pipes to a child process still work.**
+  To reach a service, use TCP. To pass data to a child process, use its pipes.
+
+- **A log line with values that JSON cannot hold is kept, with a note in their place.**
+  A `BigInt` and an object that holds itself are examples. If the fields of a log line are not an
+  object, they are kept as a note too. The run goes on.
+- **A long log line is kept, cut.**
+  The control plane keeps the first 8,000 characters of a message, as before. The worker sends at
+  most 64 KB of a message. If the control plane refuses a line because of its size, the worker sends
+  the line again, cut.
+- **A worker sends log lines at each heartbeat, and also as soon as 512 KB of them wait.**
+  It keeps up to 16 MB of lines that the control plane did not take. Past that, it drops the oldest
+  lines first, and the run says how many lines it lost.
+- **A script's process has at most 16 calls in progress.**
+  A 17th call waits until one ends. The calls of the SDK wait in the same way.
+- **A call with a body of more than 36 MB fails, and the run goes on.**
+  The error says the size. A call with a body that JSON cannot write also fails, and the run goes
+  on.
+- **A script's process that sends its worker an unknown message fails its run.**
+  Such a message is one that Volvel's runner, the code that starts your script, does not send. The
+  run's error starts with "Its worker stopped the script: its process sent", and then says what was
+  wrong. The calls of the SDK do not change.
+- **A script cannot use `process.send` to talk to its worker.**
+  The runner does not use Node's IPC channel. Use the context that the script is given.
+
+- **The documentation now says how Volvel keeps the values that your own code gives back.** Volvel
+  keeps them as they were given. These values are what a script returns and a file that a script
+  writes. They are also what a flow passes between steps or puts in an approval's detail.
+- **Do not return a secret from a script, and do not pass one between steps.** If you do, the secret
+  is in plain text in the run, the flow's steps, the file and the tenant's export. The console masks
+  it on its screens, but it stays in plain text where it is kept.
+
+- **Volvel now refuses a JSON Schema whose check does not end, at save.** Such a schema checks the
+  same value again before it goes into a property or an item, such as `{"$ref": "#"}` or `{"anyOf":
+  [{"$ref": "#"}]}`. Volvel names the place in the schema. A schema that refers to itself through a
+  property or an item, such as a tree, works as before.
+- **A `$ref` must name a part of the same schema.** Volvel accepts `"#"`, `"#/$defs/<name>"`, and
+  `"#<name>"` for an `$anchor`. Each of these can also start with the schema's own `$id`. When you
+  save a schema, Volvel refuses a `$ref` to another document, or to a part that is not there.
+- **Volvel also refuses `$dynamicRef`, `$recursiveRef`, and an `$id` below the top of a schema.** If
+  a deployed schema uses a form that Volvel now refuses, a value checked against it gives a problem.
+- **When a schema check cannot finish, you get a problem that names the field, not an error.** One
+  cause is a value nested too deeply for a schema that refers to itself. Another cause is a schema
+  in a deployed bundle that does not compile.
+- **An expression can now read a name such as `valueOf` or `constructor`.** Every JavaScript object
+  has these names, and before, the check of an expression stopped with an error on them. Now Volvel
+  checks them like any other name, as a field or a step. If no such field or step is there, a
+  problem says so.
+
+- **`volvel tenant export` and the Export screen now say the same about secrets in an export.** Your
+  script or flow can return a value, pass it between steps or write it into a file. The export holds
+  that value as given, in plain text, also for a secret. Volvel masks the secret only where it shows
+  the value. The command prints this in short lines, and the "Export a tenant" page explains each
+  line.
+
+- **A page filter named `constructor` now takes its default when it is not set.**
+  Before, the page refused to read its data each time that this filter was not set.
+- **A page reads each filter in its link by its own name.**
+  A link with a name such as `?cf.__proto__=…` or `?f.constructor=…` is read like any other, and it
+  changes no other filter. A table whose widget ID is `constructor` gets only the filters that were
+  set for it.
+- **A webhook form field named `__proto__` is now kept.**
+  Before, the field was lost.
+- **The flow check refuses `__proto__` as the name of a field in a step.**
+  This is the name of a script step's input or of a Set step's value. The problem names the step.
+  Give the field another name.
+- **A schema property named `__proto__` keeps its place in the order of the fields.**
+
+- **A Set step value with a backslash in its name now works in later steps.**
+  For later steps, the console showed an expression such as `calc['a\b']`, and that expression did
+  not find the value. Now the console shows `calc['a\\b']`.
+
+- **A secret at the cut of a long message is now masked whole.**
+  This is true for the message and the stack that your script fails with. It is also true for a log
+  line so large that the worker cuts it and sends it again.
+
 ## 0.13.1, released 2026-12-15
 
 ### For operators
