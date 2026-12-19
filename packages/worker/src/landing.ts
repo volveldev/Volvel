@@ -11,6 +11,7 @@
  * credential (`httpLanding`), or from a script's process through its worker (`ipcLanding`).
  */
 import { gzip } from "node:zlib";
+import { SENT_REASON_CHARS } from "./channel.js";
 
 /** A column of the derived table, as the session names it: the CSV's header, in order. */
 export interface LandingColumn {
@@ -494,7 +495,11 @@ export function httpLanding(options: {
     async abort(session, reason) {
       await request(
         `${sessionPath(session)}/abort`,
-        { method: "POST", headers: json, body: JSON.stringify({ reason: reason.slice(0, 2000) }) },
+        {
+          method: "POST",
+          headers: json,
+          body: JSON.stringify({ reason: reason.slice(0, SENT_REASON_CHARS) }),
+        },
         "The abort",
       );
     },

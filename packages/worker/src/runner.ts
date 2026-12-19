@@ -9,7 +9,13 @@ import { pathToFileURL } from "node:url";
 import { format } from "node:util";
 import type { BundleManifest } from "@volvel/manifest";
 import type { ScriptContext } from "@volvel/sdk";
-import { BULK_BYTES, LOG_MESSAGE_BYTES } from "./channel.js";
+import {
+  BULK_BYTES,
+  LOG_MESSAGE_BYTES,
+  SENT_MESSAGE_CHARS,
+  SENT_REASON_CHARS,
+  SENT_STACK_CHARS,
+} from "./channel.js";
 import {
   type Bound,
   buildContext,
@@ -125,7 +131,7 @@ function written(said: Said): [FromRunner, Uint8Array | undefined] {
       }
       const call =
         said.call.op === "abort"
-          ? { ...said.call, reason: said.call.reason.slice(0, 2000) }
+          ? { ...said.call, reason: said.call.reason.slice(0, SENT_REASON_CHARS) }
           : said.call;
       return [{ t: "land", id: said.id, call }, undefined];
     }
@@ -154,8 +160,8 @@ function written(said: Said): [FromRunner, Uint8Array | undefined] {
         {
           t: "failed",
           error: {
-            message: message.slice(0, 8000),
-            ...(stack ? { stack: stack.slice(0, 32000) } : {}),
+            message: message.slice(0, SENT_MESSAGE_CHARS),
+            ...(stack ? { stack: stack.slice(0, SENT_STACK_CHARS) } : {}),
           },
         },
         bytes && bytes.length <= BULK_BYTES ? bytes : undefined,

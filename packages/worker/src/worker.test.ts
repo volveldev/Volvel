@@ -17,6 +17,11 @@ import { Worker } from "./worker.js";
  * process is its own, so it may send its worker anything.
  */
 const RUNNER_CHANNEL = new URL("../dist/runner-channel.js", import.meta.url).href;
+/** The runner itself: a script runs in its process, so this is the module already loaded there. */
+const RUNNER = new URL("../dist/runner.js", import.meta.url).href;
+
+/** A value the control plane knows a run was given, and masks in what the run says. */
+const KNOWN = "kv-7Hq2-known-value-Zp9";
 
 /** The scripts these tests run, all in one bundle. */
 const CODE = `
@@ -44,6 +49,28 @@ export const wide = {
     if (input.huge) ctx.log.info("huge:" + "y".repeat(input.huge));
     ctx.log.info("last");
     return { ok: true };
+  },
+};
+
+/**
+ * Says a text that holds the known value from character \`at\`, with \`after\` characters behind
+ * it: as a log line, as the reason a landing session is dropped, or as the message it fails with.
+ */
+export const across = {
+  async execute(input, ctx) {
+    const text = "x".repeat(input.at) + ${JSON.stringify(KNOWN)} + "y".repeat(input.after);
+    if (input.as === "log") {
+      ctx.log.info(text);
+      return { ok: true };
+    }
+    if (input.as === "abort") {
+      const { runnerLanding } = await import(${JSON.stringify(RUNNER)});
+      await runnerLanding()
+        .abort("0d9b7a52-5b7e-4e43-9a0c-6a1f6c3e8b11", text)
+        .catch(() => undefined);
+      return { ok: true };
+    }
+    throw new Error(text);
   },
 };
 
@@ -110,6 +137,9 @@ export const nosy = {
  * for \`stray:<what>\`, it writes its worker that, as \`stray\` does, and waits.
  */
 export const __vx_describe = async (entry) => {
+  if (entry === "across") {
+    throw new Error("x".repeat(7990) + ${JSON.stringify(KNOWN)} + "y".repeat(20_000));
+  }
   if (entry.startsWith("stray:")) {
     await put(strays[entry.slice(6)]());
     return await new Promise(() => setInterval(() => {}, 1000));
@@ -651,7 +681,7 @@ describe("log lines of any size", () => {
     expect(state.ended[0]?.kind).toBe("complete");
     expect(state.ended[0]?.body.logsLost).toBeUndefined();
     expect(state.lines).toHaveLength(22);
-    expect(state.lines.find((line) => line.startsWith("huge:"))).toBe(`huge:${"y".repeat(7995)}`);
+    expect(state.lines.find((line) => line.startsWith("huge:"))).toBe(`huge:${"y".repeat(15_995)}`);
     expect(state.lines.at(-1)).toBe("last");
   });
 
@@ -702,6 +732,73 @@ describe("log lines of any size", () => {
     expect(((state.ended[0]?.body ?? {}).error as { message: string }).message).toContain(
       "The output is larger than 10 MB",
     );
+  });
+});
+
+/** What the control plane stores of a text: masked first, then cut to \`kept\` characters. */
+const stored = (text: string, kept: number) => text.replaceAll(KNOWN, "[redacted]").slice(0, kept);
+
+describe("a value written across the place where the control plane cuts", () => {
+  /** The text is stored masked, with no start of the value left in the clear. */
+  const maskedWhole = (sent: string, kept: number) => {
+    expect(sent).toContain(KNOWN);
+    const text = stored(sent, kept);
+    expect(text).toContain("[redacted]");
+    expect(text).not.toContain(KNOWN.slice(0, 4));
+  };
+
+  it("is sent whole in a log line sent again, cut, after it was refused for its size", async () => {
+    const state = await platform([
+      { entry: "across", input: { as: "log", at: 7990, after: 200_000 } },
+    ]);
+    state.maxLogBody = 40_000;
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("complete");
+    expect(state.lines).toHaveLength(1);
+    maskedWhole(state.lines[0] as string, 8000);
+  });
+
+  it("is sent whole in the message a run fails with", async () => {
+    const state = await platform([{ entry: "across", input: { at: 7990, after: 20_000 } }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("fail");
+    const error = state.ended[0]?.body.error as { message: string };
+    expect(error.message.length).toBe(16_000);
+    maskedWhole(error.message, 8000);
+  });
+
+  it("is sent whole in the stack a run fails with", async () => {
+    // The stack starts "Error: " and the message.
+    const state = await platform([{ entry: "across", input: { at: 31_990 - 7, after: 40_000 } }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("fail");
+    const error = state.ended[0]?.body.error as { stack: string };
+    expect(error.stack.indexOf(KNOWN)).toBe(31_990);
+    maskedWhole(error.stack, 32_000);
+  });
+
+  it("is sent whole in the message a task fails with", async () => {
+    const state = await platform([
+      { entry: "unused", task: { kind: "describe", request: { entry: "across" } } },
+    ]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("fail");
+    const error = state.ended[0]?.body.error as { message: string };
+    expect(error.message.length).toBe(16_000);
+    maskedWhole(error.message, 8000);
+  });
+
+  it("is sent whole in the reason a landing session is dropped", async () => {
+    const state = await platform([
+      { entry: "across", input: { as: "abort", at: 1990, after: 10_000 } },
+    ]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("complete");
+    const at = state.requests.findIndex((request) => request.includes("/abort"));
+    expect(at).toBeGreaterThanOrEqual(0);
+    const reason = (state.bodies[at] as { reason: string }).reason;
+    expect(reason.length).toBe(4000);
+    maskedWhole(reason, 2000);
   });
 });
 

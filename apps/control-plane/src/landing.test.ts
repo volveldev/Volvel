@@ -560,6 +560,19 @@ describe("a landing session", () => {
     expect(await rowsOf("landed/replace")).toHaveLength(before);
   });
 
+  test("a value written across the place where an abort's reason is cut is stored masked whole", async () => {
+    const value = "kv-Lq8-landing-known";
+    expect((await alice.put(`${ws()}/secrets/LANDING_KNOWN`, { value })).status).toBe(204);
+    const { modelRunId, transport } = await underWay("landed/replace");
+    const opened = await transport.open();
+    // The worker sends twice what is kept: the value is whole when it is masked, and cut after.
+    await transport.abort(opened.session, `${"r".repeat(1990)}${value}${"r".repeat(5000)}`);
+    const [session] = await sessionsOf(modelRunId);
+    expect(session?.status).toBe("dropped");
+    expect(session?.error?.message).toContain(`${"r".repeat(1990)}[redacted].`);
+    expect(session?.error?.message).not.toContain(value.slice(0, 4));
+  });
+
   test("a lease that lapses drops the session and what it staged, and the run says why", async () => {
     const before = (await rowsOf("landed/replace")).length;
     const { modelRunId, taskId, transport } = await underWay("landed/replace");

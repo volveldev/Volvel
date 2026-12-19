@@ -1,4 +1,9 @@
-import { LOG_MESSAGE_BYTES } from "./channel.js";
+import {
+  LOG_MESSAGE_BYTES,
+  SENT_MESSAGE_CHARS,
+  SENT_REASON_CHARS,
+  SENT_STACK_CHARS,
+} from "./channel.js";
 import type { LogEntry } from "./context.js";
 import type { LandingCall } from "./landing.js";
 
@@ -96,7 +101,11 @@ function landingCall(call: unknown, bulk: Buffer | undefined): LandingCall | und
       return { op: "commit", session: call.session, chunks: call.chunks, rows: call.rows };
     case "abort":
       if (typeof call.session !== "string" || typeof call.reason !== "string") return undefined;
-      return { op: "abort", session: call.session, reason: call.reason.slice(0, 2000) };
+      return {
+        op: "abort",
+        session: call.session,
+        reason: call.reason.slice(0, SENT_REASON_CHARS),
+      };
     default:
       // A call there is no such thing as: its worker answers that it is not one.
       return { op: call.op } as unknown as LandingCall;
@@ -193,8 +202,8 @@ export function readFromRunner(
       return {
         t: "failed",
         error: {
-          message: error.message.slice(0, 8000),
-          ...(error.stack !== undefined ? { stack: error.stack.slice(0, 32000) } : {}),
+          message: error.message.slice(0, SENT_MESSAGE_CHARS),
+          ...(error.stack !== undefined ? { stack: error.stack.slice(0, SENT_STACK_CHARS) } : {}),
           ...(described !== undefined ? { described: described.value } : {}),
         },
       };

@@ -11,7 +11,14 @@ import type { Bundle, BundleManifest } from "@volvel/manifest";
 import { bundleDigest } from "@volvel/manifest/digest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { ownFolder, touchAlive } from "./alive.js";
-import { BULK_BYTES, type Channel, type ChannelLimits, openChannel } from "./channel.js";
+import {
+  BULK_BYTES,
+  type Channel,
+  type ChannelLimits,
+  openChannel,
+  SENT_MESSAGE_CHARS,
+  SENT_STACK_CHARS,
+} from "./channel.js";
 import {
   type Bound,
   type Claimed,
@@ -149,8 +156,12 @@ const LOG_BATCH = 500;
  * at most its message of 64 KB, escaped as JSON, and 32 KB of fields.
  */
 const LOG_BATCH_BYTES = 512 * 1024;
-/** What the control plane keeps of a log line's message, in characters. */
-const LOG_KEPT_CHARS = 8000;
+/**
+ * What is sent of a log line refused for its size, in characters. The control plane masks the
+ * line, then keeps 8,000 characters of it: twice that is sent, so a value written across the
+ * 8,000th character is still whole when it is masked.
+ */
+const LOG_SENT_CHARS = 16_000;
 /** The largest output a run may report. A larger one fails the attempt before it is sent. */
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** How often the last send of an attempt is tried, and the first pause between tries. */
@@ -158,12 +169,12 @@ const LOG_FINAL_TRIES = 3;
 const LOG_RETRY_MS = 250;
 
 /**
- * A log line, as JSON text, cut to what the control plane keeps of its message, with a note in
+ * A log line, as JSON text, cut to twice what the control plane keeps of its message, with a note in
  * place of its fields when they are large. It is what is sent of a line refused for its size.
  */
 function cutLine(line: string): string {
   const entry = JSON.parse(line) as { message: string; fields?: unknown };
-  entry.message = entry.message.slice(0, LOG_KEPT_CHARS);
+  entry.message = entry.message.slice(0, LOG_SENT_CHARS);
   if (entry.fields !== undefined && Buffer.byteLength(JSON.stringify(entry.fields)) > 1024) {
     entry.fields = { truncated: "These fields were too large to send, and were not kept." };
   }
@@ -1002,8 +1013,8 @@ export class Worker {
         ...(error instanceof NoRetry ? { retry: false } : {}),
         ...logs,
         error: {
-          message: failure.message.slice(0, 8000),
-          ...(failure.stack ? { stack: failure.stack.slice(0, 32000) } : {}),
+          message: failure.message.slice(0, SENT_MESSAGE_CHARS),
+          ...(failure.stack ? { stack: failure.stack.slice(0, SENT_STACK_CHARS) } : {}),
         },
       }).catch((reportError) => {
         if (reportError instanceof CredentialRefused) throw reportError;
@@ -1146,7 +1157,7 @@ export class Worker {
       const described = (error as { described?: unknown }).described;
       await this.#call("POST", `${taskPath}/fail`, {
         error: {
-          message: ((error as Error).message ?? String(error)).slice(0, 8000),
+          message: ((error as Error).message ?? String(error)).slice(0, SENT_MESSAGE_CHARS),
           // What an extract's check read of its table, for the source's history (decision 0026 §3).
           ...(described !== undefined ? { described } : {}),
         },
