@@ -354,7 +354,7 @@ test("rows with a taken or bad name are flagged and not saved over another value
   ];
   expect(setNameProblem(rows, 1)).toMatch(/used twice/);
   expect(setNameProblem(rows, 0)).toBeUndefined();
-  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/may not set/);
+  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/cannot set/);
   expect(headerProblem([{ name: "value_1", value: "''" }], 0)).toMatch(/hyphens/);
   expect(headerProblem([{ name: "x-header", value: "''" }], 0)).toBeUndefined();
 });
