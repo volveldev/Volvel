@@ -7,6 +7,7 @@
  * "password"` or `x-secret`, or when its key names a secret, whatever the schema.
  */
 
+import { own, put } from "@volvel/manifest/own";
 import {
   type KnownMatcher,
   knownDepth,
@@ -512,13 +513,14 @@ export function redact(value: unknown, schema?: Schema, known?: Known): unknown 
     const extra = isObject(schema?.additionalProperties)
       ? (schema.additionalProperties as Schema)
       : undefined;
+    // A key such as `constructor` or `__proto__` is one the payload holds, never one inherited.
     const out: Record<string, unknown> = {};
     for (const [key, inner] of Object.entries(value)) {
       if (isSecretKey(key) && inner !== null && inner !== undefined && inner !== "") {
-        out[key] = REDACTED;
+        put(out, key, REDACTED);
         continue;
       }
-      out[key] = redact(inner, properties[key] ?? extra, known);
+      put(out, key, redact(inner, own(properties, key) ?? extra, known));
     }
     return out;
   }
@@ -537,7 +539,7 @@ export function redactKnown<T>(value: T, known: Known | undefined): T {
     if (Array.isArray(inner)) return inner.map(walk);
     if (isObject(inner)) {
       const out: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(inner)) out[key] = walk(item);
+      for (const [key, item] of Object.entries(inner)) put(out, key, walk(item));
       return out;
     }
     return inner;
@@ -604,7 +606,7 @@ export function secretStrings(value: unknown, schema?: Schema): string[] {
           if (typeof item === "string") found.push(item);
           continue;
         }
-        stack.push([item, properties[key] ?? extra, depth + 1]);
+        stack.push([item, own(properties, key) ?? extra, depth + 1]);
       }
     }
   }

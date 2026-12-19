@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -296,5 +305,190 @@ describe("a pull after a folder's move in the console (#829)", () => {
       why: "not in the console: a deploy of this folder would add it",
       force: false,
     });
+  });
+});
+
+describe("a pull writes only inside the repository", () => {
+  const root = mkdtempSync(join(tmpdir(), "vx-pull-inside-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, "home", "dev", "repo");
+  const outside = join(root, "home", "outside");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  // A folder and a file of the repository that are links to somewhere else on the machine.
+  symlinkSync(outside, join(repo, "linked"));
+  symlinkSync(join(outside, "new.variable.yaml"), join(repo, "src", "dangling.variable.yaml"));
+  const content = 'schemaVersion: 1\nbody:\n  default: "1"\n';
+  const into = (
+    files: { path: string; content: string }[],
+    elsewhere: { path: string; content: string; resource?: string }[],
+  ) =>
+    pullInto(join(repo, "platform"), pulledFile(repo), "ws-1", files, true, [], {
+      directory: repo,
+      files: elsewhere,
+    });
+
+  test("a file whose path leads out of the repository is not written, and the pull says so", async () => {
+    const report = await into(
+      [
+        { path: "../../outside/a.variable.yaml", content },
+        { path: "lending/kept.variable.yaml", content },
+      ],
+      [
+        { path: "../outside/b.variable.yaml", content, resource: "b" },
+        { path: "src/../../../outside/c.variable.yaml", content, resource: "c" },
+        { path: "/home/outside/d.variable.yaml", content, resource: "d" },
+        { path: "src\\..\\..\\e.variable.yaml", content, resource: "e" },
+        { path: ".git/hooks/pre-commit.variable.yaml", content, resource: "f" },
+        { path: ".claude/skills/g/SKILL.md", content, resource: "g" },
+        { path: "GIT~1/config.variable.yaml", content, resource: "h" },
+        { path: "src/lending/limit.variable.yaml", content, resource: "lending/limit" },
+      ],
+    );
+    expect(readdirSync(outside)).toEqual([]);
+    expect(readdirSync(repo).sort()).toEqual([".platform", "linked", "platform", "src"]);
+    expect(report.written.map((one) => one.path).sort()).toEqual([
+      "/src/lending/limit.variable.yaml",
+      "lending/kept.variable.yaml",
+    ]);
+    const why = "is not a path inside the repository, so it was not written";
+    expect(report.kept).toEqual([
+      { path: "../../outside/a.variable.yaml", why, force: false },
+      { path: "/../outside/b.variable.yaml", why, force: false },
+      { path: "/src/../../../outside/c.variable.yaml", why, force: false },
+      { path: "//home/outside/d.variable.yaml", why, force: false },
+      { path: "/src\\..\\..\\e.variable.yaml", why, force: false },
+      { path: "/.git/hooks/pre-commit.variable.yaml", why, force: false },
+      { path: "/.claude/skills/g/SKILL.md", why, force: false },
+      { path: "/GIT~1/config.variable.yaml", why, force: false },
+    ]);
+  });
+
+  test("a link inside the repository to a place outside it is not written through", async () => {
+    const report = await into(
+      [],
+      [
+        { path: "linked/placed.variable.yaml", content, resource: "placed" },
+        { path: "src/dangling.variable.yaml", content, resource: "dangling" },
+      ],
+    );
+    expect(readdirSync(outside)).toEqual([]);
+    expect(report.written).toEqual([]);
+    expect(report.kept.map((one) => one.path)).toEqual([
+      "/linked/placed.variable.yaml",
+      "/src/dangling.variable.yaml",
+    ]);
+  });
+});
+
+describe("a pull writes nothing through a link at the repository's top", () => {
+  const root = mkdtempSync(join(tmpdir(), "vx-pull-top-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const content = 'schemaVersion: 1\nbody:\n  default: "1"\n';
+
+  test("a platform folder that is a link to somewhere else is not written into", async () => {
+    const repo = join(root, "folder-link", "repo");
+    const outside = join(root, "folder-link", "outside");
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(repo, "platform"));
+    const report = await pullInto(
+      join(repo, "platform"),
+      pulledFile(repo),
+      "ws-1",
+      [{ path: "lending/limit.variable.yaml", content }],
+      true,
+      [],
+      { directory: repo, files: [] },
+    );
+    expect(readdirSync(outside)).toEqual([]);
+    expect(report.written).toEqual([]);
+    expect(report.kept.map((one) => one.path)).toEqual(["lending/limit.variable.yaml"]);
+  });
+
+  test("a .platform folder that is a link to somewhere else stops the pull before it writes", async () => {
+    const repo = join(root, "record-link", "repo");
+    const outside = join(root, "record-link", "outside");
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(repo, ".platform"));
+    await expect(
+      pullInto(
+        join(repo, "platform"),
+        pulledFile(repo),
+        "ws-1",
+        [{ path: "lending/limit.variable.yaml", content }],
+        true,
+        [],
+        { directory: repo, files: [] },
+      ),
+    ).rejects.toThrow("leads outside the repository, through a link");
+    expect(readdirSync(outside)).toEqual([]);
+    expect(existsSync(join(repo, "platform"))).toBe(false);
+  });
+});
+
+describe("a pull of console folders and of what an earlier pull wrote", () => {
+  const root = mkdtempSync(join(tmpdir(), "vx-pull-names-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const content = 'schemaVersion: 1\nbody:\n  default: "1"\n';
+
+  test("a console folder named build, dist or node_modules is written as any other", async () => {
+    const repo = join(root, "folders");
+    mkdirSync(repo, { recursive: true });
+    const report = await pullInto(
+      join(repo, "platform"),
+      pulledFile(repo),
+      "ws-1",
+      ["build", "dist", "node_modules"].map((name) => ({
+        path: `${name}/deploy.variable.yaml`,
+        content,
+      })),
+      false,
+      [],
+      { directory: repo, files: [] },
+    );
+    expect(report.kept).toEqual([]);
+    expect(report.written.map((one) => one.path)).toEqual([
+      "build/deploy.variable.yaml",
+      "dist/deploy.variable.yaml",
+      "node_modules/deploy.variable.yaml",
+    ]);
+    expect(readFileSync(join(repo, "platform", "build", "deploy.variable.yaml"), "utf8")).toBe(
+      content,
+    );
+  });
+
+  test("a file an earlier pull wrote at a name no pull writes now is said once, then forgotten", async () => {
+    const repo = join(root, "earlier");
+    mkdirSync(join(repo, ".platform"), { recursive: true });
+    writeFileSync(
+      pulledFile(repo),
+      JSON.stringify({
+        workspace: "ws-1",
+        at: "2026-12-01T00:00:00.000Z",
+        files: {},
+        elsewhere: { ".github/workflows/limit.variable.yaml": "abc" },
+      }),
+    );
+    const report = await pullInto(join(repo, "platform"), pulledFile(repo), "ws-1", [], true, [], {
+      directory: repo,
+      files: [],
+    });
+    expect(report.removed).toEqual([]);
+    expect(report.kept).toEqual([
+      {
+        path: "/.github/workflows/limit.variable.yaml",
+        why: "is not a path inside the repository, so it was not written",
+        force: false,
+      },
+    ]);
+    // Said once, then forgotten: the next pull has nothing to say about it.
+    expect(JSON.parse(readFileSync(pulledFile(repo), "utf8")).elsewhere).toBeUndefined();
+    const again = await pullInto(join(repo, "platform"), pulledFile(repo), "ws-1", [], true, [], {
+      directory: repo,
+      files: [],
+    });
+    expect(again.kept).toEqual([]);
   });
 });

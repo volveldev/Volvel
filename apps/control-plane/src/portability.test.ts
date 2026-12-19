@@ -461,7 +461,7 @@ beforeAll(async () => {
   ).body.id;
   await operatorB.delete(`/tenants/${elsewhere.body.id}/access-grants/${grantB.body.id}`);
   // Bob's own account: he proved it is his (a mailed link), so an import that puts him in another
-  // tenant leaves it as it is. An account nobody proved would start again (planted-accounts.test.ts).
+  // tenant leaves it as it is. An account nobody proved would start again (placed-accounts.test.ts).
   await b.db
     .updateTable("member")
     .set({ proved_at: new Date() })
@@ -1602,6 +1602,23 @@ describe("an export that someone changed, who knows its passphrase", () => {
       ),
       notValid,
     );
+    // A manifest that is not an object, and a flow with no body, with their digests made to match.
+    for (const malformed of [
+      (bundle: Any) => {
+        bundle.manifests = [null];
+      },
+      (bundle: Any) => {
+        bundle.manifests.push({
+          kind: "flow",
+          schemaVersion: 1,
+          path: "no_body",
+          ownership: "code",
+          body: null,
+        });
+      },
+    ]) {
+      await refusedWith(await withBundle(malformed, { bundle: true, row: true }), notValid);
+    }
     // A model whose query is not text, with its digests made to match.
     await refusedWith(
       await withBundle(

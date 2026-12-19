@@ -16,6 +16,10 @@
       "types": "./dist/action.d.ts",
       "default": "./dist/action.js"
     },
+    "./own": {
+      "types": "./dist/own.d.ts",
+      "default": "./dist/own.js"
+    },
     "./parts": {
       "types": "./dist/parts.d.ts",
       "default": "./dist/parts.js"

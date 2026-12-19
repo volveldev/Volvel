@@ -18,6 +18,7 @@ import {
 } from "@volvel/manifest";
 import { readRepositoryConfig } from "./build.js";
 import { CliError, type Io, loadSettings, locate, refusal, request } from "./cli.js";
+import { insideFolder, onDiskInside } from "./inside.js";
 import { type ConsoleMovedResource, type MovedResource, movedReport } from "./moved.js";
 
 /** What the last pull wrote, by path under `platform/`. */
@@ -93,6 +94,9 @@ export interface PullReport {
   kept: { path: string; why: string; force: boolean }[];
 }
 
+/** Why a file is not written: a pull writes only inside the repository. */
+const OUTSIDE = "is not a path inside the repository, so it was not written";
+
 /** Works out and does what a pull changes in `folder`. Exported for its tests. */
 export async function pullInto(
   folder: string,
@@ -116,6 +120,13 @@ export async function pullInto(
    */
   moved: ReadonlyMap<string, string> = new Map(),
 ): Promise<PullReport> {
+  // The repository's root: a folder or a record kept through a link to somewhere else is not in it.
+  const repository = elsewhere?.directory ?? dirname(folder);
+  if (!(await onDiskInside(stateFile, repository))) {
+    throw new CliError(
+      `${stateFile} leads outside the repository, through a link. Remove the link and run pull again.`,
+    );
+  }
   const before = await readState(stateFile);
   // What another workspace's pull wrote says nothing about this one's files.
   const last = before?.workspace === workspace ? before.files : {};
@@ -124,7 +135,11 @@ export async function pullInto(
   const wanted = new Map(files.map((file) => [file.path, file.content]));
 
   for (const [path, content] of wanted) {
-    const target = join(folder, ...path.split("/"));
+    const target = await insideFolder(folder, path, repository);
+    if (target === undefined) {
+      report.kept.push({ path, why: OUTSIDE, force: false });
+      continue;
+    }
     const here = await readText(target);
     // A file that says the same is left as it is written here, comments and all.
     if (here !== undefined && sameResourceFile(path, here, content)) {
@@ -170,7 +185,13 @@ export async function pullInto(
     // Only a file a pull wrote is the pull's to remove, `--force` or not, but for a resource the
     // console moved: its file at the old path is the console's, and `--force` takes the move.
     if (last[path] === sha(here) || (force && (path in last || now !== undefined))) {
-      await rm(join(folder, ...path.split("/")));
+      const target = await insideFolder(folder, path, repository);
+      if (target === undefined) {
+        // Said once: no pull writes or removes it, so the record forgets it.
+        report.kept.push({ path, why: OUTSIDE, force: false });
+        continue;
+      }
+      await rm(target);
       report.removed.push(path);
     } else if (now !== undefined) {
       report.kept.push({
@@ -194,7 +215,12 @@ export async function pullInto(
   const nextElsewhere: Record<string, string> = {};
   const keptResources = new Set<string>();
   for (const { path, content, resource } of elsewhere?.files ?? []) {
-    const target = join(elsewhere?.directory ?? "", ...path.split("/"));
+    const target = await insideFolder(repository, path);
+    if (target === undefined) {
+      report.kept.push({ path: `/${path}`, why: OUTSIDE, force: false });
+      if (resource) keptResources.add(resource);
+      continue;
+    }
     const here = await readText(target);
     if (here !== undefined && sameResourceFile(path, here, content)) {
       report.unchanged += 1;
@@ -225,7 +251,12 @@ export async function pullInto(
     if (path in nextElsewhere || (elsewhere?.files ?? []).some((file) => file.path === path)) {
       continue;
     }
-    const target = join(elsewhere?.directory ?? "", ...path.split("/"));
+    const target = await insideFolder(repository, path);
+    if (target === undefined) {
+      // Said once: no pull writes or removes it, so the record forgets it.
+      report.kept.push({ path: `/${path}`, why: OUTSIDE, force: false });
+      continue;
+    }
     const here = await readText(target);
     if (here === undefined) continue;
     if (lastElsewhere[path] === sha(here) || force) {
