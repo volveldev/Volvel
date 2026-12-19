@@ -26,14 +26,14 @@ To move a tenant that already exists, export it, delete it here once its runs ha
 
 ## Change the address of a location
 
-A location's tenants read their tables from wherever its address points. Sign in to the console to change it: an API key cannot.
+The tenants of a location read their tables from the database at the location's address. To change the address, sign in to the console. An API key cannot change it.
 
 1. In **Database locations**, press **Edit** on the location's row.
 2. Give the **New connection string**.
-3. If the dialog asks for a **Reason for the move**, write why the tenants move. The admins of each tenant there see it in their audit log.
+3. If the dialog asks for a **Reason for the move**, write why the tenants move. The admins of each tenant of the location see the reason in their audit log.
 4. Press **Edit location**.
 
-A new address of the same database is saved at once. This is a new host name for the server, or a replica that took over: both servers answer with the same Postgres system identifier and database name. Another database needs the reason, and it must hold every table and workspace of the tenants there. The rules are on [Database locations](../../reference/console/databases).
+If the new address reaches the same database, Volvel saves it at once. Examples are a new host name for the server, or a replica that took over. Volvel compares the Postgres system identifier and the database name of the two servers. If the new address reaches another database, you must give the reason. That database must also hold every table and workspace of the location's tenants. The rules are on [Database locations](../../reference/console/databases).
 
 ## The result
 

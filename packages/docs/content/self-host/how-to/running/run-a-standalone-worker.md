@@ -34,7 +34,7 @@ By the end a worker you run in another network, such as a clinic's, takes a tena
    umask 077; printf '%s\n' 'the credential' > worker-token
    ```
 
-   The worker starts as root and reads the file. Then it runs as the user `node`, uid 10001, and so do the scripts it runs. The file must be readable by its owner alone, as `umask 077` makes it, and its owner must not be uid 10001. If the worker can still read the file as `node`, it does not start.
+   The worker starts as root and reads the file. Then it changes to the user `node`, uid 10001, and runs its scripts as that user. Only the file's owner must be able to read the file, as `umask 077` makes it. The owner must not be uid 10001. If the user `node` can read the file, the worker does not start.
 5. Start it:
 
    ```bash
@@ -87,18 +87,26 @@ Without `--url` and a credential the worker says "volvel-worker needs --url and 
 
 ## The credential
 
-The token comes from `--token-file`, which the Compose file points at a Compose secret, `/run/secrets/worker_token`. Prefer it or `--token-stdin` to `--token` or `VOLVEL_WORKER_TOKEN`: an environment is shown by `docker inspect`, and a script's process runs as the worker's own user, which can read the environment and command line of processes. An older `.env` that held `VOLVEL_WORKER_TOKEN` must move it into the `worker-token` file.
+The token comes from `--token-file`. The Compose file points it at a Compose secret, `/run/secrets/worker_token`. Use `--token-file` or `--token-stdin`, not `--token` or `VOLVEL_WORKER_TOKEN`. The reasons are:
 
-A script's process runs as the worker's user, so it can read any file that user can read. The worker gives no credential to a script's process. With `--token-file`, the image's worker reads the file as root, then runs as `node`. A worker that is started as root and can still read the file as `node` does not start. A worker that is started as another user cannot keep the file from its scripts: it logs a warning. Give that worker the credential with `--token-stdin`.
+- `docker inspect` shows the container's environment.
+- A script's process runs as the worker's own user. That user can read the environment and the command line of processes.
+
+If an older `.env` holds `VOLVEL_WORKER_TOKEN`, move the token into the `worker-token` file.
+
+The worker does not give its credential to a script's process. But a script's process runs as the worker's user, so it can read any file that this user can read. How the worker keeps the file from its scripts depends on the user that it is started as:
+
+- A worker started as root, as the image starts it, reads the file as root and then changes to `node`. If `node` can still read the file, the worker does not start.
+- A worker started as another user cannot keep the file from its scripts, and it logs a warning. Give this worker the credential with `--token-stdin`.
 
 ## If it does not work
 
 - **The container is unhealthy.** It is healthy while the instance answered its last request for work, which it asks every 20 seconds at most. A worker that cannot reach `VOLVEL_URL`, or was refused, is not.
 - **The log says the token was refused.** The credential was revoked, expired, or belongs to another instance.
 - **Scripts do not arrive.** The pool names differ, or the credential is for one workspace only.
-- **The worker cannot read the token file.** The worker reads it as root. Under rootless Docker or Podman, the container's root is your own user: the file must be yours. If the file is not root's, root needs the capability `DAC_OVERRIDE` to read it. Docker gives it by default. A `cap_drop: [ALL]` takes it away. See step 4.
-- **The log says "volvel-worker was started as root and could not become the user node".** The container has no `SETUID` or `SETGID` capability. Give it both, or run it as an ordinary user with `--token-stdin`.
-- **The log says "The worker credential file /run/secrets/worker_token can be read by the user the worker runs scripts as."** The file can be read by uid 10001, by its group or by everyone. Make it readable by its owner alone: `chmod 600 worker-token`. If your own user is uid 10001, give the file to root: `sudo chown root worker-token`.
+- **The worker cannot read the token file.** The worker reads the file as root. Under rootless Docker or Podman, the container's root is your own user, so the file must be yours. If root does not own the file, root needs the capability `DAC_OVERRIDE` to read it. Docker gives this capability by default, and `cap_drop: [ALL]` removes it. See step 4.
+- **The log says "volvel-worker was started as root and could not become the user node".** The container does not have the `SETUID` or `SETGID` capability. Give it both. Or run the worker as an ordinary user, with `--token-stdin`.
+- **The log says "The worker credential file /run/secrets/worker_token can be read by the user the worker runs scripts as."** Uid 10001, the file's group or every user can read the file. Make it readable by its owner only: `chmod 600 worker-token`. If your own user is uid 10001, make root the owner of the file: `sudo chown root worker-token`.
 - **Compose cannot find the image.** `volvel/worker` is published from 0.12.0 on. Set `VOLVEL_VERSION` to the instance's version.
 - **The instance is on the same machine, at `localhost`.** Inside the container, `localhost` is the container itself. Use an address the container reaches, or give the service `network_mode: host`.
 - **The log warns "kernel.yama.ptrace_scope is 0: a script could read this worker's memory. Set it to 1 or more."** Scripts run as the worker's own user. Set `kernel.yama.ptrace_scope` to 1 or more on the machine.

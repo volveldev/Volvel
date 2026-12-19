@@ -53,7 +53,7 @@ A registration is refused when the address is the instance's own database ("That
 
 ### Edit location
 
-The dialog starts with "Now DATABASE on HOST." Then it says what a new address does:
+The dialog starts with "Now DATABASE on HOST." Then it says what happens to a new address:
 
 - With no tenant there: "No tenant keeps its tables here, so a new address is saved as given."
 - With tenants there: "N tenants keep their tables here. A new address of the same database, such as a new host name, is saved as given. For another database, give a reason: the admins of each tenant here see it in their audit log."
@@ -64,15 +64,15 @@ The dialog starts with "Now DATABASE on HOST." Then it says what a new address d
 | **New connection string** | Optional. Empty keeps the stored address. Stored encrypted and never shown again. |
 | **Reason for the move** | Shows when tenants keep their tables here and a new connection string is typed. At most 500 characters. Needed when the new address reaches another database. |
 
-How a new address is saved depends on the tenants there:
+How Volvel saves a new address depends on the tenants of the location and on the database that the address reaches:
 
 - **No tenant keeps its tables here.** The new address is saved as given.
-- **The same database.** Volvel asks the old server and the new server which database they are: the Postgres system identifier and the database name. Each server has 5 seconds to answer. When both answer with the same pair, the new address is saved at once. A new host name for the server, or a replica that took over, is this case.
-- **Another database, or the old server does not answer.** The move needs a reason. Without one, the **Reason for the move** field says why, then "Give a reason. Each tenant's admins see it in their audit log." The why is "The new address reaches another database." or "The database it points at now does not answer, so Volvel cannot compare the two." With a reason, the new database must also hold every table and workspace of the tenants there. When the old server does not answer, Volvel cannot read what the tenants have, and this check is not made. Otherwise the move is refused with "N tenants keep their tables under "NAME", and that database does not hold them (N tables and N workspaces missing). Restore a copy of the tenants' database there first, or move the tenants." When the move is saved, each tenant there gets the entry `database_location.address_changed` in its own audit log, with the old and the new database and host and the reason. The instance's log gets `database_location.set` with the same reason.
+- **The same database.** Volvel asks the old server and the new server for the Postgres system identifier and the database name. Each server has 5 seconds to answer. If both give the same identifier and name, Volvel saves the new address at once. A new host name for the server, or a replica that took over, is this case.
+- **Another database, or the old server does not answer.** The move needs a reason. If you give none, the **Reason for the move** field shows the cause, then "Give a reason. Each tenant's admins see it in their audit log." The cause is one of "The new address reaches another database." or "The database it points at now does not answer, so Volvel cannot compare the two." With a reason, the new database must also hold every table and workspace of the location's tenants. If the old server does not answer, Volvel cannot read what the tenants have, so it does not make this check. If the check finds that the new database does not hold them, the move is refused with "N tenants keep their tables under "NAME", and that database does not hold them (N tables and N workspaces missing). Restore a copy of the tenants' database there first, or move the tenants." When Volvel saves the move, each tenant of the location gets the entry `database_location.address_changed` in its own audit log. The entry has the old and the new database and host, and the reason. The instance's log gets `database_location.set`, with the same reason.
 
 The result is "NAME is saved."
 
-Only an operator signed in to the console changes the address of a location. An API key, of a service account of the instance or of a member, can register a location, change its description or remove it. A new address sent with an API key is refused with 403.
+To change the address of a location, an operator signs in to the console. An API key can register a location, change its description or remove it. This is true for a member's key and for the key of a service account of the instance. An API key cannot change the address: the request is refused with 403.
 
 A tenant cannot be pointed at another location after it is made. To move one, see [Move a tenant](../../how-to/instance/moving-a-tenant).
 

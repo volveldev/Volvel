@@ -40,9 +40,9 @@ By the end you will have started a script run and a flow run with an idempotency
 
 ## What a key matches
 
-The key is matched within the workspace, the script or flow path, and the caller. The same key can start a different script. The same key from another person or API key starts its own run. If the script was renamed since, the old path counts too, and the repeat still finds its first run.
+A key matches only within one workspace, one script or flow path, and one caller. So the same key can start a different script. The same key from another person or another API key starts its own run. If the script was renamed after the first run, the old path counts too, and the repeat still finds its first run.
 
-Volvel keeps the key with its source in front: `api:<caller id>:<key>` for the API. Volvel uses some prefixes for its own runs: `flow:`, `schedule:`, `poll:`, `event:`, `source:`, `form:`, `alert:`, `mcp:`, `assistant:`, `api:` and `hook:`. A key that starts with one of them is refused with 400.
+Volvel stores each key with its source in front. For the API, it stores `api:<caller id>:<key>`. Volvel uses these prefixes for the runs that it starts: `flow:`, `schedule:`, `poll:`, `event:`, `source:`, `form:`, `alert:`, `mcp:`, `assistant:`, `api:` and `hook:`. If your key starts with one of them, the request is refused with 400.
 
 A repeat that sends a different `input` with the same key does not start a run with the new input and is not refused: it returns the first run, unchanged. Change the key when the work is different.
 
@@ -50,7 +50,7 @@ A repeat that sends a different `input` with the same key does not start a run w
 
 | Where | How | What it does |
 | --- | --- | --- |
-| A webhook (`POST /api/v1/hooks/<token>`) | The `idempotency-key` header, 1 to 200 characters. The key is kept for that webhook alone. | A repeated delivery answers 202 with the same `runId`. See [Start a run from a webhook](start-a-run-from-a-webhook). |
+| A webhook (`POST /api/v1/hooks/<token>`) | The `idempotency-key` header, 1 to 200 characters. The key counts for that webhook only. | A repeated delivery answers 202 with the same `runId`. See [Start a run from a webhook](start-a-run-from-a-webhook). |
 | An agent's tool call (MCP) | An `idempotencyKey` argument on each script and flow tool. | A repeated call answers with the first run. See [Connect an agent](connect-an-agent). |
 | Batch | Not taken. | Each item is done by its own route as it would be alone. See [Act on many runs at once](act-on-many-runs-at-once). |
 
@@ -64,12 +64,12 @@ The run list shows one run for the key, however many times you sent the request.
 curl -s -H "authorization: Bearer $VOLVEL_KEY" "$WS/runs/<run id>"
 ```
 
-The run answers with `idempotencyKey`, the key that you sent. Volvel keeps the keys of each caller apart, but it does not show this in the answer. A key that starts with a prefix that Volvel keeps, such as `flow:` or `schedule:`, is from a run that Volvel started itself.
+The answer has `idempotencyKey`, which is the key that you sent. Volvel keeps the keys of different callers apart, but the answer does not show the caller. If the key starts with one of Volvel's prefixes, such as `flow:` or `schedule:`, Volvel started the run itself.
 
 ## If it does not work
 
 - **Two runs started.** The two requests used different keys, or different script paths, or different workspaces, or came from different callers, or one had no key. A request with no key always starts a new run.
-- **400 on `idempotencyKey`.** It must be a string of 1 to 200 characters, and it must not start with a prefix that Volvel keeps.
+- **400 on `idempotencyKey`.** It must be a string of 1 to 200 characters. It must not start with one of Volvel's prefixes.
 - **404 on the script.** The path is not a script of this workspace. Scripts are named by path, such as `appointments/free-times`.
 - **400 "The input does not match the script's schema."** `errors` says which part of `input` is wrong. No run was started.
 - **403 for a guest.** Starting a script or flow needs someone signed in.

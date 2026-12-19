@@ -14,7 +14,7 @@ This page is the same for a script written in the console, whose function is `ex
 | --- | --- |
 | `ctx.connection<Client>(path)` | A client for a connection the script declared. An `http` or `oauth2` connection gives an `HttpClient`; a connector of your own gives what its `create` returns. |
 | `ctx.connections(group)` | `.get(key)` is a client for the member of a connection group with that key, and throws when the group has none. `.keys()` is the members, as `{ key, label }`, at most 1,000. |
-| `ctx.secret(name)` | The value of a secret the script declared, as a string. Do not return it or write it into a file: Volvel stores what a script returns and writes as it was given (see [How secrets and credentials are kept](../../../administer/explanation/configure/how-secrets-are-kept#masking)). |
+| `ctx.secret(name)` | The value of a secret the script declared, as a string. Do not return it or write it into a file. Volvel stores exactly what a script returns and writes (see [How secrets and credentials are kept](../../../administer/explanation/configure/how-secrets-are-kept#masking)). |
 | `ctx.variable(path)` | The value of a variable the script declared. Always a string. |
 | `ctx.table(table)` | A `TableClient` for a table the script declared. Typed when given the table's definition. |
 | `ctx.source(path).table(name)` | A `TableClient` for a table of a data source the script declared. `as` has no effect there. For a source reached only through workers, see below. |
@@ -32,7 +32,7 @@ This page is the same for a script written in the console, whose function is `ex
 | --- | --- |
 | `id` | The run's ID. |
 | `attempt` | 1 on the first attempt. A retry is a new attempt of the same run. |
-| `idempotencyKey` | The same across all attempts of one run. For a run that a caller started with a key, it is the key as the caller sent it. Two callers can send the same key, so two runs can have the same value. For other runs it is a key that Volvel made, such as `flow:…` for a flow step. To give another system a key that is different for each run, use `id`. |
+| `idempotencyKey` | The same across all attempts of one run. If a caller started the run with a key, it is that key, as the caller sent it. Two callers can send the same key, so two runs can have the same value. For other runs, Volvel makes the key, such as `flow:…` for a flow step. To give another system a key that is different for each run, use `id`. |
 | `trigger` | `{ type, … }`: what started the run, such as `manual`. |
 | `startedBy` | `{ type, id }`: `member`, `end_user` or `service_account` with their ID, or `system` for a schedule, a webhook or an event. |
 | `tag(...tags)` | Labels the run so it can be found by them. At most 10 per run, each 1 to 64 characters of `a-z`, `0-9` and `_.:-`. A step of a flow labels its flow run too. |
