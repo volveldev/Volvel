@@ -79,11 +79,15 @@ export {
 } from "./env-types.js";
 export {
   envelopeSchemas,
+  isRepositoryPath,
+  isSourceFile,
   KIND_PATTERN,
   Manifest,
   MCP_NAME_PATTERN,
   PATH_PATTERN,
+  REPOSITORY_PATH_PATTERN,
   SLUG_PATTERN,
+  SOURCE_FILE_PATTERN,
   StoredResource,
 } from "./envelope.js";
 export { ERROR_CODES, type ErrorCode, type ErrorCodeEntry, isErrorCode } from "./errors.js";
@@ -127,6 +131,7 @@ export {
   resourceFileName,
   resourceOfFile,
   sameResourceFile,
+  withRepositorySource,
 } from "./files.js";
 export {
   APPROVAL_OUTCOME_WORDS,

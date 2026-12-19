@@ -22,6 +22,7 @@ import {
   type TableColumn,
   tableRowSchema,
   withFieldOrder,
+  withRepositorySource,
 } from "@volvel/manifest";
 import { CORE_NODES } from "@volvel/nodes";
 import { CORE_RANGE, SDK_VERSION } from "@volvel/sdk";
@@ -1222,21 +1223,23 @@ export function resourceManifest(
 ): BundleManifest {
   // A pipeline's file deployed before 0.13 is read as the folder file it is now (decision 0031),
   // until the next deploy replaces it with one.
-  return asFolderFile({
-    kind: row.kind,
-    schemaVersion: row.schema_version,
-    path: row.path,
-    ...(row.key !== row.path ? { key: row.key } : {}),
-    // An app's, an interface's and a form's title is in their body, and is not said twice.
-    ...(row.title && row.title !== (row.body as { title?: unknown }).title
-      ? { title: row.title }
-      : {}),
-    ...(row.meta.mcp ? { mcp: row.meta.mcp } : {}),
-    // Where the repository keeps its file, unless the file is the code's that was taken over.
-    ...(row.meta.source && !row.meta.inCode ? { source: row.meta.source } : {}),
-    ownership,
-    body: row.body,
-  });
+  return asFolderFile(
+    withRepositorySource({
+      kind: row.kind,
+      schemaVersion: row.schema_version,
+      path: row.path,
+      ...(row.key !== row.path ? { key: row.key } : {}),
+      // An app's, an interface's and a form's title is in their body, and is not said twice.
+      ...(row.title && row.title !== (row.body as { title?: unknown }).title
+        ? { title: row.title }
+        : {}),
+      ...(row.meta.mcp ? { mcp: row.meta.mcp } : {}),
+      // Where the repository keeps its file, unless the file is the code's that was taken over.
+      ...(row.meta.source && !row.meta.inCode ? { source: row.meta.source } : {}),
+      ownership,
+      body: row.body,
+    }),
+  );
 }
 
 /**

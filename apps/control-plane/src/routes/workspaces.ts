@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId, sql } from "@volvel/db";
-import { MODEL_KIND, PATH_PATTERN } from "@volvel/manifest";
+import { isSourceFile, MODEL_KIND, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { refuseDirectProductionWrite } from "../kernel/authoring.js";
 import { boundInside, check } from "../kernel/authorize.js";
@@ -185,7 +185,11 @@ const toResource = (
   key: row.key,
   path: row.path,
   title: row.title,
-  definedIn: row.meta.source?.file ?? null,
+  // A file stored before it had to be one a build finds is not shown as the resource's.
+  definedIn:
+    row.meta.source?.file !== undefined && isSourceFile(row.meta.source.file)
+      ? row.meta.source.file
+      : null,
   workspace: workspace.slug,
   ownership: row.ownership,
   keptIn: keptInOf(row),

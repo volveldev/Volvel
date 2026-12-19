@@ -13,7 +13,13 @@ import {
   stringify,
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
-import { KIND_PATTERN, PATH_PATTERN } from "./envelope.js";
+import {
+  isRepositoryPath,
+  isSourceFile,
+  KIND_PATTERN,
+  NOT_THE_REPOSITORY,
+  PATH_PATTERN,
+} from "./envelope.js";
 import { lastLineHas } from "./last-line.js";
 import type { KindDefinition } from "./registry.js";
 
@@ -582,6 +588,17 @@ function pathFromPlace(stem: string, roots: readonly string[]): string | undefin
 }
 
 /**
+ * The manifest as it stands, or without its `source` when that file is not one a build could
+ * have found in the repository (`isSourceFile`): a resource stored before the rule, which is
+ * then the console's file like any other.
+ */
+export function withRepositorySource(manifest: BundleManifest): BundleManifest {
+  if (!manifest.source || isSourceFile(manifest.source.file)) return manifest;
+  const { source: _source, ...rest } = manifest;
+  return rest;
+}
+
+/**
  * Where a resource's YAML file is kept in a repository, from the repository's
  * root: where it was found, or in the folder the console writes to.
  */
@@ -591,7 +608,11 @@ export function fileOf(
   /** The folders of pages only (`pagesOnlyFolders`): a new file of one is kept beside its pages. */
   pagesOnly: ReadonlySet<string> = new Set(),
 ): string {
-  const found = manifest.source && !manifest.source.generated ? manifest.source.file : undefined;
+  // A file kept anywhere is kept inside the repository: a path that leads out is not its file.
+  const found =
+    manifest.source && !manifest.source.generated && isSourceFile(manifest.source.file)
+      ? manifest.source.file
+      : undefined;
   if (manifest.kind === DOC_KIND) {
     return found?.endsWith(".md")
       ? found
@@ -1108,7 +1129,6 @@ function read(
 }
 
 /** Folders that are never a repository's own: nothing in them is a resource. */
-const NOT_THE_REPOSITORY = new Set(["node_modules", "dist", "build"]);
 
 /** What a repository says about where its resource files are. All of it is optional. */
 export interface RepositoryConfig {
@@ -1191,9 +1211,9 @@ export function parseRepositoryConfig(text: string | undefined): {
     }
     const path = trimTrailingSlashes(value.trim().replace(/^\.?\/+/, ""));
     // The CLI builds from it and git sync writes to it: neither may leave the repository.
-    if (path.split("/").includes("..")) {
+    if (!isRepositoryPath(path)) {
       problems.push(
-        `${REPOSITORY_CONFIG}: ${name} is a path inside the repository: it cannot climb out of it with \`..\`.`,
+        `${REPOSITORY_CONFIG}: ${name} is a path inside the repository, with \`/\` between its folders: it cannot climb out of it with \`..\`.`,
       );
       continue;
     }

@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { sql } from "@volvel/db";
 import { folderInIndexMessage } from "@volvel/docs-engine";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -1562,6 +1563,57 @@ describe("safety", () => {
       folderFile.trimEnd(),
     );
     expect((await alice.get(`${ws()}/git/compare`)).body).toMatchObject({ ahead: 0, files: [] });
+  });
+
+  test("a resource stored with a file outside the repository is pushed in the folder, and nothing outside it is written", async () => {
+    const files = {
+      "stray/up": "../../outside/up.variable.yaml",
+      "stray/root": "/root.variable.yaml",
+      "stray/hooks": ".git/hooks/hooks.variable.yaml",
+      "stray/short": "GIT~1/short.variable.yaml",
+    };
+    for (const path of Object.keys(files)) {
+      const saved = await alice.put(`${ws()}/drafts/${path}`, {
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: "1" },
+      });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    }
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    // As a row stored before a resource's file had to be a path inside the repository.
+    for (const [path, file] of Object.entries(files)) {
+      await sql`update resource set meta = jsonb_set(meta, '{source}', ${JSON.stringify({ file, generated: false })}::jsonb)
+        where workspace_id = ${dev} and path = ${path}`.execute(t.db);
+    }
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body.status, JSON.stringify(pushed.body)).toBe("done");
+    const paths = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    expect(paths.filter((path) => path.includes("stray/"))).toEqual([
+      "platform/stray/hooks.variable.yaml",
+      "platform/stray/root.variable.yaml",
+      "platform/stray/short.variable.yaml",
+      "platform/stray/up.variable.yaml",
+    ]);
+    expect(paths.filter((path) => !/^[^/.][^/]*(\/[^/.][^/]*)*$/.test(path))).toEqual([]);
+  });
+
+  test("a console folder named build is written by the first push, as any other folder", async () => {
+    const saved = await alice.put(`${ws()}/drafts/build/deploy`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: "1" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body.status, JSON.stringify(pushed.body)).toBe("done");
+    // Written in the folder the console writes to, wherever volvel.yaml has put it.
+    const written = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare())
+      .split("\n")
+      .filter((path) => path.endsWith("/build/deploy.variable.yaml"));
+    expect(written).toHaveLength(1);
+    expect(sh(["show", `vx/dev:${written[0]}`], bare())).toContain('default: "1"');
   });
 
   test("disconnecting leaves the repository as it is", async () => {
