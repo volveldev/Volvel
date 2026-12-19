@@ -16,8 +16,8 @@ You need `end_user:write`. Inviting gives no access by itself: you also give acc
 1. Open **End users** and press **Invite an end user**.
 2. Type the **Email** and optionally the **Name**. If the tenant has hostnames of its own that are enabled, choose **On which address** the link should open.
 3. Press **Invite an end user**. The dialog **Invitation link** opens.
-   - If the instance sends mail, the link goes to the person only. The dialog says "It was emailed to" the address, and "The link is not shown here."
-   - If the instance sends no mail, the dialog shows the link once, with **Copy link** and the time it works until. It says "This instance sends no mail, so pass the link on yourself." Give the link to the person.
+   - If the instance sends mail, Volvel emails the link to the person, and you do not see it. The dialog says "It was emailed to" their address, and "The link is not shown here."
+   - If the instance sends no mail, the dialog shows the link one time. It also shows **Copy link**, and when the link stops working. It says "This instance sends no mail, so pass the link on yourself." Give the link to the person.
 4. Give access: put them in a group of end users under the **Groups** tab (**People**, **Add an end user**) and give the group a role under **Access**, or open an app to them.
 5. For a table that shows each customer their own rows, select the person, press **Attributes** and add the attribute the table's rules use, such as `customer_id`.
 :::

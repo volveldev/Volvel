@@ -17,7 +17,7 @@ You will have a pet owner who signed in to Fernhill's portal on a phone-sized sc
 
 2. **Invite someone.** Press **Invite an end user**. Fill in **Email** `tut.owner@example.com` and **Name** `Tut Owner`. Leave **On which address** at **This instance's own address**. Press **Invite an end user**.
 
-3. **Get the link.** The dialog **Invitation link** says "Whoever opens it chooses the password for tut.owner@example.com." The rest depends on the instance:
+3. **Get the link.** The dialog **Invitation link** says "Whoever opens it chooses the password for tut.owner@example.com." What else it shows depends on whether the instance sends mail:
    - If the instance sends no mail, the dialog shows an address that begins `/portal/fernhill/set-password?token=`. It says that the link works once, until a date a week away, and that it is not shown again. Press **Copy link**.
    - If the instance sends mail, the dialog says "It was emailed to tut.owner@example.com." and "The link is not shown here." Open the mail to tut.owner@example.com and copy the link in it.
 

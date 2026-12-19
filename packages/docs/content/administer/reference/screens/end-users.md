@@ -53,7 +53,10 @@ Choosing a row opens the inspector with **Email**, **Email address** (**Proved**
 
 Someone a provider signs in gets neither link: a link would add a password beside their sign-in.
 
-**Links.** Either link opens the dialog **Invitation link** or **Password reset link**. Where the instance sends mail, the link goes to the person only, and the dialog says "It was emailed to <email>. It works once, until <time>. The link is not shown here." Where it sends no mail, the dialog shows the link once with **Copy link**, and says "This instance sends no mail, so pass the link on yourself." A link works once. An invitation runs out after 7 days and a reset link after 2 hours. A new link replaces the older one. Without mail, the dialog also says "It is not shown again here: make a new one if it is lost."
+**Links.** Either link opens the dialog **Invitation link** or **Password reset link**. A link works once. An invitation runs out after 7 days, and a reset link after 2 hours. A new link replaces the older one.
+
+- If the instance sends mail, Volvel emails the link to the person, and the dialog does not show it. The dialog says "It was emailed to <email>. It works once, until <time>. The link is not shown here."
+- If the instance sends no mail, the dialog shows the link one time, with **Copy link**. It says "This instance sends no mail, so pass the link on yourself." and "It is not shown again here: make a new one if it is lost."
 
 ### Attributes
 

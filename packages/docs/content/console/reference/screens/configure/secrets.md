@@ -58,7 +58,7 @@ A name that is not a secret here shows a page that says so, with "Go to the secr
 
 - A secret has no versions, no history, no rollback and no expiry. **Replace** overwrites.
 - A secret cannot be renamed. Make a new one, change what reads it, and delete the old one.
-- No screen or API call reads a value back, for anyone. A value that a script returns or writes into a file is stored as it was given, as [How secrets and credentials are kept](../../../../administer/explanation/configure/how-secrets-are-kept#masking) explains. A run reads the secrets its script declares, and a webhook's signature is checked against its secret. A clone of the workspace with **Safety** off copies the values (see [Workspace settings](settings)).
+- No screen or API call shows a value again, to anyone. But if a script returns a secret's value or writes it into a file, Volvel stores that value as it was given. [How secrets and credentials are kept](../../../../administer/explanation/configure/how-secrets-are-kept#masking) explains this. A run reads the secrets its script declares, and a webhook's signature is checked against its secret. A clone of the workspace with **Safety** off copies the values (see [Workspace settings](settings)).
 - A secret is not carried by a promotion. A production workspace holds its own.
 
 ## Audit
