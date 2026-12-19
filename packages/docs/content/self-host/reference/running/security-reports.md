@@ -12,10 +12,14 @@ Report a suspected vulnerability privately, and not in a public issue, with GitH
 
 Say what you found, how to reproduce it, and which version you tested.
 
+## What happens to a report
+
+A weakness that is confirmed gets a private security advisory on the repository. The fix is made in private, with a test that holds it, and the advisory is published when a release with the fix is out. Today an advisory is published without a CVE ID, because Volvel is not yet in production use.
+
 ## What is covered
 
-The newest minor version gets fixes for security problems. See [Versions, support and license](versions-and-support).
+The newest minor version gets fixes for security problems. Older minor versions do not: upgrade to the newest, which you can do from any earlier version. See [Versions, support and license](versions-and-support).
 
-The policy, with what an instance protects and what it does not, is `SECURITY.md` in the repository. The same, in words for an operator, is in [What is protected, and a hardening checklist](../../explanation/running/security-hardening).
+The policy, with what an instance protects, what it does not, and how Volvel is tested for security, is `SECURITY.md` in the repository. The same, in words for an operator, is in [What is protected, and a hardening checklist](../../explanation/running/security-hardening).
 
 Related: [Versions, support and license](versions-and-support).

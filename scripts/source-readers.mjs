@@ -60,6 +60,7 @@ export const ALWAYS = [
   "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
+  "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
   "apps/console/src/SsoWords.test.tsx",
@@ -215,13 +216,14 @@ export const WHEN = {
  * fast lane and the full lane run it too. `DOCS_ONLY_BUILT` is those that need the build and a
  * database.
  *   - `name.test.ts` reads every tracked file, for the company's name.
- *   - `console-session.test.ts` reads SECURITY.md.
+ *   - `console-session.test.ts` and `security-policy.test.mjs` read SECURITY.md.
  *   - `generators.test.ts` reads CHANGELOG.md.
  * A new reader of those paths is added here, or it is the one that missed it (#337).
  */
 export const DOCS_ONLY = {
   "packages/manifest/src/name.test.ts": [""],
   "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
+  "scripts/security-policy.test.mjs": ["SECURITY.md"],
   "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
 };
 export const DOCS_ONLY_BUILT = new Set([
