@@ -1,16 +1,30 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Bundle, bundleDigest } from "@volvel/manifest";
 import { afterEach, describe, expect, it } from "vitest";
 import { allowedCall, type Job, ownCall } from "./context.js";
 import { type MachineProbe, procProbe } from "./machine.js";
 import { Worker } from "./worker.js";
 
+/**
+ * The runner's side of its channel to the worker, as the code of a script may reach it: its
+ * process is its own, so it may send its worker anything.
+ */
+const RUNNER_CHANNEL = new URL("../dist/runner-channel.js", import.meta.url).href;
+
 /** The scripts these tests run, all in one bundle. */
 const CODE = `
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
+import { serialize } from "node:v8";
+
+/** The runner's channel to its worker, loaded by the scripts that talk on it themselves. */
+const channel = () => import(${JSON.stringify(RUNNER_CHANNEL)});
 
 /** Writes \`count\` log lines, pausing every 50 so heartbeats can send some. */
 export const chatty = {
@@ -91,18 +105,28 @@ export const nosy = {
   },
 };
 
-/** What a describe task calls. It tries to reach the control plane the only way it could. */
-export const __vx_describe = (entry) =>
-  new Promise((resolve) => {
-    process.on("message", (message) => {
+/**
+ * What a describe task calls. It tries to reach the control plane the only way it could. Asked
+ * for \`stray:<what>\`, it writes its worker that, as \`stray\` does, and waits.
+ */
+export const __vx_describe = async (entry) => {
+  if (entry.startsWith("stray:")) {
+    await put(strays[entry.slice(6)]());
+    return await new Promise(() => setInterval(() => {}, 1000));
+  }
+  const { fromWorker, toWorker } = await channel();
+  return await new Promise((resolve) => {
+    fromWorker.on("message", (message) => {
       if (message.t === "reply" && message.id === 999) resolve({ entry, answer: message });
     });
-    process.send({ t: "call", id: 999, method: "GET", path: "/secrets/api-key" });
+    toWorker.send({ t: "call", id: 999, method: "GET", path: "/secrets/api-key" });
   });
+};
 
 /** Asks its worker, as its process may, for each path it is given, and says what each answered. */
 export const wanderer = {
   async execute(input, ctx) {
+    const { fromWorker, toWorker } = await channel();
     const answers = [];
     let next = 5000;
     for (const template of input.paths) {
@@ -112,11 +136,11 @@ export const wanderer = {
         await new Promise((resolve) => {
           const heard = (message) => {
             if (message.t !== "reply" || message.id !== id) return;
-            process.off("message", heard);
+            fromWorker.off("message", heard);
             resolve({ path, error: message.error ?? null });
           };
-          process.on("message", heard);
-          process.send({ t: "call", id, method: "GET", path });
+          fromWorker.on("message", heard);
+          toWorker.send({ t: "call", id, method: "GET", path });
         }),
       );
     }
@@ -128,12 +152,119 @@ export const wanderer = {
 /** Asks its worker for a landing call there is no such thing as, and says what it answered. */
 export const oddLanding = {
   async execute() {
+    const { fromWorker, toWorker } = await channel();
     return await new Promise((resolve) => {
-      process.on("message", (message) => {
+      fromWorker.on("message", (message) => {
         if (message.t === "landed" && message.id === 77) resolve(message.reply);
       });
-      process.send({ t: "land", id: 77, call: { op: "drop-everything" } });
+      toWorker.send({ t: "land", id: 77, call: { op: "drop-everything" } });
     });
+  },
+};
+
+/** A message to the worker, as its process may write one: its length in 4 bytes, then V8's bytes. */
+const framed = (body) => {
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(body.length, 0);
+  return Buffer.concat([head, body]);
+};
+
+/** V8's bytes for { a: { a: ... } }, \`depth\` deep. */
+const deepBytes = (depth) =>
+  Buffer.concat([
+    serialize(true).subarray(0, -1),
+    Buffer.from('o"\\x01a'.repeat(depth) + "o{\\x00" + "{\\x01".repeat(depth), "latin1"),
+  ]);
+
+/** What \`stray\` writes to its worker, by name. */
+const strays = {
+  bigint: () => framed(serialize(oddLine({ count: 10n }))),
+  circular: () => {
+    const loop = { name: "loop" };
+    loop.self = loop;
+    return framed(serialize(oddLine(loop)));
+  },
+  deep: () => framed(deepBytes(20_000)),
+  nothing: () => framed(serialize(null)),
+  unknown: () => framed(serialize({ t: "shout" })),
+  log: () => framed(serialize({ t: "log" })),
+  call: () => framed(serialize({ t: "call", id: "one", method: "GET", path: "/runs/x/secrets/a" })),
+  land: () =>
+    framed(serialize({ t: "land", id: 1, call: { op: "chunk", session: "s", sequence: 1, firstRow: 1, body: "rows" } })),
+  failed: () => framed(serialize({ t: "failed" })),
+  unreadable: () => framed(Buffer.from([0xff, 0xff, 0xff, 0xff])),
+  huge: () => Buffer.from([0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 0]),
+  dagFields: () => framed(serialize(oddLine(dag(28)))),
+  dagOutput: () => framed(serialize({ t: "done", output: dag(28) })),
+  dagDescribed: () => framed(serialize({ t: "failed", error: { message: "no", described: dag(28) } })),
+  dagCommit: () =>
+    framed(serialize({ t: "land", id: 1, call: { op: "commit", session: "s", chunks: dag(28), rows: 1 } })),
+  // Only the length of a head, one byte past the most, then nothing.
+  longHead: () => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(256 * 1024 + 1, 0);
+    return head;
+  },
+  // A head that says 37 MB follow it, then nothing.
+  longBulk: () =>
+    framed(serialize({ t: "call", id: 1, method: "POST", path: "/runs/x/events", bulk: 37 * 1024 * 1024 })),
+};
+
+/** An object of \`depth\` levels, each holding the one below twice: small to send, huge as JSON. */
+const dag = (depth) => {
+  let held = { name: "leaf" };
+  for (let i = 0; i < depth; i += 1) held = { a: held, b: held };
+  return held;
+};
+
+const oddLine = (fields) => ({
+  t: "log",
+  entry: { time: new Date().toISOString(), level: "info", message: "odd", fields },
+});
+
+/** Writes all of \`bytes\` to the pipe its worker reads, waiting while it is full. */
+const put = async (bytes) => {
+  let at = 0;
+  while (at < bytes.length) {
+    try {
+      at += writeSync(3, bytes, at);
+    } catch (error) {
+      if (error.code !== "EAGAIN") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+};
+
+/** Writes its worker one message the runner would never send, then writes a line and waits. */
+export const stray = {
+  async execute(input, ctx) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await put(strays[input.send]());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    ctx.log.info("after");
+    await new Promise(() => setInterval(() => {}, 1000));
+  },
+};
+
+/** Starts a process of its own that waits, says which it is, then waits as well. */
+export const parent = {
+  async execute(input, ctx) {
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    ctx.log.info("child", { pid: child.pid });
+    await new Promise(() => setInterval(() => {}, 1000));
+  },
+};
+
+/** Writes lines whose fields JSON cannot hold, then ends. */
+export const noted = {
+  async execute(input, ctx) {
+    const loop = { name: "loop" };
+    loop.self = loop;
+    ctx.log.info("big", { count: 10n });
+    ctx.log.info("loop", loop);
+    ctx.log.info("plain", { ok: true });
+    return { ok: true };
   },
 };
 
@@ -143,6 +274,79 @@ export const caller = {
     const secret = await ctx.secret("api-key");
     await ctx.events.publish("did.it", { secret });
     return { secret };
+  },
+};
+
+/** Says that 36 MB follow, then writes them a byte at a time, and never ends. */
+export const drip = {
+  async execute() {
+    await put(framed(serialize({ t: "done", bulk: 36 * 1024 * 1024 })));
+    const one = Buffer.from([0x20]);
+    for (;;) {
+      for (let i = 0; i < 200; i += 1) {
+        try {
+          writeSync(3, one);
+        } catch {}
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  },
+};
+
+/** Ends with an output of the text it is given, as JSON text that is not one value. */
+export const spliced = {
+  async execute(input) {
+    await put(framed(Buffer.concat([serialize({ t: "done", bulk: Buffer.byteLength(input.text) })])));
+    await put(Buffer.from(input.text));
+    await new Promise(() => setInterval(() => {}, 1000));
+  },
+};
+
+/** Sends an event whose body names an attempt of its own. */
+export const ownAttempt = {
+  async execute(input, ctx) {
+    const { toWorker } = await channel();
+    const body = Buffer.from('{"event":"e","payload":{},"attempt":7}');
+    await put(framed(serialize({ t: "call", id: 5, method: "POST", path: "/runs/" + ctx.run.id + "/events", bulk: body.length })));
+    await put(body);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return { sent: toWorker.open() };
+  },
+};
+
+/** Asks for a secret 40 times at once. */
+export const crowd = {
+  async execute(input, ctx) {
+    const all = await Promise.all(Array.from({ length: 40 }, () => ctx.secret("api-key")));
+    return { answered: all.length };
+  },
+};
+
+/** Writes 3,000 lines with fields of about 28 KB each, many small objects, then ends. */
+export const wideFields = {
+  async execute(input, ctx) {
+    for (let i = 0; i < 3000; i += 1) {
+      ctx.log.info("wide " + i, { at: i, rows: Array.from({ length: 3500 }, () => ({ a: 1 })) });
+      if (i % 100 === 0) await new Promise((resolve) => setImmediate(resolve));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return { ok: true };
+  },
+};
+
+/** Writes six lines of 4 MB at once. */
+export const manyLong = {
+  async execute(input, ctx) {
+    for (let i = 0; i < 6; i += 1) ctx.log.info(String(i) + "x".repeat(4 * 1024 * 1024 - 1));
+    return { ok: true };
+  },
+};
+
+/** Writes a line of 6 MB. */
+export const longLine = {
+  async execute(input, ctx) {
+    ctx.log.info("é".repeat(3 * 1024 * 1024));
+    return { ok: true };
   },
 };
 `;
@@ -178,6 +382,11 @@ interface Platform {
   failLogs: number;
   /** How many reports of an attempt's end are answered 500 before they are taken. */
   failReports: number;
+  /** How long a secret takes to be answered, in milliseconds. */
+  secretMs: number;
+  /** Secrets being answered now, and the most at once. */
+  atOnce: number;
+  mostAtOnce: number;
   /** Runs whose next heartbeat is told the run was canceled. */
   cancel: Set<string>;
 }
@@ -212,6 +421,9 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
     maxLogBody: Number.POSITIVE_INFINITY,
     cancel: new Set<string>(),
     runIds: queue.map((job) => job.runId),
+    secretMs: 0,
+    atOnce: 0,
+    mostAtOnce: 0,
   };
   const rawBody = async (request: IncomingMessage) => {
     let text = "";
@@ -223,11 +435,29 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
     response.end(body === undefined ? "" : JSON.stringify(body));
   };
   const server = createServer(async (request, response) => {
-    const path = (request.url ?? "").replace("/api/v1/worker", "");
+    const asked = (request.url ?? "").replace("/api/v1/worker", "");
+    const path = asked.split("?")[0] as string;
     const raw = await rawBody(request);
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    state.requests.push(`${request.method} ${path}`);
+    // As the control plane reads them: an output or result as JSON text, beside what the worker
+    // says itself.
+    let unreadable = false;
+    for (const [text, key] of [
+      ["outputJson", "output"],
+      ["resultJson", "result"],
+    ] as const) {
+      if (typeof body[text] === "string") {
+        try {
+          body[key] = JSON.parse(body[text] as string);
+        } catch {
+          unreadable = true;
+        }
+        delete body[text];
+      }
+    }
+    state.requests.push(`${request.method} ${asked}`);
     state.bodies.push(body);
+    if (unreadable) return reply(response, 400, { detail: "The output is not JSON." });
     const runId = path.split("/")[2] as string;
     if (path === "/claim") {
       const next = queue.shift();
@@ -280,7 +510,13 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
       state.fields.push(...entries.flatMap((entry) => (entry.fields ? [entry.fields] : [])));
       return reply(response, 204);
     }
-    if (path.includes("/secrets/api-key")) return reply(response, 200, { value: "s3cret" });
+    if (path.includes("/secrets/api-key")) {
+      state.atOnce += 1;
+      state.mostAtOnce = Math.max(state.mostAtOnce, state.atOnce);
+      await new Promise((resolve) => setTimeout(resolve, state.secretMs));
+      state.atOnce -= 1;
+      return reply(response, 200, { value: "s3cret" });
+    }
     if (path.endsWith("/events")) return reply(response, 204);
     if ((path.endsWith("/complete") || path.endsWith("/fail")) && state.failReports > 0) {
       // A control plane whose database is away: it answers, and can record nothing.
@@ -321,8 +557,14 @@ const alive = (pid: number) => {
 };
 
 /** Runs a worker until `done` holds, or 20 seconds pass. */
-async function work(state: Platform, done: () => boolean, token = "token") {
-  const worker = new Worker({ url: state.url, token, concurrency: 1, claimWaitSeconds: 1 });
+async function work(state: Platform, done: () => boolean, token = "token", confine?: string) {
+  const worker = new Worker({
+    url: state.url,
+    token,
+    concurrency: 1,
+    claimWaitSeconds: 1,
+    ...(confine ? { confine } : {}),
+  });
   const running = worker.run();
   await until(done, 20_000);
   worker.stop();
@@ -453,6 +695,15 @@ describe("a process per attempt", () => {
     expect(state.ended).toEqual([]);
   });
 
+  it("ends what a script started, with the script, at its time limit", async () => {
+    const state = await platform([{ entry: "parent", timeoutSeconds: 2 }]);
+    await work(state, () => state.ended.length === 1);
+    const pid = state.fields.find((fields) => typeof fields.pid === "number")?.pid as number;
+    expect(pid).toBeTypeOf("number");
+    // Told to stop, then given a few seconds, then ended with every process of its group.
+    expect(await until(() => !alive(pid), 6000)).toBe(true);
+  });
+
   it("fails a script past its memory, and the next run on the worker still succeeds", async () => {
     const state = await platform([
       { entry: "hog", memoryMb: 64 },
@@ -504,8 +755,217 @@ describe("a process per attempt", () => {
     });
     const [runId] = state.runIds;
     expect(state.requests).toContain(`GET /runs/${runId}/secrets/api-key?attempt=1`);
-    const event = state.bodies[state.requests.indexOf(`POST /runs/${runId}/events`)];
+    // The attempt is the worker's, in the query; the body is the runner's, as it wrote it.
+    const event = state.bodies[state.requests.indexOf(`POST /runs/${runId}/events?attempt=1`)];
     expect(event).toEqual({ attempt: 1, event: "did.it", payload: { secret: "s3cret" } });
+  });
+});
+
+/**
+ * Runs the worker as its own process, as it is run, until `done` holds or 15 seconds pass, and
+ * says whether the process was still running then.
+ */
+async function workApart(
+  state: Platform,
+  done: () => boolean,
+): Promise<{ running: boolean; peakMb: number | undefined }> {
+  const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
+  const worker = spawn(
+    process.execPath,
+    [bin, "--url", state.url, "--token", "token", "--concurrency", "1"],
+    { env: { PATH: process.env.PATH ?? "" }, stdio: "ignore" },
+  );
+  await until(() => done() || worker.exitCode !== null || worker.signalCode !== null, 15_000);
+  // A last report may still be on its way when the process ended.
+  await until(done, 500);
+  const running = worker.exitCode === null && worker.signalCode === null;
+  // The most the worker's process held, where the system says.
+  let peakMb: number | undefined;
+  try {
+    const status = readFileSync(`/proc/${worker.pid}/status`, "utf8");
+    const kb = /VmHWM:\s+(\d+) kB/.exec(status)?.[1];
+    if (kb) peakMb = Number(kb) / 1024;
+  } catch {
+    // Not Linux, or the process is gone.
+  }
+  worker.kill("SIGKILL");
+  return { running, peakMb };
+}
+
+describe("whatever a script's process sends, its worker goes on", () => {
+  /** What the runner never sends, by what is sent, and how the run it came from ends. */
+  const cases = [
+    { send: "bigint", ends: "a log line that is not as the runner writes one" },
+    { send: "circular", ends: "a log line that is not as the runner writes one" },
+    { send: "deep", ends: "a message that could not be read" },
+    { send: "unreadable", ends: "a message that could not be read" },
+    { send: "huge", ends: "a message of 4096.0 MB, and the most is 256 KB" },
+    { send: "nothing", ends: "a message that does not say what it is" },
+    { send: "unknown", ends: "a message of a kind its worker does not know" },
+    { send: "log", ends: "a log line that is not as the runner writes one" },
+    { send: "call", ends: "a call that is not as the runner writes one" },
+    { send: "land", ends: "a landing call that is not as the runner writes one" },
+    { send: "failed", ends: "a failure that is not as the runner writes one" },
+    { send: "dagFields", ends: "a log line that is not as the runner writes one" },
+    { send: "dagOutput", ends: "an output that is not as the runner writes one" },
+    { send: "dagDescribed", ends: "a failure that is not as the runner writes one" },
+    { send: "dagCommit", ends: "a landing call that is not as the runner writes one" },
+    { send: "longHead", ends: "a message of 257 KB, and the most is 256 KB" },
+    { send: "longBulk", ends: "a message of 37.0 MB, and the most is 36.0 MB" },
+  ] as const;
+
+  it.each(cases)(
+    "a run that sends $send ends by its time limit, and the worker runs the next one",
+    async (one) => {
+      const state = await platform([
+        { entry: "stray", input: { send: one.send }, timeoutSeconds: 2 },
+        { entry: "consoler" },
+      ]);
+      const started = Date.now();
+      let firstEnded = 0;
+      const { running, peakMb } = await workApart(state, () => {
+        if (state.ended.length > 0 && !firstEnded) firstEnded = Date.now();
+        return state.ended.length === 2;
+      });
+      expect(running).toBe(true);
+      expect(state.ended.map((ended) => ended.kind)).toEqual(["fail", "complete"]);
+      // The limit is 2 seconds; the worker process starts within the rest.
+      expect(firstEnded - started).toBeLessThan(5000);
+      // What the message held was not built into objects: the worker holds what it held before.
+      if (peakMb !== undefined) expect(peakMb).toBeLessThan(300);
+      const message = (state.ended[0]?.body.error as { message?: string } | undefined)?.message;
+      expect(message).toBe(`Its worker stopped the script: its process sent ${one.ends}.`);
+    },
+  );
+
+  it("a message that comes a byte at a time is read within the same memory, and ends by its time limit", async () => {
+    const state = await platform([{ entry: "drip", timeoutSeconds: 2 }, { entry: "consoler" }]);
+    const started = Date.now();
+    let firstEnded = 0;
+    const { running, peakMb } = await workApart(state, () => {
+      if (state.ended.length > 0 && !firstEnded) firstEnded = Date.now();
+      return state.ended.length === 2;
+    });
+    expect(running).toBe(true);
+    expect(state.ended.map((ended) => ended.kind)).toEqual(["fail", "complete"]);
+    // The limit is 2 seconds, and a script that goes on past it is ended 3 seconds after.
+    expect(firstEnded - started).toBeLessThan(9000);
+    // One buffer of 36 MB, and the worker's own: about 100 MB.
+    if (peakMb !== undefined) expect(peakMb).toBeLessThan(200);
+    expect(state.ended[0]?.body.error).toMatchObject({
+      message: "The run took longer than its limit of 2 seconds.",
+    });
+  });
+
+  it("an output's text changes nothing the worker says beside it", async () => {
+    const state = await platform([
+      { entry: "spliced", input: { text: 'null,"peakMb":1,"logsLost":9,"attempt":9' } },
+      { entry: "spliced", input: { text: '{"kept":true}' } },
+    ]);
+    await work(state, () => state.ended.length === 2);
+    const complete = state.bodies.filter((_, at) => state.requests[at]?.endsWith("/complete"));
+    expect(complete).toHaveLength(2);
+    // The text goes as one string: the control plane reads it, and refuses it.
+    const { peakMb, ...said } = complete[0] as Record<string, unknown>;
+    expect(said).toEqual({ attempt: 1 });
+    expect(peakMb).not.toBe(1);
+    expect(state.ended[0]).toMatchObject({ kind: "fail", body: { attempt: 1 } });
+    expect((state.ended[0]?.body.error as { message?: string } | undefined)?.message).toMatch(
+      /answered 400: The output is not JSON\.$/,
+    );
+    expect(state.ended[0]?.body.logsLost).toBeUndefined();
+    expect(state.ended[1]).toMatchObject({
+      kind: "complete",
+      body: { attempt: 1, output: { kept: true } },
+    });
+    for (const body of state.bodies) expect(body.peakMb === 1 || body.logsLost === 9).toBe(false);
+  });
+
+  it("a call's body changes nothing the worker says of its attempt", async () => {
+    const state = await platform([{ entry: "ownAttempt" }]);
+    await work(state, () => state.ended.length === 1);
+    const [runId] = state.runIds;
+    const at = state.requests.indexOf(`POST /runs/${runId}/events?attempt=1`);
+    expect(at).toBeGreaterThan(-1);
+    // Sent as the script wrote it; the control plane reads the attempt from the query.
+    expect(state.bodies[at]).toEqual({ event: "e", payload: {}, attempt: 7 });
+  });
+
+  it("a script's calls go 16 at a time, and each is answered", async () => {
+    const state = await platform([{ entry: "crowd" }]);
+    state.secretMs = 200;
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { answered: 40 } } });
+    expect(state.mostAtOnce).toBe(16);
+  });
+
+  it("log lines that wait to be sent are kept to 16 MB, the oldest going first", async () => {
+    const state = await platform([{ entry: "manyLong" }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    const lost = state.ended[0]?.body.logsLost as number;
+    expect(lost).toBeGreaterThanOrEqual(3);
+    expect(state.lines.map((line) => line[0])).toEqual(["0", "1", "2", "3", "4", "5"].slice(lost));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a worker started through a confining program starts each script's process through it too",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "confine-"));
+      const marks = join(dir, "marks");
+      const confine = join(dir, "confine");
+      writeFileSync(confine, `#!/bin/sh\necho "$$" >> '${marks}'\nexec "$@"\n`, { mode: 0o755 });
+      try {
+        const state = await platform([{ entry: "caller" }, { entry: "consoler" }]);
+        await work(state, () => state.ended.length === 2, "token", confine);
+        expect(state.ended.map((ended) => ended.kind)).toEqual(["complete", "complete"]);
+        expect(readFileSync(marks, "utf8").trim().split("\n")).toHaveLength(2);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("log lines with wide fields that wait to be sent take about the room of their text", async () => {
+    const state = await platform([{ entry: "wideFields" }], Number.POSITIVE_INFINITY);
+    const { running, peakMb } = await workApart(state, () => state.ended.length === 1);
+    expect(running).toBe(true);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    // About 84 MB of fields were written, 16 MB of them wait, and none could be sent.
+    expect(state.ended[0]?.body.logsLost).toBe(3000);
+    if (peakMb !== undefined) expect(peakMb).toBeLessThan(300);
+  });
+
+  it("a log line's message is kept to 4 MB", async () => {
+    const state = await platform([{ entry: "longLine" }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    expect(state.lines).toHaveLength(1);
+    expect(Buffer.byteLength(state.lines[0] as string)).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(Buffer.byteLength(state.lines[0] as string)).toBeGreaterThan(4 * 1024 * 1024 - 4);
+  });
+
+  it("a log line whose fields JSON cannot hold keeps a note, and the run goes on", async () => {
+    const state = await platform([{ entry: "noted" }]);
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    expect(state.lines).toEqual(["big", "loop", "plain"]);
+    const dropped = { dropped: "These fields could not be written as JSON, and were not kept." };
+    expect(state.fields).toEqual([dropped, dropped, { ok: true }]);
+  });
+
+  it("a task that sends a failure not as the runner writes one fails, and the worker runs the next run", async () => {
+    const state = await platform([
+      { entry: "unused", task: { kind: "describe", request: { entry: "stray:failed" } } },
+      { entry: "consoler" },
+    ]);
+    const { running } = await workApart(state, () => state.ended.length === 2);
+    expect(running).toBe(true);
+    expect(state.ended.map((ended) => ended.kind)).toEqual(["fail", "complete"]);
+    expect(state.ended[0]?.body.error).toEqual({
+      message:
+        "Its worker stopped the script: its process sent a failure that is not as the runner writes one.",
+    });
   });
 });
 

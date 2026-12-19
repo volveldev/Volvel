@@ -1,6 +1,6 @@
 {
-  "clones": 397,
-  "lines": 3934,
+  "clones": 394,
+  "lines": 3910,
   "pairs": {
     "apps/console/src/assistant/chat.ts apps/control-plane/src/kernel/conversations.ts": 6,
     "apps/console/src/flowCanvas.ts apps/console/src/flowCanvas.ts": 8,
@@ -237,10 +237,8 @@
     "packages/widgets-core/src/index.ts packages/widgets-core/src/index.ts": 50,
     "packages/widgets-core/views/approvals.tsx packages/widgets-core/views/approvals.tsx": 10,
     "packages/widgets-core/views/goal.tsx packages/widgets-core/views/stat.tsx": 10,
-    "packages/worker/src/host.ts packages/worker/src/worker.ts": 9,
     "packages/worker/src/source-mysql.ts packages/worker/src/source-sqlserver.ts": 50,
     "packages/worker/src/source-mysql.ts packages/worker/src/source.ts": 51,
-    "packages/worker/src/source-sqlserver.ts packages/worker/src/source.ts": 24,
-    "packages/worker/src/worker.ts packages/worker/src/worker.ts": 15
+    "packages/worker/src/source-sqlserver.ts packages/worker/src/source.ts": 24
   }
 }
