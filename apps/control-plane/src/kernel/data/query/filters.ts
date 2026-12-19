@@ -219,7 +219,7 @@ export function resolveFilters(
   }
   const values: FilterValues = {};
   for (const filter of filters) {
-    const raw = filter.name in sent ? sent[filter.name] : filter.default;
+    const raw = Object.hasOwn(sent, filter.name) ? sent[filter.name] : filter.default;
     const value = filterValue(filter, raw, today);
     if (value !== undefined) values[filter.name] = value;
   }

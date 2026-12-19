@@ -287,9 +287,10 @@ export function parseWebhookBody(request: WebhookRequest): unknown {
   if (request.raw.length === 0) return {};
   const text = request.raw.toString("utf8");
   if (type === "application/x-www-form-urlencoded") {
-    const fields: Record<string, string | string[]> = {};
+    // Each field is the form's own, so a field named `constructor` or `__proto__` arrives as sent.
+    const fields: Record<string, string | string[]> = Object.create(null);
     for (const [name, value] of new URLSearchParams(text)) {
-      const before = fields[name];
+      const before = Object.hasOwn(fields, name) ? fields[name] : undefined;
       fields[name] =
         before === undefined ? value : Array.isArray(before) ? [...before, value] : [before, value];
     }
