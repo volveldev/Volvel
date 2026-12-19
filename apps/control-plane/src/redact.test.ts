@@ -281,3 +281,45 @@ describe("long known values in a text", () => {
     expect(redactText("anything at all", known)).toBe(REDACTED);
   });
 });
+
+describe("a payload's keys are its own", () => {
+  test("a key named as what every object inherits is masked by the schema of the other keys", () => {
+    const schema = { type: "object", additionalProperties: { type: "string", writeOnly: true } };
+    const masked = redact(
+      JSON.parse(
+        '{"constructor":"s3cr3t-a","toString":"s3cr3t-b","__proto__":"s3cr3t-c","plain":"s3cr3t-d"}',
+      ),
+      schema,
+    ) as Record<string, unknown>;
+    expect(Object.keys(masked)).toEqual(["constructor", "toString", "__proto__", "plain"]);
+    for (const key of Object.keys(masked)) expect(masked[key], key).toBe(REDACTED);
+    expect(JSON.stringify(masked)).not.toContain("s3cr3t");
+  });
+
+  test("a secret under such a key is masked in a text built from it, as the others are", () => {
+    const schema = { type: "object", additionalProperties: { type: "string", writeOnly: true } };
+    const payload = JSON.parse(
+      '{"constructor":"canary-under-constructor","toString":"canary-under-tostring","plain":"canary-plain"}',
+    );
+    const found = secretStrings(payload, schema);
+    expect(found.sort()).toEqual([
+      "canary-plain",
+      "canary-under-constructor",
+      "canary-under-tostring",
+    ]);
+    const text = `approved: ${payload.constructor}, ${payload.toString} and ${payload.plain}`;
+    expect(redactText(text, maskFor(found))).toBe(
+      `approved: ${REDACTED}, ${REDACTED} and ${REDACTED}`,
+    );
+  });
+
+  test("a property a schema gives is looked up as its own", () => {
+    const schema = {
+      type: "object",
+      properties: { note: { type: "string" } },
+      additionalProperties: { type: "object", properties: { pin: { writeOnly: true } } },
+    };
+    const masked = redact({ constructor: { pin: "4921" }, note: "hello" }, schema);
+    expect(masked).toEqual({ constructor: { pin: REDACTED }, note: "hello" });
+  });
+});

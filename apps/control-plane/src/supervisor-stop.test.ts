@@ -1,7 +1,7 @@
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { sql } from "@volvel/db";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { WorkerSupervisor } from "./kernel/execution/supervisor.js";
 import { startTestApp, type TestApp } from "./testing.js";
 
@@ -108,5 +108,40 @@ describe("managed workers that cannot be started or stopped (process mode)", () 
     await supervisor.tick();
     expect(started).toBe(1);
     await supervisor.stop(0.01, 0.01);
+  });
+
+  test("a control plane that runs as root starts a worker as root, to become its user itself", async () => {
+    const other = (await t.admin.post("/tenants", { slug: "root-start", name: "Root" })).body.id;
+    const seen: { options: { uid?: number; gid?: number; env?: Record<string, string> } }[] = [];
+    const recording = ((_command: string, _args: string[], options: never) => {
+      seen.push({ options });
+      throw new Error("not started in a test");
+    }) as unknown as typeof spawn;
+    const startWith = async (uid: number) => {
+      const supervisor = new WorkerSupervisor(t.kernel, {
+        url: "http://127.0.0.1:1",
+        operatorCodeOnly: false,
+        user: { uid: 2001, gid: 2002 },
+        spawn: recording,
+        waiting: async () => [{ tenant_id: other }],
+      });
+      Object.assign(supervisor, { mode: async () => "isolated" });
+      const getuid = vi.spyOn(process, "getuid").mockReturnValue(uid);
+      try {
+        await supervisor.tick();
+      } finally {
+        getuid.mockRestore();
+      }
+      await supervisor.stop(0.01, 0.01);
+      return seen.at(-1)?.options;
+    };
+    const asRoot = await startWith(0);
+    expect(asRoot?.uid).toBeUndefined();
+    expect(asRoot?.gid).toBeUndefined();
+    expect(asRoot?.env?.VOLVEL_WORKER_USER).toBe("2001:2002");
+    // Not root: node switches the user as it starts the worker.
+    const asUser = await startWith(1000);
+    expect(asUser).toMatchObject({ uid: 2001, gid: 2002 });
+    expect(asUser?.env?.VOLVEL_WORKER_USER).toBeUndefined();
   });
 });

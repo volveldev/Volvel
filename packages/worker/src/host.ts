@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chown, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { touchAlive } from "./alive.js";
 import {
   canSignalOtherUsers,
   formatMachine,
@@ -351,9 +352,7 @@ export class WorkerHost {
       // The control plane answered: the host is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-host-alive");
       // Only the host's own: it is in a place every worker's user may list.
-      await writeFile(beat, `${new Date().toISOString()}\n`, { mode: 0o600 })
-        .then(() => chmod(beat, 0o600))
-        .catch(() => {});
+      await touchAlive(beat, 0o600).catch(() => {});
       return lease;
     } catch (error) {
       if (this.#stopping) return null;
@@ -474,6 +473,10 @@ export class WorkerHost {
     // fails its extract with the source's words.
     if (reach) await reach.open(uid, lease.reach ?? [], { tenantId: lease.tenantId });
     let child: ChildProcess;
+    // A host that runs as root starts the worker as root, and the worker becomes its user once it
+    // has read its credential (`VOLVEL_WORKER_USER`, in bin.ts), then checks its user (decision
+    // 0033 §6). A host that is not root starts the worker as its user.
+    const asRoot = process.getuid?.() === 0;
     try {
       const command = [process.execPath, this.#bin, "--token-stdin"];
       const confine = this.#options.confine;
@@ -488,6 +491,8 @@ export class WorkerHost {
             VOLVEL_URL: this.#url,
             VOLVEL_WORKER_IDLE_EXIT: String(lease.idleExitSeconds),
             VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
+            ...(asRoot ? { VOLVEL_WORKER_USER: `${uid}:${gid}` } : {}),
+            ...(confine ? { VOLVEL_CONFINE: confine } : {}),
             // So that a task refuses a private source the host does not open, with words that
             // say who can open it, before it tries to connect.
             ...(reach
@@ -499,8 +504,7 @@ export class WorkerHost {
           },
           stdio: ["pipe", "pipe", "pipe"],
           cwd: home,
-          uid,
-          gid,
+          ...(asRoot ? {} : { uid, gid }),
         },
       );
     } catch (error) {

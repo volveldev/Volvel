@@ -15,7 +15,9 @@ export const FILTER_PARAM = "f.";
  */
 export function filtersFromSearch(search: string, only?: Iterable<string>): FilterValues {
   const allowed = only ? new Set(only) : undefined;
-  const found: FilterValues = {};
+  // Keyed by names from the address: each is the object's own, so `f.constructor` or
+  // `f.__proto__` is a name like any other.
+  const found: FilterValues = Object.create(null);
   for (const [key, text] of new URLSearchParams(search)) {
     if (!key.startsWith(FILTER_PARAM)) continue;
     const name = key.slice(FILTER_PARAM.length);
@@ -48,9 +50,13 @@ export function searchWithFilters(search: string, values: FilterValues): string 
 /** A table's filters by column (#731) in the address: `cf.<widget>=<the filters as JSON>`. */
 export const COLUMN_FILTER_PARAM = "cf.";
 
-/** The filters by column an address sets, by widget id. Only valid ones are read. */
+/**
+ * The filters by column an address sets, by widget id. Only valid ones are read. Each id is the
+ * object's own key, so a link with `cf.__proto__` is read like any other, and a widget whose id
+ * is `constructor` finds only what the address set for it.
+ */
 export function columnFiltersFromSearch(search: string): Record<string, readonly ColumnFilter[]> {
-  const found: Record<string, readonly ColumnFilter[]> = {};
+  const found: Record<string, readonly ColumnFilter[]> = Object.create(null);
   for (const [key, text] of new URLSearchParams(search)) {
     if (!key.startsWith(COLUMN_FILTER_PARAM)) continue;
     const widget = key.slice(COLUMN_FILTER_PARAM.length);

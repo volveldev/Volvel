@@ -1,29 +1,32 @@
-import { type ChildProcess, fork } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Bundle, BundleManifest } from "@volvel/manifest";
 import { bundleDigest } from "@volvel/manifest/digest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
+import { ownFolder, touchAlive } from "./alive.js";
+import { BULK_BYTES, type Channel, type ChannelLimits, openChannel } from "./channel.js";
 import {
   type Bound,
   type Claimed,
   isTask,
   type Job,
-  type LogEntry,
   ownCall,
   READ_CONNECTORS,
   SHORT_TASK_KINDS,
   TASK_KINDS,
   type TaskJob,
 } from "./context.js";
+import { type Heard, readFromRunner } from "./from-runner.js";
 import { answerLanding, httpLanding, type LandingTransport } from "./landing.js";
 import { type MachineProbe, type MachineShare, NODE_OVERHEAD_MB, procProbe } from "./machine.js";
-import type { FromRunner, ToRunner } from "./runner.js";
+import type { ToRunner } from "./runner.js";
 import type { ServedSource, SourceAllowance } from "./source.js";
 import { withHostIdentity } from "./sqlserver-sign-in.js";
 import { attemptSpan, sendAttemptSpan, type WorkerTelemetry } from "./trace.js";
@@ -65,6 +68,12 @@ export interface WorkerOptions {
   claimWaitSeconds?: number;
   /** The runner each attempt is started with. Default: the one beside this file. */
   runner?: string;
+  /**
+   * A program each script's process is started through, as the worker host starts this worker:
+   * `volvel-confine`. The script's process then has limits of its own inside the worker's, where
+   * the kernel has them: it cannot signal its worker (decision 0033 §5).
+   */
+  confine?: string | undefined;
   /**
    * The machine this worker shares with others, when the host or control plane that
    * started it says: the control plane holds all of them to its slots, and none
@@ -110,21 +119,18 @@ const BUSY_RETRIES = 2;
 /** The longest a script's call waits before trying again, in seconds. */
 const BUSY_WAIT_LIMIT = 5;
 
+/**
+ * A request's body that is JSON text already: a call's body as the script's process sent it,
+ * passed on whole and never read into objects by the worker, or log lines checked as they came. The control plane reads it, under
+ * its own limits. Nothing of the worker's is written into it: what the worker says goes in the
+ * query, or beside it as a string (decision 0033 §3).
+ */
+class JsonText {
+  constructor(readonly text: string) {}
+}
+
 /** A failure after the script's work was done: running it again would only repeat that work. */
 class NoRetry extends Error {}
-
-/** A log line with fields past the limit keeps a note in their place, so one line cannot hold the rest back. */
-function capped(entry: LogEntry): LogEntry {
-  if (!entry.fields) return entry;
-  const size = Buffer.byteLength(JSON.stringify(entry.fields));
-  if (size <= LOG_FIELDS_BYTES) return entry;
-  return {
-    ...entry,
-    fields: {
-      truncated: `These fields were ${size} bytes, and only ${LOG_FIELDS_BYTES / 1000} KB are kept.`,
-    },
-  };
-}
 
 /** What this package says it is: the version of the instance it was built with. */
 export const WORKER_VERSION: string = JSON.parse(
@@ -133,12 +139,12 @@ export const WORKER_VERSION: string = JSON.parse(
 
 /** Log lines kept while the control plane cannot be reached. Past this, the oldest go. */
 const MAX_PENDING_LOGS = 5000;
+/** And the most bytes of them kept. Past this too, the oldest go. */
+const MAX_PENDING_LOG_BYTES = 16 * 1024 * 1024;
 /** The most lines the control plane takes in one request. */
 const LOG_BATCH = 500;
 /** A request of log lines stops near this many bytes: the control plane's body limit is far above it. */
 const LOG_BATCH_BYTES = 512 * 1024;
-/** The most a line's fields keep as JSON. A line over it is sent with a note in their place. */
-const LOG_FIELDS_BYTES = 32_000;
 /** The largest output a run may report. A larger one fails the attempt before it is sent. */
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** How often the last send of an attempt is tried, and the first pause between tries. */
@@ -211,6 +217,14 @@ function processEnded(
 /** A script's process, watched: it may hold its `memoryMb` and Node's own beside it, no more. */
 interface ScriptProcess {
   child: ChildProcess;
+  /** What the worker says to the script's process. */
+  channel: Channel<ToRunner>;
+  /**
+   * Hears the script's process: `heard` each message it sends, checked, and `refused` once, with
+   * why, when it sends one that is not what the runner sends, or one the worker could not use.
+   * Nothing it sends is heard after that.
+   */
+  listen(heard: (message: Heard) => void, refused: (error: Error) => void): void;
   /** Ends the process now, as this worker's own decision. */
   kill(): void;
   /** Why it ended, once it has. */
@@ -224,15 +238,66 @@ interface ScriptProcess {
   dispose(): void;
 }
 
-function startScript(runner: string, memoryMb: number, probe: MachineProbe): ScriptProcess {
-  const child = fork(runner, [], {
+/**
+ * The most the worker reads of one message from a script's process. A head holds a few names and
+ * numbers, and a failure's words. What a value holds follows it as bytes (see `FromRunner`): a
+ * stored file of 25 MB, as base64, is the largest.
+ */
+const RUNNER_LIMITS: ChannelLimits = { headBytes: 256 * 1024, bulkBytes: BULK_BYTES };
+
+/**
+ * Ends a script's process, and every process of its group: what the script started and left in
+ * it. A process that left the group is the worker host's to end, which ends every process of the
+ * worker's user when the worker ends.
+ */
+function killGroup(child: ChildProcess) {
+  if (child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // The group is gone already.
+    }
+  }
+  child.kill("SIGKILL");
+}
+
+/** Why an output is not reported: past the limit, at `bytes`. The script's work was done. */
+function outputTooLarge(bytes: number): NoRetry {
+  return new NoRetry(
+    `The output is larger than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB (it is ${(bytes / 1024 / 1024).toFixed(1)} MB). The script's work was done and is not repeated. Return less, or store it as a file and return its name.`,
+  );
+}
+
+function startScript(
+  runner: string,
+  confine: string | undefined,
+  memoryMb: number,
+  probe: MachineProbe,
+  /** When the process is ended whatever it is doing: past its attempt's limit and the grace after it. */
+  deadlineMs: number,
+): ScriptProcess {
+  // The worker and the script's process talk on a pipe of their own (see `openChannel`), not
+  // Node's IPC: what the process writes there is read by the worker's own code, which a message
+  // it cannot read does not end. The process leads a group of its own, which is ended with it.
+  const command = [process.execPath, `--max-old-space-size=${memoryMb}`, runner];
+  const child = spawn(confine ?? (command[0] as string), confine ? command : command.slice(1), {
     env: runnerEnvironment(),
-    // A landed chunk crosses as a buffer (decision 0016 §8). The runner makes everything else
-    // plain JSON before it sends it, as this channel carried before.
-    serialization: "advanced",
-    execArgv: [`--max-old-space-size=${memoryMb}`],
-    stdio: ["ignore", "inherit", "pipe", "ipc"],
+    stdio: ["ignore", "inherit", "pipe", "pipe"],
+    detached: true,
   });
+  let heard: (message: Heard) => void = () => {};
+  let refused: (error: Error) => void = () => {};
+  const channel = openChannel<unknown, ToRunner>(
+    child.stdio[3] as Duplex,
+    RUNNER_LIMITS,
+    (raw, bulk) => {
+      const message = readFromRunner(raw, bulk);
+      if ("problem" in message) return message.problem;
+      heard(message);
+      return undefined;
+    },
+    (problem) => refused(new Error(`Its worker stopped the script: its process sent ${problem}.`)),
+  );
   // Scripts give way to the control plane and to the worker that reports on them.
   if (child.pid !== undefined) {
     try {
@@ -261,7 +326,7 @@ function startScript(runner: string, memoryMb: number, probe: MachineProbe): Scr
     if (held > (peak ?? 0)) peak = held;
     if (held > limitMb && killed === undefined) {
       killed = "memory";
-      child.kill("SIGKILL");
+      killGroup(child);
     }
   };
   const watched = child.pid !== undefined && probe.rssMb(child.pid) !== undefined;
@@ -269,11 +334,22 @@ function startScript(runner: string, memoryMb: number, probe: MachineProbe): Scr
   // Once early as well: most scripts end before the first regular look, and one never looked
   // at stays planned at the flat figure for ever.
   const firstLook = watched ? setTimeout(look, FIRST_LOOK_MS) : undefined;
+  // The attempt's own limit ends the process through its abort. This ends it even if that is
+  // never heard: it depends on nothing the process sends.
+  const deadline = setTimeout(() => {
+    killed ??= "worker";
+    killGroup(child);
+  }, deadlineMs);
   return {
     child,
+    channel,
+    listen(onMessage, onRefused) {
+      heard = onMessage;
+      refused = onRefused;
+    },
     kill() {
       killed ??= "worker";
-      child.kill("SIGKILL");
+      killGroup(child);
     },
     ended(code, signal) {
       return processEnded(code, signal, stderr, memoryMb, killed);
@@ -290,6 +366,7 @@ function startScript(runner: string, memoryMb: number, probe: MachineProbe): Scr
     dispose() {
       clearInterval(watching);
       clearTimeout(firstLook);
+      clearTimeout(deadline);
     },
   };
 }
@@ -313,6 +390,84 @@ function endScript(script: ScriptProcess | undefined, killing: NodeJS.Timeout | 
   } else {
     script.dispose();
   }
+}
+
+/**
+ * How a script's process ends its attempt: with the output it says it is done with, as JSON text
+ * or undefined for none, or failed, as
+ * it says, by its process's end, or by a message its worker refused. `heard` hears each message
+ * first, checked; one it throws on fails this attempt alone.
+ */
+/**
+ * The most calls one script's process has in progress at once. Past it, nothing more is read from
+ * it until one ends: its next call waits in its own process.
+ */
+const CALLS_AT_ONCE = 16;
+const callsOf = new WeakMap<Channel<ToRunner>, number>();
+
+/** Does `work`, a call of the script's process on `channel`, counted among its calls at once. */
+function counted(channel: Channel<ToRunner>, work: () => Promise<void>): Promise<void> {
+  const now = (callsOf.get(channel) ?? 0) + 1;
+  callsOf.set(channel, now);
+  if (now >= CALLS_AT_ONCE) channel.pause();
+  return work().finally(() => {
+    const left = (callsOf.get(channel) ?? 1) - 1;
+    callsOf.set(channel, left);
+    if (left < CALLS_AT_ONCE) channel.resume();
+  });
+}
+
+function outcomeOf(
+  script: ScriptProcess,
+  heard: (message: Heard) => void,
+): Promise<string | undefined> {
+  return new Promise<string | undefined>((resolve, reject) => {
+    script.listen((message) => {
+      heard(message);
+      if (message.t === "done") {
+        // The output, as JSON text: it goes on to the control plane as it came.
+        if (message.over !== undefined) reject(outputTooLarge(message.over));
+        else resolve(message.output);
+      } else if (message.t === "failed") {
+        const { error } = message;
+        const failure = new Error(error.message);
+        if (error.stack) failure.stack = error.stack;
+        // What an extract's check read of its table, for the source's history (decision 0026 §3).
+        if (error.described !== undefined) Object.assign(failure, { described: error.described });
+        reject(failure);
+      }
+    }, reject);
+    script.child.once("exit", (code, signal) => reject(script.ended(code, signal)));
+    script.child.once("error", reject);
+  });
+}
+
+/**
+ * Fails when `signal` aborts, with its reason. The script's process then has `ABORT_GRACE_MS` to
+ * stop by itself before it is ended; `stopping` is given the timer that ends it.
+ */
+function abortedOf(
+  script: ScriptProcess,
+  signal: AbortSignal,
+  stopping: (timer: NodeJS.Timeout) => void,
+): Promise<never> {
+  return new Promise<never>((_, reject) => {
+    const stop = () => {
+      stopping(setTimeout(() => script.kill(), ABORT_GRACE_MS));
+      reject(signal.reason);
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * When a script's process is ended whatever it is doing, counted from its start: its job's limit,
+ * then the grace a script told to stop has, then as long again. Its attempt's limit, counted
+ * from the claim, comes first; this holds without it.
+ */
+function deadlineOf(job: { timeoutSeconds: number }): number {
+  return job.timeoutSeconds * 1000 + 2 * ABORT_GRACE_MS;
 }
 
 /**
@@ -363,7 +518,8 @@ export class Worker {
 
   /** Works until `stop()` is called, the credential is refused, or it has been idle long enough. */
   async run(): Promise<"stopped" | "idle" | "refused"> {
-    await mkdir(this.#cacheDir, { recursive: true });
+    // A folder this worker makes for itself, unless it was given one.
+    await ownFolder(this.#cacheDir, this.#options.cacheDir === undefined);
     let reason: "stopped" | "idle" | "refused" = "stopped";
     const concurrency = this.#options.concurrency ?? 4;
     const slots = Array.from({ length: concurrency }, async (_, slot) => {
@@ -472,7 +628,9 @@ export class Worker {
         authorization: `Bearer ${this.#options.token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined
+        ? {}
+        : { body: body instanceof JsonText ? body.text : JSON.stringify(body) }),
       ...(signal ? { signal } : {}),
     });
     if (response.status === 401) throw new CredentialRefused("The worker credential was refused.");
@@ -547,7 +705,7 @@ export class Worker {
       );
       // The control plane answered: this worker is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-worker-alive");
-      await writeFile(beat, `${new Date().toISOString()}\n`).catch(() => {});
+      await touchAlive(beat).catch(() => {});
       return reply.job;
     } catch (error) {
       if (this.#stopping) return null;
@@ -610,31 +768,47 @@ export class Worker {
     // Log lines wait here until the control plane has them. A line that cannot be
     // sent stays for the next try; only past the limit, or at the very end, is it
     // given up, and then it is counted so the run can say so.
-    const pending: LogEntry[] = [];
+    // Each line is its JSON text, checked (`readFromRunner`): it waits as text, not as objects.
+    const pending: string[] = [];
+    /** The size of a line in `pending`, in characters of its JSON text. */
+    const sizeOf = (line: string) => line.length;
+    let pendingBytes = 0;
     let lost = 0;
+    const keep = (line: string) => {
+      pending.push(line);
+      pendingBytes += sizeOf(line);
+      bound();
+    };
     const bound = () => {
-      const excess = pending.length - MAX_PENDING_LOGS;
-      if (excess > 0) {
-        pending.splice(0, excess);
-        lost += excess;
+      while (
+        pending.length > 0 &&
+        (pending.length > MAX_PENDING_LOGS || pendingBytes > MAX_PENDING_LOG_BYTES)
+      ) {
+        pendingBytes -= sizeOf(pending.shift() as string);
+        lost += 1;
       }
     };
     let maxLines = LOG_BATCH;
     const send = async () => {
       while (pending.length > 0) {
         // A part ends near the byte limit, and a line over it goes alone.
-        const entries: LogEntry[] = [];
+        const entries: string[] = [];
         let bytes = 0;
         while (pending.length > 0 && entries.length < maxLines) {
-          const next = pending[0] as LogEntry;
-          const size = Buffer.byteLength(JSON.stringify(next));
+          const next = pending[0] as string;
+          const size = sizeOf(next);
           if (entries.length > 0 && bytes + size > LOG_BATCH_BYTES) break;
           entries.push(next);
           pending.shift();
           bytes += size;
         }
+        pendingBytes -= bytes;
         try {
-          await this.#call("POST", `${runPath}/logs`, { attempt: job.attempt, entries });
+          await this.#call(
+            "POST",
+            `${runPath}/logs`,
+            new JsonText(`{"attempt":${job.attempt},"entries":[${entries.join(",")}]}`),
+          );
           maxLines = LOG_BATCH;
         } catch (error) {
           // A line the control plane refuses for its size would be refused again for ever,
@@ -643,6 +817,7 @@ export class Worker {
           if ((error as { status?: number }).status === 413) {
             if (entries.length > 1) {
               pending.unshift(...entries);
+              pendingBytes += bytes;
               maxLines = Math.ceil(entries.length / 2);
             } else {
               lost += 1;
@@ -650,6 +825,7 @@ export class Worker {
             continue;
           }
           pending.unshift(...entries);
+          pendingBytes += bytes;
           bound();
           throw error;
         }
@@ -675,6 +851,7 @@ export class Worker {
       await flush(LOG_FINAL_TRIES);
       lost += pending.length;
       pending.length = 0;
+      pendingBytes = 0;
       return lost > 0 ? { logsLost: lost } : {};
     };
 
@@ -713,77 +890,62 @@ export class Worker {
     try {
       const bundle = await this.#bundleFile(job.bundle);
       const memoryMb = job.memoryMb ?? DEFAULT_MEMORY_MB;
-      script = startScript(this.#runner, memoryMb, this.#probe);
-      const { child: started } = script;
+      script = startScript(
+        this.#runner,
+        this.#options.confine,
+        memoryMb,
+        this.#probe,
+        deadlineOf(job),
+      );
+      const { channel } = script;
       const watched = script;
       this.#scripts.set(job.runId, script);
 
-      const outcome = new Promise<unknown>((resolve, reject) => {
-        started.on("message", (message: FromRunner) => {
-          if (message.t !== "log") watched.look();
-          if (message.t === "log") {
-            pending.push(capped(message.entry));
-            bound();
-          } else if (message.t === "call") {
-            void this.#answer(job, started, message).catch((error) => {
-              if (error instanceof AttemptOver || error instanceof CredentialRefused) {
-                ended = error;
-                abort.abort(error);
-              }
-            });
-          } else if (message.t === "land") {
-            // A model's run lands its rows under its own run and attempt (decision 0016 §8); the
-            // control plane takes them only from a run that is the work of a model run.
-            this.#land(runLanding, started, message, (error) => {
+      const outcome = outcomeOf(script, (message) => {
+        if (message.t !== "log") watched.look();
+        if (message.t === "log") {
+          keep(message.line);
+        } else if (message.t === "call") {
+          void counted(channel, () => this.#answer(job, channel, message)).catch((error) => {
+            if (error instanceof AttemptOver || error instanceof CredentialRefused) {
               ended = error;
               abort.abort(error);
-            });
-          } else if (message.t === "done") {
-            resolve(message.output);
-          } else if (message.t === "failed") {
-            const failure = new Error(message.error.message);
-            if (message.error.stack) failure.stack = message.error.stack;
-            reject(failure);
-          }
-        });
-        started.once("exit", (code, signal) => reject(watched.ended(code, signal)));
-        started.once("error", reject);
+            }
+          });
+        } else if (message.t === "land") {
+          // A model's run lands its rows under its own run and attempt (decision 0016 §8); the
+          // control plane takes them only from a run that is the work of a model run.
+          this.#land(runLanding, channel, message, (error) => {
+            ended = error;
+            abort.abort(error);
+          });
+        }
       });
-      started.send({
+      void channel.send({
         t: "start",
         job,
         bundleFile: bundle.file,
         manifests: bundle.manifests,
-      } satisfies ToRunner);
+      });
 
       // A script that ignores the signal must not hold the attempt open past its limit:
       // it is told, then its process is ended.
-      const aborted = new Promise<never>((_, reject) => {
-        const stop = () => {
-          if (started.connected)
-            started.send({
-              t: "abort",
-              message: String((abort.signal.reason as Error)?.message ?? abort.signal.reason),
-            } satisfies ToRunner);
-          killing = setTimeout(() => watched.kill(), ABORT_GRACE_MS);
-          reject(abort.signal.reason);
-        };
-        if (abort.signal.aborted) stop();
-        else abort.signal.addEventListener("abort", stop, { once: true });
+      const aborted = abortedOf(script, abort.signal, (timer) => {
+        killing = timer;
+        void channel.send({
+          t: "abort",
+          message: String((abort.signal.reason as Error)?.message ?? abort.signal.reason),
+        });
       });
       const output = await Promise.race([outcome, aborted]);
-      const size = Buffer.byteLength(JSON.stringify(output ?? null));
-      if (size > MAX_OUTPUT_BYTES) {
-        throw new NoRetry(
-          `The output is larger than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB (it is ${(size / 1024 / 1024).toFixed(1)} MB). The script's work was done and is not repeated. Return less, or store it as a file and return its name.`,
-        );
-      }
+      const size = output === undefined ? 0 : Buffer.byteLength(output);
+      if (size > MAX_OUTPUT_BYTES) throw outputTooLarge(size);
       const logs = await settle();
       await this.#report(`${runPath}/complete`, {
         attempt: job.attempt,
-        output,
         ...logs,
         ...peakOf(script),
+        ...(output === undefined ? {} : { outputJson: output }),
       });
     } catch (error) {
       const logs = await settle();
@@ -863,7 +1025,7 @@ export class Worker {
         ? await this.#call<Bound>("GET", `${taskPath}/connection`)
         : undefined;
       // The one data source the task reads, while this worker holds the task. It goes to the
-      // task's process over IPC and is never written down (decision 0018 §2).
+      // task's process on its pipe and is never written down (decision 0018 §2).
       // Why the source could not be signed in to before it was read (decision 0025): Entra gave the
       // control plane no token, or this host has no Azure identity. In the source's own words.
       let refused: string | undefined;
@@ -899,39 +1061,29 @@ export class Worker {
         throw new Error(refused);
       }
       const memoryMb = job.memoryMb ?? DEFAULT_MEMORY_MB;
-      script = startScript(this.#runner, memoryMb, this.#probe);
-      const { child: started } = script;
-      const watched = script;
-      const outcome = new Promise<unknown>((resolve, reject) => {
-        started.on("message", (message: FromRunner) => {
-          if (message.t === "call") {
-            // A task is given what it needs. It may ask for nothing.
-            if (started.connected) {
-              started.send({
-                t: "reply",
-                id: message.id,
-                error: "This call is not open to a task.",
-              } satisfies ToRunner);
-            }
-          } else if (message.t === "land") {
-            // Except to land its model run's rows, under its own task (decision 0016 §8): the
-            // control plane takes them only from a task whose subject is a model run.
-            this.#land(landing, started, message, end);
-          } else if (message.t === "done") {
-            resolve(message.output);
-          } else if (message.t === "failed") {
-            reject(
-              Object.assign(
-                new Error(message.error.message),
-                message.error.described !== undefined ? { described: message.error.described } : {},
-              ),
-            );
-          }
-        });
-        started.once("exit", (code, signal) => reject(watched.ended(code, signal)));
-        started.once("error", reject);
+      script = startScript(
+        this.#runner,
+        this.#options.confine,
+        memoryMb,
+        this.#probe,
+        deadlineOf(job),
+      );
+      const { channel } = script;
+      const outcome = outcomeOf(script, (message) => {
+        if (message.t === "call") {
+          // A task is given what it needs. It may ask for nothing.
+          void channel.send({
+            t: "reply",
+            id: message.id,
+            error: "This call is not open to a task.",
+          });
+        } else if (message.t === "land") {
+          // Except to land its model run's rows, under its own task (decision 0016 §8): the
+          // control plane takes them only from a task whose subject is a model run.
+          this.#land(landing, channel, message, end);
+        }
       });
-      started.send({
+      void channel.send({
         t: "task",
         job,
         ...(bundle ? { bundleFile: bundle.file, manifests: bundle.manifests } : {}),
@@ -940,17 +1092,12 @@ export class Worker {
         ...(source && this.#options.sourceAllowance
           ? { sourceAllowance: this.#options.sourceAllowance }
           : {}),
-      } satisfies ToRunner);
-      const aborted = new Promise<never>((_, reject) => {
-        const stop = () => {
-          killing = setTimeout(() => watched.kill(), ABORT_GRACE_MS);
-          reject(abort.signal.reason);
-        };
-        if (abort.signal.aborted) stop();
-        else abort.signal.addEventListener("abort", stop, { once: true });
+      });
+      const aborted = abortedOf(script, abort.signal, (timer) => {
+        killing = timer;
       });
       const result = await Promise.race([outcome, aborted]);
-      await this.#call("POST", `${taskPath}/complete`, { result: result ?? null });
+      await this.#call("POST", `${taskPath}/complete`, { resultJson: result ?? "null" });
     } catch (error) {
       if (error instanceof CredentialRefused || ended instanceof CredentialRefused) {
         throw ended ?? error;
@@ -985,48 +1132,46 @@ export class Worker {
    */
   #land(
     transport: LandingTransport,
-    child: ChildProcess,
-    message: Extract<FromRunner, { t: "land" }>,
+    channel: Channel<ToRunner>,
+    message: Extract<Heard, { t: "land" }>,
     over: (error: AttemptOver | CredentialRefused) => void,
   ): void {
-    void answerLanding(transport, message.call)
-      .then((reply) => {
+    void counted(channel, () =>
+      answerLanding(transport, message.call).then((reply) => {
         if (!reply.ok && reply.status === 401) over(new CredentialRefused(reply.message));
-        if (child.connected) child.send({ t: "landed", id: message.id, reply } satisfies ToRunner);
-      })
-      .catch((error: unknown) => {
-        this.#log("warn", "A landing call could not be answered.", {
-          error: (error as Error)?.message ?? String(error),
-        });
+        void channel.send({ t: "landed", id: message.id, reply });
+      }),
+    ).catch((error: unknown) => {
+      this.#log("warn", "A landing call could not be answered.", {
+        error: (error as Error)?.message ?? String(error),
       });
+    });
   }
 
   /** Makes a call a script asked for, if it is one its own run may make, and answers it. */
   async #answer(
     job: Job,
-    child: ChildProcess,
-    message: Extract<FromRunner, { t: "call" }>,
+    channel: Channel<ToRunner>,
+    message: Extract<Heard, { t: "call" }>,
   ): Promise<void> {
-    const reply = (answer: ToRunner) => {
-      if (child.connected) child.send(answer);
-    };
+    const reply = (answer: ToRunner) => void channel.send(answer);
     // The path the worker sends is its own, built from the names in the one the script asked for.
     const own = ownCall(job, message.method, message.path);
     if (own === undefined) {
       reply({ t: "reply", id: message.id, error: "This call is not open to a script." });
       return;
     }
-    // The attempt is the worker's to say, not the script's.
-    let path = own;
-    let body = message.body;
-    if (message.method === "GET") {
-      const [base, query = ""] = path.split("?");
-      const params = new URLSearchParams(query);
-      params.set("attempt", String(job.attempt));
-      path = `${base}?${params}`;
-    } else if (body && typeof body === "object" && !Array.isArray(body)) {
-      body = { ...(body as Record<string, unknown>), attempt: job.attempt };
-    }
+    // The attempt is the worker's to say, not the script's: it goes in the query, which the
+    // control plane reads before the body. The body is JSON text, as the script's process sent it,
+    // and it is passed on whole.
+    const [base, query = ""] = own.split("?");
+    const params = new URLSearchParams(query);
+    params.set("attempt", String(job.attempt));
+    const path = `${base}?${params}`;
+    const body =
+      message.method === "POST" && message.body !== undefined
+        ? new JsonText(message.body)
+        : undefined;
     try {
       // A busy control plane did nothing with the call, and says when to try again.
       let result: unknown;

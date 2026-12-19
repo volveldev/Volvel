@@ -189,6 +189,23 @@ function bundle(
         ["b", "c"],
       ],
     ),
+    // Names every object has are names like any other for a step's fields.
+    flow(
+      "own-names",
+      {
+        start: manual,
+        a: {
+          type: "script",
+          script: "sink",
+          inputs: { constructor: "trigger.n", toString: "'text'" },
+        },
+        b: set({ constructor: "trigger.n", valueOf: "1", hasOwnProperty: "'set'" }),
+      },
+      [
+        ["start", "a"],
+        ["a", "b"],
+      ],
+    ),
     // A step's name is a short path: `a.n` reads `steps.a.output.n`, and both forms mix.
     flow(
       "shortpath",
@@ -1135,6 +1152,14 @@ describe("running a flow", () => {
       bare: null,
       present: 3,
     });
+  });
+
+  test("a step's input or value named constructor or valueOf is kept as a field like any other", async () => {
+    const done = await finished(await start("own-names", { n: 4 }));
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "a").input).toEqual({ constructor: 4, toString: "text" });
+    expect(step(done, "a").output).toEqual({ got: { constructor: 4, toString: "text" } });
+    expect(step(done, "b").output).toEqual({ constructor: 4, valueOf: 1, hasOwnProperty: "set" });
   });
 
   test("every kind of step keeps what it was given, worked out before it acted", async () => {

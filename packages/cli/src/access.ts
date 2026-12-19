@@ -13,6 +13,7 @@ import {
 } from "@volvel/manifest";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { CliError } from "./errors.js";
+import { insideFolder } from "./inside.js";
 
 /** Folders that are never a repository's own: nothing in them is read. */
 const SKIPPED = new Set(["node_modules", "dist", "build"]);
@@ -202,11 +203,14 @@ export async function tenantAccess(
       // A file that says the same is left as it is written, and a change is written into it:
       // the comments and the order its author gave it stay.
       if (before !== undefined && sameResourceFile(target, before, content)) continue;
-      await mkdir(dirname(join(directory, target)), { recursive: true });
-      await writeFile(
-        join(directory, target),
-        before === undefined ? content : ontoWritten(before, content),
-      );
+      // The instance names the folder: a pull writes only inside the repository all the same.
+      const file = await insideFolder(directory, target);
+      if (file === undefined) {
+        io.err(`  ${target} is not a path inside the repository, so it was not written.`);
+        continue;
+      }
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, before === undefined ? content : ontoWritten(before, content));
       written += 1;
       io.out(`  ${before === undefined ? "new    " : "changed"} ${target}`);
     }

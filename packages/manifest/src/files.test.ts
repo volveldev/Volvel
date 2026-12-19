@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { BundleManifest } from "./bundle.js";
 import { checkBundleManifests } from "./bundle-check.js";
 import { renderSchemas } from "./emit.js";
+import { isRepositoryPath, isSourceFile } from "./envelope.js";
 import {
   asFolderFile,
   docsRoots,
@@ -699,15 +700,98 @@ describe("volvel.yaml's entry and resources stay inside the repository (D65)", (
     for (const bad of ["../outside", "platform/../../x", ".."]) {
       const read = parseRepositoryConfig(`resources: ${bad}\n`);
       expect(read.problems, bad).toEqual([
-        "volvel.yaml: resources is a path inside the repository: it cannot climb out of it with `..`.",
+        "volvel.yaml: resources is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
       ]);
       expect(read.config.resources).toBeUndefined();
     }
     expect(parseRepositoryConfig("entry: ../src/index.ts\n").problems).toEqual([
-      "volvel.yaml: entry is a path inside the repository: it cannot climb out of it with `..`.",
+      "volvel.yaml: entry is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
     ]);
     expect(parseRepositoryConfig("resources: infra/volvel\n").config.resources).toBe(
       "infra/volvel",
+    );
+  });
+
+  test("a path with a backslash or a drive is a problem too, by the rule a resource's file follows", () => {
+    for (const bad of ["'infra\\volvel'", "C:/volvel", "'c:volvel'", "infra//volvel"]) {
+      expect(parseRepositoryConfig(`resources: ${bad}\n`).problems, bad).toEqual([
+        "volvel.yaml: resources is a path inside the repository, with `/` between its folders: it cannot climb out of it with `..`.",
+      ]);
+    }
+  });
+});
+
+describe("the file a resource is kept in", () => {
+  const limit = (file: string): BundleManifest => ({
+    kind: "variable",
+    schemaVersion: 1,
+    path: "lending/limit",
+    ownership: "ui",
+    body: { default: "1" },
+    source: { file, generated: false },
+  });
+  const outside = [
+    "../outside/limit.variable.yaml",
+    "src/../../limit.variable.yaml",
+    "./limit.variable.yaml",
+    "src/./limit.variable.yaml",
+    "/etc/limit.variable.yaml",
+    "src//limit.variable.yaml",
+    "src\\limit.variable.yaml",
+    "C:/limit.variable.yaml",
+    "c:limit.variable.yaml",
+    "src/limit\u0000.variable.yaml",
+    "src/\n/../limit.variable.yaml",
+    ".config/limit.variable.yaml",
+    ".git/hooks/limit.variable.yaml",
+    ".GIT/limit.variable.yaml",
+    ".github/workflows/limit.variable.yaml",
+    ".claude/skills/limit.variable.yaml",
+    "src/.git/limit.variable.yaml",
+    "git~1/limit.variable.yaml",
+    "src/GIT~1/limit.variable.yaml",
+    "node_modules/limit/limit.variable.yaml",
+    "src/dist/limit.variable.yaml",
+    "build/limit.variable.yaml",
+    "src/a:b/limit.variable.yaml",
+    "src/limit.variable.yaml:stream",
+  ];
+
+  test("is a path inside the repository, with `/` between its folders", () => {
+    for (const good of [
+      "src/lending/limit.variable.yaml",
+      "src/a..b/limit.variable.yaml",
+      "src/git~2/limit.variable.yaml",
+      "src/builds/dist-old/limit.variable.yaml",
+      "src/build.variable.yaml",
+      "limit.variable.yaml",
+    ]) {
+      expect(checkBundleManifests([limit(good)]), good).toEqual([]);
+    }
+    for (const bad of outside) {
+      expect(checkBundleManifests([limit(bad)]), bad).toEqual([
+        expect.stringContaining("lending/limit (variable): /source/file must match pattern"),
+      ]);
+    }
+  });
+
+  test("stored with a path that leads out of the repository, it is written in the console's folder", () => {
+    for (const bad of outside) {
+      expect(fileOf(limit(bad), "platform"), bad).toBe("platform/lending/limit.variable.yaml");
+      expect(
+        renderRepositoryFiles([limit(bad)], platformKinds, { folder: "platform", roots: [] }).map(
+          (file) => file.path,
+        ),
+        bad,
+      ).toEqual(["platform/lending/limit.variable.yaml"]);
+    }
+    // A console folder may be named as a folder a build never reads: its file is the console's.
+    const { source: _source, ...build } = { ...limit("x"), path: "build/deploy" };
+    expect(fileOf(build, "platform")).toBe("platform/build/deploy.variable.yaml");
+    expect(isRepositoryPath("platform/build/deploy.variable.yaml")).toBe(true);
+    expect(isSourceFile("platform/build/deploy.variable.yaml")).toBe(false);
+    expect(fileOf(limit("src/lending/limit.variable.yaml"), "platform")).toBe(
+      "src/lending/limit.variable.yaml",
     );
   });
 });

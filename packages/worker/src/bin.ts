@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { parseMachine } from "./machine.js";
 import { allowanceFromEnv } from "./source.js";
-import { readTokenFile, tokenFileAfterStart } from "./token.js";
+import { readTokenFile, tokenFileAfterStart, userProblem } from "./token.js";
 import { telemetryFromEnv } from "./trace.js";
 import { Worker } from "./worker.js";
 
@@ -74,16 +74,45 @@ delete process.env.VOLVEL_WORKER_TOKEN;
 
 // The image starts as root, so that the worker host may be (#29: Fly runs every process as the
 // image's user). A worker never runs scripts as root: started as root, it becomes the image's
-// `node` user once its credential is read, which a file only root may read allows.
+// `node` user once its credential is read, which a file only root may read allows. A worker host
+// names the user each of its workers becomes, in VOLVEL_WORKER_USER (`<uid>:<gid>`). Once it has
+// become that user, it checks that it holds no root id and no capability, and that its own files
+// in /proc belong to root. If not, it does not start.
 const startedAsRoot = process.getuid?.() === 0;
 if (startedAsRoot) {
+  const named = process.env.VOLVEL_WORKER_USER?.trim();
+  const ids = named ? /^(\d+):(\d+)$/.exec(named) : null;
+  if (named && !ids) {
+    console.error("VOLVEL_WORKER_USER must be <uid>:<gid>, two whole numbers.");
+    process.exit(2);
+  }
+  const user = ids ? { uid: Number(ids[1]), gid: Number(ids[2]) } : { uid: "node", gid: "node" };
+  if (user.uid === 0 || user.gid === 0) {
+    console.error("VOLVEL_WORKER_USER must name a user and a group other than root.");
+    process.exit(2);
+  }
   try {
     process.setgroups?.([]);
-    process.setgid?.("node");
-    process.setuid?.("node");
+    process.setgid?.(user.gid);
+    process.setuid?.(user.uid);
   } catch (error) {
     console.error(
-      `volvel-worker was started as root and could not become the user node (${(error as Error).message}). Give the container CAP_SETUID and CAP_SETGID, or run it as an ordinary user with --token-stdin.`,
+      `volvel-worker was started as root and could not become the user ${named ?? "node"} (${(error as Error).message}). Give the container CAP_SETUID and CAP_SETGID, or run it as an ordinary user with --token-stdin.`,
+    );
+    process.exit(2);
+  }
+  let problem: string | undefined;
+  try {
+    problem = userProblem(
+      readFileSync("/proc/self/status", "utf8"),
+      statSync("/proc/self/environ").uid,
+    );
+  } catch (error) {
+    problem = `/proc/self could not be read (${(error as Error).message})`;
+  }
+  if (problem) {
+    console.error(
+      `volvel-worker was started as root and became the user ${named ?? "node"}, but ${problem}. It does not start.`,
     );
     process.exit(2);
   }
@@ -152,6 +181,9 @@ const worker = new Worker({
   token,
   ...(machine ? { machine } : {}),
   ...(sourceAllowance ? { sourceAllowance } : {}),
+  // Set by the worker host that started this worker through volvel-confine: each script's process
+  // is started through it too.
+  ...(process.env.VOLVEL_CONFINE ? { confine: process.env.VOLVEL_CONFINE } : {}),
   // Spans are sent only when this worker's own environment names somewhere to send them.
   telemetry: telemetryFromEnv(process.env),
   ...(concurrency ? { concurrency } : {}),

@@ -51,7 +51,13 @@ export function withFieldOrder<T>(value: T): T {
   const out: Json = {};
   for (const [key, inner] of Object.entries(value)) {
     if (key === FIELD_ORDER && isObjectSchema(value)) continue;
-    out[key] = withFieldOrder(inner);
+    // Set as the copy's own, so a property named `__proto__` is copied as one.
+    Object.defineProperty(out, key, {
+      value: withFieldOrder(inner),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
     if (key === "properties" && isObjectSchema(value)) {
       const names = orderedNames(value);
       if (names.length > 1) out[FIELD_ORDER] = names;
