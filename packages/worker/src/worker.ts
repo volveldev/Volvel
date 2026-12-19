@@ -143,13 +143,32 @@ const MAX_PENDING_LOGS = 5000;
 const MAX_PENDING_LOG_BYTES = 16 * 1024 * 1024;
 /** The most lines the control plane takes in one request. */
 const LOG_BATCH = 500;
-/** A request of log lines stops near this many bytes: the control plane's body limit is far above it. */
+/**
+ * A request of log lines stops near this many bytes, and lines are sent once this many wait. The
+ * control plane's body limit is 4 MiB: a request is at most this and one line more, and a line is
+ * at most its message of 64 KB, escaped as JSON, and 32 KB of fields.
+ */
 const LOG_BATCH_BYTES = 512 * 1024;
+/** What the control plane keeps of a log line's message, in characters. */
+const LOG_KEPT_CHARS = 8000;
 /** The largest output a run may report. A larger one fails the attempt before it is sent. */
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** How often the last send of an attempt is tried, and the first pause between tries. */
 const LOG_FINAL_TRIES = 3;
 const LOG_RETRY_MS = 250;
+
+/**
+ * A log line, as JSON text, cut to what the control plane keeps of its message, with a note in
+ * place of its fields when they are large. It is what is sent of a line refused for its size.
+ */
+function cutLine(line: string): string {
+  const entry = JSON.parse(line) as { message: string; fields?: unknown };
+  entry.message = entry.message.slice(0, LOG_KEPT_CHARS);
+  if (entry.fields !== undefined && Buffer.byteLength(JSON.stringify(entry.fields)) > 1024) {
+    entry.fields = { truncated: "These fields were too large to send, and were not kept." };
+  }
+  return JSON.stringify(entry);
+}
 
 /** Memory for a script that does not say, in MB. */
 const DEFAULT_MEMORY_MB = 512;
@@ -770,14 +789,26 @@ export class Worker {
     // given up, and then it is counted so the run can say so.
     // Each line is its JSON text, checked (`readFromRunner`): it waits as text, not as objects.
     const pending: string[] = [];
-    /** The size of a line in `pending`, in characters of its JSON text. */
-    const sizeOf = (line: string) => line.length;
+    /** The size of a line in `pending`, in bytes of its JSON text. */
+    const sizeOf = (line: string) => Buffer.byteLength(line);
     let pendingBytes = 0;
     let lost = 0;
+    /** Whether a send started because many lines wait is not done yet. */
+    let sendingEarly = false;
+    /** Whether the last send failed: then lines wait for the next heartbeat, not for the next line. */
+    let sendFailed = false;
     const keep = (line: string) => {
       pending.push(line);
       pendingBytes += sizeOf(line);
       bound();
+      // A script that writes many lines between heartbeats has them sent as they fill a request,
+      // so they do not wait past the limit and go.
+      if (!sendingEarly && !sendFailed && pendingBytes >= LOG_BATCH_BYTES) {
+        sendingEarly = true;
+        void flush().finally(() => {
+          sendingEarly = false;
+        });
+      }
     };
     const bound = () => {
       while (
@@ -789,6 +820,8 @@ export class Worker {
       }
     };
     let maxLines = LOG_BATCH;
+    /** A line sent again cut, after the control plane refused it whole. Refused again, it goes. */
+    let cut: string | undefined;
     const send = async () => {
       while (pending.length > 0) {
         // A part ends near the byte limit, and a line over it goes alone.
@@ -812,13 +845,18 @@ export class Worker {
           maxLines = LOG_BATCH;
         } catch (error) {
           // A line the control plane refuses for its size would be refused again for ever,
-          // and the lines behind it with it: parts are halved until the one line is found,
-          // which is dropped and counted. The rest go on.
+          // and the lines behind it with it: parts are halved until the one line is found.
+          // That line is sent again cut to what the control plane keeps, and only if that is
+          // refused too is it dropped and counted. The rest go on.
           if ((error as { status?: number }).status === 413) {
             if (entries.length > 1) {
               pending.unshift(...entries);
               pendingBytes += bytes;
               maxLines = Math.ceil(entries.length / 2);
+            } else if (entries[0] !== cut) {
+              cut = cutLine(entries[0] as string);
+              pending.unshift(cut);
+              pendingBytes += sizeOf(cut);
             } else {
               lost += 1;
             }
@@ -838,8 +876,10 @@ export class Worker {
         for (let attempt = 0; attempt < tries; attempt += 1) {
           try {
             await send();
+            sendFailed = false;
             return;
           } catch {
+            sendFailed = true;
             if (attempt + 1 < tries) await sleep(LOG_RETRY_MS * 2 ** attempt);
           }
         }

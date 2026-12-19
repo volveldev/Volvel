@@ -45,7 +45,7 @@ The worker does not write its own values into a script's text. It sends them in 
 
 The worker also limits how much one process can make it hold:
 
-- It keeps 4 MB of a log line's message. The runner sends no more.
+- It keeps 64 KB of a log line's message. The runner sends no more. (It was 4 MB at first: a line of that size, in its request, was over the control plane's 4 MB body limit for logs, and was lost.)
 - It keeps 5,000 log lines, and 16 MB of them, that wait to be sent. Past either limit, the oldest lines go first, and the run says how many it lost.
 - It has 16 calls of one process in progress at most (`CALLS_AT_ONCE`). With 16 in progress, it reads nothing more from that process until one ends. The process's next message waits in the pipe.
 

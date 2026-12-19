@@ -334,10 +334,35 @@ export const wideFields = {
   },
 };
 
-/** Writes six lines of 4 MB at once. */
+/**
+ * Writes 300 lines of 64 KB, about 20 MB, while its control plane takes no lines, then tells it
+ * to take them again.
+ */
 export const manyLong = {
   async execute(input, ctx) {
-    for (let i = 0; i < 6; i += 1) ctx.log.info(String(i) + "x".repeat(4 * 1024 * 1024 - 1));
+    for (let i = 0; i < 300; i += 1) ctx.log.info(String(i).padEnd(64 * 1024, "x"));
+    await ctx.events.publish("open-logs", {});
+    return { ok: true };
+  },
+};
+
+/** Writes a line of 5 MB, then one more. */
+export const fiveMb = {
+  async execute(input, ctx) {
+    ctx.log.info("huge:" + "y".repeat(5 * 1000 * 1000));
+    ctx.log.info("last");
+    return { ok: true };
+  },
+};
+
+/** Writes 5,000 lines of 8 KB, each with fields of almost 32 KB. */
+export const fullLines = {
+  async execute(input, ctx) {
+    const pad = "f".repeat(31_900);
+    for (let i = 0; i < 5000; i += 1) {
+      ctx.log.info(String(i).padEnd(8 * 1024, "m"), { pad });
+      if (i % 100 === 0) await new Promise((resolve) => setImmediate(resolve));
+    }
     return { ok: true };
   },
 };
@@ -501,7 +526,8 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
       return reply(response, 200, { cancelled: state.cancel.has(runId) });
     }
     if (path.endsWith("/logs")) {
-      if (raw.length > state.maxLogBody) return reply(response, 413, { detail: "Too large." });
+      if (Buffer.byteLength(raw) > state.maxLogBody)
+        return reply(response, 413, { detail: "Too large." });
       if (state.failLogs > 0) {
         state.failLogs -= 1;
         return reply(response, 503, { detail: "Not now." });
@@ -519,7 +545,10 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
       state.atOnce -= 1;
       return reply(response, 200, { value: "s3cret" });
     }
-    if (path.endsWith("/events")) return reply(response, 204);
+    if (path.endsWith("/events")) {
+      if (body.event === "open-logs") state.failLogs = 0;
+      return reply(response, 204);
+    }
     if ((path.endsWith("/complete") || path.endsWith("/fail")) && state.failReports > 0) {
       // A control plane whose database is away: it answers, and can record nothing.
       state.failReports -= 1;
@@ -540,6 +569,9 @@ async function platform(jobs: Asked[], failLogs = 0): Promise<Platform & { runId
   state.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return state;
 }
+
+/** The control plane's body limit for a request of log lines (`LOGS_BODY_LIMIT`). */
+const CONTROL_PLANE_LOGS_BODY_LIMIT = 4 * 1024 * 1024;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -610,11 +642,24 @@ describe("log lines of any size", () => {
     expect(state.requests.filter((one) => one.endsWith("/logs")).length).toBeGreaterThan(2);
   });
 
-  it("drops the one line a control plane refuses for its size, counts it, and sends the rest", async () => {
+  it("sends again, cut, the one line a control plane refuses for its size, and sends the rest", async () => {
     const state = await platform([
       { entry: "wide", input: { count: 20, size: 100, huge: 200_000 } },
     ]);
-    state.maxLogBody = 100_000;
+    state.maxLogBody = 40_000;
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]?.kind).toBe("complete");
+    expect(state.ended[0]?.body.logsLost).toBeUndefined();
+    expect(state.lines).toHaveLength(22);
+    expect(state.lines.find((line) => line.startsWith("huge:"))).toBe(`huge:${"y".repeat(7995)}`);
+    expect(state.lines.at(-1)).toBe("last");
+  });
+
+  it("drops the one line a control plane refuses even cut, counts it, and sends the rest", async () => {
+    const state = await platform([
+      { entry: "wide", input: { count: 20, size: 100, huge: 200_000 } },
+    ]);
+    state.maxLogBody = 5_000;
     await work(state, () => state.ended.length === 1);
     expect(state.ended[0]?.kind).toBe("complete");
     expect(state.ended[0]?.body.logsLost).toBe(1);
@@ -902,12 +947,16 @@ describe("whatever a script's process sends, its worker goes on", () => {
   });
 
   it("log lines that wait to be sent are kept to 16 MB, the oldest going first", async () => {
-    const state = await platform([{ entry: "manyLong" }]);
+    const state = await platform([{ entry: "manyLong" }], Number.POSITIVE_INFINITY);
     await work(state, () => state.ended.length === 1);
     expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
     const lost = state.ended[0]?.body.logsLost as number;
-    expect(lost).toBeGreaterThanOrEqual(3);
-    expect(state.lines.map((line) => line[0])).toEqual(["0", "1", "2", "3", "4", "5"].slice(lost));
+    // About 20 MB were written, and 16 MB of them wait.
+    expect(lost).toBeGreaterThanOrEqual(40);
+    expect(lost).toBeLessThan(70);
+    expect(state.lines.map((line) => Number.parseInt(line, 10))).toEqual(
+      Array.from({ length: 300 - lost }, (_, i) => lost + i),
+    );
   });
 
   it.skipIf(process.platform === "win32")(
@@ -938,13 +987,40 @@ describe("whatever a script's process sends, its worker goes on", () => {
     if (peakMb !== undefined) expect(peakMb).toBeLessThan(300);
   });
 
-  it("a log line's message is kept to 4 MB", async () => {
+  it("a log line's message is kept to 64 KB", async () => {
     const state = await platform([{ entry: "longLine" }]);
     await work(state, () => state.ended.length === 1);
     expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
     expect(state.lines).toHaveLength(1);
-    expect(Buffer.byteLength(state.lines[0] as string)).toBeLessThanOrEqual(4 * 1024 * 1024);
-    expect(Buffer.byteLength(state.lines[0] as string)).toBeGreaterThan(4 * 1024 * 1024 - 4);
+    expect(Buffer.byteLength(state.lines[0] as string)).toBeLessThanOrEqual(64 * 1024);
+    expect(Buffer.byteLength(state.lines[0] as string)).toBeGreaterThan(64 * 1024 - 4);
+  });
+
+  it("a line of 5 MB is kept, cut, by a control plane that takes 4 MiB a request", async () => {
+    const state = await platform([{ entry: "fiveMb" }]);
+    state.maxLogBody = CONTROL_PLANE_LOGS_BODY_LIMIT;
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    expect(state.ended[0]?.body.logsLost).toBeUndefined();
+    expect(state.lines).toHaveLength(2);
+    // At least what the control plane keeps of a message, and far less than was written.
+    expect(state.lines[0]?.startsWith("huge:yyy")).toBe(true);
+    expect((state.lines[0] as string).length).toBeGreaterThanOrEqual(8000);
+    expect((state.lines[0] as string).length).toBeLessThanOrEqual(64 * 1024);
+    expect(state.lines[1]).toBe("last");
+  });
+
+  it("5,000 lines of 8 KB, each with 32 KB of fields, all reach a control plane that takes 4 MiB a request", async () => {
+    const state = await platform([{ entry: "fullLines" }]);
+    state.maxLogBody = CONTROL_PLANE_LOGS_BODY_LIMIT;
+    await work(state, () => state.ended.length === 1);
+    expect(state.ended[0]).toMatchObject({ kind: "complete", body: { output: { ok: true } } });
+    expect(state.ended[0]?.body.logsLost).toBeUndefined();
+    expect(state.lines).toHaveLength(5000);
+    expect(state.lines.map((line) => Number.parseInt(line, 10))).toEqual(
+      Array.from({ length: 5000 }, (_, i) => i),
+    );
+    expect(state.fields.every((fields) => (fields.pad as string).length === 31_900)).toBe(true);
   });
 
   it("a log line whose fields JSON cannot hold keeps a note, and the run goes on", async () => {
