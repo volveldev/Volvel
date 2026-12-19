@@ -24,7 +24,7 @@ Each action on the **Configure** screens needs one permission, checked in the wo
 | Change the default failure alert | `workspace:write` |
 | See the settings of a workspace | `workspace:read` |
 | Rename a workspace, set its promotion target, time zone or run limit; pause or resume its triggers | `workspace:write` |
-| Clone a workspace | `workspace:write` in the tenant, `workspace:read` in the workspace copied; with rows and files also `data_all:read` and `file:read`; with **Safety** off also `secret:write`, `connection:write` and `data_source:write`, and `promotion:write` when the workspace copied is a production workspace |
+| Clone a workspace | `workspace:write` in the tenant, and `workspace:read` in the workspace copied. With rows and files, also `data_all:read` and `file:read`. With **Safety** off, also `secret:write`, `connection:write` and `data_source:write`. With **Safety** off and a production workspace copied, also `promotion:write` in that workspace. |
 | Delete a workspace | `workspace:write` |
 | Delete a production workspace | `workspace:write` and `workspace_production:write` |
 | Give or remove a role in a workspace | `binding:write` |

@@ -104,13 +104,13 @@ Where 200 or more runs are already queued in the workspace, a schedule skips tha
 
 ### When the clocks change
 
-A schedule reads its cron line on the clock of its time zone. When the clocks of the zone change, these rules apply:
+A schedule reads its cron line in the local time of its time zone. When the clocks of that zone change, these rules apply:
 
-- **The clocks go forward.** A time that the clock skips fires once, at the moment the clocks land. For example, `30 2 * * *` in `America/New_York` fires at 03:00 on the day the clocks go from 02:00 to 03:00.
-- **The clocks go back.** A time that the clock shows twice fires once, the first time. A line whose hour is `*` fires each real hour, so the repeated hour fires too. For example, `30 1 * * *` in `America/New_York` fires once on the day that 01:30 shows twice, but `30 * * * *` fires at both.
-- **Each next time is later than the last.** This is true in every zone, also in zones whose clocks change by 30 minutes or by 2 hours.
+- **The clocks go forward.** A time that the clocks skip fires once, at the time that the clocks jump to. For example, `30 2 * * *` in `America/New_York` fires at 03:00 on the day the clocks go from 02:00 to 03:00.
+- **The clocks go back.** A time that the clocks show twice fires once, the first time. A line whose hour is `*` fires every real hour, so it also fires in the repeated hour. For example, `30 1 * * *` in `America/New_York` fires once on the day that 01:30 shows twice, but `30 * * * *` fires at both.
+- **Each next time is later than the last.** This is true in every zone, including zones whose clocks change by 30 minutes or by 2 hours.
 
-`H` in a cron line stands for one value. Each schedule keeps the same value. A deploy checks the line with that value. If the scheduler does not find a schedule's next time, the run that is due starts. The trigger then shows the problem, and the other schedules fire as usual.
+`H` in a cron line stands for a value that Volvel picks for each schedule. The schedule keeps that value at each run and after each deploy. A deploy checks the line with that value. If the scheduler cannot work out a schedule's next time, the run that is due still starts. The trigger then shows the problem, and the other schedules fire as usual.
 
 ## States
 

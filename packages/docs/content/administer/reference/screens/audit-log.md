@@ -11,7 +11,7 @@ The **Audit log** lists every change in the tenant, and every request an operato
 
 How long entries are kept is on [Retention](retention). The strings an entry's action can have are in the generated [audit actions](../audit-actions).
 
-When an operator points the tenant's database location at another database, the log gets the entry `database_location.address_changed` (area **Database location**). Its **To** column names the location. Its details give the old and the new database and host, and the operator's reason. A new address of the same database leaves no entry here, because the tenant's tables stay where they are.
+If an operator points the tenant's database location at a different database, the log gets an entry `database_location.address_changed`, in the area **Database location**. The entry's **To** column names the location. Its details show the old and the new database and host, and the reason that the operator gave. A new address can reach the same database, such as by a new host name. Then the tenant's tables stay where they are, and the log gets no entry.
 
 ::screenshot{name=administer/sso-audit-filters alt="The Audit log with its search box, area, since and workspace lists, More filters open, and the entry details beside the list."}
 

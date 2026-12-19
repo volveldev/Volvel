@@ -20,9 +20,14 @@ The file is named `<slug>-<date>.tar`, for example `sso-wave-2026-11-23.tar`. It
 | **Run, flow and event history** | **Leave it out** (default) or **Include it**. "History can make the file much larger." |
 | **Export tenant** | Runs the export and downloads the file. It reads "Exporting…" and is disabled while it works, and while the passphrases are short or differ. |
 
-When the file is downloaded, a notice says: "The export was downloaded. API keys and worker credentials are never in an export: make new ones wherever the tenant goes." Under the form a paragraph says that the passphrase protects the tenant's secrets and members' passwords in the file. A member who also belongs to another tenant, or runs the instance, is exported without a password. Anyone who has the file can read the rest of the file, rows and files included. The paragraph then says: "A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value. Keep the file somewhere safe."
+When the file is downloaded, a notice says: "The export was downloaded. API keys and worker credentials are never in an export: make new ones wherever the tenant goes." A paragraph under the form says these things:
 
-The browser holds the whole file in memory before it saves it. For a large tenant, use the command line.
+- The passphrase protects the tenant's secrets and the members' passwords in the file.
+- A member who also belongs to another tenant, or who runs the instance, is exported without a password.
+- Anyone who has the file can read the rest of it, rows and files included.
+- A value that the tenant's own scripts and flows returned, passed between steps or wrote into a file is in the export as plain text, even if it is a secret. Volvel masks the secret where it shows the value.
+- Keep the file somewhere safe.
+- For a large tenant, use the command line: `volvel tenant export`. The browser holds the whole file in memory before it saves it.
 
 ## The command line
 

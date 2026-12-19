@@ -121,7 +121,7 @@ The switch holds for that chat, and stays on after a reload. Every new chat star
 | What it does | Ask first | Auto |
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
-| Saves a draft of something it builds, other than code | Card | Runs, with Undo |
+| Saves a draft of something it builds, except a script or a code model | Card | Runs, with Undo |
 | Saves a draft of a script or a code model, or changes a code model into another kind of model | Card | Card |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |

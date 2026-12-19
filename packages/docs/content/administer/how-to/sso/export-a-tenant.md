@@ -31,7 +31,7 @@ By the end you have a file with everything the tenant has, sealed where it must 
 VOLVEL_EXPORT_PASSPHRASE='a passphrase of at least 12 characters' volvel tenant export --tenant fernhill --out fernhill.tar --history
 ```
 
-When the file is whole, the command prints these lines. The full path of the file, its size and the speed are those of your export:
+When the file is complete, the command prints lines like these. The path, the size and the speed are those of your export:
 
 ```text
 Exported fernhill to /home/you/fernhill.tar (30.6 MB, 30.6 MB/s).
@@ -42,13 +42,15 @@ A tenant's own script or flow can return a value, pass it between steps or write
 Keep the file somewhere safe.
 ```
 
-Without `--history`, the second line is "Run, flow and event history is not in it. Add --history to include it." Use the command line for a large tenant, because the console's download is held in the browser's memory.
+Without `--history`, the second line is "Run, flow and event history is not in it. Add --history to include it." For a large tenant, use the command line. The console holds its download in the browser's memory.
 ::::
 :::
 
 ## What to do with the file
 
-The file as a whole is not encrypted. Only secrets and members' passwords are sealed by the passphrase. Anyone who has the file can read its rows, files, audit log and history. A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value. Keep the file somewhere access is controlled. See [Export format](../../reference/sso/export-format) for what is in it.
+The passphrase does not encrypt the whole file. It seals only the secrets and the members' passwords. Anyone who has the file can read its rows, files, audit log and history.
+
+This includes what the tenant's own scripts and flows gave back: a value that one returned or passed between steps, and a file that one wrote. If such a value is a secret, the export holds it as plain text. The console masks the secret where it shows the value, but the file is not masked. Keep the file in a place where you control who can open it. See [Export format](../../reference/sso/export-format) for what is in it.
 
 ## What it does not carry
 
