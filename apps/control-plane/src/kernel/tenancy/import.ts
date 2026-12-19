@@ -116,7 +116,7 @@ export function leftOutNote(people: string[], tables: ReadonlyMap<string, number
     directoryGroupPlaces,
     note:
       `${who} The import did not bring in their ${list}. ` +
-      "A person is tied to the provider again at their next sign-in through it, after its domain is proved here. A directory pushes them again.",
+      "Once the provider's domain is proved on this instance, each person is linked to the provider again when they next sign in through it. A directory pushes them again.",
   };
 }
 

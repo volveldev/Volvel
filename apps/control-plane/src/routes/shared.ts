@@ -159,7 +159,7 @@ export async function countPreview(kernel: Kernel, ctx: RequestContext): Promise
     throw new HttpError(
       429,
       "rate_limited",
-      `That is ${PREVIEWS_A_MINUTE} previews in a minute. Wait, then check again.`,
+      `You can preview at most ${PREVIEWS_A_MINUTE} deploys and promotions a minute. Wait, then check again.`,
       undefined,
       { "retry-after": String(Math.max(1, Math.ceil(ttl / 1000))) },
     );

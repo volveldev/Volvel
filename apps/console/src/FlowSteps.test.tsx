@@ -431,7 +431,7 @@ test("Header seeds a usual header name with no value yet, and a refused one is s
   expect(screen.getByText(/No headers/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Header" }));
   expect(saved.at(-1)).toEqual({ headers: { "content-type": "" } });
-  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/may not set/);
+  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/cannot set/);
   expect(COMMON_HEADERS).not.toContain("set-cookie");
 });
 

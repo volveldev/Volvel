@@ -265,8 +265,8 @@ export function responseHeaderAllowed(name: string, status = 200): boolean {
 /** Why a respond step may not set a header, for the build and the run to say alike. */
 export function responseHeaderRefusal(name: string): string {
   return name.toLowerCase() === RESPONSE_HEADER_REDIRECT
-    ? `a flow may set the header "${name}" only on a redirect, with a status from 300 to 399`
-    : `a flow may not set the header "${name}": it may set ${RESPONSE_HEADERS_ALLOWED.join(", ")}, location on a redirect, and x- headers of its own, but not the server's or those a proxy in front acts on`;
+    ? `a flow can set the header "${name}" only on a redirect, with a status from 300 to 399`
+    : `a flow cannot set the header "${name}": it can set ${RESPONSE_HEADERS_ALLOWED.join(", ")}, location on a redirect, and x- headers of its own. It cannot set the server's headers, or headers that a proxy in front of the instance acts on`;
 }
 
 export const OTHERWISE = "otherwise";

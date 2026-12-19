@@ -377,7 +377,7 @@ test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared 
   const panel = await newChat(page, `${where.console}/dashboards`);
   await ask(panel, "Make me a dashboard of the stock");
   await expect(cardOf(panel)).toContainText(
-    'Make a dashboard of yours, "Stock on hand", in sandbox, with 1 widget.',
+    'Create your dashboard "Stock on hand" in sandbox, with 1 widget.',
   );
   await expect(cardOf(panel)).toContainText("+ The assistant's dashboard");
   await panel.getByRole("button", { name: "Do it" }).click();
@@ -760,7 +760,7 @@ test("#531: an extract of the old records is drafted on a card that says the sou
   // Where its rows come from, then how they are written, before the diff (POLISH-010).
   const model = card.getByTestId("draft-model");
   await expect(model).toContainText(
-    "Copies the table visit of the data source old-records, read by a worker.",
+    "A worker copies the table visit from the data source old-records.",
   );
   await expect(model).toContainText(
     "Updates rows by visit_no. Reads rows newer than its newest changed_at, less 1 day. Not run yet.",
@@ -779,7 +779,7 @@ test("#531: an extract of the old records is drafted on a card that says the sou
   // A reload keeps the card as its record, with the link to the draft in its editor.
   await page.reload();
   await expect(cardOf(panel)).toContainText(
-    "Copies the table visit of the data source old-records",
+    "A worker copies the table visit from the data source old-records",
   );
   await remove(page, `${where.api}/drafts/${path}`);
   await page.context().close();

@@ -39,7 +39,7 @@ describe("the one type map, for a MySQL column", () => {
     // Sent as its text, every digit kept: the platform's cast refuses one past bigint's range.
     expect(mysqlTextSql(column, "`n`")).toBe("`n`");
     expect(sourceTypeLine("n", column, answer)).toBe(
-      "`n` is bigint unsigned, kept as an integer: a value past 9223372036854775807 is refused, with its row's key.",
+      "`n` is bigint unsigned, kept as an integer: a value above 9223372036854775807 is refused, and the refusal names its row's key.",
     );
   });
 

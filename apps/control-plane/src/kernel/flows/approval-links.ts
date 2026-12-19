@@ -164,7 +164,7 @@ export async function expireLinks(trx: Db | Trx, flowRunId: string, node: string
 function noLongerDecides() {
   const refused = forbidden("approval:write");
   refused.message =
-    "You may no longer decide this approval. Ask someone who may, or open the console.";
+    "You can no longer approve or reject this. Ask someone who can, or open the console.";
   return refused;
 }
 

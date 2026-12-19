@@ -324,7 +324,7 @@ export function locationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const moves = known !== undefined && before !== connectionString;
         if (moves && !signedInOperator(ctx.principal)) {
           throw forbiddenBecause(
-            `Changing the address of "${params.name}" is for an operator signed in to the console. An API key can register a location, change its description or remove it.`,
+            `Only an operator signed in to the console can change the address of "${params.name}". An API key can register a location, change its description or remove it.`,
           );
         }
         const tenantIds = moves

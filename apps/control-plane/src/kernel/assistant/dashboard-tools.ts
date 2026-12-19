@@ -267,7 +267,7 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
           base: { revision: null, create: true },
           body: { before: null, after: page as unknown as Record<string, unknown> },
         },
-        summary: `Make a dashboard of yours, "${literal(given)}", in \`${workspace.slug}\`, with ${widgetWords(count)}. It is yours alone until you share it.`,
+        summary: `Create your dashboard "${literal(given)}" in \`${workspace.slug}\`, with ${widgetWords(count)}. Only you see it until you share it.`,
       };
     }
     const current = await own(input);
@@ -308,7 +308,7 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
       summary:
         differs === 0
           ? `Save your dashboard "${literal(title)}" as it is: nothing in it changes.`
-          : `Save your dashboard "${literal(title)}": ${lines(differs)} changed.${renamed}${seen} A dashboard of yours keeps no earlier versions.`,
+          : `Save your dashboard "${literal(title)}": ${lines(differs)} changed.${renamed}${seen} Your dashboards keep no earlier versions.`,
     };
   };
 
@@ -344,7 +344,7 @@ function writeTools(kernel: Kernel, caller: Caller, workspace: WorkspaceRef): As
         );
         return {
           dashboard: { id, title: prepared.title, revision: 1, new: true },
-          said: "Made. It is yours alone until you share it.",
+          said: "Created. Only you see it until you share it.",
           link: dashboardLink(workspace, id),
         } as JSONValue;
       }
@@ -531,7 +531,7 @@ export async function undoDashboardSave(
     workspaceId: workspace.id,
   });
   const words =
-    "This dashboard was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there.";
+    "Someone saved this dashboard after the assistant did, and Undo would lose that work. Open the dashboard to change it.";
   const current = await ownDashboard(kernel, workspace, saved.id, me);
   if (current.revision !== saved.revision) throw conflict(words);
   if (proposal.base?.create) {

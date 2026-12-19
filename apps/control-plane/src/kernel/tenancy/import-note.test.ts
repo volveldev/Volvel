@@ -18,9 +18,9 @@ describe("what an import left out, in words", () => {
     expect(note?.note).toBe(
       "2 members already had an account on this instance: devi@fernhill.example and " +
         "rowan@fernhill.example. The import did not bring in their 2 single sign-on links, " +
-        "2 records that a directory pushed over SCIM and 3 places in pushed groups. A person is " +
-        "tied to the provider again at their next sign-in through it, after its domain is proved " +
-        "here. A directory pushes them again.",
+        "2 records that a directory pushed over SCIM and 3 places in pushed groups. Once the " +
+        "provider's domain is proved on this instance, each person is linked to the provider " +
+        "again when they next sign in through it. A directory pushes them again.",
     );
   });
 

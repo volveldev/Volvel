@@ -497,7 +497,7 @@ describe("other kinds", () => {
     waiting({
       tool: "save_my_dashboard",
       summary:
-        'Save your dashboard "Orders": 2 lines changed. A dashboard of yours keeps no earlier versions.',
+        'Save your dashboard "Orders": 2 lines changed. Your dashboards keep no earlier versions.',
       inputs: [{ name: "id", value: "d1" }],
       diff: {
         kind: "dashboard",
@@ -714,7 +714,7 @@ describe("other kinds", () => {
       await opened();
       const model = within(card()).getByTestId("draft-model");
       expect(model.textContent).toContain(
-        "Copies the table visit of the data source old-records, read by a worker.",
+        "A worker copies the table visit from the data source old-records.",
       );
       expect(model.textContent).toMatch(
         /Updates rows by visit_no\. Reads rows newer than its newest changed_at, less 1 day\. Not run yet\./,
@@ -743,7 +743,7 @@ describe("other kinds", () => {
       );
       // After where its rows come from.
       const model = within(card()).getByTestId("draft-model");
-      expect(model.textContent?.indexOf("Copies the table orders")).toBeLessThan(
+      expect(model.textContent?.indexOf("A worker copies the table orders")).toBeLessThan(
         model.textContent?.indexOf("placed_at") ?? 0,
       );
     });

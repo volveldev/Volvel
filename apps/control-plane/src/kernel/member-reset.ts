@@ -18,7 +18,7 @@ const gone = () =>
   new HttpError(
     410,
     "link_expired",
-    "This link was used, ran out or was ended. Ask the person who gave it to you for a new one.",
+    "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one.",
   );
 
 /**

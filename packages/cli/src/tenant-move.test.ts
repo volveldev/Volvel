@@ -147,7 +147,7 @@ describe("tenant export", () => {
     expect(done.out).toMatch(/Exported big to .*a\.tar \(0\.0 MB, /);
     // The closing lines say what "Export a tenant" says about values the tenant's own code gave.
     expect(done.out).toContain(
-      "The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.",
+      "the export holds it in plain text. Volvel masks secrets where it shows them, but not in the export.",
     );
     expect(done.out.split("\n").at(-1)).toBe("Keep the file somewhere safe.");
     expect((await readFile(file)).equals(ARCHIVE)).toBe(true);

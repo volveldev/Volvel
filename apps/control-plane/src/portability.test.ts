@@ -3015,8 +3015,8 @@ describe("sign-in links and pushed records, for accounts already here and for ne
       note:
         "bob@acme.example already had an account on this instance. The import did not bring in " +
         "their 1 single sign-on link, 1 record that a directory pushed over SCIM and 1 place in a " +
-        "pushed group. A person is tied to the provider again at their next sign-in through it, " +
-        "after its domain is proved here. A directory pushes them again.",
+        "pushed group. Once the provider's domain is proved on this instance, each person is linked " +
+        "to the provider again when they next sign in through it. A directory pushes them again.",
     };
     expect((entry.details as Any).leftOut).toEqual(leftOut);
     // The answer says the same, for the console and the command line.

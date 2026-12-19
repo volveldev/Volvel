@@ -892,8 +892,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           await settle(
             ran ? (ran.isError ? "failed" : "done") : "failed",
             ran
-              ? "It was done, but its answer cannot be shown: the secret values to hide in it could not be read. See what it did in the console."
-              : "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+              ? "It was done, but its answer is not shown, because Volvel could not read the secret values to hide in it. See what it did in the console."
+              : "It failed on the instance and was not done. An operator can see why in the instance's logs.",
           );
           throw error;
         } finally {

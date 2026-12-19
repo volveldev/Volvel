@@ -866,7 +866,7 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
             autoComplete="new-password"
             onChange={setPassphrase}
             error={tooShort ? "Use at least 12 characters." : undefined}
-            hint="At least 12 characters. The passphrase protects the tenant's secrets, and the password of each member who belongs to this tenant alone. Volvel does not keep the passphrase. Without it, nobody can read those secrets and passwords. Pass it on separately from the file."
+            hint="At least 12 characters. The passphrase protects the tenant's secrets, and the passwords of members who belong to no other tenant. Volvel does not keep the passphrase. Without it, nobody can read those secrets and passwords. Send it separately from the file."
           />
           <TextField
             label="Passphrase again"
@@ -907,13 +907,12 @@ export function TenantExport({ base, slug }: { base: string; slug: string }) {
           </div>
           <p className="m-0 text-body-sm text-ink-muted">
             The passphrase protects the tenant's secrets and members' passwords in the file. A
-            member who also belongs to another tenant, or runs the instance, is exported without a
-            password. Anyone who has the file can read the rest of the file, rows and files
-            included. A tenant's own script or flow can return a value, pass it between steps or
-            write it into a file. The export holds that value as given, in plain text, even if it is
-            a secret. Volvel masks the secret where it shows the value. Keep the file somewhere
-            safe. For a large tenant, use the command line instead:{" "}
-            <Code nowrap>{"volvel tenant export"}</Code>.
+            member who also belongs to another tenant, or who runs the instance, is exported without
+            a password. The passphrase does not protect the rest: anyone who has the file can read
+            its rows and files. If a script or flow returned a secret, passed it between steps or
+            wrote it into a file, the export holds it in plain text. Volvel masks secrets where it
+            shows them, but not in the export. Keep the file somewhere safe. For a large tenant, use
+            the command line instead: <Code nowrap>{"volvel tenant export"}</Code>.
           </p>
         </form>
       </Can>

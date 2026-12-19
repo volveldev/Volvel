@@ -136,7 +136,7 @@ export function readFromRunner(
         !isCount(message.messageBytes) ||
         message.messageBytes > bulk.length
       ) {
-        return { problem: "a log line that is not as the runner writes one" };
+        return { problem: "a log line that is not in the runner's format" };
       }
       const fields = fieldsText(bulk.subarray(message.messageBytes));
       const entry: Omit<LogEntry, "fields"> = {
@@ -161,7 +161,7 @@ export function readFromRunner(
         typeof message.path !== "string" ||
         "body" in message
       ) {
-        return { problem: "a call that is not as the runner writes one" };
+        return { problem: "a call that is not in the runner's format" };
       }
       return {
         t: "call",
@@ -173,13 +173,13 @@ export function readFromRunner(
     case "land": {
       const call = landingCall(message.call, bulk);
       if (!Number.isSafeInteger(message.id) || !call) {
-        return { problem: "a landing call that is not as the runner writes one" };
+        return { problem: "a landing call that is not in the runner's format" };
       }
       return { t: "land", id: message.id as number, call };
     }
     case "done":
       if ("output" in message || (message.over !== undefined && !isCount(message.over))) {
-        return { problem: "an output that is not as the runner writes one" };
+        return { problem: "an output that is not in the runner's format" };
       }
       return {
         t: "done",
@@ -194,7 +194,7 @@ export function readFromRunner(
         (error.stack !== undefined && typeof error.stack !== "string") ||
         "described" in error
       ) {
-        return { problem: "a failure that is not as the runner writes one" };
+        return { problem: "a failure that is not in the runner's format" };
       }
       // What a failed check read goes on to the control plane: more than is kept is left out.
       const described =

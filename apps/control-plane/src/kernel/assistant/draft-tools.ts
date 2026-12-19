@@ -595,7 +595,7 @@ function startWords(
   if (!enabled) return undefined;
   if (start.type === "webhook") {
     const verify = isRecord(start.verify) ? start.verify : undefined;
-    return `It opens a public address: whoever has it can call it to start ${what}.${verify ? ` Each request must be signed with the secret ${codeSpan(String(verify.secret))}.` : " Requests are not checked for a signature."}`;
+    return `It opens a public address. Anyone who has the address can call it to start ${what}.${verify ? ` Each request must be signed with the secret ${codeSpan(String(verify.secret))}.` : " Requests are not checked for a signature."}`;
   }
   if (start.type === "form") {
     return start.access === "signed_in"
@@ -921,7 +921,7 @@ export function makeDraftTools(
       )
     ) {
       throw badRequest(
-        `The change holds ${REDACTED} where \`${path}\` holds a value the assistant was shown masked, so it would replace that value with the mask. Give only the parts that change with \`changes\`, and leave out the masked parts. A value that is masked is for a person to change, in the editor.`,
+        `The change puts ${REDACTED} in \`${path}\`, where the assistant saw a masked value. Saving it would replace the real value with the mask. Give only the parts that change with \`changes\`, and leave out the masked parts. A person changes a masked value in the editor.`,
       );
     }
     const isNew = !draft && !resource;

@@ -575,7 +575,7 @@ const maskingUnavailable = () =>
   new HttpError(
     503,
     "busy",
-    "This could not be shown: the secret values to hide in it could not be read. Try again in a moment.",
+    "This is not shown, because Volvel could not read the secret values to hide in it. Try again in a moment.",
     undefined,
     { "retry-after": "5" },
   );

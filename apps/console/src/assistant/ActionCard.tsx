@@ -83,7 +83,7 @@ const codeList = (names: readonly string[]) => {
  */
 export function modelOriginWords(model: NonNullable<DraftProposal["model"]>): string | undefined {
   if (model.extract) {
-    return `Copies the table ${codeSpan(model.extract.table)} of the data source ${codeSpan(model.extract.source)}, read by a worker.`;
+    return `A worker copies the table ${codeSpan(model.extract.table)} from the data source ${codeSpan(model.extract.source)}.`;
   }
   if (model.code) {
     const uses = [
@@ -374,7 +374,7 @@ export function Made({
       : typeof content.shownTo === "string"
         ? `Shown to ${content.shownTo}.`
         : made.new
-          ? "Made. It is yours alone until you share it."
+          ? "Created. Only you see it until you share it."
           : "Saved.";
     return (
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta">

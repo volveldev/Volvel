@@ -480,9 +480,10 @@ export function callerKey(
   const lower = key.toLowerCase();
   const taken = KEY_PREFIXES.find((prefix) => lower.startsWith(prefix));
   if (taken) {
-    throw badRequest(`An idempotency key may not begin with "${taken}": Volvel keeps those.`, [
-      { path: "/idempotencyKey", message: `may not begin with "${taken}"` },
-    ]);
+    throw badRequest(
+      `An idempotency key cannot begin with "${taken}": Volvel reserves that prefix.`,
+      [{ path: "/idempotencyKey", message: `may not begin with "${taken}"` }],
+    );
   }
   return `${source}:${owner}:${key}`;
 }

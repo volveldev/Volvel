@@ -939,23 +939,23 @@ async function workApart(
 describe("whatever a script's process sends, its worker goes on", () => {
   /** What the runner never sends, by what is sent, and how the run it came from ends. */
   const cases = [
-    { send: "bigint", ends: "a log line that is not as the runner writes one" },
-    { send: "circular", ends: "a log line that is not as the runner writes one" },
+    { send: "bigint", ends: "a log line that is not in the runner's format" },
+    { send: "circular", ends: "a log line that is not in the runner's format" },
     { send: "deep", ends: "a message that could not be read" },
     { send: "unreadable", ends: "a message that could not be read" },
-    { send: "huge", ends: "a message of 4096.0 MB, and the most is 256 KB" },
+    { send: "huge", ends: "a message of 4096.0 MB, over the limit of 256 KB" },
     { send: "nothing", ends: "a message that does not say what it is" },
     { send: "unknown", ends: "a message of a kind its worker does not know" },
-    { send: "log", ends: "a log line that is not as the runner writes one" },
-    { send: "call", ends: "a call that is not as the runner writes one" },
-    { send: "land", ends: "a landing call that is not as the runner writes one" },
-    { send: "failed", ends: "a failure that is not as the runner writes one" },
-    { send: "dagFields", ends: "a log line that is not as the runner writes one" },
-    { send: "dagOutput", ends: "an output that is not as the runner writes one" },
-    { send: "dagDescribed", ends: "a failure that is not as the runner writes one" },
-    { send: "dagCommit", ends: "a landing call that is not as the runner writes one" },
-    { send: "longHead", ends: "a message of 257 KB, and the most is 256 KB" },
-    { send: "longBulk", ends: "a message of 37.0 MB, and the most is 36.0 MB" },
+    { send: "log", ends: "a log line that is not in the runner's format" },
+    { send: "call", ends: "a call that is not in the runner's format" },
+    { send: "land", ends: "a landing call that is not in the runner's format" },
+    { send: "failed", ends: "a failure that is not in the runner's format" },
+    { send: "dagFields", ends: "a log line that is not in the runner's format" },
+    { send: "dagOutput", ends: "an output that is not in the runner's format" },
+    { send: "dagDescribed", ends: "a failure that is not in the runner's format" },
+    { send: "dagCommit", ends: "a landing call that is not in the runner's format" },
+    { send: "longHead", ends: "a message of 257 KB, over the limit of 256 KB" },
+    { send: "longBulk", ends: "a message of 37.0 MB, over the limit of 36.0 MB" },
   ] as const;
 
   it.each(cases)(
@@ -978,7 +978,9 @@ describe("whatever a script's process sends, its worker goes on", () => {
       // What the message held was not built into objects: the worker holds what it held before.
       if (peakMb !== undefined) expect(peakMb).toBeLessThan(300);
       const message = (state.ended[0]?.body.error as { message?: string } | undefined)?.message;
-      expect(message).toBe(`Its worker stopped the script: its process sent ${one.ends}.`);
+      expect(message).toBe(
+        `The worker stopped the script, because the script's process sent ${one.ends}.`,
+      );
     },
   );
 
@@ -1139,7 +1141,7 @@ describe("whatever a script's process sends, its worker goes on", () => {
     expect(state.ended.map((ended) => ended.kind)).toEqual(["fail", "complete"]);
     expect(state.ended[0]?.body.error).toEqual({
       message:
-        "Its worker stopped the script: its process sent a failure that is not as the runner writes one.",
+        "The worker stopped the script, because the script's process sent a failure that is not in the runner's format.",
     });
   });
 });
@@ -1200,7 +1202,7 @@ describe("a script's call reaches only its own run", () => {
     expect(state.requests.filter((request) => request.includes(other))).toEqual([]);
     const answers = state.ended[0]?.body.output as { error?: string | null }[];
     for (const answer of answers.slice(0, 4)) {
-      expect(answer.error).toBe("This call is not open to a script.");
+      expect(answer.error).toBe("A script cannot make this call.");
     }
     for (const request of state.requests) {
       const path = request.split(" ")[1] as string;
@@ -1343,7 +1345,7 @@ describe("tasks", () => {
     expect(control.bodies[done]).toEqual({
       result: {
         entry: "typed",
-        answer: { t: "reply", id: 999, error: "This call is not open to a task." },
+        answer: { t: "reply", id: 999, error: "A task cannot make this call." },
       },
     });
     // Nothing but the bundle and the report was asked of the control plane.
@@ -1433,7 +1435,7 @@ describe("a standalone worker's files in the shared temp folder", () => {
     await symlink(real, linked);
     const control = await platform([]);
     const through = new Worker({ url: control.url, token: "wt-secret", cacheDir: linked });
-    await expect(through.run()).rejects.toThrow(/not a folder of this worker's own/);
+    await expect(through.run()).rejects.toThrow(/not a folder that belongs to this worker/);
     // Its default folder is new each time: one already there is refused.
     const worker = new Worker({ url: control.url, token: "wt-secret" });
     await symlink(real, join(tmpdir(), `volvel-worker-${worker.id}`));

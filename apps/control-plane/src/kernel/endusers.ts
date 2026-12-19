@@ -255,7 +255,7 @@ export async function proveWithToken(
     throw new HttpError(
       410,
       "link_expired",
-      "This link was used, ran out or was ended. Sign in to have a new one sent.",
+      "This link no longer works. It was used, it expired or it was canceled. Sign in to get a new one by email.",
     );
   }
   await markEndUserProved(trx, taken.end_user_id);
@@ -396,7 +396,7 @@ export async function setPasswordWithToken(
     throw new HttpError(
       410,
       "link_expired",
-      "This link was used, ran out or was ended. Ask for a new one.",
+      "This link no longer works. It was used, it expired or it was canceled. Ask for a new one.",
     );
   }
   const invited = await trx

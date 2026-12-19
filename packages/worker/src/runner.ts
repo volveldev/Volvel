@@ -119,7 +119,7 @@ function written(said: Said): [FromRunner, Uint8Array | undefined] {
       const bytes = Buffer.from(JSON.stringify(body));
       if (bytes.length > BULK_BYTES) {
         throw new Error(
-          `The body of this call is ${(bytes.length / 1024 / 1024).toFixed(1)} MB, and a script can send ${BULK_BYTES / 1024 / 1024} MB at most.`,
+          `This call sends ${(bytes.length / 1024 / 1024).toFixed(1)} MB. A script can send at most ${BULK_BYTES / 1024 / 1024} MB in one call.`,
         );
       }
       return [head, bytes];

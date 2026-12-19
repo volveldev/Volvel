@@ -66,6 +66,7 @@ const ICONS = {
 /** What Auto did, as it is said in the list: "Save a draft" is "Saved a draft". */
 const PAST: Record<string, string> = {
   Save: "Saved",
+  Create: "Created",
   Make: "Made",
   Run: "Ran",
   Start: "Started",

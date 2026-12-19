@@ -141,7 +141,7 @@ export async function endManagedSlot(kernel: Kernel, credentialId: string) {
 }
 
 /** The words a run or task gets when its worker ended before it. */
-const WORKER_ENDED = "Its worker stopped before this ended.";
+const WORKER_ENDED = "The worker that ran this stopped before it finished.";
 
 /** Fails every run and task that a worker of this credential holds: that worker has ended. */
 async function endWorkHeldBy(kernel: Kernel, credentialId: string) {

@@ -1036,7 +1036,7 @@ describe("draft_resource: any kind with a draft", () => {
     const id = await conversation("bea");
     const action = actionOf((await ask("bea", id, "a webhook that adds one")).events);
     expect(action.diff.reaches).toEqual([
-      "It opens a public address: whoever has it can call it to start the script `maths/add-one`. Requests are not checked for a signature.",
+      "It opens a public address. Anyone who has the address can call it to start the script `maths/add-one`. Requests are not checked for a signature.",
     ]);
     expect((await decide("bea", id, action.id)).status).toBe(200);
     const { result } = await resultOf(action.id);

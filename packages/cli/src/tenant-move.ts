@@ -264,7 +264,7 @@ export async function tenantExport(
     "The passphrase protects the tenant's secrets in the file. Anyone who has the file can read its rows, files and history.",
   );
   io.out(
-    "A tenant's own script or flow can return a value, pass it between steps or write it into a file. The export holds that value as given, in plain text, even if it is a secret. Volvel masks the secret where it shows the value.",
+    "If a script or flow returned a secret, passed it between steps or wrote it into a file, the export holds it in plain text. Volvel masks secrets where it shows them, but not in the export.",
   );
   io.out("Keep the file somewhere safe.");
 }

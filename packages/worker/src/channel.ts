@@ -107,7 +107,7 @@ export function openChannel<In, Out>(
     if ("length" in next) {
       const size = target.readUInt32BE(0);
       if (size > limits.headBytes) {
-        return `a message of ${sized(size)}, and the most is ${sized(limits.headBytes)}`;
+        return `a message of ${sized(size)}, over the limit of ${sized(limits.headBytes)}`;
       }
       expect(size, { head: true });
       return undefined;
@@ -125,10 +125,10 @@ export function openChannel<In, Out>(
         return deliver(message, undefined);
       }
       if (!Number.isSafeInteger(bulk) || (bulk as number) < 0) {
-        return "a message whose bulk is not a length";
+        return "a message with a size that is not a whole number";
       }
       if ((bulk as number) > limits.bulkBytes) {
-        return `a message of ${sized(bulk as number)}, and the most is ${sized(limits.bulkBytes)}`;
+        return `a message of ${sized(bulk as number)}, over the limit of ${sized(limits.bulkBytes)}`;
       }
       expect(bulk as number, { bulk: true, message });
       return undefined;

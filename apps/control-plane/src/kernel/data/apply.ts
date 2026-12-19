@@ -800,7 +800,7 @@ const ATTRIBUTE_NAME = new RegExp(ROW_RULE_ATTRIBUTE_PATTERN);
 function attributeName(name: unknown): string {
   if (typeof name !== "string" || !ATTRIBUTE_NAME.test(name)) {
     throw badRequest(
-      "A row rule compares a column with an attribute whose name is not a plain name: lowercase letters, digits and _, starting with a letter.",
+      "A row rule names an attribute that is not a plain name. Use lowercase letters, digits and _, and start with a letter.",
     );
   }
   return name;

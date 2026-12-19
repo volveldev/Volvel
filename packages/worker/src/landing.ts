@@ -444,19 +444,19 @@ export function httpLanding(options: {
    */
   const sessionPath = (session: unknown) => {
     if (typeof session !== "string" || !SESSION_ID.test(session)) {
-      throw new LandingError("A landing session is named by its id.");
+      throw new LandingError("Name the landing session by the id that opening it returned.");
     }
     return `/${session}`;
   };
   const chunkNumber = (sequence: unknown) => {
     if (!Number.isSafeInteger(sequence) || (sequence as number) < 1) {
-      throw new LandingError("A chunk is numbered 1, 2, 3, and on.");
+      throw new LandingError("Number the chunks 1, 2, 3 and so on.");
     }
     return sequence as number;
   };
   const rowNumber = (firstRow: unknown) => {
     if (!Number.isSafeInteger(firstRow) || (firstRow as number) < 1) {
-      throw new LandingError("A chunk's first row is numbered from 1.");
+      throw new LandingError("Number a chunk's first row from 1.");
     }
     return firstRow as number;
   };
@@ -562,7 +562,7 @@ export async function answerLanding(
         await transport.abort(call.session, call.reason);
         return { ok: true };
       default:
-        return { ok: false, message: "A landing call is open, chunk, commit or abort." };
+        return { ok: false, message: "A landing call is one of open, chunk, commit or abort." };
     }
   } catch (error) {
     const failed = error as LandingError;

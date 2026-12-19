@@ -33,6 +33,8 @@ export async function ownFolder(folder: string, fresh: boolean): Promise<void> {
     !found.isDirectory() ||
     (user !== undefined && found.uid !== user)
   ) {
-    throw new Error(`${folder} is not a folder of this worker's own, so no bundle is kept there.`);
+    throw new Error(
+      `${folder} is not a folder that belongs to this worker, so the worker keeps no bundle there.`,
+    );
   }
 }

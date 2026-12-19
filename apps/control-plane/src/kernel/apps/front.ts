@@ -2005,7 +2005,7 @@ const NOT_ALLOWED = {
 };
 const LINK_EXPIRED = (portal: string) => ({
   title: "This link no longer works",
-  text: "It was used, it ran out or it was ended. Ask for a new one.",
+  text: "It was used, it expired or it was canceled. Ask for a new one.",
   link: { href: `${portal}/sign-in`, label: "Sign in" },
 });
 const PROOF_EXPIRED = (portal: string) => ({

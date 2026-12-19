@@ -164,8 +164,8 @@ test("a schedule whose next time cannot be worked out fires its time, and does n
   expect(held.lastRefusal).toMatchObject({ reason: "error" });
   expect(held.lastRefusal.problem).toBe(
     '"61 * * * *" is not a usable cron expression: Constraint error, got value 61 expected ' +
-      "range 0-59. It does not fire again until it is deployed with a line the scheduler can " +
-      "work out.",
+      "range 0-59. It does not start again until you deploy it with a cron line the scheduler " +
+      "can calculate.",
   );
 
   expect(await tick("2027-03-30T00:00:00Z")).toBe("fired 0");

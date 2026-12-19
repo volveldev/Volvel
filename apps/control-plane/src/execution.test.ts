@@ -1968,7 +1968,7 @@ describe("managed workers", () => {
       expect(Date.now() - startedAt).toBeLessThan(5000);
       expect(ended).toMatchObject({
         status: "failed",
-        error: { message: "Its worker stopped before this ended." },
+        error: { message: "The worker that ran this stopped before it finished." },
       });
       // The slot is free: the next run gets a worker of its own, and succeeds.
       const next = await start("greet", { name: "After" });
@@ -2086,7 +2086,7 @@ describe("managed workers", () => {
       // The script tries no run again.
       expect(cut).toEqual({
         status: "failed",
-        error: { message: "Its worker stopped before this ended." },
+        error: { message: "The worker that ran this stopped before it finished." },
       });
       expect((await hosted.claim()).status).toBe(401);
       // Its slot is free: the next run of the tenant gets a worker of its own.
