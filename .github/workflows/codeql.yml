@@ -11,14 +11,10 @@ name: CodeQL
 on:
   push:
     branches: [main]
+  # Every pull request, docs-only ones too: a rule of main waits for CodeQL's results on the
+  # commit, and a skipped run would leave it waiting.
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - ".changeset/**"
-      - ".github/ISSUE_TEMPLATE/**"
-      - "*.md"
-      - "LICENSE"
   merge_group:
   schedule:
     - cron: "37 4 * * 1"
