@@ -843,6 +843,55 @@ describe("what an agent is told, and what it can rely on", () => {
     });
     expect((await flowOnce()).flowRunId).toBe(flowFirst.flowRunId);
   }, 60_000);
+
+  test("calls made at once with the same key all answer with the first run (#1031)", async () => {
+    const said: unknown[] = [];
+    for (let round = 0; round < 5; round += 1) {
+      const runs = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          careful
+            .callTool({
+              name: "run_orders__call_back",
+              arguments: { at: "2026-11-18T09:00:00Z", _idempotencyKey: `at-once-${round}` },
+            })
+            .then((one) => answer(one).runId, String),
+        ),
+      );
+      const flows = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          careful
+            .callTool({
+              name: "start_orders__escalate",
+              arguments: { order: "A-13", idempotencyKey: `at-once-${round}` },
+            })
+            .then((one) => answer(one).flowRunId, String),
+        ),
+      );
+      said.push([...new Set(runs)], [...new Set(flows)]);
+    }
+    const id = expect.stringMatching(/^[0-9a-f-]{36}$/);
+    expect(said).toEqual(Array.from({ length: 10 }, () => [id]));
+  }, 60_000);
+
+  test("a failure of the database is told in Volvel's words, not the database's (#1031)", async () => {
+    const queue = t.kernel.queue;
+    const enqueue = queue.enqueue;
+    const told: string[] = [];
+    for (const code of ["23505", "XX000"]) {
+      queue.enqueue = async () => {
+        throw Object.assign(new Error('unique constraint "run_key" of pgboss.job'), { code });
+      };
+      try {
+        const call = { name: "run_orders__call_back", arguments: { at: "2026-11-18T09:00:00Z" } };
+        told.push(await careful.callTool(call).then((one) => answer(one).error, String));
+      } finally {
+        queue.enqueue = enqueue;
+      }
+    }
+    expect(told[0]).toBe("That already exists.");
+    expect(told[1]).toContain("Something went wrong on the instance.");
+    expect(told.join()).not.toContain("constraint");
+  });
 });
 
 describe("a tool's schema, as an agent is given it", () => {

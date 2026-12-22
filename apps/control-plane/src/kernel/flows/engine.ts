@@ -25,6 +25,7 @@ import {
   alreadyEnded,
   announceCanceled,
   cancelRun,
+  heldKeys,
   MAX_TAGS,
   refuseUnstorable,
   sameStart,
@@ -198,9 +199,7 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
   let key = request.idempotencyKey ?? randomUUID();
   const formerFlows =
     request.idempotencyKey !== undefined && resource ? await formerPaths(trx, resource.id) : [];
-  for (const candidate of request.idempotencyKey === undefined
-    ? []
-    : [request.idempotencyKey, ...(request.keyIfTaken ? [request.keyIfTaken] : [])]) {
+  for await (const candidate of heldKeys(trx, request)) {
     key = candidate;
     const earlier = await trx
       .selectFrom("flow_run")
