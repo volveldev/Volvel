@@ -90,6 +90,23 @@ A fuzzer gives a parser many inputs that nobody wrote, and reports an input that
 - **The Fuzz workflow runs each harness for 10 minutes every Sunday** (`.github/workflows/fuzz.yml`). It keeps the corpus of each harness in the Actions cache for the next week. Anyone can read its log. Thus, the log names only the harness that failed. The workflow uploads the input that failed only after it seals it with the public key in the repository variable `FUZZ_FINDINGS_PUBLIC_KEY` (`scripts/fuzz/seal.mjs`).
 - **Report a failure that can matter to security privately**, as `SECURITY.md` says, not in an issue. Fix any other failure in a usual pull request, and add the input as a test case of the parser.
 
+### Property tests
+
+A property test checks a rule against many inputs that fast-check makes, such as "a resource that is written to a file and read again is the same". When an input breaks the rule, fast-check looks for the smallest input that still breaks it, and prints that one.
+
+- **A new format that Volvel writes and reads gets a property test.** The test writes a value, reads it, and writes it again. The value and the text must be the same. This applies to a file format, a message, and any text that Volvel parses and then prints.
+- **A property test is a file beside the module's tests, and its name ends in `.property.test.ts`.** Import `fc`, `runs` and `PROPERTY_TIMEOUT` from `@volvel/manifest/testing`, not from `fast-check`. That module sets the seed and prints a failure. It also makes resources, paths, schemas and text with difficult characters. Use what it makes before you write your own. `packages/sql/src/testing/queries.ts` makes SQL queries.
+- **CI tries the same inputs on each run.** The seed is fixed, and `runs(100)` tries 100 inputs. Keep each file under 5 seconds.
+- **Every night, CI tries 50 times as many inputs from a random seed** (the job **Property tests with a random seed** in `.github/workflows/ci.yml`).
+- **To repeat a failure, run the command that the failure prints.** It has the same seed and the same number of inputs:
+
+  ```sh
+  VOLVEL_PROPERTY_SEED=657 VOLVEL_PROPERTY_TIMES=50 pnpm vitest run packages/manifest/src/files.property.test.ts
+  ```
+
+  Before you commit a new property, run it with a large `VOLVEL_PROPERTY_TIMES` and a few seeds.
+- **Do not weaken a property to make it pass.** If it found a bug that you do not fix now, open an issue with the smallest input. Then add a skipped test for that input, with the issue's number in its name, and leave only that input out of the property. `packages/manifest/src/testing/known.ts` lists these for resource files. The pull request that fixes the bug removes both. If the bug can matter to security, report it privately, as `SECURITY.md` says, and write nothing about it in the test.
+
 ### Mutation testing
 
 Coverage says that a line ran. It does not say that a test fails when the line is wrong. Mutation testing checks that. [StrykerJS](https://stryker-mutator.io) makes small changes to the code: it changes `===` to `!==`, sets a condition to `true`, or removes a line. Each change is a *mutant*. Then it runs the tests against each mutant. A mutant that no test fails on *survives*: the tests let that mistake through.

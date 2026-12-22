@@ -949,9 +949,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # The property tests (CONTRIBUTING.md, "Property tests"), every night and when CI is started by
+  # hand: 50 times as many cases as in the unit tests, from a random seed. A failure prints the
+  # seed, the smallest case and the command that runs it again.
+  properties:
+    name: Property tests with a random seed
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Every property, 50 times as many cases
+        env:
+          VOLVEL_PROPERTY_TIMES: 50
+        run: |
+          export VOLVEL_PROPERTY_SEED="$(shuf -i 0-2147483647 -n 1)"
+          echo "VOLVEL_PROPERTY_SEED=${VOLVEL_PROPERTY_SEED} VOLVEL_PROPERTY_TIMES=${VOLVEL_PROPERTY_TIMES}"
+          pnpm vitest run .property.test.ts
+
   passed:
     name: CI passed
-    needs: [scope, static, unit, engines, docs-readers, image, e2e-image, browser]
+    needs: [scope, static, unit, engines, docs-readers, image, e2e-image, browser, properties]
     if: always()
     runs-on: ubuntu-latest
     permissions:
