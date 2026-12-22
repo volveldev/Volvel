@@ -1,8 +1,8 @@
 import { Database, sql } from "@volvel/db";
 import { createTestDatabase } from "@volvel/db/testing";
 import { createTestMssql, createTestMysql, sourceEngineMissing } from "@volvel/db/testing-sources";
+import { openSourceReader, type ServedSource } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openSourceReader, type ServedSource } from "./source.js";
 
 /**
  * A window read by a time without a zone, over the days the clocks change (#1019), in each kind of
