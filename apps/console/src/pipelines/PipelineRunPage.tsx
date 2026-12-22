@@ -193,7 +193,7 @@ function PipelineRunView({
           {failed.error?.message ?? run.error}
         </Notice>
       ) : run.error ? (
-        <Notice tone={run.status === "cancelled" ? "info" : "danger"}>{run.error}</Notice>
+        <Notice tone={run.status === "failed" ? "danger" : "info"}>{run.error}</Notice>
       ) : null}
       {/* A backfill's slices counted as they end (#530); drawn in the Slices view (#529). */}
       <BackfillProgress
@@ -905,6 +905,9 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
       );
     case "skipped":
       return <Notice tone="info">{message ?? "It is paused, so it was not run."}</Notice>;
+    case "succeeded":
+      // Its rows are there, and something about the run is not known, such as how many.
+      return message ? <Notice tone="attention">{message}</Notice> : null;
     case "cancelled":
       return (
         <Notice tone="info">
@@ -936,14 +939,15 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
             <Code wrap>
               {one.snapshot.source}.{one.snapshot.table}
             </Code>
-            . If none takes it within 10 minutes, the run fails and its table keeps the rows it had.
+            . A busy worker takes it when it is free. After 10 minutes with no worker connected, the
+            run fails, and its table keeps the rows it had.
           </Notice>
         );
       if (one.work?.status === "queued")
         return (
           <Notice tone="info">
-            Waiting for a worker of {poolWords(one.work.pool)} to take its code. With none in 10
-            minutes, it fails and says so.
+            Waiting for a worker of {poolWords(one.work.pool)} to take its code. A busy worker takes
+            it when it is free. After 10 minutes with no worker connected, the run fails.
           </Notice>
         );
       return (

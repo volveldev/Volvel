@@ -610,14 +610,31 @@ describe("an extract's run on the worker", () => {
         at: null,
         rows: null,
       });
-      // Its wait runs out.
+      const waitEnds = async () => {
+        await t.db
+          .updateTable("task")
+          .set({ expires_at: new Date(Date.now() - 1000) })
+          .where("subject", "=", waiting.id)
+          .execute();
+        await sweepTasks(t.kernel);
+        await runModelJobs(t.kernel);
+        const now = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
+        return runOf(now, "old_records_reader").status;
+      };
+      // Its wait runs out while a worker of the pool is there: busy, so the read waits for its turn.
       await t.db
-        .updateTable("task")
-        .set({ expires_at: new Date(Date.now() - 1000) })
-        .where("subject", "=", waiting.id)
+        .updateTable("worker")
+        .set({ last_seen_at: new Date() })
+        .where("tenant_id", "=", tenant)
         .execute();
-      await sweepTasks(t.kernel);
-      await runModelJobs(t.kernel);
+      expect(await waitEnds()).toBe("queued");
+      // And again, with none heard from.
+      await t.db
+        .updateTable("worker")
+        .set({ last_seen_at: new Date(Date.now() - 3_600_000) })
+        .where("tenant_id", "=", tenant)
+        .execute();
+      expect(await waitEnds()).toBe("failed");
       const ended = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
       expect(ended.pipelineRun.status).toBe("failed");
       expect(runOf(ended, "old_records_reader").error).toEqual({

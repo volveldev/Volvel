@@ -61,6 +61,7 @@ A model run's status is one of `waiting`, `queued`, `running`, `succeeded`, `fai
 - The write is decision 0012's: one transaction, on the model pool, with the tests inside it. When the run ends, its record is updated, the job is completed, and the pipeline run is moved on, in the platform database.
 - **A tenant with a dedicated database**: the write commits there, and the record in the platform database after it. So that a crash between the two cannot leave a run whose write is unknown, the write's transaction also inserts a row naming the model run in a small table beside the catalog, and the dead-letter path reads it to say whether the write was kept.
 - **Cancel** cancels the running statement (`pg_cancel_backend` of the connection running it, recorded on the model run), so its transaction rolls back. Waiting and queued runs are cancelled in place.
+  - *Amended 2026-12-22 (#1064).* A cancel can find no statement to stop: the connection is not recorded yet, or it is between two statements. So the run reads its pipeline run's status once its connection is recorded, and again as the last thing before the commit. After that the commit decides. A pipeline run whose model runs all succeeded ends `succeeded` even when it was canceled, and its error says that the cancel came too late.
 
 ### 4. Concurrency
 
