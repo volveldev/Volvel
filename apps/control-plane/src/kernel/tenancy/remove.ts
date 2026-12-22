@@ -28,7 +28,7 @@ import { deleteOwned, storedKeys } from "./tables.js";
  * deletion that answered 500. Waiting less than that, the deletion gives up first, and the route
  * tries it once more, then refuses it (`deletingOnce`).
  */
-export const DELETION_LOCK_WAIT_MS = 500;
+const DELETION_LOCK_WAIT_MS = 500;
 
 /** How long the route waits before it tries a deletion that met a write once more. */
 const AGAIN_AFTER_MS = 1000;

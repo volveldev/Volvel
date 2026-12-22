@@ -586,7 +586,11 @@ describe("trying a draft out", () => {
     expect(first.logs.map((line: Any) => line.message)).toContain("making rows");
     expect((await alice.get(`${ws()}/tables/shop/numbers`)).status).toBe(404);
     // Audited, with how it ended and how many rows, never the rows.
-    const audit = await alice.get(`/tenants/${tenant}/audit?action=model.previewed`);
+    // The entry is written just after the preview's end is, so it is waited for.
+    const audit = await until(
+      () => alice.get(`/tenants/${tenant}/audit?action=model.previewed`),
+      (read) => read.body.items.some((one: Any) => one.details.runId === first.runId),
+    );
     expect(audit.body.items[0].details).toMatchObject({
       model: "shop/numbers",
       runId: first.runId,
