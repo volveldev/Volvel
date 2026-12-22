@@ -492,6 +492,27 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
     expect((await drafts(id)).map((draft) => [draft.path, draft.key])).toEqual([["uno", "uno"]]);
   });
 
+  test("its title is the one it had: a text, none, or nothing said", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    await save(id, "two", { ...variable("2"), title: "Two" });
+    await save(id, "three", { ...variable("3"), title: "Three" });
+    await deployed(id);
+    await save(id, "one", { ...variable("1"), title: "The one" });
+    await save(id, "two", { ...variable("2"), title: null });
+    await save(id, "three", variable("33"));
+    for (const path of ["one", "two", "three"]) {
+      await alice.delete(`${ws(id)}/drafts/${path}`);
+      await restored(id, path);
+    }
+    await deployed(id);
+    expect((await rows(id)).map((row) => [row.path, row.title])).toEqual([
+      ["one", "The one"],
+      ["three", "Three"],
+      ["two", null],
+    ]);
+  });
+
   test("the history of a resource is its own, wherever it was, and not of what had its path", async () => {
     const id = await space();
     await save(id, "one", variable("1"));

@@ -45,7 +45,7 @@ export async function keyAt(
 
 /**
  * Makes a version from a draft's history the draft again, as it was (#1080): of the same resource,
- * at the path it had, so that a rename is a rename again; and still the repository's when it was a
+ * at the path it had, so that a rename is a rename again; with its title; and still the repository's when it was a
  * folder move's draft of a resource of the repository. What the draft holds now is kept in the
  * history in turn.
  */
@@ -93,6 +93,7 @@ export async function restoreDraft(
     ...(now === undefined ? { create: true } : {}),
     replace: true,
     hadKey: kept.key,
+    hadTitle: kept.title,
     renameDashboards: options.renameDashboards,
   });
   return draft;

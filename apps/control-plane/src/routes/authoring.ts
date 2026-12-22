@@ -1219,7 +1219,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Make an earlier version the draft again",
           description:
             "Saves it as the draft of the same resource, as any save does: what the draft held before " +
-            "is kept in the history in turn. It has the path it had, so a deleted " +
+            "is kept in the history in turn. It has the path and the title it had, so a deleted " +
             "draft of a rename is the rename again. Refused as `path_taken` when another resource " +
             "has that path now. Needs what saving the draft needs.",
           tags: ["authoring"],
