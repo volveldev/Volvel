@@ -954,7 +954,9 @@ function historyStatement(
     ...(given
       ? [
           `vx_all as materialized (${given.all})`,
-          `vx_m as materialized (select * from vx_all as vx_q where ${given.where})`,
+          // Read in place, so that the rows are held once; those that wait are counted beside it.
+          `vx_m as not materialized (select * from vx_all as vx_q where ${given.where})`,
+          `vx_waits as materialized (select 1 from vx_all as vx_q where not (${given.where}))`,
         ]
       : [`vx_m as materialized (${select})`]),
     `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} returning ${key.map((column) => t(column)).join(", ")})`,
@@ -982,9 +984,11 @@ function historyStatement(
   parts.push(
     `vx_open as (select vx_m.* from vx_m where not exists (select 1 from ${target} as vx_c where ${t(current, "vx_c")} and ${sameKey("vx_c")}) union all select vx_m.* from vx_m join vx_closed on ${key.map((column) => `vx_closed.${q(column.physical)} = ${m(column)}`).join(" and ")})`,
   );
-  const held = checks
-    .map((check) => `(select count(*) from ${check.slice(0, check.indexOf(" "))}) = 0`)
-    .join(" and ");
+  const held = [
+    ...checks.map((check) => `(select count(*) from ${check.slice(0, check.indexOf(" "))}) = 0`),
+    // Always so: a CTE that nothing reads is not run, and its rows would not be counted.
+    ...(given ? ["(select count(*) from vx_waits) >= 0"] : []),
+  ].join(" and ");
   // The changes dated at or before the version they would close, a few of them, read again once
   // the write is rolled back (decision 0020 §5).
   const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${t(from)} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)} order by ${t(from)} - ${time} desc limit ${SAMPLE}`;
@@ -1418,8 +1422,8 @@ function cteRows(node: PlanNode, name: string): number {
 function historyCounts(root: PlanNode): HistoryCounts {
   const of = (name: string) => Math.max(cteRows(root, name), 0);
   return {
-    given: of("vx_m"),
-    all: Math.max(of("vx_all"), of("vx_m")),
+    given: of("vx_m") + of("vx_all") - of("vx_waits"),
+    all: of("vx_m") + of("vx_all"),
     // The insert's own input: the rows of `vx_open` that held.
     opened: actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer")),
     // An `update … returning` plans as many rows as it changed.
@@ -1506,7 +1510,7 @@ async function historyRefusals(
  * versions they closed are current again, or a change dated now could not be placed. A merge
  * keeps them: its key finds each one again. Returns how many rows went.
  */
-async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ran) {
+async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ran, whole: boolean) {
   const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
   if (plan.mode === "replace") {
     if (plan.partition) {
@@ -1523,8 +1527,12 @@ async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ra
   const history = plan.history;
   if (history?.at !== by) return 0;
   const start = sql`${startOfRun(by)}::timestamptz`;
+  // No index holds `valid_from`, and one holds `by`. A version dated by `by` holds the value it
+  // began at: the write never changes a history's `at` in place. Only one written while `at` was
+  // another column can differ, and a read of every row, which scans the table anyway, finds it.
+  const indexed = whole ? sql`` : sql`and ${sql.id(by.physical)} >= ${startOfRun(by)}`;
   const gone = await sql`
-    delete from ${target} where ${sql.id(history.from.physical)} >= ${start}
+    delete from ${target} where ${sql.id(history.from.physical)} >= ${start} ${indexed}
   `.execute(trx);
   const count = Number(gone.numAffectedRows ?? 0);
   if (count > 0) {
@@ -1632,7 +1640,7 @@ async function write(
         await markPartitions(kernel, plan, ran.partitions);
       }
       let deleted = 0;
-      if (plan.by && plan.waits) deleted += await takeOutEarly(trx, plan, plan.by, ran);
+      if (plan.by && plan.waits) deleted += await takeOutEarly(trx, plan, plan.by, ran, !windowed);
       if (windowed?.remove) {
         // A replace by window: the rows of the window go, and the window's rows are written.
         const gone = await trx.executeQuery(CompiledQuery.raw(windowed.remove, bound));

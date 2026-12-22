@@ -11,7 +11,7 @@ One appointment dated a year ahead stopped an incremental model for good. The fi
 
 1. **Every read has the same upper bound**, when `by` is a time or a day: the run's start, excluded (for a day, tomorrow in UTC). An ordinary run had it. A first run, a full refresh, a slice of a backfill and an extract now have it too.
 2. **The highest value counts only rows whose time had come when they were written**: `by < updated_at`. A table that already holds rows to come goes on from the right place at its next run.
-3. **The rows to come that a table already holds**: a replace, and a history dated by `by`, take them out at their next run, and each comes back when its time does. A merge keeps them.
+3. **The rows to come that a table already holds**: a replace, and a history dated by `by`, take them out at their next run, and each comes back when its time does. A merge keeps them until a full refresh.
 4. **An integer has no now.** Nothing waits, and the highest integer is where the next run starts, as before.
 
 ## What it changes in decision 0019
@@ -66,12 +66,14 @@ They were written by a release before 0.15, or before the model read by `by`.
 | replace | They are deleted, in the run's transaction, and counted in its deleted rows. The records of partitions that are still to come go with them | The window reads them from the inputs and writes them once |
 | history, with `at` the same column as `by` | Their versions are deleted: they have not begun. A version that one of them closed is current again. Left in, they would fail the run of any key that changes now, as a change dated before its current version (decision 0020 §5) | The window opens the version, from its own date |
 | history, otherwise | They stay. Their versions began when a run saw them | Read again by the window, and changed or left by key |
-| merge | They stay: their key finds each again, and a row moved to a day that has come is updated in place | Read again by the window, and updated or left by key |
+| merge | They stay: their key finds each again, and a row moved to a day that has come is updated in place. A full refresh writes as a replace, and takes them out | Read again by the window, and updated or left by key |
 | append | Append is refused with `incremental`, so no window reads a row a second time. A model that is not incremental writes every row at every run, rows to come too, as it did | Nothing to do |
 
 A replace and a history lose a row for good only if the inputs no longer give it when its time comes, and then it never became true.
 
-**A full refresh of a history** closes the keys the SELECT no longer gives. A key whose row is waiting is still given, so it is not closed. The SELECT is still read once: `vx_all` holds every row, the write takes the rows whose time has come, and only a key in no row of `vx_all` is gone. `MODEL_ROWS_MOST` counts `vx_all`.
+**Versions to come are found by the index on `by`.** No index holds `valid_from`, and the search runs at every run, so a window looks for `valid_from >= now()` and `by >= now()`. That misses no version written while `by` dated the history: a version begins at the value of its `at`, and the write never changes `at` in place. A row corrected in the input to a day that has come still has its old version, with the old date in both columns. That version goes, and the corrected row opens its own. The two columns can differ only for a version written while `at` was another column. An ordinary run keeps such a version, and a change to its key is refused as dated early. A first run and a full refresh look at `valid_from` alone, and take it out.
+
+**A full refresh of a history** closes the keys the SELECT no longer gives. A key whose row is waiting is still given, so it is not closed. The SELECT is still read once and held once: `vx_all` holds every row, the write takes from it the rows whose time has come, and only a key in no row of `vx_all` is gone. `MODEL_ROWS_MOST` counts `vx_all`.
 
 ## An extract
 

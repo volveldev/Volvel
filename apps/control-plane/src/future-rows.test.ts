@@ -271,6 +271,78 @@ describe.each(MODES)("a row in the future, %s", (mode) => {
   });
 });
 
+describe("a history's versions to come", () => {
+  const versions = async (path: string) =>
+    (await rowsOf(path, "valid_from")).map((one) => ({
+      ref: one.ref,
+      amount: one.amount,
+      from: one.valid_from,
+      current: one.is_current,
+    }));
+  const corrected = async (note: string, ref: string, set: string) =>
+    sql
+      .raw(
+        `update ${await physicalOf("events")} set ${set} where note = '${note}' and ref = '${ref}'`,
+      )
+      .execute(t.db);
+
+  test("go when the row was corrected since to a time that has come, with or without another change", async () => {
+    const note = "corrected";
+    const path = "corrected/history";
+    const [old, soon] = [minutes(-60), minutes(-5)];
+    await insert([
+      { ref: "old", amount: 1, happened: old, note },
+      { ref: "dated", amount: 1, happened: minutes(300 * DAY), note },
+      { ref: "both", amount: 1, happened: minutes(300 * DAY), note },
+    ]);
+    await deploy([model(path, note, "history", false)]);
+    expect((await run(path)).status).toBe("succeeded");
+    await corrected(note, "dated", `happened = '${soon}'`);
+    // A run between, by the write as it was: only the date differs, so the version is left as it is.
+    expect((await run(path)).status).toBe("succeeded");
+    await corrected(note, "both", `happened = '${soon}', amount = 2`);
+
+    await deploy([model(path, note, "history")]);
+    const next = await run(path);
+    expect(next, JSON.stringify(next.error)).toMatchObject({
+      status: "succeeded",
+      rows_deleted: "2",
+    });
+    expect(new Set(await versions(path))).toEqual(
+      new Set([
+        { ref: "old", amount: 1, from: old, current: true },
+        { ref: "dated", amount: 1, from: soon, current: true },
+        { ref: "both", amount: 2, from: soon, current: true },
+      ]),
+    );
+  });
+
+  test("dated by another column before are taken out by a full refresh", async () => {
+    const note = "redated";
+    const path = "redated/history";
+    const happened = minutes(-60);
+    await insert([{ ref: "one", amount: 1, happened, day: day(300), note }]);
+    const by = (at: "day" | "happened") =>
+      manifest("model", path, {
+        sql: `select ref, amount, happened, day from events where note = '${note}'`,
+        writeMode: "history",
+        mergeKey: ["ref"],
+        history: { at, track: ["amount"] },
+        incremental: { by: "happened", lookback: "1 day" },
+      });
+    await deploy([by("day")]);
+    expect((await run(path)).status).toBe("succeeded");
+    await deploy([by("happened")]);
+    await corrected(note, "one", "amount = 2");
+    // A window looks where the index does. It refuses the change, and loses nothing.
+    expect(await run(path)).toMatchObject({ status: "failed", error: { code: "dated_early" } });
+    await started(path, { full: true });
+    expect(await versions(path)).toEqual([
+      { ref: "one", amount: 2, from: happened, current: true },
+    ]);
+  });
+});
+
 describe("what a next run starts from", () => {
   test("a merge that leaves a held row as it is still moves on, and does not read more each time", async () => {
     const note = "same";
