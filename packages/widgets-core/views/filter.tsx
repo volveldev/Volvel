@@ -181,36 +181,52 @@ const inField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
+/** A filter's value as its box shows it. */
+const shownAs = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+
 /**
  * Typed text, handed on a moment after the typing rests, or at once on Enter. A search box
  * is the same with a clear button, Esc to clear, and `/` to reach the first one on the page.
  */
 function TypedControl({ filter, label, value, onChange }: Control) {
   const search = filter.type === "search";
-  const shown = value === null || value === undefined ? "" : String(value);
+  const shown = shownAs(value);
   const [typed, setTyped] = useState(shown);
   const handing = useRef(onChange);
   handing.current = onChange;
   const box = useRef<HTMLDivElement>(null);
-  // A value that comes in from outside, such as Clear, replaces what was typed.
-  useEffect(() => setTyped(shown), [shown]);
+  // What this box last handed on, as the page then shows it.
+  const handed = useRef(shown);
+  // A value that comes in from outside, such as Clear, replaces what was typed. One that came from
+  // here does not: "1.0" on the way to 1.05 is 1, and is not rewritten as it.
+  useEffect(() => {
+    if (shown !== handed.current) setTyped(shown);
+    handed.current = shown;
+  }, [shown]);
   const numeric = filter.type === "number";
   // With nothing typed a search goes back to how it starts, a text filter says "no narrowing".
   const empty = filter.default === undefined && search ? undefined : null;
-  const hand = useCallback(
+  const read = useCallback(
     (text: string) => {
-      const number = Number(text);
-      if (text.trim() === "") handing.current(empty);
-      else if (numeric) handing.current(Number.isFinite(number) ? number : null);
-      else handing.current(text);
+      if (text.trim() === "") return empty;
+      if (!numeric) return text;
+      return Number.isFinite(Number(text)) ? Number(text) : null;
     },
     [numeric, empty],
   );
+  const hand = useCallback(
+    (text: string) => {
+      const value = read(text);
+      handed.current = shownAs(value);
+      handing.current(value);
+    },
+    [read],
+  );
   useEffect(() => {
-    if (typed === shown) return;
+    if (shownAs(read(typed)) === shown) return;
     const wait = setTimeout(() => hand(typed), TYPING_PAUSE);
     return () => clearTimeout(wait);
-  }, [typed, shown, hand]);
+  }, [typed, shown, read, hand]);
   // `/` reaches the first search box on the page, as it does a list's search box in the console.
   useEffect(() => {
     if (!search) return;
