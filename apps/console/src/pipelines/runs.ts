@@ -217,7 +217,7 @@ export function askedFor(
 
 /** What cancelling a pipeline run does, said before it is done. */
 export const CANCEL_PIPELINE_RUN =
-  "Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.";
+  "Models still waiting do not run. One that is running is stopped, and its table keeps the rows it had, unless its new rows are already being saved.";
 
 /** A model run's statuses that end it. */
 export const MODEL_RUN_ENDED: readonly string[] = [

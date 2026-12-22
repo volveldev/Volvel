@@ -1733,7 +1733,7 @@ async function tellOfAsking(kernel: Kernel, now: Date) {
       and (error->>'since')::timestamptz <= ${new Date(now.getTime() - ASKING_ALERT_MS)}
     returning pipeline_run_id, model_path, error->>'message' as message
   `.execute(kernel.db);
-  const { alertNoAnswer } = await import("./execution/alerts.js");
+  const { alertPipelineFailure } = await import("./execution/alerts.js");
   for (const one of told.rows) {
     const run = await kernel.db
       .selectFrom("pipeline_run")
@@ -1741,7 +1741,8 @@ async function tellOfAsking(kernel: Kernel, now: Date) {
       .where("id", "=", one.pipeline_run_id)
       .executeTakeFirst();
     if (!run) continue;
-    await alertNoAnswer(kernel, run, `"${one.model_path}": ${one.message}`).catch((error) =>
+    const message = `"${one.model_path}": ${one.message}`;
+    await alertPipelineFailure(kernel, { ...run, error: { message } }, true).catch((error) =>
       kernel.log.error({ err: error }, "an alert could not be sent"),
     );
   }
