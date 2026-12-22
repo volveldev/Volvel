@@ -328,6 +328,36 @@ async function copyRows(
 }
 
 /** Does the copying, in the caller's transaction. */
+/**
+ * Refuses a clone whose maker may not make the roles and bindings it would bring, before anything
+ * is copied: the copying asks the same again, but by then an empty workspace is left behind
+ * (#928). Called inside the transaction that made `target`, so a refusal takes that back too.
+ */
+export async function requireToCloneAccess(
+  trx: Trx,
+  by: Actor["principal"],
+  source: { id: string },
+  target: { id: string; tenantId: string },
+): Promise<void> {
+  const held = await trx
+    .selectFrom("resource")
+    .select(["path", "kind", "body"])
+    .where("workspace_id", "=", source.id)
+    .where("kind", "in", ["role", "binding"])
+    .orderBy("path")
+    .execute();
+  await requireToChangeAccessByDeploy(
+    trx,
+    by,
+    target,
+    held.flatMap(({ path, kind, body }) =>
+      isAccessKind(kind) ? [{ kind, path, body, change: "added" as const }] : [],
+    ),
+    (first, permission) =>
+      `This workspace has the ${first.kind} ${first.path}, and a copy of the workspace gets it too. To make a ${first.kind} in a new workspace, you need ${permission} in the whole tenant, which you do not have. Ask someone who has it to clone the workspace.`,
+  );
+}
+
 async function copyWorkspace(
   kernel: Kernel,
   trx: Trx,

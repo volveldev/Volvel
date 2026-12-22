@@ -597,13 +597,14 @@ describe("the other ways a bundle or an access change comes to be the one that h
     ]);
     const quin = await person("quin", [{ roleId: cloner }]);
     const asked = await quin.client.post(`${ws()}/clones`, { slug: "dev-copy", name: "Dev copy" });
-    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-    let done = asked;
-    for (let i = 0; i < 100 && ["queued", "running"].includes(done.body.status); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      done = await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`);
-    }
-    expect(done.body.status, JSON.stringify(done.body)).toBe("failed");
-    expect(done.body.error).toContain("role:write");
+    // It is refused before anything is made, and says which permission is missing (#928).
+    expect(asked.status, JSON.stringify(asked.body)).toBe(403);
+    expect(asked.body.detail).toContain("role:write");
+    expect(asked.body.detail).toContain("copy");
+    expect(asked.body.detail).not.toContain("deploy");
+    const listed = await alice.get(`/tenants/${tenant}/workspaces`);
+    expect(listed.body.items.map((one: { slug: string }) => one.slug)).not.toContain("dev-copy");
+    const clones = await alice.get(`/tenants/${tenant}/workspace-clones`);
+    expect(JSON.stringify(clones.body)).not.toContain("dev-copy");
   });
 });

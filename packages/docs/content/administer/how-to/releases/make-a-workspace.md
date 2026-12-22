@@ -41,12 +41,12 @@ A common shape is a dev workspace that promotes to a production workspace. A sec
 1. Open the workspace, then **Configure**, **Workspace settings**, and press **Clone workspace**.
 2. Give the copy a **Name** and a **Slug**.
 3. Choose **Rows and files**: **Leave them behind: empty tables**, or **Copy them**. Copying also needs `data_all:read` and `file:read`.
-4. Leave **Safety** **On**, so that the copy gets no connections, data sources, group members or secret values. If you turn it **Off**, the copy gets them, with their credentials and passwords, and the audit log records it. **Off** needs `secret:write`, `connection:write` and `data_source:write`. If you copy a production workspace with **Safety** off, you also need `promotion:write` in that workspace.
+4. Leave **Safety** **On**, so that the copy gets no connections, data sources, group members or secret values. If you turn it **Off**, the copy gets them, with their credentials and passwords, and the audit log records it. **Off** needs `secret:write`, `connection:write` and `data_source:write`. If you copy a production workspace with **Safety** off, you also need `promotion:write` in that workspace. If you do not have one of these permissions, **Off** is gray and the text under the field names it.
 5. Press **Clone workspace**, and wait for "Copied N resources, N rows in N tables and N files."
 6. Press **Open the copy**.
 :::
 
-With **Safety** on, the sheet adds that the copy has no connections, data sources or secret values and cannot reach a real system until you set it up. With **Safety** off and something to copy, it says the connections, data sources, group members and secrets were copied and the copy can reach the same systems as the original.
+With **Safety** on, the sheet adds that the copy has no connections, data sources, group members or secrets, and cannot reach a real system until you set it up. With **Safety** off and something to copy, it says the connections, data sources, group members and secrets were copied and the copy can reach the same systems as the original.
 
 The copy is a dev workspace that promotes to the workspace it was made from, and its triggers start paused. A connection that signs in with OAuth is not signed in, even with Safety off: connect it again.
 
@@ -72,4 +72,5 @@ The Workspaces list shows the new workspace, with its type and what it promotes 
 - **"N runs, N flow runs and N model runs are still in progress."** Pause the triggers, let them finish or cancel them, then try again.
 - **Deleting a production workspace is refused** with "This needs the workspace_production:write permission. …". It needs `workspace_production:write`, which no role holds until it is added to one by name. An administrator does not have it either.
 - **"Waiting for another clone to finish copying."** One clone copies rows at a time. It gives up after an hour.
-- **"The clone failed, and nothing was copied."** The next sentence gives the reason. When the copy starts, Volvel checks your permissions again. If someone removed one of them while the clone waited, the clone stops and names that permission. If the reason is "An unexpected error stopped it", the instance's log has the details. Delete the empty workspace, and clone again.
+- **"The clone failed, and nothing was copied."** The next sentence gives the reason. When the copy starts, Volvel checks your permissions again. If someone removed one of them while the clone waited, the clone stops and names that permission. If the reason is "An unexpected error stopped it", the instance's log has the details. Select **its settings** in the message to delete the empty workspace, then clone again.
+- **"This workspace has the role …, and a copy of the workspace gets it too."** A copy also gets the roles and bindings of the workspace. To make them in a new workspace, you need `role:write` and `binding:write` in the tenant. Volvel refuses the clone before it makes a workspace. Ask someone who has these permissions to clone it.

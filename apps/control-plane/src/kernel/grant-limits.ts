@@ -140,13 +140,15 @@ export async function requireToGiveByResources(
  * added, changed or removed, and `binding:write` for a binding, as the workspace holds them.
  * A deploy that leaves roles and bindings as they are needs neither, so code ships every day
  * by an account that may only deploy. What it adds or changes is also held to "nobody gives
- * what they do not hold". Throws 403 naming the resource and the permission.
+ * what they do not hold". Throws 403 naming the resource and the permission. `says` words the
+ * refusal for something that is not a deploy to whoever reads it, such as a clone.
  */
 export async function requireToChangeAccessByDeploy(
   db: Db | Trx,
   by: Principal,
   workspace: { id: string; tenantId: string },
   changes: readonly (AccessResourceChange & { change: "added" | "changed" | "removed" })[],
+  says?: (first: AccessResourceChange, permission: string) => string,
 ): Promise<void> {
   if (by.type === "system" || changes.length === 0) return;
   for (const kind of ["role", "binding"] as const) {
@@ -159,7 +161,8 @@ export async function requireToChangeAccessByDeploy(
     });
     if (!decision.allowed) {
       throw forbiddenBecause(
-        `This deploy ${first.change === "added" ? "adds" : first.change === "removed" ? "removes" : "changes"} the ${kind} ${first.path}, which changes who holds what in this workspace. That needs ${permission}, which you do not hold here. Deploy it as someone who may, or leave roles and bindings as they are.`,
+        says?.(first, permission) ??
+          `This deploy ${first.change === "added" ? "adds" : first.change === "removed" ? "removes" : "changes"} the ${kind} ${first.path}, which changes who holds what in this workspace. That needs ${permission}, which you do not hold here. Deploy it as someone who may, or leave roles and bindings as they are.`,
       );
     }
   }

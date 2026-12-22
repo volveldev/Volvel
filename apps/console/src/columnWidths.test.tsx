@@ -6,6 +6,7 @@ import {
   drawnWidths,
   longestWord,
   MIN_COLUMN,
+  naturalWidth,
   ResetWidthsHost,
   ResetWidthsSlot,
   STEP,
@@ -377,6 +378,49 @@ test("a column that holds only a row's actions is as wide as they are, with no h
   rects.mockRestore();
 });
 
+describe("a table of facts whose headings do not fit side by side (#930)", () => {
+  const NAMES = ["code", "name", "email", "phone", "home_clinic", "notes"];
+  const facts = (variant: "static" | "interactive") => (
+    <DataTable<Record<string, string>>
+      label="Rows this person would see"
+      variant={variant}
+      columns={NAMES.map((name) => ({
+        header: name,
+        truncate: true,
+        cell: (row) => row[name] ?? "",
+      }))}
+      rows={[{ id: "a", email: "georgia.lewis@example.net", home_clinic: "Northside" }]}
+      rowKey={(row) => row.id as string}
+      empty={{ title: "None" }}
+    />
+  );
+  const phone = () =>
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 356);
+
+  test("each heading keeps its room, and the table scrolls sideways in its box", () => {
+    const width = phone();
+    render(facts("static"));
+    const set = NAMES.map((name) => Number.parseFloat(heading(name).style.width));
+    // Where nothing can measure a text, each character is 7 px, and a heading has 8 to spare.
+    expect(set.every((one, index) => one >= (NAMES[index] as string).length * 7 + 8)).toBe(true);
+    expect(set.reduce((sum, one) => sum + one, 0)).toBeGreaterThan(356);
+    width.mockRestore();
+  });
+
+  test("a list whose rows open an inspector shares the row, as before", () => {
+    const width = phone();
+    render(facts("interactive"));
+    expect(NAMES.map((name) => heading(name).style.width)).toEqual(NAMES.map(() => ""));
+    width.mockRestore();
+  });
+
+  test("a value that is cut stays on one line: it is given no place to break", () => {
+    render(facts("static"));
+    const cell = screen.getByText("georgia.lewis@example.net");
+    expect(cell.querySelector("wbr")).toBeNull();
+  });
+});
+
 describe("drawn widths", () => {
   test("each edge stays within half a pixel, and the widths add up to no more than was drawn", () => {
     const cell = (left: number, width: number) => {
@@ -454,6 +498,38 @@ describe("default widths by content", () => {
         ),
       ]),
     ).toBe(6 * 7 + 18);
+    document.body.replaceChildren();
+  });
+
+  test("a folder list's cells are measured too: their wrapper draws no box of its own (#930)", () => {
+    const visible = vi
+      .spyOn(Element.prototype, "checkVisibility")
+      // As a browser answers: an element with no box is not visible, `display: contents` included.
+      .mockImplementation(function (this: Element) {
+        if (getComputedStyle(this).display === "contents") return false;
+        for (let at: Element | null = this; at; at = at.parentElement)
+          if (getComputedStyle(at).display === "none") return false;
+        return true;
+      });
+    const cell = (html: string) => {
+      const td = document.createElement("td");
+      td.innerHTML = `<div style="display: contents"><div style="display: contents">${html}</div></div>`;
+      document.body.append(td);
+      return td;
+    };
+    expect(longestWord([cell("Password stored")])).toBe(8 * 7);
+    expect(naturalWidth([cell("Password stored")])).toBe(15 * 7 + 16);
+    expect(longestWord([cell('a <span style="display: none">hiddenword</span>')])).toBe(7);
+    visible.mockRestore();
+    document.body.replaceChildren();
+  });
+
+  test("the words under a state are kept whole, and do not ask for a line of their own (#930)", () => {
+    const td = document.createElement("td");
+    td.innerHTML = 'Failed <span data-detail="">authentication was refused</span>';
+    document.body.append(td);
+    expect(longestWord([td])).toBe(14 * 7);
+    expect(naturalWidth([td])).toBe(6 * 7 + 16);
     document.body.replaceChildren();
   });
 

@@ -41,6 +41,7 @@ import {
 } from "./columnWidths.tsx";
 import { isTyping, singleKeysOn } from "./keys.ts";
 import { ErrorState, useDelayed } from "./LoadState.tsx";
+import { SidewaysScroll } from "./SidewaysScroll.tsx";
 import { Breakable, fullOnHover } from "./Truncate.tsx";
 
 /**
@@ -150,6 +151,8 @@ const PAD: Record<Density, string> = { compact: "py-0.5", standard: "py-2", comf
 const HEIGHT: Record<Density, number> = { compact: 28, standard: 36, comfortable: 44 };
 /** Rows are drawn only near the view once a list holds more than this many. */
 const VIRTUAL_AFTER = 200;
+/** What a column that is cut or wraps gets, in rem, where a table of facts scrolls sideways. */
+const SIDEWAYS_COLUMN = 10;
 
 export const columnKey = <Row,>(column: DataColumn<Row>) => column.key ?? column.header;
 
@@ -352,6 +355,20 @@ export function useWhileHidden(priority: 1 | 2 | 3 | undefined): string {
  */
 export function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; children: ReactNode }) {
   return <span className={useWhileHidden(priority)}>{children}</span>;
+}
+
+/** A table too wide for its box, in one that scrolls sideways and says so. */
+function Across({ on, label, children }: { on: boolean; label: string; children: ReactNode }) {
+  if (!on) return children;
+  return (
+    <SidewaysScroll
+      label={label}
+      className="overflow-x-auto"
+      outerClassName="[&>[data-scroll-sign]]:px-4 [&>[data-scroll-sign]]:pt-2"
+    >
+      {children}
+    </SidewaysScroll>
+  );
 }
 
 export function DataTable<Row>(props: DataTableProps<Row>) {
@@ -629,6 +646,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
   const sized = useKeptWidths(id ?? label);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const [byContent, setByContent] = useState<Record<string, number>>({});
+  const [sideways, setSideways] = useState(false);
   const held = useRef<Record<string, number>>({});
   const visible = useMemo(
     () => columns.filter((column) => (column.priority ?? 1) <= (fit ?? 3)),
@@ -660,6 +678,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
     // Columns take the room what they hold needs at every width (#876); a person sets widths only
     // where there is room to (`resizable`).
     if (room === undefined || !rows || rows.length === 0) {
+      setSideways(false);
       setByContent((was) => (Object.keys(was).length === 0 ? was : {}));
       return;
     }
@@ -707,11 +726,26 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
       const heading = wants[index]?.min ?? 0;
       return { ...one, min: Math.floor(heading + (one.min - heading) * part) };
     });
+    // The rows of a table of facts (`static`) open nothing, so nothing may be only in what is cut
+    // or hidden: when even its headings do not fit, each column keeps its heading, and the table
+    // scrolls sideways in its box (#930).
+    const across = !grid && headings + fixed > room;
+    setSideways(across);
     // On a narrow screen the columns are sized by what they hold only when its words fit; when
     // they do not, they share the row as before.
-    const next = !resizable && part < 1 ? {} : contentWidths(shared, room - fixed);
+    const next = across
+      ? Object.fromEntries(
+          whole.map((one) => [
+            one.key,
+            Math.max(one.min, Math.min(one.natural, SIDEWAYS_COLUMN * rem)),
+          ]),
+        )
+      : !resizable && part < 1
+        ? {}
+        : contentWidths(shared, room - fixed);
     setByContent((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, [
+    grid,
     resizable,
     room,
     rows,
@@ -874,279 +908,286 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             </Button>
           </div>
         ) : null}
-        <table
-          ref={tableRef}
-          aria-label={label}
-          role={grid ? (tree ? "treegrid" : "grid") : undefined}
-          aria-rowcount={grid ? shown.length + 1 : undefined}
-          onKeyDown={onKeyDown}
-          style={
-            {
-              ...minimums,
-              // Measured: the minimum of the tier that fits, and never more than the box has.
-              ...(fit !== undefined && !pinned
-                ? { minWidth: `min(var(--table-min-${fit}), 100%)` }
-                : {}),
-              ...(setTotal !== undefined
-                ? { width: pinned ? setTotal : `max(100%, ${Math.ceil(setTotal)}px)` }
-                : {}),
-            } as CSSProperties
-          }
-          className={`w-full table-fixed border-collapse text-left ${
-            fit !== undefined
-              ? ""
-              : beside
-                ? "min-w-[var(--table-min-1)] xl:min-w-[var(--table-min-2)] 2xl:min-w-[var(--table-min-3)]"
-                : "min-w-[var(--table-min-1)] sm:min-w-[var(--table-min-2)] lg:min-w-[var(--table-min-3)]"
-          }`}
-          aria-busy={refreshing || undefined}
-        >
-          <thead
-            className={`sticky ${anyChecked && batch ? "top-9" : "top-0"} layer-sticky bg-canvas`}
+        <Across on={sideways} label={label}>
+          <table
+            ref={tableRef}
+            aria-label={label}
+            role={grid ? (tree ? "treegrid" : "grid") : undefined}
+            aria-rowcount={grid ? shown.length + 1 : undefined}
+            onKeyDown={onKeyDown}
+            style={
+              {
+                ...minimums,
+                // Measured: the minimum of the tier that fits, and never more than the box has.
+                ...(fit !== undefined && !pinned
+                  ? { minWidth: `min(var(--table-min-${fit}), 100%)` }
+                  : {}),
+                ...(setTotal !== undefined
+                  ? { width: pinned ? setTotal : `max(100%, ${Math.ceil(setTotal)}px)` }
+                  : {}),
+              } as CSSProperties
+            }
+            className={`w-full table-fixed border-collapse text-left ${
+              fit !== undefined
+                ? ""
+                : beside
+                  ? "min-w-[var(--table-min-1)] xl:min-w-[var(--table-min-2)] 2xl:min-w-[var(--table-min-3)]"
+                  : "min-w-[var(--table-min-1)] sm:min-w-[var(--table-min-2)] lg:min-w-[var(--table-min-3)]"
+            }`}
+            aria-busy={refreshing || undefined}
           >
-            <tr className="border-line border-b text-meta text-ink-subtle">
-              {cells.map((cell, index) => {
-                const edges = edge(index, cells.length);
-                if (cell.kind === "check")
+            <thead
+              className={`sticky ${anyChecked && batch ? "top-9" : "top-0"} layer-sticky bg-canvas`}
+            >
+              <tr className="border-line border-b text-meta text-ink-subtle">
+                {cells.map((cell, index) => {
+                  const edges = edge(index, cells.length);
+                  if (cell.kind === "check")
+                    return (
+                      <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
+                        <SelectAll
+                          label="Select all shown"
+                          checked={selectionState(shownChecked, shown.length)}
+                          tabIndex={-1}
+                          onChange={(all) => toggle(shown.map(rowKey), all)}
+                        />
+                      </th>
+                    );
+                  if (cell.kind === "actions")
+                    return (
+                      <th key="actions" scope="col" className={`w-12 py-1 ${edges}`}>
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    );
+                  const { column } = cell;
+                  const sorted = column.sort && sort?.key === column.sort ? sort : undefined;
+                  const set = widthOf(columnKey(column));
                   return (
-                    <th key="check" scope="col" className={`w-10 py-1 ${edges}`}>
-                      <SelectAll
-                        label="Select all shown"
-                        checked={selectionState(shownChecked, shown.length)}
-                        tabIndex={-1}
-                        onChange={(all) => toggle(shown.map(rowKey), all)}
-                      />
+                    <th
+                      key={columnKey(column)}
+                      scope="col"
+                      style={set !== undefined ? { width: set } : undefined}
+                      aria-sort={
+                        column.sort && onSort
+                          ? sorted
+                            ? sorted.dir === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                          : undefined
+                      }
+                      // A width asked for is for a table with room: on a phone the columns take what they need, or the one beside it is squeezed.
+                      className={`${resizable ? "relative" : ""} px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} ${column.narrowWidth ?? "max-sm:w-auto"}` : ""} ${shownAt(column.priority)} ${
+                        column.align === "end" ? "text-right" : ""
+                      } ${edges}`}
+                    >
+                      {column.sort && onSort ? (
+                        <button /* button-look: a column's heading, which sorts it */
+                          type="button"
+                          tabIndex={-1}
+                          onClick={() => onSort(nextSort(sort, column.sort as string))}
+                          className="inline-flex items-center gap-1 font-medium text-inherit hover:text-ink"
+                        >
+                          {column.header}
+                          <span
+                            aria-hidden="true"
+                            className={sorted ? "text-action" : "text-ink-subtle opacity-60"}
+                          >
+                            {sorted ? (sorted.dir === "asc" ? "▲" : "▼") : "↕"}
+                          </span>
+                        </button>
+                      ) : (
+                        column.header
+                      )}
+                      {resizable && fits[columnKey(column)] === undefined ? (
+                        <ResizeHandle
+                          heading={column.header}
+                          // Only a width the person set: else the handle says what the column draws.
+                          width={live?.[columnKey(column)] ?? sized.widths[columnKey(column)]}
+                          onResize={(width, done) => resize(columnKey(column), width, done)}
+                          onFit={() => fitColumn(column)}
+                          onCancel={cancel}
+                        />
+                      ) : null}
                     </th>
                   );
-                if (cell.kind === "actions")
-                  return (
-                    <th key="actions" scope="col" className={`w-12 py-1 ${edges}`}>
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  );
-                const { column } = cell;
-                const sorted = column.sort && sort?.key === column.sort ? sort : undefined;
-                const set = widthOf(columnKey(column));
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {before > 0 ? (
+                <tr className="border-0">
+                  <td colSpan={cells.length} style={{ height: before, padding: 0 }} />
+                </tr>
+              ) : null}
+              {items.map(({ index }) => {
+                const row = shown[index] as Row;
+                const key = rowKey(row);
+                const on = key === selected;
+                const ticked = kept?.has(key) ?? false;
+                const extra = detail?.(row);
+                const facts = tree?.(row);
+                const look = rowLook?.(row);
                 return (
-                  <th
-                    key={columnKey(column)}
-                    scope="col"
-                    style={set !== undefined ? { width: set } : undefined}
-                    aria-sort={
-                      column.sort && onSort
-                        ? sorted
-                          ? sorted.dir === "asc"
-                            ? "ascending"
-                            : "descending"
-                          : "none"
+                  <tr
+                    key={key}
+                    data-row={key}
+                    {...look?.data}
+                    ref={look?.ref}
+                    style={look?.style}
+                    {...(grid && facts
+                      ? {
+                          "aria-level": facts.level,
+                          "aria-posinset": facts.position,
+                          "aria-setsize": facts.setSize,
+                          ...(facts.expanded !== undefined
+                            ? { "aria-expanded": facts.expanded }
+                            : {}),
+                        }
+                      : {})}
+                    aria-rowindex={grid ? index + 2 : undefined}
+                    aria-selected={grid ? on || ticked : undefined}
+                    onClick={
+                      onOpen
+                        ? (event) => {
+                            if ((event.target as HTMLElement).closest("a,button,input,[role=menu]"))
+                              return;
+                            setFocus((was) => ({ row: index, column: was.column }));
+                            open(row, event.metaKey || event.ctrlKey);
+                          }
                         : undefined
                     }
-                    // A width asked for is for a table with room: on a phone the columns take what they need, or the one beside it is squeezed.
-                    className={`${resizable ? "relative" : ""} px-3 py-1 font-medium ${column.wide === "tablet" ? `md:w-[14rem] ${column.width ?? ""}` : column.wide ? "w-[14rem]" : column.width ? `${column.width} ${column.narrowWidth ?? "max-sm:w-auto"}` : ""} ${shownAt(column.priority)} ${
-                      column.align === "end" ? "text-right" : ""
-                    } ${edges}`}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && href?.(row)) open(row, true);
+                    }}
+                    className={`border-line border-b align-top ${look?.className ?? ""} ${arriving?.has(key) ? "animate-arrive" : ""} ${onOpen ? "cursor-pointer" : ""} ${
+                      on
+                        ? "bg-selected shadow-[inset_2px_0_0_var(--color-action)]"
+                        : ticked
+                          ? "bg-action-soft"
+                          : onOpen
+                            ? "hover:bg-surface"
+                            : ""
+                    }`}
                   >
-                    {column.sort && onSort ? (
-                      <button /* button-look: a column's heading, which sorts it */
-                        type="button"
-                        tabIndex={-1}
-                        onClick={() => onSort(nextSort(sort, column.sort as string))}
-                        className="inline-flex items-center gap-1 font-medium text-inherit hover:text-ink"
-                      >
-                        {column.header}
-                        <span
-                          aria-hidden="true"
-                          className={sorted ? "text-action" : "text-ink-subtle opacity-60"}
-                        >
-                          {sorted ? (sorted.dir === "asc" ? "▲" : "▼") : "↕"}
-                        </span>
-                      </button>
-                    ) : (
-                      column.header
-                    )}
-                    {resizable && fits[columnKey(column)] === undefined ? (
-                      <ResizeHandle
-                        heading={column.header}
-                        // Only a width the person set: else the handle says what the column draws.
-                        width={live?.[columnKey(column)] ?? sized.widths[columnKey(column)]}
-                        onResize={(width, done) => resize(columnKey(column), width, done)}
-                        onFit={() => fitColumn(column)}
-                        onCancel={cancel}
-                      />
-                    ) : null}
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {before > 0 ? (
-              <tr className="border-0">
-                <td colSpan={cells.length} style={{ height: before, padding: 0 }} />
-              </tr>
-            ) : null}
-            {items.map(({ index }) => {
-              const row = shown[index] as Row;
-              const key = rowKey(row);
-              const on = key === selected;
-              const ticked = kept?.has(key) ?? false;
-              const extra = detail?.(row);
-              const facts = tree?.(row);
-              const look = rowLook?.(row);
-              return (
-                <tr
-                  key={key}
-                  data-row={key}
-                  {...look?.data}
-                  ref={look?.ref}
-                  style={look?.style}
-                  {...(grid && facts
-                    ? {
-                        "aria-level": facts.level,
-                        "aria-posinset": facts.position,
-                        "aria-setsize": facts.setSize,
-                        ...(facts.expanded !== undefined
-                          ? { "aria-expanded": facts.expanded }
-                          : {}),
+                    {cells.map((cell, position) => {
+                      const here = focus.row === index && focus.column === position;
+                      const common = {
+                        "data-cell": `${index}:${position}`,
+                        role: grid ? "gridcell" : undefined,
+                        tabIndex: grid ? (here ? 0 : -1) : undefined,
+                        onFocus: grid
+                          ? () =>
+                              setFocus((was) =>
+                                was.row === index && was.column === position
+                                  ? was
+                                  : { row: index, column: position },
+                              )
+                          : undefined,
+                      };
+                      const edges = edge(position, cells.length);
+                      const ring =
+                        "outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset";
+                      if (cell.kind === "check")
+                        return (
+                          <td
+                            key="check"
+                            {...common}
+                            className={`${PAD[density]} ${edges} ${ring}`}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${key}`}
+                              checked={ticked}
+                              tabIndex={-1}
+                              onClick={(event) => {
+                                // Shift and a click checks every row from the last one checked.
+                                if (!event.shiftKey || anchor === undefined) return;
+                                event.preventDefault();
+                                const range = shown
+                                  .slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
+                                  .map(rowKey);
+                                toggle(range, true);
+                                setAnchor(index);
+                                // A browser sends no change after this; some test DOMs still do.
+                                ranged.current = true;
+                                setTimeout(() => {
+                                  ranged.current = false;
+                                });
+                              }}
+                              onChange={(event) => {
+                                // The click that checked a range has done its work.
+                                if (ranged.current) {
+                                  ranged.current = false;
+                                  return;
+                                }
+                                toggle([key], event.target.checked);
+                                setAnchor(index);
+                              }}
+                              className="size-4 accent-[var(--color-action)]"
+                            />
+                          </td>
+                        );
+                      if (cell.kind === "actions") {
+                        const items = actions?.(row) ?? [];
+                        return (
+                          <td
+                            key="actions"
+                            {...common}
+                            className={`${PAD[density]} text-right ${edges} ${ring}`}
+                          >
+                            {items.length > 0 ? (
+                              <span
+                                className={actionsOnHover ? "vx-row-strip inline-flex" : "contents"}
+                              >
+                                <Menu
+                                  label={<MoreHorizontal aria-hidden="true" size={16} />}
+                                  ariaLabel={`Actions for ${key}`}
+                                  items={items}
+                                  // Items that say what they do under their labels need the room (#859).
+                                  wide={items.some((item) => item.description !== undefined)}
+                                  align="end"
+                                  triggerClassName={iconClassesOf(
+                                    "quiet",
+                                    density === "compact" ? "tiny" : "small",
+                                  )}
+                                />
+                              </span>
+                            ) : null}
+                          </td>
+                        );
                       }
-                    : {})}
-                  aria-rowindex={grid ? index + 2 : undefined}
-                  aria-selected={grid ? on || ticked : undefined}
-                  onClick={
-                    onOpen
-                      ? (event) => {
-                          if ((event.target as HTMLElement).closest("a,button,input,[role=menu]"))
-                            return;
-                          setFocus((was) => ({ row: index, column: was.column }));
-                          open(row, event.metaKey || event.ctrlKey);
-                        }
-                      : undefined
-                  }
-                  onAuxClick={(event) => {
-                    if (event.button === 1 && href?.(row)) open(row, true);
-                  }}
-                  className={`border-line border-b align-top ${look?.className ?? ""} ${arriving?.has(key) ? "animate-arrive" : ""} ${onOpen ? "cursor-pointer" : ""} ${
-                    on
-                      ? "bg-selected shadow-[inset_2px_0_0_var(--color-action)]"
-                      : ticked
-                        ? "bg-action-soft"
-                        : onOpen
-                          ? "hover:bg-surface"
-                          : ""
-                  }`}
-                >
-                  {cells.map((cell, position) => {
-                    const here = focus.row === index && focus.column === position;
-                    const common = {
-                      "data-cell": `${index}:${position}`,
-                      role: grid ? "gridcell" : undefined,
-                      tabIndex: grid ? (here ? 0 : -1) : undefined,
-                      onFocus: grid
-                        ? () =>
-                            setFocus((was) =>
-                              was.row === index && was.column === position
-                                ? was
-                                : { row: index, column: position },
-                            )
-                        : undefined,
-                    };
-                    const edges = edge(position, cells.length);
-                    const ring =
-                      "outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset";
-                    if (cell.kind === "check")
-                      return (
-                        <td key="check" {...common} className={`${PAD[density]} ${edges} ${ring}`}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${key}`}
-                            checked={ticked}
-                            tabIndex={-1}
-                            onClick={(event) => {
-                              // Shift and a click checks every row from the last one checked.
-                              if (!event.shiftKey || anchor === undefined) return;
-                              event.preventDefault();
-                              const range = shown
-                                .slice(Math.min(anchor, index), Math.max(anchor, index) + 1)
-                                .map(rowKey);
-                              toggle(range, true);
-                              setAnchor(index);
-                              // A browser sends no change after this; some test DOMs still do.
-                              ranged.current = true;
-                              setTimeout(() => {
-                                ranged.current = false;
-                              });
-                            }}
-                            onChange={(event) => {
-                              // The click that checked a range has done its work.
-                              if (ranged.current) {
-                                ranged.current = false;
-                                return;
-                              }
-                              toggle([key], event.target.checked);
-                              setAnchor(index);
-                            }}
-                            className="size-4 accent-[var(--color-action)]"
-                          />
-                        </td>
-                      );
-                    if (cell.kind === "actions") {
-                      const items = actions?.(row) ?? [];
+                      const { column } = cell;
                       return (
                         <td
-                          key="actions"
+                          key={columnKey(column)}
                           {...common}
-                          className={`${PAD[density]} text-right ${edges} ${ring}`}
+                          className={`px-3 [overflow-wrap:anywhere] ${tree && position === offset ? "relative" : ""} ${PAD[density]} ${shownAt(column.priority)} ${
+                            column.align === "end" ? "text-right tabular-nums" : ""
+                          } ${column.truncate ? "truncate focus-within:overflow-visible focus-within:whitespace-normal" : ""} ${WHOLE_ON_FOCUS} ${edges} ${ring}`}
+                          onPointerEnter={column.truncate ? fullOnHover : undefined}
                         >
-                          {items.length > 0 ? (
-                            <span
-                              className={actionsOnHover ? "vx-row-strip inline-flex" : "contents"}
-                            >
-                              <Menu
-                                label={<MoreHorizontal aria-hidden="true" size={16} />}
-                                ariaLabel={`Actions for ${key}`}
-                                items={items}
-                                // Items that say what they do under their labels need the room (#859).
-                                wide={items.some((item) => item.description !== undefined)}
-                                align="end"
-                                triggerClassName={iconClassesOf(
-                                  "quiet",
-                                  density === "compact" ? "tiny" : "small",
-                                )}
-                              />
-                            </span>
+                          {/* A value that is cut stays on one line: it is given no place to break. */}
+                          {column.truncate ? column.cell(row) : breakable(column.cell(row))}
+                          {position === (checking ? 1 : 0) && extra ? (
+                            <div data-detail="" className="mt-0.5 truncate text-meta">
+                              {extra}
+                            </div>
                           ) : null}
                         </td>
                       );
-                    }
-                    const { column } = cell;
-                    return (
-                      <td
-                        key={columnKey(column)}
-                        {...common}
-                        className={`px-3 [overflow-wrap:anywhere] ${tree && position === offset ? "relative" : ""} ${PAD[density]} ${shownAt(column.priority)} ${
-                          column.align === "end" ? "text-right tabular-nums" : ""
-                        } ${column.truncate ? "truncate focus-within:overflow-visible focus-within:whitespace-normal" : ""} ${WHOLE_ON_FOCUS} ${edges} ${ring}`}
-                        onPointerEnter={column.truncate ? fullOnHover : undefined}
-                      >
-                        {breakable(column.cell(row))}
-                        {position === (checking ? 1 : 0) && extra ? (
-                          <div data-detail="" className="mt-0.5 truncate text-meta">
-                            {extra}
-                          </div>
-                        ) : null}
-                      </td>
-                    );
-                  })}
+                    })}
+                  </tr>
+                );
+              })}
+              {after > 0 ? (
+                <tr className="border-0">
+                  <td colSpan={cells.length} style={{ height: after, padding: 0 }} />
                 </tr>
-              );
-            })}
-            {after > 0 ? (
-              <tr className="border-0">
-                <td colSpan={cells.length} style={{ height: after, padding: 0 }} />
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
+              ) : null}
+            </tbody>
+          </table>
+        </Across>
         {error ? (
           <div className="px-4 py-3 md:px-6">
             <ErrorState error={error} what={label.toLowerCase()} onRetry={onRetry} />
