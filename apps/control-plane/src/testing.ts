@@ -154,6 +154,9 @@ export interface Client {
   readonly headers: Record<string, string>;
 }
 
+/** The database location every tenant is given with `tablesInOwnDatabase`. */
+const OWN_LOCATION = "own-tables";
+
 /** A running app on a throwaway database, with the first operator admin created. */
 export async function startTestApp(
   options: {
@@ -174,9 +177,16 @@ export async function startTestApp(
     log?: { level: LogLevel; stream: { write(line: string): void } };
     /** Called with the app before it is ready: to add hooks, for a test that watches every answer. */
     beforeReady?: (app: App) => void;
+    /**
+     * Every tenant made here keeps its tables in a database location, and the instance's own
+     * database has no catalog of tables at all: code that asks it for a tenant's tables fails,
+     * instead of finding none and going on as if there were none.
+     */
+    tablesInOwnDatabase?: boolean;
   } = {},
 ) {
   const testDb = await createTestDatabase();
+  const ownDb = options.tablesInOwnDatabase ? await createTestDatabase() : undefined;
   const database = new Database({
     connectionString: testDb.connectionString,
     // Many test files run at once against one server, each with several pools.
@@ -259,7 +269,14 @@ export async function startTestApp(
     };
     return {
       get: (url) => call("GET", url),
-      post: (url, body) => call("POST", url, body ?? {}),
+      post: (url, body) =>
+        call(
+          "POST",
+          url,
+          ownDb && url === "/tenants"
+            ? { dataLocation: OWN_LOCATION, ...(body as object) }
+            : (body ?? {}),
+        ),
       put: (url, body) => call("PUT", url, body),
       patch: (url, body) => call("PATCH", url, body ?? {}),
       delete: (url) => call("DELETE", url),
@@ -326,17 +343,32 @@ export async function startTestApp(
     return client({ cookie: cookies.map((cookie) => cookie.split(";")[0]).join("; ") });
   }
 
+  const operator = await signIn(ADMIN.email, ADMIN.password);
+  if (ownDb) {
+    const put = await operator.put(`/instance/database-locations/${OWN_LOCATION}`, {
+      connectionString: ownDb.connectionString,
+    });
+    if (put.status !== 204) throw new Error(`The location was refused: ${put.bytes}`);
+    for (const table of ["data_table", "data_column"]) {
+      await sql`alter table ${sql.table(table)} rename to ${sql.id(`${table}_not_here`)}`.execute(
+        db,
+      );
+    }
+  }
+
   return {
     app,
     kernel: app.kernel,
     database,
     db,
+    /** The database that holds the tenants' tables and the catalog of them. */
+    tables: ownDb ? (await app.kernel.data.location(OWN_LOCATION)).owner : db,
     config,
     routes,
     audited,
     unaudited,
     anonymous: client({}),
-    admin: await signIn(ADMIN.email, ADMIN.password),
+    admin: operator,
     signIn,
     withKey: (token: string) => client({ authorization: `Bearer ${token}` }),
     /** A client that sends these headers, for callers that are neither a member nor a key. */
@@ -361,6 +393,7 @@ export async function startTestApp(
       await app.close();
       await database.close();
       await testDb.drop();
+      await ownDb?.drop();
     },
   };
 }

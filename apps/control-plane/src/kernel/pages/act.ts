@@ -281,7 +281,7 @@ export async function runAction(
   const target = async (name: string) => {
     let found = targets.get(name);
     if (!found) {
-      found = await describeTable(kernel.db, workspaceId, name);
+      found = await describeTable((await kernel.data.forTenant(tenantId)).owner, workspaceId, name);
       targets.set(name, found);
     }
     return found;
