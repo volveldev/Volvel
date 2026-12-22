@@ -1,7 +1,7 @@
 import { Database, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
+import { openSourceReader, type SourceReader } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openSourceReader, type SourceReader } from "./source.js";
 
 /**
  * A Postgres source whose database writes values its own way (#1022, #1023): the reader's session
