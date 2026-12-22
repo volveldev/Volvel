@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import {
   type Client,
@@ -244,39 +245,35 @@ test("the entry file and the console's folder come from a flag or volvel.yaml (C
 test("promote --message is kept with the version it makes (CLI-MP2)", async () => {
   const seen: { path: string; body: string }[] = [];
   const { createServer } = await import("node:http");
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk) => {
-      body += chunk;
-    });
-    request.on("end", () => {
-      const path = (request.url ?? "").split("?")[0] ?? "";
-      seen.push({ path, body });
-      const answer: [number, unknown] =
-        path === "/api/v1/tenants"
-          ? [200, { items: [{ id: "t1", slug: "acme", name: "Acme" }] }]
-          : path === "/api/v1/tenants/t1/workspaces"
-            ? [200, { items: [{ id: "w1", slug: "main", type: "dev" }] }]
-            : path.endsWith("/promotion-preview")
-              ? [
-                  200,
-                  {
-                    target: { slug: "live", type: "production" },
-                    bundle: { digest: "abcdef0123456789", version: 4 },
-                    possible: true,
-                    summary: { created: 0, updated: 1, deleted: 0, unchanged: 2 },
-                  },
-                ]
-              : [
-                  201,
-                  {
-                    bundleVersion: 4,
-                    summary: { created: 0, updated: 1, deleted: 0, unchanged: 2 },
-                  },
-                ];
-      response.writeHead(answer[0], { "content-type": "application/json" });
-      response.end(JSON.stringify(answer[1]));
-    });
+  const server = createServer(async (request, response) => {
+    // Decoded as one text: a character can be cut in two between chunks.
+    const body = await text(request);
+    const path = (request.url ?? "").split("?")[0] ?? "";
+    seen.push({ path, body });
+    const answer: [number, unknown] =
+      path === "/api/v1/tenants"
+        ? [200, { items: [{ id: "t1", slug: "acme", name: "Acme" }] }]
+        : path === "/api/v1/tenants/t1/workspaces"
+          ? [200, { items: [{ id: "w1", slug: "main", type: "dev" }] }]
+          : path.endsWith("/promotion-preview")
+            ? [
+                200,
+                {
+                  target: { slug: "live", type: "production" },
+                  bundle: { digest: "abcdef0123456789", version: 4 },
+                  possible: true,
+                  summary: { created: 0, updated: 1, deleted: 0, unchanged: 2 },
+                },
+              ]
+            : [
+                201,
+                {
+                  bundleVersion: 4,
+                  summary: { created: 0, updated: 1, deleted: 0, unchanged: 2 },
+                },
+              ];
+    response.writeHead(answer[0], { "content-type": "application/json" });
+    response.end(JSON.stringify(answer[1]));
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const address = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
