@@ -170,7 +170,8 @@ describe("a run ends once", () => {
           // The cancel has answered, or it waits for the report to commit.
           await until(async () => {
             if (answered) return true;
-            const waits = await sql`select 1 from pg_locks where not granted`.execute(t.db);
+            const waits = await sql`select 1 from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db);
             return waits.rows.length > 0;
           });
           return taken;
