@@ -28,6 +28,7 @@ import { RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Code, lookUp, Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { zoneOptions } from "../kit/zones.ts";
 import { CreateDialog, Page, RemoveButton, removeItem, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK } from "../router.tsx";
 import { GiveAccess } from "./GiveAccess.tsx";
@@ -499,13 +500,6 @@ export function WorkspaceAccess({
 
 /** The time zone the workspace's new schedules start in. Saved with the page's other settings. */
 function TimeZoneSetting({ zone, onZone }: { zone: string; onZone: (zone: string) => void }) {
-  const zones = [
-    "UTC",
-    ...(typeof Intl.supportedValuesOf === "function"
-      ? Intl.supportedValuesOf("timeZone")
-      : []
-    ).filter((one) => one !== "UTC"),
-  ].map((one) => ({ value: one, label: one.replace(/_/g, " ") }));
   return (
     <section aria-labelledby="time-zone" className="flex flex-col gap-3">
       <h2 id="time-zone" className="m-0 text-title">
@@ -519,7 +513,7 @@ function TimeZoneSetting({ zone, onZone }: { zone: string; onZone: (zone: string
         <div className="w-full max-w-sm">
           <ComboboxField
             label="Zone"
-            options={zones}
+            options={zoneOptions(zone)}
             value={zone}
             onChange={(value) => onZone(value ?? "UTC")}
           />

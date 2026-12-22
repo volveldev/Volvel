@@ -939,6 +939,8 @@ function RowsBrowser(
           <Button
             size="small"
             disabled={!pageData?.nextCursor}
+            // While a page is read, what is shown is the page before it, and so is its cursor.
+            loading={page.stale === true}
             onClick={() => {
               // One step forward: the page shown now is where Previous comes back to.
               setUrl({

@@ -51,6 +51,8 @@ export function usePagedList<T>(
       : withQuery(path, { limit: limit > 0 ? String(limit) : undefined, search: sent });
   const page = useLoad<Page<T>>(first);
 
+  const asked = useSameList(page.data);
+
   // What the reader has loaded past the first page, and which first page it follows.
   const [view, setView] = useState<{
     first: string;
@@ -108,16 +110,23 @@ export function usePagedList<T>(
 
   const nextCursor = held ? held.nextCursor : (page.data?.nextCursor ?? null);
   const loadMore = useCallback(async () => {
-    if (!first || !nextCursor || !page.data) return;
+    // While a new search is read, the rows and the cursor shown are still the search before's.
+    if (!first || !nextCursor || !page.data || page.stale) return;
+    const head = page.data;
+    const same = asked();
     setLoadingMore(true);
     setMoreError(undefined);
     try {
       const next = await api.get<Page<T>>(withQuery(first, { cursor: nextCursor }));
+      // The list was read again, or another was asked for, while this page came: it does not
+      // follow what is shown now, and the button asks for the one that does.
+      if (!same()) return;
       setView((current) => {
         const own = current && current.first === first ? current : undefined;
+        if ((own ?? head).nextCursor !== nextCursor) return current;
         return {
           first,
-          head: own?.head ?? (page.data as Page<T>).items,
+          head: own?.head ?? head.items,
           rest: [...(own?.rest ?? []), ...next.items],
           nextCursor: next.nextCursor,
         };
@@ -127,7 +136,7 @@ export function usePagedList<T>(
     } finally {
       setLoadingMore(false);
     }
-  }, [first, nextCursor, page.data]);
+  }, [first, nextCursor, page.data, page.stale, asked]);
 
   // What follows a change is read again, as far as the reader had read.
   const reload = useCallback(() => {
@@ -156,6 +165,19 @@ export function usePagedList<T>(
     /** What is being searched for, as the server was told. */
     searched: sent,
   };
+}
+
+/**
+ * Says, once an answer comes, whether the list it was asked for is still the one shown: for a
+ * screen that keeps its own pages. `const same = asked(); await …; if (!same()) return;` (#1054).
+ */
+export function useSameList(list: unknown) {
+  const now = useRef(list);
+  now.current = list;
+  return useCallback(() => {
+    const then = now.current;
+    return () => now.current === then;
+  }, []);
 }
 
 /** What follows a list that pages: how many are shown, and the button for more. */

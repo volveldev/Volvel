@@ -7,7 +7,7 @@ import { daysChosen, expiryField } from "../kit/expiry.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, SectionLabel } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
-import { LoadMore } from "../kit/paged.tsx";
+import { LoadMore, useSameList } from "../kit/paged.tsx";
 import { RowActionsCell, RowStrip } from "../kit/rowActions.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
@@ -318,14 +318,17 @@ function Pushed({ root }: { root: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new first page resets
   useEffect(() => setMore(undefined), [pushed.data]);
   const nextCursor = more ? more.nextCursor : (pushed.data?.nextCursor ?? null);
+  const asked = useSameList(pushed.data);
   const loadMore = async () => {
     if (!nextCursor) return;
+    const same = asked();
     setLoadingMore(true);
     setMoreError(undefined);
     try {
       const next = await api.get<{ people: PushedPerson[]; nextCursor: string | null }>(
         `${root}/pushed?limit=200&cursor=${encodeURIComponent(nextCursor)}`,
       );
+      if (!same()) return;
       setMore((current) => ({
         people: [...(current?.people ?? []), ...next.people],
         nextCursor: next.nextCursor,

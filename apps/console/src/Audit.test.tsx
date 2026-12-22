@@ -406,3 +406,27 @@ test("R-final: the first row holds search and the few used most; the rest are be
   expect(lastList()).toContain("action=secret.set");
   expect(screen.getByRole("button", { name: "More filters (2)" })).toBeTruthy();
 });
+
+test("#1050: Show older entries pressed twice adds the page once", async () => {
+  const before = globalThis.fetch;
+  let late: (() => void)[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    if (!/\/audit\?/.test(address)) return before(address);
+    if (!address.includes("cursor="))
+      return new Response(JSON.stringify({ items: [entry("a", "secret.set")], nextCursor: "c1" }));
+    await new Promise<void>((done) => late.push(done));
+    return new Response(JSON.stringify({ items: [entry("z", "run.started")], nextCursor: null }));
+  });
+  show(<AuditTable path="/tenants/t1/audit" title="Audit log" description="" />);
+  const older = await screen.findByRole("button", { name: "Show older entries" });
+  fireEvent.click(older);
+  fireEvent.click(older);
+  await waitFor(() => expect(late.length).toBeGreaterThan(0));
+  for (const go of late) go();
+  late = [];
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Show older entries" })).toBeNull(),
+  );
+  // The heading row, and one row for each entry.
+  expect(screen.getAllByRole("row")).toHaveLength(3);
+});

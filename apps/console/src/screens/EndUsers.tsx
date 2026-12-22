@@ -309,6 +309,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
         <Button
           size="small"
           disabled={!page.data?.nextCursor}
+          // While a page is read, what is shown is the page before it, and so is its cursor.
+          loading={page.stale === true}
           onClick={() =>
             setTrail((current) => [...current, page.data?.nextCursor as string | null])
           }

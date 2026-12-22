@@ -34,6 +34,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues, MasterDetail, NextStep } from "../kit/layout.tsx";
 import { Junction } from "../kit/motifs.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
+import { useSameList } from "../kit/paged.tsx";
 import { modelRunState } from "../kit/pipelines.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { LIVE_STATES, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
@@ -333,17 +334,20 @@ export function RunsWorkbench({
     return [...head, ...(later?.items ?? []).filter((one) => !have.has(one.id))];
   }, [list.data, later, backwards]);
   const next = later ? later.next : (list.data?.nextCursor ?? null);
+  const asked = useSameList(base);
   const loadMore = async () => {
     if (!next) return;
+    const same = asked();
     setLoadingMore(true);
     setMoreError(undefined);
     try {
       const page = await api.get<Page>(`${base}&cursor=${encodeURIComponent(next)}`);
       const kept = { items: [...(later?.items ?? []), ...page.items], next: page.nextCursor };
       laterPages.set(base, kept);
-      setLater(kept);
+      // Kept for the filters it was asked with. Others may be chosen by now.
+      if (same()) setLater(kept);
     } catch (error) {
-      setMoreError((error as Error).message);
+      if (same()) setMoreError((error as Error).message);
     } finally {
       setLoadingMore(false);
     }

@@ -484,6 +484,20 @@ test("a workspace's run limit is set from its settings, from 1 to 1000, saved wi
   await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ concurrencyLimit: 5 }));
 });
 
+test("#1052: a workspace's zone is shown by the name it is stored under, and saving the rest leaves it", async () => {
+  routes[`GET /api/v1${base}/workspaces/w-dev`] = () => [
+    200,
+    { timeZone: "Asia/Kolkata", concurrencyLimit: 20 },
+  ];
+  routes[`PATCH /api/v1${base}/workspaces/w-dev`] = () => [200, {}];
+  show(<WorkspaceSettings base={base} tenantId="t1" workspace={dev} reload={() => {}} />);
+  const zone = (await screen.findByRole("combobox", { name: "Zone" })) as HTMLInputElement;
+  await waitFor(() => expect(zone.value).toContain("Asia/Kolkata"));
+  fireEvent.input(screen.getByLabelText("Runs at once"), { target: { value: "5" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ concurrencyLimit: 5 }));
+});
+
 test("model runs at once are set from the workspace's settings, from 1 to 10, with what more costs (#491)", async () => {
   routes[`GET /api/v1${base}/workspaces/w-dev`] = () => [
     200,
