@@ -18,6 +18,7 @@ import {
   insertRowsKeepingFiles,
   updateRowKeepingFiles,
 } from "../data/files.js";
+import { dayValue } from "../data/query/reader-days.js";
 import {
   type DataScope,
   describeTable,
@@ -34,7 +35,7 @@ import type { RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { workspaceWidgets } from "../widgets.js";
-import { dayIn, startOfDayIn } from "../zones.js";
+import { dayIn } from "../zones.js";
 import { type LocatedPage, locatePage, type PageRequest } from "./locate.js";
 import { checkRunBy, principalEmail } from "./who.js";
 
@@ -505,13 +506,8 @@ export async function runAction(
         for (const [name, value] of Object.entries(set)) {
           let resolved = resolve(value);
           // A day given for a moment means the start of that day in the reader's zone, kept with its zone (D21).
-          if (
-            typeof resolved === "string" &&
-            /^\d{4}-\d{2}-\d{2}$/.test(resolved) &&
-            columns?.find((column) => column.name === name)?.type === "timestamp"
-          ) {
-            resolved = startOfDayIn(resolved, request.zone);
-          }
+          const type = columns?.find((column) => column.name === name)?.type;
+          if (type) resolved = dayValue(type, resolved, request.zone);
           if (resolved !== undefined) out[name] = resolved;
         }
         return out;

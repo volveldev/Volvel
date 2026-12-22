@@ -16,7 +16,8 @@ export const isDay = (text: unknown): text is string =>
   DAY.test(text) &&
   new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text;
 
-const dayOf = (date: Date) => date.toISOString().slice(0, 10);
+/** A date's day. After 9999 the year has five digits and no sign, as Postgres reads it. */
+const dayOf = (date: Date) => date.toISOString().replace(/^\+0*/, "").split("T")[0] as string;
 const utc = (year: number, month: number, date: number) => new Date(Date.UTC(year, month, date));
 
 /** The day after a day, so that the last day of a range is whole. */
