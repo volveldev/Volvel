@@ -288,7 +288,7 @@ describe("a draft changed while a deploy is made", () => {
         alice.post(`${ws(id)}/runs`, { script: "job", input: {} }),
         alice.get(`${ws(id)}/resources`),
       ]);
-      expect(answers.map((one) => one.status)).toEqual([200, 202, 200]);
+      expect(answers.map((one) => one.status)).toEqual([200, 201, 200]);
     });
     expect(await drafts(id)).toEqual({ one: "2" });
   }, 20_000);
