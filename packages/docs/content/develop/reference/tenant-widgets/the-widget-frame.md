@@ -21,7 +21,7 @@ Install `@volvel/widget-frame`, and `react` and `react-dom` for a view in React.
 | `useWidgetProps(frame)` | `@volvel/widget-frame/react` | The props as React state: `undefined` until the first message, then every change. |
 | `THEME_VARIABLE_PREFIX` | `@volvel/widget-frame` | `--volvel-`. |
 
-A message cannot carry a function, so the page posts a rows input as plain data (its rows, `total`, `sorted`, `filtered`, and the flags `hasMore`, `canSort` and `canFilter`), and the package makes `more()`, `sortBy()` and `filterBy()` from the flags: each posts a `more`, a `sort` or a `filter` request to the page, which checks it the way it checks an event (the input must be a `rows` input of the definition, each column one the rows have, at most four requests a second) and answers with the props again.
+A message cannot carry a function, so the page posts a rows input as plain data (its rows, `total`, `sorted`, `filtered`, `filterProblem`, and the flags `hasMore`, `canSort` and `canFilter`), and the package makes `more()`, `sortBy()` and `filterBy()` from the flags: each posts a `more`, a `sort` or a `filter` request to the page, which checks it the way it checks an event (the input must be a `rows` input of the definition, each column one the rows have, at most four requests a second) and answers with the props again.
 
 `FrameProps<Config>` is what the page gives:
 
