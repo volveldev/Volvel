@@ -53,6 +53,16 @@ const hasRows = (inputs: Record<string, WireData> | undefined) =>
   Object.values(inputs ?? {}).some((one) => one.shape === "rows");
 
 /**
+ * The same rows read again are the ones that are drawn: nothing on the page changes for them. A
+ * record is handed on every time: a form that saved must hear that someone put the old value back,
+ * which reads the same as before the save.
+ */
+function sameOr(before: Record<string, WireData> | undefined, read: Record<string, WireData>) {
+  if (!before || Object.values(read).some((one) => one.shape === "record")) return read;
+  return JSON.stringify(before) === JSON.stringify(read) ? before : read;
+}
+
+/**
  * Reads what a widget draws: when it mounts, when the page's filters or its
  * own data change, and when `refreshKey` does. A read still on its way when
  * the next begins is abandoned. A widget with no data inputs reads nothing.
@@ -155,10 +165,7 @@ export function useWidgetData({
       .then(
         (read) => {
           if (controller.signal.aborted) return;
-          // The same rows read again are the ones that are drawn: nothing on the page changes for them.
-          setInputs((before) =>
-            before && JSON.stringify(before) === JSON.stringify(read.inputs) ? before : read.inputs,
-          );
+          setInputs((before) => sameOr(before, read.inputs));
           setReadUnder(filterOf);
           // Rows that come a page at a time are filtered on the server from now on.
           if (
