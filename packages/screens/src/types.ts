@@ -34,13 +34,13 @@ export type WireData =
     }
   | {
       shape: "summary";
+      /** There are more groups than were read: `rows` holds the first of them, in their order. */
+      cut?: true;
       columns: ColumnInfo[];
       breakdowns: string[];
       values: string[];
       rows: Record<string, unknown>[];
       previous?: Record<string, unknown>[];
-      /** There are more groups than were read: these are the first of them, in their order. */
-      cut?: true;
       /** For a stat that has a line over time. */
       trend?: { at: string; value: number }[];
       /** For a breakdown by a reference column: the name of the row each id points to. */
