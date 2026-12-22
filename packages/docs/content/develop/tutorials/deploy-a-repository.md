@@ -10,7 +10,7 @@ You will have a tenant `higher-ed` that runs a device-lending repository: its ta
 
 - You work in a checkout of this repository, built with `pnpm build`, on a machine with Node and pnpm. The `@volvel/*` packages are on npm from 0.6.0, but this repository is run from inside the checkout, so that it is the code you built. The commands below write `volvel` for what you run as `node packages/cli/dist/bin.js` from the checkout's root.
 - You can sign in to the console as an operator admin of the instance, who may make a tenant. The walk's password is yours: the commands below read it from a shell variable and never print it.
-- The instance runs on this machine and keeps its mail in a folder: its `MAIL_CAPTURE_DIR` setting names the folder (see [Set up mail](../../self-host/how-to/running/set-up-mail)). Step 9 reads the students' invitations from that folder, and in step 12 you read the Tech Desk's mail there. An instance that sends its mail to a mail server does not work for this tutorial.
+- The instance runs on this machine and keeps its mail in a folder: its `MAIL_CAPTURE_DIR` setting names the folder. If you installed the instance with Compose, do the steps in "Try mail without a server" of [Set up mail](../../self-host/how-to/running/set-up-mail) first. Step 9 reads the students' invitations from that folder, and in step 12 you read the Tech Desk's mail there. An instance that sends its mail to a mail server does not work for this tutorial.
 - A browser at least as wide as a laptop screen. Command lines run in the folder `examples/higher-ed-devices`.
 
 :::steps
