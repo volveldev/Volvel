@@ -16,7 +16,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (address: string) => {
     if (address.includes("/drafts/")) return drafts();
     // The list has the draft that is served by itself, as the server's does.
-    if (address.endsWith("/drafts")) {
+    if (address.includes("/drafts?path=")) {
       const one = drafts();
       return one.ok ? answer(200, { items: [{ path: "screens/sales" }] }) : one;
     }

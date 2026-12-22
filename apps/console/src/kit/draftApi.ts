@@ -48,10 +48,13 @@ function noneAt(error: unknown): undefined {
 /**
  * The list's row of the draft at a path, or nothing when there is none. The list always answers,
  * so whether there is a draft is read from it: asking for a draft that is not there is a 404, which
- * the browser logs as an error on every load of an editor (#936).
+ * the browser logs as an error on every load of an editor (#936). The path is looked for in the
+ * answer too: a control plane from before 0.15.0 does not know `path` and lists every draft.
  */
 export async function draftListed(root: string, path: string): Promise<DraftListed | undefined> {
-  const list = await api.get<{ items?: DraftListed[] } | null>(`${root}/drafts`).catch(noneAt);
+  const list = await api
+    .get<{ items?: DraftListed[] } | null>(`${root}/drafts?path=${encodeURIComponent(path)}`)
+    .catch(noneAt);
   return list?.items?.find((one) => one.path === path);
 }
 

@@ -19,3 +19,5 @@
 - **The console does not ask for drafts that are not there.** Before, the browser's console
   showed a 404 error each time you opened a script, a flow, a model or another resource
   without a draft.
+- **You can ask the API for the draft at one path.** `GET …/drafts?path=<path>` lists only that
+  draft. The list is empty when there is no draft there, or none you may see.
