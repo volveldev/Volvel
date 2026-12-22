@@ -15,7 +15,8 @@ name: A fix has a failing test
 # queued fix's own check must have passed.
 #
 # It runs on `pull_request`, not `pull_request_target`, because it runs the pull request's code:
-# with no secrets and a token that can only read, which the checkout does not keep.
+# with no secrets and a token that can only read, which the checkout does not keep. The tests run in
+# a process namespace of their own, with no token in their environment (scripts/isolate.mjs).
 
 on:
   pull_request:

@@ -13,7 +13,9 @@
  *   node scripts/fix-test.mjs run <base> <head> <result.json> [vitest arguments]
  *     Runs them on both commits and writes what each test did. It checks out other commits in the
  *     repository it is started in, so run it in a worktree of its own; it refuses one with changes,
- *     and puts back what was checked out.
+ *     and puts back what was checked out. The tests run in a process namespace of their own
+ *     (scripts/isolate.mjs), because new tests on the code before the fix can do what that code does
+ *     not guard against. Where there can be none, it runs nothing and fails.
  *
  *   PR_BODY=… PR_LABELS='["…"]' node scripts/fix-test.mjs answer <base> <head> [result.json]
  *     Reports it, and fails when no test failed before the fix and the description gives no reason
@@ -33,6 +35,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isolation } from "./isolate.mjs";
 import { loadQuarantine, quarantined } from "./quarantine.mjs";
 import { USES } from "./source-engines.mjs";
 import { textsOf } from "./source-readers.mjs";
@@ -190,26 +193,40 @@ const pnpm = (root) => (args) =>
     env: { ...process.env, CI: "true" },
   }).status === 0;
 
-function vitest(root, runners, args, stdio) {
+function vitestOnce(isolated, root, runners, args, stdio) {
   const dir = mkdtempSync(join(tmpdir(), "fix-test-"));
   const out = join(dir, "report.json");
-  spawnSync(
-    process.execPath,
-    [
-      join(root, "node_modules/vitest/vitest.mjs"),
-      "run",
-      ...runners,
-      "--includeTaskLocation",
-      "--reporter=default",
-      "--reporter=json",
-      `--outputFile.json=${out}`,
-      ...args,
-    ],
-    { cwd: root, stdio },
-  );
-  const files = existsSync(out) ? readReport(JSON.parse(readFileSync(out, "utf8")), root) : {};
-  rmSync(dir, { recursive: true, force: true });
-  return files;
+  try {
+    isolated(
+      [
+        process.execPath,
+        join(root, "node_modules/vitest/vitest.mjs"),
+        "run",
+        ...runners,
+        "--includeTaskLocation",
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${out}`,
+        ...args,
+      ],
+      { cwd: root, stdio },
+    );
+    return existsSync(out) ? readReport(JSON.parse(readFileSync(out, "utf8")), root) : undefined;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What Vitest reports of the test files, run isolated. A test that ends the whole run takes the
+ * report with it: then each file runs alone, so that the others are still reported.
+ */
+function vitest(isolated, root, runners, args, stdio) {
+  const all = vitestOnce(isolated, root, runners, args, stdio);
+  if (all) return all;
+  const ended = { tests: {}, message: "its run ended before Vitest could report it" };
+  if (runners.length === 1) return { [runners[0]]: ended };
+  return Object.assign({}, ...runners.map((one) => vitest(isolated, root, [one], args, stdio)));
 }
 
 /** Runs the fix's tests on the fix and before it, in `root`, and says what each did. */
@@ -224,6 +241,8 @@ export function runBoth(
     stdio = ["ignore", "inherit", "inherit"],
   } = {},
 ) {
+  // First, so that nothing is checked out or run on a machine that cannot isolate the tests.
+  const isolated = isolation();
   const git = gitIn(root);
   if (git("status", "--porcelain").trim() !== "") {
     throw new Error(
@@ -248,12 +267,12 @@ export function runBoth(
     for (const step of steps) {
       if (!run(step)) throw new Error(`On the fix, \`pnpm ${step.join(" ")}\` failed.`);
     }
-    const after = vitest(root, runners, args, stdio);
+    const after = vitest(isolated, root, runners, args, stdio);
     moveTo(change.base);
     // Before the fix's tests are there: they may not compile against the code before it.
     for (const step of steps) run(step);
     git("checkout", "--quiet", head, "--", ...new Set([...change.files, ...runners]));
-    const before = vitest(root, runners, args, stdio);
+    const before = vitest(isolated, root, runners, args, stdio);
     const entries = loadQuarantine(root);
     return compare(runners, after, before, change.added, (file, test) =>
       Boolean(quarantined(entries, "vitest", file, test, root)),

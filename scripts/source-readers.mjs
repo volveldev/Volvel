@@ -98,6 +98,7 @@ export const ALWAYS = [
   "packages/docs/src/sdk.test.ts",
   "scripts/browser-groups.test.mjs",
   "scripts/fix-test.test.mjs",
+  "scripts/isolate.test.mjs",
   "scripts/load/observe.test.mjs",
   "scripts/load/run.test.mjs",
   "scripts/quarantine.test.mjs",

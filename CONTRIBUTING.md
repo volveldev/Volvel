@@ -39,7 +39,7 @@ If a unit test cannot show the bug, say why under `## Why no failing test` in th
 
 For any other reason, the owner adds the label `no-failing-test`. The check reports only: a pull request can merge without it.
 
-To run the check yourself, commit the fix and use a worktree of its own, because the script checks out other commits: `node scripts/fix-test.mjs run origin/main HEAD /tmp/fix-test.json`, then `node scripts/fix-test.mjs answer origin/main HEAD /tmp/fix-test.json`.
+To run the check yourself, commit the fix and use a worktree of its own, because the script checks out other commits. The tests run in a process namespace of their own, so that they can signal only the processes that they started. This needs Linux, and either unprivileged user namespaces or `sudo` without a password. Without them, the script runs no test and says so. The commands are `node scripts/fix-test.mjs run origin/main HEAD /tmp/fix-test.json`, then `node scripts/fix-test.mjs answer origin/main HEAD /tmp/fix-test.json`.
 
 ## How CI runs
 

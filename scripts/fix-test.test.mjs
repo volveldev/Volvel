@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -152,6 +153,38 @@ test("a test that passes before the fix fails the check, and is named", () => {
   expect(report(tests, result)).toMatch(
     /: no\. No test of the fix failed before it\.[\s\S]*do not test the bug:\n\n- `scripts\/add\.test\.mjs` > adds zero/,
   );
+});
+
+test("a test that ends every process it can reach before the fix ends only its own run", () => {
+  // Nothing is signalled unless the test is in another process namespace than this one.
+  const sweep = (signal) =>
+    lines(
+      'import { readlinkSync } from "node:fs";',
+      "export const sweep = () => {",
+      '  const here = readlinkSync("/proc/self/ns/pid");',
+      `  if (!here || here === "${readlinkSync("/proc/self/ns/pid")}") throw new Error("not isolated");`,
+      `  ${signal}`,
+      "};",
+    );
+  const { dir, git, base, head } = repository(
+    { "scripts/add.mjs": BUG, "scripts/sweep.mjs": sweep('process.kill(-1, "SIGKILL");') },
+    {
+      "scripts/add.mjs": FIXED,
+      "scripts/sweep.mjs": sweep("return 0;"),
+      "scripts/add.test.mjs": oneTest("adds two", RIGHT),
+      "scripts/sweep.test.mjs": lines(
+        'import { expect, test } from "vitest";',
+        'import { sweep } from "./sweep.mjs";',
+        'test("sweeps", () => expect(sweep()).toBe(0));',
+      ),
+    },
+  );
+  const tests = runBoth(dir, base, head, how);
+  expect(tests).toMatchObject([
+    { test: "adds two", kind: "failed-then-passed" },
+    { test: "sweeps", kind: "not-on-base", why: "its run ended before Vitest could report it" },
+  ]);
+  expect(git("status", "--porcelain")).toBe("");
 });
 
 test("a test that fails on the fix fails the check, whatever the description says", () => {
