@@ -99,6 +99,8 @@ function start(tenantId: string) {
   let closed = false;
   let failures = 0;
   let downSince: number | undefined;
+  /** The stream was down, or refused: what changed meanwhile was not heard. */
+  let missed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let watchTimer: ReturnType<typeof setInterval> | undefined;
   setState({ status: state.lastLiveAt ? state.status : "connecting" });
@@ -117,6 +119,7 @@ function start(tenantId: string) {
       // The moment it dropped is the last time what is shown was known to be current.
       setState({ connected: false, lastLiveAt: Date.now() });
     }
+    missed = true;
     if (downSince === undefined) downSince = Date.now();
     if (!watchTimer) watchTimer = setInterval(judge, 1000);
     judge();
@@ -165,11 +168,16 @@ function start(tenantId: string) {
   };
   const open = () => {
     source = new EventSource(`/api/v1/tenants/${tenantId}/stream`, { withCredentials: true });
-    source.addEventListener("ready", cameBack);
-    source.addEventListener("snapshot", () => {
+    // `snapshot` is sent to a browser that came back by itself. A stream the browser gave up on
+    // (refused, or the control plane was restarting) is opened anew by the page, and a new one
+    // hears `ready` as a first one does: the page itself knows that it missed something (#939).
+    const heard = (all: boolean) => {
       cameBack();
-      invalidatePrefix(tenant);
-    });
+      if (all || missed) invalidatePrefix(tenant);
+      missed = false;
+    };
+    source.addEventListener("ready", () => heard(false));
+    source.addEventListener("snapshot", () => heard(true));
     for (const kind of [
       "run",
       "flow_run",
