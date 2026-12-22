@@ -1,0 +1,342 @@
+import { sql } from "@volvel/db";
+import { bundleDigest } from "@volvel/manifest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { lockWorkspace } from "./kernel/workspace-lock.js";
+import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
+
+/**
+ * Deploys at the same time (#1076), and drafts saved while one is made (#1077): no deploy takes
+ * back what another put there, and no saved work is lost.
+ */
+
+const PASSWORD = "a-good-long-password";
+// biome-ignore lint/suspicious/noExplicitAny: a test reads answers of many shapes.
+type Any = any;
+
+let t: TestApp;
+let tenant: string;
+let prod: string;
+let alice: Client;
+
+const ws = (id: string) => `/tenants/${tenant}/workspaces/${id}`;
+
+beforeAll(async () => {
+  t = await startTestApp({ version: CORE_VERSION });
+  const roles = Object.fromEntries(
+    (
+      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+    ).map((role) => [role.name, role.id]),
+  );
+  tenant = (await t.admin.post("/tenants", { slug: "acme", name: "Acme" })).body.id;
+  const grant = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+    reason: "Setup",
+    roleId: roles.tenant_admin,
+  });
+  const member = await t.admin.post(`/tenants/${tenant}/members`, {
+    email: "alice@acme.example",
+    name: "Alice Admin",
+    password: PASSWORD,
+  });
+  await t.admin.post(`/tenants/${tenant}/bindings`, {
+    principalType: "member",
+    principalId: member.body.id,
+    roleId: roles.tenant_admin,
+  });
+  await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
+  alice = await t.signIn("alice@acme.example", PASSWORD);
+  prod = await production();
+}, 60_000);
+
+afterAll(async () => {
+  await t.stop();
+});
+
+let made = 0;
+async function production() {
+  made += 1;
+  const answer = await alice.post(`/tenants/${tenant}/workspaces`, {
+    slug: `live-${made}`,
+    name: `Live ${made}`,
+    type: "production",
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body.id as string;
+}
+async function space(linked = prod) {
+  made += 1;
+  const answer = await alice.post(`/tenants/${tenant}/workspaces`, {
+    slug: `same-${made}`,
+    name: `Keys ${made}`,
+    type: "dev",
+    linkedWorkspaceId: linked,
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body.id as string;
+}
+const variable = (value: string) => ({
+  kind: "variable",
+  schemaVersion: 1,
+  body: { default: value },
+});
+
+const save = async (id: string, path: string, body: Record<string, unknown>) => {
+  const answer = await alice.put(`${ws(id)}/drafts/${path}`, body);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return answer.body;
+};
+const deploy = (id: string, paths?: string[]) =>
+  alice.post(`${ws(id)}/changes/deploy`, paths ? { paths } : {});
+const deployed = async (id: string, paths?: string[]) => {
+  const answer = await deploy(id, paths);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body;
+};
+const live = async (id: string) =>
+  Object.fromEntries(
+    (
+      await t.db
+        .selectFrom("resource")
+        .select(["path", "body"])
+        .where("workspace_id", "=", id)
+        .where("path", "not like", "core/%")
+        .orderBy("path")
+        .execute()
+    ).map((row) => [row.path, (row.body as Any).default]),
+  );
+const drafts = async (id: string) =>
+  Object.fromEntries(
+    (
+      await t.db
+        .selectFrom("resource_draft")
+        .select(["path", "body"])
+        .where("workspace_id", "=", id)
+        .orderBy("path")
+        .execute()
+    ).map((row) => [row.path, (row.body as Any).default]),
+  );
+/** How many connections wait for a lock now. */
+const waiting = async () =>
+  Number(
+    (
+      await sql<{ n: string }>`select count(*) as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`.execute(t.db)
+    ).rows[0]?.n,
+  );
+/** Holds the workspace's row while `work` runs, so that requests meet at the same point each time. */
+async function holding(id: string, how: "update" | "share", work: () => Promise<void>) {
+  await t.db.transaction().execute(async (trx) => {
+    const row = trx.selectFrom("workspace").select("id").where("id", "=", id);
+    await (how === "update" ? row.forUpdate() : row.forShare()).execute();
+    await work();
+  });
+}
+const waits = (n: number) =>
+  expect.poll(waiting, { timeout: 15_000, interval: 25 }).toBeGreaterThanOrEqual(n);
+const uploaded = async (id: string, value: string) => {
+  const unsigned = {
+    formatVersion: 4 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests: [{ ...variable(value), path: "code", ownership: "code" as const }],
+    code: "",
+    assets: [],
+  };
+  const answer = await alice.post(`${ws(id)}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body.id as string;
+};
+
+describe("two deploys at the same time", () => {
+  test("of different drafts both take effect", async () => {
+    const id = await space();
+    await save(id, "base", variable("0"));
+    await deployed(id);
+    await save(id, "one", variable("1"));
+    await save(id, "two", variable("2"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [deploy(id, ["one"]), deploy(id, ["two"])];
+      await waits(2);
+    });
+    expect((await Promise.all(both)).map((one) => one.status)).toEqual([201, 201]);
+    expect(await live(id)).toEqual({ base: "0", one: "1", two: "2" });
+    expect(await drafts(id)).toEqual({});
+  });
+
+  test("of the same draft deploy it once, and the second says there is nothing left", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [deploy(id), deploy(id)];
+      await waits(2);
+    });
+    const answers = await Promise.all(both);
+    expect(answers.map((one) => one.status).sort()).toEqual([201, 409]);
+    expect(answers.find((one) => one.status === 409)?.body.code).toBe("nothing_to_deploy");
+    expect(await live(id)).toEqual({ one: "1" });
+  });
+
+  test("a deploy of the repository keeps what the console deploys meanwhile", async () => {
+    const id = await space();
+    await alice.post(`${ws(id)}/deployments`, { bundleId: await uploaded(id, "1") });
+    await save(id, "base", variable("0"));
+    await deployed(id);
+    const next = await uploaded(id, "2");
+    await save(id, "one", variable("1"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [deploy(id)];
+      await waits(1);
+      both.push(alice.post(`${ws(id)}/deployments`, { bundleId: next }));
+      await waits(2);
+    });
+    const answers = await Promise.all(both);
+    expect(answers.map((one) => one.status)).toEqual([201, 201]);
+    expect(await live(id)).toEqual({ base: "0", code: "2", one: "1" });
+  });
+
+  test("the first console resource is kept by a deploy of the repository at the same time", async () => {
+    const id = await space();
+    await alice.post(`${ws(id)}/deployments`, { bundleId: await uploaded(id, "1") });
+    const next = await uploaded(id, "2");
+    await save(id, "one", variable("1"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [deploy(id)];
+      await waits(1);
+      both.push(alice.post(`${ws(id)}/deployments`, { bundleId: next }));
+      await waits(2);
+    });
+    expect((await Promise.all(both)).map((one) => one.status)).toEqual([201, 201]);
+    expect(await live(id)).toEqual({ code: "2", one: "1" });
+  });
+});
+
+describe("a draft changed while a deploy is made", () => {
+  // Held in share mode, the workspace lets a save pass and makes a deploy wait.
+  test("saved again, it stays a draft, and the version composed is deployed", async () => {
+    const id = await space();
+    const first = await save(id, "one", variable("1"));
+    let going: ReturnType<typeof deploy> | undefined;
+    await holding(id, "share", async () => {
+      going = deploy(id);
+      await waits(1);
+      await save(id, "one", { ...variable("newer"), revision: first.revision });
+    });
+    expect((await going)?.status).toBe(201);
+    expect([await live(id), await drafts(id)]).toEqual([{ one: "1" }, { one: "newer" }]);
+    await deployed(id);
+    expect(await live(id)).toEqual({ one: "newer" });
+  });
+
+  test("deleted, it is not deployed", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    await save(id, "two", variable("2"));
+    let going: ReturnType<typeof deploy> | undefined;
+    await holding(id, "share", async () => {
+      going = deploy(id);
+      await waits(1);
+      expect((await alice.delete(`${ws(id)}/drafts/two`)).status).toBe(204);
+    });
+    expect((await going)?.status).toBe(201);
+    expect([await live(id), await drafts(id)]).toEqual([{ one: "1" }, {}]);
+  });
+
+  test("a draft made meanwhile stays a draft", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    let going: ReturnType<typeof deploy> | undefined;
+    await holding(id, "share", async () => {
+      going = deploy(id);
+      await waits(1);
+      await save(id, "two", variable("2"));
+    });
+    expect((await going)?.status).toBe(201);
+    expect([await live(id), await drafts(id)]).toEqual([{ one: "1" }, { two: "2" }]);
+  });
+
+  test("the next save of a draft and the start of a run do not wait for a deploy that applies", async () => {
+    const id = await space();
+    await save(id, "job", {
+      kind: "script",
+      schemaVersion: 1,
+      body: {
+        description: "Written in the console.",
+        input: { type: "object" },
+        output: { type: "object" },
+        timeoutSeconds: 30,
+        retries: { limit: 0, delaySeconds: 0, backoff: false },
+        uses: { connections: [], secrets: [], variables: [] },
+        source: {
+          language: "typescript",
+          code: 'import { defineScript } from "@volvel/sdk";\nexport default defineScript({ async run() { return {}; } });\n',
+        },
+      },
+    });
+    await deployed(id);
+    const first = await save(id, "one", variable("1"));
+    // As a deploy has it while it applies what it composed.
+    await t.db.transaction().execute(async (trx) => {
+      await lockWorkspace(trx, id);
+      const answers = await Promise.all([
+        alice.put(`${ws(id)}/drafts/one`, { ...variable("2"), revision: first.revision }),
+        alice.post(`${ws(id)}/runs`, { script: "job", input: {} }),
+        alice.get(`${ws(id)}/resources`),
+      ]);
+      expect(answers.map((one) => one.status)).toEqual([200, 202, 200]);
+    });
+    expect(await drafts(id)).toEqual({ one: "2" });
+  }, 20_000);
+
+  test("the workspace is free while a deploy is composed: a save does not wait", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    const put = t.app.kernel.storage.put;
+    let saved: number | undefined;
+    t.app.kernel.storage.put = async (...given) => {
+      t.app.kernel.storage.put = put;
+      saved = (await alice.put(`${ws(id)}/drafts/two`, variable("2"))).status;
+      return await put.apply(t.app.kernel.storage, given);
+    };
+    try {
+      await deployed(id, ["one"]);
+    } finally {
+      t.app.kernel.storage.put = put;
+    }
+    expect(saved).toBe(200);
+  }, 20_000);
+});
+
+test("many deploys and saves at once lose nothing, and none waits for another in a circle", async () => {
+  const id = await space();
+  const paths = Array.from({ length: 6 }, (_, n) => `v${n}`);
+  for (const path of paths) await save(id, path, variable("0"));
+  await deployed(id);
+  const last: Record<string, string> = {};
+  const answers: string[] = [];
+  const person = async (path: string, n: number) => {
+    for (let round = 1; round <= 5; round += 1) {
+      const draft = await alice.get(`${ws(id)}/drafts/${path}`);
+      const answer = await alice.put(`${ws(id)}/drafts/${path}`, {
+        ...variable(`${round}`),
+        ...(draft.status === 200 ? { revision: draft.body.revision } : {}),
+      });
+      // Its draft was deployed between the two: it is said, and what was typed is still theirs.
+      if (answer.status === 200) last[path] = `${round}`;
+      else expect([answer.status, answer.body.code]).toEqual([409, "draft_changed"]);
+      const done = await deploy(id, (round + n) % 3 === 0 ? undefined : [path]);
+      answers.push(`${done.status} ${done.body.code ?? ""}`.trim());
+    }
+  };
+  await Promise.all(paths.map(person));
+  // Deployed by another's deploy of everything meanwhile, a draft is not there to deploy.
+  expect(
+    [...new Set(answers)].filter((one) => !/^(201|404 .*|409 nothing_to_deploy)$/.test(one)),
+  ).toEqual([]);
+  expect({ ...(await live(id)), ...(await drafts(id)) }).toEqual(last);
+}, 120_000);

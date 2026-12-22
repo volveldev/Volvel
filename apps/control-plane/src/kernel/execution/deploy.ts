@@ -47,6 +47,7 @@ import {
   storeWidgetVersions,
   versionProblems,
 } from "../widgets.js";
+import { lockWorkspace } from "../workspace-lock.js";
 import {
   type ConsoleChange,
   consoleChangeMessage,
@@ -429,11 +430,11 @@ export async function deployBundle(
 ) {
   // What the apps no longer name is swept soon after: a deploy is what stops naming it.
   appFilesDue(workspace.tenantId);
+  await lockWorkspace(trx, workspace.id);
   const current = await trx
     .selectFrom("workspace")
     .select(["active_bundle_id", "type"])
     .where("id", "=", workspace.id)
-    .forUpdate()
     .executeTakeFirstOrThrow();
   const bundle = await trx
     .selectFrom("bundle")
@@ -1385,7 +1386,7 @@ export async function settleDrafts(
 ): Promise<string[]> {
   const drafts = await trx
     .selectFrom("resource_draft")
-    .select(["path", "kind", "schema_version", "body", "deleted", "revision"])
+    .select(["path", "key", "kind", "schema_version", "body", "deleted", "revision"])
     .where("workspace_id", "=", workspaceId)
     .execute();
   if (drafts.length === 0) return [];
@@ -1397,32 +1398,45 @@ export async function settleDrafts(
   const filesOf = (manifest: BundleManifest) =>
     JSON.stringify(renderResourceFiles([manifest], platformKinds));
   const taken = new Map(carried.map((one) => [one.path, one.revision]));
-  const settled = drafts
-    .filter((draft) => {
-      if (taken.get(draft.path) === draft.revision) return true;
-      const there = deployed.get(draft.path);
-      if (draft.deleted) return !manifests.some((manifest) => manifest.path === draft.path);
-      if (!there || there.kind !== draft.kind) return false;
-      return (
-        filesOf(there) ===
-        filesOf({
-          kind: draft.kind,
-          schemaVersion: draft.schema_version,
-          path: draft.path,
-          ownership: "ui",
-          body: draft.body as Record<string, unknown>,
-        })
-      );
-    })
-    .map((draft) => draft.path);
-  if (settled.length > 0) {
-    await trx
-      .deleteFrom("resource_draft")
-      .where("workspace_id", "=", workspaceId)
-      .where("path", "in", settled)
-      .execute();
-  }
-  return settled;
+  const settled = drafts.filter((draft) => {
+    if (taken.get(draft.path) === draft.revision) return true;
+    const there = deployed.get(draft.path);
+    if (draft.deleted) return !manifests.some((manifest) => manifest.path === draft.path);
+    if (!there || there.kind !== draft.kind) return false;
+    return (
+      filesOf(there) ===
+      filesOf({
+        kind: draft.kind,
+        schemaVersion: draft.schema_version,
+        path: draft.path,
+        ownership: "ui",
+        body: draft.body as Record<string, unknown>,
+      })
+    );
+  });
+  await dropDrafts(trx, workspaceId, settled);
+  return settled.map((draft) => draft.path);
+}
+
+/**
+ * Removes drafts that were deployed, each at the revision that was. One saved again since is a
+ * newer draft, and stays (#1077): a save of a draft does not wait for a deploy.
+ */
+export async function dropDrafts(
+  trx: Trx,
+  workspaceId: string,
+  drafts: readonly { key: string; revision: number }[],
+) {
+  if (drafts.length === 0) return;
+  await trx
+    .deleteFrom("resource_draft")
+    .where("workspace_id", "=", workspaceId)
+    .where((eb) =>
+      eb.or(
+        drafts.map((one) => eb.and([eb("key", "=", one.key), eb("revision", "=", one.revision)])),
+      ),
+    )
+    .execute();
 }
 
 /**

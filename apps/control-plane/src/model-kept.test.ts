@@ -2,7 +2,7 @@ import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { inRepository } from "./kernel/assistant/may.js";
 import { mutate } from "./kernel/audit.js";
-import { deployConsoleManaged } from "./kernel/authoring.js";
+import { deployConsoleManaged, whatRuns } from "./kernel/authoring.js";
 import type { WorkspaceRef } from "./kernel/http.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
@@ -187,8 +187,9 @@ describe("a model deployed from the repository", () => {
       .where("id", "=", id)
       .executeTakeFirstOrThrow()) as unknown as WorkspaceRef;
     const principal = { type: "system" as const, id: null };
-    const pull = (manifests: BundleManifest[]) =>
-      mutate(t.db, { principal } as never, (trx, audit) =>
+    const pull = async (manifests: BundleManifest[]) => {
+      const ran = await whatRuns(t.db, id);
+      return await mutate(t.db, { principal } as never, (trx, audit) =>
         deployConsoleManaged(
           t.kernel,
           trx,
@@ -197,8 +198,11 @@ describe("a model deployed from the repository", () => {
           principal as never,
           manifests,
           "Pulled from the branch",
+          [],
+          ran,
         ),
       );
+    };
     // Unchanged on the branch: it stays the console's.
     await pull([orders, daily()]);
     expect(await keptIn(id, "sales/daily")).toBe("console");
