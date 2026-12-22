@@ -222,3 +222,42 @@ test("a pipeline run's alert names the pipeline by its title, with its path (#81
   const run = await screen.findByRole("link", { name: "Sales sales" });
   expect(run.getAttribute("href")).toBe(`${link}/pipeline-runs/p1`);
 });
+
+test("#1179: settings that could not be read cannot be saved over: the other choice is kept", async () => {
+  const served = globalThis.fetch;
+  let refuse = true;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) =>
+    refuse && address.endsWith("/alert-settings")
+      ? new Response(JSON.stringify({ status: 500, detail: "No answer." }), { status: 500 })
+      : served(address, init),
+  );
+  show(<Alerts root={root} link={link} workspaceRoot={root} editable />);
+  await screen.findByText(/Could not load the alert settings/);
+  // The other lists were read, so all that is missing is what is stored.
+  await waitFor(() =>
+    expect(calls.filter((one) => /scripts|connection-bindings/.test(one.url))).toHaveLength(2),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const early = screen.queryByLabelText("Start a script");
+  if (early) {
+    fireEvent.change(early, { target: { value: "orders/on-failure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.some((one) => one.method === "PATCH")).toBe(true));
+  }
+  // Without the stored connection in it, a save would take it away.
+  expect(calls.filter((one) => one.method === "PATCH").map((one) => one.body)).toEqual([]);
+  expect(early).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+  refuse = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.change(await screen.findByLabelText("Start a script"), {
+    target: { value: "orders/on-failure" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(calls.find((one) => one.method === "PATCH")?.body).toEqual({
+      failureAlert: { script: "orders/on-failure", notify: "chat" },
+    }),
+  );
+});

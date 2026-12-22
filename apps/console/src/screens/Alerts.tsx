@@ -4,7 +4,7 @@ import { api, askForAccess, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import { Can, useCan, useMay } from "../kit/Can.tsx";
 import { ago } from "../kit/format.ts";
-import { ErrorState } from "../kit/LoadState.tsx";
+import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { folderOf, pipelineHref } from "../pipelines/pipelineRows.ts";
@@ -142,75 +142,86 @@ export function Alerts({
             <ErrorState key={what} what={what} error={load.error} onRetry={load.reload} />
           ) : null,
         )}
-        <Can
-          base={workspaceRoot}
-          permission="workspace:write"
-          what="where this workspace's alerts go"
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <SelectField
-              name="handler"
-              label="Start a script"
-              value={script}
-              disabled={!editable}
-              options={[
-                { value: "", label: "None" },
-                ...(scripts.data || scripts.error
-                  ? held(script, scriptOptions, "not found")
-                  : scriptOptions),
-              ]}
-              onChange={setScript}
-            />
-            <SelectField
-              name="notify"
-              label="Post to a connection"
-              value={notifyPath}
-              disabled={!editable}
-              options={[
-                { value: "", label: "None" },
-                ...(connections.data || connections.error
-                  ? held(notifyPath, connectionOptions, "no longer set up here")
-                  : connectionOptions),
-              ]}
-              onChange={setNotifyPath}
-            />
-          </div>
-          <p className="m-0 text-body-sm text-ink-muted">
-            The script is given the failed run. The connection is posted a summary as JSON, with a
-            line of text a chat webhook shows as it is.
-          </p>
-        </Can>
-        <div className="flex flex-wrap items-center gap-2">
-          {editable ? (
-            <Button variant="primary" disabled={!changed || saving || !mayChange} onClick={save}>
-              Save
-            </Button>
-          ) : null}
-          {notifyPath ? (
-            <Button
-              disabled={following.waiting || !mayTest}
-              {...(mayTest ? {} : { tooltip: `It needs connection:write. ${askForAccess()}` })}
-              onClick={async () => {
-                setTested(undefined);
-                try {
-                  const task = await api.post<{ id: string }>(`${root}/alert-tests`, {
-                    connection: notifyPath,
-                  });
-                  setTesting(task.id);
-                } catch (error) {
-                  setTested({ tone: "danger", text: failureText(error) });
-                }
-              }}
+        {settings.data ? (
+          <>
+            <Can
+              base={workspaceRoot}
+              permission="workspace:write"
+              what="where this workspace's alerts go"
             >
-              {following.waiting
-                ? following.slow
-                  ? "Waiting for a worker…"
-                  : "Sending…"
-                : "Send a test alert"}
-            </Button>
-          ) : null}
-          {tested ? <Badge tone={tested.tone}>{tested.text}</Badge> : null}
-        </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <SelectField
+                  name="handler"
+                  label="Start a script"
+                  value={script}
+                  disabled={!editable}
+                  options={[
+                    { value: "", label: "None" },
+                    ...(scripts.data || scripts.error
+                      ? held(script, scriptOptions, "not found")
+                      : scriptOptions),
+                  ]}
+                  onChange={setScript}
+                />
+                <SelectField
+                  name="notify"
+                  label="Post to a connection"
+                  value={notifyPath}
+                  disabled={!editable}
+                  options={[
+                    { value: "", label: "None" },
+                    ...(connections.data || connections.error
+                      ? held(notifyPath, connectionOptions, "no longer set up here")
+                      : connectionOptions),
+                  ]}
+                  onChange={setNotifyPath}
+                />
+              </div>
+              <p className="m-0 text-body-sm text-ink-muted">
+                The script is given the failed run. The connection is posted a summary as JSON, with
+                a line of text a chat webhook shows as it is.
+              </p>
+            </Can>
+            <div className="flex flex-wrap items-center gap-2">
+              {editable ? (
+                <Button
+                  variant="primary"
+                  disabled={!changed || saving || !mayChange}
+                  onClick={save}
+                >
+                  Save
+                </Button>
+              ) : null}
+              {notifyPath ? (
+                <Button
+                  disabled={following.waiting || !mayTest}
+                  {...(mayTest ? {} : { tooltip: `It needs connection:write. ${askForAccess()}` })}
+                  onClick={async () => {
+                    setTested(undefined);
+                    try {
+                      const task = await api.post<{ id: string }>(`${root}/alert-tests`, {
+                        connection: notifyPath,
+                      });
+                      setTesting(task.id);
+                    } catch (error) {
+                      setTested({ tone: "danger", text: failureText(error) });
+                    }
+                  }}
+                >
+                  {following.waiting
+                    ? following.slow
+                      ? "Waiting for a worker…"
+                      : "Sending…"
+                    : "Send a test alert"}
+                </Button>
+              ) : null}
+              {tested ? <Badge tone={tested.tone}>{tested.text}</Badge> : null}
+            </div>
+          </>
+        ) : settings.error ? null : (
+          // A save replaces both choices, so neither is offered before the stored ones are known.
+          <Loading what="the alert settings" />
+        )}
       </section>
 
       {(settings.data?.overrides.length ?? 0) > 0 ? (
