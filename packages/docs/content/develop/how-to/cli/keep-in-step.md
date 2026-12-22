@@ -71,7 +71,7 @@ Deployed version 4 to cli-dev (dev): 0 created, 1 updated, 0 deleted, 7 unchange
   updated  variable   greeting
 ```
 
-The change the console made is lost. The deploy writes an audit entry, `deployment.forced`, with the path and the kind of each change it overrode (`changed` or `made`), and the bundle. It is in the tenant's audit log. `--force` needs no permission beyond the deploy's own, and `--preview --force` shows what a forced deploy would do.
+The change the console made is lost. The deploy writes an audit entry, `deployment.forced`, with the path and the kind of each change it overrode (`changed`, `made` for one that is removed, or `made_over` for one made in the console that is replaced), and the bundle. It is in the tenant's audit log. `--force` needs no permission beyond the deploy's own, and `--preview --force` shows what a forced deploy would do.
 
 ## Git sync
 
@@ -79,7 +79,9 @@ A workspace that follows a branch (see [Sync a workspace with Git](../../../cons
 
 ## Roll back in the console
 
-The console's **Deploy this version** and **Roll back to this version** are repository deploys too, and the same check applies. When the version it puts back would replace or remove what was changed or made in the console since, it asks first: "Roll back *workspace* anyway?" (or "Deploy *workspace* anyway?"), and lists the paths under "Changed here since the repository last had it, and replaced by version N" and "Made here since the repository last had it, and removed by version N". It ends "Those changes are lost. Doing it anyway is written to the audit log." The button is **Roll back anyway** (**Deploy anyway** for a deploy), and sends the same `force`.
+The console's **Deploy this version** and **Roll back to this version**, and `volvel rollback`, go through the same check. When the version it puts back would replace or remove what was changed or made in the console since, it asks first: "Roll back *workspace* anyway?" (or "Deploy *workspace* anyway?"), and lists the paths under "Changed here since the repository last had it, and replaced by version N" "Made here since the repository last had it, and replaced by version N" and "Made here since the repository last had it, and removed by version N". It ends "Those changes are lost. Doing it anyway is written to the audit log." The button is **Roll back anyway** (**Deploy anyway** for a deploy), and sends the same `force`.
+
+A version that was deployed from the console holds changes that the repository does not have. When you roll back and then deploy that version again, those changes are still the console's: the next deploy of the repository is refused until you run `volvel pull`.
 
 A promotion to a production workspace is not refused by this check.
 

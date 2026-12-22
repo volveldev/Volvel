@@ -43,13 +43,18 @@ export const contentHash = (content: Content): string =>
 /** What a repository deploy would do to a resource that the console changed or made. */
 export interface ConsoleChange {
   path: string;
-  change: "changed" | "made";
+  /** Changed since the repository had it, or made there: `made_over` is one this deploy has too. */
+  change: "changed" | "made" | "made_over";
 }
 
-export const consoleChangeMessage = (change: ConsoleChange["change"]) =>
-  change === "changed"
-    ? "changed in the console since the repository last had it, and this deploy would replace it"
-    : "made in the console since the repository last had it, and this deploy would remove it";
+const CONSOLE_CHANGE: Record<ConsoleChange["change"], string> = {
+  changed:
+    "changed in the console since the repository last had it, and this deploy would replace it",
+  made: "made in the console since the repository last had it, and this deploy would remove it",
+  made_over:
+    "made in the console since the repository last had it, and this deploy would replace it",
+};
+export const consoleChangeMessage = (change: ConsoleChange["change"]) => CONSOLE_CHANGE[change];
 
 /** Whether any resource of the workspace has been in step with a repository. */
 export async function hasBasis(trx: Trx, workspaceId: string): Promise<boolean> {

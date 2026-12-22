@@ -6,7 +6,7 @@ import { conflict, forbidden, HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { carryBasis } from "./basis.js";
-import { deployBundle } from "./deploy.js";
+import { deployBundle, repositoryVersion } from "./deploy.js";
 
 /**
  * Makes a bundle of one workspace available in another, as that workspace's
@@ -322,7 +322,11 @@ export async function previewDeployment(
           confirmBreaking: true,
           ...(allowDelete ? { allowDelete } : {}),
           // A preview is of a deploy from a repository, which is what it is held to.
-          repository: { force, ...(allowMove ? { allowMove } : {}) },
+          repository: {
+            ...(await repositoryVersion(kernel, trx, workspace.id, bundleId)),
+            force,
+            ...(allowMove ? { allowMove } : {}),
+          },
         })
       ).summary;
       throw new DryRun();

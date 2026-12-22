@@ -327,7 +327,11 @@ export async function recordBundle(
     .executeTakeFirst();
   if (existing) {
     // A bundle first made to try a draft out, and now deployed or uploaded, is no longer a preview.
-    if (existing.origin === "preview" && origin !== "preview") {
+    // One composed in the console, and now uploaded, is what the repository has (#1082).
+    if (
+      (existing.origin === "preview" && origin !== "preview") ||
+      (existing.origin === "compose" && origin === "upload")
+    ) {
       await trx.updateTable("bundle").set({ origin }).where("id", "=", existing.id).execute();
       existing.origin = origin;
     }

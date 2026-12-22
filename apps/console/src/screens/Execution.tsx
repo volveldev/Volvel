@@ -843,13 +843,22 @@ const askToOverwrite = (
   version: number,
 ) => {
   const changed = fields.filter((one) => one.message.startsWith("changed")).map((one) => one.path);
-  const made = fields.filter((one) => !one.message.startsWith("changed")).map((one) => one.path);
+  const made = fields.filter((one) => !one.message.startsWith("changed"));
+  const madeAndReplaced = made
+    .filter((one) => one.message.includes("would replace it"))
+    .map((one) => one.path);
+  const madeAndRemoved = made
+    .filter((one) => !one.message.includes("would replace it"))
+    .map((one) => one.path);
   const parts = [
     changed.length > 0
       ? `Changed here since the repository last had it, and replaced by version ${version}: ${changed.join(", ")}.`
       : "",
-    made.length > 0
-      ? `Made here since the repository last had it, and removed by version ${version}: ${made.join(", ")}.`
+    madeAndReplaced.length > 0
+      ? `Made here since the repository last had it, and replaced by version ${version}: ${madeAndReplaced.join(", ")}.`
+      : "",
+    madeAndRemoved.length > 0
+      ? `Made here since the repository last had it, and removed by version ${version}: ${madeAndRemoved.join(", ")}.`
       : "",
     "Those changes are lost. Doing it anyway is written to the audit log.",
   ].filter(Boolean);

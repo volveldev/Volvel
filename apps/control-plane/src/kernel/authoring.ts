@@ -1508,9 +1508,13 @@ async function withConsoleManaged(
       (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
     ) ?? [];
   if (managed.length === 0) return undefined;
-  // What the repository now defines itself is the repository's again.
-  const defined = new Set(uploaded.manifests.map((manifest) => manifest.path));
-  const kept = managed.filter((manifest) => !defined.has(manifest.path));
+  // What the repository now defines itself is the repository's again: by its key, wherever the
+  // console moved it (#1083), or by its path. The deploy then asks before it replaces a change.
+  const paths = new Set(uploaded.manifests.map((manifest) => manifest.path));
+  const keys = new Set(uploaded.manifests.map(keyOf));
+  const kept = managed.filter(
+    (manifest) => !paths.has(manifest.path) && !keys.has(keyOf(manifest)),
+  );
   if (kept.length === 0) return undefined;
   const composite = await composeBundle(uploaded, kept, { sdkEntry });
   return await prepareBundle(kernel, trx, workspace, composite, origin);

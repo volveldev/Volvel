@@ -44,7 +44,7 @@ import { MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
 import { cancelOneRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { BUILTIN_CONFIG_SCHEMAS, connectorSchema } from "../kernel/execution/connectors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
-import { deployBundle } from "../kernel/execution/deploy.js";
+import { deployBundle, repositoryVersion } from "../kernel/execution/deploy.js";
 import {
   previewDeployment,
   previewPromotion,
@@ -93,7 +93,7 @@ import {
 } from "../kernel/execution/workers.js";
 import { awaitResponse } from "../kernel/flows/engine.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
-import { pushRelease } from "../kernel/git.js";
+import { markingAhead, pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, guestLimit, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { METRICS, metricHeader } from "../kernel/metric-list.js";
@@ -819,26 +819,30 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           { tenantId: workspace.tenantId, workspaceId: workspace.id },
           body.bundleId,
         );
-        const result = await ctx.mutate(async (trx, audit) =>
-          deployBundle(
+        const result = await ctx.mutate(async (trx, audit) => {
+          const version = await repositoryVersion(kernel, trx, workspace.id, body.bundleId);
+          // A bundle that says nothing about console-managed resources keeps the workspace's.
+          const kept = await keepConsoleManaged(
             kernel,
             trx,
             audit,
             workspace,
             ctx.principal,
-            // A bundle that says nothing about console-managed resources keeps the workspace's.
-            await keepConsoleManaged(kernel, trx, audit, workspace, ctx.principal, body.bundleId),
-            {
+            body.bundleId,
+          );
+          return markingAhead(trx, workspace.id, () =>
+            deployBundle(kernel, trx, audit, workspace, ctx.principal, kept, {
               ...(body.message ? { message: body.message } : {}),
               ...(body.settleDrafts ? { settle: body.settleDrafts } : {}),
               ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
               repository: {
+                ...version,
                 force: body.force === true,
                 ...(body.allowMove ? { allowMove: body.allowMove } : {}),
               },
-            },
-          ),
-        );
+            }),
+          );
+        });
         await publishPlatformEvent(kernel, {
           tenantId: workspace.tenantId,
           workspaceId: workspace.id,
