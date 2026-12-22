@@ -115,8 +115,6 @@ export interface DraftInput {
    * a new resource gets it back when it is still free.
    */
   hadKey?: string | undefined;
-  /** The title exactly as a draft in the history had it, null and "" included. Read before `title`. */
-  hadTitle?: string | null | undefined;
 }
 
 export const PRODUCTION_REFUSAL =
@@ -774,11 +772,7 @@ export async function saveDraft(
     schema_version: input.schemaVersion,
     path,
     // No title is kept as "", apart from a draft that does not speak of the title at all.
-    ...(input.hadTitle !== undefined
-      ? { title: input.hadTitle }
-      : input.title !== undefined
-        ? { title: input.title ?? "" }
-        : {}),
+    ...(input.title !== undefined ? { title: input.title ?? "" } : {}),
     body: JSON.stringify(body),
     deleted: input.deleted === true,
     updated_by_type: principal.type,

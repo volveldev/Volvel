@@ -95,7 +95,9 @@ export async function restoreDraft(
     ...(now === undefined ? { create: true } : {}),
     replace: true,
     hadKey: kept.key,
-    hadTitle: kept.title,
+    // One without a title said nothing of it, or is from before the history kept titles: which, is
+    // not known. The title the draft has now stays then, and is not lost.
+    ...(kept.title !== null ? { title: kept.title } : {}),
     renameDashboards: options.renameDashboards,
   });
   return draft;

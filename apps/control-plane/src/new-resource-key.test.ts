@@ -517,6 +517,16 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
     ]);
   });
 
+  test("a version that says no title leaves the draft the title it has", async () => {
+    const id = await space();
+    const first = await save(id, "one", variable("1"));
+    await save(id, "one", { ...variable("2"), title: "Mine", revision: first.revision });
+    const kept = (await alice.get(`${ws(id)}/draft-history/one`)).body.items;
+    const back = await alice.post(`${ws(id)}/draft-history/${kept[0].id}/restore`, {});
+    expect(back.body).toMatchObject({ title: "Mine", revision: 3 });
+    expect((await drafts(id)).map((draft) => (draft.body as Any).default)).toEqual(["1"]);
+  });
+
   test("the history of a resource is its own, wherever it was, and not of what had its path", async () => {
     const id = await space();
     await save(id, "one", variable("1"));
