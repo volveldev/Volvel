@@ -893,6 +893,10 @@ async function claimNext(
       if (outcome === "machine") return null;
       if (outcome === "stale") continue;
       if (outcome === "full" || outcome === "empty") break;
+      if (outcome.run.model_run_id) {
+        const { markTakenModelRun } = await import("../code-models.js");
+        await markTakenModelRun(kernel, outcome.run);
+      }
       return outcome;
     }
   }

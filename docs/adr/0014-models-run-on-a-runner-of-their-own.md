@@ -96,6 +96,16 @@ A model run's status is one of `waiting`, `queued`, `running`, `succeeded`, `fai
 - The console's `Runs.tsx` gains the kind (an icon, an option in the Kind filter, cancel and retry routed to the pipeline run's routes). The search, live updates, retention and the failure alerts learn it too, as they know script runs and flow runs today.
 - Reading model runs needs `model_run:read`, and starting, cancelling and retrying them `model_run:write`, given to the roles that hold `flow_run:read` and `flow_run:write`.
 
+## Amendment: what a run read, and what starts it (2026-12-22)
+
+From #1063, #1071, #1073 and #1074. These rules replace what sections 4 and 5 say of the same.
+
+- **What a mark counts.** A mark is the number of writing statements that a reader's snapshot sees: the folded ones and those still in the log, read in one statement (`changeMarks`). A write's row in the log commits with its rows, so a write that is still open is not counted, however long ago it wrote. A run takes the marks before it reads its inputs. Another number later is a change that the run did not have to see. Times are not compared: the log's time is when a statement wrote, not when it committed. A write that commits between the marks and the read starts one run more than is needed.
+- **One change starts a model once.** The trigger compares the inputs with the last good run and with the last run of this version of the model that failed, was blocked or was canceled (`model_run.model_version`). A run that the instance stopped (its replica or worker was lost, no worker took it, or a lock kept it out) tried nothing, so it is not counted. The run a trigger starts is marked as it is made, so one that ends before it reads anything counts too.
+- **A slice of a backfill read only its own days.** It is not a last good run, it does not make an automatic start skip, and it makes no table fresh, unless the model has no other good run.
+- **A model is its resource.** Its runs, its place in the queue and the time its table went stale are found by `resource_id`. `model_path` is the path a run had, for people.
+- **After the upgrade**, a model with this trigger whose last run read an input within a few seconds of a write runs once more: the older mark did not count that write.
+
 ## Consequences
 
 - Two new platform tables, one queue, two background steps (models; fold and inputs), and one trigger and one log per workspace table in every data store, added to existing tables by a migration and to a dedicated database's catalog.

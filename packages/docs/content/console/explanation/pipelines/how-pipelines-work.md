@@ -93,7 +93,7 @@ A model is also **Stale** when an input changed after its last run read it.
 A run is started by one of three things.
 
 - **A schedule.** A cron expression and a time zone, as any schedule has. `daily_by_clinic` runs at the top of every hour, and again at 06:30 on weekdays, both in `America/Los_Angeles`. A model may have more than one.
-- **Its inputs changed.** The model runs once a table it reads has changed and then been quiet for `quietSeconds` (60 by default), or has kept changing for `longestWaitSeconds` (600 by default). A burst of writes starts one run, not one for each write. Every way of writing a table counts: the row API, a script, a page action, an app, an import and a clone.
+- **Its inputs changed.** The model runs once a table it reads has changed and then been quiet for `quietSeconds` (60 by default), or has kept changing for `longestWaitSeconds` (600 by default). A burst of writes starts one run, not one for each write. Every way of writing a table counts: the row API, a script, a page action, an app, an import and a clone. One change starts a model once, also when that run fails. A new change, a new version of the model or a person starts it again.
 - **A person.** From a pipeline's page or the model editor, with `volvel run`, with the API, or by asking [the assistant](../../reference/assistant). All of them need `model_run:write` in the workspace. The assistant shows what it will run on a card first, and in Auto runs without one only the models and pipelines that a tenant admin listed. A run that has ended can be run again from [its page](../../reference/screens/operate/pipeline-run): as it was asked, only the models that did not succeed, or from one model.
 
 A model with no schedule and no inputs trigger runs only when someone asks.
@@ -106,7 +106,7 @@ Each model of the run waits for the models it reads. When one of them fails, or 
 
 A model with a pause on it, or in a paused pipeline or sub-pipeline, is skipped in a run that a schedule or an inputs change starts, and in a run by a person that did not name it. The models after it run on the rows it had. A person's run that names the model still runs it. A dev workspace starts with its triggers paused, so a schedule there does not fire until the triggers are resumed, and its models show **Paused**.
 
-A model runs once at a time. A second run of it waits behind the first. A schedule or an inputs change that finds a run of the same model already waiting to start does not make another, because the run that waits will read the newest rows.
+A model runs once at a time. A second run of it waits behind the first. A schedule or an inputs change that finds a run of the same model already waiting to start does not make another, because the run that waits will read the newest rows. The slices of a backfill do not count here, because each reads only its own days. The new run waits behind them.
 
 ## Who a model runs as
 

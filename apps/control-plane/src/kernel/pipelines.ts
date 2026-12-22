@@ -6,7 +6,7 @@ import {
   type ModelBody,
   type ModelWriteMode,
 } from "@volvel/manifest";
-import type { Trx } from "./audit.js";
+import type { Db, Trx } from "./audit.js";
 import {
   type BackfillRange,
   backfillWords,
@@ -58,6 +58,8 @@ const ENDED: readonly ModelRunStatus[] = [
 ];
 /** An input that ended in one of these blocks what reads it. */
 const BLOCKING: readonly ModelRunStatus[] = ["failed", "tests_failed", "blocked", "cancelled"];
+/** A run that has not ended. */
+const GOING: readonly ModelRunStatus[] = ["waiting", "queued", "running"];
 /** What a queued job may take, at most: a replica that stops is found by its heartbeats sooner. */
 export const JOB_SECONDS = 12 * 60 * 60;
 
@@ -515,7 +517,8 @@ async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
  * Starts a pipeline run in the caller's transaction. Its model runs wait until `advancePipelineRun`
  * is called once the transaction commits. A start that is automatic (a schedule, inputs changed)
  * is skipped, and nothing is made, when a model it asks for already has a run that has not
- * started: that run reads the newest rows anyway (decision 0014 §4).
+ * started: that run reads the newest rows anyway (decision 0014 §4). A slice of a backfill does
+ * not: it reads its own days, so the start waits behind it.
  */
 export async function startPipelineRun(
   kernel: Kernel,
@@ -533,15 +536,17 @@ export async function startPipelineRun(
     if (found) return { id: found.id, existing: true };
   }
   const automatic = start.trigger.type === "schedule" || start.trigger.type === "inputs";
-  if (automatic) {
-    const waiting = await trx
-      .selectFrom("model_run")
+  if (automatic && start.models.length > 0) {
+    const asked = await trx
+      .selectFrom("resource")
       .select("id")
       .where("workspace_id", "=", start.workspaceId)
-      .where("model_path", "in", start.models)
-      .where("status", "in", ["waiting", "queued"])
-      .executeTakeFirst();
-    if (waiting) return { skipped: "overlap" };
+      .where("kind", "=", MODEL_KIND)
+      .where("path", "in", start.models)
+      .execute();
+    const ids = asked.map((one) => one.id);
+    const waiting = await wholeRunsOf(trx, ids, ["waiting", "queued"]);
+    if (waiting.size > 0) return { skipped: "overlap" };
   }
   const { workspace, graph, asked, paths, resources, held, range, slicesFor } =
     await planPipelineRun(kernel, trx, start);
@@ -756,13 +761,16 @@ export async function checkPipelineRun(
       .selectFrom("model_run")
       .innerJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
       .select([
-        "model_run.model_path",
+        "model_run.resource_id",
         "model_run.pipeline_run_id",
         "model_run.started_at",
         "pipeline_run.created_at",
       ])
-      .where("model_run.workspace_id", "=", start.workspaceId)
-      .where("model_run.model_path", "in", paths)
+      .where(
+        "model_run.resource_id",
+        "in",
+        resources.map((one) => one.id),
+      )
       .where("model_run.status", "in", ["queued", "running"])
       .orderBy("model_run.id")
       .execute();
@@ -783,7 +791,7 @@ export async function checkPipelineRun(
               start.fullRefresh === true,
             )) ?? null)
           : null;
-      const other = busy.find((one) => one.model_path === path);
+      const other = resource && busy.find((one) => one.resource_id === resource.id);
       const ran = trx
         .selectFrom("model_run")
         .innerJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
@@ -798,8 +806,7 @@ export async function checkPipelineRun(
           "pipeline_run.range_to",
           "pipeline_run.slice as grain",
         ])
-        .where("model_run.workspace_id", "=", start.workspaceId)
-        .where("model_run.model_path", "=", path)
+        .where("model_run.resource_id", "=", resource?.id ?? null)
         .where("model_run.status", "=", "succeeded")
         .orderBy("model_run.finished_at", "desc")
         .limit(1);
@@ -944,15 +951,15 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
         if (!ready) continue;
         // One run of a model at a time (decision 0014 §4), whatever pipeline runs they are of. The
         // lock is tried, not waited for: two pipeline runs may take the same models in other orders.
+        // The model is its resource: a run made before a rename and one made after are of one model.
         const locked = await sql<{ ok: boolean }>`
-          select pg_try_advisory_xact_lock(hashtextextended(${`vx_model_queue:${run.workspace_id}:${model.model_path}`}, 0)) as ok
+          select pg_try_advisory_xact_lock(hashtextextended(${`vx_model_queue:${model.resource_id}`}, 0)) as ok
         `.execute(trx);
         if (!locked.rows[0]?.ok) continue;
         const other = await trx
           .selectFrom("model_run")
           .select("id")
-          .where("workspace_id", "=", run.workspace_id)
-          .where("model_path", "=", model.model_path)
+          .where("resource_id", "=", model.resource_id)
           .where("status", "in", ["queued", "running"])
           .where("id", "<>", model.id)
           .orderBy("id")
@@ -970,7 +977,7 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
         const resource = model.resource_id
           ? await trx
               .selectFrom("resource")
-              .select(["id", "body"])
+              .select(["id", "version", "body"])
               .where("id", "=", model.resource_id)
               .executeTakeFirst()
           : undefined;
@@ -979,6 +986,7 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
             pipelineRun: run,
             modelRun: model,
             resourceId: resource.id,
+            version: resource.version,
             body: resource.body as unknown as ModelBody,
             limit,
           });
@@ -1542,14 +1550,35 @@ async function forgetWrite(kernel: Kernel, run: { id: string; tenant_id: string 
   await store.owner.deleteFrom("data_model_write").where("model_run_id", "=", run.id).execute();
 }
 
-/** Marks a model fresh again when its run succeeded. */
+/** Marks a model fresh again when its run succeeded: a slice of a backfill reads only its days. */
 async function refreshFreshness(kernel: Kernel, modelRunId: string) {
   await sql`
     update model_freshness f set fresh_at = now()
     from model_run m
-    where m.id = ${modelRunId} and m.status = 'succeeded'
-      and f.workspace_id = m.workspace_id and f.model_path = m.model_path and f.fresh_at is null
+    where m.id = ${modelRunId} and m.status = 'succeeded' and m.slice is null
+      and f.resource_id = m.resource_id and f.fresh_at is null
   `.execute(kernel.db);
+}
+
+/**
+ * Which of these models, by their resources, have a run in one of these statuses that reads the
+ * newest rows. A slice of a backfill reads only its own days (decision 0019 §6), so it is not one.
+ */
+export async function wholeRunsOf(
+  db: Db | Trx,
+  resourceIds: string[],
+  statuses: readonly ModelRunStatus[],
+): Promise<Set<string>> {
+  if (resourceIds.length === 0) return new Set();
+  const found = await db
+    .selectFrom("model_run")
+    .select("resource_id")
+    .distinct()
+    .where("resource_id", "in", resourceIds)
+    .where("status", "in", [...statuses])
+    .where("slice", "is", null)
+    .execute();
+  return new Set(found.map((one) => one.resource_id as string));
 }
 
 /** A model's inputs-changed trigger, as registered. */
@@ -1561,17 +1590,61 @@ interface InputsTrigger {
   path: string;
   config: Record<string, unknown>;
   cursor: unknown;
+  /** As Postgres writes it, to the microsecond: whether another replica fired it since is compared. */
+  fired: string | null;
 }
 
-/** The input tables a model's SQL reads, and when its last successful run started and what it read. */
-async function inputsChanged(
+/** A model whose inputs are asked about: by its resource, which a rename keeps. */
+export interface ModelInputs {
+  id: string;
+  inputs: string[];
+}
+
+/** What changed in a model's inputs. */
+export interface InputsFact {
+  /** The inputs with a write its last good run did not read. */
+  changed: string[];
+  /** Of those, the ones with a write that no run of this version of the model has tried either. */
+  untried: string[];
+  /** When the last of `changed` was written. */
+  lastChange: Date | null;
+  /** Each input's mark now. */
+  marks: Record<string, number>;
+}
+
+/**
+ * How a run ends that says nothing about the model: it was stopped, or never began, for a reason of
+ * the instance's. Such a run did not try the change it was started for.
+ */
+const NOT_TRIED = ["lost", "no_worker", "landing_lost", "busy", "locked"];
+
+/**
+ * What changed in each model's inputs, by the model's resource. A change is a write that a run's
+ * marks do not count, so one that was open while the run read is a change once it commits
+ * (`changeMarks`). A slice of a backfill read only its own days, so no slice counts as a run here.
+ */
+export async function modelInputsChanged(
   kernel: Kernel,
   workspaceId: string,
   tenantId: string,
-  models: { path: string; inputs: string[] }[],
-): Promise<Map<string, { changed: string[]; lastChange: Date | null }>> {
-  const result = new Map<string, { changed: string[]; lastChange: Date | null }>();
+  models: ModelInputs[],
+): Promise<Map<string, InputsFact>> {
+  const result = new Map<string, InputsFact>();
   if (models.length === 0) return result;
+  const lastOf = async (which: ReturnType<typeof sql>) => {
+    const found = await sql<{ id: string; marks: Record<string, number> | null }>`
+      select distinct on (m.resource_id) m.resource_id as id, m.input_marks as marks
+      from model_run m join resource r on r.id = m.resource_id
+      where m.resource_id = any(${models.map((one) => one.id)}::uuid[]) and m.slice is null
+        and ${which}
+      order by m.resource_id, m.finished_at desc
+    `.execute(kernel.db);
+    return new Map(found.rows.map((one) => [one.id, one.marks]));
+  };
+  const good = await lastOf(sql`m.status = 'succeeded'`);
+  const tried = await lastOf(sql`m.status in ('failed', 'tests_failed', 'blocked', 'cancelled')
+    and m.model_version = r.version and m.input_marks is not null
+    and coalesce(m.error->>'code', '') <> all(${NOT_TRIED}::text[])`);
   const store = await kernel.data.forTenant(tenantId);
   const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
     (one) => one.status === "active",
@@ -1581,60 +1654,37 @@ async function inputsChanged(
     .map((name) => idOf.get(name))
     .filter((one): one is string => !!one);
   const marks = await changeMarks(store.owner, ids);
-  const last = await sql<{
-    model_path: string;
-    input_marks: Record<string, number> | null;
-    started_at: Date | null;
-  }>`
-    select distinct on (model_path) model_path, input_marks, started_at from model_run
-    where workspace_id = ${workspaceId} and status = 'succeeded'
-      and model_path in (${sql.join(models.map((one) => one.path))})
-    order by model_path, id desc
-  `.execute(kernel.db);
   for (const model of models) {
-    const previous = last.rows.find((one) => one.model_path === model.path);
-    const changed: string[] = [];
-    let lastChange: Date | null = null;
+    const fact: InputsFact = { changed: [], untried: [], lastChange: null, marks: {} };
     for (const input of model.inputs) {
-      const id = idOf.get(input);
-      if (!id) continue;
-      const mark = marks.get(id);
-      if (!mark || !mark.changedAt) continue;
-      const read = previous?.input_marks?.[input];
-      // A different sequence, not a greater one: marks start again on another instance (#423).
-      // A change from before the run started was read by it.
-      const differs = read === undefined ? mark.sequence > 0 : mark.sequence !== Number(read);
-      const since = !previous?.started_at || mark.changedAt > previous.started_at;
-      if (differs && since) {
-        changed.push(input);
-        if (!lastChange || mark.changedAt > lastChange) lastChange = mark.changedAt;
-      }
+      const mark = marks.get(idOf.get(input) ?? "");
+      if (!mark?.changedAt) continue;
+      fact.marks[input] = mark.sequence;
+      // Another sequence, not a greater one: marks start again on another instance (#423).
+      const unread = (read: Record<string, number> | null | undefined) =>
+        Number(read?.[input] ?? 0) !== mark.sequence;
+      if (!unread(good.get(model.id))) continue;
+      fact.changed.push(input);
+      if (unread(tried.get(model.id))) fact.untried.push(input);
+      if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
     }
-    result.set(model.path, { changed, lastChange });
+    result.set(model.id, fact);
   }
   return result;
-}
-
-/** Each model's facts about its inputs, for the routes that show its status. */
-export async function modelInputsChanged(
-  kernel: Kernel,
-  workspaceId: string,
-  tenantId: string,
-  models: { path: string; inputs: string[] }[],
-) {
-  return inputsChanged(kernel, workspaceId, tenantId, models);
 }
 
 /**
  * The background step `inputs changed` (decision 0014 §5): starts, with what reads it, each model
  * whose trigger is `inputs` and one of whose inputs changed after its last successful run read
  * it, once the input has been quiet for the model's wait, or has kept changing for longer than
- * the most it waits. Pauses hold it, as they hold every trigger.
+ * the most it waits. A change starts one run, also when that run fails: another change, a new
+ * version of the model or a person starts it again. Pauses hold it, as they hold every trigger.
  */
 export async function startChangedModels(kernel: Kernel, now = new Date()): Promise<number> {
   if (await instanceTriggersPaused(kernel)) return 0;
   const due = await sql<InputsTrigger>`
-    select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor
+    select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor,
+      t.last_fired_at::text as fired
     from trigger_state t
     join resource r on r.id = t.resource_id
     join workspace w on w.id = t.workspace_id
@@ -1655,21 +1705,28 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
     try {
       const graph = await workspaceModelGraph(kernel.db, workspaceId);
       const models = triggers.map((one) => ({
-        path: one.path,
+        id: one.resource_id,
         inputs:
           graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ??
           [],
       }));
-      const facts = await inputsChanged(
+      // Asked before what changed: a run that ends in between has its marks compared below. One
+      // that is going is looked at again once it ends.
+      const going = await wholeRunsOf(
+        kernel.db,
+        triggers.map((one) => one.resource_id),
+        GOING,
+      );
+      const facts = await modelInputsChanged(
         kernel,
         workspaceId,
         triggers[0]?.tenant_id as string,
         models,
       );
       for (const trigger of triggers) {
-        const fact = facts.get(trigger.path);
+        const fact = facts.get(trigger.resource_id);
         const cursor = (trigger.cursor ?? {}) as { pendingSince?: string };
-        if (!fact || fact.changed.length === 0 || !fact.lastChange) {
+        if (!fact || fact.untried.length === 0 || !fact.lastChange) {
           if (cursor.pendingSince) await setPending(kernel, trigger, null);
           continue;
         }
@@ -1680,17 +1737,17 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
         const quiet = now.getTime() - fact.lastChange.getTime() >= quietMs;
         const waitedLongest = now.getTime() - pendingSince.getTime() >= longestMs;
         if (!quiet && !waitedLongest) continue;
-        // A run of it that is going will be looked at again once it ends.
-        const going = await kernel.db
-          .selectFrom("model_run")
-          .select("id")
-          .where("workspace_id", "=", workspaceId)
-          .where("model_path", "=", trigger.path)
-          .where("status", "in", ["waiting", "queued", "running"])
-          .executeTakeFirst();
-        if (going) continue;
-        const made = await kernel.db.transaction().execute((trx) =>
-          startPipelineRun(kernel, trx, {
+        if (going.has(trigger.resource_id)) continue;
+        const made = await kernel.db.transaction().execute(async (trx) => {
+          // One replica fires a trigger for a change: the others looked at the same change.
+          const mine = await sql`
+            update trigger_state set last_fired_at = ${new Date()}, cursor = '{}'
+            where resource_id = ${trigger.resource_id} and node_id = ${trigger.node_id}
+              and last_fired_at is not distinct from ${trigger.fired}::timestamptz
+            returning 1
+          `.execute(trx);
+          if (mine.rows.length === 0) return undefined;
+          const run = await startPipelineRun(kernel, trx, {
             workspaceId,
             models: [trigger.path],
             downstream: true,
@@ -1704,10 +1761,20 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
             },
             startedBy: { type: "trigger", id: null },
             from: "trigger",
-          }),
-        );
-        await setPending(kernel, trigger, null, true);
-        if ("id" in made) {
+          });
+          if ("id" in run) {
+            // What it was started for, also when it ends before it reads anything (its SELECT is
+            // refused, or a person cancels it). It is marked again as it reads.
+            await sql`
+              update model_run m set input_marks = ${JSON.stringify(fact.marks)}, model_version = r.version
+              from resource r
+              where r.id = m.resource_id and m.pipeline_run_id = ${run.id}
+                and m.resource_id = ${trigger.resource_id}
+            `.execute(trx);
+          }
+          return run;
+        });
+        if (made && "id" in made) {
           await advancePipelineRun(kernel, made.id);
           started += 1;
         }
@@ -1720,29 +1787,31 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
   return started;
 }
 
-async function setPending(
-  kernel: Kernel,
-  trigger: InputsTrigger,
-  since: Date | null,
-  fired = false,
-) {
+async function setPending(kernel: Kernel, trigger: InputsTrigger, since: Date | null) {
   await kernel.db
     .updateTable("trigger_state")
-    .set({
-      cursor: JSON.stringify(since ? { pendingSince: since.toISOString() } : {}),
-      ...(fired ? { last_fired_at: new Date() } : {}),
-    })
+    .set({ cursor: JSON.stringify(since ? { pendingSince: since.toISOString() } : {}) })
     .where("resource_id", "=", trigger.resource_id)
     .where("node_id", "=", trigger.node_id)
     .execute();
 }
 
 /**
+ * When a model's last good run that read the newest rows ended, in SQL, for the model whose ID is
+ * given. A slice of a backfill reads only its own days: one counts only for a model with no other.
+ */
+export const lastGoodRun = (id: ReturnType<typeof sql>) => sql<Date | null>`(
+  select coalesce(max(g.finished_at) filter (where g.slice is null), max(g.finished_at))
+  from model_run g where g.resource_id = ${id} and g.status = 'succeeded')`;
+
+/**
  * Freshness (#401): a model whose last successful run is older than its `freshness` is stale,
- * and an alert is sent once each time it becomes so. Rebuilding on staleness is not planned (#415).
+ * and an alert is sent once each time it becomes so. A slice of a backfill makes nothing fresh: it
+ * reads only its own days. Rebuilding on staleness is not planned (#415).
  */
 export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<number> {
   const models = await sql<{
+    id: string;
     tenant_id: string;
     workspace_id: string;
     path: string;
@@ -1750,11 +1819,10 @@ export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<
     last: Date | null;
     open: string | null;
   }>`
-    select r.tenant_id, r.workspace_id, r.path, (r.body->'freshness'->>'withinSeconds')::int as within,
-      (select max(m.finished_at) from model_run m
-        where m.workspace_id = r.workspace_id and m.model_path = r.path and m.status = 'succeeded') as last,
+    select r.id, r.tenant_id, r.workspace_id, r.path, (r.body->'freshness'->>'withinSeconds')::int as within,
+      ${lastGoodRun(sql`r.id`)} as last,
       (select f.id from model_freshness f
-        where f.workspace_id = r.workspace_id and f.model_path = r.path and f.fresh_at is null limit 1) as open
+        where f.resource_id = r.id and f.fresh_at is null limit 1) as open
     from resource r
     where r.kind = ${MODEL_KIND} and r.body ? 'freshness'
   `.execute(kernel.db);
@@ -1780,6 +1848,7 @@ export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<
         tenant_id: model.tenant_id,
         workspace_id: model.workspace_id,
         model_path: model.path,
+        resource_id: model.id,
         stale_since: staleSince,
       })
       .execute();

@@ -46,6 +46,7 @@ import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
+import { changeMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -233,7 +234,9 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .set({
         statement: prepared.statement,
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
-        ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
+        ...(session
+          ? {}
+          : { input_marks: JSON.stringify(prepared.marks), model_version: prepared.version }),
         write_mode: prepared.mode,
         reads: JSON.stringify(prepared.reads),
       })
@@ -475,6 +478,8 @@ interface Prepared {
   statement: string;
   insert: string;
   marks: Record<string, number>;
+  /** The version of the model it was prepared from. */
+  version: number;
   /** For an incremental model, unless the run is a full refresh. */
   incremental?: Incremental;
   /** The run was asked to read every row and replace the table (decision 0019 §5). */
@@ -503,6 +508,8 @@ interface Prepared {
 /** A model as deployed, its derived table, and the columns a run writes into it. */
 export interface ModelTarget {
   path: string;
+  /** The version of the model this is. */
+  version: number;
   body: ModelBody;
   catalog: CatalogTable[];
   table: CatalogTable;
@@ -526,7 +533,7 @@ export async function modelTarget(
   const resource = run.resource_id
     ? await kernel.db
         .selectFrom("resource")
-        .select(["id", "path", "body"])
+        .select(["id", "path", "version", "body"])
         .where("id", "=", run.resource_id)
         .where("workspace_id", "=", run.workspace_id)
         .where("kind", "=", MODEL_KIND)
@@ -566,7 +573,7 @@ export async function modelTarget(
   // A history's own columns are written by the platform, not given by the rows (decision 0020 §2).
   const platform = new Set<string>(body.writeMode === "history" ? HISTORY_COLUMNS : []);
   const columns = every.filter((column) => !platform.has(column.name));
-  return { path: resource.path, body, catalog, table, columns, every };
+  return { path: resource.path, version: resource.version, body, catalog, table, columns, every };
 }
 
 /** Whether two lists of columns are the same columns, in the same order, of the same types. */
@@ -599,7 +606,11 @@ async function prepare(
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
-  const { path, body, catalog, table, columns, every } = await modelTarget(kernel, store, run);
+  const { path, version, body, catalog, table, columns, every } = await modelTarget(
+    kernel,
+    store,
+    run,
+  );
   let select: string;
   let inputs: string[];
   if (landed) {
@@ -812,25 +823,15 @@ async function prepare(
     };
   }
 
-  // Each input's change mark as the run starts, for "inputs changed" (decision 0014 §5).
+  // Each input's change mark as the run starts, before it reads any of them, for "inputs changed"
+  // (decision 0014 §5): a write that commits after this starts a run, if this one read it or not.
   const read = catalog.filter((one) => inputs.includes(one.name));
-  const marked =
-    read.length === 0
-      ? []
-      : await store.owner
-          .selectFrom("data_mark")
-          .select(["table_id", "sequence"])
-          .where(
-            "table_id",
-            "in",
-            read.map((one) => one.id),
-          )
-          .execute();
+  const marked = await changeMarks(
+    store.owner,
+    read.map((one) => one.id),
+  );
   const marks = Object.fromEntries(
-    read.map((one) => [
-      one.name,
-      Number(marked.find((mark) => mark.table_id === one.id)?.sequence ?? 0),
-    ]),
+    read.map((one) => [one.name, marked.get(one.id)?.sequence ?? 0]),
   );
   return {
     runId: run.id,
@@ -855,6 +856,7 @@ async function prepare(
     statement: incremental?.statement ?? statement,
     insert,
     marks,
+    version,
     full,
     landed: !!landed,
     ...(by ? { by } : {}),
