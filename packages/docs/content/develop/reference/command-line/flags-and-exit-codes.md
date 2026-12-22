@@ -103,7 +103,24 @@ With none of them, the command asks at the terminal, and nothing typed is shown;
 | 3 | A run that `run --remote`, `run <model>` or `logs -f` followed was **canceled**. |
 | 4 | `volvel promote --preview` to a production workspace that would refuse for breaking changes without `--confirm-breaking`. |
 | 5 | `volvel sources test` of a source only workers reach, when no worker of its pool is online to test it. The message names the pool and when a worker of it was last seen. Start a worker, then test again. A source tested and not reached exits 1. |
+| 6 | The command stopped before it knew how the run, or the change it asked for, ended. This is never the result of a run. See [When the instance does not answer](#when-the-instance-does-not-answer). |
 | 130 | Ctrl+C while following a run. The run goes on. |
+
+## When the instance does not answer
+
+An instance does not answer for a short time when it restarts, for example during an upgrade. What the command does then depends on what it was doing.
+
+**It follows or waits.** This is `run --remote`, `run <model>`, `logs -f`, `sources read` and `sources test`. The command asks again for up to 2 minutes. If the second try gets no answer, it says so once: `Trying again for up to 2 minutes.` When the instance answers, the command goes on, and its exit code is the run's.
+
+If there is still no answer after 2 minutes, the command stops with exit code 6. The run does not stop. The message gives the command that follows it again: `volvel logs <run id> -f --tenant <slug> --workspace <slug>`. The command also stops with exit code 6 when the instance refuses to show a run that the command already follows, for example because someone revoked the API key. It does not try a refusal again.
+
+`sources read` also exits 6 when no worker answers in 30 seconds. The instance keeps the request for 10 minutes.
+
+**It asked for a change.** This is, for example, `deploy`, `promote`, `rollback`, `tenant import`, or the start of a run. The command sends the request once. If the connection ends before the answer comes, the command does not know whether the change was made. It exits 6 and says where to look. Look there before you run it again.
+
+If the command could not connect at all, nothing was sent. It then exits 1 with `Could not reach <address>.`
+
+`tenant export` changes nothing, so it asks again for up to 2 minutes before the file starts to arrive. If the connection ends while the file arrives, the export stops with exit code 1. Run it again.
 
 ## Related
 

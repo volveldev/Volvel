@@ -98,4 +98,5 @@ Each pull request shows a build and a preview. Each merge adds a version to the 
 - **`The API key was not accepted.`** The key was revoked or has expired. Make another and replace the secret.
 - **A refusal that names a permission.** The service account lacks it in that workspace. See **Before you start**.
 - **`This deploy would delete N resources made in the console`.** The repository has a file for some console resources and not for others. Pull them first: [Bring console changes into the repository](pull-console-changes). A job can name them with `--allow-delete <path>`.
+- **Exit code 6 on a deploy or a promotion.** The connection ended before the instance answered, for example because it restarted. The command does not know whether the change was made. Run the same command with `--preview`. If nothing would change, the change was made.
 - **A promotion that the instance refuses.** The production workspace lacks a connection or secret that the bundle needs. Set it up there first.
