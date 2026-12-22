@@ -14,12 +14,14 @@
  */
 import { checkedConnector } from "@volvel/manifest/addresses";
 import {
-  momentToWall,
+  boundsSql,
   type SourceTypeAnswer,
   type SqlServerType,
   sqlserverColumnType,
   sqlserverName,
   sqlserverTextSql,
+  type WallBound,
+  wallBound,
   wallToMoment,
 } from "@volvel/manifest/source-types";
 import { type SqlServerIsolation, sourceChanged } from "@volvel/manifest/source-words";
@@ -63,6 +65,9 @@ type Value = string | null;
 /** The time types whose values are read as their wall time, and turned into a moment here. */
 const WALL = new Set(["datetime2", "datetime", "smalldatetime"]);
 
+/** A bound that is a value of the column's own, not a moment in a zone. */
+const plain = (value: string): WallBound => ({ at: value, exact: true });
+
 /**
  * How a column's value is bound in a window's bound: the moment turned into the column's own time,
  * so an index on it still serves the read (decision 0023 §6).
@@ -71,21 +76,21 @@ function boundOf(column: SqlServerType, zone: string | undefined) {
   if (WALL.has(column.type))
     return {
       sql: (name: string) => `cast(@${name} as datetime2)`,
-      value: (moment: string) => momentToWall(moment, zone ?? "UTC"),
+      value: (moment: string) => wallBound(moment, zone ?? "UTC"),
     };
   if (column.type === "datetimeoffset")
     return {
       sql: (name: string) => `cast(@${name} as datetimeoffset)`,
       // The moment's UTC wall time: SQL Server reads an offset-less datetimeoffset as UTC.
-      value: (moment: string) => momentToWall(moment, "UTC"),
+      value: (moment: string) => wallBound(moment, "UTC"),
     };
   if (column.type === "date")
-    return { sql: (name: string) => `cast(@${name} as date)`, value: (day: string) => day };
+    return { sql: (name: string) => `cast(@${name} as date)`, value: plain };
   if (["decimal", "numeric", "money", "smallmoney"].includes(column.type))
-    return { sql: (name: string) => `cast(@${name} as decimal(38, 10))`, value: (n: string) => n };
+    return { sql: (name: string) => `cast(@${name} as decimal(38, 10))`, value: plain };
   if (["tinyint", "smallint", "int", "bigint", "timestamp", "rowversion"].includes(column.type))
-    return { sql: (name: string) => `cast(@${name} as bigint)`, value: (n: string) => n };
-  return { sql: (name: string) => `@${name}`, value: (text: string) => text };
+    return { sql: (name: string) => `cast(@${name} as bigint)`, value: plain };
+  return { sql: (name: string) => `@${name}`, value: plain };
 }
 
 /** The wall time a column holds, as its moment in `zone`, for Postgres to cast. */
@@ -487,16 +492,13 @@ export function openSqlServerReader(
                   : by.type === "datetimeoffset"
                     ? postgresMoment(text)
                     : text;
-            if (past.after !== null) {
-              values.after = bound.value(past.after);
-              where.push(
-                `${sqlserverName(past.column)} ${past.included ? ">=" : ">"} ${bound.sql("after")}`,
-              );
-            }
-            if (past.before !== undefined) {
-              values.before = bound.value(past.before);
-              where.push(`${sqlserverName(past.column)} < ${bound.sql("before")}`);
-            }
+            where.push(
+              ...boundsSql(past, sqlserverName(past.column), bound.value, (value) => {
+                const name = `b${Object.keys(values).length}`;
+                values[name] = value;
+                return bound.sql(name);
+              }),
+            );
             // Without a snapshot the rows are one statement, bounded by the mark read before it: a
             // row committed between the two past the mark is read next time, as a late row is.
             const raw = high?.[1] ?? null;
