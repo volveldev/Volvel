@@ -1,4 +1,5 @@
 import { sql } from "@volvel/db";
+import type { Trx } from "../audit.js";
 import { HttpError } from "../errors.js";
 import { announceCanceledFlows, cancelFlowRun, takeCanceledFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
@@ -47,7 +48,7 @@ export interface BulkCancelled {
  */
 export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<BulkCancelled> {
   const statuses = request.include === "all" ? ["queued", "running"] : ["queued"];
-  return inBatches(async (passed) => {
+  const list = async (passed: string[]) => {
     let query = kernel.db
       .selectFrom("run")
       .select("id")
@@ -89,33 +90,9 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
         );
       }
     }
-    const ids = (await query.orderBy("created_at").limit(BATCH).execute()).map((row) => row.id);
-    if (ids.length === 0) return { ids, passed: [] };
-    const missed: string[] = [];
-    // One run per transaction. A flow that is canceled, or fails, holds the runs of its steps
-    // until it has stopped them all. If this held many runs too, in another order, each could wait
-    // for a run the other holds.
-    for (const id of ids) {
-      let ended: ReturnType<typeof takeCanceled> = [];
-      const ok = await kernel.db
-        .transaction()
-        .execute(async (trx) => {
-          await cancelRun(kernel, trx, request.workspaceId, id);
-          ended = takeCanceled(trx);
-        })
-        .then(
-          () => true,
-          (error: unknown) => {
-            // It ended, or was cancelled, since it was listed.
-            if (error instanceof HttpError) return false;
-            throw error;
-          },
-        );
-      if (!ok) missed.push(id);
-      await announceCanceled(kernel, ended);
-    }
-    return { ids, passed: missed };
-  });
+    return query.orderBy("created_at").limit(BATCH).execute();
+  };
+  return inBatches(kernel, list, (trx, id) => cancelRun(kernel, trx, request.workspaceId, id));
 }
 
 /** Cancels a workspace's flow runs in progress in bulk, with the steps they have going. */
@@ -123,7 +100,7 @@ export async function cancelFlowRuns(
   kernel: Kernel,
   request: Omit<BulkCancel, "include">,
 ): Promise<BulkCancelled> {
-  return inBatches(async (passed) => {
+  const list = async (passed: string[]) => {
     let query = kernel.db
       .selectFrom("flow_run")
       .select("id")
@@ -135,33 +112,44 @@ export async function cancelFlowRuns(
     if (request.olderThanSeconds) {
       query = query.where("created_at", "<=", before(request.olderThanSeconds));
     }
-    const ids = (await query.orderBy("created_at").limit(BATCH).execute()).map((row) => row.id);
-    if (ids.length === 0) return { ids, passed: [] };
-    const missed: string[] = [];
-    // One flow run per transaction: each takes its flow run's lock, as a single cancel does.
-    for (const id of ids) {
-      let ended: ReturnType<typeof takeCanceled> = [];
-      let endedFlows: ReturnType<typeof takeCanceledFlows> = [];
-      const ok = await kernel.db
-        .transaction()
-        .execute(async (trx) => {
-          await cancelFlowRun(kernel, trx, request.workspaceId, id);
-          ended = takeCanceled(trx);
-          endedFlows = takeCanceledFlows(trx);
-        })
-        .then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof HttpError) return false;
-            throw error;
-          },
-        );
-      if (!ok) missed.push(id);
-      await announceCanceled(kernel, ended);
-      await announceCanceledFlows(kernel, endedFlows);
-    }
-    return { ids, passed: missed };
-  });
+    return query.orderBy("created_at").limit(BATCH).execute();
+  };
+  return inBatches(kernel, list, (trx, id) => cancelFlowRun(kernel, trx, request.workspaceId, id));
+}
+
+/**
+ * Cancels each in a transaction of its own, and gives those that had ended since they were listed.
+ * A flow that is canceled, or fails, holds the runs of its steps until it has stopped them all. If
+ * this held many too, in another order, each could wait for a run the other holds.
+ */
+async function cancelEach(
+  kernel: Kernel,
+  ids: string[],
+  cancel: (trx: Trx, id: string) => Promise<unknown>,
+): Promise<string[]> {
+  const missed: string[] = [];
+  for (const id of ids) {
+    let ended: ReturnType<typeof takeCanceled> = [];
+    let endedFlows: ReturnType<typeof takeCanceledFlows> = [];
+    const ok = await kernel.db
+      .transaction()
+      .execute(async (trx) => {
+        await cancel(trx, id);
+        ended = takeCanceled(trx);
+        endedFlows = takeCanceledFlows(trx);
+      })
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof HttpError) return false;
+          throw error;
+        },
+      );
+    if (!ok) missed.push(id);
+    await announceCanceled(kernel, ended);
+    await announceCanceledFlows(kernel, endedFlows);
+  }
+  return missed;
 }
 
 function before(seconds: number): Date {
@@ -169,21 +157,25 @@ function before(seconds: number): Date {
 }
 
 /**
- * Runs `batch` until nothing is left or the limit is reached. A cancelled one no
- * longer matches; one that could not be, because it ended meanwhile, is passed over.
+ * Cancels what `list` gives, a batch at a time, until nothing is left or the limit is reached. A
+ * cancelled one no longer matches; one that could not be, because it ended meanwhile, is passed
+ * over.
  */
 async function inBatches(
-  batch: (passed: string[]) => Promise<{ ids: string[]; passed: string[] }>,
+  kernel: Kernel,
+  list: (passed: string[]) => Promise<{ id: string }[]>,
+  cancel: (trx: Trx, id: string) => Promise<unknown>,
 ): Promise<BulkCancelled> {
   const passed: string[] = [];
   let looked = 0;
   let cancelled = 0;
   while (looked < BULK_CANCEL_LIMIT) {
-    const found = await batch(passed);
-    if (found.ids.length === 0) return { cancelled, more: false };
-    looked += found.ids.length;
-    cancelled += found.ids.length - found.passed.length;
-    passed.push(...found.passed);
+    const ids = (await list(passed)).map((row) => row.id);
+    if (ids.length === 0) return { cancelled, more: false };
+    const missed = await cancelEach(kernel, ids, cancel);
+    looked += ids.length;
+    cancelled += ids.length - missed.length;
+    passed.push(...missed);
   }
   return { cancelled, more: true };
 }

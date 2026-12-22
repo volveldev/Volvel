@@ -21,16 +21,16 @@ export const manifest = (
 export const script = (path: string, more: Record<string, unknown> = {}) =>
   manifest("script", path, {
     entry: "work",
+    uses: { connections: [], secrets: [], variables: [] },
     input: { type: "object" },
     output: { type: "object" },
     timeoutSeconds: 30,
     retries: { limit: 0, delaySeconds: 0, backoff: false },
-    uses: { connections: [], secrets: [], variables: [] },
     ...more,
   });
 export const manual = { type: "trigger", trigger: { type: "manual" } };
 
-export function bundle(manifests: BundleManifest[]): Bundle {
+function bundle(manifests: BundleManifest[]): Bundle {
   const unsigned = {
     formatVersion: formatFor(1, manifests),
     sdkVersion: "0.5.0",
