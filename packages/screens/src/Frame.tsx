@@ -53,7 +53,7 @@ export function resultOf(
       };
     }
     const columns = wire.columns.map((column) => ({ name: column.label || column.name }));
-    const names = wire.shape === "rows" ? (wire.names ?? {}) : {};
+    const names = wire.names ?? {};
     const rows = wire.rows.map((row) =>
       wire.columns.map((column) => {
         const value = row[column.name];
@@ -250,6 +250,10 @@ export function Frame({
     const whole = resultOf(await reading.all(), widget) ?? kept;
     if (whole) save(whole);
   };
+  // More groups than a read gives: the widget draws a part of them, and that is said.
+  const cut = Object.values(reading.read ?? {}).some(
+    (wire) => wire.shape === "summary" && wire.cut === true,
+  );
   const followed = Object.values(reading.read ?? {}).find((wire) => wire.followed)?.followed;
   // A widget drawn with no card (a button, a filter bar) has no title on the page: it is named in
   // the inspector, for the outline. A heading there would sit over what it draws.
@@ -462,6 +466,11 @@ export function Frame({
             <Notice tone="attention">
               Names <code>{followed.names}</code>, now <code>{followed.now}</code>: change it in the
               repository.
+            </Notice>
+          ) : null}
+          {cut && state.status === "ready" ? (
+            <Notice tone="attention">
+              There are too many groups to show them all. Some are left out.
             </Notice>
           ) : null}
           {body}
