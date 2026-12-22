@@ -826,6 +826,8 @@ interface Sides {
    * on one side is still one resource: both its files belong to it.
    */
   resourceOf: (path: string) => string;
+  /** The key of the workspace's resource each of its files is for. */
+  keys: ReadonlyMap<string, string>;
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
   /** What reading the branch's files says that stops nothing: an old folder file, for one. */
@@ -901,29 +903,99 @@ function rebased<
   const was = link.synced_folder;
   if (!was || was === folder) return link;
   // Only a file that is gone from the old folder and is in the new one has moved: a file the
-  // branch still keeps where it was is not one.
+  // branch still keeps where it was is not one. One that was on neither side of the last sync,
+  // as a file that a draft removed, is named under the new folder from then on.
   const moved = (path: string) =>
     path.startsWith(`${was}/`) &&
     theirs[path] === undefined &&
-    theirs[`${folder}/${path.slice(was.length + 1)}`] !== undefined;
-  const move = (files: Record<string, string>) =>
+    (theirs[`${folder}/${path.slice(was.length + 1)}`] !== undefined ||
+      link.synced_files[path] === undefined);
+  const move = <T>(files: Record<string, T>) =>
     Object.fromEntries(
       Object.entries(files).map(([path, value]) => [
         moved(path) ? `${folder}/${path.slice(was.length + 1)}` : path,
         value,
       ]),
     );
+  const drafted = draftedBy(link);
+  const said = link.synced_said && move(link.synced_said);
   return {
     ...link,
     synced_files: move(link.synced_files),
-    synced_said: link.synced_said && move(link.synced_said),
+    synced_said: said && drafted ? withDrafted(said, move(drafted)) : said,
   };
 }
 
 /**
- * Of a plain push, a file an earlier push with drafts put on the branch stays there while its
- * draft is saved: it is not a change, and not the workspace removing it. What each such file
- * is as the drafts say it, by path.
+ * What a push with drafts did to one file of the branch: whose draft wrote it or removed it, and
+ * whose file it was in the workspace then. `draft` is empty for a file that no draft is of, as
+ * a folder's file that moves because a page in it was drafted.
+ */
+interface DraftedFile {
+  draft: string;
+  was: string | null;
+}
+
+/**
+ * Where a sync's record (`synced_said`) keeps what its drafts did, as JSON. It is no file's path,
+ * and the record is read by path, so nothing else sees it.
+ */
+const DRAFTED = "~drafts";
+
+/** What the drafts of the last push with drafts did, by path. Nothing for a sync from before this was kept. */
+function draftedBy(link: {
+  synced_said: Record<string, string> | null;
+}): Record<string, DraftedFile> | undefined {
+  const kept = link.synced_said?.[DRAFTED];
+  return kept === undefined ? undefined : (JSON.parse(kept) as Record<string, DraftedFile>);
+}
+
+const withDrafted = (said: Record<string, string>, files: Record<string, DraftedFile>) => ({
+  ...said,
+  [DRAFTED]: JSON.stringify(files),
+});
+
+/** What pushing `sides`, which has the drafts, does to files beside pushing what is deployed. */
+function draftedOver(
+  deployed: Sides,
+  sides: Sides,
+  drafts: ReadonlySet<string>,
+): Record<string, DraftedFile> {
+  const files: Record<string, DraftedFile> = {};
+  for (const path of Object.keys({ ...deployed.mine, ...sides.mine })) {
+    if (deployed.mine[path] === sides.mine[path]) continue;
+    const was = deployed.keys.get(path) ?? null;
+    const key = [sides.keys.get(path), was].find((one) => one && drafts.has(one));
+    files[path] = { draft: key ?? "", was };
+  }
+  return files;
+}
+
+/** The keys of the workspace's resources that have a saved draft. */
+const draftKeys = async (db: Db, workspaceId: string) =>
+  new Set(
+    (
+      await db
+        .selectFrom("resource_draft")
+        .select("key")
+        .where("workspace_id", "=", workspaceId)
+        .execute()
+    ).map((draft) => draft.key),
+  );
+
+/** The files a plain push leaves as an earlier push with drafts left them. */
+interface Kept {
+  /** What each says, by path. One without a file is one the drafts removed. */
+  files: Map<string, { file?: ResourceFile; said?: string | undefined }>;
+  /** What the drafts did, for the next sync's record: of the files that are kept, and no others. */
+  drafted: Record<string, DraftedFile>;
+}
+
+/**
+ * A plain push leaves alone what an earlier push with drafts wrote on the branch and what it
+ * removed there, while the draft that did it is saved: it is not a change, and not the workspace
+ * changing it back. A draft's files are kept together or not at all, so a rename never leaves
+ * the branch with both of its files, or with neither.
  */
 async function draftedFiles(
   kernel: Kernel,
@@ -931,33 +1003,57 @@ async function draftedFiles(
   workspace: WorkspaceRef,
   repository: Repository,
   sides: Sides,
-) {
-  const kept = new Map<string, { files: ResourceFile[]; said: string }>();
-  const pending = await db
-    .selectFrom("resource_draft")
-    .select("path")
-    .where("workspace_id", "=", workspace.id)
-    .limit(1)
-    .executeTakeFirst();
-  if (!pending) return kept;
-  const drafted = await sidesOf(await draftManifests(kernel, db, workspace), repository);
-  for (const [path, hash] of Object.entries(drafted.mine)) {
-    if (sides.theirs[path] === hash && sides.mine[path] !== hash) {
-      kept.set(path, {
-        files: drafted.mineFiles.filter((file) => file.path === path),
-        said: drafted.said[path] as string,
-      });
+  synced: { synced_files: Record<string, string>; synced_said: Record<string, string> | null },
+): Promise<Kept> {
+  const kept: Kept = { files: new Map(), drafted: {} };
+  const drafts = await draftKeys(db, workspace.id);
+  if (drafts.size === 0) return kept;
+  const onBranch = new Map(sides.remoteFiles.map((file) => [file.path, file]));
+  const keep = (path: string, said: string | undefined) => {
+    const file = onBranch.get(path);
+    kept.files.set(path, { ...(file ? { file } : {}), said });
+  };
+  const recorded = draftedBy(synced);
+  if (!recorded) {
+    // The last sync did not say what its drafts did: a file that says what its draft says is one.
+    const drafted = await sidesOf(await draftManifests(kernel, db, workspace), repository);
+    for (const [path, hash] of Object.entries(drafted.mine)) {
+      if (sides.theirs[path] === hash && sides.mine[path] !== hash) keep(path, drafted.said[path]);
     }
+    return kept;
+  }
+  // A file changed on the branch since is pulled, as any other change there. Where another
+  // resource has a path of the draft's now, that resource is pushed. The draft's files give way to both.
+  const gone = new Set<string>();
+  for (const [path, one] of Object.entries(recorded)) {
+    const now = sides.keys.get(path);
+    const another = now !== undefined && now !== one.was && now !== one.draft;
+    if (another || sides.theirs[path] !== synced.synced_files[path]) gone.add(one.draft);
+  }
+  for (const [path, one] of Object.entries(recorded)) {
+    if (gone.has(one.draft) || (one.draft !== "" && !drafts.has(one.draft))) continue;
+    keep(path, synced.synced_said?.[path]);
+    kept.drafted[path] = one;
+  }
+  // What no draft is of is kept only beside a draft's own files.
+  if (Object.values(kept.drafted).every((one) => one.draft === "")) {
+    return { files: new Map(), drafted: {} };
   }
   return kept;
 }
 
-/** The workspace's side with the files of saved drafts that are on the branch counted as its own. */
-function keepDrafted(sides: Sides, kept: Awaited<ReturnType<typeof draftedFiles>>) {
-  for (const [path, one] of kept) {
-    sides.mine[path] = sides.theirs[path] as string;
-    sides.mineFiles = [...sides.mineFiles, ...one.files];
-    sides.said[path] = one.said;
+/** The workspace's side with what saved drafts did to the branch counted as its own. */
+function keepDrafted(sides: Sides, kept: Kept) {
+  sides.mineFiles = sides.mineFiles.filter((file) => !kept.files.has(file.path));
+  for (const [path, one] of kept.files) {
+    if (one.file) {
+      sides.mineFiles.push(one.file);
+      sides.mine[path] = sides.theirs[path] as string;
+      if (one.said !== undefined) sides.said[path] = one.said;
+    } else {
+      delete sides.mine[path];
+      delete sides.said[path];
+    }
   }
 }
 
@@ -1043,6 +1139,7 @@ async function sidesOf(
       const key = theirKey.get(path) ?? myKey.get(path);
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
+    keys: myKey,
     problems,
     warnings: readWarnings(parsed),
   };
@@ -1093,11 +1190,23 @@ export async function push(
       const problem = configProblem(repository) ?? sides.problems[0];
       if (problem) return failed(db, workspace, actor, "push", problem);
       const { theirs, mine: local } = sides;
-      // A file an earlier push with drafts put on the branch stays there while its draft is
-      // saved: a plain push leaves it as it is, and does not take the work off the branch.
-      if (!options.drafts)
-        keepDrafted(sides, await draftedFiles(kernel, db, workspace, repository, sides));
-      const base = rebased(link, repository.folder, theirs).synced_files;
+      const synced = rebased(link, repository.folder, theirs);
+      const base = synced.synced_files;
+      let drafted: Record<string, DraftedFile>;
+      if (options.drafts) {
+        drafted = draftedOver(
+          await sidesOf(await activeConsoleManaged(kernel, db, workspace.id), repository),
+          sides,
+          await draftKeys(db, workspace.id),
+        );
+      } else {
+        // A branch that is gone, and that this push makes again, has nothing of the drafts' on it.
+        const kept: Kept = tip.exists
+          ? await draftedFiles(kernel, db, workspace, repository, sides, synced)
+          : { files: new Map(), drafted: {} };
+        keepDrafted(sides, kept);
+        drafted = kept.drafted;
+      }
       const moved = [...new Set([...Object.keys(theirs), ...Object.keys(base)])]
         .filter((path) => theirs[path] !== base[path] && theirs[path] !== local[path])
         .sort();
@@ -1138,7 +1247,14 @@ export async function push(
       );
       const state = left.length > 0 ? ("behind" as const) : ("synced" as const);
       if (changes.length === 0 && tip.exists) {
-        await settle(db, workspace, tip.commit, local, sides.said, repository.folder);
+        await settle(
+          db,
+          workspace,
+          tip.commit,
+          local,
+          withDrafted(sides.said, drafted),
+          repository.folder,
+        );
         if (!options.drafts) await setBasis(db, workspace.id);
         await record(db, workspace, actor, {
           kind: "push",
@@ -1172,7 +1288,8 @@ export async function push(
           workspace,
           actor,
           "push",
-          `Nothing was written: the branch would not build afterwards. ${after.problems.join(" ")}`,
+          `Nothing was written: the branch would not build afterwards. ${after.problems.join(" ")} ` +
+            "Change or rename one of these resources in the console and deploy it, or correct its file on the branch and pull. Then push again.",
         );
       }
       const { tree: rootTree } = await git
@@ -1201,7 +1318,15 @@ export async function push(
       } catch (error) {
         return failed(db, workspace, actor, "push", remoteProblem(error));
       }
-      await settle(db, workspace, commit, local, sides.said, repository.folder, state);
+      await settle(
+        db,
+        workspace,
+        commit,
+        local,
+        withDrafted(sides.said, drafted),
+        repository.folder,
+        state,
+      );
       // What the branch now holds is what the workspace has deployed, saved drafts aside.
       if (!options.drafts) await setBasis(db, workspace.id);
       // An old file the push left on the branch, kept where the repository keeps it, is said as a pull says it.
@@ -1475,10 +1600,10 @@ export async function pull(
       const stillActive = await activeConsoleManaged(kernel, db, workspace.id);
       const now = await sidesOf(stillActive, repository);
       // The files of saved drafts that an earlier push put on the branch are left there, as a push leaves them.
-      const drafted = await draftedFiles(kernel, db, workspace, repository, sides);
+      const drafted = await draftedFiles(kernel, db, workspace, repository, now, synced);
       const writes = pushWrites(now, theirs, true);
       const apart = Object.keys({ ...now.mine, ...theirs }).filter(
-        (path) => writes(path) && !drafted.has(path),
+        (path) => writes(path) && !drafted.files.has(path),
       );
       const ahead = apart.length > 0;
       // A file the workspace still has differently from the branch reads as changed here, which a pull must not hide.
@@ -1505,7 +1630,7 @@ export async function pull(
         .set({
           synced_commit: tip.commit,
           synced_files: JSON.stringify(theirs),
-          synced_said: JSON.stringify(said),
+          synced_said: JSON.stringify(withDrafted(said, drafted.drafted)),
           synced_folder: repository.folder,
           state: ahead ? "ahead" : "synced",
           last_error: null,
@@ -1691,11 +1816,11 @@ export async function compareWithBranch(
         : await activeConsoleManaged(kernel, db, workspace.id),
       repository,
     );
-    if (!options.drafts) {
-      keepDrafted(sides, await draftedFiles(kernel, db, workspace, repository, sides));
+    const synced = rebased(link, repository.folder, sides.theirs);
+    if (!options.drafts && tip.exists) {
+      keepDrafted(sides, await draftedFiles(kernel, db, workspace, repository, sides, synced));
     }
     const { theirs, mine, remoteFiles, mineFiles } = sides;
-    const synced = rebased(link, repository.folder, theirs);
     const base = synced.synced_files;
     const paths = [
       ...new Set([...Object.keys(theirs), ...Object.keys(mine), ...Object.keys(base)]),
