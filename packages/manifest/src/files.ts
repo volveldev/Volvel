@@ -175,12 +175,36 @@ export function docsRoots(config: Pick<RepositoryConfig, "docs"> | undefined, fo
   return config?.docs && config.docs.length > 0 ? config.docs : [`${folder}/docs`];
 }
 
+/** The folder of pages that holds a file: the longest one. None when none does. */
+const docsRootOf = (file: string, docs: readonly string[]): string | undefined =>
+  [...docs].sort((a, b) => b.length - a.length).find((one) => file.startsWith(`${one}/`));
+
+/**
+ * Where a file the console makes among the pages goes, from the repository's root (#990): `docs`
+ * in the console's folder when that is one of the folders of pages, else the first of them. It is
+ * always one the file is read back from as what it is. When no folder of pages is one, it is
+ * `docs` in the console's folder, and nothing reads the file there: a push refuses that.
+ */
+function amongPages(
+  /** The file under its folder of pages: `guide/refunds.md`. */
+  file: string,
+  folder: string,
+  docs: readonly string[] = docsRoots(undefined, folder),
+): string {
+  const home = `${folder}/docs`;
+  const root = [...(docs.includes(home) ? [home] : []), ...docs].find(
+    (one) =>
+      docsRootOf(`${one}/${file}`, docs) === one &&
+      // A folder no build reads, or one outside the repository, holds no pages.
+      (one === home || isSourceFile(`${one}/page.md`)),
+  );
+  return `${root ?? home}/${file}`;
+}
+
 /** The page a Markdown file is, by where it is under a folder of pages. None when it is under none. */
 function docStem(file: string, docs: readonly string[]): string | undefined {
   if (!file.endsWith(".md")) return undefined;
-  const root = [...docs]
-    .sort((a, b) => b.length - a.length)
-    .find((one) => file.startsWith(`${one}/`));
+  const root = docsRootOf(file, docs);
   return root === undefined ? undefined : file.slice(root.length + 1, -".md".length);
 }
 
@@ -599,14 +623,35 @@ export function withRepositorySource(manifest: BundleManifest): BundleManifest {
 }
 
 /**
+ * Where the console keeps a new file of a resource, from the repository's root: in its folder, or
+ * for a page and the file of a folder of pages, in a folder of pages (`docs`, as `docsRoots`
+ * gives them).
+ */
+export function newFileOf(
+  { kind, path }: { kind: string; path: string },
+  folder: string,
+  pagesOnly?: ReadonlySet<string>,
+  docs?: readonly string[],
+): string {
+  if (kind === DOC_KIND) return amongPages(`${path}.md`, folder, docs);
+  const holds = kind === FOLDER_KIND ? folderOfFilePath(path) : undefined;
+  if (holds !== undefined && pagesOnly?.has(holds)) {
+    return amongPages(`${path}.yaml`, folder, docs);
+  }
+  return `${folder}/${resourceFileName(kind, path)}`;
+}
+
+/**
  * Where a resource's YAML file is kept in a repository, from the repository's
- * root: where it was found, or in the folder the console writes to.
+ * root: where it was found, or where the console keeps a new one.
  */
 export function fileOf(
   manifest: BundleManifest,
   folder: string,
   /** The folders of pages only (`pagesOnlyFolders`): a new file of one is kept beside its pages. */
   pagesOnly: ReadonlySet<string> = new Set(),
+  /** The folders of pages, as `docsRoots` gives them. Left out, the one inside `folder`. */
+  docs?: readonly string[],
 ): string {
   // A file kept anywhere is kept inside the repository: a path that leads out is not its file.
   const found =
@@ -614,9 +659,7 @@ export function fileOf(
       ? manifest.source.file
       : undefined;
   if (manifest.kind === DOC_KIND) {
-    return found?.endsWith(".md")
-      ? found
-      : `${folder}/${resourceFileName(manifest.kind, manifest.path)}`;
+    return found?.endsWith(".md") ? found : newFileOf(manifest, folder, pagesOnly, docs);
   }
   if (manifest.kind === FOLDER_KIND && found !== undefined) {
     // A pipeline.yaml found there is written as the folder.yaml beside it, which replaces it.
@@ -625,9 +668,7 @@ export function fileOf(
       return named.legacy ? `${found.slice(0, -PIPELINE_FILE.length)}${FOLDER_FILE}` : found;
   }
   const named = `.${manifest.kind}.yaml`;
-  return found?.endsWith(named)
-    ? found
-    : `${folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
+  return found?.endsWith(named) ? found : newFileOf(manifest, folder, pagesOnly, docs);
 }
 
 /**
@@ -800,6 +841,8 @@ export function renderRepositoryFiles(
     roots: readonly string[];
     /** The folders of pages only, of all the resources (`pagesOnlyFolders`). Left out, of these. */
     pagesOnly?: ReadonlySet<string> | undefined;
+    /** The folders of pages, as `docsRoots` gives them. Left out, the one inside `folder`. */
+    docs?: readonly string[] | undefined;
   },
 ): ResourceFile[] {
   const roots = [...new Set([options.folder, ...options.roots])];
@@ -807,7 +850,7 @@ export function renderRepositoryFiles(
   return manifests
     .filter((manifest) => !manifest.path.startsWith("core/"))
     .flatMap((manifest) => {
-      const file = fileOf(manifest, options.folder, pagesOnly);
+      const file = fileOf(manifest, options.folder, pagesOnly, options.docs);
       // A folder's file says no path: where it is says it, under a root or a docs root.
       if (manifest.kind === DOC_KIND || manifest.kind === FOLDER_KIND) {
         return renderOne(manifest, kinds, file, false);

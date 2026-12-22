@@ -314,6 +314,8 @@ export async function pull(args: string[], io: Io): Promise<number> {
   const query = new URLSearchParams({
     ...(values.deployed ? { drafts: "false" } : {}),
     ...(config.roots.length > 0 ? { roots: config.roots.join(",") } : {}),
+    // Where a page made in the console goes, when the repository keeps its pages elsewhere (#990).
+    ...(config.docs.length > 0 ? { docs: config.docs.join(","), folder: resources } : {}),
   }).toString();
   const reply = await request(
     settings.url,
