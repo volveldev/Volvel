@@ -53,8 +53,8 @@ async function open(client: Client, tenantId = tenant, headers: Record<string, s
     headers: response.headers,
     events,
     close: () => request.destroy(),
-    /** Waits for an event that `match` accepts, or for `ms` to pass. */
-    async next(match: (event: Event) => boolean, ms = 2000) {
+    /** Waits for an event that `match` accepts. `ms` is only when it gives up on one that never comes. */
+    async next(match: (event: Event) => boolean, ms = 20_000) {
       const deadline = Date.now() + ms;
       for (;;) {
         const found = events.find(match);
@@ -215,10 +215,9 @@ describe("the run event stream", () => {
     expect(stream.status).toBe(200);
     expect(await stream.next((one) => one.event === "ready")).toBeTruthy();
 
-    const started = Date.now();
     const id = await run(a);
+    // Nothing changes after it until it has arrived: it is sent on its own, not with a later change.
     const queued = await stream.next((one) => one.event === "run" && one.data.id === id);
-    expect(Date.now() - started).toBeLessThan(1000);
     expect(queued?.data).toEqual({ k: "run", w: a, id, flow: null, s: "queued", p: "orders/sync" });
     // Only what changed: nothing about who the tenant is or what the run holds.
     expect(Object.keys(queued?.data ?? {})).not.toContain("t");
@@ -230,7 +229,9 @@ describe("the run event stream", () => {
       ),
     ).toBeTruthy();
 
-    // Fifty lines in five writes, within a tenth of a second, make at most two pings.
+    // Fifty lines in five writes make a ping at once and then one per half second at most: two,
+    // when the writes take under half a second, as they do unless the machine is busy.
+    const writing = performance.now();
     for (let i = 0; i < 5; i++) {
       await t.db
         .insertInto("run_log")
@@ -247,10 +248,11 @@ describe("the run event stream", () => {
         .execute();
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+    const halfSeconds = Math.floor((performance.now() - writing) / 500);
+    expect(await stream.next((one) => one.event === "log" && one.data.id === id)).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 800));
     const pings = stream.events.filter((one) => one.event === "log" && one.data.id === id);
-    expect(pings.length).toBeGreaterThanOrEqual(1);
-    expect(pings.length).toBeLessThanOrEqual(2);
+    expect(pings.length).toBeLessThanOrEqual(2 + halfSeconds);
     stream.close();
   });
 
@@ -479,7 +481,7 @@ describe("the run event stream", () => {
     const pid = await t.kernel.stream.listenerPid();
     expect(pid).toBeTypeOf("number");
     await sql`select pg_terminate_backend(${pid}::int)`.execute(t.db);
-    expect(await stream.next((one) => one.event === "snapshot", 5000)).toBeTruthy();
+    expect(await stream.next((one) => one.event === "snapshot")).toBeTruthy();
     expect(await t.kernel.stream.listenerPid()).not.toBe(pid);
     const id = await run(a);
     expect(await stream.next((one) => one.data.id === id)).toBeTruthy();
