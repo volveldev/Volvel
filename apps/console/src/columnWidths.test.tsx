@@ -414,6 +414,59 @@ describe("a table of facts whose headings do not fit side by side (#930)", () =>
     width.mockRestore();
   });
 
+  test("a table that starts or stops scrolling is the same table: the focus inside it stays", () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(read: () => void) {
+          const last = resized;
+          resized = () => {
+            last();
+            read();
+          };
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let wide = 1200;
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(() => wide);
+    render(
+      <DataTable<Record<string, string>>
+        label="Facts"
+        variant="static"
+        columns={NAMES.map((name) => ({
+          header: name,
+          truncate: true,
+          cell: () => <button type="button">{`Open ${name}`}</button>,
+        }))}
+        rows={[{ id: "a" }]}
+        rowKey={(row) => row.id as string}
+        empty={{ title: "None" }}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Open email" });
+    const turn = (to: number) =>
+      act(() => {
+        wide = to;
+        resized();
+      });
+    act(() => button.focus());
+    const px = () => Number.parseFloat(heading("home_clinic").style.width);
+    turn(356);
+    // It scrolls now: the heading has its room.
+    expect(px()).toBeGreaterThanOrEqual(11 * 7 + 8);
+    expect(document.activeElement).toBe(button);
+    turn(1200);
+    expect(document.activeElement).toBe(button);
+    expect(button.isConnected).toBe(true);
+    width.mockRestore();
+  });
+
   test("a value that is cut stays on one line: it is given no place to break", () => {
     render(facts("static"));
     const cell = screen.getByText("georgia.lewis@example.net");

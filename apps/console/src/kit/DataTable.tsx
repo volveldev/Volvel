@@ -357,13 +357,28 @@ export function WhileHidden({ priority, children }: { priority: 1 | 2 | 3; child
   return <span className={useWhileHidden(priority)}>{children}</span>;
 }
 
-/** A table too wide for its box, in one that scrolls sideways and says so. */
-function Across({ on, label, children }: { on: boolean; label: string; children: ReactNode }) {
-  if (!on) return children;
+/**
+ * The box of a table of facts, which scrolls sideways and says so while the table is too wide for
+ * it. The same box either way, so a table that starts or stops scrolling keeps its focus.
+ */
+function Across({
+  can,
+  on,
+  label,
+  children,
+}: {
+  /** Whether this table ever scrolls so. It does not change while the table is drawn. */
+  can: boolean;
+  on: boolean;
+  label: string;
+  children: ReactNode;
+}) {
+  if (!can) return children;
   return (
     <SidewaysScroll
       label={label}
-      className="overflow-x-auto"
+      off={!on}
+      className={on ? "overflow-x-auto" : ""}
       outerClassName="[&>[data-scroll-sign]]:px-4 [&>[data-scroll-sign]]:pt-2"
     >
       {children}
@@ -908,7 +923,7 @@ export function DataTable<Row>(props: DataTableProps<Row>) {
             </Button>
           </div>
         ) : null}
-        <Across on={sideways} label={label}>
+        <Across can={!grid} on={sideways} label={label}>
           <table
             ref={tableRef}
             aria-label={label}

@@ -12,6 +12,7 @@ export function SidewaysScroll({
   className = "",
   outerClassName = "",
   style,
+  off = false,
   hint = "Wider than this window: scroll sideways to see all of it.",
   ...data
 }: {
@@ -22,6 +23,8 @@ export function SidewaysScroll({
   /** The box that holds the line and the scroller: where it sits in its parent. */
   outerClassName?: string;
   style?: CSSProperties | undefined;
+  /** It does not scroll now: nothing is said, and it is no stop for the keyboard. */
+  off?: boolean;
   hint?: string;
   [key: `data-${string}`]: string | undefined;
 }) {
@@ -33,7 +36,7 @@ export function SidewaysScroll({
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const more = element.scrollWidth > element.clientWidth + 2;
+    const more = !off && element.scrollWidth > element.clientWidth + 2;
     setStop(
       /auto|scroll/.test(getComputedStyle(element).overflowY) &&
         element.scrollHeight > element.clientHeight + 2 &&
@@ -55,7 +58,7 @@ export function SidewaysScroll({
     const element = box.current;
     if (!element) return;
     const measure = () => {
-      const more = element.scrollWidth > element.clientWidth + 2;
+      const more = !off && element.scrollWidth > element.clientWidth + 2;
       setEdges((before) => {
         const next = {
           more,
@@ -76,7 +79,7 @@ export function SidewaysScroll({
       watch.disconnect();
       element.removeEventListener("scroll", measure);
     };
-  }, []);
+  }, [off]);
   return (
     <div className={`flex min-w-0 flex-col ${outerClassName}`}>
       {edges.more ? (

@@ -15,9 +15,10 @@ import {
   readConnection,
   readGroupMember,
 } from "../execution/bindings.js";
+import { loadUpgradedBundle } from "../execution/bundles.js";
 import { deployBundle, order } from "../execution/deploy.js";
 import { adoptBundle } from "../execution/promote.js";
-import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
+import { isAccessKind, requireToChangeAccessByDeploy, type SaysRefusal } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelRanks } from "../models.js";
@@ -327,22 +328,37 @@ async function copyRows(
   await reconcileReferences(db, target.id, true);
 }
 
-/** Does the copying, in the caller's transaction. */
+/** What a clone's maker reads when they may not make a role or a binding the copy would get. */
+const cloneRefusal: SaysRefusal = ({ kind, path }, lacking, why) =>
+  `This workspace has the ${kind} ${path}${why === "given by it" ? `, which gives ${lacking}` : ""}. A copy of the workspace gets this ${kind} too. To make it in a new workspace, you need ${lacking} in the whole tenant, which you do not have. Ask someone who has it to clone the workspace.`;
+
 /**
  * Refuses a clone whose maker may not make the roles and bindings it would bring, before anything
  * is copied: the copying asks the same again, but by then an empty workspace is left behind
  * (#928). Called inside the transaction that made `target`, so a refusal takes that back too.
+ *
+ * It reads what the copying makes: first the deployed bundle's, which can hold one that the console
+ * changed or deleted since, then the console's own as they are now.
  */
 export async function requireToCloneAccess(
+  kernel: Kernel,
   trx: Trx,
   by: Actor["principal"],
   source: { id: string },
   target: { id: string; tenantId: string },
 ): Promise<void> {
-  const held = await trx
+  const deployed = await trx
+    .selectFrom("workspace")
+    .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
+    .select(["bundle.id", "bundle.storage_key"])
+    .where("workspace.id", "=", source.id)
+    .executeTakeFirst();
+  const carried = deployed ? (await loadUpgradedBundle(kernel, deployed)).manifests : [];
+  const made = await trx
     .selectFrom("resource")
     .select(["path", "kind", "body"])
     .where("workspace_id", "=", source.id)
+    .where("ownership", "=", "ui")
     .where("kind", "in", ["role", "binding"])
     .orderBy("path")
     .execute();
@@ -350,14 +366,18 @@ export async function requireToCloneAccess(
     trx,
     by,
     target,
-    held.flatMap(({ path, kind, body }) =>
-      isAccessKind(kind) ? [{ kind, path, body, change: "added" as const }] : [],
-    ),
-    (first, permission) =>
-      `This workspace has the ${first.kind} ${first.path}, and a copy of the workspace gets it too. To make a ${first.kind} in a new workspace, you need ${permission} in the whole tenant, which you do not have. Ask someone who has it to clone the workspace.`,
+    accessAdded([...carried, ...made]),
+    cloneRefusal,
   );
 }
 
+/** The roles and bindings among some resources, as a new workspace gets them. */
+const accessAdded = (resources: readonly { kind: string; path: string; body: unknown }[]) =>
+  resources.flatMap(({ kind, path, body }) =>
+    isAccessKind(kind) ? [{ kind, path, body, change: "added" as const }] : [],
+  );
+
+/** Does the copying, in the caller's transaction. */
 async function copyWorkspace(
   kernel: Kernel,
   trx: Trx,
@@ -420,18 +440,8 @@ async function copyWorkspace(
     trx,
     actor.principal,
     target,
-    made.flatMap((resource) =>
-      isAccessKind(resource.kind)
-        ? [
-            {
-              kind: resource.kind,
-              path: resource.path,
-              body: resource.body,
-              change: "added" as const,
-            },
-          ]
-        : [],
-    ),
+    accessAdded(made),
+    cloneRefusal,
   );
   for (const resource of made) {
     await putResource(kernel, trx, audit, target, {

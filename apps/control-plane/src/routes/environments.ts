@@ -169,7 +169,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               concurrency_limit: original.concurrency_limit,
             })
             .execute();
-          await requireToCloneAccess(trx, ctx.principal, source, {
+          await requireToCloneAccess(kernel, trx, ctx.principal, source, {
             id: workspaceId,
             tenantId: params.t,
           });
