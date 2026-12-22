@@ -251,12 +251,15 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
     });
     outcome = { status: "succeeded", written, tests: written.tests };
   } catch (error) {
-    if (error instanceof RunStopped) {
+    const known = error instanceof RunStopped ? error : interrupted(error);
+    if (known) {
+      if (known !== error)
+        kernel.log.warn({ err: error, modelRun: runId }, "a model run was interrupted");
       outcome = {
-        status: error.status,
-        error: { code: error.code, message: error.message },
-        ...(error.tests ? { tests: error.tests } : {}),
-        ...(error.counted ? { counted: error.counted } : {}),
+        status: known.status,
+        error: { code: known.code, message: known.message },
+        ...(known.tests ? { tests: known.tests } : {}),
+        ...(known.counted ? { counted: known.counted } : {}),
       };
     } else {
       kernel.log.error({ err: error, modelRun: runId }, "a model run failed unexpectedly");
@@ -1859,6 +1862,45 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
     );
   }
   return error;
+}
+
+/**
+ * A run that the database ended for a reason of its own, in words for a person: its connection was
+ * lost (class 08, 57P, or the socket itself), it lost to other work (40), or the database had no
+ * room (53). It says nothing about the model, so the change it was started for is tried again
+ * (`NOT_TRIED`). Undefined for any other error.
+ */
+export function interrupted(error: unknown): RunStopped | undefined {
+  const { code = "", message = "" } = (error ?? {}) as { code?: string; message?: string };
+  const said = interruptedWords(String(code), String(message));
+  if (!said) return undefined;
+  return new RunStopped(
+    "failed",
+    "interrupted",
+    `${said} Run it again. If the model runs when its inputs change, Volvel tries it again by itself.`,
+  );
+}
+
+function interruptedWords(code: string, message: string): string | undefined {
+  if (
+    /^(08|57P)/.test(code) ||
+    ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT"].includes(code) ||
+    /^(Connection terminated|Client has encountered a connection error)/.test(message)
+  ) {
+    return "The connection to the database was lost while the model ran. This happens, for example, when the database restarts.";
+  }
+  if (/^40/.test(code)) {
+    return "The database stopped the run, because it and other work were waiting for each other. Nothing was written.";
+  }
+  if (code === "53100") {
+    return "The database's disk is full, so the rows could not be saved. Nothing was written. Ask the operator to make room on the disk.";
+  }
+  if (code === "53200") return "The database had no memory left for the run. Nothing was written.";
+  if (code === "53300") {
+    return "The database had no free connection for the run. Nothing was written.";
+  }
+  if (/^53/.test(code)) return "The database reached one of its limits. Nothing was written.";
+  return undefined;
 }
 
 const duration = (ms: number) => {

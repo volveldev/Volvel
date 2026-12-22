@@ -6,6 +6,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { loadCatalog, workspaceSchema } from "./kernel/data/apply.js";
 import { changeMarks, foldAllChanges, foldChanges } from "./kernel/data/marks.js";
+import { interrupted, stopped } from "./kernel/data/model-run.js";
 import {
   cancelPipelineRun,
   checkFreshness,
@@ -512,6 +513,95 @@ describe("a model that fails", () => {
       .execute();
     await step();
     expect(await statuses("st/op")).toEqual(["failed", "succeeded"]);
+  });
+
+  test("a run whose connection to the database ended is started again, after a wait that grows", async () => {
+    while ((await step()) > 0);
+    // A table of its own, so that no other model is started beside it.
+    await deploy([
+      manifest("table", "cuts", { columns: { ref: { type: "text" } } }),
+      manifest("model", "cu/t", { sql: "select ref from cuts", ...INPUTS }),
+    ]);
+    expect((await alice.post(`${ws()}/rows/cuts`, { rows: [{ ref: "e1" }] })).status).toBe(201);
+    await foldAllChanges(t.kernel);
+    const { owner } = await t.kernel.data.forTenant(tenant);
+    const cuts = (await loadCatalog(owner, dev)).find((one) => one.name === "cuts");
+    const table = sql.id(workspaceSchema(dev), cuts?.physicalName as string);
+    // The run waits for a table that is held, and its connection ends there, as in a restart.
+    const held = await owner.startTransaction().execute();
+    try {
+      await sql`lock table ${table} in access exclusive mode`.execute(held);
+      expect(await startChangedModels(t.kernel, new Date(Date.now() + 60_000))).toBe(1);
+      await runModelJobs(t.kernel);
+      // Asked outside the transaction above, in which the list of connections stands still.
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql`select pg_terminate_backend(pid) from pg_stat_activity
+                where application_name = 'volvel-models' and datname = current_database()
+                  and wait_event_type = 'Lock'`.execute(owner)
+            ).rows.length,
+          { timeout: 5000 },
+        )
+        .toBe(1);
+    } finally {
+      await held.rollback().execute();
+    }
+    await drain();
+    const runs = () =>
+      t.db
+        .selectFrom("model_run")
+        .select(["id", "status", "error", "finished_at", "pipeline_run_id"])
+        .where("model_path", "=", "cu/t")
+        .orderBy("id")
+        .execute();
+    const [first] = await runs();
+    expect(first).toMatchObject({ status: "failed", error: { code: "interrupted" } });
+    expect((first?.error as Any)?.message).toMatch(/^The connection to the database was lost/);
+    // Each run that tried nothing doubles the wait before the next, to half an hour.
+    let last = first;
+    for (const seconds of [30, 60, 120, 240, 480, 960, 1800, 1800, 1800]) {
+      const ended = last?.finished_at?.getTime() ?? 0;
+      expect(await startChangedModels(t.kernel, new Date(ended + seconds * 1000 - 1))).toBe(0);
+      expect(await startChangedModels(t.kernel, new Date(ended + seconds * 1000))).toBe(1);
+      last = (await runs()).at(-1);
+      // It ends the same way, without the database.
+      await cancelPipelineRun(t.kernel, last?.pipeline_run_id as string);
+      await t.db
+        .updateTable("model_run")
+        .set({ status: "failed", error: JSON.stringify({ code: "interrupted", message: "" }) })
+        .where("id", "=", last?.id as string)
+        .execute();
+      last = (await runs()).at(-1);
+    }
+    await step();
+    expect((await runs()).at(-1)?.status).toBe("succeeded");
+    expect(await rowsOf("cu/t", "ref")).toMatchObject([{ ref: "e1" }]);
+  });
+
+  test.each([
+    ["57P01", "terminating connection due to administrator command", /connection .* was lost/],
+    ["08006", "", /connection .* was lost/],
+    [undefined, "Connection terminated unexpectedly", /connection .* was lost/],
+    ["40P01", "deadlock detected", /waiting for each other/],
+    ["53100", "could not extend file", /disk is full/],
+    ["53200", "out of memory", /no memory left/],
+    ["53300", "too many clients", /no free connection/],
+  ])("%s says nothing about the model, and is said in plain words", (code, message, words) => {
+    const found = interrupted(Object.assign(new Error(message), { code }));
+    expect(found).toMatchObject({ status: "failed", code: "interrupted" });
+    expect(found?.message).toMatch(words);
+  });
+
+  test("a fault of the model or of Volvel is not taken for one of the database's", () => {
+    for (const code of ["22012", "42P01", "XX000", undefined]) {
+      expect(interrupted(Object.assign(new Error("no"), { code }))).toBeUndefined();
+    }
+    const spilled = Object.assign(new Error("temporary file size exceeds temp_file_limit"), {
+      code: "53400",
+    });
+    expect(stopped(spilled, 1000, 100)).toMatchObject({ code: "temp_files" });
   });
 
   test("two replicas that see one change start one run", async () => {

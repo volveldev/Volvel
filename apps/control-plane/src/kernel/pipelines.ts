@@ -1614,9 +1614,45 @@ export interface InputsFact {
 
 /**
  * How a run ends that says nothing about the model: it was stopped, or never began, for a reason of
- * the instance's. Such a run did not try the change it was started for.
+ * the instance's. Such a run did not try the change it was started for, so it is started again. An
+ * error that no code explains (`internal`) is not here: a fault of ours would run without end.
  */
-const NOT_TRIED = ["lost", "no_worker", "landing_lost", "busy", "locked"];
+const NOT_TRIED = ["lost", "no_worker", "landing_lost", "busy", "locked", "interrupted"];
+
+/** How long a model waits after a run that tried nothing: twice as long after each, to the most. */
+const TRY_AGAIN_MS = 30_000;
+const TRY_AGAIN_MOST_MS = 30 * 60_000;
+/** Runs in a row after which the wait no longer grows. */
+const TRY_AGAIN_RUNS = 8;
+
+/**
+ * When each model that was stopped before it tried anything may be started again, by its resource.
+ * Counted over its last runs in a row that tried nothing, of its version now.
+ */
+async function tryAgainAt(db: Db, resourceIds: string[]): Promise<Map<string, Date>> {
+  const found = await sql<{ id: string; stops: number; last: Date }>`
+    select r.id, count(*)::int as stops, max(m.finished_at) as last
+    from resource r cross join lateral (
+      select e.finished_at, bool_and(e.stopped) over (order by e.finished_at desc, e.id desc) as unbroken
+      from (
+        select g.id, g.finished_at, (g.status <> 'succeeded' and g.model_version = r.version
+          and coalesce(g.error->>'code', '') = any(${NOT_TRIED}::text[])) is true as stopped
+        from model_run g
+        where g.resource_id = r.id and g.slice is null and g.finished_at is not null
+          and g.status <> 'skipped'
+        order by g.id desc limit ${TRY_AGAIN_RUNS}
+      ) e
+    ) m
+    where r.id = any(${resourceIds}::uuid[]) and m.unbroken
+    group by r.id
+  `.execute(db);
+  return new Map(
+    found.rows.map((one) => {
+      const wait = Math.min(TRY_AGAIN_MS * 2 ** (one.stops - 1), TRY_AGAIN_MOST_MS);
+      return [one.id, new Date(one.last.getTime() + wait)];
+    }),
+  );
+}
 
 /**
  * What changed in each model's inputs, by the model's resource. A change is a write that a run's
@@ -1678,7 +1714,9 @@ export async function modelInputsChanged(
  * whose trigger is `inputs` and one of whose inputs changed after its last successful run read
  * it, once the input has been quiet for the model's wait, or has kept changing for longer than
  * the most it waits. A change starts one run, also when that run fails: another change, a new
- * version of the model or a person starts it again. Pauses hold it, as they hold every trigger.
+ * version of the model or a person starts it again. A run that was stopped before it tried the
+ * change is started again too, after a wait that grows (`tryAgainAt`), so that a database that is
+ * down or full for hours is not asked every few seconds. Pauses hold it, as they hold every trigger.
  */
 export async function startChangedModels(kernel: Kernel, now = new Date()): Promise<number> {
   if (await instanceTriggersPaused(kernel)) return 0;
@@ -1717,6 +1755,10 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
         triggers.map((one) => one.resource_id),
         GOING,
       );
+      const again = await tryAgainAt(
+        kernel.db,
+        triggers.map((one) => one.resource_id),
+      );
       const facts = await modelInputsChanged(
         kernel,
         workspaceId,
@@ -1738,6 +1780,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
         const waitedLongest = now.getTime() - pendingSince.getTime() >= longestMs;
         if (!quiet && !waitedLongest) continue;
         if (going.has(trigger.resource_id)) continue;
+        if ((again.get(trigger.resource_id) ?? now) > now) continue;
         const made = await kernel.db.transaction().execute(async (trx) => {
           // One replica fires a trigger for a change: the others looked at the same change.
           const mine = await sql`
