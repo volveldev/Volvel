@@ -12,8 +12,6 @@ const url = new URL(
 const name = `test_external_${randomBytes(6).toString("hex")}`;
 const admin = new pg.Client({ connectionString: url.toString() });
 
-/** What each connection asked for as it started: its startup message's settings. */
-const started: Record<string, string>[] = [];
 const sockets = new Set<Socket>();
 let pooler: Server;
 
@@ -28,11 +26,7 @@ function refusingPooler(): Server {
     socket.once("data", (sent) => {
       const first = Buffer.from(sent as Buffer);
       // Its length, its protocol version, then names and values, each ended by a zero byte.
-      const words = first.subarray(8).toString("utf8").split("\0");
-      const asked: Record<string, string> = {};
-      for (let at = 0; words[at]; at += 2) asked[words[at] as string] = words[at + 1] ?? "";
-      started.push(asked);
-      if ("options" in asked) {
+      if (first.subarray(8).toString("utf8").split("\0").includes("options")) {
         const body = Buffer.from(
           "SFATAL\0C08P01\0Munsupported startup parameter: options\0\0",
           "utf8",
