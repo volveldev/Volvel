@@ -512,4 +512,19 @@ test("#1055: a role whose holders could not be read is not said to be held by no
   await screen.findByRole("button", { name: "Try again" });
   screen.getByText("Held by");
   expect(document.body.textContent).not.toContain("Nobody holds it");
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect((await screen.findByRole("dialog")).textContent).toContain(
+    "is not known, because it could not be read.",
+  );
+  // While it is still read, it is not said to have failed.
+  cleanup();
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", (address: string, init?: RequestInit) =>
+    address.endsWith("/bindings") ? new Promise(() => {}) : answered(address, init),
+  );
+  show(<Roles base={base} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  const asked = (await screen.findByRole("dialog")).textContent;
+  expect(asked).toContain("is not known yet: it is still loading.");
+  expect(asked).not.toContain("could not be read");
 });

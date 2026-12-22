@@ -220,7 +220,13 @@ export function GiveAccess({
             value={principal}
             onChange={setPrincipal}
             onSearch={setTyped}
-            empty={found.loading ? "Looking…" : "Nobody by that name."}
+            empty={
+              found.error
+                ? "The names could not be read."
+                : found.loading
+                  ? "Looking…"
+                  : "Nobody by that name."
+            }
           />
         )}
         {inWorkspace ? (

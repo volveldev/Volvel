@@ -10,7 +10,7 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import type { SortState } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { bytes, count } from "../kit/format.ts";
-import { Pending } from "../kit/LoadState.tsx";
+import { ErrorState, Pending } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { consoleLink, OwnName } from "../kit/objects.tsx";
 import { ownedInWord } from "../kit/ownership.ts";
@@ -309,6 +309,29 @@ function ShareDialog({
           ))}
         </ul>
       )}
+      {resources.error || apps.error ? (
+        <ErrorState
+          error={resources.error ?? apps.error}
+          what={resources.error ? "the app's tables" : "the other apps"}
+          help={
+            resources.error
+              ? "Share and Stop sharing are off until this loads: both also change who may read the app's tables."
+              : "Stop sharing is off until this loads: a table that another app uses must stay shared."
+          }
+          onRetry={() => {
+            if (resources.error) void resources.reload();
+            if (apps.error) void apps.reload();
+          }}
+        />
+      ) : null}
+      {roles.error ? (
+        <ErrorState
+          error={roles.error}
+          what="the roles"
+          help="Share is off until this loads."
+          onRetry={roles.reload}
+        />
+      ) : null}
       <form
         className="flex flex-col gap-3 border-line border-t pt-4"
         onSubmit={(event) => {
@@ -355,7 +378,7 @@ function ShareDialog({
           ]}
           onChange={setMay}
         />
-        <p className="m-0 text-meta text-ink-muted">
+        <p className="m-0 text-meta text-ink-muted" hidden={!resources.data}>
           {tables.length > 0
             ? `Given along with the app: its ${tables.length === 1 ? "table" : "tables"} ${tables
                 .map((table) => table.path)
@@ -395,8 +418,10 @@ function ShareDialog({
             </TermText>
           ) : app?.builtWith === "docs" ? (
             "It serves pages of documentation, and reads no table."
-          ) : (
+          ) : resources.data ? (
             "It shows no table."
+          ) : (
+            "The tables it shows are not known yet."
           )}
         </p>
       ) : (

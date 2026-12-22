@@ -5,10 +5,11 @@
 ### For operators
 
 - **Access changes shows every change, not only the newest 200.** Select **Load more** to go back to
-  the first change of the tenant. A link to an old change opens it.
+  the first change of the tenant. The changes that wait for approval come first. A link to an old
+  change opens it, and says if the change was applied.
 - **A member's panel no longer says "Nothing" when the read of the roles failed.** It now says that
-  the read failed, and you can try again. This is also true for the people who hold a role, on
-  **Roles**, and for the people an app is shared with.
+  the read failed, and you can try again. This is also true for the people in a group, the people
+  who hold a role, and the people an app is shared with.
 - **The audit log keeps showing what you filter by.** When the other filters left no entry of the
   person you chose, **Who** said "Anyone" but the list was still filtered. The same was true for
   **Action** and **Done to**.
@@ -17,7 +18,7 @@
 - **Alerts says when a workspace sends no alert.** If you saved **None** for both choices, it said
   that alerts would go there.
 - **A new password that is too long is refused at its field.** Before, the screen said that your
-  current password was wrong. A password has 12 to 128 characters.
+  current password was wrong. A member's password has 12 to 128 characters.
 
 ### For tenant developers
 

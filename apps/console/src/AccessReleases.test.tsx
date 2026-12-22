@@ -383,9 +383,11 @@ test("#1045: access changes past the first page are loaded, and a link to an old
     if (/\/access\/releases\?/.test(address))
       return new Response(
         JSON.stringify(
-          address.includes("cursor=9")
-            ? { items: [release(8, { message: "The eighth" })], nextCursor: "8" }
-            : { items: [release(9, { message: "The ninth" })], nextCursor: "9" },
+          address.includes("status=")
+            ? { items: [], nextCursor: null }
+            : address.includes("cursor=9")
+              ? { items: [release(8, { message: "The eighth" })], nextCursor: "8" }
+              : { items: [release(9, { message: "The ninth" })], nextCursor: "9" },
         ),
       );
     return before(address, init);
@@ -399,4 +401,64 @@ test("#1045: access changes past the first page are loaded, and a link to an old
   show(<AccessReleases base={base} />);
   await screen.findByRole("heading", { name: "Access change 3" });
   history.replaceState(null, "", "/");
+});
+
+test("an access change opened by its link says its status, and that it changed something only when it did", async () => {
+  const before = globalThis.fetch;
+  let status = "";
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (address.endsWith("/access/releases/old")) {
+      const summary = { ...release(1).summary, warnings: ["Bo has left."] };
+      return new Response(JSON.stringify(release(1, { id: "old", status, summary })));
+    }
+    if (address.endsWith("/access/releases/gone"))
+      return new Response(JSON.stringify({ status: 404, detail: "Not found" }), { status: 404 });
+    return before(address, init);
+  });
+  const none = "Nothing of it was applied. It would have:";
+  for (const [ended, label, intro] of [
+    ["applied", "Applied", "It changed:"],
+    ["awaiting_approval", "Waits for approval", "It would change:"],
+    ["declined", "Declined", none],
+    ["withdrawn", "Withdrawn", none],
+    ["superseded", "Superseded", none],
+  ] as const) {
+    status = ended;
+    history.replaceState(null, "", "/t/t1/releases?release=old");
+    show(<AccessReleases base={base} />);
+    const said = (await screen.findByRole("dialog")).textContent ?? "";
+    expect(said).toContain(label);
+    expect(said).toContain(intro);
+    expect(said.includes("It changed:")).toBe(ended === "applied");
+    expect(said.includes("Read before you answer:")).toBe(ended === "awaiting_approval");
+    expect(said).toContain("Bo has left.");
+    cleanup();
+  }
+  history.replaceState(null, "", "/t/t1/releases?release=gone");
+  show(<AccessReleases base={base} />);
+  await screen.findByText("No access change you may read has that address.");
+  history.replaceState(null, "", "/");
+});
+
+test("access changes that wait come first, once each, however many newer ones there are", async () => {
+  const before = globalThis.fetch;
+  const waiting = release(3, { message: "Waits below", status: "awaiting_approval" });
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (/\/access\/releases\?/.test(address))
+      return new Response(
+        JSON.stringify(
+          address.includes("status=awaiting_approval")
+            ? { items: [waiting], nextCursor: null }
+            : { items: [release(9, { message: "The ninth" }), waiting], nextCursor: null },
+        ),
+      );
+    return before(address, init);
+  });
+  show(<AccessReleases base={base} />);
+  await screen.findByText("The ninth");
+  expect(
+    screen
+      .getAllByRole("button", { name: /^Open access change/ })
+      .map((one) => one.getAttribute("aria-label")),
+  ).toEqual(["Open access change 3", "Open access change 9"]);
 });

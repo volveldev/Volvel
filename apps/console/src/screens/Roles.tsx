@@ -537,7 +537,7 @@ export function Roles({ base, framed }: { base: string; framed?: Framed }) {
                       confirm={
                         bindings.data
                           ? `The role ${chosen.name} is deleted. Nobody holds it.`
-                          : `Who holds the role ${chosen.name} is not known, because it could not be read. If nobody holds the role, it is deleted. If someone does, nothing changes.`
+                          : `Who holds the role ${chosen.name} is not known${bindings.error ? ", because it could not be read" : " yet: it is still loading"}. If nobody holds the role, it is deleted. If someone does, nothing changes.`
                       }
                       run={() => api.delete(`${base}/roles/${chosen.id}`)}
                       onDone={() => {
