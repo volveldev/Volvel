@@ -546,7 +546,8 @@ export function ResourceEditor({
                   unsaved={dirty}
                   onDone={(next) => {
                     if (next !== opened) navigate(`${link}/resources/edit/${kind}/${next}`);
-                    else setState("draft");
+                    // The dialog saved the draft: it is read again, with its revision.
+                    else setAgain((n) => n + 1);
                   }}
                 />
               ) : null}
@@ -576,6 +577,7 @@ export function ResourceEditor({
                   root={root}
                   link={link}
                   path={path}
+                  draft={draft}
                   disabled={busy}
                   onDeployed={() => setState("deployed")}
                 />

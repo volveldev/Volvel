@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../../api.ts";
 import { ask, failureText, notify, takenText } from "../../ask.tsx";
 import { DraftClash } from "../../kit/DraftClash.tsx";
-import { putDraft } from "../../kit/draftApi.ts";
+import { putDraft, readDraft } from "../../kit/draftApi.ts";
 import { useDraftSave } from "../../kit/draftSave.ts";
 import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
@@ -152,7 +152,12 @@ export function AppBuilder({
   /** Someone else saved the draft first: nothing is saved until their version is loaded. */
   const clash = draft.clashed;
   const saving: Saving = clash
-    ? { failed: failureText(refusal.current) }
+    ? {
+        failed:
+          refusal.current === undefined
+            ? "Someone else saved this app after you opened it."
+            : failureText(refusal.current),
+      }
     : failure !== undefined
       ? { failed: failure }
       : draft.saving
@@ -186,7 +191,6 @@ export function AppBuilder({
       (opened) => {
         if (!current) return;
         if ((opened as { deleted?: boolean }).deleted) {
-          draft.know(opened.revision);
           setRemoval(true);
           return;
         }
@@ -199,7 +203,7 @@ export function AppBuilder({
     return () => {
       current = false;
     };
-  }, [root, path, known, readOnly, hasNoDraft, draft.know, draft.reset]);
+  }, [root, path, known, readOnly, hasNoDraft, draft.reset]);
   useEffect(() => {
     if (!known || body || !(readOnly || noDraft)) return;
     if (deployed.data) {
@@ -363,10 +367,17 @@ export function AppBuilder({
         notify.success("Nothing has changed since it was last published.");
         return;
       }
-      await api.post(`${root}/changes/deploy`, { paths, message: `Deploy ${body.title}` });
-      // The draft is gone: the next save makes a new one over what is now published.
-      draft.know(undefined);
+      const published = await draft.deploying(
+        () => readDraft(root, path),
+        async (deployed) => {
+          await api.post(`${root}/changes/deploy`, { paths, message: `Deploy ${body.title}` });
+          deployed();
+          return true;
+        },
+      );
+      // Either way the check closes: what is published, or that someone else saved it, is behind it.
       setReviewing(false);
+      if (!published) return;
       // One truth: what is deployed is read again, and the drafts waiting, before "Published." is said, so the header never reads both.
       await Promise.all([deployed.reload(), drafts.reload()]);
       // An app published for the first time is not in the list read when the builder opened: its address is read now.
@@ -584,7 +595,6 @@ export function AppBuilder({
                 size="small"
                 onDone={() => {
                   // The removal is taken back: the app is read again as a draft or as published.
-                  draft.know(undefined);
                   setBody(undefined);
                   setNoDraft(false);
                   setRemoval(false);

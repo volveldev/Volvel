@@ -872,6 +872,8 @@ export function FlowEditor({
           .catch(() => undefined);
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -3009,7 +3011,8 @@ export function FlowEditor({
           unsaved={dirty}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // The dialog saved the draft: it is read again, with its revision.
+            else setAgain((n) => n + 1);
           }}
         />
       ) : null}
@@ -3182,9 +3185,10 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  disabled={busy}
                 />
               ) : null}
             </>

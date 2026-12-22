@@ -4,6 +4,8 @@ import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
+import { readDraft } from "./draftApi.ts";
+import type { DeploysDraft } from "./draftSave.ts";
 import { type RefusalItem, splitRefusal } from "./flowRefusal.ts";
 import { RefusalList } from "./RefusalList.tsx";
 
@@ -39,6 +41,7 @@ export function DeployMenu({
   root,
   link,
   path,
+  draft,
   disabled = false,
   primary = false,
   onDeployed,
@@ -47,6 +50,11 @@ export function DeployMenu({
   root: string;
   link: string;
   path: string;
+  /**
+   * The save of the editor it is in, which has to know that the deploy takes its draft. Said as
+   * `undefined` on a screen that shows a draft and does not edit it.
+   */
+  draft: DeploysDraft | undefined;
   disabled?: boolean;
   /** Drawn as the screen's main action, filled: where Deploy is the one main action of an editor. */
   primary?: boolean;
@@ -63,49 +71,68 @@ export function DeployMenu({
   // A fix made from a failed run carries that run, so the promotion can offer to run it again.
   const [fromRun] = useUrlParam("fromRun");
 
+  type Preview = {
+    possible: boolean;
+    refusal: { detail: string; errors: RefusalItem[] } | null;
+  };
+  /** Checks it and deploys it, or gives the check's answer when it is refused. */
+  const checkAndDeploy = async (deployed: () => void) => {
+    const preview = await api.get<Preview>(
+      `${root}/changes/preview?paths=${encodeURIComponent(path)}`,
+    );
+    if (!preview.possible) return { refused: preview };
+    const done = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
+      paths: [path],
+    });
+    deployed();
+    onDeployed();
+    return { version: done.bundleVersion };
+  };
+
+  const sayRefused = async (preview: Preview) => {
+    const errors = preview.refusal?.errors ?? [];
+    const taken = onRefused?.(splitRefusal(errors).flows.length > 0 ? errors : []);
+    if (taken) {
+      const rest = splitRefusal(errors).rest;
+      if (rest.length === 0) {
+        notify.error(new Error(`Not deployed: ${taken.count}.`), {
+          ...(taken.goToFirst
+            ? { action: { label: "Go to the first", onClick: taken.goToFirst } }
+            : {}),
+        });
+        return;
+      }
+    }
+    // What it names is a list, each with where to set it up: one line of toast cannot hold it.
+    const review = await ask.confirm({
+      title: `${path} cannot be deployed alone`,
+      text: (
+        <>
+          <p className="m-0">{preview.refusal?.detail ?? "It cannot be deployed."}</p>
+          <RefusalList errors={preview.refusal?.errors ?? []} />
+        </>
+      ),
+      action: "Review all drafts",
+      cancel: "Close",
+    });
+    if (review)
+      navigate(`${link}/release${fromRun ? `?fromRun=${encodeURIComponent(fromRun)}` : ""}`);
+  };
+
   const deployThis = async () => {
     setBusy(true);
     try {
-      const preview = await api.get<{
-        possible: boolean;
-        refusal: { detail: string; errors: RefusalItem[] } | null;
-      }>(`${root}/changes/preview?paths=${encodeURIComponent(path)}`);
-      if (!preview.possible) {
-        const errors = preview.refusal?.errors ?? [];
-        const taken = onRefused?.(splitRefusal(errors).flows.length > 0 ? errors : []);
-        if (taken) {
-          const rest = splitRefusal(errors).rest;
-          if (rest.length === 0) {
-            notify.error(new Error(`Not deployed: ${taken.count}.`), {
-              ...(taken.goToFirst
-                ? { action: { label: "Go to the first", onClick: taken.goToFirst } }
-                : {}),
-            });
-            return;
-          }
-        }
-        // What it names is a list, each with where to set it up: one line of toast cannot hold it.
-        const review = await ask.confirm({
-          title: `${path} cannot be deployed alone`,
-          text: (
-            <>
-              <p className="m-0">{preview.refusal?.detail ?? "It cannot be deployed."}</p>
-              <RefusalList errors={preview.refusal?.errors ?? []} />
-            </>
-          ),
-          action: "Review all drafts",
-          cancel: "Close",
-        });
-        if (review)
-          navigate(`${link}/release${fromRun ? `?fromRun=${encodeURIComponent(fromRun)}` : ""}`);
+      const outcome = draft
+        ? await draft.deploying(() => readDraft(root, path), checkAndDeploy)
+        : await checkAndDeploy(() => {});
+      // Not the draft on the screen: the editor's own notice says so.
+      if (!outcome) return;
+      if (outcome.refused) {
+        await sayRefused(outcome.refused);
         return;
       }
-      const done = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
-        paths: [path],
-      });
-      onDeployed();
       notify.success(
-        `Deployed ${path} as version ${done.bundleVersion}.`,
+        `Deployed ${path} as version ${outcome.version}.`,
         target
           ? {
               action: {

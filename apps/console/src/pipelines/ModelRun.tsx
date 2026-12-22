@@ -11,6 +11,8 @@ import { ChevronDown, Play } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { readDraft } from "../kit/draftApi.ts";
+import type { DeploysDraft } from "../kit/draftSave.ts";
 import { counted } from "../kit/format.ts";
 import { Code } from "../kit/status.tsx";
 import { Link, navigate } from "../router.tsx";
@@ -390,9 +392,14 @@ const planOf = (checked: Checked | undefined): RunPlan | undefined =>
 
 /**
  * Deploy draft: deploys this model's draft alone, after a question that says what it does. What
- * else is drafted stays a draft. Resolves to whether it was deployed.
+ * else is drafted stays a draft. `draft` is the editor's save. Resolves to whether it was deployed.
  */
-export async function deployDraft(root: string, path: string, changes: string): Promise<boolean> {
+export async function deployDraft(
+  root: string,
+  path: string,
+  changes: string,
+  draft: DeploysDraft,
+): Promise<boolean> {
   const sure = await ask.confirm({
     title: `Deploy ${path}?`,
     text: `${changes} It becomes a version of this workspace, alone: your other drafts stay drafts. Its next run runs it.`,
@@ -400,9 +407,17 @@ export async function deployDraft(root: string, path: string, changes: string): 
   });
   if (!sure) return false;
   try {
-    const result = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
-      paths: [path],
-    });
+    const result = await draft.deploying(
+      () => readDraft(root, path),
+      async (deployed) => {
+        const done = await api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, {
+          paths: [path],
+        });
+        deployed();
+        return done;
+      },
+    );
+    if (!result) return false;
     notify.success(`Deployed ${path} as version ${result.bundleVersion}.`);
     return true;
   } catch (error) {

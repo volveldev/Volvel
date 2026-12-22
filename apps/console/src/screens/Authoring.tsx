@@ -1098,7 +1098,8 @@ export function ScriptEditor({
                     busy={working}
                     onRenamed={(next) => {
                       if (next !== opened) navigate(`${link}/${about.edit}/${next}`);
-                      else setState("draft");
+                      // The dialog saved the draft: it is read again, with its revision.
+                      else setAgain((n) => n + 1);
                     }}
                     onRemoved={(did) =>
                       navigate(`${link}/${did === "discarded" ? about.list : "changes"}`)
@@ -1127,11 +1128,11 @@ export function ScriptEditor({
                     root={root}
                     link={link}
                     path={opened}
+                    draft={draft}
                     primary
                     disabled={working || dirty}
                     onDeployed={() => {
                       setState("deployed");
-                      draft.know(undefined);
                       setDeploys((n) => n + 1);
                     }}
                   />

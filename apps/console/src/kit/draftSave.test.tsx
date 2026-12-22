@@ -135,3 +135,86 @@ test("a save refused because someone else saved first is a clash: not retried, n
   act(() => result.current.reset("theirs", 2));
   expect(result.current.clashed).toBe(false);
 });
+
+test("a deploy takes the draft: saves wait for it, and the next one makes a new draft with what was typed (#1086, #1091)", async () => {
+  const api = server();
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: api.send }),
+  );
+  act(() => result.current.reset("deployed", 4));
+  let answer = () => {};
+  let done: Promise<string | undefined> = Promise.resolve(undefined);
+  act(() => {
+    done = result.current.deploying(
+      async () => ({ revision: 4 }),
+      async (deployed) => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        deployed();
+        return "version 7";
+      },
+    );
+  });
+  let forced: Promise<boolean> = Promise.resolve(false);
+  await act(async () => {
+    forced = result.current.save(true);
+  });
+  act(() => result.current.edit("typed meanwhile"));
+  await act(async () => {
+    void result.current.save();
+  });
+  expect(api.sent).toEqual([]);
+  await act(async () => answer());
+  expect(await done).toBe("version 7");
+  expect(api.sent).toEqual([{ value: "typed meanwhile", revision: undefined }]);
+  await act(async () => api.answer());
+  expect(await forced).toBe(true);
+  expect(result.current.dirty).toBe(false);
+});
+
+test("a forced save of what a deploy took sends nothing, and a refused deploy leaves the draft as it was", async () => {
+  const api = server();
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: api.send }),
+  );
+  act(() => result.current.reset("body", 4));
+  const now = async () => ({ revision: 4 });
+  await act(async () => {
+    await expect(
+      result.current.deploying(now, async () => {
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+  });
+  expect(result.current.revision).toBe(4);
+  await act(async () => {
+    const deploy = result.current.deploying(now, async (deployed) => deployed());
+    expect(await result.current.save(true)).toBe(true);
+    await deploy;
+  });
+  expect(api.sent).toEqual([]);
+  expect(result.current.revision).toBeUndefined();
+});
+
+test("a draft that is not the one the editor holds is a clash, and is not deployed (#1090)", async () => {
+  const { result } = renderHook(() =>
+    useDraftSave<string, { revision: number }>({ send: async () => ({ revision: 1 }) }),
+  );
+  for (const now of [{ revision: 5 }, undefined]) {
+    act(() => result.current.reset("mine", 4));
+    let ran = false;
+    await act(async () => {
+      expect(
+        await result.current.deploying(
+          async () => now,
+          async () => {
+            ran = true;
+          },
+        ),
+      ).toBeUndefined();
+    });
+    expect(ran).toBe(false);
+    expect(result.current.clashed).toBe(true);
+  }
+});
