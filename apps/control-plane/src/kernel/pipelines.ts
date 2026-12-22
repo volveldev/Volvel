@@ -1030,15 +1030,22 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
     const bad = models.filter((one) =>
       ["failed", "tests_failed", "blocked"].includes(status.get(one.id) as string),
     );
+    // A cancel that came as the last rows were being saved stopped nothing: the run says what is
+    // true of its tables, and why it is not Canceled.
+    const late =
+      run.status === "cancelled" &&
+      models.every((one) => ["succeeded", "skipped"].includes(status.get(one.id) as string));
     const final: PipelineRunStatus =
-      run.status === "cancelled" ? "cancelled" : bad.length > 0 ? "failed" : "succeeded";
+      run.status === "cancelled" && !late ? "cancelled" : bad.length > 0 ? "failed" : "succeeded";
     const first = bad.find((one) => status.get(one.id) !== "blocked") ?? bad[0];
     const error =
       final === "failed" && first
         ? `${bad.length === 1 ? "" : `${bad.length} ${range ? "model runs" : "models"} did not succeed. `}"${first.model_path}"${
             first.slice !== null ? `, ${sliceWords(slices[first.slice])}` : ""
           }: ${first.error?.message ?? "it did not succeed."}`
-        : null;
+        : late
+          ? "The cancel came too late: the rows were already being saved. The run finished, and its rows were kept."
+          : null;
     const finished = await trx
       .updateTable("pipeline_run")
       .set({
