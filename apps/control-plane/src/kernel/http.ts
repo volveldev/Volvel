@@ -21,11 +21,17 @@ import {
   standsIn,
   type Target,
 } from "./authorize.js";
-import { forbidden, forbiddenBecause, notFound, unauthenticated } from "./errors.js";
+import {
+  forbidden,
+  forbiddenBecause,
+  type HttpError,
+  notFound,
+  unauthenticated,
+} from "./errors.js";
 import type { WorkerScope } from "./execution/runs.js";
 import { resolveWorker } from "./execution/workers.js";
 import type { Kernel } from "./kernel.js";
-import { resolvePrincipal } from "./principal.js";
+import { callerStands, invalidKey, resolvePrincipal } from "./principal.js";
 import { type AliasUse, aliasHeaders } from "./resolve.js";
 import { resolveScimCaller, type ScimCaller } from "./sso/scim.js";
 
@@ -167,6 +173,7 @@ export class RequestContext {
       userAgent: request.headers["user-agent"],
       requestId: request.id,
       again: (trx, alone) => this.#again(trx, alone),
+      ended: (trx, mode) => this.#ended(trx, mode),
     };
   }
 
@@ -267,6 +274,32 @@ export class RequestContext {
       const decision = await check(trx, this.principal, one.permission, one.target);
       if (!decision.allowed) throw this.#refusal(decision, one.permission);
     }
+  }
+
+  /**
+   * At the end of a write's transaction, for a write that asks its permissions again: the refusal
+   * a new request with the same key or session would get now, or nothing while both the key or
+   * session and its account stand (#346, #347).
+   */
+  async #ended(trx: Trx, mode: LockMode): Promise<HttpError | undefined> {
+    if (this.#passed.size === 0 || (await callerStands(trx, this.principal, mode)))
+      return undefined;
+    return this.principal.apiKeyId === undefined ? unauthenticated() : invalidKey();
+  }
+
+  /**
+   * The actor for work that goes on after the request was answered, such as a clone. The person
+   * may sign out or revoke the key by then: the work goes on. It stops when they lost a permission
+   * it needs, or when their account was disabled.
+   */
+  get actorAfterAnswer(): Actor {
+    return {
+      ...this.actor,
+      ended: async (trx, mode) =>
+        (await callerStands(trx, this.principal, mode, true))
+          ? undefined
+          : unauthenticated("The account that started it is disabled."),
+    };
   }
 
   /**

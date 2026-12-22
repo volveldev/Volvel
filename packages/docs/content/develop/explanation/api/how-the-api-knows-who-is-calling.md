@@ -29,6 +29,8 @@ Only `Authorization: Bearer vxk_...` is accepted as a header. Any other `Authori
 
 A key is refused when it was revoked, when its `expiresAt` has passed, or when its owner is a disabled member. A key acts as its owner with the owner's permissions. It has no scopes of its own, so the way to make a key that can do less is to make it for a service account that holds less.
 
+The key is checked when a request arrives. A change to access, credentials, what runs or settings checks it a second time, just before the change is saved. If the key was revoked in between, the answer is 401 and nothing is changed. A console session is checked in the same way.
+
 A service account's key reaches only that account's tenant.
 
 ## Why a cookie is different
