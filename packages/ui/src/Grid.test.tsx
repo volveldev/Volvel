@@ -206,6 +206,61 @@ describe("grid", () => {
     expect(screen.getByText("a").closest("button")).toBeNull();
   });
 
+  // Each grid edits a text with the same cell: the one apps show, and the one the rows screen has.
+  test.each([undefined, "grid"] as const)(
+    "a letter added to a text of several lines keeps its lines (#1088, navigation %s)",
+    async (navigation) => {
+      for (const lines of ["\n", "\r\n"]) {
+        const memo = `Line one${lines}Line two`;
+        const onEdit = vi.fn(async () => undefined);
+        render(
+          <Grid
+            label="Notes"
+            columns={[{ name: "memo", type: "text", editable: true }]}
+            rows={[{ id: "a", memo }]}
+            rowKey={(r) => String(r.id)}
+            empty="None"
+            onEdit={onEdit}
+            {...(navigation ? { navigation } : {})}
+          />,
+        );
+        const shown = screen.getByText(/Line one/);
+        if (navigation) fireEvent.doubleClick(shown);
+        else fireEvent.click(shown);
+        const box = screen.getByLabelText("memo") as HTMLTextAreaElement;
+        // What a browser gives after a key: the box's whole value, with one letter more.
+        fireEvent.input(box, { target: { value: `${box.value.replace(/\r\n/g, "\n")}!` } });
+        fireEvent.focusOut(box);
+        await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1));
+        expect(onEdit).toHaveBeenCalledWith(expect.anything(), "memo", `${memo}!`);
+        cleanup();
+      }
+    },
+  );
+
+  test("in a text, Shift and Enter is a line more, and Enter saves", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    render(
+      <Grid
+        label="Rows"
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />,
+    );
+    fireEvent.click(screen.getByText("First"));
+    const box = screen.getByLabelText("title");
+    // Not prevented: the browser adds the line.
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    fireEvent.input(box, { target: { value: "First\nand more" } });
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "First\nand more"));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
   test("text that is not the column's type, or a save that is refused, is explained in the cell", async () => {
     const onEdit = vi.fn(async () => {
       throw new Error("Another row already has this title.");

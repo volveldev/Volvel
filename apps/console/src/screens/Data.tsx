@@ -1020,10 +1020,29 @@ function CellControl({
   );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // An arrow key in a closed select changes its value at once, on the way to the one that is meant:
+  // it is kept here, and saved by Enter or by leaving the cell. A press on a choice saves it.
+  const byKey = useRef(false);
+  const ended = useRef(false);
   // The dialog is put on the page shut and opened, so that it arrives with its motion.
   const [arrived, setArrived] = useState(false);
   useEffect(() => setArrived(true), []);
   if (column.type === "enum") {
+    const keep = (next: string) => {
+      if (ended.current) return;
+      if (next === (held[0] ?? "")) {
+        cancel();
+        return;
+      }
+      ended.current = true;
+      setBusy(true);
+      void save(next === "" ? null : next)
+        // Refused: the cell says why, and it can be chosen again.
+        .catch(() => {
+          ended.current = false;
+        })
+        .finally(() => setBusy(false));
+    };
     return (
       <select
         // biome-ignore lint/a11y/noAutofocus: the person just asked to change this cell
@@ -1035,16 +1054,25 @@ function CellControl({
         onChange={(event) => {
           const next = event.currentTarget.value;
           setText(next);
-          setBusy(true);
-          void save(next === "" ? null : next)
-            .catch(() => undefined)
-            .finally(() => setBusy(false));
+          if (!byKey.current) keep(next);
         }}
-        onBlur={cancel}
+        onPointerDown={() => {
+          byKey.current = false;
+        }}
+        onBlur={() => keep(text)}
         onKeyDown={(event) => {
           // The grid's own keys are not for a cell being changed; the page's go on.
           if (keepsKey(event)) event.stopPropagation();
-          if (event.key === "Escape") cancel();
+          byKey.current = true;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            keep(text);
+          }
+          if (event.key === "Escape") {
+            // The blur that follows as the select goes must not save what the arrows reached.
+            ended.current = true;
+            cancel();
+          }
         }}
       >
         {valueOptions(column, held[0] ?? "").map((one) => (
@@ -1495,7 +1523,12 @@ function RowEditor({
         try {
           await onSave(values);
           notify.success("Row saved.");
-          setText({});
+          // What was typed while the row was saved is not saved yet: it stays in its field.
+          setText((current) =>
+            Object.fromEntries(
+              Object.entries(current).filter(([name, typed]) => typed !== text[name]),
+            ),
+          );
         } catch (error) {
           // A refusal that names fields says so under each; one that names none is a toast.
           const named = fieldMessages(error);

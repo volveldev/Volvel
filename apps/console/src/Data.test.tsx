@@ -2894,6 +2894,77 @@ test("TAB-P11 and TAB-31: an empty choice, list, reference or day opens its own 
   fireEvent.keyDown(paid, { key: "Enter" });
   await waitFor(() => expect(patched().at(-1)).toEqual({ paid: null }));
 });
+test("a choice cell is saved when it is confirmed, not at each arrow key, and Escape puts it back (#1087)", async () => {
+  openEmptyCells();
+  const open = async () => {
+    const cell = await firstRowCell("state");
+    fireEvent.focus(cell);
+    fireEvent.keyDown(cell, { key: "Enter" });
+    return (await screen.findByLabelText("state")) as HTMLSelectElement;
+  };
+  // An arrow key in a closed select changes its value at once, as a browser does.
+  const arrow = (select: HTMLSelectElement, to: string) => {
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: to } });
+  };
+  let select = await open();
+  arrow(select, "open");
+  arrow(select, "closed");
+  expect(patched()).toEqual([]);
+  fireEvent.keyDown(select, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("state")).toBeNull());
+  expect(patched()).toEqual([]);
+
+  select = await open();
+  arrow(select, "open");
+  arrow(select, "closed");
+  fireEvent.keyDown(select, { key: "Enter" });
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }]));
+  await waitFor(() => expect(screen.queryByLabelText("state")).toBeNull());
+
+  // Leaving the cell saves it too, as leaving a text does.
+  select = await open();
+  arrow(select, "open");
+  fireEvent.blur(select);
+  await waitFor(() => expect(patched()).toEqual([{ state: "closed" }, { state: "open" }]));
+});
+
+test("what is typed in a row while it is saved stays in its field, unsaved (#1095)", async () => {
+  let answer: (() => void) | undefined;
+  const before = globalThis.fetch;
+  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+    200,
+    { ...rows[0], customer: null, attachment: null, ...(body as object) },
+  ];
+  openOrderWithCustomerAndFile({});
+  const field = async (name: string) =>
+    (await screen.findByLabelText(name, {
+      selector: `input[name=${name}]`,
+    })) as HTMLInputElement;
+  const number = await field("number");
+  const total = await field("total");
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (init.method === "PATCH")
+      await new Promise<void>((done) => {
+        answer = done;
+      });
+    return before(address, init);
+  });
+  fireEvent.input(number, { target: { value: "A-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  fireEvent.input(total, { target: { value: "77" } });
+  await act(async () => answer?.());
+  expect(await screen.findByText("Row saved.")).toBeTruthy();
+  expect(patched()).toEqual([{ number: "A-2" }]);
+  expect((await field("total")).value).toBe("77");
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "Save row" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+});
+
 test("QSD-MP1: the list of data sources offers a new declaration and an edit of each declared one", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,

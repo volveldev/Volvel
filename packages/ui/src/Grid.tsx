@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { SelectAll, selectionState } from "./SelectAll.tsx";
 import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
@@ -358,6 +358,12 @@ export function parseValue(type: string, text: string): unknown {
   return type === "text" ? text : trimmed;
 }
 
+/** A text box gives every line break as `\n`: a text that held `\r\n` gets its own back. */
+function withItsBreaks(text: string, held: unknown): string {
+  const own = typeof held === "string" && /\r\n/.test(held) && !/(^|[^\r])\n/.test(held);
+  return own ? text.replace(/\r?\n/g, "\r\n") : text;
+}
+
 function EditableCell<Row extends Record<string, unknown>>({
   row,
   column,
@@ -388,6 +394,7 @@ function EditableCell<Row extends Record<string, unknown>>({
     : own;
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const hint = useId();
   const value = row[column.name];
 
   const save = async (next: unknown) => {
@@ -506,45 +513,77 @@ function EditableCell<Row extends Record<string, unknown>>({
       cancelled.current = false;
       return;
     }
-    if (text === editText(column.type, value)) {
+    const typed = withItsBreaks(text, value);
+    if (typed === editText(column.type, value)) {
       setText(undefined);
       onEnd?.(false);
       return;
     }
     try {
-      return save(parseValue(column.type, text));
+      return save(parseValue(column.type, typed));
     } catch (caught) {
       setError((caught as Error).message);
     }
   };
+  // A text can run over lines, which an <input> drops without a word: it is edited in a text box.
+  const lines = column.type === "text" ? text.split(/\r?\n/).length : 0;
+  const field = {
+    autoFocus: true,
+    "aria-label": column.name,
+    "aria-invalid": error !== undefined,
+    value: text,
+    disabled: busy,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setText(event.currentTarget.value),
+    onBlur: commit,
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      // The grid's own keys are not for a cell being edited. The page's are: F1 and ⌘K go on.
+      if (keepsKey(event)) event.stopPropagation();
+      // Shift and Enter is a new line, where there can be one.
+      if (event.key === "Enter" && !(lines > 0 && event.shiftKey)) {
+        if (lines > 0) event.preventDefault();
+        event.currentTarget.blur();
+      }
+      if (event.key === "Escape") {
+        // What was there before is put back, and the cell keeps focus.
+        cancelled.current = true;
+        setError(undefined);
+        setText(undefined);
+        onEnd?.(true);
+      }
+    },
+  };
+  const look =
+    "-mx-1.5 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink";
   return (
     <span className="flex flex-col gap-0.5">
-      <input
-        // biome-ignore lint/a11y/noAutofocus: the person just asked to edit this cell
-        autoFocus
-        aria-label={column.name}
-        aria-invalid={error !== undefined}
-        value={text}
-        disabled={busy}
-        className="-mx-1.5 h-7 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink"
-        onChange={(event) => setText(event.currentTarget.value)}
-        onFocus={() => {
-          cancelled.current = false;
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          // The grid's own keys are not for a cell being edited. The page's are: F1 and ⌘K go on.
-          if (keepsKey(event)) event.stopPropagation();
-          if (event.key === "Enter") event.currentTarget.blur();
-          if (event.key === "Escape") {
-            // What was there before is put back, and the cell keeps focus.
-            cancelled.current = true;
-            setError(undefined);
-            setText(undefined);
-            onEnd?.(true);
-          }
-        }}
-      />
+      {lines > 0 ? (
+        <textarea
+          {...field}
+          rows={Math.min(lines, 6)}
+          aria-describedby={lines > 1 ? hint : undefined}
+          className={`${look} block resize-none whitespace-pre py-1 ${lines > 1 ? "overflow-auto" : "overflow-hidden"}`}
+          onFocus={(event) => {
+            cancelled.current = false;
+            // As in an input: what is typed goes on from the end.
+            const end = event.currentTarget.value.length;
+            event.currentTarget.setSelectionRange(end, end);
+          }}
+        />
+      ) : (
+        <input
+          {...field}
+          className={`${look} h-7`}
+          onFocus={() => {
+            cancelled.current = false;
+          }}
+        />
+      )}
+      {lines > 1 ? (
+        <span id={hint} className="whitespace-normal text-meta text-ink-muted">
+          Enter saves. Shift+Enter adds a line.
+        </span>
+      ) : null}
       {error ? (
         <span role="alert" className="text-meta text-danger">
           {error}
