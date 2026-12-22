@@ -30,11 +30,12 @@ A history dated by a column (`history: { at: changed_at }`) opened the new versi
 - **An `at` after the key was closed** is the start, and the time between is a gap: the key was gone.
 - **Without `at`**, a version starts at the run's time, which is always later. Nothing changes.
 - **A change to a key that came back can be dated before its version starts.** The key was closed at 22:05 and came back with a date of 2020. A change of today, dated by a day, is dated 00:00. Nothing is wrong in the source, and to refuse it would stop the whole model for one row. It is after 2020, so it is not early. It would start at the later of 00:00 and 22:05, where the current version starts, so that version takes the new values in place. **The values it held since the key came back are then not kept as a version.** The other way would keep a version that lasted no time.
+- **The same holds for every version that starts later than its own `at`**, not only for a key that came back. The rows of a merge that became a history are valid from the deploy (decision 0020 §10), and their `at` is usually older. A change dated between the two was refused. It now replaces the values, and the old ones are not kept.
 - **Why the earlier of the two.** The version's own `at` can be empty: a renamed column is a new column of the table. Then only the start is known. It can also be later than the start, in a version written while `history.at` was another column. To judge by the own `at` alone would refuse changes that are accepted today. By the earlier of the two, no change is refused that `valid_from` alone would accept.
 - **A renamed `at` forgets the older date of a version that a key came back with.** Until that version changes, it is judged by its start, as before this decision.
 - **A change with the same `at` as its version is refused**, as before, also for a key that came back. With a date column, that is a second change on one day.
 - **Two rows of one key, both as the current version is**, used to change its untracked columns in place from one of the two, and Postgres picked which. The run now fails, as a merge's does.
-- Versions already in a table are not changed. A key with two versions true at one time keeps them. A person who needs the history without them deploys the model at a new path.
+- Versions already in a table are not changed. A key with two versions true at one time keeps them. It can get one more: a change dated before the old version ended closes the current one at that date and opens another, which overlaps the old one too. A person who needs a history without overlaps deploys the model at a new path. The new table starts its history again.
 
 ## Cost
 

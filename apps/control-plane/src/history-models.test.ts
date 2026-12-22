@@ -781,6 +781,32 @@ describe("one version of a key is true at a time (decision 0035)", () => {
     expect([before.valid_to, after.valid_from, after.name]).toEqual([now, now, "Jim"]);
   });
 
+  test("a merge that became a history takes a change dated before the deploy in place", async () => {
+    await add([{ code: 77, name: "Mia", region: "north", changed: "2020-01-01T00:00:00Z" }]);
+    const model = (how: Record<string, unknown>) =>
+      manifest("model", "dim/was-merge", {
+        sql: "select code, name, changed from customers where code = 77",
+        mergeKey: ["code"],
+        ...how,
+      });
+    await deploy([model({ writeMode: "merge" })]);
+    await run("dim/was-merge");
+    await deploy([model({ writeMode: "history", history: { at: "changed" } })]);
+    const [was] = await versionsOf("dim/was-merge");
+    // It is valid from the deploy, and its row is dated 2020.
+    expect(was.valid_from > "2026").toBe(true);
+    await change("name = 'Max', changed = '2023-01-01T00:00:00Z'", "code = 77");
+    const next = await run("dim/was-merge");
+    expect(next, JSON.stringify(next.error)).toMatchObject({
+      status: "succeeded",
+      rows_updated: "1",
+      rows_inserted: "0",
+    });
+    expect(await versionsOf("dim/was-merge")).toEqual([
+      { ...was, name: "Max", changed: "2023-01-01T00:00:00.000Z", updated_at: expect.anything() },
+    ]);
+  });
+
   test("a version with no `at` of its own is dated by its start, as before", async () => {
     await add([{ code: 76, name: "Lea", region: "north", changed: "2020-01-01T00:00:00Z" }]);
     const dated = (name: string) =>
