@@ -50,3 +50,9 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | A worker of a source's pool reads it: extracts, and everything of a workers-only source; it reads PostgreSQL, MySQL and SQL Server | `packages/manifest/src/connector-readers.ts`; the Fernhill seed's `riverside-clinic` worker (`volvel/worker:local`) on the walk instance | writer, run | holds |
+
+## Changed on 2026-12-22: the images named are the release's (#1146)
+
+| Claim | Where it was checked | By | Result |
+| --- | --- | --- | --- |
+| The image the page names is the one of the current release, 0.14.0 now, and it is on Docker Hub. | `scripts/release-version.mjs` (writes it at each release); `packages/docs/src/versions.test.ts`; `docker manifest inspect` | writer, 2026-12-22 | holds |
