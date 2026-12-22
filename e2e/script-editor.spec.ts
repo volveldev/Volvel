@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { CODE_EDITOR, expect, type Page, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, scriptSaved, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -105,7 +105,7 @@ test("a new script has no errors, keeps its undo history, and runs with ⌘↵ f
   // ⌘↵ starts a second run, with the input remembered, and it succeeds.
   const second = (await (await started).json()).runId as string;
   expect(second).toBeTruthy();
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(page);
   await expect
     .poll(
       async () =>
@@ -160,7 +160,7 @@ test("a new script has no errors, keeps its undo history, and runs with ⌘↵ f
   await expect(leaving).toContainText("Leave without saving?");
   await leaving.getByRole("button", { name: "Stay" }).click();
   await expect(page).toHaveURL(/\/scripts\/edit\/hello\/greet$/);
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(page);
   const saved = await call(
     page,
     "GET",
