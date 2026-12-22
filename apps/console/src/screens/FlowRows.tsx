@@ -230,17 +230,27 @@ export function NamedRows({
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** A name's row list from a stored map, and back: held as rows while edited, so that a name typed on the way to another is not a value lost. */
+/**
+ * A name's row list from a stored map, and back: held as rows while edited, so that a name typed
+ * on the way to another is not a value lost. Every row the map can hold is stored, a refused name
+ * too: its reason is drawn at the row, and a reload shows both again (#934). A map cannot hold a
+ * row with no name, or a second row with the same one.
+ */
 export function useMapRows(
   values: Record<string, string>,
   onChange: (values: Record<string, string>) => void,
-  usable: (rows: readonly NamedRow[], at: number) => boolean,
 ): [NamedRow[], (rows: NamedRow[]) => void] {
   const toRows = (map: Record<string, string>) =>
     Object.entries(map).map(([name, value]) => ({ name, value }));
   const toMap = (list: readonly NamedRow[]) =>
     Object.fromEntries(
-      list.filter((_, at) => usable(list, at)).map((row) => [row.name, row.value] as const),
+      list
+        .filter(
+          (row, at) =>
+            row.name.trim() !== "" &&
+            !list.some((one, other) => other < at && one.name === row.name),
+        )
+        .map((row) => [row.name, row.value] as const),
     );
   const [rows, setRows] = useState<NamedRow[]>(() => toRows(values));
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the stored values is news

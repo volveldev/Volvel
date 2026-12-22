@@ -23,7 +23,7 @@ By the end you will have run a flow again, or stopped runs that will not finish.
    - **Again, with other input…** asks for new input.
    - **On another version…** opens a dialog. Choose the **Version**, and **Run** either **From the failed step** or **Every step again, from the start**, then **Continue**.
    - **On the version deployed now** runs every step again on it.
-3. Read the question, for example "Retry from the failed step?" with "Runs again: approve. Kept as it was: nothing. On version 21, with the same input." Press **Retry**. The new run's page opens, and says "Retry of a run".
+3. Read the question, for example "Retry inventory/reorder from the failed step?" with "Runs again: approve. Kept as it was: nothing. On version 21, with the same input." If the flow was moved after the run, the question names the path that the flow has in that version, and says the path it had when it ran. Press **Retry**. The new run's page opens, and says "Retry of a run".
 :::
 
 A run of a sub-flow has no **Re-run**. It shows **Retry the flow that started it**, which opens the parent. **Copy as curl** copies the call that starts the flow again with the same input.
