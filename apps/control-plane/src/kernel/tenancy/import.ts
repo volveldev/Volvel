@@ -15,6 +15,8 @@ import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
+import { changeMarks } from "../data/marks.js";
+import { ASKING, NOT_KNOWN } from "../data/model-run.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { upgradeBundle } from "../execution/bundles.js";
@@ -1106,6 +1108,22 @@ export async function importTenant(
       }
 
       // History is a record here, not work to resume: whatever was unfinished is closed.
+      // A model run whose database had not said if it kept the rows (decision 0014 §3) cannot be
+      // asked about here: the export holds no such answer. It is closed as not known.
+      const unanswered = await sql<{
+        id: string;
+        workspace_id: string;
+        input_marks: Record<string, number> | null;
+      }>`
+        update model_run set status = 'cancelled', finished_at = now(), backend_pid = null,
+          error = ${JSON.stringify({
+            code: NOT_KNOWN.code,
+            message: `${UNFINISHED} Volvel does not know if its rows were saved. Look at the table before you run the model again.`,
+          })}::jsonb
+        where tenant_id = ${tenantId} and status in ('queued', 'running')
+          and error->>'code' = ${ASKING}
+        returning id, workspace_id, input_marks
+      `.execute(trx);
       const closed = new Map<string, number>();
       for (const entry of OWNED_TABLES) {
         for (const rule of CLOSED_ON_IMPORT[entry.table] ?? []) {
@@ -1214,6 +1232,22 @@ export async function importTenant(
             indexes.get(workspace.id) ?? new Map(),
             keys.get(workspace.id) ?? new Map(),
           );
+        }
+        // Tables count their changes from the start again here. A run closed as not known counts as
+        // one that tried what its inputs hold now, so that they do not start it a second time.
+        for (const run of unanswered.rows) {
+          if (run.workspace_id !== workspace.id || !run.input_marks) continue;
+          const read = catalog.filter((one) => run.input_marks && one.name in run.input_marks);
+          const marks = await changeMarks(
+            data,
+            read.map((one) => one.id),
+          );
+          const here = read.map((one) => [one.name, marks.get(one.id)?.sequence ?? 0]);
+          await trx
+            .updateTable("model_run")
+            .set({ input_marks: JSON.stringify(Object.fromEntries(here)) })
+            .where("id", "=", run.id)
+            .execute();
         }
       }
 
