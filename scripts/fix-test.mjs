@@ -193,12 +193,13 @@ const pnpm = (root) => (args) =>
     env: { ...process.env, CI: "true" },
   }).status === 0;
 
-function vitestOnce(isolated, root, runners, args, stdio) {
+function vitestOnce(isolated, root, runners, args, stdio, seconds) {
   const dir = mkdtempSync(join(tmpdir(), "fix-test-"));
   const out = join(dir, "report.json");
   try {
     isolated(
       [
+        ...["timeout", "--kill-after=5", String(seconds)],
         process.execPath,
         join(root, "node_modules/vitest/vitest.mjs"),
         "run",
@@ -217,16 +218,30 @@ function vitestOnce(isolated, root, runners, args, stdio) {
   }
 }
 
+/** How long a run may take: of all the files, of one alone, and of all those alone, in seconds. */
+const LIMITS = { all: 480, one: 60, alone: 300 };
+
 /**
- * What Vitest reports of the test files, run isolated. A test that ends the whole run takes the
- * report with it: then each file runs alone, so that the others are still reported.
+ * What Vitest reports of the test files, run isolated. A test that ends the whole run, or never ends
+ * (the code before the fix may be too slow to read what the test gives it), takes the report with
+ * it: then each file runs alone, so that the others are still reported.
  */
-function vitest(isolated, root, runners, args, stdio) {
-  const all = vitestOnce(isolated, root, runners, args, stdio);
+function vitest(isolated, root, runners, args, stdio, limits) {
+  const once = (files, seconds) => vitestOnce(isolated, root, files, args, stdio, seconds);
+  const all = once(runners, limits.all);
   if (all) return all;
-  const ended = { tests: {}, message: "its run ended before Vitest could report it" };
-  if (runners.length === 1) return { [runners[0]]: ended };
-  return Object.assign({}, ...runners.map((one) => vitest(isolated, root, [one], args, stdio)));
+  const until = Date.now() + limits.alone * 1000;
+  const ended = {
+    tests: {},
+    message: "its run ended, or took too long, before Vitest reported it",
+  };
+  return Object.assign(
+    {},
+    ...runners.map(
+      (file) =>
+        (runners.length > 1 && Date.now() < until && once([file], limits.one)) || { [file]: ended },
+    ),
+  );
 }
 
 /** Runs the fix's tests on the fix and before it, in `root`, and says what each did. */
@@ -239,6 +254,7 @@ export function runBoth(
     run = pnpm(root),
     builds = buildsFor,
     stdio = ["ignore", "inherit", "inherit"],
+    limits = LIMITS,
   } = {},
 ) {
   // First, so that nothing is checked out or run on a machine that cannot isolate the tests.
@@ -267,12 +283,12 @@ export function runBoth(
     for (const step of steps) {
       if (!run(step)) throw new Error(`On the fix, \`pnpm ${step.join(" ")}\` failed.`);
     }
-    const after = vitest(isolated, root, runners, args, stdio);
+    const after = vitest(isolated, root, runners, args, stdio, limits);
     moveTo(change.base);
     // Before the fix's tests are there: they may not compile against the code before it.
     for (const step of steps) run(step);
     git("checkout", "--quiet", head, "--", ...new Set([...change.files, ...runners]));
-    const before = vitest(isolated, root, runners, args, stdio);
+    const before = vitest(isolated, root, runners, args, stdio, limits);
     const entries = loadQuarantine(root);
     return compare(runners, after, before, change.added, (file, test) =>
       Boolean(quarantined(entries, "vitest", file, test, root)),

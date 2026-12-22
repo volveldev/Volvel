@@ -186,9 +186,37 @@ test.skipIf(none)(
     const tests = runBoth(dir, base, head, how);
     expect(tests).toMatchObject([
       { test: "adds two", kind: "failed-then-passed" },
-      { test: "sweeps", kind: "not-on-base", why: "its run ended before Vitest could report it" },
+      {
+        test: "sweeps",
+        kind: "not-on-base",
+        why: expect.stringMatching(/its run ended, or took too long/),
+      },
     ]);
     expect(git("status", "--porcelain")).toBe("");
+  },
+);
+
+test.skipIf(none)(
+  "a test that never ends before the fix is stopped, and the others are reported",
+  () => {
+    const { dir, base, head } = repository(
+      { "scripts/add.mjs": BUG, "scripts/slow.mjs": "export const read = () => { for (;;); };\n" },
+      {
+        "scripts/add.mjs": FIXED,
+        "scripts/slow.mjs": "export const read = () => 0;\n",
+        "scripts/add.test.mjs": oneTest("adds two", RIGHT),
+        "scripts/slow.test.mjs": lines(
+          'import { expect, test } from "vitest";',
+          'import { read } from "./slow.mjs";',
+          'test("is read", () => expect(read()).toBe(0));',
+        ),
+      },
+    );
+    const limits = { all: 5, one: 5, alone: 20 };
+    expect(runBoth(dir, base, head, { ...how, limits })).toMatchObject([
+      { test: "adds two", kind: "failed-then-passed" },
+      { test: "is read", kind: "not-on-base", why: expect.stringMatching(/took too long/) },
+    ]);
   },
 );
 
