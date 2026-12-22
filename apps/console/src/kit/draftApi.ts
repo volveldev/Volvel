@@ -25,11 +25,34 @@ export interface DraftRead<B = Record<string, unknown>> {
   title?: string | null;
   /** The path the resource has now, when the draft renames it. */
   renamedFrom?: string;
+  /** What deploying it does. A `create` or a `rename` has nothing deployed at its path yet. */
+  change?: string;
+  /** When it was last saved. */
+  updatedAt?: string;
 }
+
+/** A draft as the list of drafts gives it. */
+type DraftListed = Pick<DraftRead, "path" | "change">;
 
 /** Whether the server refused a save because the draft is not the one the save was based on. */
 export function isDraftClash(error: unknown): error is ApiError {
   return error instanceof ApiError && error.code === "draft_changed";
+}
+
+/** Nothing for an address that is not there; any other failure is thrown. */
+function noneAt(error: unknown): undefined {
+  if (error instanceof ApiError && error.status === 404) return undefined;
+  throw error;
+}
+
+/**
+ * The list's row of the draft at a path, or nothing when there is none. The list always answers,
+ * so whether there is a draft is read from it: asking for a draft that is not there is a 404, which
+ * the browser logs as an error on every load of an editor (#936).
+ */
+export async function draftListed(root: string, path: string): Promise<DraftListed | undefined> {
+  const list = await api.get<{ items?: DraftListed[] } | null>(`${root}/drafts`).catch(noneAt);
+  return list?.items?.find((one) => one.path === path);
 }
 
 /** The draft at a path as it is now, or nothing when there is none. */
@@ -37,12 +60,22 @@ export async function readDraft<B = Record<string, unknown>>(
   root: string,
   path: string,
 ): Promise<DraftRead<B> | undefined> {
-  try {
-    return await api.get<DraftRead<B>>(`${root}/drafts/${path}`);
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return undefined;
-    throw error;
-  }
+  if (!(await draftListed(root, path))) return undefined;
+  // Deployed or discarded since the list was read: there is none.
+  return api.get<DraftRead<B>>(`${root}/drafts/${path}`).catch(noneAt);
+}
+
+/**
+ * What is deployed at a path, or nothing. `draft` is the draft there, if any: one that is new, or
+ * that moves a resource to this path, says that nothing is deployed here, so nothing is asked.
+ */
+export async function readDeployed<T>(
+  root: string,
+  path: string,
+  draft: Pick<DraftRead, "change"> | undefined,
+): Promise<T | undefined> {
+  if (draft?.change === "create" || draft?.change === "rename") return undefined;
+  return api.get<T>(`${root}/resources/${path}`).catch(noneAt);
 }
 
 /** What goes in a save's body to say which draft it is based on. */

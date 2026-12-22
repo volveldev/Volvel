@@ -236,7 +236,7 @@ test("inviting an end user shows the link once, and says to pass it on when no m
   const dialog = screen.getByRole("dialog").textContent ?? "";
   expect(dialog).toContain("This instance sends no mail, so pass the link on yourself.");
   expect(dialog).toContain("It works once");
-  expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy the link" })).toBeTruthy();
   await screen.findByText("Invited");
 });
 
@@ -283,11 +283,15 @@ test("a link that was emailed says so and shows none, and the search is sent to 
   fireEvent.click(await screen.findByText(ada.email));
   // Ada has a password, so she is offered a reset and not a new invitation.
   expect(screen.queryByText("New invitation link")).toBeNull();
-  fireEvent.click(await screen.findByText("Password reset link"));
+  // The same question, dialog and words as a member's link (#935).
+  fireEvent.click(await screen.findByText("Create a password reset link"));
+  const said = await answer("Create a password reset link");
+  expect(said).toContain(`Create a password reset link for ${ada.email}?`);
+  expect(said).toContain("ends all their other sign-ins");
   await waitFor(() =>
     expect(screen.getByRole("dialog").textContent).toContain(`It was emailed to ${ada.email}.`),
   );
-  expect(screen.queryByText("Copy link")).toBeNull();
+  expect(screen.queryByText("Copy the link")).toBeNull();
   expect(sent("POST")[0]?.body).toEqual({ purpose: "reset" });
 
   fireEvent.input(screen.getByLabelText("Find an end user"), { target: { value: "ada" } });
@@ -319,7 +323,7 @@ test("an end user is disabled and deleted through their own routes, and both ask
 
   // A disabled account is offered no link, and can be enabled again.
   await screen.findByRole("button", { name: "Enable" });
-  expect(screen.queryByText("Password reset link")).toBeNull();
+  expect(screen.queryByText("Create a password reset link")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(await answer("Cancel")).toContain("Their rows in tables are kept.");

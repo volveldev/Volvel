@@ -1,5 +1,5 @@
 import { Button, ContainedArea, Notice, TextField } from "@volvel/ui";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type ApiError, api } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { BrandMark, useBrand } from "../kit/brand.tsx";
@@ -8,6 +8,35 @@ import { Time } from "../kit/Time.tsx";
 
 const MIN_PASSWORD = 12;
 
+/** Why the page has no form: the link is of no more use, or it could not be looked at this time. */
+interface Refused {
+  title: string;
+  text: string;
+  /** Whether opening it again may work. */
+  again: boolean;
+}
+
+const TOO_MANY = "Password links were used too many times from your network in one minute.";
+
+function refusedBy(error: ApiError): Refused {
+  if (error.status === 410 || error.status === 400) {
+    return {
+      title: "Nothing to set here",
+      text: "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one.",
+      again: false,
+    };
+  }
+  // The limit counts in windows of one minute, so a minute from now is always past its end.
+  if (error.status === 429) {
+    return {
+      title: "Too many tries",
+      text: `${TOO_MANY} Wait one minute, then try again.`,
+      again: true,
+    };
+  }
+  return { title: "The link could not be checked", text: failureText(error), again: true };
+}
+
 /**
  * Where a member's password link leads. No sign-in: the link is the member's own, and it works
  * once. Opening it changes nothing; choosing a password ends the member's other sign-ins.
@@ -15,27 +44,23 @@ const MIN_PASSWORD = 12;
 export function ResetPassword({ token }: { token: string }) {
   const brand = useBrand();
   const [who, setWho] = useState<{ email: string; name: string; expiresAt: string }>();
-  const [gone, setGone] = useState<string>();
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  const [refused, setRefused] = useState<Refused>();
   const [done, setDone] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setRefused(undefined);
     api
       .get<{ email: string; name: string; expiresAt: string }>(
         `/member-password-links/${encodeURIComponent(token)}`,
       )
       .then(setWho)
-      .catch((error: ApiError) =>
-        setGone(
-          error.status === 410 || error.status === 400
-            ? "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one."
-            : failureText(error),
-        ),
-      );
+      .catch((error: ApiError) => setRefused(refusedBy(error)));
   }, [token]);
+  useEffect(load, [load]);
 
   const short = next !== "" && next.length < MIN_PASSWORD;
   const mismatch = again !== "" && next !== again;
@@ -51,10 +76,15 @@ export function ResetPassword({ token }: { token: string }) {
         </div>
         <div className="flex min-w-0 flex-col gap-4 rounded-panel border border-line bg-canvas p-6 sm:p-8">
           <ContainedArea>
-            {gone ? (
+            {refused ? (
               <>
-                <h1 className="m-0 text-display-lg">Nothing to set here</h1>
-                <p className="m-0 text-ink-muted">{gone}</p>
+                <h1 className="m-0 text-display-lg">{refused.title}</h1>
+                <p className="m-0 text-ink-muted">{refused.text}</p>
+                {refused.again ? (
+                  <div>
+                    <Button onClick={load}>Try again</Button>
+                  </div>
+                ) : null}
                 <p className="m-0">
                   <a href="/" className="text-action">
                     Go to sign in
@@ -91,9 +121,9 @@ export function ResetPassword({ token }: { token: string }) {
                   } catch (error) {
                     const failure = error as ApiError;
                     if (failure.status === 410) {
-                      setGone(
-                        "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one.",
-                      );
+                      setRefused(refusedBy(failure));
+                    } else if (failure.status === 429) {
+                      setProblem(`${TOO_MANY} Wait one minute, then press Set password again.`);
                     } else setProblem(failureText(error));
                   } finally {
                     setBusy(false);
