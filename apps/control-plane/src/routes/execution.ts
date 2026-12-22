@@ -378,6 +378,10 @@ const Run = Type.Object({
 });
 const RunDetail = Type.Object({
   ...Run.properties,
+  scriptNow: Type.String({
+    description:
+      "The script's path now, which a re-run on the active version uses. It differs from `script` when the script was moved or renamed after the run.",
+  }),
   reruns: Type.Array(Type.Object({ id: Id, state: RunStateSchema, createdAt: Time }), {
     description: "Runs started again from this one, newest first.",
   }),
@@ -1636,6 +1640,21 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     );
 
+    /** Where the script of a run is now: its own path, whatever was given the old one since. */
+    const scriptNow = async (
+      workspaceId: string,
+      run: { resource_id: string | null; script_path: string },
+    ) => {
+      if (!run.resource_id) return run.script_path;
+      const now = await db
+        .selectFrom("resource")
+        .select("path")
+        .where("id", "=", run.resource_id)
+        .where("workspace_id", "=", workspaceId)
+        .executeTakeFirst();
+      return now?.path ?? run.script_path;
+    };
+
     app.post(
       `${base}/runs/:id/rerun`,
       {
@@ -1699,16 +1718,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body.bundleId ?? (body.bundle === "active" ? undefined : original.bundle_id);
         // The script that ran, by the path it has now: it may have been renamed, and another
         // script given its old path. From another bundle it must be that script still.
-        const script = original.resource_id
-          ? ((
-              await db
-                .selectFrom("resource")
-                .select("path")
-                .where("id", "=", original.resource_id)
-                .where("workspace_id", "=", params.w)
-                .executeTakeFirst()
-            )?.path ?? original.script_path)
-          : original.script_path;
+        const script = await scriptNow(params.w, original);
         const result = await ctx.mutate(async (trx, audit) => {
           const started = await startRun(kernel, trx, {
             tenantId: params.t,
@@ -1852,6 +1862,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         return {
           ...toRun(row, row.bundle_version),
           ...(shown.error ? { error: shown.error } : {}),
+          scriptNow: await scriptNow(params.w, row),
           pool: row.pool,
           ...(await keyed(params.t, params.w, row)),
           input: shown.input,
