@@ -1174,7 +1174,7 @@ interface ImportReport {
   counts: Record<string, number>;
   members: { created: number; linked: number; withPassword?: number; withoutPassword?: number };
   objects: number;
-  cancelled: { runs: number; flowRuns: number };
+  cancelled: { runs: number; flowRuns: number; pipelineRuns: number };
   pausedWorkspaces: number;
   notCarried: string[];
   /** Links and pushed records of accounts already here, which the import left out. */
@@ -1442,6 +1442,16 @@ export function TenantImport() {
     setPassphrase("");
     setCheckedWith(undefined);
   };
+  /** What was still going on in the export, each kind that had any. */
+  const unfinished = report
+    ? [
+        report.cancelled.runs > 0 ? counted(report.cancelled.runs, "run") : "",
+        report.cancelled.flowRuns > 0 ? counted(report.cancelled.flowRuns, "flow run") : "",
+        report.cancelled.pipelineRuns > 0
+          ? counted(report.cancelled.pipelineRuns, "pipeline run")
+          : "",
+      ].filter(Boolean)
+    : [];
 
   return (
     <Page
@@ -1491,11 +1501,10 @@ export function TenantImport() {
             ) : (
               <li>The tenant had no workspaces, so there are no triggers to resume.</li>
             )}
-            {report.cancelled.runs + report.cancelled.flowRuns > 0 ? (
+            {unfinished.length > 0 ? (
               <li>
-                {report.cancelled.runs} {report.cancelled.runs === 1 ? "run" : "runs"} and{" "}
-                {report.cancelled.flowRuns} flow {report.cancelled.flowRuns === 1 ? "run" : "runs"}{" "}
-                were unfinished in the export, and are recorded as canceled.
+                Not finished in the export, and recorded here as canceled:{" "}
+                {new Intl.ListFormat("en-GB").format(unfinished)}.
               </li>
             ) : null}
             {report.notCarried.map((line) => (
