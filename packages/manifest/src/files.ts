@@ -10,7 +10,9 @@ import {
   parse,
   parseDocument,
   Scalar,
+  type ScalarTag,
   stringify,
+  type Tags,
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
 import {
@@ -279,7 +281,61 @@ export function entryFor(kind: string, path: string): string {
   return `ui_${kind}_${mangled}`;
 }
 
-const YAML_OPTIONS = { lineWidth: 0, version: "1.2" } as const;
+/** Characters YAML has no way to hold but in double quotes: every control character but a tab and a line end. */
+const CONTROL = /[^\P{Cc}\t\n]/u;
+
+/** Text of only spaces, tabs and line ends that is more than line ends. */
+const blank = (text: string) => /^[ \t\n]+$/.test(text) && /[ \t]/.test(text);
+
+/** Whether text cannot be written as a block, `|`, and read back as it was: it is in quotes. */
+const onlyInQuotes = (text: string) => CONTROL.test(text) || blank(text);
+
+/**
+ * How text is written, where the library's own way is not read back as it was (#987, #989):
+ * blank text goes in quotes, since a block of it does not say how far it is indented; and a
+ * literal block stays one when its last line is only spaces or tabs, where the library writes
+ * quotes. Everything else is written as it always was.
+ */
+const text = (string: ScalarTag): ScalarTag => ({
+  ...string,
+  stringify(item, ctx, onComment, onChompKeep) {
+    const write = (as: Partial<Scalar>) =>
+      string.stringify?.(
+        Object.assign(new Scalar(item.value), item, as),
+        ctx,
+        onComment,
+        onChompKeep,
+      ) ?? "";
+    const { value } = item;
+    if (typeof value !== "string") return write({});
+    if (blank(value) && (value.includes("\n") || item.type === Scalar.BLOCK_LITERAL))
+      return write({ type: Scalar.QUOTE_DOUBLE });
+    if (
+      item.type === Scalar.BLOCK_LITERAL &&
+      /\n[ \t]+$/.test(value) &&
+      !onlyInQuotes(value) &&
+      !ctx.implicitKey &&
+      !ctx.inFlow
+    ) {
+      // With a character after them, the last line's spaces are text like any other. It goes again.
+      return write({ value: `${value}.` }).slice(0, -1);
+    }
+    return write({});
+  },
+});
+
+/** How a resource file is read to be written again, and written. */
+const FILE_YAML = {
+  version: "1.2",
+  customTags: (tags: Tags): Tags =>
+    tags.map((tag) =>
+      typeof tag === "object" && tag.tag === "tag:yaml.org,2002:str" && !tag.collection
+        ? text(tag)
+        : tag,
+    ),
+} as const;
+
+const YAML_OPTIONS = { ...FILE_YAML, lineWidth: 0 } as const;
 
 /** The kind of a model. Its SQL is always a block in its file, so a line of SQL is a line of the file. */
 export const MODEL_KIND = "model";
@@ -287,7 +343,8 @@ export const MODEL_KIND = "model";
 /**
  * A model's file, with its SQL written as a literal block (`sql: |`) however
  * short it is, so the file is one `modelPlace` can read lines from. Line
- * ends are written as `\n`: a `\r` would make the writer quote the SQL.
+ * ends are written as `\n`: a `\r` would make the writer quote the SQL. SQL a
+ * block cannot hold is written in quotes (`onlyInQuotes`), and is read from them.
  */
 function modelFile(value: { body: unknown }): string {
   const body = value.body as { sql?: unknown; tests?: unknown };
@@ -309,7 +366,7 @@ function modelFile(value: { body: unknown }): string {
         ...(tests ? { tests } : {}),
       },
     },
-    { version: "1.2" },
+    FILE_YAML,
   );
   const sql = document.getIn(["body", "sql"], true);
   if (isScalar(sql) && typeof sql.value === "string") sql.type = Scalar.BLOCK_LITERAL;
@@ -330,6 +387,8 @@ function modelFile(value: { body: unknown }): string {
  * line `k` of the SQL line `header + k` of the file, with the block's indent
  * before it. A folded (`>`), plain or quoted scalar joins or escapes lines, so
  * no line of the SQL maps to one of the file; it is refused, on the key's line.
+ * The exception is SQL a block cannot hold, with a control character in it: it is
+ * read from its quotes, and a problem in it is said on the key's line (`quoted`).
  */
 export interface ModelPlace {
   /** The file, as it is to be named in a problem. */
@@ -338,6 +397,8 @@ export interface ModelPlace {
   line: number;
   /** How many characters come before a line of the SQL on its line of the file: the block's indent. */
   indent: number;
+  /** Set when the SQL is in quotes, all of it on `line`: no line of it is a line of the file. */
+  quoted?: true;
   /** The line of each field of the body, by its name, as `mergeKey` or `tests`; `""` is `body:`'s. */
   fields: Record<string, number>;
   /** Where each SQL test's SQL is, by the test's place in `tests`, when it is a block (#629). */
@@ -346,9 +407,10 @@ export interface ModelPlace {
 
 /** Where on its file's line a place in a model's SQL, or a SQL test's, is. Lines and columns count from 1. */
 export function fileAt(
-  place: Pick<ModelPlace, "line" | "indent">,
+  place: Pick<ModelPlace, "line" | "indent" | "quoted">,
   at: { line: number; column: number },
 ): { line: number; column: number } {
+  if (place.quoted) return { line: place.line, column: 1 };
   return { line: place.line + at.line - 1, column: place.indent + at.column };
 }
 
@@ -410,8 +472,12 @@ export function modelPlace(
   if (!isScalar(sql) || typeof sql.value !== "string") return undefined;
   if (sql.type !== Scalar.BLOCK_LITERAL) {
     const at = isScalar(pair.key) && pair.key.range ? pair.key.range[0] : (sql.range?.[0] ?? 0);
+    const { line } = lineCounter.linePos(at);
+    if (onlyInQuotes(sql.value)) {
+      return { place: { file, line, indent: 0, quoted: true, fields, ...placed } };
+    }
     return {
-      problem: `${file}:${lineCounter.linePos(at).line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
+      problem: `${file}:${line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
     };
   }
   return {
@@ -529,7 +595,9 @@ export function pagesOnlyFolders(
  * The name of a resource's file, relative to the folder the console writes to:
  * `<path>.<kind>.yaml`; for a page of documentation `docs/<path>.md`; and for a folder's file
  * `<folder>/folder.yaml`, whose path is `<folder>/folder`, or `docs/<folder>/folder.yaml` beside
- * its pages when the folder is one of `pagesOnly` (`pagesOnlyFolders`). The one place that says
+ * its pages when the folder is one of `pagesOnly` (`pagesOnlyFolders`). The folder `docs` and those
+ * in it have their files there too, whatever they hold: `docs/guide/folder.yaml` is the file of the
+ * folder of pages `guide`, so the folder `docs/guide` has `docs/docs/guide/folder.yaml` (#988). The one place that says
  * it, for the files written, the files looked for and the reference.
  */
 export function resourceFileName(
@@ -540,7 +608,10 @@ export function resourceFileName(
   if (kind === DOC_KIND) return `docs/${path}.md`;
   if (kind === FOLDER_KIND) {
     const folder = folderOfFilePath(path);
-    return folder !== undefined && pagesOnly.has(folder) ? `docs/${path}.yaml` : `${path}.yaml`;
+    return folder !== undefined &&
+      (pagesOnly.has(folder) || folder === "docs" || folder.startsWith("docs/"))
+      ? `docs/${path}.yaml`
+      : `${path}.yaml`;
   }
   return `${path}.${kind}.yaml`;
 }
@@ -635,10 +706,13 @@ export function newFileOf(
 ): string {
   if (kind === DOC_KIND) return amongPages(`${path}.md`, folder, docs);
   const holds = kind === FOLDER_KIND ? folderOfFilePath(path) : undefined;
-  if (holds !== undefined && pagesOnly?.has(holds)) {
-    return amongPages(`${path}.yaml`, folder, docs);
-  }
-  return `${folder}/${resourceFileName(kind, path)}`;
+  if (holds === undefined) return `${folder}/${resourceFileName(kind, path)}`;
+  // In the resource folder, unless it would be read there as the file of another folder, because a
+  // folder of pages has the same place (#988).
+  const here = placedFolder(`${folder}/${holds}`, docs ?? docsRoots(undefined, folder), [folder]);
+  return pagesOnly?.has(holds) || here !== holds
+    ? amongPages(`${path}.yaml`, folder, docs)
+    : `${folder}/${path}.yaml`;
 }
 
 /**
@@ -741,7 +815,7 @@ export function sameResourceFile(path: string, a: string, b: string): boolean {
 export function ontoWritten(written: string, next: string): string {
   if (written === next) return next;
   try {
-    const document = parseDocument(written, { version: "1.2" });
+    const document = parseDocument(written, FILE_YAML);
     const value = parse(next, { version: "1.2" });
     if (document.errors.length > 0 || !isMap(document.contents)) return next;
     document.contents = lay(document, document.contents, value, true) as typeof document.contents;
@@ -750,7 +824,11 @@ export function ontoWritten(written: string, next: string): string {
       ...YAML_OPTIONS,
       flowCollectionPadding: /[[{] \S/.test(written),
     });
-    return sameResourceFile("it.yaml", result, next) ? result : next;
+    // SQL new to the file, or in another form there, would not be the block a model's file needs.
+    const refused = (text: string) => "problem" in (modelPlace("", text) ?? {});
+    return sameResourceFile("it.yaml", result, next) && (refused(next) || !refused(result))
+      ? result
+      : next;
   } catch {
     return next;
   }
@@ -1388,7 +1466,7 @@ export function parseRepositoryFiles(
   const pagesOnly = pagesOnlyFolders(parsed.manifests);
   for (const [manifest, asRead] of folderFilesRead) {
     const places = [
-      `${options.folder}/${resourceFileName(manifest.kind, manifest.path)}`,
+      `${options.folder}/${manifest.path}.yaml`,
       `${options.folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`,
     ];
     if (!places.includes(asRead)) {
