@@ -76,17 +76,27 @@ function Items({ empty, status }: { empty: string; status?: string | undefined }
 
 const same = (a: Option, b: Option) => a.value === b.value;
 
+/** A key press as Base UI hands it on: its own answer to the key can be held back. */
+type InputKey = KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
+
 /**
  * Enter with the list open and no row highlighted closes the list, and does not send the form
  * the field is in (#300). With a row highlighted, the combobox chooses it, as before.
+ *
+ * Escape with the list closed is not the field's key: Base UI would clear the choice, and keep
+ * the key from the dialog around the field. It is left to what is around the field (#929).
  */
-function useEnterCloses(open: boolean, close: () => void) {
+function useListKeys(open: boolean, close: () => void) {
   const highlighted = useRef<Option | undefined>(undefined);
   return {
     onItemHighlighted: (item: Option | undefined) => {
       highlighted.current = item;
     },
-    onEnter: (event: KeyboardEvent<HTMLInputElement>) => {
+    onKey: (event: InputKey) => {
+      if (event.key === "Escape" && !open) {
+        event.preventBaseUIHandler?.();
+        return true;
+      }
       if (event.key !== "Enter" || !open || highlighted.current !== undefined) return false;
       event.preventDefault();
       close();
@@ -142,19 +152,33 @@ export function ComboboxField({
   // biome-ignore lint/correctness/useExhaustiveDependencies: kept by its value and label
   const chosen = useMemo(() => found ?? null, [found?.value, found?.label]);
   const [open, setOpen] = useState(false);
-  const enter = useEnterCloses(open, () => setOpen(false));
-  // The words in the box are kept here, not by the list. A list the caller narrows as one types is
-  // a new list at each key, which would otherwise put the chosen option's name back over what is
-  // being typed. `typed` is what was typed since the choice last changed; null shows the choice's
-  // name, which follows its label (a row's name read after the field showed it).
+  const keys = useListKeys(open, () => setOpen(false));
+  // The words in the box are kept here, not by the list. `typed` is what the person types, from the
+  // first key until they choose, close the list or leave the box. Null shows the choice's name, so
+  // the box says the true value whenever nobody types in it (#929).
   const [typed, setTyped] = useState<string | null>(null);
   const [typedOf, setTypedOf] = useState(value);
   if (typedOf !== value) {
-    // Chosen in the list, or changed from outside (undo): the box shows the choice's name.
+    // Chosen in the list, or changed from outside (undo): the box shows the choice's name. A box
+    // erased to type another name stays empty, even where no choice falls back to a default.
     setTypedOf(value);
-    setTyped(null);
+    if (typed !== "") setTyped(null);
   }
   const words = typed ?? found?.label ?? "";
+  // The caller's search ends with the typing, so the list opened again shows every option.
+  const searched = useRef(false);
+  const endTyping = () => {
+    setTyped(null);
+    if (!searched.current) return;
+    searched.current = false;
+    onSearch?.("");
+  };
+  // The choice may be past the first page of a list the server reads. It is still in the list, and
+  // marked, until one types.
+  const items = useMemo(
+    () => (chosen && !listed && typed === null ? [chosen, ...options] : options),
+    [chosen, listed, typed, options],
+  );
   return (
     <FieldFrame
       label={label}
@@ -164,20 +188,30 @@ export function ComboboxField({
       {...(labelHidden ? { labelHidden } : {})}
     >
       <Base.Root
-        items={options}
+        items={items}
         value={chosen}
         onValueChange={(next: Option | null) => onChange(next?.value)}
         itemToStringLabel={text}
         isItemEqualToValue={same}
         open={open}
         onOpenChange={(next: boolean) => setOpen(next)}
-        onItemHighlighted={enter.onItemHighlighted}
+        onOpenChangeComplete={(next: boolean) => {
+          if (!next) endTyping();
+        }}
+        onItemHighlighted={keys.onItemHighlighted}
         // The box's words are always held here, so a field that gains its search later (a table
         // read after the field showed) keeps them.
         inputValue={words}
-        onInputValueChange={(next: string) => {
-          setTyped(next);
-          onSearch?.(next);
+        onInputValueChange={(next: string, { reason }: { reason: string }) => {
+          if (reason === "input-change") {
+            setTyped(next);
+            searched.current = next !== "";
+            onSearch?.(next);
+          } else if (reason !== "input-clear") {
+            // A pick, or Clear: the box shows what the value becomes. An erased box (`input-clear`)
+            // stays empty until the typing ends.
+            setTyped(null);
+          }
         }}
         {...(onSearch ? { filter: null } : {})}
         {...(disabled ? { disabled: true } : {})}
@@ -186,7 +220,11 @@ export function ComboboxField({
         <div className={box} {...(field ? { "data-field": field } : {})}>
           <Base.Input
             className={input}
-            onKeyDown={enter.onEnter}
+            onKeyDown={keys.onKey}
+            // With the list open, its close ends the typing. Text typed with no list ends here.
+            onBlur={() => {
+              if (!open) endTyping();
+            }}
             {...(placeholder ? { placeholder } : {})}
           />
           {/* button-look: part of the field, which carries the outline (#736). */}
@@ -265,7 +303,7 @@ export function MultiSelectField({
   // The list opens when the box takes the focus, not only when it is pressed. Esc closes the
   // list first, and keeps what was picked: the dialog around it stays until the next Esc.
   const [open, setOpen] = useState(false);
-  const enter = useEnterCloses(open, () => setOpen(false));
+  const keys = useListKeys(open, () => setOpen(false));
   const chosen = value
     .map(
       (one) =>
@@ -284,7 +322,7 @@ export function MultiSelectField({
         isItemEqualToValue={same}
         open={open}
         onOpenChange={(next: boolean) => setOpen(next)}
-        onItemHighlighted={enter.onItemHighlighted}
+        onItemHighlighted={keys.onItemHighlighted}
         autoHighlight
         {...(onSearch
           ? { filter: null, onInputValueChange: (typed: string) => onSearch(typed) }
@@ -316,7 +354,7 @@ export function MultiSelectField({
                   className={input}
                   onFocus={() => setOpen(true)}
                   onKeyDown={(event) => {
-                    if (enter.onEnter(event)) return;
+                    if (keys.onKey(event)) return;
                     if (event.key === "Escape" && open) {
                       event.preventDefault();
                       event.stopPropagation();

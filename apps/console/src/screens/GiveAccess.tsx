@@ -85,6 +85,8 @@ export function GiveAccess({
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
   const [principal, setPrincipal] = useState<string>();
+  // Kept from the choice: the list read after it need not hold the one chosen.
+  const [principalName, setPrincipalName] = useState<string>();
   const [chosenWorkspace, setWorkspaceId] = useState("");
   const workspaceId = inWorkspace?.id ?? chosenWorkspace;
   const at = inWorkspace ? `&workspaceId=${inWorkspace.id}` : "";
@@ -175,8 +177,7 @@ export function GiveAccess({
                   ...(workspaceId && thing ? { resourceId: thing } : {}),
                 });
                 const given = usable.find((one) => one.id === roleId)?.name ?? "the role";
-                const name =
-                  who?.label ?? options.find((one) => one.value === chosen)?.label ?? "They";
+                const name = who?.label ?? principalName ?? "They";
                 const where =
                   inWorkspace?.name ??
                   workspaces.data?.items.find((one) => one.id === workspaceId)?.name;
@@ -218,7 +219,10 @@ export function GiveAccess({
             hint="Members, groups, service accounts and end users."
             options={options}
             value={principal}
-            onChange={setPrincipal}
+            onChange={(next) => {
+              setPrincipal(next);
+              setPrincipalName(options.find((one) => one.value === next)?.label);
+            }}
             onSearch={setTyped}
             empty={found.loading ? "Looking…" : "Nobody by that name."}
           />
