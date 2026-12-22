@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { DOCS_SCRIPT } from "@volvel/docs-site";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   adoptLegacy,
@@ -332,4 +333,25 @@ test("settings still being read as one signs out are not written for the next me
   finish();
   await read;
   expect(readPreference("theme", "system")).toBe("system");
+});
+
+test("a theme picked on the documentation's pages is newer than one the console has not sent", async () => {
+  server = [{ key: "theme", value: "light", updatedAt: after(-60_000) }];
+  await signedIn();
+  answer = "lost";
+  setPreference("theme", "dark");
+  await leave();
+  answer = 204;
+  // The documentation keeps the console's theme itself, with a script of its own.
+  document.body.innerHTML = `<div data-themes hidden><button type="button" data-theme-choice="system"></button></div>
+    <script type="application/json" id="docs-data">{"base":"/","collections":[],"themeKey":"vx-pref:theme"}</script>`;
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {} }));
+  new Function(DOCS_SCRIPT)();
+  document.querySelector<HTMLElement>("[data-theme-choice=system]")?.click();
+  expect(changes().at(-1)).toMatchObject({ method: "DELETE" });
+  server = [];
+  await nextPage();
+  expect(readPreference("theme", "system")).toBe("system");
+  expect(changes()).toEqual([]);
+  document.body.replaceChildren();
 });
