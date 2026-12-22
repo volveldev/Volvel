@@ -333,7 +333,13 @@ export async function startSiteServer(options: SiteServerOptions) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return send(response, 405, "text/plain; charset=utf-8", "Method not allowed.");
     }
-    const answer = await fetch(new URL(path, instanceOrigin)).catch(() => undefined);
+    // As in `forward`: only the path is the request's, and the address is the instance's own.
+    const target = new URL(instanceOrigin);
+    target.pathname = path;
+    if (target.origin !== instanceOrigin) {
+      return send(response, 400, "text/plain; charset=utf-8", "Ask for a path, as /api/v1/me.");
+    }
+    const answer = await fetch(target).catch(() => undefined);
     if (!answer) return unanswered(response);
     const type = answer.headers.get("content-type") ?? "application/octet-stream";
     const content = Buffer.from(await answer.arrayBuffer());
