@@ -272,6 +272,21 @@ function lineAndColumn(source: string, offset: number): { line: number; column: 
   return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
 }
 
+/**
+ * Where the parser stopped, in bytes, as it gives a node's place. For an error it counts
+ * characters from 0, as Postgres does: one of four bytes (😀) is one, and is two in a JavaScript
+ * string. It says 0 for the first character and also when it knows no place, so 0 is a place only
+ * when the words quote what is there.
+ */
+function errorOffset(source: string, error: unknown): number | undefined {
+  const { message, sqlDetails } = error as Error & { sqlDetails?: { cursorPosition?: number } };
+  const position = sqlDetails?.cursorPosition;
+  if (position === undefined || (position === 0 && !message.includes(" at or near "))) {
+    return undefined;
+  }
+  return encoder.encode([...source].slice(0, position).join("")).length;
+}
+
 class Walk {
   readonly tables = new Set<string>();
   /** Each place a table is named, in the order they come. */
@@ -646,14 +661,10 @@ export async function checkQuery(
   try {
     tree = (await parse(source)) as { stmts?: { stmt?: Node }[] };
   } catch (error) {
-    const position = (error as { sqlDetails?: { cursorPosition?: number } }).sqlDetails
-      ?.cursorPosition;
-    // The parser's position counts from 1, in characters.
+    const offset = errorOffset(source, error);
     return new Walk(source, scope).refuse(
       (error as Error).message,
-      typeof position === "number" && position > 0
-        ? { location: encoder.encode(source.slice(0, position - 1)).length }
-        : undefined,
+      offset === undefined ? undefined : { location: offset },
       // The parser's words are Postgres's, and quote the SQL.
       true,
     );

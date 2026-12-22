@@ -1066,6 +1066,27 @@ describe("a repository with documentation", () => {
     expect(built.files.get(built.bundle.assets?.[0]?.sha256 as string)).toEqual(PNG);
   });
 
+  test("an app defined in a YAML file has the pictures beside its pages as its files", async () => {
+    const directory = await repository("export {};");
+    const files: Record<string, string | Buffer> = {
+      "platform/help.app.yaml": "schemaVersion: 1\nbody:\n  title: Handbook\n  docs: handbook\n",
+      "platform/docs/handbook/index.md": "---\ntitle: Handbook\n---\n\n![The till](img/till.png)\n",
+      "platform/docs/handbook/img/till.png": PNG,
+    };
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(dirname(join(directory, name)), { recursive: true });
+      await writeFile(join(directory, name), content);
+    }
+    const built = await buildRepository({ directory });
+    expect(built.bundle.manifests.map((one) => `${one.kind} ${one.path} ${one.ownership}`)).toEqual(
+      ["doc handbook/index ui", "app help ui"],
+    );
+    expect(built.bundle.assets?.map((asset) => [asset.app, asset.path])).toEqual([
+      ["help", "img/till.png"],
+    ]);
+    expect(built.files.get(built.bundle.assets?.[0]?.sha256 as string)).toEqual(PNG);
+  });
+
   test("pages with types and subjects build, and what could be better is said as warnings, never as a refusal", async () => {
     const directory = await withPages({
       "platform/docs/handbook/index.md": "---\ntitle: Handbook\n---\n\nHello.\n",

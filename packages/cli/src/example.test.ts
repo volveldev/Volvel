@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -66,34 +67,30 @@ beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "cli-example-"));
 
   // Stand-ins for the systems the integration connects.
-  outside = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk) => {
-      body += chunk;
-    });
-    request.on("end", () => {
-      response.setHeader("content-type", "application/json");
-      if (request.url?.startsWith("/shop/orders")) {
-        shopQueries.push(request.url);
-        response.end(
-          JSON.stringify([
-            { id: "1001", total: 49.5, currency: "USD" },
-            { id: "1002", total: 120, currency: "USD" },
-            { id: "1003", total: 8.25, currency: "USD" },
-          ]),
-        );
-      } else if (request.url === "/erp/import/orders") {
-        const order = JSON.parse(body);
-        const key = request.headers["idempotency-key"] as string | undefined;
-        // The ERP has seen order 1002 before.
-        const duplicate = order.id === "1002" || erpImports.some((entry) => entry.key === key);
-        erpImports.push({ order, key, auth: request.headers.authorization });
-        response.statusCode = duplicate ? 409 : 201;
-        response.end("{}");
-      } else {
-        response.end("{}");
-      }
-    });
+  outside = createServer(async (request, response) => {
+    // Decoded as one text: a character can be cut in two between chunks.
+    const body = await text(request);
+    response.setHeader("content-type", "application/json");
+    if (request.url?.startsWith("/shop/orders")) {
+      shopQueries.push(request.url);
+      response.end(
+        JSON.stringify([
+          { id: "1001", total: 49.5, currency: "USD" },
+          { id: "1002", total: 120, currency: "USD" },
+          { id: "1003", total: 8.25, currency: "USD" },
+        ]),
+      );
+    } else if (request.url === "/erp/import/orders") {
+      const order = JSON.parse(body);
+      const key = request.headers["idempotency-key"] as string | undefined;
+      // The ERP has seen order 1002 before.
+      const duplicate = order.id === "1002" || erpImports.some((entry) => entry.key === key);
+      erpImports.push({ order, key, auth: request.headers.authorization });
+      response.statusCode = duplicate ? 409 : 201;
+      response.end("{}");
+    } else {
+      response.end("{}");
+    }
   });
   await new Promise<void>((resolve) => outside.listen(0, "127.0.0.1", resolve));
   outsideUrl = `http://127.0.0.1:${(outside.address() as AddressInfo).port}`;

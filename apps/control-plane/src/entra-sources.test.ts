@@ -12,7 +12,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import {
   createTestMssql,
   sourceEngineMissing,
@@ -323,6 +323,20 @@ const listed = async (): Promise<Any> =>
 const check = async (): Promise<Any> =>
   (await t.admin.post(`${ws()}/data-source-checks/ledger`, {})).body;
 
+/**
+ * What the last check's worker was served, as audited. A source turned to workers also has its
+ * tables read, in a `describe-source` task of its own that is served before the check or after it.
+ */
+const servedToCheck = () =>
+  t.db
+    .selectFrom("audit_entry")
+    .select("details")
+    .where("tenant_id", "=", tenant)
+    .where("action", "=", "data_source.served")
+    .where(sql<string>`details->>'kind'`, "=", "read-source")
+    .orderBy("occurred_at", "desc")
+    .executeTakeFirstOrThrow();
+
 const NO_USER =
   /^The database of the data source "ledger" refused the sign-in: it has no user for its app \(the app registration's name\), or the database is not there\. An administrator runs CREATE USER \[<name>\] FROM EXTERNAL PROVIDER in it, then ALTER ROLE db_datareader ADD MEMBER \[<name>\]\.$/;
 
@@ -558,13 +572,7 @@ describe.skipIf(missing)("a SQL Server bound with Microsoft Entra ID", () => {
     expect(checked, JSON.stringify(checked)).toMatchObject({ ok: false });
     expect(checked.problem).toMatch(/has no user for the worker's Azure identity/);
     // Nothing of it was served but its kind and client ID.
-    const served = await t.db
-      .selectFrom("audit_entry")
-      .select("details")
-      .where("tenant_id", "=", tenant)
-      .where("action", "=", "data_source.served")
-      .orderBy("occurred_at", "desc")
-      .executeTakeFirstOrThrow();
+    const served = await servedToCheck();
     expect(served.details).toMatchObject({ kind: "read-source", signIn: "azure-identity" });
   }, 60_000);
 
@@ -581,13 +589,7 @@ describe.skipIf(missing)("a SQL Server bound with Microsoft Entra ID", () => {
     expect(checked.problem).toMatch(NO_USER);
     // The control plane asked Entra; the worker did not.
     expect(asked).toHaveLength(1);
-    const served = await t.db
-      .selectFrom("audit_entry")
-      .select("details")
-      .where("tenant_id", "=", tenant)
-      .where("action", "=", "data_source.served")
-      .orderBy("occurred_at", "desc")
-      .executeTakeFirstOrThrow();
+    const served = await servedToCheck();
     expect(served.details).toMatchObject({ kind: "read-source", signIn: "entra-token" });
     expect(JSON.stringify(served.details)).not.toMatch(/stand-in-token|a-client-secret/);
     // A failed task's message is cleaned of the secret and of the token it was served.
