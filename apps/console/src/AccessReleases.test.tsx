@@ -54,7 +54,8 @@ beforeEach(() => {
       body: init.body ? JSON.parse(init.body as string) : undefined,
     });
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-    if (method === "GET" && address.endsWith("/access/releases")) {
+    if (method === "GET" && /\/access\/releases(\?|$)/.test(address)) {
+      const asked = new URL(address, "http://x").searchParams;
       return json({
         items: [
           release(2, {
@@ -71,7 +72,8 @@ beforeEach(() => {
             },
           }),
           release(1, { origin: "cli", message: "Bring up the tenant" }),
-        ],
+        ].filter((one) => one.status === (asked.get("status") ?? one.status)),
+        nextCursor: null,
       });
     }
     if (method === "GET" && address.endsWith("/rollback")) return json({ removes, warnings: [] });
@@ -357,7 +359,7 @@ test("a role given to a group is worded as being given, not as making an access 
   ];
   const original = globalThis.fetch;
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) =>
-    address.endsWith("/access/releases")
+    /\/access\/releases(\?|$)/.test(address)
       ? new Response(JSON.stringify({ items }), { status: 200 })
       : original(address, init),
   );
@@ -371,4 +373,30 @@ test("the list is the page's own box, with no wrapper that insets it from its si
   const view = show(<AccessReleases base={base} />);
   await screen.findByText("Made the group Night shift");
   expect(view.container.querySelector("div.contents")).toBeNull();
+});
+
+test("#1045: access changes past the first page are loaded, and a link to an old one opens it", async () => {
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (address.endsWith("/access/releases/r3"))
+      return new Response(JSON.stringify(release(3, { message: "Long ago" })));
+    if (/\/access\/releases\?/.test(address))
+      return new Response(
+        JSON.stringify(
+          address.includes("cursor=9")
+            ? { items: [release(8, { message: "The eighth" })], nextCursor: "8" }
+            : { items: [release(9, { message: "The ninth" })], nextCursor: "9" },
+        ),
+      );
+    return before(address, init);
+  });
+  show(<AccessReleases base={base} />);
+  await screen.findByText("The ninth");
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByText("The eighth");
+  cleanup();
+  history.replaceState(null, "", "/t/t1/access-changes?release=r3");
+  show(<AccessReleases base={base} />);
+  await screen.findByRole("heading", { name: "Access change 3" });
+  history.replaceState(null, "", "/");
 });

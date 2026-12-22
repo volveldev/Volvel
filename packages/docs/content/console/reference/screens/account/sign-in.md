@@ -66,7 +66,7 @@ When single sign-on sends you back with a reason, a red notice shows it and the 
 
 ## After signing in
 
-A session lasts 7 days. A password has at least 12 characters. A console page you were on when you were asked to sign in is not lost for single sign-on: the provider's link carries it. After the sign-in the console follows a `return` address only when it begins with `/apps/`, `/portal/` or `/api/v1/app-handoffs/start`, so a link cannot send you to another site. Opening the console at `/` takes you back to where you were last (see [Your tenants](../home/tenants)).
+A session lasts 7 days. A password has 12 to 128 characters. A console page you were on when you were asked to sign in is not lost for single sign-on: the provider's link carries it. After the sign-in the console follows a `return` address only when it begins with `/apps/`, `/portal/` or `/api/v1/app-handoffs/start`, so a link cannot send you to another site. Opening the console at `/` takes you back to where you were last (see [Your tenants](../home/tenants)).
 
 ## The password link
 
@@ -75,7 +75,7 @@ A member whose password was reset gets a link to `/reset-password/{token}`. It n
 | Part | What it shows |
 | --- | --- |
 | Heading | **Choose a new password**, with "For {email}. The link works once, until {time}. Choosing a password signs you out everywhere else." |
-| **New password** | At least 12 characters, hint "At least 12 characters." |
+| **New password** | 12 to 128 characters, hint "12 to 128 characters." |
 | **New password again** | "The two do not match." when they differ. |
 | **Set password** | Sets it. The page then says **Your password is set**: "Every other sign-in you had has ended. Sign in with the new password." with **Go to sign in**. |
 | A link that no longer works | **Nothing to set here**: "This link no longer works. It was used, it expired or it was canceled. Ask the person who gave it to you for a new one." with **Go to sign in**. |

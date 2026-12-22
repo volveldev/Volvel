@@ -10,6 +10,7 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import type { SortState } from "../kit/DataTable.tsx";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { bytes, count } from "../kit/format.ts";
+import { Pending } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { consoleLink, OwnName } from "../kit/objects.tsx";
 import { ownedInWord } from "../kit/ownership.ts";
@@ -206,7 +207,10 @@ function ShareDialog({
           <span className="text-meta text-ink-subtle">under Access</span>
         </div>
       ))}
-      {atApp.length === 0 ? (
+      {bindings.data === undefined ? (
+        // Not read yet, or not readable: neither is the same as shared with nobody.
+        <Pending of={bindings} what="who the app is shared with" />
+      ) : atApp.length === 0 ? (
         <p className="m-0 text-ink-muted">Nobody else yet.</p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -232,7 +236,8 @@ function ShareDialog({
               ) : (
                 <Button
                   size="small"
-                  disabled={busy}
+                  // What it takes away with the app depends on the other apps and the tables.
+                  disabled={busy || !apps.data || !resources.data}
                   aria-label={`Stop sharing with ${binding.principalLabel}`}
                   onClick={async () => {
                     // The same people's access to the app's tables goes with it.
@@ -369,7 +374,7 @@ function ShareDialog({
             type="submit"
             variant="primary"
             loading={busy}
-            disabled={!resources.data || !roles.data}
+            disabled={!bindings.data || !resources.data || !roles.data}
           >
             Share
           </Button>

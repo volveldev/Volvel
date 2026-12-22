@@ -1,10 +1,11 @@
 import { Button, Notice } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, type Me, useLoad } from "../api.ts";
+import { ApiError, api, type Me, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { count } from "../kit/format.ts";
 import { useWide } from "../kit/layout.tsx";
+import { LoadMore, usePagedList } from "../kit/paged.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { useUrlParam } from "../router.tsx";
@@ -118,12 +119,19 @@ const failed = (error: unknown) => failureText(error);
  * one can be gone back to.
  */
 export function AccessReleases({ base, framed }: { base: string; framed?: Framed }) {
-  const releases = useLoad<{ items: AccessRelease[] }>(`${base}/access/releases`);
+  // Every one there is, a page at a time (#1045).
+  const releases = usePagedList<AccessRelease>(`${base}/access/releases`);
   const access = useLoad<{ approval: boolean; mayChange?: boolean }>(`${base}/access`);
   const [problem, setProblem] = useState<string>();
   // One access change, with all its changes and what it warns of, has an address: `?release=<id>`.
   const [openId, setOpenId] = useUrlParam<string>("release", undefined, { push: true });
   const shown = useRef<string | undefined>(undefined);
+  // A link to one past the pages loaded opens it all the same: it is read by itself.
+  const listed = releases.items?.find((one) => one.id === openId);
+  const alone = useLoadOf<AccessRelease>(
+    openId && releases.items && !listed ? `${base}/access/releases/${openId}` : null,
+  );
+  const opened = listed ?? alone.data;
   const me = useLoad<Me>("/me");
   // From a tablet up the answers have a column of their own. On a phone they sit under the text,
   // where nothing is clipped, and the column is not drawn.
@@ -133,7 +141,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
   // the list, not to the page body.
   const [refocus, setRefocus] = useState(false);
   useEffect(() => {
-    if (!refocus || releases.data === undefined) return;
+    if (!refocus || releases.items === undefined) return;
     const table = document.querySelector<HTMLElement>("table");
     const target =
       table?.querySelector<HTMLElement>("tbody button, tbody a") ??
@@ -143,7 +151,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
       target.focus();
     }
     setRefocus(false);
-  }, [refocus, releases.data]);
+  }, [refocus, releases.items]);
   // An older server does not say, and then the server's own refusal answers.
   const mayChange = access.data?.mayChange ?? true;
   const askedByMe = (release: AccessRelease) =>
@@ -241,15 +249,20 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
       shown.current = undefined;
       return;
     }
-    if (releases.data === undefined || shown.current === openId) return;
-    shown.current = openId;
-    const release = releases.data.items.find((one) => one.id === openId);
-    if (!release) {
-      setProblem("There is no access change with that address. It may belong to another tenant.");
+    if (shown.current === openId) return;
+    if (!opened) {
+      if (!alone.error) return;
+      shown.current = openId;
+      setProblem(
+        alone.error.status === 404
+          ? "There is no access change with that address. It may belong to another tenant."
+          : failed(alone.error),
+      );
       setOpenId(undefined);
       return;
     }
-    void showAll(release).then(() => setOpenId(undefined));
+    shown.current = openId;
+    void showAll(opened).then(() => setOpenId(undefined));
   });
   /** Every change of an access change, whatever its status: the list shows three. */
   const showAll = (release: AccessRelease) =>
@@ -347,9 +360,13 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
           onClick={async () => {
             setProblem(undefined);
             if (approval) {
-              const waiting = releases.data?.items.filter(
-                (one) => one.status === "awaiting_approval",
-              ).length;
+              // Asked of the server: one that waits can be on a page that is not loaded.
+              const waiting = await api
+                .get<{ items: unknown[] }>(`${base}/access/releases?status=awaiting_approval`)
+                .then(
+                  (found) => found.items.length,
+                  () => undefined,
+                );
               const sure = await ask.confirm({
                 title: "Stop asking for a second person?",
                 text: `From now on, a change to the tenant's groups, service accounts and roles, and to what they are given, applies as soon as it is made, with nobody else approving it. ${
@@ -392,10 +409,22 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
         </>,
       )}
       label="Access changes"
-      rows={releases.data?.items}
+      rows={releases.items}
       error={releases.error}
       onRetry={releases.reload}
       rowKey={(row) => row.id}
+      table={{
+        footer: (
+          <LoadMore
+            shown={releases.items?.length ?? 0}
+            hasMore={releases.hasMore}
+            loading={releases.loadingMore}
+            error={releases.moreError}
+            noun="access changes"
+            onMore={releases.loadMore}
+          />
+        ),
+      }}
       columns={[
         {
           header: "#",

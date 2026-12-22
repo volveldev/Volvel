@@ -7,6 +7,7 @@ import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, noteWaiting, notify } from "../ask.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
+import { Pending } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, SectionLabel } from "../kit/layout.tsx";
 import { consoleLink } from "../kit/objects.tsx";
 import { Mono, OwnershipTag, Tag } from "../kit/status.tsx";
@@ -419,8 +420,8 @@ export function inShort(role: Role, every: readonly PermissionKind[]): string[] 
 export function Roles({ base, framed }: { base: string; framed?: Framed }) {
   const roles = useLoad<{ items: Role[] }>(`${base}/roles`);
   const catalog = useLoad<{ items: PermissionKind[] }>("/permissions");
-  // Who holds a role decides whether it can be deleted. Someone who may not read bindings sees
-  // no list, and the server's refusal says it if the role is still held.
+  // Who holds a role decides whether it can be deleted. While that is not known it is said so, and
+  // the server refuses to delete a role that is held.
   const bindings = useLoad<{ items: { roleId: string; principalLabel: string }[] }>(
     `${base}/bindings`,
   );
@@ -533,7 +534,11 @@ export function Roles({ base, framed }: { base: string; framed?: Framed }) {
                   ) : (
                     <RemoveButton
                       label="Delete"
-                      confirm={`The role ${chosen.name} is deleted. Nobody holds it.`}
+                      confirm={
+                        bindings.data
+                          ? `The role ${chosen.name} is deleted. Nobody holds it.`
+                          : `Who holds the role ${chosen.name} is not known, because it could not be read. If nobody holds the role, it is deleted. If someone does, nothing changes.`
+                      }
                       run={() => api.delete(`${base}/roles/${chosen.id}`)}
                       onDone={() => {
                         setSelected(undefined);
@@ -550,24 +555,24 @@ export function Roles({ base, framed }: { base: string; framed?: Framed }) {
                 {chosen.description ? (
                   <p className="m-0 text-ink-muted">{chosen.description}</p>
                 ) : null}
-                {bindings.data ? (
-                  <div className="flex flex-col gap-2">
-                    <SectionLabel>Held by</SectionLabel>
-                    {held.length > 0 ? (
-                      <p className="m-0">
-                        {held.map((one) => one.principalLabel).join(", ")}.{" "}
-                        {fixed ? null : (
-                          <>
-                            It cannot be deleted while it is held. Remove its bindings in{" "}
-                            <Link to={`${consoleLink(base)}/access`}>Members and access</Link>.
-                          </>
-                        )}
-                      </p>
-                    ) : (
-                      <p className="m-0 text-ink-muted">Nobody holds it.</p>
-                    )}
-                  </div>
-                ) : null}
+                <div className="flex flex-col gap-2">
+                  <SectionLabel>Held by</SectionLabel>
+                  {bindings.data === undefined ? (
+                    <Pending of={bindings} what="who holds this role" />
+                  ) : held.length > 0 ? (
+                    <p className="m-0">
+                      {held.map((one) => one.principalLabel).join(", ")}.{" "}
+                      {fixed ? null : (
+                        <>
+                          It cannot be deleted while it is held. Remove its bindings in{" "}
+                          <Link to={`${consoleLink(base)}/access`}>Members and access</Link>.
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <p className="m-0 text-ink-muted">Nobody holds it.</p>
+                  )}
+                </div>
                 <div className="flex flex-col gap-2">
                   <SectionLabel>In short</SectionLabel>
                   <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
