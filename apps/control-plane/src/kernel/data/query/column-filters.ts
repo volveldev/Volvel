@@ -2,6 +2,7 @@ import type { VisualCondition } from "@volvel/manifest";
 import { holdQuery, type ToCheckAgain, writtenAgain } from "@volvel/sql";
 import type { ColumnFilter } from "@volvel/widgets";
 import { dayAfter, isDay } from "./filters.js";
+import { dayValue } from "./reader-days.js";
 
 /**
  * A table's filters by column, as its reader set them (#731), made into what a read asks. They
@@ -20,13 +21,23 @@ export function visualConditionsOf(filters: readonly ColumnFilter[]): VisualCond
   });
 }
 
+/** The columns a filter compares with a day: what they hold decides what the day means. */
+export const columnsByDay = (filters: readonly ColumnFilter[]): string[] => [
+  ...new Set(
+    filters
+      .filter((one) => [one.value].flat().some((value) => isDay(value)) && one.op !== "in")
+      .map((one) => one.column),
+  ),
+];
+
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /**
  * A saved query's SQL with its result filtered: `select * from (<query>) where …`, each value a
  * parameter after the query's own `needs`. Its own parameters are padded to `needs` with nulls,
  * as a read pads them. The query is written again from its tree first (`writtenAgain`), and held
- * whole in its place (`holdQuery`), so that its own end, such as a `-- note`, ends with it. Throws
+ * whole in its place (`holdQuery`), so that its own end, such as a `-- note`, ends with it. A day
+ * is the reader's on a column of moments (`moments`), and as written on any other. Throws
  * `QueryRefused`.
  */
 export async function filteredSql(
@@ -34,21 +45,22 @@ export async function filteredSql(
   needs: number,
   parameters: readonly unknown[],
   filters: readonly ColumnFilter[],
+  reader: { zone?: string | undefined; moments: ReadonlySet<string> },
 ): Promise<{ text: ToCheckAgain; parameters: unknown[] }> {
   const values: unknown[] = Array.from({ length: needs }, (_, at) => parameters[at] ?? null);
   const bind = (value: unknown) => {
     values.push(value);
     return `$${values.length}`;
   };
-  const end = (value: string | number, top: boolean) =>
-    typeof value === "number"
-      ? `${bind(value)}::numeric`
-      : isDay(value)
-        ? // A day is whole: at most a day is before the day after it begins.
-          top
-          ? `(${bind(value)}::date + 1)`
-          : `${bind(value)}::date`
-        : bind(value);
+  const end = (column: string, value: string | number, top: boolean) => {
+    if (typeof value === "number") return `${bind(value)}::numeric`;
+    if (!isDay(value)) return bind(value);
+    // A day is whole: at most a day is before the day after it begins.
+    const day = top ? dayAfter(value) : value;
+    return reader.moments.has(column)
+      ? `${bind(dayValue("timestamp", day, reader.zone))}::timestamptz`
+      : `${bind(day)}::date`;
+  };
   const where = filters.map((one) => {
     const at = `vx_f.${quoted(one.column)}`;
     switch (one.op) {
@@ -57,15 +69,15 @@ export async function filteredSql(
       case "in":
         return `${at}::text = any (${bind((one.value as unknown[]).map(String))}::text[])`;
       case "gte":
-        return `${at} >= ${end(one.value as string | number, false)}`;
+        return `${at} >= ${end(one.column, one.value as string | number, false)}`;
       case "lte":
         return typeof one.value === "string" && isDay(one.value)
-          ? `${at} < ${end(one.value, true)}`
-          : `${at} <= ${end(one.value as string | number, true)}`;
+          ? `${at} < ${end(one.column, one.value, true)}`
+          : `${at} <= ${end(one.column, one.value as string | number, true)}`;
       case "between": {
         const [from, to] = one.value as [string | number, string | number];
         const below = typeof to === "string" && isDay(to) ? "<" : "<=";
-        return `(${at} >= ${end(from, false)} and ${at} ${below} ${end(to, true)})`;
+        return `(${at} >= ${end(one.column, from, false)} and ${at} ${below} ${end(one.column, to, true)})`;
       }
     }
     return "true";

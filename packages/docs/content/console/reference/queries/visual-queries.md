@@ -65,7 +65,7 @@ A measure is `fn`, `as` and, except for a count of rows, `column`.
 
 ## Days are the reader's
 
-The day a time falls on is **the reader's**: the console sends the reader's time zone with every read. `last`, `between` and a day written in a condition on a time column begin at the start of the reader's day. A query read without a zone, such as the SQL you run on the **Queries** screen and the `queries/visual` route, counts days in UTC.
+The day a time falls on is **the reader's**: the console sends the reader's time zone with every read. `last`, `between` and a day written in a condition on a time column begin at the start of the reader's day. A group by day, week, month, quarter or year puts each time on the reader's day too. So a bar in a chart and the rows behind it are the same rows. A query read without a zone, such as the SQL you run on the **Queries** screen and the `queries/visual` route, counts days in UTC.
 
 A date column has no time of day and is not shifted.
 
