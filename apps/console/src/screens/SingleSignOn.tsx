@@ -267,10 +267,10 @@ function ConnectDialog({
               required
               onChange={setClientId}
             />
-            <TextField
+            <SecretField
               label="Client secret"
               name="clientSecret"
-              type="password"
+              stored={false}
               autoComplete="off"
               value={clientSecret}
               hint="Kept sealed and never shown again. Leave empty for a public client."
