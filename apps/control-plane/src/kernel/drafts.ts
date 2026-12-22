@@ -247,6 +247,7 @@ export async function saveDraftAs(
       revision: input.revision,
       create: input.create,
       renameDashboards: full,
+      alone: true,
       path: input.path,
       ...(input.moveTo !== undefined ? { moveTo: input.moveTo } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
