@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_POLICY } from "@volvel/manifest";
+import { APP_POLICY, WIDGET_POLICY } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { run } from "./cli.js";
 import { startDevServer } from "./dev.js";
@@ -32,8 +32,21 @@ beforeAll(async () => {
           path: "screens/performance",
           body: { title: "Deployed title", pages: [] },
           tables: { visits: { columns: [] } },
+          groupNames: { "groups/desk": "Front desk" },
+          widgets: [{ type: "x/clinic-load", version: "1.0.0" }],
         }),
       );
+      return;
+    }
+    // As an instance that serves apps at an address of their own sends a widget's files on to it.
+    if (request.url?.startsWith("/_widgets/")) {
+      response.writeHead(307, { location: `/apps-address${request.url}` });
+      response.end();
+      return;
+    }
+    if (request.url?.startsWith("/apps-address/")) {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "a=1" });
+      response.end("<p>frame</p>");
       return;
     }
     response.writeHead(request.url?.endsWith("/logo") ? 404 : 200, {
@@ -100,12 +113,18 @@ describe("volvel dev draws an interface and a docs app from their files", () => 
       const fields = await fetch(`${dev.url}help/fields.json`);
       expect(fields.status).toBe(200);
       expect(await fields.json()).toEqual({});
-      // The definition is the file's; the tables are the instance's.
+      // The definition is the file's; everything else the instance answers with it is kept.
       const definition = (await (
         await fetch(`${dev.url}api/v1/tenants/t1/workspaces/w1/interfaces/screens/performance`)
-      ).json()) as { body: { title: string }; tables: unknown };
+      ).json()) as { body: { title: string } };
       expect(definition.body.title).toBe("Clinic performance");
-      expect(definition.tables).toEqual({ visits: { columns: [] } });
+      expect(definition).toEqual({
+        path: "screens/performance",
+        body: definition.body,
+        tables: { visits: { columns: [] } },
+        groupNames: { "groups/desk": "Front desk" },
+        widgets: [{ type: "x/clinic-load", version: "1.0.0" }],
+      });
       // Any other call goes to the instance as the developer, when it carries the page's token.
       const token = pageTokenOf(html);
       expect(token.length).toBeGreaterThanOrEqual(32);
@@ -113,6 +132,32 @@ describe("volvel dev draws an interface and a docs app from their files", () => 
       expect(asked.at(-1)).toEqual({ path: "/api/v1/me", authorization: "Bearer key-1" });
       await fetch(`${dev.url}api/v1/me`);
       expect(asked.at(-1)).toEqual({ path: "/api/v1/me", authorization: undefined });
+    } finally {
+      await dev.close();
+    }
+  }, 60_000);
+
+  test("an interface: the frame of a deployed widget, asked for as no one and always sandboxed", async () => {
+    const own = { ...options(example("fernhill"), "performance", await runtime()), strict: false };
+    const dev = await startDevServer(own);
+    try {
+      const token = pageTokenOf(await (await fetch(dev.url)).text());
+      const file = "_widgets/fernhill/x/clinic-load@1.0.0/frame.html";
+      const before = asked.length;
+      const frame = await fetch(`${dev.url}${file}`, {
+        headers: { authorization: `Bearer ${token}`, cookie: "session=1" },
+      });
+      expect(frame.status).toBe(200);
+      expect(await frame.text()).toBe("<p>frame</p>");
+      expect(frame.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(frame.headers.get("content-security-policy")).toBe(WIDGET_POLICY);
+      expect(frame.headers.get("set-cookie")).toBeNull();
+      expect(asked.slice(before)).toEqual([
+        { path: `/${file}`, authorization: undefined },
+        { path: `/apps-address/${file}`, authorization: undefined },
+      ]);
+      expect(cookies.slice(before)).toEqual([undefined, undefined]);
+      expect((await fetch(`${dev.url}${file}`, { method: "POST" })).status).toBe(405);
     } finally {
       await dev.close();
     }

@@ -32,7 +32,7 @@ import {
   searchAnswer,
   searchPage,
 } from "@volvel/docs-site";
-import { appPolicy } from "@volvel/manifest";
+import { appPolicy, WIDGET_POLICY } from "@volvel/manifest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { contentTypeOf } from "./apps.js";
 import { buildRepository } from "./build.js";
@@ -268,6 +268,14 @@ export async function startSiteServer(options: SiteServerOptions) {
       ? html.replace("</body>", '<script src="/_dev/reload.js"></script></body>')
       : `${html}<script src="/_dev/reload.js"></script>`;
 
+  const unanswered = (response: ServerResponse) =>
+    send(
+      response,
+      502,
+      "text/plain; charset=utf-8",
+      `The instance at ${instance} did not answer. Check that it is running and that its address is right.`,
+    );
+
   // The platform's own calls, answered by the instance as the developer.
   const forward = (
     request: IncomingMessage,
@@ -313,15 +321,23 @@ export async function startSiteServer(options: SiteServerOptions) {
         answer.pipe(response);
       },
     );
-    upstream.on("error", () =>
-      send(
-        response,
-        502,
-        "text/plain; charset=utf-8",
-        `The instance at ${instance} did not answer. Check that it is running and that its address is right.`,
-      ),
-    );
+    upstream.on("error", () => unanswered(response));
     request.pipe(upstream);
+  };
+
+  // The frame page and the script of a deployed widget, which the page loads from its own address.
+  // They are the same for everyone, so they are asked for as no one. An instance that serves apps
+  // at an address of their own sends the call on to it, and it is followed there. The policy is
+  // put on here, whatever was answered: a frame has no origin, so it cannot read this page.
+  const widgetFile = async (request: IncomingMessage, response: ServerResponse, path: string) => {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return send(response, 405, "text/plain; charset=utf-8", "Method not allowed.");
+    }
+    const answer = await fetch(new URL(path, instanceOrigin)).catch(() => undefined);
+    if (!answer) return unanswered(response);
+    const type = answer.headers.get("content-type") ?? "application/octet-stream";
+    const content = Buffer.from(await answer.arrayBuffer());
+    send(response, answer.status, type, content, { "content-security-policy": WIDGET_POLICY });
   };
 
   const interfaceCall = new RegExp(
@@ -365,6 +381,9 @@ export async function startSiteServer(options: SiteServerOptions) {
       if (path.startsWith("/portal/") || path === "/portal") {
         return forward(request, response, { origin: instance });
       }
+      if (app.kind === "interface" && url.pathname.startsWith("/_widgets/")) {
+        return await widgetFile(request, response, url.pathname);
+      }
       const loaded = await current;
 
       if (path.startsWith("/api/")) {
@@ -394,8 +413,9 @@ export async function startSiteServer(options: SiteServerOptions) {
           ? { authorization: `Bearer ${options.instance.token}` }
           : {};
         if (!mine) return forward(request, response, headers);
-        // The definition is the file's. What the instance adds to it (the columns of its tables,
-        // the names of its groups) is the deployed interface's, kept when there is one.
+        // The definition is the file's. All that the instance adds to it (the columns of its
+        // tables, the names of its groups, the deployed widgets it uses) is the deployed
+        // interface's, kept when there is one.
         const local = loaded.manifests.find(
           (one) => one.kind === "interface" && one.path === app.of,
         );
@@ -410,8 +430,8 @@ export async function startSiteServer(options: SiteServerOptions) {
           return Buffer.from(
             JSON.stringify({
               tables: {},
-              ...(said.tables ? { tables: said.tables } : {}),
-              ...(said.groupNames ? { groupNames: said.groupNames } : {}),
+              // An answer with no definition is a refusal: nothing of it is the interface's.
+              ...(said.body ? said : {}),
               path: app.of,
               body: local.body,
             }),
