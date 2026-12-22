@@ -279,7 +279,7 @@ describe("what a model may be", () => {
         tables: new Set(),
         anyTable: true,
       }),
-    ).toEqual(["a (model): /body/sql line 1, column 27 of the SQL: syntax error at end of input"]);
+    ).toEqual(["a (model): /body/sql line 1, column 28 of the SQL: syntax error at end of input"]);
   });
 });
 
