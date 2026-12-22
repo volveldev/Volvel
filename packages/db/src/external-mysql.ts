@@ -82,7 +82,8 @@ function typeCast(field: TypeCastField): unknown {
       return text == null || ZERO.test(text) ? null : text;
     }
     case "JSON": {
-      const text = field.string();
+      // MySQL marks a `json` column as binary, but its text is always UTF-8 (#1017).
+      const text = field.string("utf8");
       return text == null ? null : JSON.parse(text);
     }
     case "BIT": {

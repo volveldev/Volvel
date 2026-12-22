@@ -22,7 +22,7 @@ import {
   wallToMoment,
 } from "@volvel/manifest/source-types";
 import { sourceChanged } from "@volvel/manifest/source-words";
-import type { Connection, ConnectionOptions, FieldPacket } from "mysql2";
+import type { Connection, ConnectionOptions, FieldPacket, TypeCastField } from "mysql2";
 import {
   CONNECT_MS,
   columnChanged,
@@ -42,6 +42,13 @@ import {
   sourceGuard,
   sourceWords,
 } from "./source.js";
+
+/**
+ * A value as the server's text. MySQL sends a `json` column marked as binary, which `mysql2` would
+ * read a byte a letter: its text is always UTF-8 (#1017).
+ */
+const textOf = (field: TypeCastField) =>
+  field.type === "JSON" ? field.string("utf8") : field.string();
 
 /** A `bit` value as the unsigned number its bytes hold, as text. */
 const bitText = (bytes: Buffer | null) => {
@@ -114,7 +121,7 @@ export function openMysqlReader(
         connectAttributes: { program_name: "volvel-extract" },
         charset: "utf8mb4",
         // Every value as the server's text: nothing moves with the worker's zone, no digit is lost.
-        typeCast: (field) => field.string(),
+        typeCast: textOf,
         ...(check ? { stream: () => checkedConnect(source, check) } : {}),
       };
       const made = mysql.createConnection(settings);
@@ -321,7 +328,7 @@ export function openMysqlReader(
                   rowsAsArray: true,
                   // A `bit` as its number, as the control plane's own read gives it; all else as text.
                   typeCast: (field) =>
-                    field.type === "BIT" ? bitText(field.buffer()) : field.string(),
+                    field.type === "BIT" ? bitText(field.buffer()) : textOf(field),
                 },
                 (error, found, described) =>
                   error
