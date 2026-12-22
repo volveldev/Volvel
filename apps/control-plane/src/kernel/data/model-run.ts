@@ -933,8 +933,8 @@ function historyOf(
  * or key in …` scanned the table once for each row). `vx_empty`, `vx_repeated`, `vx_undated` and
  * `vx_early` are counted in the plan: past zero, the run fails and rolls back, and they keep the
  * insert from opening anything meanwhile. A key that comes back with an `at` before its last
- * version ended starts where that one ended (`vx_last`), so one version is true at a time
- * (decision 0035). With `given`, the SELECT is read once as `vx_all`, the write takes
+ * version ended starts where that one ended (`vx_last`), so one version is true at a time, and
+ * a change dated before that start is made in place (`vx_placed`, decision 0035). With `given`, the SELECT is read once as `vx_all`, the write takes
  * the rows of it whose time has come, and only a key in none of its rows is gone (decision 0034).
  */
 function historyStatement(
@@ -968,8 +968,19 @@ function historyStatement(
           `vx_waits as materialized (select 1 from vx_all as vx_q where not (${given.where}))`,
         ]
       : [`vx_m as materialized (${select})`]),
-    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} returning ${key.map((column) => t(column)).join(", ")})`,
+    `vx_closed as (update ${target} as vx_t set ${q(to.physical)} = ${time}, ${q(current.physical)} = false, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)}${at ? ` and ${time} > ${t(from)}` : ""} returning ${key.map((column) => t(column)).join(", ")})`,
   ];
+  // A version is dated by its row's own `at`. It can begin later than that, when its key came back
+  // (decision 0035). A change dated between the two would begin where the version does, so the
+  // version takes it in place: none is kept that lasted no time. Without a value there (the column
+  // is new to the table), or with a later one, the version is dated by its start.
+  const datedAt = at ? `least(${t(at)}::timestamp with time zone, ${t(from)})` : t(from);
+  if (at) {
+    const all = [...tracked, ...untracked, at];
+    parts.push(
+      `vx_placed as (update ${target} as vx_t set ${all.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked)} and ${time} <= ${t(from)} and ${time} > ${datedAt} returning 1)`,
+    );
+  }
   if (untracked.length > 0) {
     parts.push(
       `vx_touched as (update ${target} as vx_t set ${untracked.map((column) => `${q(column.physical)} = ${m(column)}`).join(", ")}, updated_at = now() from vx_m where ${t(current)} and ${sameKey("vx_t")} and ${differs(tracked, true)} and ${differs(untracked)} returning 1)`,
@@ -989,7 +1000,7 @@ function historyStatement(
   if (at) {
     checks.push(
       `vx_undated as materialized (select 1 from vx_m where vx_m.${q(at.name)} is null)`,
-      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)})`,
+      `vx_early as materialized (select 1 from vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)})`,
     );
   }
   parts.push(...checks);
@@ -1015,7 +1026,7 @@ function historyStatement(
   ].join(" and ");
   // The changes dated at or before the version they would close, a few of them, read again once
   // the write is rolled back (decision 0020 §5).
-  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${t(from)} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${t(from)} and ${differs(tracked)} order by ${t(from)} - ${time} desc limit ${SAMPLE}`;
+  const early = `select jsonb_build_array(${key.map((column) => `vx_m.${q(column.name)}`).join(", ")}) as key, ${time} as at, ${datedAt} as began, count(*) over () as n from (${select}) as vx_m join ${target} as vx_t on ${t(current)} and ${sameKey("vx_t")} where ${time} <= ${datedAt} and ${differs(tracked)} order by ${datedAt} - ${time} desc limit ${SAMPLE}`;
   const insert = `with ${parts.join(",\n")}\ninsert into ${target} (id${columns.map((c) => `, ${q(c.physical)}`).join("")}, ${q(from.physical)}, ${q(to.physical)}, ${q(current.physical)}) select vx.uuid7()${columns.map((c) => `, ${m(c)}`).join("")}, vx_m.${opens}, null, true from vx_open as vx_m where ${held}`;
   return { insert, early };
 }
@@ -1453,7 +1464,7 @@ function historyCounts(root: PlanNode): HistoryCounts {
     opened: actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer")),
     // An `update … returning` plans as many rows as it changed.
     closed: of("vx_closed"),
-    touched: of("vx_touched"),
+    touched: of("vx_touched") + of("vx_placed"),
     gone: of("vx_gone"),
     empty: of("vx_empty"),
     repeated: of("vx_repeated"),
@@ -1519,7 +1530,7 @@ async function historyRefusals(
   const n = Number(found.rows[0]?.n ?? counts.early);
   const said = found.rows.map(
     (row) =>
-      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, before its current version began (${shownTime(row.began)})`,
+      `${shownKey(names, row.key)} is dated ${shownTime(row.at)}, which is not after the date of its current version (${shownTime(row.began)})`,
   );
   throw new RunStopped(
     "failed",
@@ -1556,7 +1567,8 @@ async function takeOutEarly(trx: Trx, plan: Prepared, by: WrittenColumn, ran: Ra
   if (history?.at !== by) return 0;
   const start = sql`${startOfRun(by)}::timestamptz`;
   // No index holds `valid_from`, and one holds `by`. A version dated by `by` holds the value it
-  // began at: the write never changes a history's `at` in place. Only one written while `at` was
+  // began at, or an earlier one: the write changes a history's `at` in place only for a version
+  // that has begun (decision 0035). Only one written while `at` was
   // another column can differ, and a read of every row, which scans the table anyway, finds it.
   const indexed = whole ? sql`` : sql`and ${sql.id(by.physical)} >= ${startOfRun(by)}`;
   const gone = await sql`
