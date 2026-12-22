@@ -383,7 +383,15 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
   )
     ? { formatVersion: formatFor(1, common.manifests), ...common }
     : { formatVersion: formatFor(2, common.manifests), ...common, assets: built.assets };
-  const assetProblems = given.withoutAppSources ? [] : checkBundleAssets(unsigned);
+  // Checked against every app and widget, from the code and from files, in the format that
+  // carries them all: `unsigned` holds only the code's until the bundle is composed.
+  const assetProblems = given.withoutAppSources
+    ? []
+    : checkBundleAssets({
+        ...unsigned,
+        manifests,
+        formatVersion: formatFor(unsigned.formatVersion, manifests),
+      });
   if (assetProblems.length > 0) throw new BuildError(assetProblems);
   if (fromFiles.manifests.length === 0 && coreNodesFor(unsigned.manifests).length === 0) {
     return {
