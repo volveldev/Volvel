@@ -46,6 +46,7 @@ import {
 } from "./execution/bundles.js";
 import { deployBundle, dropDrafts } from "./execution/deploy.js";
 import type { ScriptBody } from "./execution/runs.js";
+import { keepMarks } from "./execution/standing.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import { folderMoveOf } from "./folder-move.js";
 import type { WorkspaceRef } from "./http.js";
@@ -1491,7 +1492,10 @@ export async function keepConsoleManaged(
           },
         });
   if (!prepared) return bundleId;
-  return (await recordBundle(kernel, trx, audit, workspace, principal, prepared)).bundle.id;
+  const { bundle } = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
+  // A preview is asked about by this version alone: what it only carries along is kept on it.
+  if (bundle.origin === "preview") await keepMarks(trx, workspace.id, bundle.id, uploaded);
+  return bundle.id;
 }
 
 /** A bundle with the console's resources the workspace runs. Undefined when there are none to add. */

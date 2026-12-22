@@ -151,8 +151,8 @@ export const COMMANDS = [
   entry(
     "rollback",
     REPOSITORY,
-    "rollback <version> --tenant <slug> --workspace <slug> [--message <text>] [--json]",
-    "Roll back to an earlier version of the workspace's code, as a deploy of that version. Console resources stay as they are.",
+    "rollback <version> --tenant <slug> --workspace <slug> [--message <text>] [--json] [--allow-delete <path>] [--allow-move <path>] [--force]",
+    "Roll back to an earlier version of the workspace's code, as a deploy of that version. A version that has only code leaves the console's resources as they are. It is refused where a deploy is: --force, --allow-delete and --allow-move do what they do for deploy.",
   ),
   entry(
     "promote",

@@ -9,6 +9,7 @@ import {
 } from "../data/apply.js";
 import { bindSource, boundConnector, readSourcePassword } from "../data/sources.js";
 import { HttpError } from "../errors.js";
+import { carryBasis } from "../execution/basis.js";
 import {
   bindConnection,
   bindGroupMember,
@@ -356,7 +357,7 @@ async function copyWorkspace(
     .where("id", "=", source.id)
     .executeTakeFirstOrThrow();
   if (from.active_bundle_id) {
-    const bundle = await adoptBundle(
+    const { bundle, standing } = await adoptBundle(
       kernel,
       trx,
       audit,
@@ -366,6 +367,7 @@ async function copyWorkspace(
     );
     const deployed = await deployBundle(kernel, trx, audit, target, actor.principal, bundle.id, {
       promotedFrom: source.id,
+      standing,
       // With safety on the clone is unbound on purpose. Its scripts say so when they run.
       allowMissingBindings: true,
     });
@@ -417,6 +419,8 @@ async function copyWorkspace(
     });
     report.resources += 1;
   }
+  // What the repository last had of each is the same for the copy.
+  await carryBasis(trx, source.id, target.id);
   // A derived table may refer to a table too (decision 0013), so a model brings the references back.
   if (made.some((resource) => resource.kind === "table" || resource.kind === "model")) {
     const { db, store } = await kernel.data.within(trx, target.tenantId);

@@ -843,7 +843,8 @@ const askToOverwrite = (
   version: number,
 ) => {
   const changed = fields.filter((one) => one.message.startsWith("changed")).map((one) => one.path);
-  const made = fields.filter((one) => !one.message.startsWith("changed"));
+  const unknown = fields.filter((one) => one.message.startsWith("Volvel does not know"));
+  const made = fields.filter((one) => !one.message.startsWith("changed") && !unknown.includes(one));
   const madeAndReplaced = made
     .filter((one) => one.message.includes("would replace it"))
     .map((one) => one.path);
@@ -860,7 +861,12 @@ const askToOverwrite = (
     madeAndRemoved.length > 0
       ? `Made here since the repository last had it, and removed by version ${version}: ${madeAndRemoved.join(", ")}.`
       : "",
-    "Those changes are lost. Doing it anyway is written to the audit log.",
+    unknown.length > 0
+      ? `Volvel does not know whether these were last changed here or in the repository, and version ${version} replaces or removes them: ${unknown.map((one) => one.path).join(", ")}.`
+      : "",
+    unknown.length < fields.length
+      ? "Those changes are lost. Doing it anyway is written to the audit log."
+      : "What was changed here is lost. Doing it anyway is written to the audit log.",
   ].filter(Boolean);
   return ask.confirm({
     title: `${back ? "Roll back" : "Deploy"} ${where} anyway?`,

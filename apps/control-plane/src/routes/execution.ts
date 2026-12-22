@@ -44,12 +44,13 @@ import { MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
 import { cancelOneRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { BUILTIN_CONFIG_SCHEMAS, connectorSchema } from "../kernel/execution/connectors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
-import { deployBundle, repositoryVersion } from "../kernel/execution/deploy.js";
+import { deployBundle } from "../kernel/execution/deploy.js";
 import {
   previewDeployment,
   previewPromotion,
   promote,
   promotionOf,
+  standingToDeploy,
 } from "../kernel/execution/promote.js";
 import {
   countRuns,
@@ -820,7 +821,6 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body.bundleId,
         );
         const result = await ctx.mutate(async (trx, audit) => {
-          const version = await repositoryVersion(kernel, trx, workspace.id, body.bundleId);
           // A bundle that says nothing about console-managed resources keeps the workspace's.
           const kept = await keepConsoleManaged(
             kernel,
@@ -830,13 +830,14 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ctx.principal,
             body.bundleId,
           );
+          const standing = await standingToDeploy(kernel, trx, workspace.id, body.bundleId, kept);
           return markingAhead(trx, workspace.id, () =>
             deployBundle(kernel, trx, audit, workspace, ctx.principal, kept, {
+              standing,
               ...(body.message ? { message: body.message } : {}),
               ...(body.settleDrafts ? { settle: body.settleDrafts } : {}),
               ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
               repository: {
-                ...version,
                 force: body.force === true,
                 ...(body.allowMove ? { allowMove: body.allowMove } : {}),
               },

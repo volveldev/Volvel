@@ -489,6 +489,17 @@ export function consoleResourcesLeft(
   return [...there].filter((path) => !here.has(path) && !allow.has(path)).sort();
 }
 
+/** What a person allows a deploy, or a rollback, that is refused without it. */
+const allowed = (values: {
+  "allow-delete"?: string[] | undefined;
+  "allow-move"?: string[] | undefined;
+  force?: boolean | undefined;
+}) => ({
+  ...(values["allow-delete"]?.length ? { allowDelete: values["allow-delete"] } : {}),
+  ...(values["allow-move"]?.length ? { allowMove: values["allow-move"] } : {}),
+  ...(values.force ? { force: true } : {}),
+});
+
 async function refuseToDropConsoleResources(
   settings: Settings,
   base: string,
@@ -603,9 +614,7 @@ async function deploy(args: string[], io: Io) {
       bundleId: uploaded.body.id,
       ...(message ? { message } : {}),
       ...(carried.length > 0 ? { settleDrafts: carried } : {}),
-      ...(values["allow-delete"]?.length ? { allowDelete: values["allow-delete"] } : {}),
-      ...(values["allow-move"]?.length ? { allowMove: values["allow-move"] } : {}),
-      ...(values.force ? { force: true } : {}),
+      ...allowed(values),
     },
   });
   if (deployed.status >= 300) throw refusal(deployed, `deploy to ${values.workspace}`);
@@ -911,7 +920,14 @@ async function rollback(args: string[], io: Io): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { ...targetOptions, ...jsonOption, message: { type: "string" as const } },
+    options: {
+      ...targetOptions,
+      ...jsonOption,
+      message: { type: "string" as const },
+      "allow-delete": { type: "string" as const, multiple: true },
+      "allow-move": { type: "string" as const, multiple: true },
+      force: { type: "boolean" as const },
+    },
   });
   const [wanted] = positionals;
   if (!wanted || !/^\d+$/.test(wanted)) {
@@ -949,7 +965,12 @@ async function rollback(args: string[], io: Io): Promise<number> {
     (await messageFor(values.message, resolve("."), io.env)) ?? `Went back to version ${version}`;
   const deployed = await request(settings.url, `${base}/deployments`, settings.token, {
     method: "POST",
-    body: { bundleId: chosen.id, message },
+    // What a refusal of a deploy says may be given is given here too: a rollback is one.
+    body: {
+      bundleId: chosen.id,
+      message,
+      ...allowed(values),
+    },
   });
   if (deployed.status >= 300) throw refusal(deployed, `go back to version ${version}`);
   if (values.json) {

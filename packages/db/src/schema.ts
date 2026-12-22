@@ -442,6 +442,18 @@ export interface BundleTable {
   size_bytes: number;
   manifest_count: number;
   origin: Generated<"upload" | "compose" | "preview">;
+  /**
+   * By resource key, what of the version the repository did not have when it last ran here. Null
+   * where that was never kept.
+   */
+  console_changes: ColumnType<
+    Record<
+      string,
+      { basis: string | null } & Pick<ResourceMeta, "keptIn" | "inCode" | "moved">
+    > | null,
+    string | null | undefined,
+    string | null
+  >;
   created_by_type: string;
   created_by_id: string | null;
   created_at: Generated<Date>;

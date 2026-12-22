@@ -7,7 +7,6 @@ import {
   bundleCompatibility,
   CORE_PREFIX,
   type FlowBody,
-  FOLDER_KIND,
   flowGrants,
   keyOf,
   MODEL_KIND,
@@ -53,12 +52,13 @@ import {
   type ConsoleChange,
   consoleChangeMessage,
   contentHash,
-  hasBasis,
-  setBasis,
+  setBasisOf,
+  UNKNOWN_BASIS,
 } from "./basis.js";
 import { loadUpgradedBundle } from "./bundles.js";
 import { exportChanged } from "./code-slices.js";
 import { unfitBindings } from "./connectors.js";
+import { type ConsoleMark, KEPT_KINDS, keepMarks, markToGive, type Standing } from "./standing.js";
 
 interface ScriptBody {
   uses: { connections: string[]; secrets: string[]; variables: string[]; sources?: string[] };
@@ -418,7 +418,7 @@ export async function deployBundle(
      * or remove one made there since, unless `force` says it may: that is audited. What it
      * deploys is the repository's from then on.
      */
-    repository?: RepositoryVersion & {
+    repository?: {
       force?: boolean;
       /**
        * Paths of resources the console moved with their folder that this deploy of the repository
@@ -427,6 +427,11 @@ export async function deployBundle(
        */
       allowMove?: readonly string[];
     };
+    /**
+     * What of the version is the console's and what the repository's, for a version that was not
+     * composed just now from what runs here. Without it, the resources say so themselves.
+     */
+    standing?: Standing | undefined;
   } = {},
 ) {
   // What the apps no longer name is swept soon after: a deploy is what stops naming it.
@@ -465,6 +470,10 @@ export async function deployBundle(
     );
   }
   const content = await loadUpgradedBundle(kernel, bundle);
+  // The version that runs until now keeps what of it was the console's, to be that if it is put back.
+  if (current.active_bundle_id && current.active_bundle_id !== bundle.id) {
+    await keepMarks(trx, workspace.id, current.active_bundle_id);
+  }
   // A version of a widget keeps its files for good: a changed one is refused before anything is applied.
   await storeWidgetVersions(trx, workspace.tenantId, workspace.id, { id: bundle.id, content });
   const existing = await trx
@@ -590,33 +599,45 @@ export async function deployBundle(
   ]);
   // What the console did since the repository last had it is not overwritten by surprise.
   const overridden: ConsoleChange[] = [];
-  if (
-    options.repository &&
-    // Code of the repository says so too: its deploys give no basis to what the console made.
-    ((!options.repository.composed &&
-      existing.some((row) => row.ownership === "code" && !row.path.startsWith(CORE_PREFIX))) ||
-      (await hasBasis(trx, workspace.id)))
-  ) {
+  const chosen = options.standing?.chosen === true;
+  const known = existing.some((row) => row.basis_hash !== null && row.basis_hash !== UNKNOWN_BASIS);
+  // A deploy of the repository also asks where only code came from there: that gives no basis to
+  // what the console made. An earlier version someone chose does not: what it is, it was before.
+  const asks =
+    known ||
+    (!chosen &&
+      existing.some(
+        (row) =>
+          row.basis_hash === UNKNOWN_BASIS ||
+          (row.ownership === "code" && !row.path.startsWith(CORE_PREFIX)),
+      ));
+  if (options.repository && asks) {
     const found: ConsoleChange[] = [];
+    const unsure = (row: { basis_hash: string | null }) =>
+      row.basis_hash === UNKNOWN_BASIS || (row.basis_hash === null && !known);
     for (const [manifest, row] of matched) {
-      if (row.ownership !== "ui" || (row.basis_hash === null && options.repository.composed)) {
-        continue;
-      }
+      if (row.ownership !== "ui") continue;
+      if (chosen && (row.basis_hash === null || unsure(row))) continue;
       const inBody = (manifest.body as { title?: unknown }).title;
       const title = manifest.title ?? (typeof inBody === "string" && inBody ? inBody : null);
       const replaced =
         row.path !== manifest.path || row.title !== title || !same(row.body, manifest.body);
-      if (replaced && contentHash(row) !== row.basis_hash) {
-        found.push({ path: row.path, change: row.basis_hash === null ? "made_over" : "changed" });
-      }
+      if (!replaced || contentHash(row) === row.basis_hash) continue;
+      const change = unsure(row)
+        ? "unknown_over"
+        : row.basis_hash === null
+          ? "made_over"
+          : "changed";
+      found.push({ path: row.path, change });
     }
     // A removal asked for by name, or by a pull that took the resource's deletion, is not a surprise.
     const asked = new Set(options.settle?.map((one) => one.path));
     for (const row of removed) {
       if (row.ownership !== "ui" || row.kind === PIPELINE_KIND) continue;
       if (options.allowDelete === "all" || options.allowDelete?.includes(row.path)) continue;
-      if (asked.has(row.path)) continue;
-      if (row.basis_hash === null) found.push({ path: row.path, change: "made" });
+      if (asked.has(row.path) || (chosen && unsure(row))) continue;
+      if (unsure(row)) found.push({ path: row.path, change: "unknown" });
+      else if (row.basis_hash === null) found.push({ path: row.path, change: "made" });
       else if (contentHash(row) !== row.basis_hash)
         found.push({ path: row.path, change: "changed" });
     }
@@ -624,7 +645,9 @@ export async function deployBundle(
       throw new HttpError(
         409,
         "console_changed",
-        "The console changed or made resources that this deploy would overwrite or remove. " +
+        (found.every((one) => one.change.startsWith("unknown"))
+          ? "This deploy would overwrite or remove resources that the console may have changed. "
+          : "The console changed or made resources that this deploy would overwrite or remove. ") +
           "Run `volvel pull`, review, commit, and deploy again.",
         found
           .sort((a, b) => (a.path < b.path ? -1 : 1))
@@ -728,42 +751,13 @@ export async function deployBundle(
         a.index - b.index,
     )
     .map(({ manifest }) => manifest);
-  // Where each model was last deployed from (#485). A promotion, or a clone, carries what the
-  // workspace it comes from says.
-  const keptBefore = options.promotedFrom
-    ? new Set(
-        (
-          await trx
-            .selectFrom("resource")
-            .select(["key", "meta"])
-            .where("workspace_id", "=", options.promotedFrom)
-            .where("kind", "in", KEPT_KINDS)
-            .execute()
-        )
-          .filter((row) => row.meta.keptIn === "repository")
-          .map((row) => row.key),
-      )
-    : undefined;
   const drafted = new Set(options.drafted ?? []);
-  // A version composed in the console is the console's, whoever asks for it: only what it still
-  // has as the repository said it is the repository's (#1082).
-  const byRepository = options.repository !== undefined && !options.repository.composed;
-  const saidByRepository = (manifest: BundleManifest): boolean => {
-    const said = options.repository?.files.get(keyOf(manifest));
-    return (
-      said !== undefined &&
-      said.path === manifest.path &&
-      said.title === manifest.title &&
-      same(said.body, manifest.body)
-    );
-  };
+  // Where each model was last deployed from (#485), when the version does not say.
   const keptInRepository = (
     manifest: BundleManifest,
     stored: { path: string; body: unknown; meta: ResourceMeta } | undefined,
   ): boolean => {
     if (!KEPT_KINDS.includes(manifest.kind) || manifest.ownership !== "ui") return false;
-    if (saidByRepository(manifest)) return true;
-    if (keptBefore) return keptBefore.has(keyOf(manifest));
     if (drafted.has(manifest.path)) return false;
     const unchanged =
       stored !== undefined && stored.path === manifest.path && same(stored.body, manifest.body);
@@ -772,26 +766,47 @@ export async function deployBundle(
   };
   // Each resource this deploy renames, for what is kept by its folder's path.
   const renamed: { from: string; to: string }[] = [];
+  /** By key, what of each file resource is the console's, when the version says it. */
+  const basis = new Map<string, ConsoleMark | undefined>();
   for (const manifest of inOrder) {
     const stored = matched.get(manifest);
     // An app, an interface and a form have a title in their body: that is their title.
     const inBody = (manifest.body as { title?: unknown }).title;
     const title = manifest.title ?? (typeof inBody === "string" && inBody ? inBody : null);
+    const is = {
+      path: manifest.path,
+      key: keyOf(manifest),
+      kind: manifest.kind,
+      title,
+      body: manifest.body,
+      ownership: manifest.ownership,
+    };
+    const mark = options.standing && markToGive(options.standing, is, stored);
+    if (options.standing && manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX)) {
+      basis.set(is.key, mark);
+    }
     // Taken over in the console and not handed over: a draft deploy keeps saying so.
     const takenOver =
-      !byRepository &&
-      !options.repository?.files.has(keyOf(manifest)) &&
       manifest.ownership === "ui" &&
-      (stored?.ownership === "code" || stored?.meta.inCode !== undefined);
-    const moved = movedMark(manifest, stored, options.repository);
+      (options.standing
+        ? mark?.inCode !== undefined
+        : stored?.ownership === "code" || stored?.meta.inCode !== undefined);
+    const keptIn = options.standing
+      ? KEPT_KINDS.includes(manifest.kind) &&
+        manifest.ownership === "ui" &&
+        (!mark || mark.keptIn === "repository")
+      : keptInRepository(manifest, stored);
+    const moved = options.standing ? mark?.moved : movedMark(manifest, stored);
     const meta: ResourceMeta = {
       ...metaOf(manifest),
-      ...(keptInRepository(manifest, stored) ? { keptIn: "repository" as const } : {}),
+      ...(keptIn ? { keptIn: "repository" as const } : {}),
       ...(moved ? { moved } : {}),
       ...(takenOver
         ? {
             inCode:
-              stored?.meta.inCode ?? (stored?.meta.source ? { file: stored.meta.source.file } : {}),
+              mark?.inCode ??
+              stored?.meta.inCode ??
+              (stored?.meta.source ? { file: stored.meta.source.file } : {}),
           }
         : {}),
     };
@@ -866,7 +881,7 @@ export async function deployBundle(
     });
     // What it was in code is what the repository has: a deploy that still defines it is refused
     // for the console's change, and does not take it back unseen.
-    if (takenOver && stored?.ownership === "code") {
+    if (!options.standing && takenOver && stored?.ownership === "code") {
       await trx
         .updateTable("resource")
         .set({ basis_hash: contentHash(stored) })
@@ -1158,12 +1173,9 @@ export async function deployBundle(
   // A change in a source this deploy took, or an extract it removed, closes its finding (#597).
   await settleFindings(trx, workspace.id);
 
-  // What a repository deployed is in step with the repository, the console's changes it forced
-  // included. What the console made or changed, and this deploy only carries, is not.
+  // What the repository last had of each: what the version says, or what it is now.
+  if (basis.size > 0) await setBasisOf(trx, workspace.id, basis);
   if (options.repository) {
-    await setBasis(trx, workspace.id, {
-      keys: content.manifests.filter(saidByRepository).map(keyOf),
-    });
     if (overridden.length > 0) {
       await audit({
         action: "deployment.forced",
@@ -1466,7 +1478,6 @@ export async function dropDrafts(
  * The kinds that say where they were last deployed from (#485): a model, and a folder's file
  * (decisions 0027 and 0031), which the console and the repository both edit.
  */
-const KEPT_KINDS: string[] = [MODEL_KIND, FOLDER_KIND];
 
 const KIND_ORDER = [
   "role",
@@ -1505,109 +1516,16 @@ const applyRank = (kind: string) => {
   return at === -1 ? KIND_ORDER.length : at;
 };
 
-/** Whose a version is, that a deploy of the repository or a choice of an earlier version puts in place. */
-export interface RepositoryVersion {
-  /** Composed in the console: a choice among the workspace's own versions, not the repository's. */
-  composed: boolean;
-  /** The files of the repository, by key: this version's own, or those of the last one before it. */
-  files: ReadonlyMap<string, BundleManifest>;
-  /** Where the repository's code has each resource, by key: likewise. */
-  codeAt: ReadonlyMap<string, string>;
-}
-
-/**
- * Whose the version is, found from how it came to be and not from what the request says: a deploy
- * of the repository, and a rollback from the console, any CLI or a script, are one request. An
- * upload is the repository's. A version composed in the console has of the repository what the
- * last upload before it said, as far as it still says the same (#1082).
- */
-export async function repositoryVersion(
-  kernel: Kernel,
-  trx: Trx,
-  workspaceId: string,
-  bundleId: string,
-): Promise<RepositoryVersion> {
-  const bundles = trx
-    .selectFrom("bundle")
-    .select(["id", "workspace_id", "storage_key", "origin", "version", "digest", "created_at"]);
-  const asked = await bundles
-    .where("workspace_id", "=", workspaceId)
-    .where("id", "=", bundleId)
-    .executeTakeFirst();
-  // A promoted version is what it was in the workspace it came from.
-  const source =
-    asked &&
-    (await bundles
-      .where("digest", "=", asked.digest)
-      .where("workspace_id", "in", (from) =>
-        from
-          .selectFrom("deployment")
-          .select("promoted_from_workspace_id")
-          .where("bundle_id", "=", asked.id)
-          .where("promoted_from_workspace_id", "is not", null)
-          .$castTo<{ promoted_from_workspace_id: string }>(),
-      )
-      .executeTakeFirst());
-  const row = source ?? asked;
-  const composed = row !== undefined && row.origin !== "upload";
-  const uploads = bundles
-    .where("bundle.workspace_id", "=", row?.workspace_id ?? workspaceId)
-    .where("bundle.origin", "=", "upload")
-    .where("bundle.version", "<", row?.version ?? 0);
-  // The files are those of the last upload that ran. One that has only code runs as a version
-  // composed of it and of the console's resources, so it is found by when it was uploaded.
-  const ran = composed
-    ? await uploads
-        .innerJoin("deployment", "deployment.bundle_id", "bundle.id")
-        .clearSelect()
-        .select(["bundle.id", "bundle.storage_key"])
-        .where("deployment.created_at", "<=", row.created_at)
-        .orderBy("deployment.id", "desc")
-        .limit(1)
-        .executeTakeFirst()
-    : row;
-  const last = composed
-    ? await uploads.orderBy("bundle.version", "desc").limit(1).executeTakeFirst()
-    : row;
-  const manifestsOf = async (one: { id: string; storage_key: string } | undefined) =>
-    one ? (await loadUpgradedBundle(kernel, one)).manifests : [];
-  const said = await manifestsOf(ran);
-  const code = last?.id === ran?.id ? said : await manifestsOf(last);
-  return {
-    composed,
-    files: new Map(
-      said
-        .filter((manifest) => manifest.ownership === "ui")
-        .map((manifest) => [keyOf(manifest), manifest]),
-    ),
-    codeAt: new Map(
-      code
-        .filter((manifest) => manifest.ownership === "code")
-        .map((manifest) => [keyOf(manifest), manifest.path]),
-    ),
-  };
-}
-
 /**
  * Where the console moved a resource of the repository with its folder (decision 0031 §9): the
  * path the repository says, kept until a deploy of the repository says the new one. A deploy of
  * the console's drafts that moves it sets it; one that moves it back to that path takes it away.
- * A deploy of the repository says the path itself, so it carries none. A version chosen from the
- * workspace's own is marked as it was: by where the repository had the resource.
  */
 function movedMark(
   manifest: BundleManifest,
   stored: { path: string; meta: ResourceMeta } | undefined,
-  repository: RepositoryVersion | undefined,
 ): ResourceMeta["moved"] {
-  if (manifest.ownership !== "code" || (repository && !repository.composed)) return undefined;
-  const said = repository?.codeAt.get(keyOf(manifest));
-  if (said !== undefined) {
-    if (said === manifest.path) return undefined;
-    const before = stored?.path === manifest.path ? stored.meta.moved : undefined;
-    return before ?? { from: said, at: new Date().toISOString() };
-  }
-  if (!stored) return undefined;
+  if (manifest.ownership !== "code" || !stored) return undefined;
   if (stored.path === manifest.path) return stored.meta.moved;
   const from = stored.meta.moved?.from ?? stored.path;
   return from === manifest.path ? undefined : { from, at: new Date().toISOString() };

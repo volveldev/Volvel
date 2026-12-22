@@ -10,6 +10,12 @@ import type { Db, Trx } from "../audit.js";
  * the console, and is refused unless it is forced.
  */
 
+/**
+ * The basis of a resource that Volvel cannot say anything of: it is as it was in a version from
+ * before that was kept. No hash is this word, so a deploy that would replace it asks.
+ */
+export const UNKNOWN_BASIS = "unknown";
+
 /** What of a resource is compared: where it is, who it is, what it is called, what it says. */
 interface Content {
   path: string;
@@ -43,8 +49,11 @@ export const contentHash = (content: Content): string =>
 /** What a repository deploy would do to a resource that the console changed or made. */
 export interface ConsoleChange {
   path: string;
-  /** Changed since the repository had it, or made there: `made_over` is one this deploy has too. */
-  change: "changed" | "made" | "made_over";
+  /**
+   * Changed since the repository had it, or made there: `made_over` is one this deploy has too.
+   * `unknown` is one nobody can say that of, which would be removed, and `unknown_over` replaced.
+   */
+  change: "changed" | "made" | "made_over" | "unknown" | "unknown_over";
 }
 
 const CONSOLE_CHANGE: Record<ConsoleChange["change"], string> = {
@@ -53,20 +62,12 @@ const CONSOLE_CHANGE: Record<ConsoleChange["change"], string> = {
   made: "made in the console since the repository last had it, and this deploy would remove it",
   made_over:
     "made in the console since the repository last had it, and this deploy would replace it",
+  unknown:
+    "Volvel does not know whether the console or the repository changed this last, and this deploy would remove it",
+  unknown_over:
+    "Volvel does not know whether the console or the repository changed this last, and this deploy would replace it",
 };
 export const consoleChangeMessage = (change: ConsoleChange["change"]) => CONSOLE_CHANGE[change];
-
-/** Whether any resource of the workspace has been in step with a repository. */
-export async function hasBasis(trx: Trx, workspaceId: string): Promise<boolean> {
-  const found = await trx
-    .selectFrom("resource")
-    .select("id")
-    .where("workspace_id", "=", workspaceId)
-    .where("basis_hash", "is not", null)
-    .limit(1)
-    .executeTakeFirst();
-  return found !== undefined;
-}
 
 /**
  * Says that these resources, as they are now, are what the repository has: by key, among the
@@ -96,7 +97,27 @@ export async function setBasis(
   }
 }
 
-/** A promotion carries the basis: what the target holds is in step as far as the source's was. */
+/** Gives each resource, by key, the basis its version says, or its own content as one in step. */
+export async function setBasisOf(
+  trx: Trx,
+  workspaceId: string,
+  marks: ReadonlyMap<string, { basis: string | null } | undefined>,
+) {
+  const rows = await trx
+    .selectFrom("resource")
+    .select(["id", "key", "path", "title", "body", "basis_hash"])
+    .where("workspace_id", "=", workspaceId)
+    .where("key", "in", [...marks.keys()])
+    .execute();
+  for (const row of rows) {
+    const mark = marks.get(row.key);
+    const basis = mark ? mark.basis : contentHash(row);
+    if (basis === row.basis_hash) continue;
+    await trx.updateTable("resource").set({ basis_hash: basis }).where("id", "=", row.id).execute();
+  }
+}
+
+/** A clone carries the basis: what it holds is in step as far as what it is a copy of was. */
 export async function carryBasis(trx: Trx, fromWorkspaceId: string, toWorkspaceId: string) {
   await sql`
     update resource t set basis_hash = s.basis_hash
