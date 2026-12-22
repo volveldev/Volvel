@@ -1397,15 +1397,13 @@ export async function settleDrafts(
   );
   // What is there now, and not what the bundle has: a resource can be written straight to the
   // workspace, and no bundle has that one (#1075).
-  const present = new Set(
-    (
-      await trx
-        .selectFrom("resource")
-        .select("key")
-        .where("workspace_id", "=", workspaceId)
-        .execute()
-    ).map((row) => row.key),
-  );
+  const present = await trx
+    .selectFrom("resource")
+    .select(["key", "path"])
+    .where("workspace_id", "=", workspaceId)
+    .execute();
+  const keys = new Set(present.map((row) => row.key));
+  const keyAt = new Map(present.map((row) => [row.path, row.key]));
   // An app, an interface and a form have their title in their body, which is not said twice.
   const filesOf = ({ title, ...manifest }: BundleManifest) =>
     JSON.stringify(
@@ -1422,9 +1420,12 @@ export async function settleDrafts(
   const settled = drafts.filter((draft) => {
     if (taken.get(draft.path) === draft.revision) return true;
     const there = deployed.get(draft.path);
-    if (draft.deleted) return !present.has(draft.key);
+    if (draft.deleted) return !keys.has(draft.key);
     if (!there || there.kind !== draft.kind) return false;
-    if (there.key !== undefined && there.key !== draft.key) return false;
+    // The draft can be a rename of another resource to this path. The key is asked of the resource,
+    // because a file need not say it: a page that was renamed says none, and is still the same one.
+    const key = keyAt.get(draft.path);
+    if (key !== undefined && key !== draft.key) return false;
     return (
       filesOf(there) ===
       filesOf({

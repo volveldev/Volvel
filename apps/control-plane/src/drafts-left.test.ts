@@ -1,3 +1,4 @@
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
@@ -180,6 +181,59 @@ describe("a deploy of another draft", () => {
     await save(id, "two", variable("2"));
     await deployed(id, ["two"]);
     expect(await drafts(id)).toEqual({});
+  });
+
+  /** Deploys files as the repository's build does. */
+  const fromFiles = async (id: string, manifests: Omit<BundleManifest, "ownership">[]) => {
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: manifests.map((one) => ({ ...one, ownership: "ui" as const })),
+      code: "",
+      assets: [],
+    };
+    const bundle = await alice.post(`${ws(id)}/bundles`, {
+      ...unsigned,
+      digest: bundleDigest(unsigned),
+    });
+    expect(bundle.status, JSON.stringify(bundle.body)).toBeLessThan(300);
+    const answer = await alice.post(`${ws(id)}/deployments`, { bundleId: bundle.body.id });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  };
+
+  test("keeps the draft of a rename when the files bring a new resource at its new path", async () => {
+    const id = await space();
+    await fromFiles(id, [{ path: "old", ...variable("1") }]);
+    await save(id, "old", { ...variable("1"), path: "neu" });
+    await fromFiles(id, [
+      { path: "old", ...variable("1") },
+      { path: "neu", ...variable("1") },
+    ]);
+    expect(Object.keys(await live(id))).toEqual(["neu", "old"]);
+    expect(Object.keys(await drafts(id))).toEqual(["neu"]);
+  });
+
+  test("removes the draft of a renamed page that the files make true without saying its key", async () => {
+    const id = await space();
+    const page = (text: string) => ({
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: `---\ntitle: Start\n---\n\n${text}\n` },
+    });
+    await save(id, "old", page("One."));
+    await deployed(id);
+    await save(id, "old", { ...page("One."), path: "neu" });
+    await deployed(id);
+    await save(id, "neu", page("Two."));
+    await fromFiles(id, [{ path: "neu", ...page("Two.") }]);
+    expect(await drafts(id)).toEqual({});
+    const now = await t.db
+      .selectFrom("resource")
+      .select(["path", "key"])
+      .where("workspace_id", "=", id)
+      .execute();
+    expect(now).toEqual([{ path: "neu", key: "old" }]);
   });
 
   test("keeps a draft that deletes a resource written straight to the workspace", async () => {
