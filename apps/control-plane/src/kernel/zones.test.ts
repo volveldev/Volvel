@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { resolveFilters } from "./data/query/filters.js";
-import { dayIn, daysBetween, startOfDayIn, todayIn } from "./zones.js";
+import { clockOf, dayIn, daysBetween, startOfDayIn, todayIn } from "./zones.js";
 
 // 19:30 on 21 November in Los Angeles; the 22nd in UTC.
 const evening = new Date("2026-11-22T03:30:00Z");
@@ -44,17 +44,18 @@ describe("the reader's day (D21)", () => {
     expect(startOfDayIn("0020-05-01", "Asia/Tokyo").slice(0, 10)).toBe("0020-04-30");
   });
 
-  test("every day of a year in every zone holds its own first moment, and not the one before", () => {
-    for (const zone of Intl.supportedValuesOf("timeZone")) {
-      const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
-      for (let at = Date.UTC(2026, 0, 1); at < Date.UTC(2027, 0, 1); at += 86_400_000) {
-        const name = new Date(at).toISOString().slice(0, 10);
-        const begins = Date.parse(startOfDayIn(name, zone));
-        if (day.format(begins) !== name || day.format(begins - 1) >= name)
-          throw new Error(`${name} in ${zone} does not begin at ${new Date(begins).toISOString()}`);
+  test("a zone's clock gives the day of a time as the zone does, and knows the names browsers send", () => {
+    for (const zone of ["America/Boise", "America/Havana", "Asia/Calcutta", "Africa/Casablanca"]) {
+      const { changes, offsets } = clockOf(zone);
+      expect(offsets).toHaveLength(changes.length + 1);
+      for (let at = Date.UTC(2026, 0, 1); at < Date.UTC(2027, 0, 1); at += 5_400_000) {
+        const after = changes.filter((change) => Date.parse(change) <= at).length;
+        const local = new Date(at + (offsets[after] as number) * 1000).toISOString();
+        if (local.slice(0, 10) !== dayIn(zone, new Date(at)))
+          throw new Error(`${new Date(at).toISOString()} in ${zone} is not ${local}`);
       }
     }
-  }, 60_000);
+  });
 
   test("the days of a span each begin at their own midnight, 23 and 25 hours long too", () => {
     const span = (from: string, to: string) =>

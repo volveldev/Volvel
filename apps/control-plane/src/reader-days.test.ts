@@ -2,6 +2,7 @@ import { Database, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { isTimeZone } from "./kernel/zones.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -56,9 +57,24 @@ const RANGE = [{ name: "when", type: "date_range" }];
 const q = (value: unknown) => JSON.stringify(value);
 const chart = { type: "core/chart", config: { mark: "bar" } };
 
+/** Each board the tests read, by what is on it: a member keeps only so many. */
+const boards = new Map<string, ReturnType<typeof makeBoard>>();
+type Board = Parameters<typeof makeBoard>;
 /** A dashboard of one widget over a source, and a way to read it as a zone's reader. */
-async function board(source: object, more: object = {}, over: object = {}, filters: object[] = []) {
-  const made = await alice.post(`${ws()}/dashboards`, { title: "Board" });
+function board(...on: Board) {
+  const key = JSON.stringify(on);
+  const made = boards.get(key) ?? makeBoard(...on);
+  boards.set(key, made);
+  return made;
+}
+async function makeBoard(
+  source: object,
+  more: object = {},
+  over: object = {},
+  filters: object[] = [],
+) {
+  const made = await alice.post(`${ws()}/dashboards`, { title: `Board ${boards.size}` });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
   const saved = await alice.put(`${ws()}/dashboards/${made.body.id}`, {
     body: {
       widgets: [
@@ -105,11 +121,16 @@ const times = [
 ];
 const dayIn = (zone: string, at: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date(at));
-const ZONES = ["UTC", "America/Boise", "America/Havana", "Asia/Tokyo", "Asia/Kathmandu"];
+// Chrome sends "Asia/Calcutta" from India, a name Debian's Postgres does not know.
+const ZONES = ["UTC", "America/Boise", "America/Havana", "Asia/Tokyo", "Asia/Calcutta"];
 /** How many of the times each day has, by the reader's own clock. */
 const byDay = (zone: string) => {
   const days: Record<string, number> = {};
-  for (const at of times) days[dayIn(zone, at)] = (days[dayIn(zone, at)] ?? 0) + 1;
+  const clock = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+  for (const at of times) {
+    const day = clock.format(new Date(at));
+    days[day] = (days[day] ?? 0) + 1;
+  }
   return days;
 };
 
@@ -208,9 +229,18 @@ describe.each(ZONES)("a reader in %s", (zone) => {
     ).toEqual(expected);
 
     const stat = await board(
-      { visual: { table: "visits", measures } },
-      { filters: [{ filter: "when", column: "at" }] },
-      { type: "core/stat", config: { trendBy: "at" } },
+      {},
+      {},
+      {
+        type: "core/stat",
+        config: { trendBy: "at" },
+        data: {
+          value: {
+            source: { visual: { table: "visits", measures } },
+            filters: [{ filter: "when", column: "at" }],
+          },
+        },
+      },
       RANGE,
     );
     const trend = (
@@ -271,6 +301,48 @@ describe.each(ZONES)("a reader in %s", (zone) => {
     expect(new Set(rows.map((row) => row.n))).toEqual(new Set([72]));
   });
 });
+
+test("every name of a time zone a browser may send is read, whatever the database calls it", async () => {
+  // Chrome, Safari and Node send the names of `Intl` ("Asia/Calcutta"); Firefox sends IANA's own
+  // ("Asia/Kolkata"), which are the ones Postgres lists.
+  const listed = await sql<{
+    name: string;
+  }>`select name from pg_timezone_names where name ~ '^[A-Z][A-Za-z_]+/' and name !~ '^(Etc|posix|right)/'`.execute(
+    t.db,
+  );
+  const names = new Set([
+    ...Intl.supportedValuesOf("timeZone"),
+    ...listed.rows.map((row) => row.name).filter(isTimeZone),
+  ]);
+  for (const name of ["Asia/Calcutta", "Asia/Kolkata", "Europe/Kiev", "Europe/Kyiv"])
+    expect(names).toContain(name);
+  const read = await board(
+    {
+      visual: {
+        table: "visits",
+        filters: [{ column: "at", op: "between", value: ["2026-10-31", "2026-11-02"] }],
+        groupBy: [{ column: "at", bucket: "day" }],
+        measures: [{ fn: "count", as: "n" }],
+      },
+    },
+    {},
+    chart,
+  );
+  const wrong: string[] = [];
+  for (const zone of names) {
+    const all = byDay(zone);
+    const expected = ["2026-10-31", "2026-11-01", "2026-11-02"].map((at_day) => ({
+      at_day,
+      n: all[at_day],
+    }));
+    const found = await read({ zone }).then(
+      (one) => one.rows,
+      () => "refused",
+    );
+    if (JSON.stringify(found) !== JSON.stringify(expected)) wrong.push(zone);
+  }
+  expect(wrong).toEqual([]);
+}, 90_000);
 
 test("a time with no zone in a saved query's SQL is compared as it is written", async () => {
   const read = await board({ query: "reports/visits" });

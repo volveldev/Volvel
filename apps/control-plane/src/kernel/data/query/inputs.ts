@@ -840,6 +840,7 @@ export async function readWidget(
         );
       }
       const tenantWide = figures.scope === "tenant";
+      const days = every === "day" ? { days: daysBetween(from, to, request.zone) } : {};
       const rows = await readFigures(kernel.db, {
         tenantId,
         ...(tenantWide ? {} : { workspaceId }),
@@ -847,7 +848,7 @@ export async function readWidget(
         from,
         to,
         every,
-        zone: request.zone,
+        ...days,
         ...(figures.by ? { by: figures.by } : {}),
       });
       out[name] = figuresSummary(
@@ -856,7 +857,7 @@ export async function readWidget(
           to: to.toISOString(),
           every,
           items: await namedFigures(kernel.db, rows),
-          ...(every === "day" ? { days: daysBetween(from, to, request.zone) } : {}),
+          ...days,
         },
         figures.names as FigureName[],
         figures.by,

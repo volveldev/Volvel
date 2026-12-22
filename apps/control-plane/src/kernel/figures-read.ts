@@ -89,9 +89,10 @@ function derive(name: ReadableFigure, values: Record<string, number>): number | 
 }
 
 export type Every = "5m" | "hour" | "day" | "all";
-const INTERVAL: Record<Exclude<Every, "all" | "day">, string> = {
+const INTERVAL: Record<Exclude<Every, "all">, string> = {
   "5m": "5 minutes",
   hour: "1 hour",
+  day: "1 day",
 };
 
 export interface FiguresAsk {
@@ -103,8 +104,8 @@ export interface FiguresAsk {
   to: Date;
   /** The length of each period, or one period for the whole span. */
   every: Every;
-  /** The time zone a period of a day begins in: a reader's. UTC when left out. */
-  zone?: string | undefined;
+  /** For periods of a day: the moment each begins where the reader is. UTC's days when left out. */
+  days?: readonly string[];
   /** A row for each tenant, or each workspace, besides each period. */
   by?: "tenant" | "workspace";
 }
@@ -122,8 +123,8 @@ export async function readFigures(db: Db, ask: FiguresAsk): Promise<FiguresRow[]
   const period =
     ask.every === "all"
       ? sql`${ask.from}::timestamptz`
-      : ask.every === "day"
-        ? sql`date_trunc('day', bucket, ${ask.zone ?? "UTC"}::text)`
+      : ask.days
+        ? sql`(${ask.days}::timestamptz[])[width_bucket(bucket, ${ask.days}::timestamptz[])]`
         : sql`date_bin(${INTERVAL[ask.every]}::interval, bucket, timestamptz '2000-01-01')`;
   const byTenant = ask.by === "tenant" || ask.by === "workspace";
   const byWorkspace = ask.by === "workspace";
