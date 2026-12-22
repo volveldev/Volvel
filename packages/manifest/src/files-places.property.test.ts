@@ -102,18 +102,23 @@ test(
     fc.assert(
       fc.property(workspace, config, (manifests, said) => {
         const { files, read, refused, fileOf } = pushed(manifests, said);
-        expect(new Set(files).size).toBe(files.length);
+        // Two resources get one file only where a push refuses it.
+        const shared = new Set(files.filter((file, index) => files.indexOf(file) !== index));
+        for (const file of shared) expect(refused).toContain(file);
         expect(read.problems).toEqual([]);
         const lost = manifests.filter((one) => refused.includes(fileOf(one)));
         kept += manifests.length - lost.length;
         refusals += lost.length;
-        // Nothing is lost that is not refused, and nothing is refused that is not lost.
-        expect(
-          byPath(read.manifests.filter((one) => !lost.some(({ path }) => path === one.path))),
-        ).toEqual(byPath(manifests.filter((one) => !lost.includes(one))));
-        expect(
-          byPath(read.manifests).filter((one) => lost.some(({ path }) => path === one.path)),
-        ).toEqual([]);
+        const from = (one: BundleManifest) => one.source?.file as string;
+        // What is not refused is read back, each from its file, and as nothing else.
+        expect(byPath(read.manifests.filter((one) => !refused.includes(from(one))))).toEqual(
+          byPath(manifests.filter((one) => !lost.includes(one))),
+        );
+        // What is refused would not have been.
+        for (const one of lost.filter((one) => !shared.has(fileOf(one)))) {
+          const back = read.manifests.find((other) => from(other) === fileOf(one));
+          expect(back && byPath([back])).not.toEqual(byPath([one]));
+        }
       }),
       runs(3000),
     );
@@ -158,4 +163,15 @@ test("the file of a folder that is also a root goes where it is read as that fol
   expect(read.problems).toEqual([]);
   expect(byPath(read.manifests)).toContainEqual(folder);
   expect(refused).toEqual([]);
+});
+
+test("a page that would be read as another page is refused by name (#1113)", () => {
+  // The folder of pages is the console's own folder, and the page's place in it is left unread.
+  const { refused, read } = pushed([at("doc", "guide/docs")], {
+    roots: [],
+    docs: ["platform"],
+    ignore: ["platform/guide"],
+  });
+  expect(read.manifests.map((one) => one.path)).toEqual(["docs/guide/docs"]);
+  expect(refused).toEqual(["platform/docs/guide/docs.md"]);
 });

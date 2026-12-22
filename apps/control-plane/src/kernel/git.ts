@@ -1005,7 +1005,9 @@ async function sidesOf(
   // A folder of pages only keeps its file beside its pages: that is worked out from all of them (#846).
   const placed = { ...options, pagesOnly: pagesOnlyFolders(manifests) };
   const myKey = new Map<string, string>();
-  const myPath = new Map<string, string>();
+  // Every resource a file is written for, one more than the file can hold too: a pull says what it
+  // would lose (#1113).
+  const myPaths = new Map<string, string[]>();
   const mineFiles: ResourceFile[] = [];
   const saidFiles: ResourceFile[] = [];
   const problems: string[] = [];
@@ -1038,6 +1040,7 @@ async function sidesOf(
       }
     }
     for (const file of files) {
+      myPaths.set(file.path, [...(myPaths.get(file.path) ?? []), manifest.path]);
       const other = myKey.get(file.path);
       if (other !== undefined) {
         problems.push(
@@ -1046,7 +1049,6 @@ async function sidesOf(
         continue;
       }
       myKey.set(file.path, keyOf(manifest));
-      myPath.set(file.path, manifest.path);
       mineFiles.push(file);
     }
     if (!named.has(keyOf(manifest))) named.set(keyOf(manifest), stemOf(fileOf(manifest, placed)));
@@ -1064,10 +1066,9 @@ async function sidesOf(
     },
     unread: (files, after, ignore) => {
       // A file of a draft that an earlier push left on the branch is not one written here.
-      const written = files.flatMap((file) => {
-        const path = myPath.get(file.path);
-        return path === undefined ? [] : [{ file: file.path, path }];
-      });
+      const written = files.flatMap((file) =>
+        (myPaths.get(file.path) ?? []).map((path) => ({ file: file.path, path })),
+      );
       const lost = notReadBack(written, after, { ...options, ignore });
       if (lost.length === 0) return undefined;
       const some = lost.slice(0, 5);

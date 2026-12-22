@@ -1760,7 +1760,41 @@ describe("safety", () => {
     expect(refused.body.problem).toContain("Nothing was written.");
     expect(refused.body.problem).toContain("platform/scratch1113/note.variable.yaml");
     expect(sh(["rev-parse", "vx/dev"], bare())).toBe(before);
+
+    // Two folders whose one place left is the same file: a pull would keep the first alone.
     commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read every folder again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const folders = ["clinic1113/folder", "docs/clinic1113/folder"];
+    const two = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        { path: "clinic1113/page", source: "---\ntitle: A page\n---\n\nText.\n" },
+        {
+          path: "docs/clinic1113/limit",
+          kind: "variable",
+          schemaVersion: 1,
+          body: { default: "1" },
+        },
+        ...folders.map((path) => ({
+          path,
+          kind: "folder",
+          schemaVersion: 1,
+          title: path.replace("/folder", ""),
+          body: {},
+        })),
+      ],
+    });
+    expect(two.status, JSON.stringify(two.body)).toBe(200);
+    const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    commitOnBranch({ "volvel.yaml": "ignore: [platform]\n" }, "Leave the console's folder unread");
+    const stopped = await alice.post(`${ws()}/git/pull`, {});
+    expect(stopped.body.status, JSON.stringify(stopped.body)).toBe("failed");
+    expect(stopped.body.problem).toContain("Nothing was changed.");
+    expect(stopped.body.problem).toContain("platform/docs/clinic1113/folder.yaml");
+    for (const path of folders) {
+      expect((await alice.get(`${ws()}/resources/${path}`)).status, path).toBe(200);
+    }
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read them all again");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
     expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
   });
