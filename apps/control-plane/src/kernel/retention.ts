@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { sql } from "@volvel/db";
 import type { RetentionDays } from "../config.js";
 import { namedFiles } from "./data/files.js";
@@ -491,59 +491,116 @@ async function pruneAudit(kernel: Kernel, keepDays: number): Promise<string[]> {
   return dropped;
 }
 
-async function exportAndDrop(kernel: Kernel, name: string, year: number, month: number) {
+interface AuditPart {
+  key: string;
+  rows: number;
+  sha256: string;
+}
+
+/**
+ * Adds a month's entries to its archive, then drops the month. A month can come back after it was
+ * archived: an import brings a tenant whose log is kept longer. Nothing that the archive holds is
+ * written over: new entries go in new parts, after those the manifest lists. The manifest is
+ * written last, so it tells a finished part from one that a failed pass left.
+ */
+export async function exportAndDrop(kernel: Kernel, name: string, year: number, month: number) {
   const folder = auditExportFolder(year, month);
-  const parts: { key: string; rows: number; sha256: string }[] = [];
-  let total = 0;
+  const manifestKey = `${folder}/manifest.json`;
+  const before = await kernel.storage.find(manifestKey);
+  const parts: AuditPart[] = before ? JSON.parse(before.toString("utf8")).parts : [];
+  const archived = await alreadyArchived(kernel, name, parts);
+  let seen = 0;
+  let added = 0;
   let after: string | null = null;
   for (;;) {
-    const page = await sql<{ id: string; row: unknown }>`
-      select id, to_jsonb(t) as row from ${sql.table(name)} as t
+    const page = await sql<{ id: string; row: { tenant_id: string | null } }>`
+      select id, to_jsonb(t.*) as row from ${sql.table(name)} as t
       ${after ? sql`where id > ${after}::uuid` : sql``}
       order by id
       limit ${AUDIT_PART_ROWS}
     `.execute(kernel.db);
     if (page.rows.length === 0) break;
-    const body = gzipSync(
-      Buffer.from(`${page.rows.map((one) => JSON.stringify(one.row)).join("\n")}\n`, "utf8"),
-    );
-    const key = `${folder}/part-${String(parts.length + 1).padStart(4, "0")}.jsonl.gz`;
-    await kernel.storage.put(key, body, "application/gzip");
-    parts.push({
-      key,
-      rows: page.rows.length,
-      sha256: createHash("sha256").update(body).digest("hex"),
-    });
-    total += page.rows.length;
+    const fresh = page.rows.filter((one) => !archived.has(entryKey(one.id, one.row.tenant_id)));
+    if (fresh.length > 0) {
+      const body = gzipSync(
+        Buffer.from(`${fresh.map((one) => JSON.stringify(one.row)).join("\n")}\n`, "utf8"),
+      );
+      const sha256 = createHash("sha256").update(body).digest("hex");
+      // The name says what is in it, so another pass at the same moment cannot replace it either.
+      const number = String(parts.length + 1).padStart(4, "0");
+      const key = `${folder}/part-${number}-${sha256.slice(0, 12)}.jsonl.gz`;
+      await kernel.storage.put(key, body, "application/gzip");
+      parts.push({ key, rows: fresh.length, sha256 });
+      added += fresh.length;
+    }
+    seen += page.rows.length;
     after = (page.rows[page.rows.length - 1] as { id: string }).id;
     if (page.rows.length < AUDIT_PART_ROWS) break;
   }
-  await kernel.storage.put(
-    `${folder}/manifest.json`,
-    JSON.stringify(
-      {
-        partition: name,
-        month: `${year}-${String(month).padStart(2, "0")}`,
-        rows: total,
-        parts,
-        exportedAt: new Date().toISOString(),
-      },
-      null,
-      2,
-    ),
-    "application/json",
-  );
   await kernel.db.transaction().execute(async (trx) => {
-    // Nothing more may arrive while it is checked and dropped.
-    await sql`lock table ${sql.table(name)} in access exclusive mode`.execute(trx);
+    // Nothing more may arrive while it is checked and dropped, and a second pass waits here: it
+    // then finds no month, and leaves the manifest as the first wrote it. People may still read.
+    await sql`lock table ${sql.table(name)} in share row exclusive mode`.execute(trx);
     const counted = await sql<{ n: string }>`select count(*) as n from ${sql.table(name)}`.execute(
       trx,
     );
-    if (Number(counted.rows[0]?.n ?? 0) !== total) {
+    if (Number(counted.rows[0]?.n ?? 0) !== seen) {
       throw new Error(`${name} changed while it was exported; it is kept for the next pass.`);
+    }
+    if (added > 0 || !before) {
+      // The month may have been archived, dropped and brought back since the manifest was read.
+      const now = await kernel.storage.find(manifestKey);
+      if (now?.toString("utf8") !== before?.toString("utf8")) {
+        throw new Error(`The archive of ${name} changed; the month is kept for the next pass.`);
+      }
+      await kernel.storage.put(
+        manifestKey,
+        JSON.stringify(
+          {
+            partition: name,
+            month: `${year}-${String(month).padStart(2, "0")}`,
+            rows: parts.reduce((sum, part) => sum + part.rows, 0),
+            parts,
+            exportedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+        "application/json",
+      );
     }
     await sql`alter table audit_entry detach partition ${sql.table(name)}`.execute(trx);
     await sql`drop table ${sql.table(name)}`.execute(trx);
   });
-  kernel.log.info({ partition: name, rows: total, folder }, "exported and dropped an audit month");
+  kernel.log.info(
+    { partition: name, rows: added, folder, inArchiveAlready: seen - added },
+    "exported and dropped an audit month",
+  );
+}
+
+/** An entry is the same one when its ID and its tenant are: an import can bring any ID. */
+const entryKey = (id: string, tenantId: string | null) => `${id} ${tenantId ?? ""}`;
+
+/** Which entries of the month the archive holds: they were archived, and came back by an import. */
+async function alreadyArchived(kernel: Kernel, name: string, parts: AuditPart[]) {
+  const both = new Set<string>();
+  for (const part of parts) {
+    const body = await kernel.storage.find(part.key);
+    if (!body) {
+      // Moved elsewhere by an operator. An entry may then be in the archive twice, but none is lost.
+      kernel.log.warn({ partition: name, part: part.key }, "a part of an audit archive is missing");
+      continue;
+    }
+    const ids = gunzipSync(body)
+      .toString("utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { id: string; tenant_id: string | null });
+    const here = await sql<{ id: string }>`
+      select id from ${sql.table(name)} where id = any(${ids.map((one) => one.id)}::uuid[])
+    `.execute(kernel.db);
+    const present = new Set(here.rows.map((row) => row.id));
+    for (const one of ids) if (present.has(one.id)) both.add(entryKey(one.id, one.tenant_id));
+  }
+  return both;
 }
