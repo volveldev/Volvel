@@ -15,6 +15,7 @@ import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
 import { modelIndexes, modelKey } from "../data/derived.js";
+import { querySchema } from "../data/query/view-name.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { upgradeBundle } from "../execution/bundles.js";
@@ -512,6 +513,42 @@ export async function inspectImport(
   } finally {
     await file.close();
   }
+}
+
+/**
+ * A tenant deleted while its database did not answer leaves its schemas there, and its rows in the
+ * catalog of tables. Whoever runs that database drops the schemas. The catalog rows of a schema that
+ * is gone describe nothing, so they go here, and the tenant can come back to that database. A schema
+ * that is still there may be in use by another instance: it is named, and nothing is touched.
+ */
+async function clearLeftBehind(
+  data: Trx,
+  location: string,
+  tenantId: string,
+  workspaceIds: string[],
+) {
+  const listed = await data
+    .selectFrom("data_table")
+    .select("workspace_id")
+    .distinct()
+    .where("tenant_id", "=", tenantId)
+    .execute();
+  const ids = [...new Set([...listed.map((row) => row.workspace_id), ...workspaceIds])];
+  const wanted = ids.map(workspaceSchema);
+  const there = await sql<{ name: string }>`
+    select nspname as name from pg_namespace where nspname = any(${wanted}::text[]) order by 1
+  `.execute(data);
+  if (there.rows.length > 0) {
+    throw conflict(
+      `The database location "${location}" still holds tables of this tenant, from an earlier stay. Drop these schemas in that database, then import again: ${there.rows.map((row) => row.name).join(", ")}. If another instance uses them, import into another location.`,
+    );
+  }
+  // The query views went with the tables they read. Their schema stays, marked as up to date, so a
+  // query would look for views that are not there: it is made again when a query needs it.
+  for (const id of ids) {
+    await sql`drop schema if exists ${sql.id(querySchema(id))} cascade`.execute(data);
+  }
+  await data.deleteFrom("data_table").where("tenant_id", "=", tenantId).execute();
 }
 
 /**
@@ -1112,6 +1149,7 @@ export async function importTenant(
 
       // Custom tables: their catalog, then each table as the catalog describes it, then its rows.
       const { db: data, store } = await kernel.data.withinLocation(trx, location);
+      if (location !== null) await clearLeftBehind(data, location, tenantId, [...workspaceIds]);
       const tableKeys = new Set<string>();
       await load(data, "data/catalog/data_table", sql.table("data_table") as never, (row) => {
         validate("data_table", row);
