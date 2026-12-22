@@ -502,11 +502,10 @@ export function openSqlServerReader(
             const raw = high?.[1] ?? null;
             if (isolation !== "snapshot" && raw !== null) {
               values.high = raw;
-              const type = WALL.has(by.type)
-                ? "datetime2"
-                : by.type === "datetimeoffset"
-                  ? "datetimeoffset"
-                  : null;
+              // Compared as the column's own type. SQL Server compares a `datetime`, which counts
+              // in 1/300 s, with a `datetime2` at its exact value: .123 is .12333…, above every
+              // text of it, and the row the mark came from would be left out (#1018).
+              const type = exact && by.type !== "time" ? by.type : null;
               where.push(
                 `${sqlserverName(past.column)} <= ${type ? `cast(@high as ${type})` : bound.sql("high")}`,
               );

@@ -253,6 +253,53 @@ describe.skipIf(missing)("reading a SQL Server source on a worker", () => {
     }
   });
 
+  test("the newest row is read, whatever digits its type keeps (#1018)", async () => {
+    // Each type a window is read by, and every ending of a `datetime`'s thousandths: 0, 3 and 7.
+    const last: [type: string, value: string][] = [
+      ["datetime", "2026-01-01T11:00:00.120"],
+      ["datetime", "2026-01-01T11:00:00.123"],
+      ["datetime", "2026-01-01T11:00:00.127"],
+      ["datetime", "2026-01-01T23:59:59.997"],
+      ["smalldatetime", "2026-01-01T11:01:00"],
+      ["datetime2(0)", "2026-01-01T11:00:01"],
+      ["datetime2(3)", "2026-01-01T11:00:00.123"],
+      ["datetime2(7)", "2026-01-01T11:00:00.1234567"],
+      ["datetimeoffset(3)", "2026-01-01T11:00:00.123+02:00"],
+      ["datetimeoffset(7)", "2026-01-01T11:00:00.1234567-05:30"],
+    ];
+    for (const db of [snapshot, committed]) {
+      await db.query(
+        last
+          .map(
+            ([type, value], at) => `create table newest_${at} (id int, changed ${type} not null);
+              insert into newest_${at} values (1, '2026-01-01T04:00:00'), (2, '${value}');`,
+          )
+          .join("\n"),
+      );
+      const reader = openSourceReader("lab/results", served(db));
+      try {
+        for (const [at, [type, value]] of last.entries()) {
+          const read = (after: string) =>
+            all(
+              reader.read(`newest_${at}`, [{ name: "id" }], {
+                past: { column: "changed", after, included: true, zone: "UTC" },
+              }).chunks,
+            );
+          const said = `${type} ${value}, ${db.snapshot ? "snapshot" : "read committed"}`;
+          expect(await read("2026-01-01 03:00:00+00"), said).toEqual([["1"], ["2"]]);
+        }
+        const read = reader.read("newest_1", [{ name: "id" }], {
+          past: { column: "changed", after: "2026-01-01 11:00:00.123333+00", included: true },
+        });
+        // The next run starts from the mark, as the table holds it, and still finds the row.
+        expect(await all(read.chunks)).toEqual([["2"]]);
+        expect(read.summary().highMark).toBe("2026-01-01 11:00:00.123333+00");
+      } finally {
+        await reader.close();
+      }
+    }
+  });
+
   test("a column gone or changed since the deploy ends the read, saying to deploy again", async () => {
     const reader = openSourceReader("lab/results", served(snapshot));
     try {

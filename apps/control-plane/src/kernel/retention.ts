@@ -357,21 +357,34 @@ async function pruneFileHistory(
 ): Promise<number> {
   let removed = 0;
   while (Date.now() <= deadline) {
-    const notes = await sql<{ file_id: string }>`
-      delete from row_file_history where id in (
-        select id from row_file_history
-        where tenant_id = ${tenantId}
-          and replaced_at < now() - make_interval(days => ${keepDays})
-        order by replaced_at limit ${batch}
-      )
-      returning file_id
+    const notes = await sql<{ id: string; file_id: string }>`
+      select id, file_id from row_file_history
+      where tenant_id = ${tenantId}
+        and replaced_at < now() - make_interval(days => ${keepDays})
+      order by replaced_at limit ${batch}
     `.execute(kernel.db);
     if (notes.rows.length === 0) break;
-    const ids = [...new Set(notes.rows.map((row) => row.file_id))];
+    // The rows are asked before a note goes. When the tenant's own database does not answer,
+    // nothing is known: every note and file stays, and the next pass asks again.
+    let named: Set<string>;
+    try {
+      named = await namedFiles(kernel, tenantId, [
+        ...new Set(notes.rows.map((row) => row.file_id)),
+      ]);
+    } catch (error) {
+      kernel.log.warn({ err: error, tenantId }, "a tenant's files could not be cleaned up");
+      break;
+    }
+    // A note that went meanwhile is of a file a row names again, so only what is deleted here counts.
+    const dropped = await sql<{ file_id: string }>`
+      delete from row_file_history where id in (${sql.join(notes.rows.map((row) => row.id))})
+      returning file_id
+    `.execute(kernel.db);
     // A file a row names stays, whatever its notes say: its notes are gone, and a row that
     // lets go of it notes it again.
-    const named = await namedFiles(kernel, tenantId, ids);
-    const free = ids.filter((id) => !named.has(id));
+    const free = [...new Set(dropped.rows.map((row) => row.file_id))].filter(
+      (id) => !named.has(id),
+    );
     const gone =
       free.length === 0
         ? { rows: [] as { storage_key: string }[] }
