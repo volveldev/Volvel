@@ -328,10 +328,9 @@ describe("a new resource at the old path of a renamed one", () => {
     expect((await live(id))[0]).toEqual([long, `${"a".repeat(253)}-2`]);
   });
 
-  test("a script runs its own code, and the renamed one runs its own", async () => {
+  test("a script has code of its own, and the renamed one keeps its own", async () => {
     const id = await space();
-    const code = (n: number) =>
-      `import { defineScript } from "@volvel/sdk";\nexport default defineScript({ async run() { return { n: ${n} }; } });\n`;
+    const code = (n: number) => `export default async () => ({ n: ${n} });\n`;
     await renamed(id, "jobs/sync", "jobs/pull", script(code(1)));
     await save(id, "jobs/sync", { ...script(code(2)), create: true });
     await deployed(id);
