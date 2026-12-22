@@ -171,6 +171,8 @@ export const WHEN = {
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],
   "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
+  // It links the SDK that examples/acme has, and builds with it.
+  "packages/cli/src/convert.property.test.ts": ["packages/sdk/"],
   "packages/cli/src/release.test.ts": ["examples/acme/"],
   "packages/cli/src/remote.test.ts": ["examples/acme/"],
   "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
