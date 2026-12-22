@@ -1458,7 +1458,7 @@ describe("running a flow", () => {
     expect(done.status).toBe("succeeded");
     expect(done.output.use.note).toMatch(/too large to use in an expression/);
     expect(step(done, "make").output).toEqual({
-      stored: expect.stringMatching(/^runs\/.+\/output\.json$/),
+      stored: expect.stringMatching(/^runs\/.+\/output-1\.json$/),
     });
   });
 
