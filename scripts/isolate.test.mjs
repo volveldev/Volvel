@@ -7,7 +7,7 @@ import { isolation } from "./isolate.mjs";
 
 const OUTSIDE = process.platform === "linux" ? readlinkSync("/proc/self/ns/pid") : "";
 
-describe.skipIf(process.platform !== "linux")(
+describe.skipIf(process.platform !== "linux" || process.env.ISOLATED)(
   "a command runs in a process namespace of its own",
   () => {
     const node = (script, options) =>

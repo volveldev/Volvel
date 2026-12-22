@@ -72,9 +72,11 @@ const oneTest = (name, expected, from = "./add.mjs") =>
     "});",
   );
 const RIGHT = "expect(add(2, 2)).toBe(4)";
+/** Where there is no process namespace to run them in: not Linux, or already in one (isolate.mjs). */
+const none = process.platform !== "linux" || Boolean(process.env.ISOLATED);
 const how = { builds: () => [], stdio: "ignore" };
 
-describe("the fix's tests run on the fix and before it", () => {
+describe.skipIf(none)("the fix's tests run on the fix and before it", () => {
   const { dir, git, base, head } = repository(
     {
       "scripts/add.mjs": BUG,
@@ -139,7 +141,7 @@ describe("the fix's tests run on the fix and before it", () => {
   });
 });
 
-test("a test that passes before the fix fails the check, and is named", () => {
+test.skipIf(none)("a test that passes before the fix fails the check, and is named", () => {
   const { dir, base, head } = repository(
     { "scripts/add.mjs": BUG },
     {
@@ -155,47 +157,53 @@ test("a test that passes before the fix fails the check, and is named", () => {
   );
 });
 
-test("a test that ends every process it can reach before the fix ends only its own run", () => {
-  // Nothing is signalled unless the test is in another process namespace than this one.
-  const sweep = (signal) =>
-    lines(
-      'import { readlinkSync } from "node:fs";',
-      "export const sweep = () => {",
-      '  const here = readlinkSync("/proc/self/ns/pid");',
-      `  if (!here || here === "${readlinkSync("/proc/self/ns/pid")}") throw new Error("not isolated");`,
-      `  ${signal}`,
-      "};",
+test.skipIf(none)(
+  "a test that ends every process it can reach before the fix ends only its own run",
+  () => {
+    // Nothing is signalled unless the test is in another process namespace than this one.
+    const sweep = (signal) =>
+      lines(
+        'import { readlinkSync } from "node:fs";',
+        "export const sweep = () => {",
+        '  const here = readlinkSync("/proc/self/ns/pid");',
+        `  if (!here || here === "${readlinkSync("/proc/self/ns/pid")}") throw new Error("not isolated");`,
+        `  ${signal}`,
+        "};",
+      );
+    const { dir, git, base, head } = repository(
+      { "scripts/add.mjs": BUG, "scripts/sweep.mjs": sweep('process.kill(-1, "SIGKILL");') },
+      {
+        "scripts/add.mjs": FIXED,
+        "scripts/sweep.mjs": sweep("return 0;"),
+        "scripts/add.test.mjs": oneTest("adds two", RIGHT),
+        "scripts/sweep.test.mjs": lines(
+          'import { expect, test } from "vitest";',
+          'import { sweep } from "./sweep.mjs";',
+          'test("sweeps", () => expect(sweep()).toBe(0));',
+        ),
+      },
     );
-  const { dir, git, base, head } = repository(
-    { "scripts/add.mjs": BUG, "scripts/sweep.mjs": sweep('process.kill(-1, "SIGKILL");') },
-    {
-      "scripts/add.mjs": FIXED,
-      "scripts/sweep.mjs": sweep("return 0;"),
-      "scripts/add.test.mjs": oneTest("adds two", RIGHT),
-      "scripts/sweep.test.mjs": lines(
-        'import { expect, test } from "vitest";',
-        'import { sweep } from "./sweep.mjs";',
-        'test("sweeps", () => expect(sweep()).toBe(0));',
-      ),
-    },
-  );
-  const tests = runBoth(dir, base, head, how);
-  expect(tests).toMatchObject([
-    { test: "adds two", kind: "failed-then-passed" },
-    { test: "sweeps", kind: "not-on-base", why: "its run ended before Vitest could report it" },
-  ]);
-  expect(git("status", "--porcelain")).toBe("");
-});
+    const tests = runBoth(dir, base, head, how);
+    expect(tests).toMatchObject([
+      { test: "adds two", kind: "failed-then-passed" },
+      { test: "sweeps", kind: "not-on-base", why: "its run ended before Vitest could report it" },
+    ]);
+    expect(git("status", "--porcelain")).toBe("");
+  },
+);
 
-test("a test that fails on the fix fails the check, whatever the description says", () => {
-  const { dir, base, head } = repository(
-    { "scripts/add.mjs": BUG },
-    { "scripts/add.test.mjs": oneTest("adds two", RIGHT) },
-  );
-  const tests = runBoth(dir, base, head, how);
-  expect(tests).toMatchObject([{ test: "adds two", kind: "failed-on-head" }]);
-  expect(verdict(tests, { labels: [LABEL] })).toMatchObject({ pass: false });
-});
+test.skipIf(none)(
+  "a test that fails on the fix fails the check, whatever the description says",
+  () => {
+    const { dir, base, head } = repository(
+      { "scripts/add.mjs": BUG },
+      { "scripts/add.test.mjs": oneTest("adds two", RIGHT) },
+    );
+    const tests = runBoth(dir, base, head, how);
+    expect(tests).toMatchObject([{ test: "adds two", kind: "failed-on-head" }]);
+    expect(verdict(tests, { labels: [LABEL] })).toMatchObject({ pass: false });
+  },
+);
 
 test("only unit tests and their suites are the fix's tests", () => {
   const { dir, base, head } = repository(

@@ -7,6 +7,9 @@
  * token is in it. It cannot become another user (`no-new-privs`). It still reaches the network, which
  * the tests need for their databases, and the files its user may write.
  *
+ * `ISOLATED` is set for the command. One that is isolated by sudo cannot isolate another, so the
+ * tests of this file and of fix-test.mjs skip there; the unit tests' job runs them.
+ *
  * There is no fallback: where neither way below gives a namespace, `isolation` throws.
  */
 import { spawnSync } from "node:child_process";
@@ -47,7 +50,7 @@ const WAYS = [
 function start(way, command, { env = {}, ...options }) {
   const outside = readlinkSync("/proc/self/ns/pid");
   const kept = Object.entries(process.env).filter(([name]) => KEPT.test(name));
-  const variables = Object.entries({ ...Object.fromEntries(kept), ...env });
+  const variables = Object.entries({ ...Object.fromEntries(kept), ...env, ISOLATED: "1" });
   const [program, ...args] = [
     ...way,
     ...["env", "--ignore-environment", ...variables.map(([name, value]) => `${name}=${value}`)],
