@@ -8,6 +8,8 @@
 // operator in VOLVEL_ADMIN_EMAIL and VOLVEL_ADMIN_PASSWORD. The stand-ins
 // must be running: node stand-ins/server.mjs. --reset deletes an existing
 // fernhill tenant first. What to sign in with is written to .platform/demo.json.
+// Where the instance keeps its mail in a folder (its MAIL_CAPTURE_DIR), set MAIL_CAPTURE_DIR to that
+// folder too: the setup reads the invitations of the people it adds from there.
 // It also makes the old records database for the data source old-records (old-records.mjs):
 // OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where. And VetSupply's catalog
 // database on MySQL for the data source vetsupply (vetsupply.mjs), and Riverside's lab database on
@@ -16,18 +18,10 @@
 // FERNHILL_WORKER_IMAGE, below, say where and which.
 import { execFileSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { invitationToken, mailProblem } from "../../captured-mail.mjs";
 import { fillLab, LAB, labDay, makeLab } from "./lab.mjs";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
 import { makeVetsupply, VETSUPPLY } from "./vetsupply.mjs";
@@ -158,6 +152,13 @@ if (!ready?.ok) {
   console.error(
     `The stand-ins are not running at ${STAND_INS}. Start them: node stand-ins/server.mjs`,
   );
+  process.exit(1);
+}
+
+// Asked before anything is written or deleted: see captured-mail.mjs.
+const unreadable = await mailProblem(URL_);
+if (unreadable) {
+  console.error(unreadable);
   process.exit(1);
 }
 
@@ -371,67 +372,10 @@ for (const [name, description] of [
   euGroups[name] = (await admin.post(`${T}/end-user-groups`, { name, description })).id;
 }
 const anonymous = client("");
-/**
- * Where the instance keeps its mail, as this machine sees it: its MAIL_CAPTURE_DIR, a folder of one
- * file a message (each starts `To: <address>`). Or a mail log of JSON lines (`mail.jsonl`, one
- * message a line with `to` and `text` or `body`), named itself or found in that folder. Where the
- * instance sends mail, an invitation is not handed back, and is read from there.
- */
-const MAIL_DIR = process.env.MAIL_CAPTURE_DIR ?? process.env.E2E_MAIL_DIR;
-const SET_PASSWORD = /https?:\/\/\S+\/set-password\?token=[^\s"\\]+/;
-
-/** The bodies of the messages to `email`, newest first. */
-function mailTo(email) {
-  if (!existsSync(MAIL_DIR)) {
-    throw new Error(
-      `MAIL_CAPTURE_DIR is ${MAIL_DIR}, and there is no such folder or file here. Give the folder where the instance keeps its mail, as this machine sees it.`,
-    );
-  }
-  const fromLog = (file) =>
-    readFileSync(file, "utf8")
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .flatMap((line) => {
-        try {
-          const message = JSON.parse(line);
-          return message.to === email ? [String(message.text ?? message.body ?? "")] : [];
-        } catch {
-          return [];
-        }
-      })
-      .reverse();
-  if (statSync(MAIL_DIR).isFile()) return fromLog(MAIL_DIR);
-  const log = join(MAIL_DIR, "mail.jsonl");
-  const files = readdirSync(MAIL_DIR)
-    .filter((file) => file !== "mail.jsonl")
-    .sort()
-    .reverse()
-    .map((file) => readFileSync(join(MAIL_DIR, file), "utf8"))
-    .filter((text) => text.startsWith(`To: ${email}\n`));
-  return [...files, ...(existsSync(log) ? fromLog(log) : [])];
-}
-
-async function invitationLink(made, email) {
-  if (made.invitation.url) return made.invitation.url;
-  if (!MAIL_DIR) {
-    throw new Error(
-      `The instance emailed the invitation to ${email}. Set MAIL_CAPTURE_DIR to the folder where it keeps its mail, so that the setup can read the link.`,
-    );
-  }
-  for (let i = 0; i < 50; i++) {
-    for (const text of mailTo(email)) {
-      const link = SET_PASSWORD.exec(text);
-      if (link) return link[0];
-    }
-    await new Promise((done) => setTimeout(done, 200));
-  }
-  throw new Error(`No mail to ${email} in ${MAIL_DIR} holds the invitation.`);
-}
-
 /** An end user with a password, through the invitation link as the person would. */
 async function endUser(email, name, groups, attributes) {
   const made = await admin.post(`${T}/end-users`, { email, name });
-  const token = new URL(await invitationLink(made, email)).searchParams.get("token");
+  const token = await invitationToken(made, email);
   await anonymous.post(`${T}/end-user-auth/passwords`, { token, password: PASSWORD });
   for (const group of groups)
     await admin.put(`${T}/end-user-groups/${euGroups[group]}/members/${made.endUser.id}`);
