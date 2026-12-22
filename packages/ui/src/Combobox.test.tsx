@@ -182,7 +182,8 @@ test("Clear while one searches empties the box and ends the search, so the open 
   show();
   fireEvent.change(box(), { target: { value: "Paris" } });
   expect(rows()).toEqual(["Europe/Paris"]);
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  // The open list hides what is around it from a screen reader, not from a press.
+  fireEvent.click(screen.getByLabelText("Clear"));
   expect(box().value).toBe("");
   await waitFor(() => expect(rows()).toEqual(["UTC", "Europe/Berlin"]));
 });
