@@ -152,12 +152,128 @@ describe("a JSON field", () => {
     expect(await sent(act)).toEqual({ extra: { mine: true } });
   });
 
+  test("saved and read back is not called someone else's, whatever its layout or the order of its keys", async () => {
+    const act = saves();
+    const columns = [name, extra];
+    const view = render(edit(columns, { name: "Ann", extra: { a: 1 } }, act));
+    type(/More/, '{"b":[1.0],"a":2}');
+    expect(await sent(act)).toEqual({ extra: { a: 2, b: [1] } });
+    view.rerender(edit(columns, { name: "Ann", extra: { a: 2, b: [1] } }, act));
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+    // Someone else changes it, and this person saves another field.
+    view.rerender(edit(columns, { name: "Ann", extra: { a: 3 } }, act));
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+    type(/Name/, "Bea");
+    act.mockClear();
+    expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  test("written in another layout is no change", async () => {
+    const act = saves();
+    const columns = [name, extra];
+    const view = render(edit(columns, { name: "Ann", extra: { a: 1, b: 2 } }, act));
+    type(/More/, '{"b":2,"a":1}');
+    type(/Name/, "Bea");
+    expect(await sent(act)).toEqual({ name: "Bea" });
+    view.rerender(edit(columns, { name: "Bea", extra: { a: 3 } }, act));
+    expect((screen.getByLabelText(/More/) as HTMLTextAreaElement).value).toContain('"a": 3');
+    // An empty list is a value here too.
+    view.rerender(edit(columns, { name: "Bea", extra: [] }, act));
+    expect((screen.getByLabelText(/More/) as HTMLTextAreaElement).value).toBe("[]");
+  });
+
+  test("of a new record that starts as text is read as JSON", async () => {
+    const act = saves();
+    render(
+      <Form
+        config={{
+          mode: "create",
+          fields: [{ column: "extra", initial: { kind: "value", value: '{"a":1}' } }],
+        }}
+        data={{ record: { shape: "record", columns: [extra], record: null } as never }}
+        size={size}
+        emit={() => {}}
+        building={false}
+        act={act}
+      />,
+    );
+    expect(await sent(act)).toEqual({ extra: { a: 1 } });
+  });
+
   test("nobody typed in takes the new value", () => {
     const act = saves();
     const view = render(edit([extra], { extra: { a: 1 } }, act));
     view.rerender(edit([extra], { extra: { b: 2 } }, act));
     expect((screen.getByLabelText(/More/) as HTMLTextAreaElement).value).toContain('"b": 2');
     expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+});
+
+describe("what is typed in any field", () => {
+  const at = { name: "at", type: "timestamp", label: "Seen" };
+  const notes = { name: "notes", type: "text", label: "Notes", maxLength: 5000 };
+  const fee = { name: "fee", type: "money", label: "Fee" };
+
+  test("is not sent again when another's change comes with the read of its own save", async () => {
+    const act = saves();
+    const columns = [name, notes, extra];
+    const held = { name: "Ann", notes: "a", extra: { a: 1 } };
+    const view = render(edit(columns, held, act));
+    type(/Notes/, "b");
+    type(/More/, '{"a":2}');
+    await sent(act);
+    view.rerender(edit(columns, { ...held, notes: "c", extra: { a: 3 } }, act));
+    expect((screen.getByLabelText(/Notes/) as HTMLTextAreaElement).value).toBe("c");
+    type(/Name/, "Bea");
+    act.mockClear();
+    expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  test("after a save is kept when that save is read back, with nobody else named", async () => {
+    const act = saves();
+    const view = render(edit([notes, extra], { notes: "a", extra: { a: 1 } }, act));
+    type(/Notes/, "b");
+    type(/More/, '{"a":2}');
+    await sent(act);
+    type(/Notes/, "bc");
+    type(/More/, '{"a":2,');
+    view.rerender(edit([notes, extra], { notes: "b", extra: { a: 2 } }, act));
+    expect((screen.getByLabelText(/Notes/) as HTMLTextAreaElement).value).toBe("bc");
+    expect((screen.getByLabelText(/More/) as HTMLTextAreaElement).value).toBe('{"a":2,');
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+    // A change after that is someone else's.
+    view.rerender(edit([notes, extra], { notes: "z", extra: { a: 2 } }, act));
+    expect(screen.getByText(/Notes was changed by someone else/)).toBeTruthy();
+  });
+
+  test("and put back is no change: a time without its seconds, text without its carriage returns", async () => {
+    const act = saves();
+    const seconds = new Date("2026-06-03T09:30:45").toISOString();
+    const held = { name: "Ann", at: seconds, notes: "one\r\ntwo" };
+    render(edit([name, at, notes], held, act));
+    type(/Seen/, "2026-06-04T10:00");
+    type(/Seen/, "2026-06-03T09:30");
+    type(/Notes/, "one");
+    type(/Notes/, "one\ntwo");
+    type(/Name/, "Bea");
+    expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  test("and is the time that someone else saved is no conflict, however it is written", () => {
+    const act = saves();
+    const view = render(edit([at], { at: null }, act));
+    type(/Seen/, "2026-06-04T10:00");
+    const typed = new Date("2026-06-04T10:00").toISOString().replace(".000Z", "Z");
+    view.rerender(edit([at], { at: typed }, act));
+    expect(screen.queryByText(/changed by someone else/)).toBeNull();
+  });
+
+  test("and is not an amount yet is not taken for an untouched field", () => {
+    const act = saves();
+    const view = render(edit([fee], { fee: null }, act));
+    type(/Fee/, "12.345");
+    view.rerender(edit([fee], { fee: 500 }, act));
+    expect(screen.getByText(/Fee was changed by someone else/)).toBeTruthy();
   });
 });
 
