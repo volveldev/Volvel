@@ -1621,6 +1621,7 @@ describe("safety", () => {
   });
 
   test("a new resource at a renamed one's old path is pushed and pulled as itself, a page too (#1078)", async () => {
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
     const save = async (path: string, body: Record<string, unknown>) => {
       const saved = await alice.put(`${ws()}/drafts/${path}`, body);
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);

@@ -1,4 +1,4 @@
-import type { ResourceDraftHistoryTable, Selectable } from "@volvel/db";
+import type { PlatformSchema, Selectable } from "@volvel/db";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
 import { devWorkspace, holdWorkspace, pathTaken, saveDraft } from "./authoring.js";
 import { saveRepositoryDraft } from "./folder-move.js";
@@ -38,7 +38,7 @@ export async function restoreDraft(
   audit: Audit,
   workspace: WorkspaceRef,
   principal: Principal,
-  kept: Selectable<ResourceDraftHistoryTable>,
+  kept: Selectable<PlatformSchema["resource_draft_history"]>,
   options: { renameDashboards?: boolean } = {},
 ) {
   await holdWorkspace(trx, workspace.id);
