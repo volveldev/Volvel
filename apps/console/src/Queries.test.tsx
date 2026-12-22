@@ -632,6 +632,19 @@ describe("one query after another", () => {
     expect(screen.getByText("rows of select 'first'")).toBeTruthy();
   });
 
+  test("a query opened again after New query has its text, not an empty editor", async () => {
+    listed = two;
+    workspaceType = "dev";
+    history.replaceState(null, "", "/?query=reports/first");
+    show(<Queries root={root} link={link} />);
+    await shows("select 'first'");
+    fireEvent.click(screen.getByRole("button", { name: "More for reports/first" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New query" }));
+    await shows("");
+    await openQuery("first");
+    await shows("select 'first'");
+  });
+
   test("leaving the screen with SQL not saved asks first, and a query opened and not changed does not (#1093)", async () => {
     listed = two;
     workspaceType = "dev";

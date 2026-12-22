@@ -1253,6 +1253,26 @@ describe("the canvas by keyboard alone (#159)", () => {
     expect(undo.disabled).toBe(true);
   });
 
+  test("two steps moved one after the other are two Undos (#1089)", async () => {
+    measuredCanvas();
+    await openAt(twoSteps, "first", DRAWER);
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    const places = () => ["start", "first"].map((id) => card(id).style.transform);
+    const before = places();
+    fireEvent.keyDown(card("first"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[1]).not.toBe(before[1]));
+    fireEvent.click(card("start"));
+    await waitFor(() => expect(card("start").classList.contains("selected")).toBe(true));
+    fireEvent.keyDown(card("start"), { key: "ArrowRight", shiftKey: true, bubbles: true });
+    await waitFor(() => expect(places()[0]).not.toBe(before[0]));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()[0]).toBe(before[0]));
+    expect(places()[1]).not.toBe(before[1]);
+    fireEvent.click(undo);
+    await waitFor(() => expect(places()).toEqual(before));
+  });
+
   test("a flow drafted for removal is read: Duplicate, Cut and Paste change nothing, and nothing waits to be saved (#1094)", async () => {
     measuredCanvas();
     deployed = twoSteps;

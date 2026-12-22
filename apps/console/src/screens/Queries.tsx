@@ -388,6 +388,8 @@ export function Queries({
     setTyped({});
   };
   const clearEditor = () => {
+    // Nothing saved is on the screen any more: the query that was can be opened again.
+    shown.current = undefined;
     show({ sql: "", description: "", declared: [] });
     forgetRun();
   };

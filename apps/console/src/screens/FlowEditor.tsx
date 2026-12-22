@@ -2343,7 +2343,7 @@ export function FlowEditor({
                               if (moved.length > 0 && !dragged.current)
                                 history.record(
                                   moved.length === 1 ? "Move a step" : "Move steps",
-                                  "move",
+                                  `move ${moved.map((change) => change.id).join(" ")}`,
                                 );
                               // A drag's last change says it is over, also when it was canceled.
                               else if (moved.some((change) => !change.dragging))
