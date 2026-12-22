@@ -2,11 +2,16 @@ import { configure, fireEvent, render, screen, within } from "@testing-library/r
 import type { ReactElement } from "react";
 import { afterEach } from "vitest";
 import { Providers } from "./ask.tsx";
-import { dropWaitingPreferences } from "./prefs.ts";
+import { dropWaitingPreferences, sendPreferencesAfter } from "./prefs.ts";
 
 // A screen that loads its editor or its lists late is waited for longer than a second: with the
 // whole suite running at once, a few take that long to draw, and that is not a failure.
 configure({ asyncUtilTimeout: 10_000 });
+
+// A setting a screen changes by itself, such as "this list was seen", is not sent while a test runs:
+// a test that took longer than the usual wait found that request where it looked for its own.
+// What is sent, and when, is tested in prefs.test.ts.
+sendPreferencesAfter(60 * 60_000);
 
 // A screen keeps its filters and open item in the address. Each test starts without
 // what the one before left there.

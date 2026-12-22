@@ -554,6 +554,8 @@ test("POLISH-006: Stock has a search that finds an item, a folding Orders to Vet
   // GUESS: the page's search is a text box whose label begins "Search".
   const search = owner.getByRole("textbox", { name: /^Search/ }).first();
   await expect(search).toBeVisible();
+  // The heading is a row too, and is there before the stock is.
+  await expect.poll(() => stock.getByRole("row").count()).toBeGreaterThan(1);
   const before = await stock.getByRole("row").count();
   await search.fill(target);
   await expect(stock).toContainText(target);

@@ -16,7 +16,7 @@ import { useCallback, useSyncExternalStore } from "react";
  */
 
 const LOCAL = "vx-pref:";
-const SEND_AFTER_MS = 400;
+let sendAfterMs = 400;
 
 const listeners = new Set<() => void>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -111,6 +111,15 @@ export function dropWaitingPreferences() {
   waitingValues.clear();
 }
 
+/**
+ * How long a changed setting waits before it is sent. For tests: a screen marks itself as seen when
+ * it draws, and that request otherwise goes out in the middle of a test that takes longer than the
+ * wait, among the requests the test looks at.
+ */
+export function sendPreferencesAfter(ms: number) {
+  sendAfterMs = ms;
+}
+
 function send(key: string, value: unknown, { now = false } = {}) {
   const waiting = pending.get(key);
   if (waiting) clearTimeout(waiting);
@@ -121,7 +130,7 @@ function send(key: string, value: unknown, { now = false } = {}) {
   waitingValues.set(key, value);
   pending.set(
     key,
-    setTimeout(() => deliver(key, value), SEND_AFTER_MS),
+    setTimeout(() => deliver(key, value), sendAfterMs),
   );
   listenForLeaving();
 }
