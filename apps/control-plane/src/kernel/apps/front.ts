@@ -297,6 +297,22 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       .header("referrer-policy", "same-origin")
       .header("cache-control", "no-store")
       .send(body);
+  /** What the portal's sign-in pages answer past their limit: why, what to do in a minute (`then`), and a way back. */
+  const tooManyTries = (
+    reply: FastifyReply,
+    look: PageFrame,
+    then: string,
+    link: { href: string; label: string } | undefined,
+  ) =>
+    html(
+      reply,
+      429,
+      messagePage(look, {
+        title: "Too many tries",
+        text: `The sign-in pages were used too many times from your network in one minute. Wait one minute, then ${then}.`,
+        ...(link ? { link } : {}),
+      }),
+    );
   const plain = (reply: FastifyReply, status: number, text: string) =>
     reply
       .code(status)
@@ -373,14 +389,11 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
           ? `${base}${sub}`
           : undefined;
         const mailed = sub === "/set-password" || sub === "/prove";
-        return html(
+        return tooManyTries(
           reply,
-          429,
-          messagePage(look, {
-            title: "Too many tries",
-            text: `The sign-in pages were used too many times from your network in one minute. Wait one minute, then ${mailed ? "open your link again" : "try again"}.`,
-            ...(again ? { link: { href: again, label: "Try again" } } : {}),
-          }),
+          look,
+          mailed ? "open your link again" : "try again",
+          again ? { href: again, label: "Try again" } : undefined,
         );
       }
     }
@@ -813,7 +826,10 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
 
     if (at.step === "start" && !isPost) {
       if (!(await starts.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        return tooManyTries(reply, look, "sign in again", {
+          href: `${at.base}/sign-in`,
+          label: "Back to sign-in",
+        });
       }
       try {
         const back = safeReturn(at.query.get("return"));
@@ -860,7 +876,10 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       // The provider was given the instance's own address for apps, and answers nowhere else.
       if (place.kind === "domain") return missing();
       if (!(await answers.allow(`${request.ip} ${tenant.id}`))) {
-        return plain(reply, 429, "Too many attempts. Wait a minute and try again.");
+        return tooManyTries(reply, look, "sign in again", {
+          href: `${at.base}/sign-in`,
+          label: "Back to sign-in",
+        });
       }
       try {
         const result = await answer(

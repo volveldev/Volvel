@@ -375,8 +375,11 @@ test("typing a name another value has keeps both, and Add and Remove work (FLW-0
   fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
     target: { value: "one" },
   });
-  expect(saved.at(-1)).toEqual({ one: "1" });
-  expect(screen.getByText(/The name "one" is used twice/)).toBeTruthy();
+  // The draft has both: a map cannot hold one name twice, so the second keeps the name it had.
+  expect(saved.at(-1)).toEqual({ one: "1", two: "2" });
+  expect(screen.getByText(/The name "one" is used twice/).textContent).toContain(
+    'Until then, this value is saved as "two".',
+  );
   fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
     target: { value: "three" },
   });

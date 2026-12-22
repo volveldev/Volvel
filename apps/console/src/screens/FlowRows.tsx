@@ -230,29 +230,50 @@ export function NamedRows({
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** A row, with the name to store it under while the one typed cannot be. */
+interface KeptRow extends NamedRow {
+  kept?: string | undefined;
+}
+
+/**
+ * The name each row is stored under. A map cannot hold a row with no name, or a second row with the
+ * same one: such a row keeps the name it had before it was typed over, or that name with a number
+ * when another row has taken it, so its value is never lost.
+ */
+function storedNames(rows: readonly KeptRow[]): string[] {
+  const own = rows.map(
+    (row, at) =>
+      row.name.trim() !== "" && !rows.some((one, other) => other < at && one.name === row.name),
+  );
+  const used = new Set(rows.filter((_, at) => own[at]).map((row) => row.name));
+  return rows.map((row, at) => {
+    if (own[at]) return row.name;
+    const base = row.kept || "value";
+    let name = base;
+    for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
+    used.add(name);
+    return name;
+  });
+}
+
 /**
  * A name's row list from a stored map, and back: held as rows while edited, so that a name typed
- * on the way to another is not a value lost. Every row the map can hold is stored, a refused name
- * too: its reason is drawn at the row, and a reload shows both again (#934). A map cannot hold a
- * row with no name, or a second row with the same one.
+ * on the way to another is not a value lost. Every row is stored, one with a refused name too: its
+ * reason is drawn at the row, and a reload shows the row again (#934). The last of what it gives is
+ * the name each row is stored under, which differs from the one typed only where a map cannot hold
+ * that.
  */
 export function useMapRows(
   values: Record<string, string>,
   onChange: (values: Record<string, string>) => void,
-): [NamedRow[], (rows: NamedRow[]) => void] {
-  const toRows = (map: Record<string, string>) =>
-    Object.entries(map).map(([name, value]) => ({ name, value }));
-  const toMap = (list: readonly NamedRow[]) =>
-    Object.fromEntries(
-      list
-        .filter(
-          (row, at) =>
-            row.name.trim() !== "" &&
-            !list.some((one, other) => other < at && one.name === row.name),
-        )
-        .map((row) => [row.name, row.value] as const),
-    );
-  const [rows, setRows] = useState<NamedRow[]>(() => toRows(values));
+): [NamedRow[], (rows: NamedRow[]) => void, string[]] {
+  const toRows = (map: Record<string, string>): KeptRow[] =>
+    Object.entries(map).map(([name, value]) => ({ name, value, kept: name }));
+  const toMap = (list: readonly KeptRow[]) => {
+    const names = storedNames(list);
+    return Object.fromEntries(list.map((row, at) => [names[at] as string, row.value] as const));
+  };
+  const [rows, setRows] = useState<KeptRow[]>(() => toRows(values));
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the stored values is news
   useEffect(() => {
     // Values changed from outside, by undo, are the rows shown.
@@ -261,10 +282,15 @@ export function useMapRows(
   }, [values]);
   return [
     rows,
-    (next) => {
-      setRows(next);
+    (next: KeptRow[]) => {
+      const names = storedNames(next);
+      const typed = next.filter((row, at) => row.name !== rows[at]?.name);
+      const renaming = next.length === rows.length && typed.length === 1 ? typed[0] : undefined;
+      // The row being renamed keeps the name it had before the typing, not a part of a word.
+      setRows(next.map((row, at) => (row === renaming ? row : { ...row, kept: names[at] })));
       onChange(toMap(next));
     },
+    storedNames(rows),
   ];
 }
 

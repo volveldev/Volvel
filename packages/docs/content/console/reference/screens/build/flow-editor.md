@@ -214,7 +214,7 @@ A test that would run an expression with a definite type error does not start: "
 
 ### The banner
 
-While a test runs, a banner over the canvas says where it is: "The test run is queued", "The test run is running", "The test run is waiting at *step*" (an approval), "The test run is waiting for a time at *step*", "The test run succeeded in N s", "The test run failed at *step*" with the error, or "The test run was stopped", and which start it began from, "with the sample" or "with the input you gave". Under it, what a test does: "A test runs the steps for real: they can change data and send messages. It does not deploy the flow." Then when it started, **Open the run**, and "The flow changed since this test." after an edit.
+While a test runs, a banner over the canvas says where it is: "The test run is queued", "The test run is running", "The test run is waiting at *step*" (an approval), "The test run is waiting for a time at *step*", "The test run succeeded in N s", "The test run failed at *step*" with the error, or "The test run was stopped", and which start it began from, "with the sample" or "with the input it was given". Under it, what a test does: "A test runs the steps for real: they can change data and send messages. It does not deploy the flow." Then when it started, **Open the run**, and "The flow changed since this test." after an edit.
 
 | Button | What it does |
 | --- | --- |
