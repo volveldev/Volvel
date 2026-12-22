@@ -6,8 +6,9 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { loadCatalog, workspaceSchema } from "./kernel/data/apply.js";
 import { changeMarks, foldAllChanges, foldChanges } from "./kernel/data/marks.js";
-import { interrupted, stopped } from "./kernel/data/model-run.js";
+import { interrupted, stopped, writeKept } from "./kernel/data/model-run.js";
 import {
+  askUnansweredModelRuns,
   cancelPipelineRun,
   checkFreshness,
   runModelJobs,
@@ -583,6 +584,9 @@ describe("a model that fails", () => {
   test.each([
     ["57P01", "terminating connection due to administrator command", /connection .* was lost/],
     ["08006", "", /connection .* was lost/],
+    ["ENOTFOUND", "getaddrinfo ENOTFOUND db", /connection .* was lost/],
+    [undefined, "timeout exceeded when trying to connect", /no free connection/],
+    ["25006", "cannot execute INSERT in a read-only transaction", /takes no writes now/],
     [undefined, "Connection terminated unexpectedly", /connection .* was lost/],
     ["40P01", "deadlock detected", /waiting for each other/],
     ["53100", "could not extend file", /disk is full/],
@@ -715,5 +719,168 @@ describe("a model that was renamed", () => {
       .where("model_path", "=", "up/old")
       .executeTakeFirstOrThrow();
     expect(row.resource_id).toBe(id);
+  });
+});
+
+describe("a write whose answer to its commit was lost", () => {
+  const MODES = {
+    append: { writeMode: "append" },
+    merge: { writeMode: "merge", mergeKey: ["ref"] },
+    history: { writeMode: "history", mergeKey: ["ref"] },
+  };
+
+  /** The next write is kept or rolled back, and then its connection is lost. */
+  async function losingTheAnswer(kept: boolean, work: () => Promise<void>) {
+    const { models: pool } = await t.kernel.data.forTenant(tenant);
+    const begin = pool.transaction;
+    pool.transaction = (() => ({
+      execute: async (write: Any) => {
+        const lost = new Error("Connection terminated unexpectedly");
+        await begin
+          .call(pool)
+          .execute(async (trx: Any) => {
+            await write(trx);
+            if (!kept) throw lost;
+          })
+          .catch((error: unknown) => {
+            if (error !== lost) throw error;
+          });
+        throw lost;
+      },
+    })) as Any;
+    try {
+      await work();
+    } finally {
+      pool.transaction = begin;
+    }
+  }
+
+  /** While it lasts, the tenant's database gives no answer to who asks if a write was kept. */
+  function away() {
+    const data = t.kernel.data;
+    const real = data.forTenant;
+    data.forTenant = (async (id: string) => {
+      const store = await real.call(data, id);
+      const owner = new Proxy(store.owner, {
+        get(on, name) {
+          if (name === "transaction") {
+            throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+          }
+          const value = Reflect.get(on, name, on);
+          return typeof value === "function" ? value.bind(on) : value;
+        },
+      });
+      return Object.assign(Object.create(store), { owner });
+    }) as typeof real;
+    return () => {
+      data.forTenant = real;
+    };
+  }
+
+  const runsOf = (path: string) =>
+    t.db
+      .selectFrom("model_run")
+      .select(["status", "error"])
+      .where("model_path", "=", path)
+      .orderBy("id")
+      .execute();
+  const later = () => new Date(Date.now() + 3_600_000);
+
+  /** A model of its own table with one new row, started by it, whose answer is lost. */
+  async function lost(name: string, more: Record<string, unknown>, kept: boolean) {
+    while ((await step()) > 0);
+    await deploy([
+      manifest("table", `src_${name}`, { columns: { ref: { type: "text" } } }),
+      manifest("model", `ans/${name}`, { sql: `select ref from src_${name}`, ...INPUTS, ...more }),
+    ]);
+    const made = await alice.post(`${ws()}/rows/src_${name}`, { rows: [{ ref: "one" }] });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await foldAllChanges(t.kernel);
+    await losingTheAnswer(kept, async () => {
+      expect(await startChangedModels(t.kernel, later())).toBe(1);
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+    });
+    return `ans/${name}`;
+  }
+
+  test.each(Object.entries(MODES))(
+    "%s: the rows are kept once, and nothing runs until the database has said so",
+    async (mode, more) => {
+      const back = away();
+      let path: string;
+      try {
+        path = await lost(mode, more, true);
+        expect(await runsOf(path)).toMatchObject([
+          { status: "running", error: { code: "asking" } },
+        ]);
+        // Asked again and again: no answer, and no run is started by the change.
+        for (let i = 0; i < 3; i += 1) {
+          await askUnansweredModelRuns(t.kernel);
+          expect(await startChangedModels(t.kernel, later())).toBe(0);
+        }
+        // A person's run waits behind it.
+        await runModels(t.kernel, {
+          workspaceId: dev,
+          models: [path],
+          trigger: { type: "manual" },
+          ...by,
+        });
+        await runModelJobs(t.kernel);
+        await settleModelJobs(t.kernel);
+        expect((await runsOf(path)).map((one) => one.status)).toEqual(["running", "waiting"]);
+      } finally {
+        back();
+      }
+      expect(await rowsOf(path, "ref")).toHaveLength(1);
+      await askUnansweredModelRuns(t.kernel);
+      expect((await runsOf(path))[0]).toMatchObject({
+        status: "succeeded",
+        error: { code: "record_lost" },
+      });
+      await drain();
+      expect((await runsOf(path)).map((one) => one.status)).toEqual(["succeeded", "succeeded"]);
+      // The person's run did what a second run does: only an append adds the row again.
+      expect(await rowsOf(path, "ref")).toHaveLength(mode === "append" ? 2 : 1);
+      await step();
+      expect(await runsOf(path)).toHaveLength(2);
+    },
+  );
+
+  test("append: with the database back at once, it is settled at once, and the row is there once", async () => {
+    const path = await lost("quick", MODES.append, true);
+    expect(await runsOf(path)).toMatchObject([
+      { status: "succeeded", error: { code: "record_lost" } },
+    ]);
+    await step();
+    expect(await runsOf(path)).toHaveLength(1);
+    expect(await rowsOf(path, "ref")).toHaveLength(1);
+  });
+
+  test("append: a write that was not kept says so, and is run again", async () => {
+    const path = await lost("gone", MODES.append, false);
+    const [run] = await runsOf(path);
+    expect(run).toMatchObject({ status: "failed", error: { code: "interrupted" } });
+    expect((run?.error as Any)?.message).toContain("Nothing was written.");
+    await step();
+    expect((await runsOf(path)).map((one) => one.status)).toEqual(["failed", "succeeded"]);
+    expect(await rowsOf(path, "ref")).toHaveLength(1);
+  });
+
+  test("a write that has not ended is waited for, not taken for one that wrote nothing", async () => {
+    const id = randomUUID();
+    const { owner } = await t.kernel.data.forTenant(tenant);
+    const writing = await owner.startTransaction().execute();
+    try {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_model_run:${id}`}, 0))`.execute(
+        writing,
+      );
+      await expect(writeKept(await t.kernel.data.forTenant(tenant), id)).rejects.toMatchObject({
+        code: "55P03",
+      });
+    } finally {
+      await writing.rollback().execute();
+    }
+    expect(await writeKept(await t.kernel.data.forTenant(tenant), id)).toBe(false);
   });
 });

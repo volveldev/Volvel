@@ -11,7 +11,12 @@ import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
-import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
+import {
+  askUnansweredModelRuns,
+  checkFreshness,
+  runModelJobs,
+  startChangedModels,
+} from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
@@ -133,6 +138,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
     ["models", () => runModelJobs(kernel)],
     // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
+    // Runs whose database has not said yet if it kept their rows (decision 0014 §3).
+    ["unanswered model runs", () => askUnansweredModelRuns(kernel)],
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).
     ["landing", landing],

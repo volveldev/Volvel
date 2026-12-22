@@ -22,7 +22,15 @@ import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
-import { plannedWindow, runModel, runReadsOf } from "./data/model-run.js";
+import {
+  ASKING,
+  CONNECTION_LOST,
+  plannedWindow,
+  runModel,
+  runReadsOf,
+  TRY_AGAIN,
+  writeKept,
+} from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, holdKey, takeCanceled } from "./execution/runs.js";
@@ -1450,12 +1458,18 @@ async function runJob(kernel: Kernel, jobId: string, modelRunId: string, session
     Math.max(1000, (kernel.queue.heartbeatSeconds * 1000) / 3),
   );
   beat.unref?.();
-  let finished: { id: string; tenant_id: string; pipeline_run_id: string | null } | undefined;
+  let finished: Awaited<ReturnType<typeof runModel>>;
   try {
     // A landed run's write reads the rows its worker landed (decision 0016 §5).
     finished = await runModel(kernel, modelRunId, session ? { session } : undefined);
   } finally {
     clearInterval(beat);
+  }
+  if (finished.status === "running" && finished.error?.code === ASKING.code) {
+    // The record keeps the question now, not the job: it is asked here, then by a step of its own.
+    await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
+    await finishLostModelRun(kernel, modelRunId);
+    return;
   }
   // The run's record says how it ended now: what the write left beside the table is not needed.
   await forgetWrite(kernel, finished).catch(() => undefined);
@@ -1508,17 +1522,23 @@ export async function finishLostModelRun(kernel: Kernel, modelRunId: string): Pr
     .executeTakeFirst();
   if (!run || ENDED.includes(run.status)) return;
   let kept = false;
+  const asked = run.error?.code === ASKING.code;
   try {
     const store = await kernel.data.forTenant(run.tenant_id);
-    kept = !!(await store.owner
-      .selectFrom("data_model_write")
-      .select("model_run_id")
-      .where("model_run_id", "=", modelRunId)
-      .executeTakeFirst());
+    kept = await writeKept(store, modelRunId);
   } catch (error) {
-    kernel.log.warn({ err: error }, "whether a lost model run wrote could not be read");
+    // Never guessed: a run said to have written nothing would be run again, and add its rows twice.
+    kernel.log.warn({ err: error, modelRun: modelRunId }, "if a model run wrote is not known yet");
+    if (asked) return;
+    await kernel.db
+      .updateTable("model_run")
+      .set({ status: "running", backend_pid: null, error: JSON.stringify(ASKING) })
+      .where("id", "=", modelRunId)
+      .where("status", "not in", [...ENDED])
+      .execute();
+    return;
   }
-  await kernel.db
+  const ended = await kernel.db
     .updateTable("model_run")
     .set({
       status: kept ? "succeeded" : "failed",
@@ -1529,20 +1549,44 @@ export async function finishLostModelRun(kernel: Kernel, modelRunId: string): Pr
           ? {
               code: "record_lost",
               message:
-                "Its rows were written and kept, but the replica running it stopped before it recorded how many.",
+                "Its rows were written and kept, but Volvel lost its connection, or stopped, before it recorded how many.",
             }
-          : {
-              code: "lost",
-              message:
-                "The replica running it stopped, or stopped answering, before it ended. Nothing was written. Run it again.",
-            },
+          : asked
+            ? {
+                code: "interrupted",
+                message: `${CONNECTION_LOST} Nothing was written. ${TRY_AGAIN}`,
+              }
+            : {
+                code: "lost",
+                message:
+                  "The replica running it stopped, or stopped answering, before it ended. Nothing was written. Run it again.",
+              },
       ),
     })
     .where("id", "=", modelRunId)
     .where("status", "not in", [...ENDED])
-    .execute();
+    .returning("id")
+    .executeTakeFirst();
+  // Another replica ended it.
+  if (!ended) return;
   await forgetWrite(kernel, run).catch(() => undefined);
   await afterModelRun(kernel, run);
+}
+
+/**
+ * The background step `unanswered model runs`: asks again, for each run whose commit was not
+ * answered, whether its rows are there. The record holds the question, so it outlives this process.
+ */
+export async function askUnansweredModelRuns(kernel: Kernel): Promise<void> {
+  const open = await kernel.db
+    .selectFrom("model_run")
+    .select("id")
+    .where("status", "in", GOING)
+    .where(sql`error->>'code'`, "=", ASKING.code)
+    .orderBy("id")
+    .limit(100)
+    .execute();
+  for (const one of open) await finishLostModelRun(kernel, one.id);
 }
 
 async function forgetWrite(kernel: Kernel, run: { id: string; tenant_id: string }) {

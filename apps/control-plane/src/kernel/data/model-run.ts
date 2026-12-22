@@ -1,6 +1,8 @@
 import {
   CompiledQuery,
   type DataStore,
+  isDatabaseAway,
+  isPoolTimeout,
   type LandingColumn,
   type ModelRunReads,
   type ModelRunStatus,
@@ -251,6 +253,24 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
     });
     outcome = { status: "succeeded", written, tests: written.tests };
   } catch (error) {
+    if (prepared?.committing && commitUnknown(error)) {
+      // The rows may be there. The run goes on until its database has said (`finishLostModelRun`),
+      // so no other run of the model writes meanwhile. What it staged is kept as long.
+      kernel.log.warn({ err: error, modelRun: runId }, "a model run lost the answer to its commit");
+      const { ran } = prepared;
+      return kernel.db
+        .updateTable("model_run")
+        .set({
+          backend_pid: null,
+          error: JSON.stringify(ASKING),
+          ...(ran ? { statement: ran.statement, write_mode: ran.mode, window_by: ran.by } : {}),
+          ...(ran ? { window_from: ran.from } : {}),
+          ...(ran?.to !== undefined ? { window_to: ran.to } : {}),
+        })
+        .where("id", "=", runId)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+    }
     const known = error instanceof RunStopped ? error : interrupted(error);
     if (known) {
       if (known !== error)
@@ -456,6 +476,8 @@ interface Partitioned {
 interface Prepared {
   /** The model run, named in the write's own transaction (decision 0014 §3). */
   runId: string;
+  /** Set once every statement of the write is done: only the commit is left. */
+  committing?: boolean;
   /** How it reads and writes, as the definition it runs says (#625), kept on the run. */
   reads: ModelRunReads;
   workspaceId: string;
@@ -1588,6 +1610,8 @@ async function write(
         set_config('TimeZone', 'UTC', true),
         set_config('search_path', 'pg_catalog', true)`.execute(trx);
       await onBackend(pid.rows[0]?.pid as number);
+      // Held to the end of the write, so that whoever asks if it was kept waits for its commit.
+      await sql`select pg_advisory_xact_lock(${writeLock(plan.runId)})`.execute(trx);
       // Two runs of one model never write at once (decision 0012 §3): the runner keeps them
       // apart (#401), and this holds whatever it does.
       const locked = await sql<{ ok: boolean }>`
@@ -1801,6 +1825,7 @@ async function write(
         }
         ran.whole = !windowed && plan.mode === "replace";
       }
+      plan.committing = true;
       return {
         given,
         inserted,
@@ -1815,6 +1840,46 @@ async function write(
     if (error instanceof RunStopped) throw error;
     throw stopped(error, timeoutMs, kernel.config.limits.modelTempFileLimitMb);
   }
+}
+
+/** What a run says while its database has not answered whether it kept the rows (`RunError`). */
+export const ASKING = {
+  code: "asking",
+  message:
+    "The connection to the database was lost while the rows were being saved. Volvel does not know yet if they were saved. It asks the database again and again until it answers. Until then, this model does not run again.",
+};
+
+/** Whether an error of a commit leaves open if the write was kept: any that is no refusal. */
+function commitUnknown(error: unknown): boolean {
+  if (error instanceof RunStopped) return false;
+  const { code } = (error ?? {}) as { code?: string };
+  // `statement_completion_unknown`, or no answer of Postgres's at all.
+  return isDatabaseAway(error) || code === "40003" || !/^[0-9A-Z]{5}$/.test(code ?? "");
+}
+
+const writeLock = (runId: string) => sql`hashtextextended(${`vx_model_run:${runId}`}, 0)`;
+
+/**
+ * Whether a model run's write was kept, as its own database says: the write's transaction names the
+ * run beside the rows (decision 0014 §3). It waits for a write that is still going. Throws when the
+ * database gives no answer to rely on: it is away, the write has not ended, or it is a standby,
+ * which may not have the last commits yet.
+ */
+export async function writeKept(store: DataStore, runId: string): Promise<boolean> {
+  return store.owner.transaction().execute(async (trx) => {
+    const { rows } = await sql<{ standby: boolean }>`
+      select pg_is_in_recovery() as standby, set_config('lock_timeout', '2000', true)
+    `.execute(trx);
+    if (rows[0]?.standby)
+      throw new Error("The database is a standby: it may lack the last writes.");
+    await sql`select pg_advisory_xact_lock(${writeLock(runId)})`.execute(trx);
+    const kept = await trx
+      .selectFrom("data_model_write")
+      .select("model_run_id")
+      .where("model_run_id", "=", runId)
+      .executeTakeFirst();
+    return !!kept;
+  });
 }
 
 /** A Postgres error that ended a run, in words for a person. */
@@ -1864,42 +1929,41 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
   return error;
 }
 
+/** What a run that says nothing about its model tells a person to do. */
+export const TRY_AGAIN =
+  "Run it again. If the model runs when its inputs change, Volvel tries it again by itself.";
+export const CONNECTION_LOST =
+  "The connection to the database was lost while the model ran. This happens, for example, when the database restarts.";
+
 /**
- * A run that the database ended for a reason of its own, in words for a person: its connection was
- * lost (class 08, 57P, or the socket itself), it lost to other work (40), or the database had no
+ * A run that the database ended for a reason of its own before its rows were saved, in words for a
+ * person: the database was away (`isDatabaseAway`), it lost to other work (40), or the database had no
  * room (53). It says nothing about the model, so the change it was started for is tried again
  * (`NOT_TRIED`). Undefined for any other error.
  */
 export function interrupted(error: unknown): RunStopped | undefined {
-  const { code = "", message = "" } = (error ?? {}) as { code?: string; message?: string };
-  const said = interruptedWords(String(code), String(message));
+  const said = interruptedWords(error);
   if (!said) return undefined;
-  return new RunStopped(
-    "failed",
-    "interrupted",
-    `${said} Run it again. If the model runs when its inputs change, Volvel tries it again by itself.`,
-  );
+  return new RunStopped("failed", "interrupted", `${said} Nothing was written. ${TRY_AGAIN}`);
 }
 
-function interruptedWords(code: string, message: string): string | undefined {
-  if (
-    /^(08|57P)/.test(code) ||
-    ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT"].includes(code) ||
-    /^(Connection terminated|Client has encountered a connection error)/.test(message)
-  ) {
-    return "The connection to the database was lost while the model ran. This happens, for example, when the database restarts.";
+function interruptedWords(error: unknown): string | undefined {
+  const { code = "" } = (error ?? {}) as { code?: string };
+  if (code === "53300" || isPoolTimeout(error)) {
+    return "The database had no free connection for the run.";
   }
+  if (code === "25006") {
+    return "The database takes no writes now. This happens, for example, while another server takes over from it.";
+  }
+  if (isDatabaseAway(error)) return CONNECTION_LOST;
   if (/^40/.test(code)) {
-    return "The database stopped the run, because it and other work were waiting for each other. Nothing was written.";
+    return "The database stopped the run, because it and other work were waiting for each other.";
   }
   if (code === "53100") {
-    return "The database's disk is full, so the rows could not be saved. Nothing was written. Ask the operator to make room on the disk.";
+    return "The database's disk is full, so the rows could not be saved. Ask the operator to make room on the disk.";
   }
-  if (code === "53200") return "The database had no memory left for the run. Nothing was written.";
-  if (code === "53300") {
-    return "The database had no free connection for the run. Nothing was written.";
-  }
-  if (/^53/.test(code)) return "The database reached one of its limits. Nothing was written.";
+  if (code === "53200") return "The database had no memory left for the run.";
+  if (/^53/.test(code)) return "The database reached one of its limits.";
   return undefined;
 }
 
