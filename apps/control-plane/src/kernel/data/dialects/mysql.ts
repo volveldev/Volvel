@@ -131,6 +131,12 @@ export const mysqlDialect: RowDialect = {
       to: sql`(cast(${wall} as datetime(6)) + interval 1000 microsecond)`,
     };
   },
+  number: (text) => {
+    const found = /^-?\d+(?:\.(\d+))?$/.exec(text);
+    // One written with an exponent is a double's own text, and compared as a double is right.
+    if (!found || text.length > 64) return sql`${text}`;
+    return sql`cast(${text} as decimal(65, ${sql.lit(Math.min(found[1]?.length ?? 0, 30))}))`;
+  },
   bucket,
   groupBy: (groups) => sql.join(groups.map((group) => sql.raw(String(group.position)))),
   count: () => sql`count(*)`,

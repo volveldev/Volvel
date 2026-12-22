@@ -803,6 +803,38 @@ export interface FindQuery {
   after?: unknown[];
 }
 
+/** A number, a day and a time as a database writes one the API gives as text (`fromDatabase`). */
+const NUMBER_TEXT = /^(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|NaN|-?Infinity)$/i;
+const DAY_TEXT = /^(?:-?infinity|\d{4,7}-\d{2}-\d{2}(?: BC)?)$/;
+const TIME_TEXT =
+  /^(?:-?infinity|\d{4,7}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-][\d:]+)?(?: BC)?)$/;
+
+/**
+ * What the last row of a page held in the sorted column, as the next page compares it. A cursor
+ * carries what the row was given as, and that is not all a write may hold: a list's value it no
+ * longer offers, a number a double cannot hold, a time to the microsecond, `infinity`.
+ */
+function sortedAfter(dialect: RowDialect, meta: ColumnMeta, raw: unknown): unknown {
+  if (typeof raw === "string") {
+    if (meta.type === "timestamp") {
+      if (Number.isNaN(Date.parse(raw)) && !TIME_TEXT.test(raw)) throw new Invalid("a time");
+      return dialect.time(raw).from;
+    }
+    if (meta.type === "date" && DAY_TEXT.test(raw)) return raw;
+    if (meta.type === "integer" || meta.type === "number") {
+      if (!NUMBER_TEXT.test(raw)) throw new Invalid("a number");
+      return dialect.number(raw);
+    }
+  }
+  if (meta.type === "enum") return toDatabase({ ...meta, type: "text" }, raw);
+  if (meta.type === "enum_list") {
+    if (!Array.isArray(raw) || !raw.every((one) => typeof one === "string"))
+      throw new Invalid("a list");
+    return raw;
+  }
+  return toDatabase(meta, raw);
+}
+
 /**
  * Whether a page can start after a row rather than after a count of rows:
  * the table has a key, and is sorted by one column at most.
@@ -828,23 +860,25 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
       descending,
     };
   });
+  // The column itself, by its table: a bare name in `order by` is the select list's, where a day or
+  // an enum is text, and the next page compares the column.
+  const own = (physical: string) => sql`${sql.id(target.table, physical)}`;
   const order = sorted.map(({ meta, descending }) =>
-    dialect.order(sql.ref(meta.physicalName), descending),
+    dialect.order(own(meta.physicalName), descending),
   );
   // The key breaks ties, so paging never repeats or skips a row.
-  // A database that takes a bare name for the select list's (SQL Server) orders by its own term,
-  // and once: it refuses a column named twice.
+  // SQL Server orders by a term of its own, and once: it refuses a column named twice.
   if (target.key) {
-    if (!dialect.ordersByExpression) order.push(sql`${sql.ref(target.key)} asc`);
+    if (!dialect.ordersByExpression) order.push(sql`${own(target.key)} asc`);
     else if (!sorted.some(({ meta }) => meta.physicalName === target.key))
-      order.push(dialect.order(sql.ref(target.key), false));
+      order.push(dialect.order(own(target.key), false));
   } else {
     // With no key, every column breaks the tie, so the same rows come in the same order each time
     // (a page by count would otherwise repeat or skip rows). A type with no order of its own is ordered as text.
     const named = new Set(sorted.map(({ meta }) => meta.physicalName));
     for (const meta of target.columns) {
       if (named.has(meta.physicalName)) continue;
-      const ref = sql.ref(meta.physicalName);
+      const ref = own(meta.physicalName);
       const orderable = [
         "text",
         "integer",
@@ -881,20 +915,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
       const raw = query.after[0];
       const value = (() => {
         try {
-          // A time is carried as the database wrote it, to the microsecond: a cursor in
-          // milliseconds would put the next page before the rows it should follow.
-          if (by.meta.type === "timestamp" && typeof raw === "string") {
-            if (Number.isNaN(Date.parse(raw))) throw new Invalid("a time");
-            return dialect.time(raw).from;
-          }
-          // The cursor holds what the last row held, and a list may no longer offer it.
-          if (by.meta.type === "enum") return toDatabase({ ...by.meta, type: "text" }, raw);
-          if (by.meta.type === "enum_list") {
-            if (!Array.isArray(raw) || !raw.every((one) => typeof one === "string"))
-              throw new Invalid("a list");
-            return raw as string[];
-          }
-          return toDatabase(by.meta, raw);
+          return sortedAfter(dialect, by.meta, raw);
         } catch {
           throw invalid();
         }
@@ -1213,6 +1234,16 @@ export function isKey(target: RowTarget, id: string): boolean {
   }
 }
 
+/**
+ * A row's key as every read gives it: an ID in small letters, a whole number with no zeros before
+ * it. The database takes either, so a key that is compared with one it gave back is this one.
+ */
+export function givenKey(target: RowTarget, id: string): string {
+  if (!isKey(target, id)) return id;
+  const { type } = keyColumn(target);
+  return type === "uuid" ? id.toLowerCase() : type === "integer" ? String(BigInt(id)) : id;
+}
+
 export async function getRow(db: AnyDb, target: RowTarget, id: string): Promise<Row> {
   const dialect = dialectOf(target);
   const result = await sql<Row>`
@@ -1344,17 +1375,18 @@ export async function deleteRow(db: AnyDb, target: RowTarget, id: string): Promi
 /**
  * Deletes several rows by key, in one statement. A key that names no row the
  * caller may see is reported missing, not an error, so a list that changed
- * underneath does not stop the rest.
+ * underneath does not stop the rest. The answer names each row by the key a read gives it.
  */
 export async function deleteRows(
   db: AnyDb,
   target: RowTarget,
-  ids: string[],
+  asked: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
   refuseDerived(target);
   const writer = writerOf(target);
   // A table with no single key names no row to delete.
   keyColumn(target);
+  const ids = asked.map((id) => givenKey(target, id));
   // A key that cannot be one names no row: it is missing, and does not stop the others.
   const keys = ids.filter((id) => isKey(target, id));
   const removed =

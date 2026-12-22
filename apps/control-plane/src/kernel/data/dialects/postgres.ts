@@ -189,6 +189,7 @@ export const postgresDialect: RowDialect = {
     from: sql`${value}::timestamptz`,
     to: sql`(${value}::timestamptz + interval '1 millisecond')`,
   }),
+  number: (text) => sql`${text}`,
   // Buckets begin at midnight UTC, so the answer does not depend on who is asking.
   bucket: (unit, ref, type) =>
     type === "timestamp"
