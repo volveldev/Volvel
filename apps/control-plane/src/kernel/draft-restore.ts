@@ -26,6 +26,22 @@ export async function pathNowOf(
   return ((await find("resource_draft")) ?? (await find("resource")))?.path;
 }
 
+/** The key of what is at a path now: of its draft, else of what is deployed there. */
+export async function keyAt(
+  db: Db | Trx,
+  workspaceId: string,
+  path: string,
+): Promise<string | undefined> {
+  const find = (table: "resource_draft" | "resource") =>
+    db
+      .selectFrom(table)
+      .select("key")
+      .where("workspace_id", "=", workspaceId)
+      .where("path", "=", path)
+      .executeTakeFirst();
+  return ((await find("resource_draft")) ?? (await find("resource")))?.key;
+}
+
 /**
  * Makes a version from a draft's history the draft again, as it was (#1080): of the same resource,
  * at the path it had, so that a rename is a rename again; and still the repository's when it was a

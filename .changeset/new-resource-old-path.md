@@ -14,3 +14,6 @@
   restored it from **History**, it came back as a new resource, and a deploy made a second copy.
   Now it renames the same resource again. When another resource has that path by then, Volvel says
   so and changes nothing.
+- **History shows the saves of one resource only.** It lists the saves of the resource that is at
+  the path now, also from before a rename. A save from another path says which path it had. Before,
+  it listed every save made at that path, and those can be of another resource.

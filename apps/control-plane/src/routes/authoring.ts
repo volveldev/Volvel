@@ -29,7 +29,7 @@ import {
 import { dashboardsNaming } from "../kernel/dashboard-queries.js";
 import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
-import { pathNowOf, restoreDraft } from "../kernel/draft-restore.js";
+import { keyAt, pathNowOf, restoreDraft } from "../kernel/draft-restore.js";
 import {
   enterDrafts,
   fitsHeldAt,
@@ -1100,7 +1100,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Earlier versions of a draft, newest first",
           description:
             "What each save replaced, and each draft that was deleted. The newest thirty " +
-            "are kept. Needs what reading the draft needs.",
+            "are kept. They are of the resource that is at the path now, also from when it had " +
+            "another path. Needs what reading the draft needs.",
           tags: ["authoring"],
           params: PathParams,
           response: {
@@ -1108,6 +1109,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               items: Type.Array(
                 Type.Object({
                   id: Id,
+                  path: Type.String({ description: "The path it had then." }),
                   kind: Type.String(),
                   revision: Type.Integer(),
                   deleted: Type.Boolean(),
@@ -1126,16 +1128,20 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { workspace, full, held } = await enter(ctx, params, "resource:read");
         const path = pathOf(params);
         if (!full && !(await screenAt(workspace, path, held))) throw forbidden("resource:read");
+        // By key, as every draft is found: another resource may have had this path before. At a path
+        // where nothing is now, what was kept there is all there is to go by.
+        const key = await keyAt(db, workspace.id, path);
         const rows = await db
           .selectFrom("resource_draft_history")
           .selectAll()
           .where("workspace_id", "=", workspace.id)
-          .where("path", "=", path)
+          .where(key === undefined ? "path" : "key", "=", key ?? path)
           .orderBy("kept_at", "desc")
           .execute();
         return {
           items: rows.map((row) => ({
             id: row.id,
+            path: row.path,
             kind: row.kind,
             revision: row.revision,
             deleted: row.deleted,

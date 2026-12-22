@@ -493,6 +493,31 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
     expect((await drafts(id)).map((draft) => [draft.path, draft.key])).toEqual([["uno", "uno"]]);
   });
 
+  test("the history of a resource is its own, wherever it was, and not of what had its path", async () => {
+    const id = await space();
+    await save(id, "one", variable("1"));
+    await deployed(id);
+    const renamed = await save(id, "one", { ...variable("2"), path: "uno" });
+    await save(id, "uno", { ...variable("3"), revision: renamed.revision });
+    await deployed(id);
+    const made = await save(id, "one", { ...variable("new"), create: true });
+    await save(id, "one", { ...variable("newer"), revision: made.revision });
+    const listed = async (path: string) =>
+      (await alice.get(`${ws(id)}/draft-history/${path}`)).body.items.map((item: Any) => [
+        item.path,
+        item.body.default,
+      ]);
+    expect(await listed("one")).toEqual([["one", "new"]]);
+    expect(await listed("uno")).toEqual([["uno", "2"]]);
+    // A rename that was deleted is found again from where the resource is.
+    await save(id, "uno", { ...variable("3"), path: "eins" });
+    expect((await alice.delete(`${ws(id)}/drafts/eins`)).status).toBe(204);
+    expect(await listed("uno")).toEqual([
+      ["eins", "3"],
+      ["uno", "2"],
+    ]);
+  });
+
   test("a new draft, a deletion and an earlier save come back as they were", async () => {
     const id = await space();
     await save(id, "gone", variable("1"));
