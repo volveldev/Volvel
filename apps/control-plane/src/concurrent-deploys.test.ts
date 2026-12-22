@@ -1,7 +1,16 @@
 import { sql } from "@volvel/db";
 import { bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { mutate } from "./kernel/audit.js";
+import {
+  prepareBundle,
+  recordBundle,
+  removeOldPreviews,
+  storeBundle,
+} from "./kernel/execution/bundles.js";
+import type { WorkspaceRef } from "./kernel/http.js";
 import { lockWorkspace } from "./kernel/workspace-lock.js";
+import type { MemoryObjectStore } from "./storage.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -149,6 +158,12 @@ const uploaded = async (id: string, value: string) => {
   return answer.body.id as string;
 };
 
+/** The bundles' texts in the object store. */
+const texts = (id: string) =>
+  [...(t.app.kernel.storage as MemoryObjectStore).objects.keys()]
+    .filter((key) => key.startsWith(`bundles/${tenant}/${id}/`))
+    .sort();
+
 describe("two deploys at the same time", () => {
   test("of different drafts both take effect", async () => {
     const id = await space();
@@ -213,6 +228,102 @@ describe("two deploys at the same time", () => {
     });
     expect((await Promise.all(both)).map((one) => one.status)).toEqual([201, 201]);
     expect(await live(id)).toEqual({ code: "2", one: "1" });
+  });
+
+  test("a deploy beside a roll back starts from the version that was put back", async () => {
+    const id = await space();
+    await save(id, "base", variable("0"));
+    const first = await deployed(id);
+    await save(id, "base", variable("later"));
+    await deployed(id);
+    await save(id, "one", variable("1"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [alice.post(`${ws(id)}/deployments`, { bundleId: first.bundleId })];
+      await waits(1);
+      both.push(deploy(id));
+      await waits(2);
+    });
+    expect((await Promise.all(both)).map((one) => one.status)).toEqual([201, 201]);
+    expect(await live(id)).toEqual({ base: "0", one: "1" });
+  });
+
+  test("a bundle that was made again leaves no text that nothing names", async () => {
+    const id = await space();
+    await save(id, "base", variable("0"));
+    await deployed(id);
+    await save(id, "one", variable("1"));
+    await save(id, "two", variable("2"));
+    let both: ReturnType<typeof deploy>[] = [];
+    await holding(id, "update", async () => {
+      both = [deploy(id, ["one"]), deploy(id, ["two"])];
+      await waits(2);
+    });
+    expect((await Promise.all(both)).map((one) => one.status)).toEqual([201, 201]);
+    const named = await t.db
+      .selectFrom("bundle")
+      .select("storage_key")
+      .where("workspace_id", "=", id)
+      .execute();
+    expect(texts(id)).toEqual(named.map((row) => row.storage_key).sort());
+  });
+});
+
+describe("a bundle that the workspace had as an old preview", () => {
+  const unsigned = (value: string) => ({
+    formatVersion: 4 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests: [variable(value)].map((one) => ({ ...one, path: "one", ownership: "ui" as const })),
+    code: "",
+    assets: [],
+  });
+  const previewed = async (id: string) => {
+    const bundle = { ...unsigned(id), digest: bundleDigest(unsigned(id)) };
+    const workspace = (await t.db
+      .selectFrom("workspace")
+      .select(["id", "tenant_id as tenantId", "slug", "type"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow()) as unknown as WorkspaceRef;
+    const principal = { type: "system" as const, id: null } as never;
+    const inOne = <T>(work: Parameters<typeof mutate<T>>[2]) =>
+      mutate<T>(t.db, { principal } as never, work);
+    const preview = await inOne((trx, audit) =>
+      storeBundle(t.kernel, trx, audit, workspace, principal, bundle, "preview"),
+    );
+    return { bundle, workspace, principal, inOne, preview: preview.bundle };
+  };
+
+  test("swept after the bundle was prepared, its text is kept again", async () => {
+    const id = await space();
+    const { bundle, workspace, principal, inOne, preview } = await previewed(id);
+    const recorded = await inOne(async (trx, audit) => {
+      const prepared = await prepareBundle(t.kernel, trx, workspace, bundle, "compose");
+      expect(await removeOldPreviews(t.kernel, 0)).toBeGreaterThanOrEqual(1);
+      return await recordBundle(t.kernel, trx, audit, workspace, principal, prepared);
+    });
+    expect([recorded.created, recorded.bundle.id === preview.id]).toEqual([true, false]);
+    expect(texts(id)).toEqual([recorded.bundle.storage_key]);
+  });
+
+  test("deployed while the sweep runs, it keeps its row and its text", async () => {
+    const id = await space();
+    const { bundle, workspace, principal, inOne, preview } = await previewed(id);
+    let sweep: ReturnType<typeof removeOldPreviews> | undefined;
+    await inOne(async (trx, audit) => {
+      await storeBundle(t.kernel, trx, audit, workspace, principal, bundle, "compose");
+      // It lists the bundle as the preview it still is for everyone else, and waits for it.
+      sweep = removeOldPreviews(t.kernel, 0);
+      await waits(1);
+    });
+    await sweep;
+    expect(texts(id)).toEqual([preview.storage_key]);
+    const row = await t.db
+      .selectFrom("bundle")
+      .select("origin")
+      .where("id", "=", preview.id)
+      .executeTakeFirst();
+    expect(row?.origin).toBe("compose");
   });
 });
 

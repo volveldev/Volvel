@@ -37,6 +37,7 @@ import {
 } from "./dashboard-queries.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import {
+  dropPrepared,
   loadUpgradedBundle,
   type PreparedBundle,
   prepareBundle,
@@ -489,13 +490,17 @@ const MADE_FREE = 3;
  * (#1076). After a few times it is made with the workspace held, so that it ends.
  *
  * `make` changes nothing in the database but what a savepoint takes back. `still` says whether
- * what it read beside what runs, such as the drafts, still holds.
+ * what it read beside what runs, such as the drafts, still holds. `drop` removes what a try that
+ * is given up left outside the database.
  */
 async function onWhatRuns<T>(
   trx: Trx,
   workspaceId: string,
   make: () => Promise<T>,
-  still: (made: T) => Promise<boolean> = async () => true,
+  {
+    still = async () => true,
+    drop,
+  }: { still?: (made: T) => Promise<boolean>; drop: (made: T) => Promise<void> },
 ): Promise<T> {
   for (let tried = 1; tried <= MADE_FREE; tried += 1) {
     await sql`savepoint made_free`.execute(trx);
@@ -504,6 +509,7 @@ async function onWhatRuns<T>(
       const made = await make();
       await lockWorkspace(trx, workspaceId);
       if ((await whatRuns(trx, workspaceId)) === ran && (await still(made))) return made;
+      await drop(made);
     } catch (error) {
       // Read halfway through another deploy, it may be wrong for that alone.
       if (!(error instanceof HttpError)) throw error;
@@ -1368,7 +1374,10 @@ export async function deployConsoleManaged(
   }
   const prepared = await prepareBundle(kernel, trx, workspace, bundle, "compose");
   await lockWorkspace(trx, workspace.id);
-  if ((await whatRuns(trx, workspace.id)) !== ran) throw new RunsAnother();
+  if ((await whatRuns(trx, workspace.id)) !== ran) {
+    await dropPrepared(kernel, prepared);
+    throw new RunsAnother();
+  }
   const stored = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
   return deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
     message,
@@ -1399,7 +1408,10 @@ export async function deployDrafts(
       const prepared = await prepareBundle(kernel, trx, workspace, bundle, "compose");
       return { ...composed, prepared };
     },
-    (composed) => draftsStand(trx, workspace.id, composed.drafts),
+    {
+      still: (composed) => draftsStand(trx, workspace.id, composed.drafts),
+      drop: (composed) => dropPrepared(kernel, composed.prepared),
+    },
   );
   const stored = await recordBundle(kernel, trx, audit, workspace, principal, prepared);
   const result = await deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
@@ -1471,7 +1483,13 @@ export async function keepConsoleManaged(
   const compose = () => withConsoleManaged(kernel, trx, workspace, uploaded, origin);
   // A preview's bundle activates nothing, so there is nothing that it could undo.
   const prepared =
-    origin === "preview" ? await compose() : await onWhatRuns(trx, workspace.id, compose);
+    origin === "preview"
+      ? await compose()
+      : await onWhatRuns(trx, workspace.id, compose, {
+          drop: async (made) => {
+            if (made) await dropPrepared(kernel, made);
+          },
+        });
   if (!prepared) return bundleId;
   return (await recordBundle(kernel, trx, audit, workspace, principal, prepared)).bundle.id;
 }
