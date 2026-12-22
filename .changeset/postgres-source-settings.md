@@ -1,0 +1,14 @@
+---
+"@volvel/sdk": patch
+---
+
+### For tenant developers
+
+- **A PostgreSQL source that writes dates in another style is read correctly.** A PostgreSQL server has a setting for how it writes dates, `DateStyle`. When it was `SQL` or `German`, an extract stopped with "date/time field value out of range", and times were empty on the data source's page. The extract wrote no wrong date, so no table needs a full refresh for this.
+- **Decimal numbers from an old PostgreSQL source keep all their digits.** PostgreSQL before version 12 rounds `real` and `double precision` numbers when it writes them. For example, `1234567` in a `real` column became `1234570`. A newer server does the same if its setting `extra_float_digits` is 0 or less.
+  The tables you already have keep the rounded numbers until their rows are copied again. To find out if your source is one of them, run `SELECT version()` and `SHOW extra_float_digits` on it. If the version is below 12, or the setting is 0 or less, look for `real` and `double precision` columns in your extracts of this source. For each such extract that reads only new rows, run a full refresh: `volvel run <model> --full-refresh`. An extract that replaces or merges the whole table corrects it at its next run.
+
+### For operators
+
+- **The instance can read a PostgreSQL source behind a connection pooler such as PgBouncer.** Before, the pooler refused the instance's connection, because the connection asked for settings as it started. The pooler must give each connection its own server connection (`pool_mode = session`). Extracts by a worker also work with `pool_mode = transaction`.
+- **Update the workers that you host yourself, too.** The corrections for dates and numbers are also in the worker.
