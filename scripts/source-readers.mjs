@@ -97,6 +97,7 @@ export const ALWAYS = [
   // A module they import reads the repository's files.
   "packages/docs/src/sdk.test.ts",
   "scripts/browser-groups.test.mjs",
+  "scripts/fix-test.test.mjs",
   "scripts/load/observe.test.mjs",
   "scripts/load/run.test.mjs",
   "scripts/quarantine.test.mjs",
@@ -218,6 +219,7 @@ export const WHEN = {
  *   - `name.test.ts` reads every tracked file, for the company's name.
  *   - `console-session.test.ts` and `security-policy.test.mjs` read SECURITY.md.
  *   - `generators.test.ts` reads CHANGELOG.md.
+ *   - `fix-test.test.mjs` reads the bug report's form and the pull request template.
  * A new reader of those paths is added here, or it is the one that missed it (#337).
  */
 export const DOCS_ONLY = {
@@ -225,6 +227,10 @@ export const DOCS_ONLY = {
   "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
   "scripts/security-policy.test.mjs": ["SECURITY.md"],
   "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
+  "scripts/fix-test.test.mjs": [
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+  ],
 };
 export const DOCS_ONLY_BUILT = new Set([
   "apps/control-plane/src/console-session.test.ts",

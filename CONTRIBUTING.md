@@ -26,6 +26,21 @@ pnpm check:migrations
 pnpm check:licenses
 ```
 
+**A fix comes with a test that failed before it.** Write the test first, and see it fail for the reason in the issue. Then fix the bug, and see the test pass. A test that also passes without the fix does not show that the bug is gone.
+
+The check **Fix has a failing test** (`.github/workflows/fix-test.yml`, `scripts/fix-test.mjs`) looks at each pull request whose title starts with `fix`. It takes the unit test files that the pull request adds or changes. It runs them on the pull request, where they must pass. Then it runs them on the commit before it, with only those files added, where at least one test must fail. The job's summary names the tests that failed first, and the new or changed tests that did not.
+
+If a unit test cannot show the bug, say why under `## Why no failing test` in the description. Start the line with one of these reasons:
+
+- `CI or build configuration`, when the fix changes nothing else.
+- `Documentation or copy only`, with the text that changed.
+- `Browser spec`, with the path of the spec that failed before the fix.
+- `Service CI does not run`, with the service and what you ran instead.
+
+For any other reason, the owner adds the label `no-failing-test`. The check reports only: a pull request can merge without it.
+
+To run the check yourself, commit the fix and use a worktree of its own, because the script checks out other commits: `node scripts/fix-test.mjs run origin/main HEAD /tmp/fix-test.json`, then `node scripts/fix-test.mjs answer origin/main HEAD /tmp/fix-test.json`.
+
 ## How CI runs
 
 CI has two speeds, so that a small change is checked in minutes. One check, **CI passed**, sums up the rest, and it is the one a pull request needs, with **Conventional title**, both on the pull request and again in the merge queue.
