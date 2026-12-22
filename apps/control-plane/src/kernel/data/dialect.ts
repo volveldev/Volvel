@@ -74,6 +74,11 @@ export interface RowDialect {
    * no time zone touches it.
    */
   selected(column: ColumnMeta): Sql;
+  /**
+   * A value of `column`, or its least or most, with every digit it holds, where the engine writes
+   * fewer: MySQL's `float`. Absent, or `undefined` for a column: the value is read as it is.
+   */
+  whole?(column: ColumnMeta, value: Sql): Sql | undefined;
   /** A value as text: to compare a key or a display as text, and a time as the database wrote it. */
   text(ref: Sql): Sql;
   /** A condition always true, for a statement with no filter: `true`; `1 = 1` in SQL Server. */

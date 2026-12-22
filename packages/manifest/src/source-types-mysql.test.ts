@@ -50,9 +50,11 @@ describe("the one type map, for a MySQL column", () => {
     expect(sourceTypeLine("price", column, answer)).toMatch(/15 significant digits/);
   });
 
-  test.each(["float", "double"])("%s is a number, taken as sent", (type) => {
-    expect(sourceColumnType(mysql(type))).toEqual({ type: "number" });
-    expect(mysqlTextSql(mysql(type), "`x`")).toBe("`x`");
+  test("float and double are numbers, a float read as the double it is", () => {
+    expect(sourceColumnType(mysql("double"))).toEqual({ type: "number" });
+    expect(mysqlTextSql(mysql("double"), "`x`")).toBe("`x`");
+    expect(sourceColumnType(mysql("float"))).toEqual({ type: "number" });
+    expect(mysqlTextSql(mysql("float"), "`x`")).toBe("(`x` + 0e0)");
   });
 
   test("bit(1) is a boolean and bit(n) an integer, both read as unsigned", () => {

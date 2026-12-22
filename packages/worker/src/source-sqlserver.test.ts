@@ -253,6 +253,21 @@ describe.skipIf(missing)("reading a SQL Server source on a worker", () => {
     }
   });
 
+  test("a real is copied with the digits it holds, and none that it does not (#1020)", async () => {
+    await snapshot.query(`create table gauges (id int, level real, exact float);
+      insert into gauges values (1, 0.1, 0.10000000149011612), (2, 16777216, 0.1), (3, null, null)`);
+    const reader = openSourceReader("lab/results", served(snapshot));
+    try {
+      const columns = [{ name: "id" }, { name: "level" }, { name: "exact" }];
+      const rows = await all(reader.read("gauges", columns).chunks);
+      expect(rows[0]?.[1]).toBe("0.1");
+      expect(rows.map((row) => row[1] && Number(row[1]))).toEqual([0.1, 16777216, null]);
+      expect(rows.map((row) => row[2] && Number(row[2]))).toEqual([0.10000000149011612, 0.1, null]);
+    } finally {
+      await reader.close();
+    }
+  });
+
   test("the newest row is read, whatever digits its type keeps (#1018)", async () => {
     // Each type a window is read by, and every ending of a `datetime`'s thousandths: 0, 3 and 7.
     const last: [type: string, value: string][] = [

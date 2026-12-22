@@ -75,6 +75,8 @@ export function describedRowTarget(
         // SQL Server's row layer writes a value as text by its type (`sqlserverTextSql`).
         ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
         ...(connector === "mysql" ? mysqlSourceType(column.type) : {}),
+        // MySQL writes a `float` with six digits.
+        ...(connector === "mysql" && column.type === "float" ? { single: true as const } : {}),
         required: !column.nullable,
         hasDefault: false,
         writable: false,

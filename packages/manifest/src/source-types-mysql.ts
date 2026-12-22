@@ -118,13 +118,18 @@ const wall = (ref: string) => `date_format(${ref}, '%Y-%m-%d %H:%i:%s.%f')`;
  * expression of it (`max(...)`).
  *
  * A `datetime` is read as its wall time: the worker turns it into a moment in its zone
- * (`wallToMoment`). A `timestamp` is MySQL's moment, read in the session's UTC.
+ * (`wallToMoment`). A `timestamp` is MySQL's moment, read in the session's UTC. A `float` is read
+ * as the `double` it is, and the reader gives it its own fewest digits (`float32Text`).
  */
 export function mysqlTextSql(column: MysqlType, ref: string): string {
   const type = column.type.toLowerCase();
   if (isFlag({ ...column, type })) return `(${ref} <> 0)`;
   if (type === "bit") return `cast(${ref} as unsigned)`;
   switch (type) {
+    case "float":
+      // MySQL writes a `float` with six digits, and it holds up to nine (#1020). Every version adds
+      // so; `cast(… as double)` came with 8.0.17.
+      return `(${ref} + 0e0)`;
     case "date":
       return `if(${zero(ref)}, null, ${ref})`;
     case "datetime":

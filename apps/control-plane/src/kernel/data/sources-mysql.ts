@@ -20,6 +20,7 @@ export const mysqlSourceType = (type: string): Pick<ColumnMeta, "sourceType"> =>
 export function mysqlColumnMeta(column: { type: string; columnType: string }): {
   type: string;
   conversion?: SourceConversion;
+  single?: true;
   writable: false;
 } {
   const answer = sourceColumnType({
@@ -31,6 +32,7 @@ export function mysqlColumnMeta(column: { type: string; columnType: string }): {
   return {
     type: answer.type,
     ...(answer.conversion ? { conversion: answer.conversion } : {}),
+    ...(column.type === "float" ? { single: true as const } : {}),
     writable: false,
   };
 }

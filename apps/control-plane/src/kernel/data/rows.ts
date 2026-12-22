@@ -6,6 +6,7 @@ import {
   type SourceConversion,
   type TablePolicy,
 } from "@volvel/manifest";
+import { float32Text } from "@volvel/manifest/source-types";
 import type { Db, Trx } from "../audit.js";
 import { endUserAttributes } from "../endusers.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -47,6 +48,11 @@ export interface ColumnMeta {
    * it (`datetime2`, `money`), for the dialect to read it as text the platform's type takes exactly.
    */
   sourceType?: string;
+  /**
+   * For a column of a source's table: a 32-bit float that its engine writes with too few digits. It
+   * is read as the 64-bit float it is (`RowDialect.whole`), and given by its own fewest digits.
+   */
+  single?: true;
 }
 
 /** A table that rows can be read from and written to: a workspace's own, or one in an external source. */
@@ -523,7 +529,7 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
   if (column.type === "integer" || column.type === "number") {
     // A number a double cannot hold exactly (a source's bigint or numeric) is given as the text
     // the database wrote, so that two keys are never one number and NaN is not an empty cell.
-    const text = String(value);
+    const text = column.single ? float32Text(String(value)) : String(value);
     const number = Number(text);
     const exact =
       Number.isFinite(number) &&
@@ -1050,6 +1056,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     throw invalid("/measure", `at most ${MAX_MEASURES} totals can be asked for at once`);
   }
 
+  const whole = (meta: ColumnMeta, value: Sql) => dialect.whole?.(meta, value) ?? value;
   const names = new Map<string, ReturnType<typeof sql>>();
   const grouped = groups.map((group, index) => {
     const path = `/group/${index}`;
@@ -1063,7 +1070,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
       throw invalid(path, `rows cannot be grouped by "${meta.name}", which holds ${meta.type}`);
     }
     const reference = sql.ref(meta.physicalName);
-    let expression: Sql = reference;
+    let expression = whole(meta, reference);
     if (group.bucket !== undefined) {
       // Checked against the list before it is written into the statement as a word.
       if (!BUCKETS.includes(group.bucket)) {
@@ -1125,7 +1132,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
         ? dialect.total?.(measure.fn, reference, meta.type)
         : undefined) ?? sql`${call}(${reference})`;
     // A date's least and most are given as the text of the day, as a date is read.
-    const expression = meta.type === "date" ? dialect.text(total) : total;
+    const expression = meta.type === "date" ? dialect.text(total) : whole(meta, total);
     return { name, alias, expression, meta, fn: measure.fn };
   });
   if (new Set(measured.map((measure) => measure.name)).size !== measured.length) {
