@@ -245,7 +245,7 @@ test("an import is uploaded and checked first, then imported with its passphrase
       counts: { workspace: 2, resource: 30 },
       members: { created: 2, linked: 1 },
       objects: 5,
-      cancelled: { runs: 2, flowRuns: 0 },
+      cancelled: { runs: 2, flowRuns: 0, pipelineRuns: 1 },
       pausedWorkspaces: 2,
       notCarried: ["API keys: create new ones on the instance the tenant moves to."],
     },
@@ -293,7 +293,9 @@ test("an import is uploaded and checked first, then imported with its passphrase
   );
   expect(page).toContain('Its custom tables are in the database location "acme-db".');
   expect(page).toContain("All 2 workspaces arrived with their triggers paused.");
-  expect(page).toContain("2 runs and 0 flow runs were unfinished");
+  expect(page).toContain(
+    "Not finished in the export, and recorded here as canceled: 2 runs and 1 pipeline run.",
+  );
   expect(page).toContain("Not carried: API keys");
 });
 
@@ -311,7 +313,7 @@ test("an import of a tenant with no workspaces does not say All 0 workspaces arr
       counts: {},
       members: { created: 0, linked: 0 },
       objects: 0,
-      cancelled: { runs: 0, flowRuns: 0 },
+      cancelled: { runs: 0, flowRuns: 0, pipelineRuns: 0 },
       pausedWorkspaces: 0,
       notCarried: [],
     },
@@ -615,7 +617,7 @@ async function importWith(
       counts: {},
       members,
       objects: 0,
-      cancelled: { runs: 0, flowRuns: 0 },
+      cancelled: { runs: 0, flowRuns: 0, pipelineRuns: 0 },
       pausedWorkspaces: 0,
       notCarried: [],
     },
