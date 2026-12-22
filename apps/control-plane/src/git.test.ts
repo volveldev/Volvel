@@ -68,6 +68,10 @@ function checkout(branch = "vx/dev") {
 /** Changes files on the branch as a developer would, and pushes. */
 function commitOnBranch(files: Record<string, string | null>, message: string) {
   checkout();
+  commitHere(files, message);
+}
+/** The same, over what is already changed in the clone. */
+function commitHere(files: Record<string, string | null>, message: string) {
   for (const [path, content] of Object.entries(files)) {
     const file = join(clone, path);
     if (content === null) rmSync(file);
@@ -1777,6 +1781,93 @@ describe("safety", () => {
       .filter((path) => path.endsWith("/build/deploy.variable.yaml"));
     expect(written).toHaveLength(1);
     expect(sh(["show", `vx/dev:${written[0]}`], bare())).toContain('default: "1"');
+  });
+
+  test("a page made in the console is kept where docs: of volvel.yaml names, and the next pull does not remove it (#990)", async () => {
+    checkout();
+    sh(["mv", "platform/docs", "handbook"], clone);
+    commitHere({ "volvel.yaml": "docs: [handbook]\n" }, "Pages in handbook/");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const source = "---\ntitle: Guide\n---\n\nWhat a person wrote.\n";
+    const made = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [{ path: "guide990", source }],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body.status, JSON.stringify(pushed.body)).toBe("done");
+    // Nobody touched the branch: there is nothing to pull, and the page is still here.
+    const pulled = await alice.post(`${ws()}/git/pull`, {});
+    const after = await alice.get(`${ws()}/resources/guide990`);
+    expect([pulled.body.status, after.status], JSON.stringify(pulled.body)).toEqual([
+      "nothing",
+      200,
+    ]);
+    const onBranch = () =>
+      sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare())
+        .split("\n")
+        .filter((path) => path.includes("guide990"));
+    expect(onBranch()).toEqual(["handbook/guide990.md"]);
+
+    // `volvel pull` is given it in the same place, and in the console's folder when docs: names none.
+    const given = async (query: string) => {
+      const { files, elsewhere } = (await alice.get(`${ws()}/resource-files?${query}`)).body as {
+        files: { path: string }[];
+        elsewhere: { path: string; resource: string }[];
+      };
+      return [files, elsewhere].map((list) =>
+        list.map((file) => file.path).filter((path) => path.includes("guide990")),
+      );
+    };
+    expect(await given("docs=handbook&folder=platform")).toEqual([[], ["handbook/guide990.md"]]);
+    expect(await given("")).toEqual([["docs/guide990.md"], []]);
+
+    // It stays the console's page after a pull that brings in something else.
+    commitOnBranch(
+      { "handbook/other990.md": "---\ntitle: Other\n---\n\nA developer's.\n" },
+      "Another page",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    const fileOf = async (path: string) =>
+      (
+        await t.db
+          .selectFrom("resource")
+          .select("meta")
+          .where("workspace_id", "=", dev)
+          .where("path", "=", path)
+          .executeTakeFirstOrThrow()
+      ).meta.source?.file;
+    expect(await fileOf("guide990")).toBeUndefined();
+    expect(await fileOf("other990")).toBe("handbook/other990.md");
+  });
+
+  test("a page no folder in docs: would hold stops a push and a pull, and is not lost (#990)", async () => {
+    // build/ is never read, so a page there would be taken as removed.
+    commitOnBranch({ "volvel.yaml": "docs: [build/pages, handbook]\n" }, "Pages in two folders");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const made = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [{ path: "stray990", source: "---\ntitle: Stray\n---\n\nKept.\n" }],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    expect(sh(["show", "vx/dev:handbook/stray990.md"], bare())).toContain("Kept.");
+
+    // A page that is not on the branch yet, when docs: comes to name only a folder that is not read.
+    const made2 = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [{ path: "late990", source: "---\ntitle: Late\n---\n\nKept too.\n" }],
+    });
+    expect(made2.status, JSON.stringify(made2.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    commitOnBranch({ "volvel.yaml": "docs: [build/pages]\n" }, "Only a folder that is not read");
+    const pulled = await alice.post(`${ws()}/git/pull`, {});
+    expect(pulled.body.status, JSON.stringify(pulled.body)).toBe("failed");
+    expect(pulled.body.problem).toMatch(
+      /^Nothing was changed\. .*: platform\/docs\/.* and \d+ more\. No folder in the docs list of volvel\.yaml holds them\./,
+    );
+    expect((await alice.get(`${ws()}/resources/late990`)).status).toBe(200);
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Pages in handbook/ again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
   });
 
   test("disconnecting leaves the repository as it is", async () => {

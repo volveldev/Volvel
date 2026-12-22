@@ -343,6 +343,9 @@ export function SideDock({
   // the page, the panel leaves as it does when it closes, while the window arrives.
   const floatingWindow = floatable ? (
     <FloatingSlot
+      // The two layouts below draw it at different places among their children: its key keeps it the
+      // same window, with its focus, as the browser window is made narrower or wider (#958).
+      key="window"
       open={open && floating}
       minimized={minimized}
       label={strip ? "Help and Assistant" : "Help"}

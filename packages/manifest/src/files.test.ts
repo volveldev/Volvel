@@ -1167,6 +1167,52 @@ describe("a docs folder's file is kept beside its pages (decision 0031, #846)", 
     ).toEqual(["platform/docs/guide/folder.yaml"]);
   });
 
+  test("a new page, and the file of a folder of pages, go in a folder that docs: names, and are read back (#990)", () => {
+    const workspace = [
+      page("guide/index"),
+      at("folder", "guide/folder", { order: ["index"] }),
+      at("variable", "inventory/limit", { default: "1" }),
+      at("folder", "inventory/folder", { title: "Inventory" }),
+    ];
+    const written = (docs: string[], folder = "platform") => {
+      const roots: string[] = [];
+      const files = renderRepositoryFiles(workspace, platformKinds, { folder, roots, docs });
+      const read = parseRepositoryFiles(files, { folder, roots, kinds, docs });
+      expect(read.problems, docs.join()).toEqual([]);
+      expect(
+        read.manifests
+          .map(({ source: _, ...one }) => one)
+          .sort((a, b) => (a.path < b.path ? -1 : 1)),
+        docs.join(),
+      ).toEqual([...workspace].sort((a, b) => (a.path < b.path ? -1 : 1)));
+      return files.map((file) => file.path).filter((path) => path.includes("guide"));
+    };
+    expect(written(["handbook"])).toEqual([
+      "handbook/guide/folder.yaml",
+      "handbook/guide/index.md",
+    ]);
+    // The console's own folder of pages stays the place, wherever it is in the list.
+    expect(written(["handbook", "platform/docs"])).toEqual([
+      "platform/docs/guide/folder.yaml",
+      "platform/docs/guide/index.md",
+    ]);
+    // The resource folder itself may be the folder of pages.
+    expect(written(["platform"])).toEqual([
+      "platform/guide/folder.yaml",
+      "platform/guide/index.md",
+    ]);
+    // One inside another would read the page as another page: it goes where it is itself.
+    expect(written(["platform/docs", "platform/docs/guide"])).toEqual([
+      "platform/docs/guide/guide/folder.yaml",
+      "platform/docs/guide/guide/index.md",
+    ]);
+    // A folder outside the repository, or one no build reads, is not a place to write to.
+    expect(written(["../notes", "build/pages", "handbook"])).toEqual([
+      "handbook/guide/folder.yaml",
+      "handbook/guide/index.md",
+    ]);
+  });
+
   test("a file in either place the console writes is the console's, and one elsewhere stays where it is", () => {
     const folder = "schemaVersion: 1\nbody:\n  order: [index]\n";
     const pages = [

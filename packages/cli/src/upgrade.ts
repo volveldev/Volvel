@@ -11,6 +11,7 @@ import {
   docsRoots,
   FOLDER_FILE,
   FOLDER_KIND,
+  newFileOf,
   PIPELINE_FILE,
   pagesOnlyFolders,
   parseRepositoryFiles,
@@ -172,9 +173,9 @@ export async function upgradeRepository(options: {
 
 /**
  * Moves the file of each folder that holds only pages from where the console wrote it before 0.13.0
- * (`<resources>/<folder>/folder.yaml`) to beside its pages (`<resources>/docs/<folder>/folder.yaml`),
- * by the rule the console writes by (`resourceFileName` with `pagesOnlyFolders`). A repository that
- * does not build is left as it is: the build says why.
+ * (`<resources>/<folder>/folder.yaml`) to beside its pages (`<resources>/docs/<folder>/folder.yaml`,
+ * or in the folder that `docs:` names), by the rule the console writes by (`newFileOf` with
+ * `pagesOnlyFolders`). A repository that does not build is left as it is: the build says why.
  */
 async function placeFolderFiles(
   options: { directory: string; dryRun: boolean },
@@ -195,7 +196,7 @@ async function placeFolderFiles(
     if (manifest.kind !== FOLDER_KIND) continue;
     const from = parsed.files.get(manifest.key ?? manifest.path);
     const was = `${resources}/${resourceFileName(manifest.kind, manifest.path)}`;
-    const to = `${resources}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
+    const to = newFileOf(manifest, resources, pagesOnly, docs);
     if (from !== was || to === was) continue;
     placed.push({ from, to });
     if (!options.dryRun) {

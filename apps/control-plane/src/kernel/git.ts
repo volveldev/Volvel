@@ -14,6 +14,7 @@ import {
   isResourceFile,
   keyOf,
   movedFile,
+  newFileOf,
   ontoWritten,
   pagesOnlyFolders,
   parseRepositoryConfig,
@@ -828,6 +829,15 @@ interface Sides {
   resourceOf: (path: string) => string;
   /** The key of the workspace's resource each of its files is for. */
   keys: ReadonlyMap<string, string>;
+  /**
+   * What to say when `after`, the repository as it would then be read, does not have a resource
+   * that one of these files of the workspace is for (#990). It would be taken as removed, and a
+   * person's work with it.
+   */
+  unread: (
+    files: readonly ResourceFile[],
+    after: { files: ReadonlyMap<string, string> },
+  ) => string | undefined;
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
   /** What reading the branch's files says that stops nothing: an old folder file, for one. */
@@ -1062,12 +1072,12 @@ async function sidesOf(
   repository: Repository,
 ): Promise<Sides> {
   const { folder } = repository;
-  const options = { folder, roots: repository.config.roots };
+  const docs = docsRoots(repository.config, folder);
+  const options = { folder, roots: repository.config.roots, docs };
   const remote = new Map(repository.files.map((file) => [file.path, file.content]));
   const parsed = parseRepositoryFiles(repository.files, {
     ...options,
     kinds: WORKSPACE_KINDS,
-    docs: docsRoots(repository.config, folder),
   });
   const theirKey = new Map<string, string>();
   const named = new Map<string, string>();
@@ -1126,7 +1136,7 @@ async function sidesOf(
       mineFiles.push(file);
     }
     if (!named.has(keyOf(manifest)))
-      named.set(keyOf(manifest), stemOf(fileOf(manifest, folder, placed.pagesOnly)));
+      named.set(keyOf(manifest), stemOf(fileOf(manifest, folder, placed.pagesOnly, docs)));
   }
   mineFiles.sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
@@ -1140,6 +1150,16 @@ async function sidesOf(
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
     keys: myKey,
+    unread: (files, after) => {
+      const lost = files.filter((file) => {
+        const key = myKey.get(file.path);
+        return key !== undefined && !after.files.has(key);
+      });
+      if (lost.length === 0) return undefined;
+      const some = lost.slice(0, 5).map((file) => file.path);
+      const more = lost.length > some.length ? ` and ${lost.length - some.length} more` : "";
+      return `Volvel would not find these files again, and a pull would then delete what they hold: ${some.join(", ")}${more}. No folder in the docs list of ${REPOSITORY_CONFIG} holds them. Add a folder of the repository to that list, such as handbook, and try again.`;
+    },
     problems,
     warnings: readWarnings(parsed),
   };
@@ -1291,6 +1311,10 @@ export async function push(
           `Nothing was written: the branch would not build afterwards. ${after.problems.join(" ")} ` +
             "Change or rename one of these resources in the console and deploy it, or correct its file on the branch and pull. Then push again.",
         );
+      }
+      const unread = sides.unread(sides.mineFiles, after);
+      if (unread) {
+        return failed(db, workspace, actor, "push", `Nothing was written. ${unread}`);
       }
       const { tree: rootTree } = await git
         .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
@@ -1533,10 +1557,8 @@ export async function pull(
 
       // What the workspace would then hold: its own files, with the taken resources as the branch has them.
       const taken = new Set(take);
-      const merged = [
-        ...mineFiles.filter((file) => !taken.has(resourceOf(file.path))),
-        ...remoteFiles.filter((file) => taken.has(resourceOf(file.path))),
-      ];
+      const kept = mineFiles.filter((file) => !taken.has(resourceOf(file.path)));
+      const merged = [...kept, ...remoteFiles.filter((file) => taken.has(resourceOf(file.path)))];
       const parsed = parseRepositoryFiles(merged, {
         folder: repository.folder,
         roots: repository.config.roots,
@@ -1546,11 +1568,25 @@ export async function pull(
       if (parsed.problems.length > 0) {
         return stopped(`The files on the branch are not valid: ${parsed.problems.join(" ")}`);
       }
+      const unread = sides.unread(kept, parsed);
+      if (unread) return stopped(`Nothing was changed. ${unread}`);
       // What a file does not say is kept as the resource has it: the name of its tool.
       const had = new Map(active.map((manifest) => [keyOf(manifest), manifest]));
-      const manifests = parsed.manifests.map((manifest) => {
-        const mcp = had.get(keyOf(manifest))?.mcp;
-        return mcp ? { ...manifest, mcp } : manifest;
+      const docs = docsRoots(repository.config, repository.folder);
+      const pagesOnly = pagesOnlyFolders(active);
+      const manifests = parsed.manifests.map(({ source, ...manifest }) => {
+        const was = had.get(keyOf(manifest));
+        // A page the console made is still the console's when its file is where the console
+        // writes it, in a folder that docs: names: a pull does not make it read-only here (#990).
+        const consoles =
+          was !== undefined &&
+          was.source === undefined &&
+          source?.file === newFileOf(manifest, repository.folder, pagesOnly, docs);
+        return {
+          ...manifest,
+          ...(source && !consoles ? { source } : {}),
+          ...(was?.mcp ? { mcp: was.mcp } : {}),
+        };
       });
       if (take.length > 0 && options.standing) {
         // What the branch changes of a page or a query is held to what a console save is.
@@ -1620,6 +1656,7 @@ export async function pull(
                 folder: repository.folder,
                 roots: repository.config.roots,
                 pagesOnly: stillPagesOnly,
+                docs,
               }).some((file) => apartFiles.has(file.path)),
             )
             .map(keyOf),
