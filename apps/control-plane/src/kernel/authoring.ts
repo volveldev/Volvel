@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { ComposeError, composeBundle, SOURCE_KINDS, type UnsignedBundle } from "@volvel/compose";
-import { newId, sql } from "@volvel/db";
+import { sql } from "@volvel/db";
 import {
   asFolderFile,
   type Bundle,
@@ -35,6 +35,7 @@ import {
   queryPathsOf,
   renamedQuery,
 } from "./dashboard-queries.js";
+import { keepInHistory, nextRevision } from "./draft-history.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import {
   dropPrepared,
@@ -780,11 +781,15 @@ export async function saveDraft(
     updated_at: new Date(),
   };
   // What this save replaces is kept, so that no earlier text is lost.
-  if (existing) await keepInHistory(trx, existing, "replaced");
+  if (existing) await keepInHistory(trx, [existing], "replaced");
+  const revision =
+    existing && existing.path === path
+      ? existing.revision + 1
+      : await nextRevision(trx, workspace.id, { key, path, after: existing?.revision });
   const row = existing
     ? await trx
         .updateTable("resource_draft")
-        .set({ ...values, revision: sql`revision + 1` })
+        .set({ ...values, revision })
         .where("workspace_id", "=", workspace.id)
         .where("path", "=", input.path)
         .returningAll()
@@ -796,6 +801,7 @@ export async function saveDraft(
           workspace_id: workspace.id,
           key,
           ...values,
+          revision,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -906,56 +912,6 @@ function isFlowShaped(body: Record<string, unknown>) {
     !Array.isArray(nodes) &&
     Array.isArray(body.edges)
   );
-}
-
-/** How many earlier versions are kept of one draft. */
-const DRAFT_HISTORY_KEPT = 30;
-
-type DraftRow = {
-  tenant_id: string;
-  workspace_id: string;
-  key: string;
-  path: string;
-  kind: string;
-  title: string | null;
-  schema_version: number;
-  body: Record<string, unknown>;
-  deleted: boolean;
-  revision: number;
-  updated_by_type: string;
-  updated_by_id: string | null;
-  updated_at: Date;
-};
-
-/** Keeps a draft as it stands in its history, and lets the oldest go beyond the limit. */
-export async function keepInHistory(trx: Trx, draft: DraftRow, reason: "replaced" | "set_aside") {
-  await trx
-    .insertInto("resource_draft_history")
-    .values({
-      id: newId(),
-      tenant_id: draft.tenant_id,
-      workspace_id: draft.workspace_id,
-      key: draft.key,
-      path: draft.path,
-      kind: draft.kind,
-      title: draft.title,
-      schema_version: draft.schema_version,
-      body: JSON.stringify(draft.body),
-      deleted: draft.deleted,
-      revision: draft.revision,
-      reason,
-      saved_by_type: draft.updated_by_type,
-      saved_by_id: draft.updated_by_id,
-      saved_at: draft.updated_at,
-    })
-    .execute();
-  await sql`
-    delete from resource_draft_history where id in (
-      select id from resource_draft_history
-      where workspace_id = ${draft.workspace_id} and key = ${draft.key}
-      order by kept_at desc offset ${DRAFT_HISTORY_KEPT}
-    )
-  `.execute(trx);
 }
 
 /**
@@ -1096,7 +1052,7 @@ async function setAside(trx: Trx, audit: Audit, workspace: WorkspaceRef, path: s
     .returningAll()
     .executeTakeFirst();
   if (!removed) throw notFound(`A draft at ${path}`);
-  await keepInHistory(trx, removed as unknown as DraftRow, "set_aside");
+  await keepInHistory(trx, [removed], "set_aside");
   await audit({
     action: "resource.draft_discarded",
     targetType: "resource",

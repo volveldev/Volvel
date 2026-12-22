@@ -34,6 +34,7 @@ import { unsetSourceWords } from "../data/source-descriptions.js";
 import { poolEverSeen } from "../data/source-reach.js";
 import { settleFindings } from "../data/source-versions.js";
 import { boundConnector, declaredConnector } from "../data/sources.js";
+import { keepInHistory } from "../draft-history.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
@@ -1446,7 +1447,8 @@ export async function settleDrafts(
 
 /**
  * Removes drafts that were deployed, each at the revision that was. One saved again since is a
- * newer draft, and stays (#1077): a save of a draft does not wait for a deploy.
+ * newer draft, and stays (#1077): a save of a draft does not wait for a deploy. Each is kept in its
+ * history: what it held can be found again, and its revision is not given to another draft.
  */
 export async function dropDrafts(
   trx: Trx,
@@ -1454,7 +1456,7 @@ export async function dropDrafts(
   drafts: readonly { key: string; revision: number }[],
 ) {
   if (drafts.length === 0) return;
-  await trx
+  const gone = await trx
     .deleteFrom("resource_draft")
     .where("workspace_id", "=", workspaceId)
     .where((eb) =>
@@ -1462,7 +1464,9 @@ export async function dropDrafts(
         drafts.map((one) => eb.and([eb("key", "=", one.key), eb("revision", "=", one.revision)])),
       ),
     )
+    .returningAll()
     .execute();
+  await keepInHistory(trx, gone, "replaced");
 }
 
 /**

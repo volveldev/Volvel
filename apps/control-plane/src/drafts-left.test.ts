@@ -123,6 +123,33 @@ const titleOf = async (id: string, path: string) =>
       .executeTakeFirstOrThrow()
   ).title;
 
+/** Deploys files as the repository's build does. */
+const fromFiles = async (
+  id: string,
+  manifests: Omit<BundleManifest, "ownership">[],
+  settleDrafts?: { path: string; revision: number }[],
+) => {
+  const unsigned = {
+    formatVersion: 4 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests: manifests.map((one) => ({ ...one, ownership: "ui" as const })),
+    code: "",
+    assets: [],
+  };
+  const bundle = await alice.post(`${ws(id)}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
+  expect(bundle.status, JSON.stringify(bundle.body)).toBeLessThan(300);
+  const answer = await alice.post(`${ws(id)}/deployments`, {
+    bundleId: bundle.body.id,
+    force: true,
+    ...(settleDrafts ? { settleDrafts } : {}),
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+};
+
 describe("a deploy of another draft", () => {
   test("keeps a draft that only gives a title, changes it or takes it away", async () => {
     const id = await space();
@@ -183,25 +210,6 @@ describe("a deploy of another draft", () => {
     expect(await drafts(id)).toEqual({});
   });
 
-  /** Deploys files as the repository's build does. */
-  const fromFiles = async (id: string, manifests: Omit<BundleManifest, "ownership">[]) => {
-    const unsigned = {
-      formatVersion: 4 as const,
-      sdkVersion: "0.5.0",
-      core: { min: "0.0.0", below: "99.0.0" },
-      manifests: manifests.map((one) => ({ ...one, ownership: "ui" as const })),
-      code: "",
-      assets: [],
-    };
-    const bundle = await alice.post(`${ws(id)}/bundles`, {
-      ...unsigned,
-      digest: bundleDigest(unsigned),
-    });
-    expect(bundle.status, JSON.stringify(bundle.body)).toBeLessThan(300);
-    const answer = await alice.post(`${ws(id)}/deployments`, { bundleId: bundle.body.id });
-    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
-  };
-
   test("keeps the draft of a rename when the files bring a new resource at its new path", async () => {
     const id = await space();
     await fromFiles(id, [{ path: "old", ...variable("1") }]);
@@ -252,3 +260,88 @@ describe("a deploy of another draft", () => {
     expect([Object.keys(await live(id)), await drafts(id)]).toEqual([["two"], {}]);
   });
 });
+
+describe("a deploy of files that says which drafts it carries, by path and revision", () => {
+  const history = async (id: string, path: string) =>
+    (await alice.get(`${ws(id)}/draft-history/${path}`)).body.items.map((one: Any) => [
+      one.revision,
+      one.body.default,
+    ]);
+
+  test("removes the draft that was pulled, and keeps it in its history", async () => {
+    const id = await space();
+    await fromFiles(id, [{ path: "a", ...variable("1") }]);
+    const pulled = await save(id, "a", variable("2"));
+    await fromFiles(
+      id,
+      [{ path: "a", ...variable("2, and more") }],
+      [{ path: "a", revision: pulled.revision }],
+    );
+    expect(await drafts(id)).toEqual({});
+    expect(await history(id, "a")).toEqual([[pulled.revision, "2"]]);
+  });
+
+  const since: [string, (id: string) => Promise<unknown>][] = [
+    ["deleted", (id) => alice.delete(`${ws(id)}/drafts/a`)],
+    ["deployed", (id) => deployed(id)],
+  ];
+  for (const [what, end] of since) {
+    test(`keeps another draft at the path, made after the pulled one was ${what}`, async () => {
+      const id = await space();
+      await fromFiles(id, [{ path: "a", ...variable("1") }]);
+      const pulled = await save(id, "a", variable("2"));
+      await end(id);
+      await save(id, "a", variable("another person's"));
+      await fromFiles(
+        id,
+        [{ path: "a", ...variable("2") }],
+        [{ path: "a", revision: pulled.revision }],
+      );
+      expect(await drafts(id)).toEqual({ a: "another person's" });
+    });
+  }
+
+  test("keeps a new resource's draft at a path that the pulled one was renamed away from", async () => {
+    const id = await space();
+    await save(id, "a", variable("1"));
+    await deployed(id);
+    // Its key is not the path it has: only its alias says later that it was at `b`.
+    await save(id, "a", { ...variable("1"), path: "b" });
+    await deployed(id);
+    const pulled = await save(id, "b", variable("2"));
+    await save(id, "b", { ...variable("2"), path: "c", revision: pulled.revision });
+    await deployed(id);
+    const other = await save(id, "b", { ...variable("another person's"), create: true });
+    expect(other.revision).toBeGreaterThan(pulled.revision);
+    await fromFiles(
+      id,
+      [{ path: "c", key: "a", ...variable("2") }],
+      [{ path: "b", revision: pulled.revision }],
+    );
+    expect(await drafts(id)).toEqual({ b: "another person's" });
+  });
+
+  test("keeps a draft that was renamed to the path of the pulled one", async () => {
+    const id = await space();
+    await save(id, "x", variable("x"));
+    await deployed(id);
+    const pulled = await save(id, "a", variable("1"));
+    await save(id, "a", { ...variable("2"), revision: pulled.revision });
+    await alice.delete(`${ws(id)}/drafts/a`);
+    const first = await save(id, "x", variable("y"));
+    const moved = await save(id, "x", { ...variable("y"), path: "a", revision: first.revision });
+    expect(moved.revision).toBeGreaterThan(pulled.revision + 1);
+  });
+});
+
+test("a history keeps the newest thirty, also of drafts that were deployed", async () => {
+  const id = await space();
+  for (let n = 1; n <= 32; n += 1) {
+    await save(id, "a", variable(`${n}`));
+    await deployed(id);
+  }
+  const items = (await alice.get(`${ws(id)}/draft-history/a`)).body.items;
+  expect(items.map((one: Any) => one.revision)).toEqual(
+    Array.from({ length: 30 }, (_, n) => 32 - n),
+  );
+}, 60_000);

@@ -1099,8 +1099,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Earlier versions of a draft, newest first",
           description:
-            "What each save replaced, and each draft that was deleted. The newest thirty " +
-            "are kept. They are of the resource that is at the path now, also from when it had " +
+            "What each save replaced, and each draft that was deleted or that a deploy took. The " +
+            "newest thirty are kept. They are of the resource that is at the path now, also from when it had " +
             "another path. Needs what reading the draft needs.",
           tags: ["authoring"],
           params: PathParams,

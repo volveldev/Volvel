@@ -542,14 +542,17 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
         item.body.default,
       ]);
     expect(await listed("one")).toEqual([["one", "new"]]);
-    expect(await listed("uno")).toEqual([["uno", "2"]]);
+    // What was saved, and what each deploy took, at the path the resource has now.
+    const before = [
+      ["uno", "3"],
+      ["uno", "2"],
+      ["uno", "1"],
+    ];
+    expect(await listed("uno")).toEqual(before);
     // A rename that was deleted is found again from where the resource is.
     await save(id, "uno", { ...variable("3"), path: "eins" });
     expect((await alice.delete(`${ws(id)}/drafts/eins`)).status).toBe(204);
-    expect(await listed("uno")).toEqual([
-      ["eins", "3"],
-      ["uno", "2"],
-    ]);
+    expect(await listed("uno")).toEqual([["eins", "3"], ...before]);
   });
 
   test("a new draft, a deletion and an earlier save come back as they were", async () => {

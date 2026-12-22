@@ -23,7 +23,8 @@ import {
 } from "@volvel/manifest";
 import { QueryRefused, renameTables } from "@volvel/sql";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
-import { activeBundle, keepInHistory, saveDraft } from "./authoring.js";
+import { activeBundle, saveDraft } from "./authoring.js";
+import { keepInHistory, nextRevision } from "./draft-history.js";
 import { badRequest, HttpError } from "./errors.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
@@ -676,12 +677,20 @@ export async function saveRepositoryDraft(
     updated_by_id: principal.id,
     updated_at: new Date(),
   };
+  const revision =
+    existing && existing.path === draft.to
+      ? existing.revision + 1
+      : await nextRevision(trx, workspace.id, {
+          key: draft.key,
+          path: draft.to,
+          after: existing?.revision,
+        });
   let saved: typeof existing;
   if (existing) {
-    await keepInHistory(trx, existing, "replaced");
+    await keepInHistory(trx, [existing], "replaced");
     saved = await trx
       .updateTable("resource_draft")
-      .set({ ...values, revision: existing.revision + 1 })
+      .set({ ...values, revision })
       .where("workspace_id", "=", workspace.id)
       .where("key", "=", draft.key)
       .returningAll()
@@ -694,6 +703,7 @@ export async function saveRepositoryDraft(
         workspace_id: workspace.id,
         key: draft.key,
         ...values,
+        revision,
       })
       .returningAll()
       .executeTakeFirstOrThrow();
