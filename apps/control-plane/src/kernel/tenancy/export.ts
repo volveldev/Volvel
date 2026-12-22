@@ -176,6 +176,13 @@ const MASKED: Record<string, (known: Known) => (line: string) => string> = {
   },
 };
 
+/** Whether a line of a custom table is a row: an object with its ID and each of these columns. */
+export const isWholeRow = (row: unknown, columns: readonly string[]): boolean =>
+  typeof row === "object" &&
+  row !== null &&
+  typeof (row as { id?: unknown }).id === "string" &&
+  columns.every((column) => Object.hasOwn(row, column));
+
 export async function* exportTenant(
   kernel: Kernel,
   tenantId: string,
@@ -269,7 +276,7 @@ export async function* exportTenant(
         .executeTakeFirst()
     )?.audit_days ?? kernel.config.retention.auditDays;
   const table = (entry: OwnedTable) =>
-    sql`select to_jsonb(t)::text as line from ${sql.table(entry.table)} as t
+    sql`select to_jsonb(t.*)::text as line from ${sql.table(entry.table)} as t
         where ${entry.ofTenant(tenantId)}
         ${
           entry.table === "audit_entry"
@@ -379,30 +386,55 @@ export async function* exportTenant(
       data,
       "data/catalog/data_table",
       "data_table",
-      sql`select to_jsonb(t)::text as line from data_table t where t.tenant_id = ${tenantId} order by t.id`,
+      sql`select to_jsonb(t.*)::text as line from data_table t where t.tenant_id = ${tenantId} order by t.id`,
     );
     yield* rows(
       data,
       "data/catalog/data_column",
       "data_column",
-      sql`select to_jsonb(c)::text as line from data_column c
+      sql`select to_jsonb(c.*)::text as line from data_column c
           where c.table_id in (select id from data_table where tenant_id = ${tenantId}) order by c.id`,
     );
     const customTables = await data
       .selectFrom("data_table")
-      .select(["workspace_id", "physical_name"])
+      .select(["id", "workspace_id", "physical_name"])
       .where("tenant_id", "=", tenantId)
       .orderBy("workspace_id")
       .orderBy("physical_name")
       .execute();
+    const customColumns = await data
+      .selectFrom("data_column")
+      .select(["table_id", "physical_name"])
+      .where(
+        "table_id",
+        "in",
+        data.selectFrom("data_table").select("id").where("tenant_id", "=", tenantId),
+      )
+      .execute();
     for (const custom of customTables) {
       const name = `${custom.workspace_id}/${custom.physical_name}`;
+      const columns = customColumns
+        .filter((column) => column.table_id === custom.id)
+        .map((column) => column.physical_name);
+      // The tenant may be deleted once this file is made, so its first row is looked at: a file
+      // without a column ends here, as an export that failed. How many rows there are needs no
+      // second count: they are read to the last from one snapshot.
+      let looked = false;
       yield* rows(
         data,
         `data/${name}`,
         name,
-        sql`select to_jsonb(t)::text as line
+        // A person names these columns, and a column wins over an alias of the same name:
+        // the alias alone would be the value of a column named t. `.*` is always the whole row.
+        sql`select to_jsonb(t.*)::text as line
             from ${sql.id(workspaceSchema(custom.workspace_id), custom.physical_name)} as t order by t.id`,
+        (line) => {
+          if (!looked && !isWholeRow(JSON.parse(line), columns)) {
+            throw new Error(`The export of the table ${name} does not hold whole rows.`);
+          }
+          looked = true;
+          return line;
+        },
       );
     }
 

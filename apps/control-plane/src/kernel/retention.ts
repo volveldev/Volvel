@@ -498,7 +498,7 @@ async function exportAndDrop(kernel: Kernel, name: string, year: number, month: 
   let after: string | null = null;
   for (;;) {
     const page = await sql<{ id: string; row: unknown }>`
-      select id, to_jsonb(t) as row from ${sql.table(name)} as t
+      select id, to_jsonb(t.*) as row from ${sql.table(name)} as t
       ${after ? sql`where id > ${after}::uuid` : sql``}
       order by id
       limit ${AUDIT_PART_ROWS}
