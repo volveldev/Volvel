@@ -8,6 +8,9 @@ type AnyDb = Kysely<any>;
 /** Why a MySQL source's rows are only read: said by the source page, and by the API's refusal. */
 export const MYSQL_READ_ONLY = "Volvel reads MySQL sources and does not write to them.";
 
+/** Types that sort by the place of a value in the list they were declared with. */
+const LISTED = new Set(["enum", "set"]);
+
 /** A MySQL column as the one type map shows it (decision 0023 §7). Never writable. */
 export function mysqlColumnMeta(column: { type: string; columnType: string }): {
   type: string;
@@ -89,6 +92,7 @@ export async function mysqlSourceTables(db: AnyDb, database: string): Promise<Ro
             name: column.column_name,
             physicalName: column.column_name,
             ...mysqlColumnMeta({ type: column.data_type, columnType: column.column_type }),
+            ...(LISTED.has(column.data_type) ? { sourceType: column.data_type } : {}),
             required: column.not_null === "1",
             hasDefault: column.has_default === "1",
           }),

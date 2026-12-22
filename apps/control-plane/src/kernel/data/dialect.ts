@@ -111,6 +111,12 @@ export interface RowDialect {
    */
   number(text: string): Sql;
   /**
+   * For a column that sorts by the place of its value in a list, and is compared by the value's
+   * letters (MySQL's `enum` and `set`): the place, for the next page to go on by what the rows
+   * are sorted by. Absent, or `undefined` for a column: the column is compared as it sorts.
+   */
+  place?(column: ColumnMeta, ref: Sql): Sql | undefined;
+  /**
    * Days, weeks (from Monday), months and years, at midnight UTC: `date_trunc(…, 'UTC')`;
    * `date(x)` and kin; `dateadd(day, datediff(day, 0, x), 0)` and kin (not `datetrunc`, which is
    * SQL Server 2022's). A date's bucket is a date.

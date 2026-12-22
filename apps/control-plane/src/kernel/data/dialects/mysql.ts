@@ -137,6 +137,10 @@ export const mysqlDialect: RowDialect = {
     if (!found || text.length > 64) return sql`${text}`;
     return sql`cast(${text} as decimal(65, ${sql.lit(Math.min(found[1]?.length ?? 0, 30))}))`;
   },
+  place: (column, ref) =>
+    column.sourceType === "enum" || column.sourceType === "set"
+      ? sql`cast(${ref} as unsigned)`
+      : undefined,
   bucket,
   groupBy: (groups) => sql.join(groups.map((group) => sql.raw(String(group.position)))),
   count: () => sql`count(*)`,

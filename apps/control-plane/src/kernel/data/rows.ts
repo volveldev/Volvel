@@ -841,7 +841,10 @@ function sortedAfter(dialect: RowDialect, meta: ColumnMeta, raw: unknown): unkno
  */
 const keyset = (target: RowTarget, sort: string[]) => target.key !== null && sort.length <= 1;
 
-/** The sorted time as the database holds it, to the microsecond, beside each row of a page. */
+/**
+ * What a cursor carries of the sorted column where the row's own value does not say it, beside
+ * each row of a page: a time to the microsecond, or a value's place in its list.
+ */
 const SORT_TEXT = "__sort_text";
 
 export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = {}) {
@@ -897,6 +900,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
   // After the last row: past it in the sort, or level with it and past its key. Rows with no
   // value in the sort column come last, in key order.
   let after = dialect.always();
+  const place = sorted[0] && dialect.place?.(sorted[0].meta, own(sorted[0].meta.physicalName));
   if (query.after && byKeyset && keyMeta) {
     const invalid = () => badRequest("The cursor is not valid.");
     const key = sql.ref(keyMeta.physicalName);
@@ -911,11 +915,13 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
     if (!by) {
       after = sql`${key} > ${keyValue}`;
     } else {
-      const ref = sql.ref(by.meta.physicalName);
+      const ref = place ?? sql.ref(by.meta.physicalName);
       const raw = query.after[0];
       const value = (() => {
         try {
-          return sortedAfter(dialect, by.meta, raw);
+          if (!place || raw === null) return sortedAfter(dialect, by.meta, raw);
+          if (!/^\d{1,20}$/.test(String(raw))) throw new Invalid("a place in a list");
+          return dialect.number(String(raw));
         } catch {
           throw invalid();
         }
@@ -927,9 +933,14 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
               or (${ref} = ${value} and ${key} > ${keyValue}) or ${ref} is null)`;
     }
   }
-  const timed = byKeyset && sorted[0]?.meta.type === "timestamp" ? sorted[0].meta : undefined;
+  const carried =
+    byKeyset && sorted[0]
+      ? sorted[0].meta.type === "timestamp"
+        ? dialect.text(sql.ref(sorted[0].meta.physicalName))
+        : place
+      : undefined;
   const result = await sql<Row>`
-    select ${selectList(target, dialect)}${timed ? sql`, ${dialect.text(sql.ref(timed.physicalName))} as ${sql.id(SORT_TEXT)}` : sql``}
+    select ${selectList(target, dialect)}${carried ? sql`, ${carried} as ${sql.id(SORT_TEXT)}` : sql``}
     from ${sql.id(target.schema, target.table)}
     where ${where} and ${after}
     ${order.length > 0 ? sql`order by ${sql.join(order)}` : (dialect.unordered?.() ?? sql``)}
@@ -951,7 +962,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
       more && byKeyset && keyMeta && lastRow
         ? [
             ...(sorted[0]
-              ? [timed ? (lastText ?? null) : (lastRow[sorted[0].meta.name] ?? null)]
+              ? [carried ? (lastText ?? null) : (lastRow[sorted[0].meta.name] ?? null)]
               : []),
             lastRow[keyMeta.name],
           ]

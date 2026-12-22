@@ -75,6 +75,13 @@ beforeAll(async () => {
     mysql = await createTestMysql();
     await mysql.query(`create table paged (${made})`);
     await mysql.query(`insert into paged values ${rows}`);
+    // These two sort by a value's place in the list, and compare by its letters.
+    await mysql.query(
+      "alter table paged add stage enum('wait', 'open', 'held', 'done'), add days set('sun', 'mon', 'fri')",
+    );
+    await mysql.query(
+      "update paged set stage = elt(id, 'wait', 'open', 'open', 'held', 'done', null), days = elt(id, 'sun', 'mon', 'sun,mon', 'fri', 'mon,fri', null)",
+    );
     const db = openExternalMysql({
       host: mysql.host,
       port: mysql.port,
@@ -141,6 +148,16 @@ test.each(["ratio", "until", "last_day", "stage"])(
   "Next in Postgres past infinity, a far day, one before our era and an enum: by %s",
   async (column) => {
     expect(await paged("postgres", column)).toEqual(IDS);
+  },
+);
+
+test.skipIf(noMysql).each(["stage", "days"])(
+  "Next in MySQL by a list's place: %s",
+  async (column) => {
+    expect(await paged("mysql", column)).toEqual(IDS);
+    expect(await paged("mysql", `-${column}`)).toEqual(
+      column === "stage" ? [5, 4, 2, 3, 1, 6] : [5, 4, 3, 2, 1, 6],
+    );
   },
 );
 
