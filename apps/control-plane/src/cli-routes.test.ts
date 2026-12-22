@@ -183,14 +183,18 @@ describe("the console's resources, as files", () => {
       schemaVersion: 1,
       body: flow("'not deployed'"),
     });
-    const settled = await t.db
-      .transaction()
-      .execute((trx) =>
-        settleDrafts(trx, dev, [
-          deployedManifest(flow("'second'"), "orders/intake"),
-          deployedManifest(flow("'something else'"), "orders/other"),
-        ]),
-      );
+    const settled = await t.db.transaction().execute(async (trx) => {
+      // The deploy has removed it by then.
+      await trx
+        .deleteFrom("resource")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", "orders/archive")
+        .execute();
+      return await settleDrafts(trx, dev, [
+        deployedManifest(flow("'second'"), "orders/intake"),
+        deployedManifest(flow("'something else'"), "orders/other"),
+      ]);
+    });
     // The change is now what runs; the removal's path is gone; the other differs.
     expect(settled.sort()).toEqual(["orders/archive", "orders/intake"]);
     const left = (await alice.get(`${ws()}/drafts`)).body.items.map(
