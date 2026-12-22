@@ -113,12 +113,13 @@ export async function bundleManifest(
   return content.manifests.find((manifest) => manifest.kind === kind && manifest.path === path);
 }
 
-/** A bundle that was checked and whose text is kept, not yet a version of its workspace. */
+/** A bundle that was checked, not yet a version of its workspace. */
 export interface PreparedBundle {
   id: string;
   bundle: Bundle;
-  storageKey: string;
-  sizeBytes: number;
+  text: string;
+  /** Where its text is kept. Not there when the workspace had the bundle, with its text. */
+  storageKey?: string;
   origin: "upload" | "compose" | "preview";
 }
 
@@ -253,19 +254,31 @@ export async function prepareBundle(
   // Said before the text is kept, and asked again when the bundle is recorded.
   await needsAssets(trx, workspace, bundle);
 
-  const id = newId();
-  const text = JSON.stringify(bundle);
-  // The text of one the workspace has already is not kept a second time.
+  const prepared = { id: newId(), bundle, text: JSON.stringify(bundle), origin };
   const stored = await trx
     .selectFrom("bundle")
-    .select("storage_key")
+    .select("id")
     .where("workspace_id", "=", workspace.id)
     .where("digest", "=", bundle.digest)
     .executeTakeFirst();
-  const storageKey =
-    stored?.storage_key ?? `bundles/${workspace.tenantId}/${workspace.id}/${id}.json`;
-  if (!stored) await kernel.storage.put(storageKey, text, "application/json");
-  return { id, bundle, storageKey, sizeBytes: Buffer.byteLength(text), origin };
+  if (stored) return prepared;
+  return { ...prepared, storageKey: await keepText(kernel, workspace, prepared) };
+}
+
+/** Puts a bundle's text in the object store, and gives the key it is under. */
+async function keepText(
+  kernel: Kernel,
+  workspace: WorkspaceRef,
+  { id, text }: Pick<PreparedBundle, "id" | "text">,
+) {
+  const key = `bundles/${workspace.tenantId}/${workspace.id}/${id}.json`;
+  await kernel.storage.put(key, text, "application/json");
+  return key;
+}
+
+/** Removes the text of a prepared bundle that no version came of: nothing names it. */
+export async function dropPrepared(kernel: Kernel, { storageKey }: PreparedBundle) {
+  if (storageKey) await kernel.storage.remove(storageKey).catch(() => {});
 }
 
 /**
@@ -294,19 +307,23 @@ export async function recordBundle(
   audit: Audit,
   workspace: WorkspaceRef,
   principal: Principal,
-  { id, bundle, storageKey, sizeBytes, origin }: PreparedBundle,
+  prepared: PreparedBundle,
 ) {
+  const { id, bundle, text, origin } = prepared;
   // Serializes version numbers within the workspace.
   await lockWorkspace(trx, workspace.id);
   // Always after the workspace, so that two deploys never wait for each other in a circle.
   await lockAppFiles(trx, workspace.tenantId);
   await needsAssets(trx, workspace, bundle);
   await touchAssets(trx, workspace.tenantId, bundle.assets ?? []);
+  // Held, so that the sweep of old previews does not remove it now. One that it has removed since
+  // the bundle was prepared is not found.
   const existing = await trx
     .selectFrom("bundle")
     .selectAll()
     .where("workspace_id", "=", workspace.id)
     .where("digest", "=", bundle.digest)
+    .forNoKeyUpdate()
     .executeTakeFirst();
   if (existing) {
     // A bundle first made to try a draft out, and now deployed or uploaded, is no longer a preview.
@@ -322,12 +339,13 @@ export async function recordBundle(
       workspaceId: workspace.id,
       details: { version: existing.version, digest: bundle.digest, alreadyStored: true },
     });
-    // Another deploy stored the same bundle meanwhile: nothing names the text kept for this one.
-    if (existing.storage_key !== storageKey)
-      await kernel.storage.remove(storageKey).catch(() => {});
+    // Another deploy may have stored the same bundle meanwhile, with a text of its own.
+    await dropPrepared(kernel, prepared);
     return { created: false, bundle: existing };
   }
 
+  // Not kept yet when the workspace had the bundle then, and the sweep has removed it since.
+  const storageKey = prepared.storageKey ?? (await keepText(kernel, workspace, prepared));
   const latest = await trx
     .selectFrom("bundle")
     .select((eb) => eb.fn.max("version").as("version"))
@@ -345,7 +363,7 @@ export async function recordBundle(
       core_min: bundle.core.min,
       core_below: bundle.core.below,
       storage_key: storageKey,
-      size_bytes: sizeBytes,
+      size_bytes: Buffer.byteLength(text),
       manifest_count: bundle.manifests.length,
       origin,
       created_by_type: principal.type,
@@ -403,18 +421,24 @@ export async function removeOldPreviews(kernel: Kernel, olderThanDays = PREVIEW_
   for (const bundle of old) {
     try {
       const stored = await kernel.db.transaction().execute(async (trx) => {
+        // Deployed since it was listed, it is no preview any more, and is left with its text.
+        const preview = await trx
+          .selectFrom("bundle")
+          .select("id")
+          .where("id", "=", bundle.id)
+          .where("origin", "=", "preview")
+          .forUpdate()
+          .executeTakeFirst();
+        if (!preview) return undefined;
         const runs = await trx
           .deleteFrom("run")
           .where("bundle_id", "=", bundle.id)
           .returning(["input_ref", "output_ref"])
           .execute();
-        await trx
-          .deleteFrom("bundle")
-          .where("id", "=", bundle.id)
-          .where("origin", "=", "preview")
-          .execute();
+        await trx.deleteFrom("bundle").where("id", "=", bundle.id).execute();
         return runs.flatMap((run) => [run.input_ref, run.output_ref]);
       });
+      if (!stored) continue;
       // What was kept in the object store goes last: a row that names a missing object is worse
       // than an object nothing names.
       for (const key of [bundle.storage_key, ...stored]) {
