@@ -23,11 +23,13 @@ import {
 } from "@volvel/manifest";
 import { QueryRefused, renameTables } from "@volvel/sql";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
-import { activeBundle, keepInHistory, saveDraft } from "./authoring.js";
+import { activeBundle, saveDraft } from "./authoring.js";
+import { keepInHistory, nextRevision } from "./draft-history.js";
 import { badRequest, HttpError } from "./errors.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keepsRepository, marked, repositoryMarkOf, withoutMark } from "./repository-draft.js";
+import { holdWorkspace } from "./workspace-lock.js";
 
 /** The most drafts one move saves: what one `POST …/drafts/batch` takes (decision 0031 §8). */
 export const MOVE_LIMIT = 500;
@@ -650,12 +652,12 @@ export async function plannedChanges(
  * change, nothing else. Over a draft of the same kind from an earlier move, it is replaced, and
  * what it held is kept in the draft's history.
  */
-async function saveRepositoryDraft(
+export async function saveRepositoryDraft(
   trx: Trx,
   audit: Audit,
   workspace: WorkspaceRef,
   principal: Principal,
-  draft: PlannedDraft,
+  draft: Omit<PlannedDraft, "mode">,
 ) {
   const existing = await trx
     .selectFrom("resource_draft")
@@ -675,24 +677,36 @@ async function saveRepositoryDraft(
     updated_by_id: principal.id,
     updated_at: new Date(),
   };
+  const revision =
+    existing && existing.path === draft.to
+      ? existing.revision + 1
+      : await nextRevision(trx, workspace.id, {
+          key: draft.key,
+          path: draft.to,
+          after: existing?.revision,
+        });
+  let saved: typeof existing;
   if (existing) {
-    await keepInHistory(trx, existing, "replaced");
-    await trx
+    await keepInHistory(trx, [existing], "replaced");
+    saved = await trx
       .updateTable("resource_draft")
-      .set({ ...values, revision: existing.revision + 1 })
+      .set({ ...values, revision })
       .where("workspace_id", "=", workspace.id)
       .where("key", "=", draft.key)
-      .execute();
+      .returningAll()
+      .executeTakeFirstOrThrow();
   } else {
-    await trx
+    saved = await trx
       .insertInto("resource_draft")
       .values({
         tenant_id: workspace.tenantId,
         workspace_id: workspace.id,
         key: draft.key,
         ...values,
+        revision,
       })
-      .execute();
+      .returningAll()
+      .executeTakeFirstOrThrow();
   }
   await audit({
     action: "resource.draft_saved",
@@ -706,6 +720,7 @@ async function saveRepositoryDraft(
       ...(draft.to !== draft.path ? { renamedFrom: draft.path } : {}),
     },
   });
+  return saved;
 }
 
 /**
@@ -722,6 +737,7 @@ export async function saveFolderMove(
   from: string,
   to: string,
 ): Promise<{ review: MoveReview; paths: string[] }> {
+  await holdWorkspace(trx, workspace.id);
   const { review, drafts } = await planOf(kernel, trx, workspace, from, to);
   if (review.problem) {
     const tooMany = review.changes > MOVE_LIMIT && review.blocked.length === 0;

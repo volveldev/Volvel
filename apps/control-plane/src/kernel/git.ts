@@ -31,7 +31,7 @@ import type { HttpClient } from "isomorphic-git";
 import git from "isomorphic-git";
 import type { Actor, Db } from "./audit.js";
 import { mutate } from "./audit.js";
-import { activeConsoleManaged, deployConsoleManaged } from "./authoring.js";
+import { activeConsoleManaged, deployConsoleManaged, RunsAnother, whatRuns } from "./authoring.js";
 import { guardedFetch } from "./egress.js";
 import { conflict, HttpError, notFound } from "./errors.js";
 import { setBasis } from "./execution/basis.js";
@@ -1055,9 +1055,12 @@ async function sidesOf(
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
     unread: (files, after) => {
+      // By its file too: a page that was renamed says no key, is read under its path, and is
+      // matched with its resource by that path when it is deployed (`matchByKey`).
+      const read = new Set(after.files.values());
       const lost = files.filter((file) => {
         const key = myKey.get(file.path);
-        return key !== undefined && !after.files.has(key);
+        return key !== undefined && !after.files.has(key) && !read.has(file.path);
       });
       if (lost.length === 0) return undefined;
       const some = lost.slice(0, 5).map((file) => file.path);
@@ -1318,18 +1321,46 @@ export async function pull(
   kernel: Kernel,
   actor: Actor,
   workspace: WorkspaceRef,
-  options: {
-    resolutions?: Record<string, "mine" | "theirs"> | undefined;
-    /** Paths the pull may delete although it looks like a rename done as a delete and a create. */
-    allowDelete?: readonly string[] | undefined;
-    /**
-     * Asked of what the pull would put on a page or in a query, before anything is deployed: it
-     * throws when whoever pulls may not write it, as a save in the console would.
-     */
-    standing?:
-      | ((changes: { kind: string; path: string; body: unknown }[]) => Promise<void>)
-      | undefined;
-  } = {},
+  options: PullOptions = {},
+) {
+  for (let tried = 1; ; tried += 1) {
+    try {
+      return await pullOnce(kernel, actor, workspace, options);
+    } catch (error) {
+      // Someone deployed while the branch was read: what to deploy is worked out again from that.
+      if (!(error instanceof RunsAnother)) throw error;
+      if (tried === MOST_PULLS) {
+        throw new HttpError(
+          409,
+          "conflict",
+          "Other deploys changed this workspace while the pull ran. The pull changed nothing. Pull again.",
+        );
+      }
+    }
+  }
+}
+
+/** How often one pull is worked out, when other deploys go on changing the workspace. */
+const MOST_PULLS = 5;
+
+interface PullOptions {
+  resolutions?: Record<string, "mine" | "theirs"> | undefined;
+  /** Paths the pull may delete although it looks like a rename done as a delete and a create. */
+  allowDelete?: readonly string[] | undefined;
+  /**
+   * Asked of what the pull would put on a page or in a query, before anything is deployed: it
+   * throws when whoever pulls may not write it, as a save in the console would.
+   */
+  standing?:
+    | ((changes: { kind: string; path: string; body: unknown }[]) => Promise<void>)
+    | undefined;
+}
+
+async function pullOnce(
+  kernel: Kernel,
+  actor: Actor,
+  workspace: WorkspaceRef,
+  options: PullOptions,
 ) {
   const db = kernel.db;
   const remote = await remoteOf(kernel, db, workspace.tenantId);
@@ -1367,6 +1398,7 @@ export async function pull(
         return stopped(error.message);
       }
       await rememberFolder(db, workspace.tenantId, repository);
+      const ran = await whatRuns(db, workspace.id);
       const active = await activeConsoleManaged(kernel, db, workspace.id);
       const sides = await sidesOf(active, repository);
       const wrong = configProblem(repository);
@@ -1488,6 +1520,7 @@ export async function pull(
               manifests,
               `Pulled ${tip.commit.slice(0, 7)} from ${link.branch}`,
               options.allowDelete ?? [],
+              ran,
             ),
           );
         } catch (error) {

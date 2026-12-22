@@ -267,7 +267,11 @@ describe("a table's draft", () => {
       { revision: first.body.revision },
     );
     const history = (await alice.get(`${ws(id)}/draft-history/inventory`)).body.items;
-    expect(history).toHaveLength(1);
+    // The one this save replaced, and before it the one that was deployed.
+    expect(history.map((one: { revision: number }) => one.revision)).toEqual([
+      first.body.revision,
+      1,
+    ]);
     const back = await alice.post(`${ws(id)}/draft-history/${history[0].id}/restore`, {});
     expect(back.status, JSON.stringify(back.body)).toBe(200);
     expect((await alice.get(`${ws(id)}/drafts/inventory`)).body.body.columns).toHaveProperty(

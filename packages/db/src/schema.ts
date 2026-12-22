@@ -1481,6 +1481,8 @@ export interface ResourceDraftHistoryTable {
   key: string;
   path: string;
   kind: string;
+  /** As the draft had it: null when it said nothing of a title, "" when it took it away. */
+  title: string | null;
   schema_version: number;
   body: Json<Record<string, unknown>>;
   deleted: Generated<boolean>;
