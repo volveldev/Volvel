@@ -13,6 +13,7 @@ import type {
   DecideOutcome,
   EventPayload,
   FilterHost,
+  ValueFormat,
 } from "@volvel/widgets";
 import { calloutEdge, valueFor } from "@volvel/widgets-core/views";
 import type React from "react";
@@ -104,6 +105,8 @@ export interface PageViewProps {
   onActed?: () => void;
   /** For a choice filter that lists a table's column: what was read for it, by filter name. */
   filterOptions?: Readonly<Record<string, readonly (string | { value: string; label: string })[]>>;
+  /** How each number filter is typed, by name, for a host that knows: the builder, from its tables. */
+  filterFormats?: Readonly<Record<string, ValueFormat>>;
   /** A widget raised an event its definition declares. Told after the page has done what its widget says to do. */
   onEvent?: (widget: string, event: string, payload: EventPayload) => void;
   /**
@@ -1255,6 +1258,7 @@ export function PageView({
   refreshKey = 0,
   onActed,
   filterOptions,
+  filterFormats,
   onEvent,
   record,
   user,
@@ -1382,6 +1386,7 @@ export function PageView({
     onValues: onFilterValues,
     client,
     given: filterOptions,
+    formats: filterFormats,
   });
   const roles = useMemo<Roles>(
     () => ({ get: (type: string) => registry.get(type)?.definition }),

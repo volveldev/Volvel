@@ -298,3 +298,101 @@ describe("Search and filter, drawn where the widget sits", () => {
     expect(screen.getByLabelText("Clinic").tagName).toBe("INPUT");
   });
 });
+
+describe("a number filter over a column that shows another number than it keeps", () => {
+  const cents = { style: "currency", currency: "USD", minorUnits: true } as const;
+  const filters: PageFilter[] = [{ name: "fee", label: "Fee", type: "number" }];
+  const draw = (
+    formats: PageDataClient["formats"],
+    start: FilterValues = {},
+    seen = vi.fn<(values: FilterValues) => void>(),
+  ) => {
+    const client = clientOf(formats ? { formats } : {});
+    const Host = () => {
+      const [values, setValues] = useState(start);
+      return (
+        <>
+          <button type="button" onClick={() => setValues({ fee: 500 })}>
+            Outside
+          </button>
+          <PageView
+            widgets={[filterWidget(filters), table]}
+            filters={filters}
+            registry={registry}
+            client={client}
+            filterValues={values}
+            onFilterValues={(next) => {
+              seen(next);
+              setValues(next);
+            }}
+          />
+        </>
+      );
+    };
+    render(<Host />);
+    return seen;
+  };
+  const box = (name = "Fee") => screen.getByRole("textbox", { name }) as HTMLInputElement;
+  const enter = (value: string, name = "Fee") => {
+    fireEvent.change(box(name), { target: { value } });
+    fireEvent.submit(box(name).form as HTMLFormElement);
+  };
+
+  test("takes the amount that the table shows, and hands on the cents", async () => {
+    const seen = draw(async () => ({ fee: cents }));
+    await waitFor(() => expect(box().disabled).toBe(false));
+    enter("100");
+    expect(seen).toHaveBeenLastCalledWith({ fee: 10000 });
+    expect(box().value).toBe("100");
+    enter("1,250.50");
+    expect(seen).toHaveBeenLastCalledWith({ fee: 125050 });
+    enter("");
+    expect(seen).toHaveBeenLastCalledWith({});
+  });
+
+  test("shows the amount of a link that holds cents, and of a value from elsewhere", async () => {
+    draw(async () => ({ fee: cents }), { fee: 10000 });
+    await waitFor(() => expect(box().value).toBe("100.00"));
+    fireEvent.click(screen.getByRole("button", { name: "Outside" }));
+    expect(box().value).toBe("5.00");
+  });
+
+  test("takes 25 for 25%, and a link that holds 0.25 shows 25", async () => {
+    const seen = draw(async () => ({ fee: { style: "percent" } }), { fee: 0.25 });
+    await waitFor(() => expect(box("Fee (%)").value).toBe("25"));
+    enter("12.5", "Fee (%)");
+    expect(seen).toHaveBeenLastCalledWith({ fee: 0.125 });
+    enter("7%", "Fee (%)");
+    expect(seen).toHaveBeenLastCalledWith({ fee: 0.07 });
+  });
+
+  test("says what is not an amount, and does not hand it on", async () => {
+    const seen = draw(async () => ({ fee: cents }));
+    await waitFor(() => expect(box().disabled).toBe(false));
+    enter("abc");
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  test("cannot be typed in until it is known how, and says when that could not be read", async () => {
+    let fail: (error: Error) => void = () => {};
+    draw(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    expect(box().disabled).toBe(true);
+    await act(async () => fail(new Error("no")));
+    expect(screen.getByText("This filter could not be read. Reload the page.")).toBeTruthy();
+    expect(box().disabled).toBe(true);
+  });
+
+  test("is a plain number when no format is known for it", async () => {
+    const seen = draw(async () => ({}));
+    const plain = (await screen.findByRole("spinbutton", { name: "Fee" })) as HTMLInputElement;
+    fireEvent.change(plain, { target: { value: "100" } });
+    await waitFor(() => expect(seen).toHaveBeenLastCalledWith({ fee: 100 }));
+  });
+});

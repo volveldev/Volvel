@@ -883,6 +883,12 @@ export interface FilterHost {
    * is looking, each with how many rows hold it under the page's other filters as they are set now.
    */
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
+  /**
+   * How a number filter is typed, by its name: as the columns it narrows are shown, such as dollars
+   * for a column kept in cents. The value stays the number the column keeps. `"reading"` until that
+   * is known, and `"failed"` when it could not be read: a number typed then could be misread.
+   */
+  formats?: Readonly<Record<string, ValueFormat>> | "reading" | "failed";
 }
 
 /** What the inspector writes as a measure, a breakdown and a condition. The manifest checks them. */
@@ -1078,3 +1084,4 @@ export interface WidgetPack<View = unknown> {
 export * from "./columns.js";
 export { readerLocale } from "./locale.js";
 export * from "./money.js";
+export * from "./units.js";

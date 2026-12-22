@@ -1,6 +1,6 @@
 import type { PageFilter } from "@volvel/manifest";
-import type { Choice, FilterHost } from "@volvel/widgets";
-import { useCallback, useMemo, useRef } from "react";
+import type { Choice, FilterHost, ValueFormat } from "@volvel/widgets";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { valueFor } from "./filters.ts";
 import type { FilterValues, PageDataClient } from "./types.ts";
 
@@ -33,6 +33,30 @@ const othersOf = (values: FilterValues, name: string): FilterValues => {
   return rest;
 };
 
+/** How the page's number filters are typed: as the host says (`known`), or read once for a client. */
+function useFormats(
+  filters: readonly PageFilter[],
+  client: PageDataClient,
+  known: Readonly<Record<string, ValueFormat>> | undefined,
+): FilterHost["formats"] {
+  const [read, setRead] = useState<{ of: PageDataClient; found: FilterHost["formats"] }>();
+  const wanted =
+    known === undefined &&
+    client.formats !== undefined &&
+    filters.some((one) => one.type === "number");
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    const tell = (found: FilterHost["formats"]) => live && setRead({ of: client, found });
+    client.formats?.().then(tell, () => tell("failed"));
+    return () => {
+      live = false;
+    };
+  }, [wanted, client]);
+  if (!wanted) return known;
+  return read?.of === client ? read.found : "reading";
+}
+
 /**
  * What a page gives each of its Search and filter widgets: where the filters stand, a way to
  * set one (every widget it narrows reads again), a way to put this widget's filters back to
@@ -49,8 +73,11 @@ export function useFilterHost(options: {
   client: PageDataClient;
   /** What the host already read for a choice, by filter name. */
   given?: Readonly<Record<string, readonly (string | Choice)[]>> | undefined;
+  /** How each number filter is typed, when the host knows. */
+  formats?: Readonly<Record<string, ValueFormat>> | undefined;
 }): (own: readonly PageFilter[]) => FilterHost {
   const { filters, values, onValues, client, given } = options;
+  const formats = useFormats(filters, client, options.formats);
   const latest = useRef(values);
   latest.current = values;
   const told = useRef(onValues);
@@ -82,6 +109,7 @@ export function useFilterHost(options: {
     };
     return {
       values: shown,
+      ...(formats === undefined ? {} : { formats }),
       set: (name, value) =>
         write((now) => {
           const next = { ...now };

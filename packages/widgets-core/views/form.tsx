@@ -401,6 +401,9 @@ function FormBody({
     const next = { ...now };
     const kept = new Set<string>();
     const others: string[] = [];
+    // Saved, and the record reads as it did before that save: its action does not write the
+    // column, or the old value was put back. Nobody can say which, so nobody is named.
+    const notTaken: string[] = [];
     for (const field of changed) {
       const name = field.column;
       const kind = kindIn(name);
@@ -414,7 +417,8 @@ function FormBody({
       delete saved.current[name];
       if (!holds(base) && !holds(original[name])) {
         kept.add(name);
-        if (!ownSave) others.push(field.label?.trim() || byName.get(name)?.label || words(name));
+        const label = field.label?.trim() || byName.get(name)?.label || words(name);
+        if (!ownSave) (agree(kind, before[name], original[name]) ? notTaken : others).push(label);
         continue;
       }
       const none = kind === "json" ? (original[name] ?? null) === null : isEmpty(original[name]);
@@ -427,11 +431,17 @@ function FormBody({
       for (const field of changed) if (!kept.has(field.column)) delete rest[field.column];
       return rest;
     });
-    if (others.length > 0) {
-      setNote(
-        `${others.join(", ")} ${others.length === 1 ? "was" : "were"} changed by someone else. What you typed is kept.`,
-      );
-    }
+    const says = [
+      ...(others.length > 0
+        ? [`${others.join(", ")} ${others.length === 1 ? "was" : "were"} changed by someone else.`]
+        : []),
+      ...(notTaken.length > 0
+        ? [
+            `${notTaken.join(", ")} ${notTaken.length === 1 ? "does" : "do"} not hold what you saved.`,
+          ]
+        : []),
+    ];
+    if (says.length > 0) setNote(`${says.join(" ")} What you typed is kept.`);
   }, [original]);
 
   const info = (field: FieldConfig) => {

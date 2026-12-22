@@ -1,6 +1,16 @@
-import { Button, DateInput, Popover } from "@volvel/ui";
+import { Button, DateInput, Popover, symbolOf } from "@volvel/ui";
 import { ChevronDown, ListFilter, Search, X } from "@volvel/ui/icons";
-import { type Choice, type FilterHost, formatNumber, type WidgetViewProps } from "@volvel/widgets";
+import {
+  type Choice,
+  type FilterHost,
+  formatNumber,
+  keptNumber,
+  moneyText,
+  parseMoney,
+  shownNumber,
+  type ValueFormat,
+  type WidgetViewProps,
+} from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DateRange,
@@ -38,8 +48,8 @@ const isRange = (value: unknown): value is DateRange =>
 
 // A control is the width of its cell on a phone, and its own width where there is room.
 const FIELD = "min-w-0 flex-[1_1_9rem] @md/cell:flex-none";
-/** The one bordered bar the search and the filters sit in, side by side, wrapping where there is no room. */
-const BAR = "flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-2.5";
+/** The one bordered bar the search and the filters sit in, side by side, wrapping where there is no room. They keep one line when one of them says a problem under its box. */
+const BAR = "flex flex-wrap items-start gap-2 rounded-panel border border-line bg-surface p-2.5";
 const SEARCH_FIELD = "min-w-0 flex-[1_1_100%] @md/cell:flex-[1_1_14rem]";
 
 /** The one box a compact control is drawn in: its label, or a magnifier, inside the edge. */
@@ -301,6 +311,137 @@ function TypedControl({ filter, label, value, onChange }: Control) {
   );
 }
 
+/** A number as its box shows it: "100.00" for 10000 cents, "25" for 0.25 of a percentage. */
+const amountText = (value: unknown, format: ValueFormat) =>
+  typeof value !== "number"
+    ? ""
+    : format.style === "currency"
+      ? moneyText(value, format)
+      : String(shownNumber(value, format));
+
+/** What is typed, as the number the column keeps: nothing when empty, or why it is no number. */
+function readAmount(
+  text: string,
+  format: ValueFormat,
+): { value: number | null } | { wrong: string } {
+  if (text.trim() === "") return { value: null };
+  if (format.style === "currency") {
+    const read = parseMoney(text, { ...format, minorUnits: format.minorUnits === true });
+    return read.ok ? { value: read.value ?? null } : { wrong: read.message };
+  }
+  const number = Number(text.replace("%", ""));
+  return Number.isFinite(number)
+    ? { value: keptNumber(number, format) }
+    : { wrong: "Enter a number." };
+}
+
+/**
+ * A number filter over a column that shows another number than it keeps: typed as the column is
+ * shown, with its sign, and handed on as it is kept, so the address and a saved link hold the same
+ * number as ever.
+ */
+function AmountControl({
+  filter,
+  label,
+  value,
+  onChange,
+  format,
+}: Control & { format: ValueFormat }) {
+  const [typed, setTyped] = useState(() => amountText(value, format));
+  // What this box last handed on. A value from anywhere else replaces what was typed.
+  const handed = useRef(value ?? null);
+  const handing = useRef(onChange);
+  handing.current = onChange;
+  useEffect(() => {
+    if ((value ?? null) !== handed.current) setTyped(amountText(value, format));
+    handed.current = value ?? null;
+  }, [value, format]);
+  const read = readAmount(typed, format);
+  const next = "value" in read ? read.value : undefined;
+  const hand = useCallback((to: number | null) => {
+    handed.current = to;
+    handing.current(to);
+  }, []);
+  useEffect(() => {
+    if (next === undefined || next === handed.current) return;
+    const wait = setTimeout(() => hand(next), TYPING_PAUSE);
+    return () => clearTimeout(wait);
+  }, [next, hand]);
+  const wrong = "wrong" in read ? read.wrong : undefined;
+  const says = `filter-${filter.name}-wrong`;
+  const sign = "shrink-0 text-ink-muted";
+  return (
+    <form
+      className={FIELD}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (next !== undefined) hand(next);
+      }}
+    >
+      <div className={BOX}>
+        <span aria-hidden="true" className={sign}>
+          {label}
+        </span>
+        {format.style === "currency" ? (
+          <span aria-hidden="true" className={sign}>
+            {symbolOf(format.currency ?? "USD")}
+          </span>
+        ) : null}
+        <input
+          name={`filter-${filter.name}`}
+          aria-label={format.style === "percent" ? `${label} (%)` : label}
+          aria-invalid={wrong ? true : undefined}
+          aria-describedby={wrong ? says : undefined}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={typed}
+          onChange={(event) => setTyped(event.currentTarget.value)}
+          className="h-full min-w-0 flex-1 bg-transparent text-ink outline-none!"
+        />
+        {format.style === "percent" ? (
+          <span aria-hidden="true" className={sign}>
+            %
+          </span>
+        ) : null}
+      </div>
+      {wrong ? (
+        <p id={says} role="alert" className="m-0 mt-1 text-meta text-danger">
+          {wrong}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/** A number filter while it is not known how its column is shown: closed, so nothing is misread. */
+function WaitingNumber({
+  filter,
+  label,
+  failed,
+}: Pick<Control, "filter" | "label"> & { failed: boolean }) {
+  return (
+    <div className={FIELD}>
+      <div className={`${BOX} opacity-60`} aria-busy={failed ? undefined : true}>
+        <span aria-hidden="true" className="shrink-0 text-ink-muted">
+          {label}
+        </span>
+        <input
+          name={`filter-${filter.name}`}
+          aria-label={label}
+          disabled
+          className="h-full min-w-0 flex-1 bg-transparent outline-none!"
+        />
+      </div>
+      {failed ? (
+        <p role="alert" className="m-0 mt-1 text-meta text-danger">
+          This filter could not be read. Reload the page.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * What a choice with `from` offers, read through the host. `undefined` until it is read, or when
  * it can't be. It is read again when another filter changes, for the counts; the list read before
@@ -401,6 +542,12 @@ export function FilterView({ config, filters: host }: WidgetViewProps<FilterConf
         value: valueFor(filter, values),
         onChange: (next) => host?.set(filter.name, next),
       };
+      const formats = filter.type === "number" ? host?.formats : undefined;
+      if (typeof formats === "string") {
+        return <WaitingNumber key={filter.name} {...control} failed={formats === "failed"} />;
+      }
+      const format = formats?.[filter.name];
+      if (format) return <AmountControl key={filter.name} {...control} format={format} />;
       return filter.type === "date_range" ? (
         <DateRangeControl key={filter.name} {...control} />
       ) : filter.type === "choice" ? (

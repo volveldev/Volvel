@@ -77,6 +77,7 @@ export {
   suggestedMark,
   withCompare,
 } from "./chartSpec.ts";
+export { numberWords } from "./columnFilters.tsx";
 export { TYPING_PAUSE } from "./filter.tsx";
 export {
   type DateRange,
@@ -87,6 +88,7 @@ export {
   valueFor,
 } from "./filterValues.ts";
 export { headingWords, shadeOf } from "./pivot.tsx";
+export { ShownNumberField } from "./shownNumber.tsx";
 export { changeTone } from "./stat.tsx";
 export {
   ActionsView,

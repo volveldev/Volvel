@@ -546,7 +546,7 @@ export interface MoneyFieldProps extends Common {
 }
 
 /** A symbol for a currency: "$", "€". The code itself where there is none. */
-function symbolOf(currency: string): string {
+export function symbolOf(currency: string): string {
   try {
     return (
       new Intl.NumberFormat(undefined, {

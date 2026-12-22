@@ -11,6 +11,7 @@ import {
   displayGuess,
   FILTER_WIDGET,
   type FilterBinding,
+  filtersOf,
   groupName,
   MAX_WIDGET_HEIGHT,
   PAGE_COLUMNS,
@@ -21,11 +22,13 @@ import {
 } from "@volvel/manifest";
 import {
   type DataInputDeclaration,
+  filterFormats,
   type InspectorHint,
   moneyFormatOf,
   type Surface,
   TABS,
   type Tab,
+  type ValueFormat,
   type WidgetDefinition,
 } from "@volvel/widgets";
 import { DEFAULT_COLUMNS, defaultColumns, SYSTEM_COLUMNS } from "@volvel/widgets-core/views";
@@ -730,6 +733,15 @@ export function insertFilterWidget(
 }
 
 /** The filters every Search and filter widget of `widgets` declares (the platform's own definition). */
+/** How the page's number filters are typed: as the columns they narrow are shown. */
+export const formatsFrom = (
+  catalog: Catalog,
+  widgets: readonly PageWidget[],
+): Record<string, ValueFormat> =>
+  filterFormats(widgets, filtersOf(widgets), (table, name) =>
+    catalog.tables.find((one) => one.name === table)?.columns.find((one) => one.name === name),
+  );
+
 function filtersOfWidgets(widgets: readonly PageWidget[]): PageFilter[] {
   return widgets
     .filter((one) => one.type === FILTER_WIDGET)
