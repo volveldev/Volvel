@@ -29,6 +29,7 @@ import {
 import { dashboardsNaming } from "../kernel/dashboard-queries.js";
 import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
+import { pathNowOf, restoreDraft } from "../kernel/draft-restore.js";
 import {
   enterDrafts,
   fitsHeldAt,
@@ -1211,8 +1212,10 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Make an earlier version the draft again",
           description:
-            "Saves it as the draft, as any save does: what the draft held before is kept in the " +
-            "history in turn. Needs what saving the draft needs.",
+            "Saves it as the draft of the same resource, as any save does: what the draft held before " +
+            "is kept in the history in turn. It has the path it had, so a deleted " +
+            "draft of a rename is the rename again. Refused as `path_taken` when another resource " +
+            "has that path now. Needs what saving the draft needs.",
           tags: ["authoring"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
           response: { 200: DraftSummary },
@@ -1227,26 +1230,28 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .executeTakeFirst();
         if (!kept) throw notFound("That earlier version");
         const { workspace, full, held } = await enter(ctx, params, "resource:write");
-        if (!full && !(await screenAt(workspace, kept.path, held)))
-          throw forbidden("resource:write");
+        if (!full) {
+          // Where it goes, when something is there, and where the resource it is of is now.
+          const there = await screenAt(workspace, kept.path, held);
+          const now = await pathNowOf(db, workspace.id, kept.key);
+          const theirs = await fitsHeldAt(kernel, workspace, held, kept);
+          if (!theirs || there === false) throw forbidden("resource:write");
+          if (now !== undefined && !(await screenAt(workspace, now, held)))
+            throw forbidden("resource:write");
+        }
         if (isCodeKind(kept.kind, kept.body)) await mayWriteCode(ctx, workspace);
         await requireStanding(kernel, ctx, workspace, [
           { kind: kept.kind, path: kept.path, body: kept.body, deleted: kept.deleted },
         ]);
-        const saved = await ctx.mutate((trx, audit) =>
-          saveDraft(kernel, trx, audit, workspace, ctx.principal, {
-            path: kept.path,
-            kind: kept.kind,
-            schemaVersion: kept.schema_version,
-            body: kept.body as Record<string, unknown>,
-            deleted: kept.deleted,
-            replace: true,
+        const draft = await ctx.mutate((trx, audit) =>
+          restoreDraft(kernel, trx, audit, workspace, ctx.principal, kept, {
+            renameDashboards: full,
           }),
         );
-        const owned = await ownership(workspace.id, [saved.draft.key]);
+        const owned = await ownership(workspace.id, [draft.key]);
         return summarize(
-          saved.draft,
-          owned.get(saved.draft.key),
+          draft,
+          owned.get(draft.key),
           await folderTitles(db, workspace.id, { drafts: true }),
         );
       },

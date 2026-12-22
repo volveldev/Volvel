@@ -1620,6 +1620,75 @@ describe("safety", () => {
     expect(sh(["show", `vx/dev:${written[0]}`], bare())).toContain('default: "1"');
   });
 
+  test("a new resource at a renamed one's old path is pushed and pulled as itself, a page too (#1078)", async () => {
+    const save = async (path: string, body: Record<string, unknown>) => {
+      const saved = await alice.put(`${ws()}/drafts/${path}`, body);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    };
+    const deploy = async () => {
+      const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    };
+    const limit = (value: string) => ({
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: value },
+    });
+    const page = (text: string) => ({
+      kind: "doc",
+      schemaVersion: 1,
+      body: { source: `---\ntitle: ${text}\n---\n\n${text}.\n` },
+    });
+    await save("kept/one", limit("1"));
+    await save("kept/start", page("First"));
+    await deploy();
+    await save("kept/one", { ...limit("1"), path: "kept/uno" });
+    await save("kept/start", { ...page("First"), path: "kept/first" });
+    await deploy();
+    await save("kept/one", { ...limit("new"), create: true });
+    await save("kept/start", { ...page("Second"), create: true });
+    await deploy();
+    const held = async () =>
+      await t.db
+        .selectFrom("resource")
+        .select(["id", "path", "key"])
+        .where("workspace_id", "=", dev)
+        .where("path", "like", "kept/%")
+        .orderBy("path")
+        .execute();
+    const before = await held();
+    expect(before.map((row) => [row.path, row.key])).toEqual([
+      ["kept/first", "kept/start"],
+      ["kept/one", "kept/one-2"],
+      ["kept/start", "kept/start-2"],
+      ["kept/uno", "kept/one"],
+    ]);
+
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+    // Someone changes all four on the branch, and each change comes to the resource it is of.
+    const names = sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare()).split("\n");
+    const changed = Object.fromEntries(
+      names
+        .filter((name) => /\/kept\/[^/]+$/.test(name))
+        .map((name) => {
+          const text = `${sh(["show", `vx/dev:${name}`], bare())}\n`;
+          return [
+            name,
+            name.endsWith(".md") ? `${text}More.\n` : text.replace(/default: .*/, 'default: "9"'),
+          ];
+        }),
+    );
+    expect(Object.keys(changed)).toHaveLength(4);
+    commitOnBranch(changed, "Change them all");
+    const pulled = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(pulled.status, JSON.stringify(pulled)).toBe("done");
+    expect(pulled.applied).toHaveLength(4);
+    expect(await held()).toEqual(before);
+    expect((await alice.get(`${ws()}/git/compare`)).body.files).toEqual([]);
+  });
+
   test("a page made in the console is kept where docs: of volvel.yaml names, and the next pull does not remove it (#990)", async () => {
     checkout();
     sh(["mv", "platform/docs", "handbook"], clone);
