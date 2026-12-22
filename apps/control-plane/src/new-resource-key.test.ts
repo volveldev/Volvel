@@ -489,6 +489,10 @@ describe("a deleted draft that is restored from its history (#1080)", () => {
       .executeTakeFirstOrThrow();
     const answer = await alice.post(`${ws(id)}/draft-history/${kept.id}/restore`, {});
     expect([answer.status, answer.body.code]).toEqual([409, "path_taken"]);
+    // It says what can be done here: a restore has no path to choose.
+    expect(answer.body.detail).toBe(
+      "uno is now the path of a variable. Rename or delete that one and deploy the change. Then restore this version again.",
+    );
     expect((await drafts(id)).map((draft) => [draft.path, draft.key])).toEqual([["uno", "uno"]]);
   });
 

@@ -1,6 +1,7 @@
 import type { PlatformSchema, Selectable } from "@volvel/db";
 import type { Audit, Db, Principal, Trx } from "./audit.js";
-import { devWorkspace, pathTaken, saveDraft } from "./authoring.js";
+import { devWorkspace, saveDraft } from "./authoring.js";
+import { HttpError } from "./errors.js";
 import { saveRepositoryDraft } from "./folder-move.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
@@ -45,9 +46,9 @@ export async function keyAt(
 
 /**
  * Makes a version from a draft's history the draft again, as it was (#1080): of the same resource,
- * at the path it had, so that a rename is a rename again; with its title; and still the repository's when it was a
- * folder move's draft of a resource of the repository. What the draft holds now is kept in the
- * history in turn.
+ * at the path it had, so that a rename is a rename again; with its title; and still the
+ * repository's when it was a folder move's draft of a resource of the repository. What the draft
+ * holds now is kept in the history in turn.
  */
 export async function restoreDraft(
   kernel: Kernel,
@@ -61,6 +62,8 @@ export async function restoreDraft(
   await holdWorkspace(trx, workspace.id);
   await devWorkspace(trx, workspace);
   const now = await pathNowOf(trx, workspace.id, kept.key);
+  // A deletion is of the resource where it is now, whatever is at the path it had.
+  if (!kept.deleted || now === undefined) await refuseAnothers(trx, workspace.id, kept);
   if (keepsRepository(kept.body) && !kept.deleted) {
     const resource = await trx
       .selectFrom("resource")
@@ -69,7 +72,6 @@ export async function restoreDraft(
       .where("key", "=", kept.key)
       .executeTakeFirst();
     if (resource?.ownership === "code") {
-      await refuseAnothers(trx, workspace.id, kept);
       return await saveRepositoryDraft(trx, audit, workspace, principal, {
         key: kept.key,
         kind: kept.kind,
@@ -113,6 +115,12 @@ async function refuseAnothers(
       .where("path", "=", path)
       .where("key", "<>", key)
       .executeTakeFirst();
-    if (there) throw pathTaken(path, there.kind);
+    if (!there) continue;
+    // Not in the words of `pathTaken`: a restore has no path to choose.
+    throw new HttpError(
+      409,
+      "path_taken",
+      `${path} is now the path of ${/^[aeiou]/.test(there.kind) ? "an" : "a"} ${there.kind.replaceAll("_", " ")}. Rename or delete that one and deploy the change. Then restore this version again.`,
+    );
   }
 }
