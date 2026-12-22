@@ -259,6 +259,11 @@ beforeAll(async () => {
     [{ type: "text", text: "Sent." }],
   );
   say(
+    "zz a note first, then to whom",
+    callOf("c_note_first", "send_note", { note: "Two boxes, please", to: "ana@cards.example" }),
+    [{ type: "text", text: "Sent." }],
+  );
+  say(
     "zz take the code out",
     callOf("c_code_out", "draft_resource", {
       kind: "model",
@@ -422,6 +427,17 @@ describe("what a card shows", () => {
     // Do it runs with what the card listed.
     expect((await decide(id, action.id)).status).toBe(200);
     expect(sent).toMatchObject({ to: LONG_TO, note: NOTE });
+  }, 60_000);
+
+  test("a card lists its inputs in the order its sentence names them (#931)", async () => {
+    const id = await conversation();
+    const { events } = await ask(id, "zz a note first, then to whom");
+    const action = actionOf(events);
+    expect(action.summary).toMatch(/with note .*, to /);
+    const shown = (await bea.get(`${base()}/${id}`)).body.actions.find(
+      (one: Any) => one.id === action.id,
+    );
+    expect(shown.inputs.map((one: Any) => one.name)).toEqual(["note", "to"]);
   }, 60_000);
 });
 
