@@ -29,6 +29,7 @@ import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
 import { folderTitles } from "./folders.js";
 import type { Kernel } from "./kernel.js";
 import { unsetSourceAbove, unsetSourceBlock, workspaceModelGraph } from "./models.js";
+import { modelKeys } from "./resolve.js";
 
 /**
  * The runner of models (decision 0014, #401). A start makes one `pipeline_run` and a `model_run`
@@ -537,7 +538,7 @@ export async function startPipelineRun(
       .selectFrom("model_run")
       .select("id")
       .where("workspace_id", "=", start.workspaceId)
-      .where("model_path", "in", start.models)
+      .where("model_key", "in", modelKeys(trx, start.workspaceId, start.models))
       .where("status", "in", ["waiting", "queued"])
       .executeTakeFirst();
     if (waiting) return { skipped: "overlap" };
@@ -1684,7 +1685,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
           .selectFrom("model_run")
           .select("id")
           .where("workspace_id", "=", workspaceId)
-          .where("model_path", "=", trigger.path)
+          .where("model_key", "in", modelKeys(kernel.db, workspaceId, [trigger.path]))
           .where("status", "in", ["waiting", "queued", "running"])
           .executeTakeFirst();
         if (going) continue;
