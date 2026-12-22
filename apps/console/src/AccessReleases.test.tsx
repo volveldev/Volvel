@@ -415,7 +415,7 @@ test("an access change opened by its link says its status, and that it changed s
       return new Response(JSON.stringify({ status: 404, detail: "Not found" }), { status: 404 });
     return before(address, init);
   });
-  const none = "Nothing of it was applied. It would have:";
+  const none = "Nothing of it was applied. What it asked for:";
   for (const [ended, label, intro] of [
     ["applied", "Applied", "It changed:"],
     ["awaiting_approval", "Waits for approval", "It would change:"],

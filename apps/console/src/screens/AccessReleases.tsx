@@ -119,7 +119,7 @@ const introOf = (status: string) =>
     ? "It changed:"
     : status === "awaiting_approval"
       ? "It would change:"
-      : "Nothing of it was applied. It would have:";
+      : "Nothing of it was applied. What it asked for:";
 
 /** The status of an access change, the same in its row and in its dialog. */
 function Status({ status }: { status: string }) {
@@ -196,7 +196,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
     if (decision === "decline") {
       const why = await ask.prompt({
         title: `Decline access change ${release.number}?`,
-        text: <Changes release={release} intro="Nothing of it is applied. It would have:" />,
+        text: <Changes release={release} intro="Nothing of it is applied. What it asked for:" />,
         label: "Why (kept with the access change, shown to whoever asked)",
         action: "Decline",
         danger: true,
@@ -217,7 +217,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
             intro={
               decision === "approve"
                 ? "It applies at once, and does all of this:"
-                : "Nothing of it is applied. It would have:"
+                : "Nothing of it is applied. What it asked for:"
             }
           />
         ),
