@@ -34,7 +34,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues, MasterDetail, NextStep } from "../kit/layout.tsx";
 import { Junction } from "../kit/motifs.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
-import { useSameList } from "../kit/paged.tsx";
+import { useMore } from "../kit/paged.tsx";
 import { modelRunState } from "../kit/pipelines.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { LIVE_STATES, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
@@ -319,12 +319,9 @@ export function RunsWorkbench({
   // A window that ends before it starts asks for nothing: the page says so instead.
   const list = useLoad<Page>(backwards ? null : base);
   const [later, setLater] = useState(() => laterPages.get(base));
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<string>();
   // Pages beyond the first start again whenever what is asked for changes.
   useEffect(() => {
     setLater(laterPages.get(base));
-    setMoreError(undefined);
   }, [base]);
   const items = useMemo(() => {
     if (backwards) return [];
@@ -334,23 +331,16 @@ export function RunsWorkbench({
     return [...head, ...(later?.items ?? []).filter((one) => !have.has(one.id))];
   }, [list.data, later, backwards]);
   const next = later ? later.next : (list.data?.nextCursor ?? null);
-  const asked = useSameList(base);
+  const more = useMore(base);
   const loadMore = async () => {
     if (!next) return;
-    const same = asked();
-    setLoadingMore(true);
-    setMoreError(undefined);
-    try {
+    await more.load(async () => {
       const page = await api.get<Page>(`${base}&cursor=${encodeURIComponent(next)}`);
       const kept = { items: [...(later?.items ?? []), ...page.items], next: page.nextCursor };
-      laterPages.set(base, kept);
       // Kept for the filters it was asked with. Others may be chosen by now.
-      if (same()) setLater(kept);
-    } catch (error) {
-      if (same()) setMoreError((error as Error).message);
-    } finally {
-      setLoadingMore(false);
-    }
+      laterPages.set(base, kept);
+      return kept;
+    }, setLater);
   };
   // When the first page is read again, so that new runs and changed states show, the pages the
   // reader loaded are read again from it: its rows have shifted, and pages that kept the cursor
@@ -1247,7 +1237,7 @@ export function RunsWorkbench({
             sort={sort}
             onSort={(next) => setUrl({ sort: next?.key, dir: next?.dir })}
             actions={actionsOf}
-            error={list.error?.message ?? moreError}
+            error={list.error?.message ?? more.error?.message}
             onRetry={() => (list.error ? list.reload() : void loadMore())}
             refreshing={list.loading && Boolean(list.data)}
             empty={
@@ -1278,8 +1268,8 @@ export function RunsWorkbench({
             footer={
               next ? (
                 <div className="flex justify-center">
-                  <Button onClick={loadMore} disabled={loadingMore}>
-                    {loadingMore ? "Loading…" : "Load more"}
+                  <Button onClick={loadMore} disabled={more.busy}>
+                    {more.busy ? "Loading…" : "Load more"}
                   </Button>
                 </div>
               ) : null

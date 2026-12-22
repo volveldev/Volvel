@@ -1,4 +1,5 @@
 import type { Option } from "@volvel/ui";
+import { useRef } from "react";
 import { zoneWords } from "./format.ts";
 
 /**
@@ -53,14 +54,28 @@ function everyZone(): Option[] {
 
 const withStored = new Map<string, Option[]>();
 /**
- * What a time zone is chosen from. The one that is stored is always among them, whatever name it
- * was given (an old one, or Etc/UTC), so the field shows it and never looks empty. The same list
- * for the same zone: a list that changes under the box resets what is typed in it.
+ * What a time zone is chosen from. Those given are always among them, whatever name they have (an
+ * old one, or Etc/UTC), so the field shows a stored one and never looks empty. The same list for
+ * the same zones: a list that changes under the box resets what is typed in it.
  */
-export function zoneOptions(stored: string | undefined): Option[] {
+export function zoneOptions(...given: (string | undefined)[]): Option[] {
   const zones = everyZone();
-  if (!stored || zones.some((one) => one.value === stored)) return zones;
-  const kept = withStored.get(stored) ?? [{ value: stored, label: zoneLabel(stored) }, ...zones];
-  withStored.set(stored, kept);
+  const more = given.filter(
+    (zone): zone is string => !!zone && !zones.some((one) => one.value === zone),
+  );
+  if (more.length === 0) return zones;
+  const key = more.join(" ");
+  const kept = withStored.get(key) ?? [
+    ...more.map((zone) => ({ value: zone, label: zoneLabel(zone) })),
+    ...zones,
+  ];
+  withStored.set(key, kept);
   return kept;
+}
+
+/** The choices of a field: every zone it has shown stays one, so the stored one can be chosen again. */
+export function useZoneOptions(zone: string | undefined): Option[] {
+  const shown = useRef<string[]>([]);
+  if (zone && !shown.current.includes(zone)) shown.current = [...shown.current, zone];
+  return zoneOptions(...shown.current);
 }

@@ -6,7 +6,7 @@ import { type ApiError, api, invalidatePrefix } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { openAssistant, useHelp } from "../help/store.ts";
 import { type TokensUsed, tokensUsed } from "../kit/format.ts";
-import { useSameList } from "../kit/paged.tsx";
+import { useMore } from "../kit/paged.tsx";
 import { Time } from "../kit/Time.tsx";
 import { RenameField } from "../screens/builder/BuilderHeader.tsx";
 import { forgetReplies, type ReplyState, useReplies } from "./attention.ts";
@@ -73,7 +73,6 @@ export function AssistantChats({
   const [firstRead, setFirstRead] = useState(0);
   const [kept, setKept] = useState<number | undefined>(undefined);
   const [failure, setFailure] = useState<ApiError | undefined>(undefined);
-  const [more, setMore] = useState<{ busy: boolean; error?: string }>({ busy: false });
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; error?: string } | null>(null);
   const [said, setSaid] = useState("");
@@ -112,23 +111,19 @@ export function AssistantChats({
   };
 
   // Counted with each first page: a page that follows an earlier one is not added to this one.
-  const asked = useSameList(firstRead);
+  const more = useMore(firstRead);
   const loadMore = async () => {
     if (!next) return;
-    const same = asked();
-    setMore({ busy: true });
-    try {
-      const page = await api.get<Page>(`${base}?limit=${PAGE}&cursor=${encodeURIComponent(next)}`);
-      if (!same()) return setMore({ busy: false });
-      setItems((now) => [
-        ...(now ?? []),
-        ...page.items.filter((item) => !(now ?? []).some((had) => had.id === item.id)),
-      ]);
-      setNext(page.nextCursor);
-      setMore({ busy: false });
-    } catch (error) {
-      setMore({ busy: false, error: failureText(error) });
-    }
+    await more.load(
+      () => api.get<Page>(`${base}?limit=${PAGE}&cursor=${encodeURIComponent(next)}`),
+      (page) => {
+        setItems((now) => [
+          ...(now ?? []),
+          ...page.items.filter((item) => !(now ?? []).some((had) => had.id === item.id)),
+        ]);
+        setNext(page.nextCursor);
+      },
+    );
   };
 
   const rename = async (item: Item, title: string | undefined) => {
@@ -323,7 +318,7 @@ export function AssistantChats({
             </Button>
             {more.error ? (
               <span role="alert" className="text-body-sm text-danger">
-                {more.error}
+                {failureText(more.error)}
               </span>
             ) : null}
           </div>

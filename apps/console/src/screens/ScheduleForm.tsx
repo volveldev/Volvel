@@ -17,7 +17,7 @@ import { api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
 import { nextRunWords } from "../kit/format.ts";
-import { zoneLabel, zoneOptions } from "../kit/zones.ts";
+import { useZoneOptions, zoneLabel } from "../kit/zones.ts";
 import { Link } from "../router.tsx";
 import { TagsField } from "./FlowStepFields.tsx";
 import {
@@ -301,6 +301,7 @@ export function WhenFields({
   const workspaceZone = useWorkspaceZone(root);
   const cron = (value.cron ?? "").trim();
   const zone = value.timezone || (fresh ? (workspaceZone ?? "UTC") : "UTC");
+  const zones = useZoneOptions(zone);
   // A new schedule takes the workspace's zone as its own, once it is known.
   useEffect(() => {
     if (fresh && !readOnly && !value.timezone && workspaceZone) change({ timezone: workspaceZone });
@@ -507,7 +508,7 @@ export function WhenFields({
             <ComboboxField
               label="Time zone"
               labelHidden
-              options={zoneOptions(zone)}
+              options={zones}
               value={zone}
               disabled={readOnly}
               {...(zoneHint ? { hint: zoneHint } : {})}

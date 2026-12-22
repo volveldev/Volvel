@@ -14,4 +14,11 @@
   asked for more files and then searched, or when you selected **Next** two times quickly under
   **End users**.
 - **A new logo shows at once.** For some minutes after you replaced a logo, a page you opened again
-  sometimes showed the old one. This is true for the logo of a tenant and for the logo of the console.
+  sometimes showed the old one. This is true for the logo of the
+  console, the sign-in pages and the documentation.
+
+### For tenant developers
+
+- **`logoUrl()` gives a new address when the tenant's logo changes.** An app then shows the new logo
+  the next time its page is opened. An app you wrote as code gets this when you build it again with
+  this version of `@volvel/app`. Until then it can show the old logo for up to five minutes.

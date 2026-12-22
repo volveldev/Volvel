@@ -51,7 +51,7 @@ export function usePagedList<T>(
       : withQuery(path, { limit: limit > 0 ? String(limit) : undefined, search: sent });
   const page = useLoad<Page<T>>(first);
 
-  const asked = useSameList(page.data);
+  const more = useMore(page.data);
 
   // What the reader has loaded past the first page, and which first page it follows.
   const [view, setView] = useState<{
@@ -60,8 +60,8 @@ export function usePagedList<T>(
     rest: T[];
     nextCursor: string | null;
   }>();
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<Error>();
+  // The pages after the first could not be read again.
+  const [againError, setAgainError] = useState<Error>();
   const [again, setAgain] = useState(0);
   const held = view && view.first === first ? view : undefined;
   const loaded = useRef<{ count: number; last: unknown }>({ count: 0, last: undefined });
@@ -76,7 +76,7 @@ export function usePagedList<T>(
     const { count: want, last } = loaded.current;
     if (want === 0) {
       setView(undefined);
-      setMoreError(undefined);
+      setAgainError(undefined);
       return;
     }
     let live = true;
@@ -98,10 +98,10 @@ export function usePagedList<T>(
       }
       if (live) {
         setView({ first, head: head.items, rest, nextCursor: cursor });
-        setMoreError(undefined);
+        setAgainError(undefined);
       }
     })().catch((error) => {
-      if (live) setMoreError(error instanceof Error ? error : new Error(String(error)));
+      if (live) setAgainError(error instanceof Error ? error : new Error(String(error)));
     });
     return () => {
       live = false;
@@ -113,14 +113,9 @@ export function usePagedList<T>(
     // While a new search is read, the rows and the cursor shown are still the search before's.
     if (!first || !nextCursor || !page.data || page.stale) return;
     const head = page.data;
-    const same = asked();
-    setLoadingMore(true);
-    setMoreError(undefined);
-    try {
-      const next = await api.get<Page<T>>(withQuery(first, { cursor: nextCursor }));
-      // The list was read again, or another was asked for, while this page came: it does not
-      // follow what is shown now, and the button asks for the one that does.
-      if (!same()) return;
+    setAgainError(undefined);
+    const ask = () => api.get<Page<T>>(withQuery(first, { cursor: nextCursor }));
+    await more.load(ask, (next) => {
       setView((current) => {
         const own = current && current.first === first ? current : undefined;
         if ((own ?? head).nextCursor !== nextCursor) return current;
@@ -131,12 +126,8 @@ export function usePagedList<T>(
           nextCursor: next.nextCursor,
         };
       });
-    } catch (error) {
-      setMoreError(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [first, nextCursor, page.data, page.stale, asked]);
+    });
+  }, [first, nextCursor, page.data, page.stale, more.load]);
 
   // What follows a change is read again, as far as the reader had read.
   const reload = useCallback(() => {
@@ -155,12 +146,12 @@ export function usePagedList<T>(
     /** Every row loaded so far, or nothing before the first page. */
     items,
     error: page.error,
-    moreError,
+    moreError: more.error ?? againError,
     /** The first page is coming, or a search just typed has not been answered. */
     loading: page.loading || search.trim() !== sent,
     hasMore: nextCursor !== null,
     loadMore,
-    loadingMore,
+    loadingMore: more.busy,
     reload,
     /** What is being searched for, as the server was told. */
     searched: sent,
@@ -168,16 +159,33 @@ export function usePagedList<T>(
 }
 
 /**
- * Says, once an answer comes, whether the list it was asked for is still the one shown: for a
- * screen that keeps its own pages. `const same = asked(); await …; if (!same()) return;` (#1054).
+ * Asking for more of a list that a screen pages itself. `list` is what tells one list from another:
+ * its first page, or what was asked for. What comes, or fails, after the list became another one is
+ * dropped, and an old request keeps no button waiting on the new list (#1054).
  */
-export function useSameList(list: unknown) {
+export function useMore(list: unknown) {
   const now = useRef(list);
   now.current = list;
-  return useCallback(() => {
+  const turn = useRef(0);
+  const [asked, setAsked] = useState<{ list: unknown; busy: boolean; error?: Error }>();
+  const mine = asked && asked.list === list ? asked : undefined;
+  const load = useCallback(async <T,>(ask: () => Promise<T>, take: (answer: T) => void) => {
     const then = now.current;
-    return () => now.current === then;
+    turn.current += 1;
+    const own = turn.current;
+    const same = () => now.current === then && turn.current === own;
+    setAsked({ list: then, busy: true });
+    try {
+      const answer = await ask();
+      if (!same()) return;
+      take(answer);
+      setAsked({ list: then, busy: false });
+    } catch (caught) {
+      const error = caught instanceof Error ? caught : new Error(String(caught));
+      if (same()) setAsked({ list: then, busy: false, error });
+    }
   }, []);
+  return { busy: mine?.busy ?? false, error: mine?.error, load };
 }
 
 /** What follows a list that pages: how many are shown, and the button for more. */

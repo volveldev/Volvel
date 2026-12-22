@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
+import { renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { zoneOptions } from "./zones.ts";
+import { useZoneOptions, zoneOptions } from "./zones.ts";
 
 const values = (stored?: string) => zoneOptions(stored).map((one) => one.value);
 
@@ -27,4 +29,15 @@ test("#1052: an old name finds the zone, and the stored one is always offered as
     expect(zoneOptions(stored)).toBe(zoneOptions(stored));
   }
   expect(values("UTC")).toEqual(values());
+});
+
+test("#1052: the stored zone can be chosen again after another was chosen", () => {
+  const { result, rerender } = renderHook(({ zone }) => useZoneOptions(zone), {
+    initialProps: { zone: "US/Pacific" },
+  });
+  const first = result.current;
+  rerender({ zone: "Europe/Kyiv" });
+  expect(result.current.map((one) => one.value)).toContain("US/Pacific");
+  // The same list, so what is typed in the box stays.
+  expect(result.current).toBe(first);
 });
