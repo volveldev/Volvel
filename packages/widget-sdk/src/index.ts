@@ -613,6 +613,11 @@ export interface SummaryData {
   rows: readonly Record<string, unknown>[];
   /** For a widget that compares: the same values for the period before. */
   previous?: readonly Record<string, unknown>[];
+  /**
+   * With `previous`: the days it is compared with, both ends. The period before is as long and ends
+   * the day before, and a day with no rows is in neither, so pair the two by date and not by place.
+   */
+  compared?: { from: string; to: string };
   /** The function each value is, by the value's name, when the query is a visual one: what a total of it can be made of. */
   measures?: Readonly<
     Record<string, "count" | "sum" | "avg" | "min" | "max" | "count_distinct" | undefined>

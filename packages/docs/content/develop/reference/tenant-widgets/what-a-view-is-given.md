@@ -19,7 +19,7 @@ A widget added in the builder starts with the definition's `defaults`. A setting
 | Shape | Fields |
 | --- | --- |
 | `rows` | `columns` and `rows`. |
-| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `measures`, `buckets`, `span`, `trend`, `names` and `keys`. |
+| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `compared`, `measures`, `buckets`, `span`, `trend`, `names` and `keys`. |
 | `record` | `columns`, and `record`: one row or `null`. |
 | `approvals` | `waiting` and `decided` (each step with its flow, fields and whether the viewer may decide it), `more`, and `decideIn`, which an instance that decides requests in the console would send. This instance does not send it: requests are decided in the app. |
 
