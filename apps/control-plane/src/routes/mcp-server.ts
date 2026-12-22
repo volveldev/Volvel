@@ -20,8 +20,8 @@ export async function serveTools(
 ): Promise<void> {
   const server = new Server(info, { capabilities: { tools: {} } });
   let tools: Tool[] | undefined;
-  // An agent is told a failure in Volvel's words. The library sends on whatever is thrown, so an
-  // error of the database, or of the instance itself, is kept to the log.
+  // An agent is told a failure in plain words. The details of one that is not a refusal are in the
+  // log.
   const told = (error: unknown): HttpError => {
     if (error instanceof HttpError) return error;
     if (error instanceof EgressRefused) {

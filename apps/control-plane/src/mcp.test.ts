@@ -873,7 +873,7 @@ describe("what an agent is told, and what it can rely on", () => {
     expect(said).toEqual(Array.from({ length: 10 }, () => [id]));
   }, 60_000);
 
-  test("a failure of the database is told in Volvel's words, not the database's (#1031)", async () => {
+  test("a failure of the database is told in plain words (#1031)", async () => {
     const queue = t.kernel.queue;
     const enqueue = queue.enqueue;
     const told: string[] = [];
