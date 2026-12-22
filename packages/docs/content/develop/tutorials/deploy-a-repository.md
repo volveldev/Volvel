@@ -10,7 +10,7 @@ You will have a tenant `higher-ed` that runs a device-lending repository: its ta
 
 - You work in a checkout of this repository, built with `pnpm build`, on a machine with Node and pnpm. The `@volvel/*` packages are on npm from 0.6.0, but this repository is run from inside the checkout, so that it is the code you built. The commands below write `volvel` for what you run as `node packages/cli/dist/bin.js` from the checkout's root.
 - You can sign in to the console as an operator admin of the instance, who may make a tenant. The walk's password is yours: the commands below read it from a shell variable and never print it.
-- The instance sends mail, or keeps it in a folder (`MAIL_CAPTURE_DIR`), so that the Tech Desk gets the approval link. Without mail, nobody on the Tech Desk is told.
+- The instance runs on this machine and keeps its mail in a folder: its `MAIL_CAPTURE_DIR` setting names the folder (see [Set up mail](../../self-host/how-to/running/set-up-mail)). Step 9 reads the students' invitations from that folder, and in step 12 you read the Tech Desk's mail there. An instance that sends its mail to a mail server does not work for this tutorial.
 - A browser at least as wide as a laptop screen. Command lines run in the folder `examples/higher-ed-devices`.
 
 :::steps
@@ -26,7 +26,7 @@ You will have a tenant `higher-ed` that runs a device-lending repository: its ta
    volvel status
    ```
 
-   `login` says "Signed in to http://localhost:8091 as admin@example.com." `whoami` lists the tenants you can use, among them `Lakeshore State University (higher-ed)`. `status` says "Version 0.5.0", a "migration level" (a number that grows with the instance: 100 on the instance this was checked on) and "Ready". `status` exits with 1 when the instance is not ready.
+   `login` says "Signed in to http://localhost:8091 as admin@example.com." `whoami` lists the tenants you can use, among them `Lakeshore State University (higher-ed)`. `status` gives the version of the instance, a "migration level" (a number that grows with the instance) and "Ready". `status` exits with 1 when the instance is not ready.
 
 4. **Plan the tenant's access.** The repository has two files under `tenant/`: the group Tech Desk and the service account `helpdesk-assistant`. From `examples/higher-ed-devices`:
 
@@ -74,20 +74,22 @@ You will have a tenant `higher-ed` that runs a device-lending repository: its ta
 
    The preview says "Bundle <digest>, version 1 here, to devices (production)." (the digest is the build's own and differs on your machine) and "Promoting would leave devices (production) with: 43 created, …". The second says "Promoted to devices (production) as version 1: 43 created, 0 updated, 0 deleted, 0 unchanged." The bundle's identifier is the same as in step 7: the same code runs in both.
 
-9. **Fill production with sample data.** Put the operator's password in a variable without printing it, then:
+9. **Fill production with sample data.** Put the operator's password in the shell variable `PASSWORD` without printing it. Put the folder where the instance keeps its mail in `MAIL_DIR`. Then:
 
    ```bash
    VOLVEL_URL=http://localhost:8091 VOLVEL_EMAIL=admin@example.com VOLVEL_PASSWORD="$PASSWORD" \
-     node setup/setup.mjs --tenant higher-ed --workspace devices
+     MAIL_CAPTURE_DIR="$MAIL_DIR" node setup/setup.mjs --tenant higher-ed --workspace devices
    ```
 
    It says "Filling higher-ed/devices on http://localhost:8091", "40 students, 58 devices, 24 loans out, 18 returned", lists three students who can sign in (`maria.lopez@students.lakeshore.example`, `jamal.carter@…`, `diego.alvarez@…`, who "has a hold"), makes a key for the help-desk agent, and writes `.platform/devices.json`, which git ignores. The students' password is `lakeshore-demo-2026`.
+
+   If the script cannot read the mail, it says so and stops before it writes anything. Correct `MAIL_DIR` and run it again.
 
 10. **Add someone to the Tech Desk.** In the console, in the tenant, choose **Members & access**, press **Add member**, and fill in **Email** `tut.desk@example.com`, **Name** `Tut Desk` and **Initial password** `tut-desk-pass-2026`. Press **Add member**. Choose **Groups**, find **Tech Desk** (key `tech-desk`), press **Members**, search for `tut.desk`, choose the person and press **Add**. The dialog "Who is in Tech Desk" lists `tut.desk@example.com`.
 
 11. **Ask for a laptop as a student.** In a private window open `/portal/higher-ed/sign-in` on the instance, and sign in as `maria.lopez@students.lakeshore.example` with the students' password. Open **Borrow a device**, or `/apps/higher-ed/devices/borrow/`. Press **Ask for a device**. In the form choose `laptop` for **What would you like to borrow**, type `Thesis writing` in **What it is for**, choose `tech-desk` for **Collect it from**, and press **Send request**. The message "Request sent. The Tech Desk will let you know when it is ready." appears, and **My requests** gains a row `REQ-…`, `laptop`, `pending`.
 
-12. **Decide it as the Tech Desk.** The review flow asks the Tech Desk, and the person on it is mailed. In the mail, or the capture folder, find "Approval needed: Lend a device". It says "The flow requests/review in Devices (Lakeshore State University) waits for a decision" and gives `"kind": "laptop"` and the request number. Open its link, `/approve/…`. The page says "Lend a device", has a **Comment (needed to reject)**, **Approve** and **Reject**. Press **Approve**. It says "Approved. Thank you, Tut Desk." and "The flow carries on."
+12. **Decide it as the Tech Desk.** The review flow asks the Tech Desk, and the person on it is mailed. In the mail folder, find the newest file with the subject "Approval needed: Lend a device". It says "The flow requests/review in Devices (Lakeshore State University) waits for a decision" and gives `"kind": "laptop"` and the request number. Open its link, `/approve/…`. The page says "Lend a device", has a **Comment (needed to reject)**, **Approve** and **Reject**. Press **Approve**. It says "Approved. Thank you, Tut Desk." and "The flow carries on."
 
 13. **See what ran.** In the terminal:
 
