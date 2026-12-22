@@ -19,6 +19,9 @@ const pattern = (text: string) => `%${text.replace(/[|%_]/g, `${ESCAPE}$&`)}%`;
 /** Types the platform cannot hold: shown as their bytes in hex, as Postgres shows a `bytea`. */
 const BINARY = new Set(["binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"]);
 
+/** The scales a MySQL decimal may have, 0 to 30. */
+const SCALES = Array.from({ length: 31 }, (_, scale) => scale);
+
 /** A column in a select list, under its logical name. */
 function selected(column: ColumnMeta): Sql {
   const ref = sql.ref(column.physicalName);
@@ -135,7 +138,8 @@ export const mysqlDialect: RowDialect = {
     const found = /^-?\d+(?:\.(\d+))?$/.exec(text);
     // One written with an exponent is a double's own text, and compared as a double is right.
     if (!found || text.length > 64) return sql`${text}`;
-    return sql`cast(${text} as decimal(65, ${sql.lit(Math.min(found[1]?.length ?? 0, 30))}))`;
+    const digits = Math.min(found[1]?.length ?? 0, 30);
+    return sql`cast(${text} as decimal(65, ${sql.lit(SCALES[digits])}))`;
   },
   place: (column, ref) =>
     column.sourceType === "enum" || column.sourceType === "set"
