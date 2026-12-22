@@ -387,6 +387,15 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "out, it is in `docs` in the console's folder.",
               }),
             ),
+            ignore: Type.Optional(
+              Type.String({
+                maxLength: 2000,
+                description:
+                  "The folders the repository leaves unread, as `ignore` in its `volvel.yaml` " +
+                  "lists them, separated by commas. No new file is given in one when it can go " +
+                  "elsewhere.",
+              }),
+            ),
             folder: Type.Optional(
               Type.String({
                 maxLength: 255,
@@ -502,20 +511,18 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const roots = listed(query.roots);
         const folder = query.folder ?? RESOURCE_FOLDER;
         const docs = docsRoots({ docs: listed(query.docs) }, folder);
+        const places = { folder, roots, docs, ignore: listed(query.ignore), pagesOnly };
         // So is a page the console made, when the repository keeps its pages elsewhere (#990).
         const inFolder = (manifest: BundleManifest) =>
           manifest.source === undefined &&
-          newFileOf(manifest, folder, pagesOnly, docs) ===
+          newFileOf(manifest, places) ===
             `${folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
         const files = renderResourceFiles(manifests.filter(inFolder), platformKinds, pagesOnly);
         const elsewhere = manifests
           .filter((manifest) => !inFolder(manifest))
           .flatMap((manifest) =>
             renderRepositoryFiles([manifest], platformKinds, {
-              folder,
-              roots,
-              pagesOnly,
-              docs,
+              ...places,
             }).map((file) => ({ ...file, resource: manifest.path })),
           )
           .sort((a, b) => (a.path < b.path ? -1 : 1));

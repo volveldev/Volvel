@@ -10,13 +10,17 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  docsRoots,
   isFolderResourceFile,
+  notReadBack,
   ontoWritten,
+  parseRepositoryFiles,
   RESOURCE_FOLDER,
+  type RepositoryConfig,
   resourceOfFile,
   sameResourceFile,
 } from "@volvel/manifest";
-import { readRepositoryConfig } from "./build.js";
+import { readRepositoryConfig, WORKSPACE_KINDS } from "./build.js";
 import { CliError, type Io, loadSettings, locate, refusal, request } from "./cli.js";
 import { insideFolder, onDiskInside } from "./inside.js";
 import { type ConsoleMovedResource, type MovedResource, movedReport } from "./moved.js";
@@ -293,6 +297,23 @@ export async function pullInto(
   return report;
 }
 
+/**
+ * The files a pull was given that a build of this repository would not read as the resource they
+ * are for (#1113): an instance from before it was told of `docs` gives a page in the console's folder.
+ */
+function unreadHere(
+  files: readonly { path: string; content: string; resource?: string }[],
+  config: RepositoryConfig,
+  folder: string,
+): string[] {
+  const places = { ...config, folder, docs: docsRoots(config, folder) };
+  return notReadBack(
+    files.flatMap((file) => (file.resource ? [{ file: file.path, path: file.resource }] : [])),
+    parseRepositoryFiles(files, { ...places, kinds: WORKSPACE_KINDS }),
+    places,
+  );
+}
+
 export async function pull(args: string[], io: Io): Promise<number> {
   const { values } = parseArgs({
     args,
@@ -314,8 +335,10 @@ export async function pull(args: string[], io: Io): Promise<number> {
   const query = new URLSearchParams({
     ...(values.deployed ? { drafts: "false" } : {}),
     ...(config.roots.length > 0 ? { roots: config.roots.join(",") } : {}),
-    // Where a page made in the console goes, when the repository keeps its pages elsewhere (#990).
-    ...(config.docs.length > 0 ? { docs: config.docs.join(","), folder: resources } : {}),
+    // Where the file of a page or a folder made in the console goes, by what volvel.yaml says (#990).
+    ...(config.docs.length > 0 ? { docs: config.docs.join(",") } : {}),
+    ...(config.ignore.length > 0 ? { ignore: config.ignore.join(",") } : {}),
+    ...(resources !== RESOURCE_FOLDER || config.docs.length > 0 ? { folder: resources } : {}),
   }).toString();
   const reply = await request(
     settings.url,
@@ -378,6 +401,23 @@ export async function pull(args: string[], io: Io): Promise<number> {
         "Warning: the instance did not take what this pull brought in, so the next deploy may be refused as console_changed. Run pull again.",
       );
     }
+  }
+  const lost = unreadHere(
+    [
+      ...files.map((file) => ({
+        ...file,
+        path: `${resources}/${file.path}`,
+        resource: resourceOfFile(file.path),
+      })),
+      ...(elsewhere ?? []),
+    ],
+    config,
+    resources,
+  );
+  if (lost.length > 0) {
+    io.err(
+      `Warning: Volvel does not read these files back, so a deploy of this repository would leave out what they hold: ${lost.join(", ")}. If the instance is older than this CLI, upgrade it. If not, change roots, docs, ignore or resources in volvel.yaml, so that Volvel reads the folder of each file. Then run pull again.`,
+    );
   }
   for (const file of report.written) io.out(`  ${file.how.padEnd(8)} ${shown(file.path)}`);
   for (const path of report.removed) io.out(`  removed  ${shown(path)}`);

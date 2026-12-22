@@ -1700,11 +1700,69 @@ describe("safety", () => {
     const pulled = await alice.post(`${ws()}/git/pull`, {});
     expect(pulled.body.status, JSON.stringify(pulled.body)).toBe("failed");
     expect(pulled.body.problem).toMatch(
-      /^Nothing was changed\. .*: platform\/docs\/.* and \d+ more\. No folder in the docs list of volvel\.yaml holds them\./,
+      /^Nothing was changed\. .*: platform\/docs\/.* and \d+ more\. Change roots, docs, ignore or resources in volvel\.yaml on the branch/,
     );
     expect((await alice.get(`${ws()}/resources/late990`)).status).toBe(200);
     commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Pages in handbook/ again");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+  });
+
+  test("a push writes nothing when Volvel would not read a file back, and names it (#1113)", async () => {
+    // The folder is a root itself: its file goes where it is read as the file of that folder.
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nroots: [platform/stock1113]\n" },
+      "A root inside the console's folder",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const made = await alice.post(`${ws()}/drafts/batch`, {
+      changes: [
+        {
+          path: "stock1113/folder",
+          kind: "folder",
+          schemaVersion: 1,
+          title: "Stock",
+          body: { description: "What is on the shelves." },
+        },
+        { path: "stock1113/limit", kind: "variable", schemaVersion: 1, body: { default: "5" } },
+      ],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const pushed = await alice.post(`${ws()}/git/push`, {});
+    expect(pushed.body.status, JSON.stringify(pushed.body)).toBe("done");
+    const onBranch = () =>
+      sh(["ls-tree", "-r", "--name-only", "vx/dev"], bare())
+        .split("\n")
+        .filter((path) => path.includes("1113"));
+    expect(onBranch()).toEqual([
+      "handbook/stock1113/folder.yaml",
+      "platform/stock1113/limit.variable.yaml",
+    ]);
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
+    expect((await alice.get(`${ws()}/resources/stock1113/folder`)).status).toBe(200);
+
+    // A folder the repository leaves unread: the file would be taken as deleted at the next pull.
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\nignore: [platform/scratch1113]\n" },
+      "Leave a folder unread",
+    );
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    const saved = await alice.put(`${ws()}/drafts/scratch1113/note`, {
+      kind: "variable",
+      schemaVersion: 1,
+      body: { default: "1" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const before = sh(["rev-parse", "vx/dev"], bare());
+    const refused = await alice.post(`${ws()}/git/push`, {});
+    expect(refused.body.status, JSON.stringify(refused.body)).toBe("failed");
+    expect(refused.body.problem).toContain("Nothing was written.");
+    expect(refused.body.problem).toContain("platform/scratch1113/note.variable.yaml");
+    expect(sh(["rev-parse", "vx/dev"], bare())).toBe(before);
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read every folder again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
   });
 
   test("disconnecting leaves the repository as it is", async () => {

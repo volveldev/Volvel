@@ -195,7 +195,7 @@ async function placeFolderFiles(
     if (manifest.kind !== FOLDER_KIND) continue;
     const from = parsed.files.get(manifest.key ?? manifest.path);
     const was = `${resources}/${manifest.path}.yaml`;
-    const to = newFileOf(manifest, resources, pagesOnly, docs);
+    const to = newFileOf(manifest, { ...config, folder: resources, docs, pagesOnly });
     if (from !== was || to === was) continue;
     placed.push({ from, to });
     if (!options.dryRun) {

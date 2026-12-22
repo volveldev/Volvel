@@ -15,6 +15,7 @@ import {
   keyOf,
   movedFile,
   newFileOf,
+  notReadBack,
   ontoWritten,
   pagesOnlyFolders,
   parseRepositoryConfig,
@@ -828,13 +829,15 @@ interface Sides {
    */
   resourceOf: (path: string) => string;
   /**
-   * What to say when `after`, the repository as it would then be read, does not have a resource
-   * that one of these files of the workspace is for (#990). It would be taken as removed, and a
-   * person's work with it.
+   * What to say when `after`, the repository as it would then be read, does not read one of these
+   * files of the workspace back as the resource it is for (#990, #1113). The resource would be
+   * taken as removed, and a person's work with it. A pull that keeps a file nobody has pushed
+   * leaves nothing out yet, so it asks without `ignore`.
    */
   unread: (
     files: readonly ResourceFile[],
-    after: { files: ReadonlyMap<string, string> },
+    after: Pick<ReturnType<typeof parseRepositoryFiles>, "manifests" | "files">,
+    ignore?: readonly string[],
   ) => string | undefined;
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
@@ -977,7 +980,12 @@ async function sidesOf(
 ): Promise<Sides> {
   const { folder } = repository;
   const docs = docsRoots(repository.config, folder);
-  const options = { folder, roots: repository.config.roots, docs };
+  const options = {
+    folder,
+    roots: repository.config.roots,
+    docs,
+    ignore: repository.config.ignore,
+  };
   const remote = new Map(repository.files.map((file) => [file.path, file.content]));
   const parsed = parseRepositoryFiles(repository.files, {
     ...options,
@@ -997,6 +1005,7 @@ async function sidesOf(
   // A folder of pages only keeps its file beside its pages: that is worked out from all of them (#846).
   const placed = { ...options, pagesOnly: pagesOnlyFolders(manifests) };
   const myKey = new Map<string, string>();
+  const myPath = new Map<string, string>();
   const mineFiles: ResourceFile[] = [];
   const saidFiles: ResourceFile[] = [];
   const problems: string[] = [];
@@ -1037,10 +1046,10 @@ async function sidesOf(
         continue;
       }
       myKey.set(file.path, keyOf(manifest));
+      myPath.set(file.path, manifest.path);
       mineFiles.push(file);
     }
-    if (!named.has(keyOf(manifest)))
-      named.set(keyOf(manifest), stemOf(fileOf(manifest, folder, placed.pagesOnly, docs)));
+    if (!named.has(keyOf(manifest))) named.set(keyOf(manifest), stemOf(fileOf(manifest, placed)));
   }
   mineFiles.sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
@@ -1053,15 +1062,17 @@ async function sidesOf(
       const key = theirKey.get(path) ?? myKey.get(path);
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
-    unread: (files, after) => {
-      const lost = files.filter((file) => {
-        const key = myKey.get(file.path);
-        return key !== undefined && !after.files.has(key);
+    unread: (files, after, ignore) => {
+      // A file of a draft that an earlier push left on the branch is not one written here.
+      const written = files.flatMap((file) => {
+        const path = myPath.get(file.path);
+        return path === undefined ? [] : [{ file: file.path, path }];
       });
+      const lost = notReadBack(written, after, { ...options, ignore });
       if (lost.length === 0) return undefined;
-      const some = lost.slice(0, 5).map((file) => file.path);
+      const some = lost.slice(0, 5);
       const more = lost.length > some.length ? ` and ${lost.length - some.length} more` : "";
-      return `Volvel would not find these files again, and a pull would then delete what they hold: ${some.join(", ")}${more}. No folder in the docs list of ${REPOSITORY_CONFIG} holds them. Add a folder of the repository to that list, such as handbook, and try again.`;
+      return `Volvel would not read these files back, and a later pull would delete what they hold: ${some.join(", ")}${more}. Change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then try again.`;
     },
     problems,
     warnings: readWarnings(parsed),
@@ -1195,7 +1206,7 @@ export async function push(
           `Nothing was written: the branch would not build afterwards. ${after.problems.join(" ")}`,
         );
       }
-      const unread = sides.unread(sides.mineFiles, after);
+      const unread = sides.unread(sides.mineFiles, after, repository.config.ignore);
       if (unread) {
         return failed(db, workspace, actor, "push", `Nothing was written. ${unread}`);
       }
@@ -1456,7 +1467,13 @@ export async function pull(
         const consoles =
           was !== undefined &&
           was.source === undefined &&
-          source?.file === newFileOf(manifest, repository.folder, pagesOnly, docs);
+          source?.file ===
+            newFileOf(manifest, {
+              ...repository.config,
+              folder: repository.folder,
+              docs,
+              pagesOnly,
+            });
         return {
           ...manifest,
           ...(source && !consoles ? { source } : {}),
@@ -1532,6 +1549,7 @@ export async function pull(
                 roots: repository.config.roots,
                 pagesOnly: stillPagesOnly,
                 docs,
+                ignore: repository.config.ignore,
               }).some((file) => apartFiles.has(file.path)),
             )
             .map(keyOf),

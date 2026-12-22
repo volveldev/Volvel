@@ -129,12 +129,15 @@ test("a deploy names the console resources it would delete before it uploads (CL
 });
 
 /** An instance that answers as a script says, for what the test app cannot be made to do. */
-async function standIn(answers: (method: string, path: string) => [number, unknown] | undefined) {
+async function standIn(
+  answers: (method: string, path: string, query: URLSearchParams) => [number, unknown] | undefined,
+) {
   const { createServer } = await import("node:http");
   const server = createServer((request, response) => {
     const [status, body] = answers(
       request.method ?? "GET",
       (request.url ?? "").split("?")[0] ?? "",
+      new URLSearchParams((request.url ?? "").split("?")[1]),
     ) ?? [404, { detail: "no such route" }];
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
@@ -156,6 +159,68 @@ const tenantRoutes =
       return [200, { items: [{ id: "w1", slug: "main", type: workspaceType }] }];
     return extra(method, path);
   };
+
+test("a pull says where the repository keeps its pages, and warns when an older instance does not know it (#990, #1113)", async () => {
+  const page = { content: "---\ntitle: Guide\n---\n\nWhat a person wrote.\n" };
+  const rest = { drafts: [], bundleVersion: 1 };
+  /** Pulls into a new repository with this volvel.yaml, from an instance that knows `docs` or does not. */
+  const pull = async (config: string, knowsDocs: boolean) => {
+    const dir = await mkdtemp(join(tmpdir(), "vx-cli-pull-"));
+    await writeFile(join(dir, "volvel.yaml"), config);
+    let asked = "";
+    const instance = await standIn((method, path, query) => {
+      if (path !== "/api/v1/tenants/t1/workspaces/w1/resource-files")
+        return tenantRoutes(() => undefined)(method, path);
+      asked = query.toString();
+      return knowsDocs && query.has("docs")
+        ? [
+            200,
+            {
+              ...rest,
+              files: [],
+              elsewhere: [{ ...page, path: "handbook/guide.md", resource: "guide" }],
+            },
+          ]
+        : [200, { ...rest, files: [{ ...page, path: "docs/guide.md" }], elsewhere: [] }];
+    });
+    try {
+      const args = ["pull", "--dir", dir, "--tenant", "acme", "--workspace", "main"];
+      const result = await cli(args, { VOLVEL_URL: instance.address, VOLVEL_TOKEN: "k" });
+      const held = await Promise.all(
+        ["handbook/guide.md", "platform/docs/guide.md", "conf/docs/guide.md"].map(async (file) =>
+          (await readFile(join(dir, file), "utf8").catch(() => undefined)) ? [file] : [],
+        ),
+      );
+      return { ...result, asked, held: held.flat() };
+    } finally {
+      await instance.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  const told = await pull("docs: [handbook]\nignore: [old]\n", true);
+  expect(told).toMatchObject({ code: 0, err: "", held: ["handbook/guide.md"] });
+  expect(told.asked).toBe("docs=handbook&ignore=old&folder=platform");
+
+  // The page is still written, where the older instance says, and the pull names it.
+  const older = await pull("docs: [handbook]\n", false);
+  expect(older).toMatchObject({ code: 0, held: ["platform/docs/guide.md"] });
+  expect(older.err).toContain("platform/docs/guide.md");
+  expect(older.err).toContain("If the instance is older than this CLI, upgrade it.");
+
+  // Nothing is asked for, or said, that the repository does not need.
+  expect(await pull("roots: [src]\n", false)).toMatchObject({
+    code: 0,
+    err: "",
+    asked: "roots=src",
+    held: ["platform/docs/guide.md"],
+  });
+  expect(await pull("resources: conf\n", false)).toMatchObject({
+    code: 0,
+    err: "",
+    asked: "folder=conf",
+    held: ["conf/docs/guide.md"],
+  });
+});
 
 test("an unexpected reply is one line, and the trace comes with VOLVEL_DEBUG (CLI-07)", async () => {
   const instance = await standIn((_method, path) =>

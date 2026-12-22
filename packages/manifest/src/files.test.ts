@@ -779,7 +779,9 @@ describe("the file a resource is kept in", () => {
 
   test("stored with a path that leads out of the repository, it is written in the console's folder", () => {
     for (const bad of outside) {
-      expect(fileOf(limit(bad), "platform"), bad).toBe("platform/lending/limit.variable.yaml");
+      expect(fileOf(limit(bad), { folder: "platform" }), bad).toBe(
+        "platform/lending/limit.variable.yaml",
+      );
       expect(
         renderRepositoryFiles([limit(bad)], platformKinds, { folder: "platform", roots: [] }).map(
           (file) => file.path,
@@ -789,10 +791,10 @@ describe("the file a resource is kept in", () => {
     }
     // A console folder may be named as a folder a build never reads: its file is the console's.
     const { source: _source, ...build } = { ...limit("x"), path: "build/deploy" };
-    expect(fileOf(build, "platform")).toBe("platform/build/deploy.variable.yaml");
+    expect(fileOf(build, { folder: "platform" })).toBe("platform/build/deploy.variable.yaml");
     expect(isRepositoryPath("platform/build/deploy.variable.yaml")).toBe(true);
     expect(isSourceFile("platform/build/deploy.variable.yaml")).toBe(false);
-    expect(fileOf(limit("src/lending/limit.variable.yaml"), "platform")).toBe(
+    expect(fileOf(limit("src/lending/limit.variable.yaml"), { folder: "platform" })).toBe(
       "src/lending/limit.variable.yaml",
     );
   });
@@ -830,18 +832,20 @@ describe("a folder's file (decision 0031)", () => {
     expect(resourceOfFile("vetbase/pipeline.yaml")).toBe("vetbase/folder");
     // A model named pipeline is a model.
     expect(resourceOfFile("vetbase/pipeline.model.yaml")).toBe("vetbase/pipeline");
-    expect(fileOf(of("vetbase/folder"), "platform")).toBe("platform/vetbase/folder.yaml");
+    expect(fileOf(of("vetbase/folder"), { folder: "platform" })).toBe(
+      "platform/vetbase/folder.yaml",
+    );
     expect(
       fileOf(
         { ...of("lab/folder"), source: { file: "src/lab/folder.yaml", generated: false } },
-        "platform",
+        { folder: "platform" },
       ),
     ).toBe("src/lab/folder.yaml");
     // A pipeline.yaml found is written as the folder.yaml beside it.
     expect(
       fileOf(
         { ...of("lab/folder"), source: { file: "src/lab/pipeline.yaml", generated: false } },
-        "platform",
+        { folder: "platform" },
       ),
     ).toBe("src/lab/folder.yaml");
     expect(isResourceFile("platform/vetbase/folder.yaml", kinds)).toBe(true);
@@ -1139,7 +1143,7 @@ describe("a docs folder's file is kept beside its pages (decision 0031, #846)", 
     expect(resourceFileName("folder", "inventory/folder", only)).toBe("inventory/folder.yaml");
     // With nothing known of the folder, it is the resource folder, as before.
     expect(resourceFileName("folder", "guide/folder")).toBe("guide/folder.yaml");
-    expect(fileOf(at("folder", "guide/folder"), "platform", only)).toBe(
+    expect(fileOf(at("folder", "guide/folder"), { folder: "platform", pagesOnly: only })).toBe(
       "platform/docs/guide/folder.yaml",
     );
     const workspace = [
@@ -1351,6 +1355,16 @@ describe("what the console writes is read back as the same resource", () => {
         );
       }
     }
+  });
+
+  test("a field may have a name every object has (#994)", () => {
+    const names = ["__proto__", "constructor", "toString"];
+    const fields = Object.fromEntries(names.map((name) => [name, { type: "string" }]));
+    const [file] = comesBack(
+      at("event", "a", { payload: { type: "object", properties: fields, required: names } }),
+      at("variable", "b", { default: "1", ...fields }),
+    );
+    for (const name of names) expect(file?.content).toContain(`      ${name}:\n`);
   });
 
   test("a file is written as it was before where that was right", () => {
