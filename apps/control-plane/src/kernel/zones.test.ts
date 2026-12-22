@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { resolveFilters } from "./data/query/filters.js";
-import { dayIn, startOfDayIn, todayIn } from "./zones.js";
+import { dayIn, daysBetween, startOfDayIn, todayIn } from "./zones.js";
 
 // 19:30 on 21 November in Los Angeles; the 22nd in UTC.
 const evening = new Date("2026-11-22T03:30:00Z");
@@ -27,5 +27,42 @@ describe("the reader's day (D21)", () => {
     // The day the clocks went back: midnight was still daylight time.
     expect(startOfDayIn("2026-11-01", "America/Los_Angeles")).toBe("2026-11-01T07:00:00.000Z");
     expect(startOfDayIn("2026-11-21", undefined)).toBe("2026-11-21T00:00:00.000Z");
+  });
+
+  test("a day whose midnight the clocks skip or repeat begins at its first moment", () => {
+    // Forward at midnight: there is no 00:00, and the day begins at 01:00.
+    expect(startOfDayIn("2026-03-08", "America/Havana")).toBe("2026-03-08T05:00:00.000Z");
+    expect(startOfDayIn("2018-11-04", "America/Sao_Paulo")).toBe("2018-11-04T03:00:00.000Z");
+    // Back over midnight: 00:00 comes twice, and the day begins at the first.
+    expect(startOfDayIn("2026-11-01", "America/Havana")).toBe("2026-11-01T04:00:00.000Z");
+    // A day Samoa skipped begins where the next does, so nothing is on it.
+    expect(startOfDayIn("2011-12-30", "Pacific/Apia")).toBe("2011-12-30T10:00:00.000Z");
+    expect(startOfDayIn("2011-12-31", "Pacific/Apia")).toBe("2011-12-30T10:00:00.000Z");
+  });
+
+  test("a year half typed is still a day", () => {
+    expect(startOfDayIn("0020-05-01", "Asia/Tokyo").slice(0, 10)).toBe("0020-04-30");
+  });
+
+  test("every day of a year in every zone holds its own first moment, and not the one before", () => {
+    for (const zone of Intl.supportedValuesOf("timeZone")) {
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+      for (let at = Date.UTC(2026, 0, 1); at < Date.UTC(2027, 0, 1); at += 86_400_000) {
+        const name = new Date(at).toISOString().slice(0, 10);
+        const begins = Date.parse(startOfDayIn(name, zone));
+        if (day.format(begins) !== name || day.format(begins - 1) >= name)
+          throw new Error(`${name} in ${zone} does not begin at ${new Date(begins).toISOString()}`);
+      }
+    }
+  }, 60_000);
+
+  test("the days of a span each begin at their own midnight, 23 and 25 hours long too", () => {
+    const span = (from: string, to: string) =>
+      daysBetween(new Date(from), new Date(to), "America/Boise");
+    expect(span("2026-10-31T20:00:00Z", "2026-11-03T07:00:00Z")).toEqual([
+      "2026-10-31T06:00:00.000Z",
+      "2026-11-01T06:00:00.000Z",
+      "2026-11-02T07:00:00.000Z",
+    ]);
   });
 });

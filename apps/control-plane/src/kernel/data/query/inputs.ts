@@ -24,7 +24,7 @@ import type { Kernel } from "../../kernel.js";
 import { type ApprovalsWire, readApprovals } from "../../pages/approvals.js";
 import { principalEmail } from "../../pages/who.js";
 import { workspaceWidgets } from "../../widgets.js";
-import { todayIn } from "../../zones.js";
+import { daysBetween, startOfDayIn, todayIn } from "../../zones.js";
 import {
   describeTable,
   type Filter,
@@ -34,7 +34,7 @@ import {
   withData,
 } from "../rows.js";
 import { onSource, sourceTable } from "../sources.js";
-import { filteredSql, visualConditionsOf } from "./column-filters.js";
+import { columnsByDay, filteredSql, visualConditionsOf } from "./column-filters.js";
 import {
   dayAfter,
   type FilterValues,
@@ -44,7 +44,8 @@ import {
   rangeOf,
   wordsOf,
 } from "./filters.js";
-import { checkFor, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
+import { dayValue } from "./reader-days.js";
+import { checkFor, momentColumns, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
 import { type RowsGroup, rowsGroupKey } from "./visual.js";
 import {
   asRows,
@@ -470,8 +471,8 @@ export async function readWidget(
     }
   };
 
-  /** Runs what an input asked as SQL, with the parameters nothing fills left empty. */
-  const run = async (asked: WidgetQuery, paging?: { limit: number; offset: number }) => {
+  /** What an input asked as SQL, to be run as the caller, with the parameters nothing fills left empty. */
+  const toRun = async (asked: WidgetQuery) => {
     // A parameter nothing fills is empty, so that the query can say what an empty one means.
     const needs = await checkFor(kernel, tenantId, workspaceId, asked.text).catch((error) => {
       throw error instanceof QueryRefused ? refusal(error) : error;
@@ -480,16 +481,14 @@ export async function readWidget(
       { length: needs.parameters },
       (_, index) => asked.parameters[index] ?? null,
     );
-    return runQuery(kernel, {
-      ...at,
-      scope,
-      text: asked.text,
-      parameters,
+    return { ...at, scope, text: asked.text, parameters, mayRead };
+  };
+  const run = async (asked: WidgetQuery, paging?: { limit: number; offset: number }) =>
+    runQuery(kernel, {
+      ...(await toRun(asked)),
       limit: paging?.limit ?? QUERY_ROWS.default,
       ...(paging ? { offset: paging.offset } : {}),
-      mayRead,
     });
-  };
 
   /** How many rows a query finds in all. */
   const totalOf = async (asked: WidgetQuery): Promise<{ total?: number }> => {
@@ -657,14 +656,16 @@ export async function readWidget(
       async (source) => {
         const target: RowTarget = await sourceTable(source.db, source.schema, sourcePath, table);
         const extra = conditionsFor(input, filters, request.values);
-        const conditions: Filter[] = [
+        const typeOf = (name: string) =>
+          target.columns.find((column) => column.name === name)?.type ?? "";
+        const written = [
           ...(visual.filters ?? []),
           ...extra.filter((one): one is VisualCondition => !("search" in one)),
         ].flatMap((one, index): Filter[] => {
           if (one.op === "not_null") return [{ column: one.column, op: "is_null", value: false }];
           if (one.op === "last" || one.op === "between") {
             // Written as the two ends it stands for; the end day is whole, as a page's date range reads it.
-            const type = target.columns.find((column) => column.name === one.column)?.type;
+            const type = typeOf(one.column);
             if (!type) throw badRequest(`${target.name} has no column "${one.column}".`);
             const problem = conditionProblem(one, type);
             if (problem)
@@ -702,6 +703,12 @@ export async function readWidget(
             },
           ];
         });
+        // A day on a column of times is the moment it begins where the reader is.
+        const conditions: Filter[] = written.map((one) =>
+          "column" in one && one.value !== undefined
+            ? { ...one, value: dayValue(typeOf(one.column), one.value, request.zone) }
+            : one,
+        );
         // A search is each word found in one of its columns: an "or" of "contains" for each word.
         for (const one of extra) {
           if (!("search" in one)) continue;
@@ -820,8 +827,9 @@ export async function readWidget(
         .map((one) => rangeOf(request.values[one.filter]))
         .find((one) => one !== undefined);
       const now = new Date();
-      const to = bound?.to ? new Date(dayAfter(bound.to)) : now;
-      const from = bound?.from ? new Date(bound.from) : new Date(to.getTime() - 86_400_000);
+      const begins = (day: string) => new Date(startOfDayIn(day, request.zone));
+      const to = bound?.to ? begins(dayAfter(bound.to)) : now;
+      const from = bound?.from ? begins(bound.from) : new Date(to.getTime() - 86_400_000);
       if (!(from < to) || to.getTime() - from.getTime() > 400 * 86_400_000) {
         throw badRequest("Figures are read over at most 400 days, from a day before the end.");
       }
@@ -839,6 +847,7 @@ export async function readWidget(
         from,
         to,
         every,
+        zone: request.zone,
         ...(figures.by ? { by: figures.by } : {}),
       });
       out[name] = figuresSummary(
@@ -847,6 +856,7 @@ export async function readWidget(
           to: to.toISOString(),
           every,
           items: await namedFigures(kernel.db, rows),
+          ...(every === "day" ? { days: daysBetween(from, to, request.zone) } : {}),
         },
         figures.names as FigureName[],
         figures.by,
@@ -1252,11 +1262,12 @@ export async function readWidget(
       }
       asked = {
         ...asked,
-        ...(await filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters).catch(
-          (error) => {
-            throw error instanceof QueryRefused ? refusal(error) : error;
-          },
-        )),
+        ...(await filteredSql(asked.text, needs.parameters, asked.parameters, columnFilters, {
+          zone: request.zone,
+          moments: await momentColumns(kernel, await toRun(asked), columnsByDay(columnFilters)),
+        }).catch((error) => {
+          throw error instanceof QueryRefused ? refusal(error) : error;
+        })),
       };
     }
     const size = declared.shape === "record" ? 1 : pageOf(widget, request.size);

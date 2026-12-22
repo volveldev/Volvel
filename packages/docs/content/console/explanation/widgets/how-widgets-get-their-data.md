@@ -35,7 +35,7 @@ Hiding a widget is not security. **Show this widget** and **Who can see it** in 
 
 ## The reader's clock and the limits of a read
 
-- **The reader's time zone** is sent with every read and every action. "Today", "last 7 days", named ranges and the day a time falls on use it. When none is sent, UTC is used.
+- **The reader's time zone** is sent with every read and every action. "Today", "last 7 days", named ranges and the day a time falls on use it. When none is sent, UTC is used. A filter on a column of a Table uses the reader's days as well, whether the Table reads a table, a saved query or a data source. The SQL inside a saved query counts its days in UTC.
 - **Rows.** A read returns 1,000 rows unless the widget asks for fewer, and never more than 10,000 or about 5 MB. A Table reads 25 at a time and offers **Show 25 more**. A download of a widget's rows takes up to 10,000.
 - **Choices.** A search box, a filter's choices and a condition's values list at most 200.
 - **Numbers and dates** are written in the reader's language and region. The words the instance itself writes stay in English.
