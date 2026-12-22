@@ -114,6 +114,7 @@ export {
   type ModelPlace,
   modelPlace,
   movedFile,
+  newFileOf,
   ontoWritten,
   type ParsedResources,
   PIPELINE_FILE,

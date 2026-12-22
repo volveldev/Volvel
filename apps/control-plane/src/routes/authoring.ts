@@ -1,15 +1,19 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { frontmatterOf } from "@volvel/docs-engine";
 import {
+  type BundleManifest,
   type DashboardBody,
+  docsRoots,
   type FlowBody,
   type InterfaceBody,
+  newFileOf,
   PATH_PATTERN,
   pagesOnlyFolders,
   platformKinds,
   RESOURCE_FOLDER,
   renderRepositoryFiles,
   renderResourceFiles,
+  resourceFileName,
 } from "@volvel/manifest";
 import { Type } from "typebox";
 import {
@@ -374,6 +378,21 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "A file under one is not made to say its path.",
               }),
             ),
+            docs: Type.Optional(
+              Type.String({
+                maxLength: 2000,
+                description:
+                  "The repository's folders of pages, as `docs` in its `volvel.yaml` lists them, " +
+                  "separated by commas. A page made in the console is given in one of them. Left " +
+                  "out, it is in `docs` in the console's folder.",
+              }),
+            ),
+            folder: Type.Optional(
+              Type.String({
+                maxLength: 255,
+                description: "The console's folder in the repository. Left out, it is `platform`.",
+              }),
+            ),
           }),
           response: {
             200: Type.Object({
@@ -479,19 +498,24 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // A resource the repository keeps outside the console's folder is written back where it is.
         // A folder of pages only keeps its file beside its pages: worked out from every resource.
         const pagesOnly = pagesOnlyFolders(manifests);
-        const files = renderResourceFiles(
-          manifests.filter((manifest) => manifest.source === undefined),
-          platformKinds,
-          pagesOnly,
-        );
-        const roots = (query.roots ?? "").split(",").filter(Boolean);
+        const listed = (names: string | undefined) => (names ?? "").split(",").filter(Boolean);
+        const roots = listed(query.roots);
+        const folder = query.folder ?? RESOURCE_FOLDER;
+        const docs = docsRoots({ docs: listed(query.docs) }, folder);
+        // So is a page the console made, when the repository keeps its pages elsewhere (#990).
+        const inFolder = (manifest: BundleManifest) =>
+          manifest.source === undefined &&
+          newFileOf(manifest, folder, pagesOnly, docs) ===
+            `${folder}/${resourceFileName(manifest.kind, manifest.path, pagesOnly)}`;
+        const files = renderResourceFiles(manifests.filter(inFolder), platformKinds, pagesOnly);
         const elsewhere = manifests
-          .filter((manifest) => manifest.source !== undefined)
+          .filter((manifest) => !inFolder(manifest))
           .flatMap((manifest) =>
             renderRepositoryFiles([manifest], platformKinds, {
-              folder: RESOURCE_FOLDER,
+              folder,
               roots,
               pagesOnly,
+              docs,
             }).map((file) => ({ ...file, resource: manifest.path })),
           )
           .sort((a, b) => (a.path < b.path ? -1 : 1));
