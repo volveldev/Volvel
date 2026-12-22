@@ -198,7 +198,11 @@ function agree(kind: Kind, a: unknown, b: unknown): boolean {
   if (kind === "json") return spelt(a) === spelt(b);
   if (same(a, b)) return true;
   if (typeof a !== "string" || typeof b !== "string") return false;
-  if (kind === "timestamp") return localTime(a) === localTime(b);
+  // The moment, not the clock: the hour that comes twice when clocks go back is two hours.
+  if (kind === "timestamp") {
+    const minute = (text: string) => Math.floor(new Date(text).getTime() / 60_000);
+    return minute(a) === minute(b);
+  }
   if (kind === "date") return a.slice(0, 10) === b.slice(0, 10);
   const lines = (text: string) => text.replace(/\r\n?/g, "\n");
   return lines(a) === lines(b);
@@ -338,13 +342,16 @@ function FormBody({
   const live = useRef(values);
   live.current = values;
   // What is typed in a json field, by column. A field that is not here holds what the record does.
-  // A new record's JSON that starts as text is that text, as if typed: `{"a":1}` is an object.
+  // A JSON field that the page starts as text starts as that text, as if typed: `{"a":1}` is an
+  // object. A default of the table is a value already: its text is text.
   const beginTyped = () => {
     const out: Record<string, string> = {};
     if (edit) return out;
-    for (const [name, value] of Object.entries(begin())) {
-      const column = byName.get(name);
-      if (column && kindOf(column) === "json" && typeof value === "string") out[name] = value;
+    for (const { column: name, initial } of fields) {
+      const json = kindOf(byName.get(name) as FormColumn) === "json";
+      if (json && initial?.kind === "value" && typeof initial.value === "string") {
+        out[name] = initial.value;
+      }
     }
     return out;
   };
@@ -358,6 +365,11 @@ function FormBody({
   liveProblems.current = problems;
   // What this form saved and has not yet read back, by column: its own save is not someone else's.
   const saved = useRef<Values>({});
+  // What is being sent. What is read back before the answer comes is not `saved`: it is the record.
+  const sending = useRef<Values>({});
+  /** What a field is compared with: this form's last save of it, or else the record as last read. */
+  const baseOf = (name: string, record: Values | null) =>
+    Object.hasOwn(saved.current, name) ? saved.current[name] : record?.[name];
   const [failure, setFailure] = useState<string>();
   const [note, setNote] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -372,8 +384,17 @@ function FormBody({
     seen.current = original;
     if (!edit || !before || !original) return;
     const kindIn = (name: string) => kindOf(byName.get(name) as FormColumn);
+    for (const [name, value] of Object.entries(sending.current)) {
+      if (byName.has(name) && agree(kindIn(name), value, original[name])) {
+        delete sending.current[name];
+      }
+    }
+    // A field that was saved is looked at even when the record reads as it did before the save:
+    // someone put the old value back.
     const changed = fields.filter(
-      ({ column }) => !agree(kindIn(column), before[column], original[column]),
+      ({ column }) =>
+        Object.hasOwn(saved.current, column) ||
+        !agree(kindIn(column), before[column], original[column]),
     );
     if (changed.length === 0) return;
     const now = live.current;
@@ -388,10 +409,8 @@ function FormBody({
       const read = text === undefined ? { ok: true, value: now[name] } : readJson(text);
       const holds = (value: unknown) =>
         read.ok && !liveProblems.current[name] && agree(kind, read.value, value);
-      // What was typed is measured from the last save, when that has not been read back until now.
-      const own = Object.hasOwn(saved.current, name);
-      const base = own ? saved.current[name] : before[name];
-      const ownSave = own && agree(kind, base, original[name]);
+      const base = baseOf(name, before);
+      const ownSave = agree(kind, base, original[name]);
       delete saved.current[name];
       if (!holds(base) && !holds(original[name])) {
         kept.add(name);
@@ -467,7 +486,7 @@ function FormBody({
         continue;
       }
       // What the record held already is not this person's to correct, and is not sent.
-      const held = edit ? original?.[column.name] : undefined;
+      const held = edit ? baseOf(column.name, original) : undefined;
       if (edit && agree(kind, held, value)) continue;
       properties[column.name] = schemaOf(column, kind, held);
       if (!isEmpty(value)) subject[column.name] = value;
@@ -502,14 +521,13 @@ function FormBody({
       if (text !== undefined) {
         // JSON says itself what is empty: an empty list or text is a value, and only no text is none.
         const spelled = readJson(text).value ?? null;
-        if (edit ? !agree(kind, spelled, original?.[column.name]) : spelled !== null) {
+        if (edit ? !agree(kind, spelled, baseOf(column.name, original)) : spelled !== null) {
           inputs[column.name] = spelled;
         }
         continue;
       }
       if (edit) {
-        const before = original?.[column.name];
-        if (agree(kind, before, value)) continue;
+        if (agree(kind, baseOf(column.name, original), value)) continue;
         inputs[column.name] = isEmpty(value) ? null : value;
       } else if (!isEmpty(value)) {
         inputs[column.name] = value;
@@ -522,6 +540,7 @@ function FormBody({
 
     const id = original?.id;
     setPending(true);
+    sending.current = { ...inputs };
     let outcome: Awaited<ReturnType<typeof act>>;
     try {
       outcome = await act("config/submit", {
@@ -535,8 +554,9 @@ function FormBody({
     }
     setPending(false);
     if (outcome.ok) {
-      if (edit) saved.current = { ...saved.current, ...inputs };
-      else {
+      if (edit) {
+        saved.current = { ...saved.current, ...sending.current };
+      } else {
         setValues(begin());
         setTyped(beginTyped());
         setProblems({});

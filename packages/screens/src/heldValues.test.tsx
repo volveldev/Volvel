@@ -8,6 +8,7 @@ import type { WidgetViewProps } from "@volvel/widgets";
 import { corePack } from "@volvel/widgets-core/views";
 import { type ReactNode, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { useWidgetData } from "./useWidgetData.ts";
 
 afterEach(() => {
   cleanup();
@@ -274,6 +275,212 @@ describe("what is typed in any field", () => {
     type(/Fee/, "12.345");
     view.rerender(edit([fee], { fee: 500 }, act));
     expect(screen.getByText(/Fee was changed by someone else/)).toBeTruthy();
+  });
+});
+
+const at = { name: "at", type: "timestamp", label: "Seen" };
+const notes = { name: "notes", type: "text", label: "Notes", maxLength: 5000 };
+const num = { name: "num", type: "number", label: "Num" };
+const int = { name: "int", type: "integer", label: "Int" };
+const shown = (label: RegExp) => (screen.getByLabelText(label) as HTMLTextAreaElement).value;
+const conflict = () => /changed by someone else/.test(document.body.textContent ?? "");
+
+describe("another person's change under what is typed is said, and what is typed stays", () => {
+  test.each([
+    ["a number and its last digits", num, 1, "0.3", 0.1 + 0.2],
+    ["a number that is too long for a double", num, "1", "5", "12345678901234567891"],
+    ["the order of a JSON list", extra, [1], "[1,2]", [2, 1]],
+    ["JSON null and no key", extra, { b: 1 }, '{"a":null}', {}],
+    ["JSON text and number", extra, { b: 1 }, '"1"', 1],
+    ["JSON false and 0", extra, { b: 1 }, "false", 0],
+    ["JSON empty text and nothing", extra, { b: 1 }, '""', null],
+    ["a JSON empty list and nothing", extra, { b: 1 }, "[]", null],
+    ["a blank line at the end", notes, "x", "one", "one\n"],
+    ["a whole number", int, 1, "7", 8],
+    [
+      "the next minute",
+      at,
+      "2026-06-01T10:00:00Z",
+      "2026-06-04T10:00",
+      new Date("2026-06-04T10:01").toISOString(),
+    ],
+  ] as [string, { name: string; label: string }, unknown, string, unknown][])(
+    "%s",
+    (_, column, before, mine, theirs) => {
+      const act = saves();
+      const label = new RegExp(column.label);
+      const view = render(edit([column], { [column.name]: before }, act));
+      type(label, mine);
+      const kept = shown(label);
+      view.rerender(edit([column], { [column.name]: theirs }, act));
+      expect(conflict()).toBe(true);
+      expect(shown(label)).toBe(kept);
+    },
+  );
+
+  test("the hour that comes twice when clocks go back is two different hours", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      const act = saves();
+      const view = render(edit([at], { at: "2026-06-01T10:00:00Z" }, act));
+      type(/Seen/, "2026-11-01T01:30");
+      view.rerender(edit([at], { at: "2026-11-01T06:30:00.000Z" }, act));
+      expect(conflict()).toBe(true);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+});
+
+describe("after a save, a form compares with what it saved", () => {
+  const columns = [name, notes];
+  test.each([
+    [notes, "a", "b", "b"],
+    [extra, { k: 1 }, '{"k":2}', { k: 2 }],
+  ] as [{ name: string; label: string }, unknown, string, unknown][])(
+    "the old value that another person puts back is shown, and is not undone ($0.name)",
+    async (column, old, mine) => {
+      const act = saves();
+      const label = new RegExp(column.label);
+      const view = render(edit([name, column], { name: "Ann", [column.name]: old }, act));
+      const first = shown(label);
+      type(label, mine);
+      await sent(act);
+      view.rerender(edit([name, column], { name: "Ann", [column.name]: old }, act));
+      expect(shown(label)).toBe(first);
+      expect(conflict()).toBe(false);
+      type(/Name/, "Bea");
+      act.mockClear();
+      expect(await sent(act)).toEqual({ name: "Bea" });
+    },
+  );
+
+  test("a second save before the first is read back does not send it again", async () => {
+    const act = saves();
+    render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    type(/Name/, "Bea");
+    act.mockClear();
+    expect(await sent(act)).toEqual({ name: "Bea" });
+  });
+
+  test.each([
+    [notes, "a", "b", "a", "a"],
+    [extra, { k: 1 }, '{"k":2}', '{"k":1}', { k: 1 }],
+  ] as [{ name: string; label: string }, unknown, string, string, unknown][])(
+    "a value typed back to the old one is a change, and is sent ($0.name)",
+    async (column, old, mine, back, value) => {
+      const act = saves();
+      const label = new RegExp(column.label);
+      render(edit([column], { [column.name]: old }, act));
+      type(label, mine);
+      await sent(act);
+      type(label, back);
+      act.mockClear();
+      expect(await sent(act)).toEqual({ [column.name]: value });
+    },
+  );
+
+  test("a save that failed is still to be sent", async () => {
+    const act = saves();
+    act.mockResolvedValueOnce({ ok: false, message: "No" });
+    render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    await screen.findByText("No");
+    type(/Name/, "Bea");
+    act.mockClear();
+    expect(await sent(act)).toEqual({ name: "Bea", notes: "b" });
+  });
+
+  test("a save that is read back before its answer comes is over: a later change is someone else's", async () => {
+    let answer: (outcome: { ok: true }) => void = () => {};
+    const act = saves();
+    act.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const view = render(edit(columns, { name: "Ann", notes: "a" }, act));
+    type(/Notes/, "b");
+    await sent(act);
+    view.rerender(edit(columns, { name: "Ann", notes: "b" }, act));
+    answer({ ok: true });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    // Another person's value is read, and is the base from now on: b is a change again.
+    view.rerender(edit(columns, { name: "Ann", notes: "z" }, act));
+    expect(shown(/Notes/)).toBe("z");
+    type(/Notes/, "b");
+    act.mockClear();
+    expect(await sent(act)).toEqual({ notes: "b" });
+  });
+
+  test("the page hands on a record that reads as it did before the save", async () => {
+    // Built once: the hook reads again when its client is another one.
+    const columns = [name, notes];
+    const stored = { id: "r", name: "Ann", notes: "a" };
+    const read = vi.fn(async () => ({
+      inputs: { record: { shape: "record", columns, record: { ...stored } } },
+    }));
+    const client = { read } as never;
+    const widget = { id: "form", type: "core/form", data: {} } as never;
+    const none = {};
+    const act = saves();
+    const Page = ({ again }: { again: number }) => {
+      const reading = useWidgetData({
+        client,
+        widget,
+        reads: true,
+        filterValues: none,
+        refreshKey: again,
+        emptyMessage: "",
+      }) as unknown as { data?: WidgetViewProps["data"] };
+      return reading.data ? (
+        <Form
+          config={{ mode: "edit", fields: [{ column: "name" }, { column: "notes" }] }}
+          data={reading.data}
+          size={size}
+          emit={() => {}}
+          building={false}
+          act={act}
+        />
+      ) : null;
+    };
+    const view = render(<Page again={0} />);
+    await screen.findByLabelText(/Notes/);
+    type(/Notes/, "b");
+    await sent(act);
+    view.rerender(<Page again={1} />);
+    await waitFor(() => expect(shown(/Notes/)).toBe("a"));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a new record's JSON that the table starts as text", () => {
+  test.each([["hello"], ["12"]])("is sent as the text %s", async (text) => {
+    const act = saves();
+    render(
+      <Form
+        config={{ mode: "create", fields: [{ column: "extra" }] }}
+        data={
+          {
+            record: { shape: "record", columns: [{ ...extra, default: text }], record: null },
+          } as never
+        }
+        size={size}
+        emit={() => {}}
+        building={false}
+        act={act}
+      />,
+    );
+    expect(shown(/More/)).toBe(JSON.stringify(text));
+    // A default is what the table gives a row, so a form that sends it sends the same text.
+    expect(await sent(act)).toEqual({ extra: text });
   });
 });
 
