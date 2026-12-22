@@ -1,4 +1,3 @@
-import fc from "fast-check";
 import { expect, test } from "vitest";
 import { stringify } from "yaml";
 import type { BundleManifest } from "./bundle.js";
@@ -15,6 +14,7 @@ import {
   renderRepositoryFiles,
 } from "./files.js";
 import { platformKinds } from "./kinds.js";
+import { fc, PROPERTY_TIMEOUT, runs } from "./testing/properties.js";
 
 const kinds = new Set(platformKinds.map((kind) => kind.kind));
 const at = (kind: string, path: string): BundleManifest => ({
@@ -94,44 +94,55 @@ const config = fc
   .filter(({ problems }) => problems.length === 0)
   .map((one) => one.config);
 
-test("each file the writer places is read back as the same resource, or the push refuses it by name (#1113)", () => {
-  let kept = 0;
-  let refusals = 0;
-  fc.assert(
-    fc.property(workspace, config, (manifests, said) => {
-      const { files, read, refused, fileOf } = pushed(manifests, said);
-      expect(new Set(files).size).toBe(files.length);
-      expect(read.problems).toEqual([]);
-      const lost = manifests.filter((one) => refused.includes(fileOf(one)));
-      kept += manifests.length - lost.length;
-      refusals += lost.length;
-      // Nothing is lost that is not refused, and nothing is refused that is not lost.
-      expect(
-        byPath(read.manifests.filter((one) => !lost.some(({ path }) => path === one.path))),
-      ).toEqual(byPath(manifests.filter((one) => !lost.includes(one))));
-      expect(
-        byPath(read.manifests).filter((one) => lost.some(({ path }) => path === one.path)),
-      ).toEqual([]);
-    }),
-    { numRuns: 3000 },
-  );
-  // Both sides of the rule were met.
-  expect(kept).toBeGreaterThan(1000);
-  expect(refusals).toBeGreaterThan(50);
-});
+test(
+  "each file the writer places is read back as the same resource, or the push refuses it by name (#1113)",
+  () => {
+    let kept = 0;
+    let refusals = 0;
+    fc.assert(
+      fc.property(workspace, config, (manifests, said) => {
+        const { files, read, refused, fileOf } = pushed(manifests, said);
+        expect(new Set(files).size).toBe(files.length);
+        expect(read.problems).toEqual([]);
+        const lost = manifests.filter((one) => refused.includes(fileOf(one)));
+        kept += manifests.length - lost.length;
+        refusals += lost.length;
+        // Nothing is lost that is not refused, and nothing is refused that is not lost.
+        expect(
+          byPath(read.manifests.filter((one) => !lost.some(({ path }) => path === one.path))),
+        ).toEqual(byPath(manifests.filter((one) => !lost.includes(one))));
+        expect(
+          byPath(read.manifests).filter((one) => lost.some(({ path }) => path === one.path)),
+        ).toEqual([]);
+      }),
+      runs(3000),
+    );
+    // Both sides of the rule were met.
+    expect(kept).toBeGreaterThan(1000);
+    expect(refusals).toBeGreaterThan(50);
+  },
+  PROPERTY_TIMEOUT,
+);
 
-test("with roots and folders of pages a build can read, and nothing ignored, nothing is refused (#1113)", () => {
-  fc.assert(
-    fc.property(
-      workspace,
-      fc.record({ roots: fc.uniqueArray(path, { maxLength: 3 }), docs: fc.constant<string[]>([]) }),
-      (manifests, said) => {
-        expect(pushed(manifests, { ...said, ignore: [] }).refused).toEqual([]);
-      },
-    ),
-    { numRuns: 1000 },
-  );
-});
+test(
+  "with roots and folders of pages a build can read, and nothing ignored, nothing is refused (#1113)",
+  () => {
+    fc.assert(
+      fc.property(
+        workspace,
+        fc.record({
+          roots: fc.uniqueArray(path, { maxLength: 3 }),
+          docs: fc.constant<string[]>([]),
+        }),
+        (manifests, said) => {
+          expect(pushed(manifests, { ...said, ignore: [] }).refused).toEqual([]);
+        },
+      ),
+      runs(1000),
+    );
+  },
+  PROPERTY_TIMEOUT,
+);
 
 test("the file of a folder that is also a root goes where it is read as that folder (#1113)", () => {
   const folder = at("folder", "inventory/folder");
