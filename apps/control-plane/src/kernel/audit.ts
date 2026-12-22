@@ -1,8 +1,15 @@
 import { type Kysely, newId, type PlatformSchema, sql, type Transaction } from "@volvel/db";
 
 import type { AuditAction } from "@volvel/manifest";
-import { AccessLockNeeded, lockAccess, mayRunAgain, placeOrder } from "./access-lock.js";
+import {
+  AccessLockNeeded,
+  type LockMode,
+  lockAccess,
+  mayRunAgain,
+  placeOrder,
+} from "./access-lock.js";
 import { commitDataTransactions, rollbackDataTransactions } from "./data/stores.js";
+import type { HttpError } from "./errors.js";
 
 export type Db = Kysely<PlatformSchema>;
 export type Trx = Transaction<PlatformSchema>;
@@ -46,7 +53,17 @@ export interface Actor {
    * the places whose lock the write takes alone, because it changes access there.
    */
   again?: ((trx: Trx, alone: ReadonlySet<string>) => Promise<void>) | undefined;
+  /**
+   * The refusal, when the key or the session the request came with has ended, or the account
+   * behind it was turned off (#346, #347). It holds what it reads until the transaction ends, so
+   * that what would end the caller waits for the commit. Set by the request's context; `mutate`
+   * asks it last, or first and `alone` for a change that itself ends its caller.
+   */
+  ended?: ((trx: Trx, mode: LockMode) => Promise<HttpError | undefined>) | undefined;
 }
+
+/** Said when a write is about to commit and its caller has ended: by someone else, or by the write. */
+class CallerEnded extends Error {}
 
 export interface AuditInput {
   /** One of `AUDIT_ACTIONS` (@volvel/manifest): what is not listed cannot be written. */
@@ -107,6 +124,11 @@ export async function mutate<T>(
   // The places this change takes the access lock of alone: found when a first run says it
   // changes access there (`AccessLockNeeded`), and then taken before anything else is locked.
   const alone = new Set<string>();
+  // Whether the caller had ended when a first run was about to commit. The write may have done
+  // that itself: someone leaves their last tenant, a service account revokes its own key. Run
+  // again, the caller is asked first: one that someone else ended is refused, and one that still
+  // stands may end itself.
+  let callerFirst = false;
   for (;;) {
     try {
       return await transact(db, async (trx) => {
@@ -120,6 +142,10 @@ export async function mutate<T>(
         else
           for (const place of [...alone].sort(placeOrder))
             await lockAccess(trx, place, "exclusive");
+        if (callerFirst) {
+          const refusal = await actor.ended?.(trx, "exclusive");
+          if (refusal) throw refusal;
+        }
         let entries = 0;
         const result = await change(trx, async (input) => {
           await writeAudit(trx, actor, input);
@@ -128,9 +154,16 @@ export async function mutate<T>(
         if (entries === 0) {
           throw new Error("A change must record at least one audit entry.");
         }
+        // Last, so that signing out or revoking a key waits for the commit alone and not for the
+        // whole change.
+        if (!callerFirst && (await actor.ended?.(trx, "shared"))) throw new CallerEnded();
         return result;
       });
     } catch (error) {
+      if (error instanceof CallerEnded) {
+        callerFirst = true;
+        continue;
+      }
       if (!(error instanceof AccessLockNeeded) || alone.has(error.place)) throw error;
       alone.add(error.place);
     }

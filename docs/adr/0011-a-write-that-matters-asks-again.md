@@ -1,7 +1,7 @@
 # Decision 0011: a write that matters asks the caller's access again, under the tenant's access lock
 
 Status: **accepted** by the owner, 2026-12-02. Built in #327 (#343).
-Date: 2026-12-02.
+Date: 2026-12-02. Amended 2026-12-22 (#346, #347): such a write also asks, last, whether its caller still stands: the key or session, and the account (section 6).
 Supersedes: nothing. Generalises the re-check #324 made for the four routes behind `keepingAnAdmin`.
 
 ## Summary
@@ -38,9 +38,15 @@ A request is let in by `authorize` in the request hook (or in its handler), befo
 
 5. **What it costs.** Measured the same way after the change: a secret write went from 6.5 to 8.3 ms and a deploy from 14.0 to 16.9 ms; a row insert (9.8 ms), a draft save (8.4 ms) and a run start (8.2 ms) were unchanged within noise. A change to access waits for the held writes in flight in its tenant, and they wait for it; a deploy, a clone or an import holds the lock shared for its whole transaction, and alone only when it brings roles or bindings. Writes that are not held never wait.
 
+6. **The caller still stands** (amended 2026-12-22, #346 and #347). The permissions are the account's. The key or the session that says who is calling can end while those stay, and so can the account itself, disabled at the instance. So a write that asks its permissions again also asks this (`callerStands` in `kernel/principal.ts`).
+   - **What is asked**, in one statement: the API key is not revoked and not past its end, or the console session is still there and not past its end; and the member, or the service account, behind it is not disabled. A refusal is what a new request would get: 401.
+   - **Asked last, before the commit**, by `mutate`, through the actor's `ended`. The statement locks the account's row and the key's or session's (`for share`) until the commit. A revocation, a sign-out or a disabled account therefore either came first and is seen, or waits for the commit. Asked first, a sign-out would wait for a whole import, and so would the note of a key's last use, which each request with that key can write.
+   - **Row locks, not the access lock.** The authentication library ends a session with a statement of its own, and a person revokes their own key with no permission at all. Neither takes the access lock, and a new one can forget to. Each has to change the row.
+   - **The order of locks** is the access locks, what the change itself locks, the account's row, then the key's or session's row. What ends sign-ins locks the account's row first (`holdAccount`); a changed password did not, and now does.
+   - **A change that ends its own caller** (a service account revokes the key it calls with, a person leaves their last tenant) finds at its end that its caller is gone. `mutate` rolls it back and runs it again with the caller asked first, and those rows locked `for update`. A caller that someone else ended is refused there. Otherwise the change goes through.
+   - **Who it covers**: a member's key, a console session, a tenant's service account and an instance's. An end user, and a member signed in to apps only, make no such write: no kind an app gives is held again. A test holds that.
+   - **Cost**: one more statement on a held write, 0.1 to 0.6 ms at the median on the dev Postgres (300 requests each with and without it, in turn, run twice): a secret written with a key went from 5.5 to 5.9 ms and from 6.2 to 6.6 ms. A write that is not held asks nothing more.
+
 ## Not covered
 
-Followed up in #346 and #347.
-
-- An API key or a session ended while a request runs is not looked at again: the re-check is of bindings, membership, suspension and grants (`check()`), not of the credential that resolved the caller (#346).
-- A member disabled at the instance is not looked at again by `check()` for a tenant's bindings; their sessions end at once (#347).
+- **Work that already started and goes on after its request was answered.** A run, a flow run or a model run that was started goes on: starting one is not held. A clone was answered before it copies. It asks the permissions again when it starts to copy, and at its end whether the account is disabled, but not the key or session: signing out does not stop it.

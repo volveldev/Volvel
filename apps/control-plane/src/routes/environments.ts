@@ -99,7 +99,8 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "`data_source:write` in the source, and `promotion:write` there when the source is not " +
             "a dev workspace: a copy of production's credentials asks what a change to production " +
             "asks. The copying runs after this answers, and asks these permissions again when it " +
-            "starts: read the clone to see how it went.",
+            "starts: read the clone to see how it went. It goes on after the person signs out or the " +
+            "key is revoked, and fails if the account is disabled before the copy is done.",
           tags: ["tenancy"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -203,7 +204,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           });
           return row;
         });
-        void runClone(kernel, ctx.actor, clone.id);
+        void runClone(kernel, ctx.actorAfterAnswer, clone.id);
         return reply.code(202).send(toClone(clone));
       },
     );

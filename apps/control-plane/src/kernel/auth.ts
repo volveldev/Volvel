@@ -15,6 +15,7 @@ import { endSessions } from "./administer.js";
 import { ANONYMOUS, type Db, writeAudit } from "./audit.js";
 import { countHit } from "./ratelimit.js";
 import { ownPath } from "./return-path.js";
+import { holdAccount } from "./sign-ins.js";
 import { finish, stateCookie } from "./sso/flow.js";
 import { memberPasswordRefusedBy, nameOwnedBy } from "./sso/people.js";
 import { findRecoveryCode, RECOVERY_HEADER, useRecoveryCode } from "./sso/recovery.js";
@@ -234,6 +235,7 @@ export function createAuth(
           const kept = ctx.context.newSession ?? (await getSessionFromCtx(ctx));
           if (!kept) return;
           await db.transaction().execute(async (trx) => {
+            await holdAccount(trx, kept.user.id);
             await trx
               .deleteFrom("member_session")
               .where("member_id", "=", kept.user.id)

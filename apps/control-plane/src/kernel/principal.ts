@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { isId } from "@volvel/db";
+import { isId, sql } from "@volvel/db";
 import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
+import type { LockMode } from "./access-lock.js";
 import type { Place } from "./apps/hosts.js";
 import { appPrincipal } from "./apps/sessions.js";
 import { APP_TOKEN_PREFIX, fromAppToken } from "./apps/tokens.js";
-import { ANONYMOUS, type Principal } from "./audit.js";
+import { ANONYMOUS, type Principal, type Trx } from "./audit.js";
 import { HttpError, unauthenticated } from "./errors.js";
 import type { Kernel } from "./kernel.js";
 
@@ -21,6 +22,9 @@ export function generateApiKey() {
   return { token, prefix: token.slice(0, 12), hash: hashApiKey(token) };
 }
 
+/** What a key that is unknown, revoked, past its end or of a disabled account is answered. */
+export const invalidKey = () => unauthenticated("The API key is not valid.");
+
 async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
   const key = await kernel.db
     .selectFrom("api_key")
@@ -29,7 +33,7 @@ async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
     .executeTakeFirst();
   const now = new Date();
   if (!key || key.revoked_at || (key.expires_at && key.expires_at <= now)) {
-    throw unauthenticated("The API key is not valid.");
+    throw invalidKey();
   }
   // Recording every use would turn each read into a write. Once a minute is enough.
   if (!key.last_used_at || now.getTime() - key.last_used_at.getTime() > 60_000) {
@@ -48,7 +52,7 @@ async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
       .where("id", "=", key.owner_id)
       .executeTakeFirst();
     // A key outlives a session, so a disabled member's keys are refused here.
-    if (!member || member.disabled_at) throw unauthenticated("The API key is not valid.");
+    if (!member || member.disabled_at) throw invalidKey();
     return {
       type: "member",
       id: member.id,
@@ -63,7 +67,7 @@ async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
     .where("id", "=", key.owner_id)
     .executeTakeFirst();
   // An account turned off holds nothing: none of its keys works (#36).
-  if (!account || account.disabled_at) throw unauthenticated("The API key is not valid.");
+  if (!account || account.disabled_at) throw invalidKey();
   return {
     type: "service_account",
     id: account.id,
@@ -72,6 +76,50 @@ async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
     ...(account.tenant_id ? { tenantId: account.tenant_id } : {}),
     apiKeyId: key.id,
   };
+}
+
+/**
+ * Whether the caller of a request still stands, asked inside the transaction of its write: the
+ * key or the console session it came with has not ended, and the account behind it is not turned
+ * off. `accountOnly` asks for the account alone, for work that goes on after its request was
+ * answered.
+ *
+ * It locks the rows it reads until the transaction ends, so a revocation, a sign-out or a
+ * disabled account either came first and is seen, or waits for the commit. The account's row is
+ * locked before the key's or the session's, in that order everywhere (`holdAccount`).
+ *
+ * An app sign-in and an app token do not stand: neither lets in a write that asks this
+ * (`HELD_AGAIN` holds no kind an app gives).
+ */
+export async function callerStands(
+  trx: Trx,
+  principal: Principal,
+  mode: LockMode,
+  accountOnly = false,
+): Promise<boolean> {
+  if (principal.type !== "member" && principal.type !== "service_account") return false;
+  const lock = mode === "exclusive" ? sql`for update` : sql`for share`;
+  const account = principal.type === "member" ? sql`member account` : sql`service_account account`;
+  const enabled = sql`account.id = ${principal.id} and account.disabled_at is null`;
+  // The time now, not when the transaction began: it may have waited since.
+  const query = accountOnly
+    ? sql`select 1 from ${account} where ${enabled} ${lock}`
+    : principal.apiKeyId !== undefined
+      ? sql`
+          select 1 from ${account}
+          join api_key k on k.owner_type = ${principal.type} and k.owner_id = account.id
+          where ${enabled} and k.id = ${principal.apiKeyId} and k.revoked_at is null
+            and (k.expires_at is null or k.expires_at > clock_timestamp())
+          ${lock} of account, k`
+      : principal.memberSessionId !== undefined && principal.appTenantId === undefined
+        ? sql`
+            select 1 from ${account}
+            join member_session s on s.member_id = account.id
+            where ${enabled} and s.id = ${principal.memberSessionId}
+              and s.expires_at > clock_timestamp()
+            ${lock} of account, s`
+        : undefined;
+  return query !== undefined && (await query.execute(trx)).rows.length > 0;
 }
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
