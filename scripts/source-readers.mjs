@@ -97,8 +97,6 @@ export const ALWAYS = [
   // A module they import reads the repository's files.
   "packages/docs/src/sdk.test.ts",
   "scripts/browser-groups.test.mjs",
-  "scripts/fix-test.test.mjs",
-  "scripts/isolate.test.mjs",
   "scripts/load/observe.test.mjs",
   "scripts/load/run.test.mjs",
   "scripts/quarantine.test.mjs",
@@ -160,6 +158,11 @@ export const WHEN = {
   "packages/docs-site/src/export.test.ts": ["packages/docs/"],
   "packages/docs/src/generators.test.ts": ["packages/docs/", "schemas/", "CHANGELOG.md"],
   "scripts/docs-check.test.mjs": ["packages/docs/"],
+  // The bug report's form and the pull request template; it runs Vitest in repositories it makes.
+  "scripts/fix-test.test.mjs": [
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+  ],
   // They build, check or run the examples.
   "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
