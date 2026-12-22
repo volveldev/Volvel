@@ -93,8 +93,8 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
     if (ids.length === 0) return { ids, passed: [] };
     const missed: string[] = [];
     // One run per transaction. A flow that is canceled, or fails, holds the runs of its steps
-    // until it has stopped them all: a transaction that held many runs here could each wait for
-    // the other.
+    // until it has stopped them all. If this held many runs too, in another order, each could wait
+    // for a run the other holds.
     for (const id of ids) {
       let ended: ReturnType<typeof takeCanceled> = [];
       const ok = await kernel.db

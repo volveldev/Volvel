@@ -203,12 +203,12 @@ test(
     `.execute(t.db);
     if (process.env.FLOW_STORM_SECONDS) console.log(did, deadlocks.rows, apart.rows);
     expect(wrong).toEqual([]);
-    expect(left.rows.map((row) => [row.what, Number(row.n)])).toEqual([
-      ["flow run", 0],
-      ["step", 0],
-      ["run", 0],
-      ["job", 0],
-    ]);
+    expect(Object.fromEntries(left.rows.map((row) => [row.what, Number(row.n)]))).toEqual({
+      "flow run": 0,
+      step: 0,
+      run: 0,
+      job: 0,
+    });
     expect(Number(deadlocks.rows[0]?.n)).toBe(0);
     for (const count of Object.values(did)) expect(count).toBeGreaterThan(0);
   },
