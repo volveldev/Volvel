@@ -304,6 +304,7 @@ test("secrets written over and over in one workspace do not slow reads in anothe
   const quiet: number[] = [];
   for (let i = 0; i < 10; i++) quiet.push(await read());
   let writing = true;
+  let written = 0;
   const writes = (async () => {
     let i = 0;
     while (writing) {
@@ -313,21 +314,22 @@ test("secrets written over and over in one workspace do not slow reads in anothe
       });
       const known = await heldKnown(t.kernel, t.db, { tenantId: tenant, workspaceId: busy });
       redactText(`a line of the busy workspace ${i}`, known);
+      written = i;
     }
-    return i;
   })();
   const loud: number[] = [];
   try {
-    for (let i = 0; i < 10; i++) loud.push(await read());
+    // Ten reads, and as many more as it takes for two writes to end among them: on a slow machine
+    // ten reads can be over before the second write is.
+    while (loud.length < 10 || written < 2) loud.push(await read());
   } finally {
     writing = false;
   }
-  const written = await writes;
+  await writes;
   const average = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
   times["GET run, quiet"] = Math.round(average(quiet));
   times["GET run, while another workspace writes"] = Math.round(average(loud));
   times["writes meanwhile"] = written;
-  expect(written).toBeGreaterThan(1);
   expect(average(loud)).toBeLessThan(Math.max(250, average(quiet) * 4));
   expect(Math.max(...loud)).toBeLessThan(1000);
 }, 300_000);
