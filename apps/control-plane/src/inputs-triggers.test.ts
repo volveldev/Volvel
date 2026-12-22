@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { sql } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
+import { createTestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { loadCatalog, workspaceSchema } from "./kernel/data/apply.js";
 import { changeMarks, foldAllChanges, foldChanges } from "./kernel/data/marks.js";
-import { interrupted, stopped, writeKept } from "./kernel/data/model-run.js";
+import { asking, interrupted, stopped, writeKept } from "./kernel/data/model-run.js";
 import {
   askUnansweredModelRuns,
   cancelPipelineRun,
@@ -16,6 +17,7 @@ import {
   settleModelJobs,
   startChangedModels,
   startPipelineRun,
+  takeDeadJob,
 } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -784,7 +786,12 @@ describe("a write whose answer to its commit was lost", () => {
       .where("model_path", "=", path)
       .orderBy("id")
       .execute();
-  const later = () => new Date(Date.now() + 3_600_000);
+  /** Each time an hour further on, so that what waits to be asked again is due. */
+  let hours = 0;
+  const later = () => {
+    hours += 1;
+    return new Date(Date.now() + hours * 3_600_000);
+  };
 
   /** A model of its own table with one new row, started by it, whose answer is lost. */
   async function lost(name: string, more: Record<string, unknown>, kept: boolean) {
@@ -816,7 +823,7 @@ describe("a write whose answer to its commit was lost", () => {
         ]);
         // Asked again and again: no answer, and no run is started by the change.
         for (let i = 0; i < 3; i += 1) {
-          await askUnansweredModelRuns(t.kernel);
+          await askUnansweredModelRuns(t.kernel, later());
           expect(await startChangedModels(t.kernel, later())).toBe(0);
         }
         // A person's run waits behind it.
@@ -833,7 +840,7 @@ describe("a write whose answer to its commit was lost", () => {
         back();
       }
       expect(await rowsOf(path, "ref")).toHaveLength(1);
-      await askUnansweredModelRuns(t.kernel);
+      await askUnansweredModelRuns(t.kernel, later());
       expect((await runsOf(path))[0]).toMatchObject({
         status: "succeeded",
         error: { code: "record_lost" },
@@ -865,6 +872,274 @@ describe("a write whose answer to its commit was lost", () => {
     await step();
     expect((await runsOf(path)).map((one) => one.status)).toEqual(["failed", "succeeded"]);
     expect(await rowsOf(path, "ref")).toHaveLength(1);
+  });
+
+  const errorOf = async (path: string): Promise<Any> => (await runsOf(path))[0]?.error;
+  const pipelineOf = async (path: string) =>
+    t.db
+      .selectFrom("pipeline_run as p")
+      .innerJoin("model_run as m", "m.pipeline_run_id", "p.id")
+      .select(["p.id", "p.status", "p.finished_at", "p.alert"])
+      .where("m.model_path", "=", path)
+      .orderBy("p.id")
+      .executeTakeFirstOrThrow();
+
+  test("a person can end a run whose database gives no answer, and its change does not add the row again", async () => {
+    const back = away();
+    let path: string;
+    try {
+      path = await lost("ended", MODES.append, true);
+      const { id } = await pipelineOf(path);
+      expect((await alice.post(`${ws()}/pipeline-runs/${id}/cancel`, {})).status).toBe(200);
+      expect(await runsOf(path)).toMatchObject([
+        { status: "cancelled", error: { code: "not_known" } },
+      ]);
+      expect((await errorOf(path)).message).toContain(
+        "Volvel does not know if the rows were saved",
+      );
+      const ended = await pipelineOf(path);
+      expect(ended.status).toBe("cancelled");
+      expect(ended.finished_at).not.toBeNull();
+    } finally {
+      back();
+    }
+    await askUnansweredModelRuns(t.kernel, later());
+    await step();
+    expect(await runsOf(path)).toHaveLength(1);
+    expect(await rowsOf(path, "ref")).toHaveLength(1);
+  });
+
+  test("a cancel says what the database says, when it answers by then", async () => {
+    const back = away();
+    let path: string;
+    try {
+      path = await lost("told", MODES.append, true);
+    } finally {
+      back();
+    }
+    await cancelPipelineRun(t.kernel, (await pipelineOf(path)).id);
+    expect(await runsOf(path)).toMatchObject([
+      { status: "succeeded", error: { code: "record_lost" } },
+    ]);
+    expect((await pipelineOf(path)).finished_at).not.toBeNull();
+  });
+
+  test("a cancel does not wait for a connection that was dropped in silence", async () => {
+    const back = away();
+    let path: string;
+    try {
+      path = await lost("silent", MODES.append, true);
+    } finally {
+      back();
+    }
+    const real = t.kernel.data.forTenant;
+    t.kernel.data.forTenant = (() => new Promise(() => {})) as unknown as typeof real;
+    try {
+      await cancelPipelineRun(t.kernel, (await pipelineOf(path)).id);
+    } finally {
+      t.kernel.data.forTenant = real;
+    }
+    expect(await runsOf(path)).toMatchObject([
+      { status: "cancelled", error: { code: "not_known" } },
+    ]);
+    expect((await pipelineOf(path)).finished_at).not.toBeNull();
+  }, 30_000);
+
+  test("people are told once, after five minutes", async () => {
+    await t.db
+      .updateTable("workspace")
+      .set({ failure_alert: JSON.stringify({ notify: "nowhere" }) })
+      .where("id", "=", dev)
+      .execute();
+    const back = away();
+    try {
+      const path = await lost("alerted", MODES.append, true);
+      const inMinutes = (n: number) => new Date(Date.now() + n * 60_000);
+      await askUnansweredModelRuns(t.kernel, inMinutes(4));
+      expect((await pipelineOf(path)).alert).toBeNull();
+      await askUnansweredModelRuns(t.kernel, inMinutes(6));
+      const first = (await pipelineOf(path)).alert as Any;
+      expect(first.alertedAt).toBeDefined();
+      await askUnansweredModelRuns(t.kernel, inMinutes(60));
+      expect((await pipelineOf(path)).alert).toEqual(first);
+      await cancelPipelineRun(t.kernel, (await pipelineOf(path)).id);
+    } finally {
+      back();
+      await t.db
+        .updateTable("workspace")
+        .set({ failure_alert: JSON.stringify({}) })
+        .where("id", "=", dev)
+        .execute();
+    }
+  });
+
+  test("the wait grows with each ask that has no answer", async () => {
+    const back = away();
+    try {
+      const path = await lost("patient", MODES.append, true);
+      const waits: number[] = [];
+      let now = new Date();
+      for (let i = 0; i < 9; i += 1) {
+        now = new Date(now.getTime() + 3_600_000);
+        await askUnansweredModelRuns(t.kernel, now);
+        const error = await errorOf(path);
+        waits.push((Date.parse(error.next) - now.getTime()) / 1000);
+        // Not due yet: nothing is asked.
+        await askUnansweredModelRuns(t.kernel, new Date(now.getTime() + 1000));
+        expect((await errorOf(path)).asks).toBe(error.asks);
+      }
+      expect(waits[0]).toBeGreaterThanOrEqual(5);
+      expect(waits[2]).toBe((waits[1] as number) * 2);
+      expect(waits.at(-1)).toBe(300);
+      await cancelPipelineRun(t.kernel, (await pipelineOf(path)).id);
+    } finally {
+      back();
+    }
+  });
+
+  test("a stop of Volvel right after it takes a dead job leaves the question open, and it is asked", async () => {
+    while ((await step()) > 0);
+    await deploy([
+      manifest("table", "src_dead", { columns: { ref: { type: "text" } } }),
+      manifest("model", "ans/dead", { sql: "select ref from src_dead", ...MODES.append }),
+    ]);
+    await runModels(t.kernel, {
+      workspaceId: dev,
+      models: ["ans/dead"],
+      trigger: { type: "manual" },
+      ...by,
+    });
+    const job = await t.kernel.queue.claim("models");
+    await t.kernel.queue.fail("models", job?.id as string, {});
+    // The job is taken, and Volvel stops here.
+    expect(await takeDeadJob(t.kernel)).not.toBeNull();
+    expect(await runsOf("ans/dead")).toMatchObject([{ error: { code: "asking" } }]);
+    await askUnansweredModelRuns(t.kernel, later());
+    expect(await runsOf("ans/dead")).toMatchObject([{ status: "failed", error: { code: "lost" } }]);
+    expect((await pipelineOf("ans/dead")).finished_at).not.toBeNull();
+  });
+
+  test("one database that is away does not delay another's runs, and is asked once for all of its own", async () => {
+    const path = "ans/dead";
+    const [model] = await t.db
+      .selectFrom("model_run")
+      .selectAll()
+      .where("model_path", "=", path)
+      .execute();
+    const gone = await createTestDatabase();
+    await t.admin.put("/instance/database-locations/gone-db", {
+      connectionString: gone.connectionString,
+    });
+    const other = (
+      await t.admin.post("/tenants", {
+        slug: "gone",
+        name: "Gone",
+        dataLocation: "gone-db",
+        addCreator: true,
+      })
+    ).body.id as string;
+    const main = (
+      await t.admin.post(`/tenants/${other}/workspaces`, {
+        slug: "main",
+        name: "Main",
+        type: "production",
+      })
+    ).body.id as string;
+    await t.kernel.data.forget("gone-db");
+    await gone.drop();
+
+    const pipeline = await t.db
+      .selectFrom("pipeline_run")
+      .selectAll()
+      .where("id", "=", model?.pipeline_run_id as string)
+      .executeTakeFirstOrThrow();
+    const long = new Date(Date.now() - 60_000);
+    /** An unanswered run of a tenant, as a copy of the one above. */
+    const unanswered = async (tenantId: string, workspaceId: string) => {
+      const [p, m] = [newId(), newId()];
+      await sql`insert into pipeline_run select (jsonb_populate_record(null::pipeline_run,
+        to_jsonb(x) || ${JSON.stringify({ id: p, tenant_id: tenantId, workspace_id: workspaceId, status: "running", finished_at: null, error: null })}::jsonb)).*
+        from pipeline_run x where x.id = ${pipeline.id}`.execute(t.db);
+      await sql`insert into model_run select (jsonb_populate_record(null::model_run,
+        to_jsonb(x) || ${JSON.stringify({ id: m, tenant_id: tenantId, workspace_id: workspaceId, pipeline_run_id: p, resource_id: null, job_id: null, status: "running", finished_at: null, error: asking("stopped", long) })}::jsonb)).*
+        from model_run x where x.id = ${model?.id as string}`.execute(t.db);
+      return m;
+    };
+    const away_: string[] = [];
+    for (let i = 0; i < 5; i += 1) away_.push(await unanswered(other, main));
+    const here = await unanswered(tenant, dev);
+    const real = t.kernel.data.forTenant;
+    let opened = 0;
+    t.kernel.data.forTenant = (async (id: string) => {
+      if (id === other) opened += 1;
+      return real.call(t.kernel.data, id);
+    }) as typeof real;
+    try {
+      await askUnansweredModelRuns(t.kernel);
+    } finally {
+      t.kernel.data.forTenant = real;
+    }
+    expect(opened).toBe(1);
+    const now = await t.db
+      .selectFrom("model_run")
+      .select(["id", "status", "error"])
+      .where("id", "in", [here, ...away_])
+      .execute();
+    expect(now.find((one) => one.id === here)?.status).toBe("failed");
+    const waiting = now.filter((one) => one.id !== here);
+    expect(waiting.map((one) => one.status)).toEqual(Array(5).fill("running"));
+    expect(new Set(waiting.map((one) => (one.error as Any).next)).size).toBe(1);
+
+    // The tenant can still be deleted with its tables left behind, with no cancel before it.
+    const deletion = (more: object) =>
+      t.admin.post(`/tenants/${other}/deletion`, { confirm: "gone", ...more });
+    expect((await deletion({})).status).toBe(409);
+    const done = await deletion({ tablesLeftBehind: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(204);
+  });
+
+  test("a write that ends while it is asked about is seen, whatever isolation the server gives by default", async () => {
+    const id = randomUUID();
+    const store = await t.kernel.data.forTenant(tenant);
+    const writing = await store.owner.startTransaction().execute();
+    try {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_model_run:${id}`}, 0))`.execute(
+        writing,
+      );
+      await sql`insert into data_model_write (model_run_id, table_id) values (${id}, ${randomUUID()})`.execute(
+        writing,
+      );
+      // Every connection of the pool takes the default as a new one would.
+      const owner = new Proxy(store.owner, {
+        get(on, name) {
+          if (name !== "transaction") {
+            const value = Reflect.get(on, name, on);
+            return typeof value === "function" ? value.bind(on) : value;
+          }
+          return () => {
+            let level = "repeatable read";
+            const made = {
+              setIsolationLevel(given: string) {
+                level = given;
+                return made;
+              },
+              execute: (work: Any) =>
+                on
+                  .transaction()
+                  .setIsolationLevel(level as Any)
+                  .execute(work),
+            };
+            return made;
+          };
+        },
+      });
+      const asked = writeKept(Object.assign(Object.create(store), { owner }), id);
+      await sleep(300);
+      await writing.commit().execute();
+      expect(await asked).toBe(true);
+    } finally {
+      if (!writing.isCommitted) await writing.rollback().execute();
+    }
   });
 
   test("a write that has not ended is waited for, not taken for one that wrote nothing", async () => {

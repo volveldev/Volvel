@@ -137,9 +137,9 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["change marks", () => foldAllChanges(kernel)],
     // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
     ["models", () => runModelJobs(kernel)],
-    // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     // Runs whose database has not said yet if it kept their rows (decision 0014 §3).
     ["unanswered model runs", () => askUnansweredModelRuns(kernel)],
+    // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).
     ["landing", landing],

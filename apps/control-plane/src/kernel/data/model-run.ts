@@ -262,7 +262,7 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
         .updateTable("model_run")
         .set({
           backend_pid: null,
-          error: JSON.stringify(ASKING),
+          error: JSON.stringify(asking("connection")),
           ...(ran ? { statement: ran.statement, write_mode: ran.mode, window_by: ran.by } : {}),
           ...(ran ? { window_from: ran.from } : {}),
           ...(ran?.to !== undefined ? { window_to: ran.to } : {}),
@@ -1842,11 +1842,36 @@ async function write(
   }
 }
 
-/** What a run says while its database has not answered whether it kept the rows (`RunError`). */
-export const ASKING = {
-  code: "asking",
+/** The code of a run whose database has not said yet if it kept the rows. */
+export const ASKING = "asking";
+
+/** What such a run's record holds: what a person reads, and the question itself (`askUnansweredModelRuns`). */
+export interface Asking {
+  code: typeof ASKING;
+  message: string;
+  /** The connection was lost, or the replica running it stopped. */
+  why: "connection" | "stopped";
+  /** Since when it is asked, how many times it was with no answer, and when it is next. */
+  since: string;
+  asks: number;
+  next: string;
+}
+
+export const asking = (why: Asking["why"], now = new Date()): Asking => ({
+  code: ASKING,
   message:
-    "The connection to the database was lost while the rows were being saved. Volvel does not know yet if they were saved. It asks the database again and again until it answers. Until then, this model does not run again.",
+    "Volvel lost the connection to the database, or stopped, while the rows were being saved. It does not know if they were saved. It asks the database until it answers, and this model does not run again before that. If the database will not come back, cancel the run. Then look at the table before you run the model again.",
+  why,
+  since: now.toISOString(),
+  asks: 0,
+  next: now.toISOString(),
+});
+
+/** How such a run ends when a person does not wait for the answer. It counts as tried. */
+export const NOT_KNOWN = {
+  code: "not_known",
+  message:
+    "The run was canceled. Volvel does not know if the rows were saved, because the database gave no answer. Look at the table before you run the model again.",
 };
 
 /** Whether an error of a commit leaves open if the write was kept: any that is no refusal. */
@@ -1866,7 +1891,10 @@ const writeLock = (runId: string) => sql`hashtextextended(${`vx_model_run:${runI
  * which may not have the last commits yet.
  */
 export async function writeKept(store: DataStore, runId: string): Promise<boolean> {
-  return store.owner.transaction().execute(async (trx) => {
+  // Each statement sees what is committed as it starts, whatever the server's default: the row is
+  // looked for after the lock was waited for, and must be seen then.
+  const read = store.owner.transaction().setIsolationLevel("read committed");
+  return read.execute(async (trx) => {
     const { rows } = await sql<{ standby: boolean }>`
       select pg_is_in_recovery() as standby, set_config('lock_timeout', '2000', true)
     `.execute(trx);
