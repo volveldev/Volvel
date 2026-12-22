@@ -167,10 +167,11 @@ test("a message cut in the middle of a character, or of a secret, is kept whole 
     .selectFrom("run_log")
     .select("message")
     .where("run_id", "=", run)
-    .orderBy("id")
     .execute();
-  expect(kept[0]?.message).toBe(`${"x".repeat(7999)}\ufffd`);
-  expect(kept[1]?.message).toBe(`${"x".repeat(7990)}[redacted]`);
+  expect(kept.map((one) => one.message).sort()).toEqual([
+    `${"x".repeat(7990)}[redacted]`,
+    `${"x".repeat(7999)}\ufffd`,
+  ]);
   expect(await report("fail", { attempt: 1, error: { message: emoji, stack: emoji } })).toBe(200);
   expect((await read()).error.message).toBe(`${"x".repeat(7999)}\ufffd`);
 });
