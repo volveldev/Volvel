@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type Ref, useMemo } from "react";
 import { folded, lineDiff, sortedJson } from "./diff.ts";
 
 /**
@@ -14,6 +14,7 @@ export function DiffView({
   afterLabel,
   testId,
   maxHeight = "60vh",
+  boxRef,
 }: {
   /** Text, or any value, which is compared as sorted JSON. */
   before: unknown;
@@ -23,6 +24,8 @@ export function DiffView({
   afterLabel: string;
   testId?: string;
   maxHeight?: string;
+  /** The box that scrolls, for a caller that asks whether all of it is in view. */
+  boxRef?: Ref<HTMLPreElement>;
 }) {
   const lines = useMemo(() => {
     const asLines = (value: unknown) =>
@@ -40,6 +43,7 @@ export function DiffView({
         <p className="m-0 text-meta text-ink-muted">No difference.</p>
       ) : (
         <pre
+          ref={boxRef}
           data-testid={testId}
           // A box that scrolls is reached by the keyboard to scroll it. A long line wraps, with
           // what follows indented past its − or +, so it is read whole at any width without
