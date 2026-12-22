@@ -3901,6 +3901,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               "Needs the webhook's token, which is in the address. Whoever holds the token may call it.",
             ),
             rateLimit: { max: 120, timeWindow: "1 minute" },
+            anyQuery: true,
           },
           schema: {
             summary: "Start a run from a webhook",
