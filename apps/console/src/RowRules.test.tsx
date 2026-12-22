@@ -103,7 +103,8 @@ test("a table's ways are cards, and a rule is one sentence with blanks that foll
     type: "rules",
     rules: [{ allow: "all", when: { column: "total", equals: { attribute: "email" } } }],
   });
-  expect(screen.getByText("Saved. It applies from the next request.")).toBeTruthy();
+  // Said once the save has ended, which is after it was asked for.
+  expect(await screen.findByText("Saved. It applies from the next request.")).toBeTruthy();
 });
 
 test("an owner column may be text or uuid, and an existing policy is shown as it is", async () => {

@@ -560,4 +560,29 @@ describe("what a query may not be", () => {
     const table = await refused("select *\n  from pg_class");
     expect(table).toMatchObject({ line: 2, column: 8 });
   });
+
+  // The place is the first character of what the parser could not take. A column counts as an
+  // editor counts it: 😀 is one character to Postgres, two in a JavaScript string and four bytes.
+  test.each([
+    ["at the start of a line", "select 1 +\nfrom loans", 2, 1],
+    ["at the first word", "selec 1", 1, 1],
+    ["after spaces and empty lines", "\n\n  selec 1", 3, 3],
+    ["in the middle of a line", "select 1 from a where x = = 2", 1, 27],
+    ["after lines that end as Windows ends them", "select 1 +\r\nfrom loans", 2, 1],
+    ["after letters of two bytes", "select 'éé' + from loans", 1, 15],
+    ["after characters of four bytes", "select '😀😀' + from loans", 1, 17],
+    ["on a line after such characters", "select '😀é' -- 😀\n  , , 2", 2, 5],
+    ["at a quote that does not end", "select 1,\n  'abc", 2, 3],
+    ["at a quote that does not end, first", "'abc", 1, 1],
+    ["at the end, where more was to come", "select 1 +", 1, 11],
+  ])("a syntax error says where: %s", async (_, query, line, column) => {
+    expect(await refused(query)).toMatchObject({ line, column });
+  });
+
+  test("an error the parser gives no place for has none", async () => {
+    const deep = await refused(`select 1${"+1".repeat(50_000)}`);
+    expect(deep.message).toBe("stack depth limit exceeded");
+    expect(deep.line).toBeUndefined();
+    expect(deep.column).toBeUndefined();
+  });
 });

@@ -1,11 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Trx } from "./kernel/audit.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { bucketOf, Figures } from "./kernel/figures.js";
-import { DELETION_LOCK_WAIT_MS, deletingOnce } from "./kernel/tenancy/remove.js";
+import { deletingOnce } from "./kernel/tenancy/remove.js";
 import { startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -98,6 +98,11 @@ function hold() {
     ready(trx);
     await ended;
   });
+  // A test that fails lets it go too: the instance does not stop while it is open.
+  onTestFinished(async () => {
+    end();
+    await finished.catch(() => {});
+  });
   return {
     trx: opened,
     end: async () => {
@@ -118,6 +123,32 @@ async function waiting(pattern: string) {
     await sleep(10);
   }
   throw new Error(`Nothing like ${pattern} waited for a lock.`);
+}
+
+/**
+ * Stops the next deletion where it holds the tenant's row and has asked for none of its tables yet,
+ * until `go` is called. It then waits for no lock, so nothing limits how long it holds the row.
+ */
+function stopDeletion() {
+  const { data } = t.kernel;
+  let go: () => void = () => {};
+  const going = new Promise<void>((done) => {
+    go = done;
+  });
+  let reached: () => void = () => {};
+  const holding = new Promise<void>((done) => {
+    reached = done;
+  });
+  const within = vi.spyOn(data, "within").mockImplementationOnce(async (...asked) => {
+    reached();
+    await going;
+    return data.within(...asked);
+  });
+  onTestFinished(() => {
+    go();
+    within.mockRestore();
+  });
+  return { holding, go };
 }
 
 const tenantThere = async (id: string) =>
@@ -165,18 +196,17 @@ describe("a deletion that meets a write of the same tenant", () => {
     const write = hold();
     await sql`lock table ${sql.raw(one.table)} in row exclusive mode`.execute(await write.trx);
 
+    const deletion = stopDeletion();
     const deleted = one.delete();
-    await waiting("lock table%");
+    await deletion.holding;
     // While the deletion holds this tenant, another tenant's work goes on: a run starts, and the
     // instance's figures are written, without waiting for it.
-    const started = Date.now();
     const run = await other.startRun();
     expect(run.status, JSON.stringify(run.body)).toBe(201);
     const figures = new Figures(t.db);
     figures.add(other.tenant, other.workspace, "runs.started", 1);
     figures.add(one.tenant, one.workspace, "runs.started", 1);
     await figures.flush();
-    expect(Date.now() - started).toBeLessThan(DELETION_LOCK_WAIT_MS);
     const written = await t.db
       .selectFrom("figure")
       .select("tenant_id")
@@ -184,6 +214,8 @@ describe("a deletion that meets a write of the same tenant", () => {
       .execute();
     expect([...new Set(written.map((row) => row.tenant_id))]).toEqual([other.tenant]);
 
+    // It goes on to the table the write holds, and gives way.
+    deletion.go();
     const answer = await deleted;
     expect(answer.status, JSON.stringify(answer.body)).toBe(409);
     expect(answer.body.detail).toBe(
@@ -208,28 +240,37 @@ describe("a deletion that meets a write of the same tenant", () => {
     expect((await one.delete()).status).toBe(204);
   });
 
-  test("a run started while the deletion holds the tenant: either the run is refused or the deletion is, never both done and never a 500", async () => {
+  test("a run started while the deletion holds the tenant waits for it, and is refused once the tenant is gone", async () => {
     const one = await place("met-run");
+    const deletion = stopDeletion();
+    const deleted = one.delete();
+    await deletion.holding;
+    // The run's row refers to the tenant: its insert waits for the deletion.
+    const started = one.startRun();
+    await waiting('insert into "run"%');
+    deletion.go();
+    const [run, answer] = await Promise.all([started, deleted]);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(204);
+    expect(run.status, JSON.stringify(run.body)).toBe(409);
+    expect(await tenantThere(one.tenant)).toBe(false);
+  });
+
+  test("a run started while the deletion gives way to a write starts, and the deletion is refused", async () => {
+    const one = await place("met-both");
     const write = hold();
     await sql`lock table ${sql.raw(one.table)} in row exclusive mode`.execute(await write.trx);
     const deleted = one.delete();
     await waiting("lock table%");
-    // The run's row refers to the tenant: its insert waits for the deletion.
-    const started = one.startRun();
-    await waiting('insert into "run"%');
+    // The write goes on until both have answered, so the deletion cannot end, whenever the run comes.
+    const [run, answer] = await Promise.all([one.startRun(), deleted]);
     await write.end();
-    const [run, answer] = await Promise.all([started, deleted]);
-    if (answer.status === 204) {
-      // The deletion went first: the run's tenant is gone, and it is refused.
-      expect(run.status, JSON.stringify(run.body)).toBe(409);
-      expect(await tenantThere(one.tenant)).toBe(false);
-    } else {
-      // The deletion gave way: the run started, and the deletion is refused while it is queued.
-      expect(run.status, JSON.stringify(run.body)).toBe(201);
-      expect(answer.status, JSON.stringify(answer.body)).toBe(409);
-      expect(answer.body.detail).toMatch(/^1 runs, 0 flow runs and 0 model runs are still/);
-      expect(await tenantThere(one.tenant)).toBe(true);
-    }
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    // It is refused for the run it found, or for the write when the run came after it looked.
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(answer.body.detail).toMatch(
+      /^(1 runs, 0 flow runs and 0 model runs are still|Work in this tenant was still writing)/,
+    );
+    expect(await tenantThere(one.tenant)).toBe(true);
   });
 });
 
