@@ -6,7 +6,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HEARTBEAT_SECONDS } from "@volvel/db";
 import { type Bundle, bundleDigest } from "@volvel/manifest";
 import { afterEach, describe, expect, it } from "vitest";
 import { allowedCall, type Job, ownCall } from "./context.js";
@@ -22,10 +21,11 @@ const RUNNER_CHANNEL = new URL("../dist/runner-channel.js", import.meta.url).hre
 const RUNNER = new URL("../dist/runner.js", import.meta.url).href;
 
 /**
- * How often a job asks for a heartbeat, as a control plane says it (`/worker/claim`). Lines that
- * wait for the next one wait this long: a shorter one here hid lines lost on every instance.
+ * How often a job asks for a heartbeat, as a control plane says it: `HEARTBEAT_SECONDS / 3`, in
+ * `/worker/claim`. It is written here because the worker imports nothing of the control plane's.
+ * Lines wait this long for the next heartbeat: a shorter one here hid lines lost on every instance.
  */
-const BEAT_SECONDS = Math.floor(HEARTBEAT_SECONDS / 3);
+const BEAT_SECONDS = 10;
 
 /** A value the control plane knows a run was given, and masks in what the run says. */
 const KNOWN = "kv-7Hq2-known-value-Zp9";
