@@ -35,7 +35,7 @@ A text column finds rows that contain what you type, ignoring capitals. Any othe
 
 | Type | Finds |
 | --- | --- |
-| `dog` | Text that contains "dog"; for other types, the rows that equal the value. A choice must be spelled as its value. A list of values finds rows that hold that value. |
+| `dog` | Text that contains "dog"; for other types, the rows that equal the value. A choice is found by its name in the cells or by its value, in any case. A list of values finds rows that hold that value. |
 | `> 10`, `>= 10`, `< 10`, `<= 10` | Numbers, dates and times above, at least, below or at most the value. |
 | `10..20`, `10..`, `..20` | A range of numbers, dates or times. Both ends are included. A missing end is open. |
 | `!dog` or `not dog` | Rows that are not exactly the value. |
@@ -46,7 +46,18 @@ A text column finds rows that contain what you type, ignoring capitals. Any othe
 
 A row with no value in the column is not found by `!dog` or by a comparison; use `empty` for those. You cannot filter for the text "empty". JSON columns have no filter box. A box that cannot be read, such as `abc` in a number column, shows a red notice naming the column and the reason; no rows are asked for until it is fixed, and **CSV** is disabled. A column of rows of another table is found by the name or key of the row it points to: `river` finds every row pointing to Riverside. Press a box, or press :kbd[↓] in it, to see the values its column holds, the most common first.
 
+A choice can have the same name as one of these forms, such as "Not started" or "Empty". The box then finds that choice. For the rows with any other choice, type `!Not started`.
+
 A date and time is shown, typed and filtered in your own time zone. Hover over one for the UTC time.
+
+In a date and time column, a day without a time is the whole day in your time zone:
+
+- `2026-06-03` finds every time on 3 June.
+- `2026-06-01..2026-06-03` finds every time from the start of 1 June to the end of 3 June.
+- `<= 2026-06-03` includes 3 June. `> 2026-06-03` starts on 4 June.
+- `!2026-06-03` finds the rows on all other days.
+
+To stop at a moment, type the time too: `..2026-06-03 09:00`.
 
 Press **Keys** for a reminder of the keys and the filter forms on the screen itself. In the grid the arrow keys move between cells, :kbd[Home] and :kbd[End] go to the first and last cell of a row (with :kbd[Ctrl] or :kbd[⌘], of the grid), :kbd[PageUp] and :kbd[PageDown] move ten rows, and :kbd[Space] checks a row.
 
