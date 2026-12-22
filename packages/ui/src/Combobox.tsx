@@ -190,7 +190,11 @@ export function ComboboxField({
       <Base.Root
         items={items}
         value={chosen}
-        onValueChange={(next: Option | null) => onChange(next?.value)}
+        // The choice picked again is no change. It may be past the caller's own page, where a caller
+        // that looks its name up would lose it.
+        onValueChange={(next: Option | null) => {
+          if (next?.value !== value) onChange(next?.value);
+        }}
         itemToStringLabel={text}
         isItemEqualToValue={same}
         open={open}
@@ -207,9 +211,12 @@ export function ComboboxField({
             setTyped(next);
             searched.current = next !== "";
             onSearch?.(next);
+          } else if (reason === "clear-press") {
+            // The list can stay open: the search goes with the words.
+            endTyping();
           } else if (reason !== "input-clear") {
-            // A pick, or Clear: the box shows what the value becomes. An erased box (`input-clear`)
-            // stays empty until the typing ends.
+            // A pick: the box shows what the value becomes. An erased box (`input-clear`) stays
+            // empty until the typing ends.
             setTyped(null);
           }
         }}

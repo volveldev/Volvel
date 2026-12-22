@@ -142,23 +142,27 @@ test("a list the caller searches shows every option when it is opened again afte
   expect(screen.getByRole("option", { selected: true }).textContent).toBe("Europe/Paris");
 });
 
+/** A list the server reads: its first page holds two, and the rest is found by a search. */
+function Paged({ start, onPick }: { start?: string; onPick?: (value?: string) => void }) {
+  const [value, setValue] = useState<string | undefined>(start);
+  const [typed, setTyped] = useState("");
+  return (
+    <ComboboxField
+      label="Zone"
+      options={zones.filter((one) => one.label.includes(typed)).slice(0, 2)}
+      value={value}
+      onChange={(next) => {
+        onPick?.(next);
+        setValue(next);
+      }}
+      onSearch={setTyped}
+    />
+  );
+}
+
 test("a chosen option past the first page is still in the list, marked, when it is opened again", async () => {
-  function Paged() {
-    const [value, setValue] = useState<string | undefined>();
-    const [typed, setTyped] = useState("");
-    // The server's first page holds two; the rest is found by a search.
-    const found = zones.filter((one) => one.label.includes(typed)).slice(0, 2);
-    return (
-      <ComboboxField
-        label="Zone"
-        options={found}
-        value={value}
-        onChange={setValue}
-        onSearch={setTyped}
-      />
-    );
-  }
-  render(<Paged />);
+  const picked: (string | undefined)[] = [];
+  render(<Paged onPick={(value) => picked.push(value)} />);
   show();
   fireEvent.change(box(), { target: { value: "Paris" } });
   fireEvent.click(screen.getByRole("option", { name: "Europe/Paris" }));
@@ -166,4 +170,19 @@ test("a chosen option past the first page is still in the list, marked, when it 
   show();
   await waitFor(() => expect(rows()).toEqual(["Europe/Paris", "UTC", "Europe/Berlin"]));
   expect(screen.getByRole("option", { selected: true }).textContent).toBe("Europe/Paris");
+  // Picked again, it is no change: a caller that looks its name up in its own page keeps the name.
+  fireEvent.click(screen.getByRole("option", { name: "Europe/Paris" }));
+  await closed();
+  expect(picked).toEqual(["Europe/Paris"]);
+  expect(box().value).toBe("Europe/Paris");
+});
+
+test("Clear while one searches empties the box and ends the search, so the open list is whole", async () => {
+  render(<Paged start="UTC" />);
+  show();
+  fireEvent.change(box(), { target: { value: "Paris" } });
+  expect(rows()).toEqual(["Europe/Paris"]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(box().value).toBe("");
+  await waitFor(() => expect(rows()).toEqual(["UTC", "Europe/Berlin"]));
 });
