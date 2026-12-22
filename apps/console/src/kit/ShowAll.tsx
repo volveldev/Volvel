@@ -12,7 +12,10 @@ function useCut(box: RefObject<HTMLElement | null>, cutting: boolean): boolean {
     const element = box.current;
     if (!cutting || !element) return;
     const measure = () => {
-      if (element.clientHeight > 0) setCut(element.scrollHeight > element.clientHeight + 1);
+      if (element.clientHeight === 0) return;
+      // The space under the last line holds nothing to show.
+      const space = Number.parseFloat(getComputedStyle(element).paddingBottom) || 0;
+      setCut(element.scrollHeight - space > element.clientHeight + 1);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;

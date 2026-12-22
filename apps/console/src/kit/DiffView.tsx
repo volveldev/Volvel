@@ -30,7 +30,13 @@ export function DiffView({
   const lines = useMemo(() => {
     const asLines = (value: unknown) =>
       typeof value === "string" ? value.split("\n") : sortedJson(value);
-    return folded(lineDiff(asLines(before), asLines(after)));
+    const all = lineDiff(asLines(before), asLines(after));
+    // A text that ends its last line has an empty one after it. Where both sides have it there is
+    // nothing to show, and it would take the height of a line in a box that is cut.
+    const last = all.at(-1);
+    return folded(
+      all.length > 1 && last?.type === "same" && last.text === "" ? all.slice(0, -1) : all,
+    );
   }, [before, after]);
   const same = lines.every((line) => line.type === "same" || line.type === "fold");
   return (
