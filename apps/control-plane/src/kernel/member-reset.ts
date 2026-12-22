@@ -164,18 +164,28 @@ async function mayMakeLink(
   return tenants;
 }
 
-/** Whether this operator holds an open access grant on each of these tenants. */
-async function holdsGrantOn(trx: Trx, operatorId: string, tenants: readonly string[]) {
-  if (tenants.length === 0 || !operatorId || !(await isOperator(trx, operatorId))) return false;
-  const open = await trx
+/** Which of these tenants this member has an open access grant on, now. */
+export async function openGrantsOf(
+  db: Db | Trx,
+  memberId: string,
+  tenants: readonly string[],
+): Promise<Set<string>> {
+  if (tenants.length === 0 || !memberId) return new Set();
+  const open = await db
     .selectFrom("access_grant")
     .select("tenant_id")
-    .where("member_id", "=", operatorId)
+    .where("member_id", "=", memberId)
     .where("tenant_id", "in", [...tenants])
     .where("revoked_at", "is", null)
     .where("expires_at", ">", new Date())
     .execute();
-  return new Set(open.map((row) => row.tenant_id)).size === tenants.length;
+  return new Set(open.map((row) => row.tenant_id));
+}
+
+/** Whether this operator holds an open access grant on each of these tenants. */
+async function holdsGrantOn(trx: Trx, operatorId: string, tenants: readonly string[]) {
+  if (tenants.length === 0 || !operatorId || !(await isOperator(trx, operatorId))) return false;
+  return (await openGrantsOf(trx, operatorId, tenants)).size === tenants.length;
 }
 
 /**
