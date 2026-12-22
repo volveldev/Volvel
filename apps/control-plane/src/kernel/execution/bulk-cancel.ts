@@ -5,7 +5,7 @@ import type { Kernel } from "../kernel.js";
 import { runIdMatch } from "./run-id.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./runs.js";
 
-/** Cancelled in one transaction at a time, so a long list never holds one open for long. */
+/** How many are listed at a time. */
 const BATCH = 200;
 /** The most one request cancels. A workspace with more says so, and is asked again. */
 export const BULK_CANCEL_LIMIT = 10_000;
@@ -41,9 +41,9 @@ export interface BulkCancelled {
 
 /**
  * Cancels a workspace's runs in bulk: the way out of a backlog, such as one a
- * schedule built while its runs could not keep up. Each batch is its own
- * transaction, through the same cancel as one run, so a run that ends meanwhile
- * is simply passed over.
+ * schedule built while its runs could not keep up. Each run is canceled in its
+ * own transaction, through the same cancel as one run, so a run that ends
+ * meanwhile is simply passed over.
  */
 export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<BulkCancelled> {
   const statuses = request.include === "all" ? ["queued", "running"] : ["queued"];
@@ -91,11 +91,19 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
     }
     const ids = (await query.orderBy("created_at").limit(BATCH).execute()).map((row) => row.id);
     if (ids.length === 0) return { ids, passed: [] };
-    let ended: ReturnType<typeof takeCanceled> = [];
-    const missed = await kernel.db.transaction().execute(async (trx) => {
-      const left: string[] = [];
-      for (const id of ids) {
-        const ok = await cancelRun(kernel, trx, request.workspaceId, id).then(
+    const missed: string[] = [];
+    // One run per transaction. A flow that is canceled, or fails, holds the runs of its steps
+    // until it has stopped them all: a transaction that held many runs here could each wait for
+    // the other.
+    for (const id of ids) {
+      let ended: ReturnType<typeof takeCanceled> = [];
+      const ok = await kernel.db
+        .transaction()
+        .execute(async (trx) => {
+          await cancelRun(kernel, trx, request.workspaceId, id);
+          ended = takeCanceled(trx);
+        })
+        .then(
           () => true,
           (error: unknown) => {
             // It ended, or was cancelled, since it was listed.
@@ -103,12 +111,9 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
             throw error;
           },
         );
-        if (!ok) left.push(id);
-      }
-      ended = takeCanceled(trx);
-      return left;
-    });
-    await announceCanceled(kernel, ended);
+      if (!ok) missed.push(id);
+      await announceCanceled(kernel, ended);
+    }
     return { ids, passed: missed };
   });
 }

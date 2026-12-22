@@ -487,7 +487,7 @@ export async function advance(kernel: Kernel, flowRunId: string): Promise<void> 
   let canceled: ReturnType<typeof takeCanceled> = [];
   let canceledFlowRuns: Finished["flowRun"][] = [];
   const finished = await kernel.db.transaction().execute(async (trx) => {
-    await sql`select pg_advisory_xact_lock(hashtextextended(${flowRunId}, 1))`.execute(trx);
+    await lockFlowRun(trx, flowRunId);
     const flowRun = await trx
       .selectFrom("flow_run")
       .selectAll()
@@ -1232,42 +1232,12 @@ class Advance {
 
   async #settle(step: StepRow): Promise<boolean> {
     const node = this.#body.nodes[step.node_id] as FlowNode;
-    if (step.run_id) {
-      const run = await this.#trx
-        .selectFrom("run")
-        .select(["status", "error"])
-        .where("id", "=", step.run_id)
-        .executeTakeFirst();
-      if (run?.status === "succeeded") {
-        await this.#update(step, { status: "succeeded" });
-        return true;
-      }
-      if (run?.status === "failed" || run?.status === "cancelled" || !run) {
-        await this.#fail(
-          step,
-          run?.status === "cancelled"
-            ? "The step's run was canceled."
-            : (run?.error?.message ?? "The step's run failed."),
-        );
-        return true;
-      }
-      return false;
-    }
-    if (step.child_flow_run_id) {
-      const child = await this.#trx
-        .selectFrom("flow_run")
-        .select(["status", "error"])
-        .where("id", "=", step.child_flow_run_id)
-        .executeTakeFirst();
-      if (child?.status === "succeeded") {
-        await this.#update(step, { status: "succeeded" });
-        return true;
-      }
-      if (child && child.status !== "running") {
-        await this.#fail(step, child.error?.message ?? `The flow it started was ${child.status}.`);
-        return true;
-      }
-      return false;
+    if (step.run_id || step.child_flow_run_id) {
+      const ended = await endOf(this.#trx, step);
+      if (!ended) return false;
+      if (ended.status === "succeeded") await this.#update(step, { status: "succeeded" });
+      else await this.#fail(step, ended.message);
+      return true;
     }
     if (step.item_key !== "") return false;
     if (node.type === "foreach") return this.#settleForeach(step);
@@ -1349,18 +1319,12 @@ class Advance {
 
   // ----- Ending -----
 
+  /** Stops a step that is still active, because its flow, or its For each, ends without it. */
   async #cancelStep(step: StepRow) {
-    if (step.run_id) {
-      await cancelRun(this.#kernel, this.#trx, this.#flowRun.workspace_id, step.run_id).catch(
-        (error) => {
-          // Already ended: nothing to cancel.
-          if (!(error instanceof HttpError)) throw error;
-        },
-      );
-    }
-    if (step.child_flow_run_id)
-      await cancelFlowTree(this.#kernel, this.#trx, step.child_flow_run_id);
-    await this.#update(step, { status: "cancelled" });
+    await this.#update(
+      step,
+      await stopStep(this.#kernel, this.#trx, this.#flowRun.workspace_id, step),
+    );
   }
 
   async #finish(
@@ -1389,7 +1353,7 @@ class Advance {
       output,
       "flow-runs",
     );
-    await this.#trx
+    const ended = await this.#trx
       .updateTable("flow_run")
       .set({
         status,
@@ -1410,7 +1374,13 @@ class Advance {
         finished_at: new Date(),
       })
       .where("id", "=", this.#flowRun.id)
-      .execute();
+      .where("status", "=", "running")
+      .executeTakeFirst();
+    // Whoever ends a flow run holds its lock, so this pass is the one that does. If it ever were
+    // not, nothing the pass did may stand: a flow run ends once.
+    if (Number(ended.numUpdatedRows) === 0) {
+      throw new Error("The flow run ended while a pass was moving it on.");
+    }
     observe.flowRunEnded(this.#kernel.metrics, status);
     traceFlowRun(this.#kernel, this.#flowRun, this.#steps.values(), status, error?.message);
     return { status, flowRun: this.#flowRun, error };
@@ -1445,8 +1415,106 @@ function describeGiven(value: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
-/** Cancels a flow run and everything it started, in the caller's transaction. */
+/**
+ * Takes a flow run's lock until the transaction ends. Whatever moves a flow run on, decides one of
+ * its approvals or ends it holds this first. A transaction that needs the lock of a sub-flow too
+ * takes it after its parent's, never before: nothing that holds a sub-flow's lock asks for its
+ * parent's, so no two of them can wait for each other.
+ */
+function lockFlowRun(trx: Trx, flowRunId: string) {
+  return sql`select pg_advisory_xact_lock(hashtextextended(${flowRunId}, 1))`.execute(trx);
+}
+
+type Worked = Pick<StepRow, "run_id" | "child_flow_run_id">;
+
+/** How the run or the sub-flow a step started has ended. Undefined while it goes on. */
+async function endOf(
+  trx: Trx,
+  step: Worked,
+): Promise<{ status: "succeeded" | "failed" | "cancelled"; message: string } | undefined> {
+  if (step.run_id) {
+    const run = await trx
+      .selectFrom("run")
+      .select(["status", "error"])
+      .where("id", "=", step.run_id)
+      .executeTakeFirst();
+    if (run?.status === "queued" || run?.status === "running") return undefined;
+    if (run?.status === "cancelled") {
+      return { status: run.status, message: "The step's run was canceled." };
+    }
+    return {
+      status: run?.status ?? "failed",
+      message: run?.error?.message ?? "The step's run failed.",
+    };
+  }
+  const child = step.child_flow_run_id
+    ? await trx
+        .selectFrom("flow_run")
+        .select(["status", "error"])
+        .where("id", "=", step.child_flow_run_id)
+        .executeTakeFirst()
+    : undefined;
+  if (!child || child.status === "running") return undefined;
+  return {
+    status: child.status,
+    message: child.error?.message ?? `The flow it started was ${child.status}.`,
+  };
+}
+
+/**
+ * Stops what an active step has going, and gives what the step came to. Its work can end by itself
+ * before the stop reaches it. The step then says what the work came to, so that a retry keeps a
+ * step that was done and does not do it twice.
+ */
+async function stopStep(
+  kernel: Kernel,
+  trx: Trx,
+  workspaceId: string,
+  step: Worked,
+): Promise<{ status: "succeeded" | "failed" | "cancelled"; error?: { message: string } }> {
+  if (step.run_id) {
+    await cancelRun(kernel, trx, workspaceId, step.run_id).catch((error) => {
+      // It has ended: how is read below.
+      if (!(error instanceof HttpError)) throw error;
+    });
+  }
+  if (step.child_flow_run_id) await cancelFlowTree(kernel, trx, step.child_flow_run_id);
+  const ended = await endOf(trx, step);
+  if (ended?.status === "succeeded") return { status: "succeeded" };
+  if (ended?.status === "failed") return { status: "failed", error: { message: ended.message } };
+  return { status: "cancelled" };
+}
+
+/** Stops every active step of a flow run that ends, and keeps what each came to. */
+async function stopSteps(kernel: Kernel, trx: Trx, flowRun: { id: string; workspace_id: string }) {
+  const active = await trx
+    .selectFrom("step_run")
+    .select(["node_id", "item_key", "run_id", "child_flow_run_id"])
+    .where("flow_run_id", "=", flowRun.id)
+    .where("status", "in", ACTIVE)
+    .execute();
+  for (const step of active) {
+    const { status, error } = await stopStep(kernel, trx, flowRun.workspace_id, step);
+    await trx
+      .updateTable("step_run")
+      .set({
+        status,
+        finished_at: new Date(),
+        ...(error ? { error: JSON.stringify(storable(error)) } : {}),
+      })
+      .where("flow_run_id", "=", flowRun.id)
+      .where("node_id", "=", step.node_id)
+      .where("item_key", "=", step.item_key)
+      .execute();
+  }
+}
+
+/**
+ * Cancels a flow run and everything it started, in the caller's transaction. It waits for a pass
+ * that is moving the flow run on: what that pass started is seen here, and is canceled too.
+ */
 async function cancelFlowTree(kernel: Kernel, trx: Trx, flowRunId: string): Promise<void> {
+  await lockFlowRun(trx, flowRunId);
   const flowRun = await trx
     .updateTable("flow_run")
     .set({ status: "cancelled", finished_at: new Date() })
@@ -1457,26 +1525,7 @@ async function cancelFlowTree(kernel: Kernel, trx: Trx, flowRunId: string): Prom
   if (!flowRun) return;
   canceledFlows.set(trx, [...(canceledFlows.get(trx) ?? []), flowRun]);
   observe.flowRunEnded(kernel.metrics, "cancelled");
-  const active = await trx
-    .selectFrom("step_run")
-    .select(["node_id", "item_key", "run_id", "child_flow_run_id"])
-    .where("flow_run_id", "=", flowRunId)
-    .where("status", "in", ACTIVE)
-    .execute();
-  for (const step of active) {
-    if (step.run_id) {
-      await cancelRun(kernel, trx, flowRun.workspace_id, step.run_id).catch((error) => {
-        if (!(error instanceof HttpError)) throw error;
-      });
-    }
-    if (step.child_flow_run_id) await cancelFlowTree(kernel, trx, step.child_flow_run_id);
-  }
-  await trx
-    .updateTable("step_run")
-    .set({ status: "cancelled", finished_at: new Date() })
-    .where("flow_run_id", "=", flowRunId)
-    .where("status", "in", ACTIVE)
-    .execute();
+  await stopSteps(kernel, trx, flowRun);
   if (kernel.telemetry.tracing) {
     const steps = await trx
       .selectFrom("step_run")
@@ -1494,7 +1543,7 @@ export async function cancelFlowRun(
   workspaceId: string,
   flowRunId: string,
 ) {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${flowRunId}, 1))`.execute(trx);
+  await lockFlowRun(trx, flowRunId);
   const flowRun = await trx
     .selectFrom("flow_run")
     .selectAll()
@@ -1554,7 +1603,7 @@ export async function decideApproval(
     via: DecidedVia;
   },
 ) {
-  await sql`select pg_advisory_xact_lock(hashtextextended(${request.flowRunId}, 1))`.execute(trx);
+  await lockFlowRun(trx, request.flowRunId);
   const step = await trx
     .selectFrom("step_run")
     .innerJoin("flow_run", "flow_run.id", "step_run.flow_run_id")
@@ -1674,7 +1723,7 @@ async function failStuck(kernel: Kernel, flowRunId: string, cause: unknown) {
       500,
     );
   await kernel.db.transaction().execute(async (trx) => {
-    await sql`select pg_advisory_xact_lock(hashtextextended(${flowRunId}, 1))`.execute(trx);
+    await lockFlowRun(trx, flowRunId);
     await trx
       .updateTable("step_run")
       .set({ status: "cancelled", finished_at: new Date() })
