@@ -183,6 +183,8 @@ interface Row {
   amount: number | null;
   day: string | null;
   seq: number;
+  /** When it was last changed. */
+  happened?: string;
 }
 const line = (row: Row) => JSON.stringify([row.ref, row.amount, row.day, row.seq]);
 const read = (row: Any): Row => ({
@@ -227,6 +229,8 @@ const MODELS: Record<
 const HISTORIES: Record<string, Record<string, unknown>> = {
   "history-close": { history: { track: ["amount", "day"] } },
   "history-keep": { history: { gone: "keep" } },
+  // Dated by the row, so a key that comes back is dated before its last version was closed.
+  "history-dated": { history: { at: "happened", track: ["amount", "day"] } },
 };
 
 describe("each write mode against a plain recomputation", () => {
@@ -247,7 +251,7 @@ describe("each write mode against a plain recomputation", () => {
           ),
         ].map(([name, body]) =>
           manifest("model", path(name), {
-            sql: `select ref, amount, day, seq from events where note = '${note}'`,
+            sql: `select ref, amount, day, seq, happened from events where note = '${note}'`,
             ...body,
           }),
         ),
@@ -257,14 +261,17 @@ describe("each write mode against a plain recomputation", () => {
       const expected = new Map<string, Row[]>();
       let seq = 0;
       let made = 0;
+      const gone = new Map<string, Row>();
       const put = async (row: Row) => {
         source.set(row.ref, row);
-        await sql`insert into ${input} (id, ref, amount, day, seq, note)
-        values (gen_random_uuid(), ${row.ref}, ${row.amount}, ${row.day}, ${row.seq}, ${note})`.execute(
+        gone.delete(row.ref);
+        await sql`insert into ${input} (id, ref, amount, day, seq, happened, note)
+        values (gen_random_uuid(), ${row.ref}, ${row.amount}, ${row.day}, ${row.seq}, ${row.happened}, ${note})`.execute(
           t.db,
         );
       };
       const drop = async (ref: string) => {
+        gone.set(ref, source.get(ref) as Row);
         source.delete(ref);
         await sql`delete from ${input} where note = ${note} and ref = ${ref}`.execute(t.db);
       };
@@ -273,15 +280,19 @@ describe("each write mode against a plain recomputation", () => {
         for (let left = Math.floor(random() * 7); left > 0; left -= 1) {
           const what = random();
           seq += 1;
-          if (what < 0.6 || source.size === 0) {
+          const happened = new Date().toISOString();
+          if (gone.size > 0 && random() < 0.3) {
+            // A key that went comes back as it was, with its old date.
+            await put({ ...(gone.get(pick([...gone.keys()])) as Row), seq });
+          } else if (what < 0.6 || source.size === 0) {
             made += 1;
             // From eleven days ago to three days from now.
             const on = random() < 0.1 ? null : day(Math.floor(random() * 15) - 11);
-            await put({ ref: `k${made}`, amount: amount(), day: on, seq });
+            await put({ ref: `k${made}`, amount: amount(), day: on, seq, happened });
           } else {
             const one = source.get(pick([...source.keys()])) as Row;
             await drop(one.ref);
-            if (what < 0.85) await put({ ...one, amount: amount(), seq });
+            if (what < 0.85) await put({ ...one, amount: amount(), seq, happened });
           }
         }
 
@@ -347,7 +358,7 @@ describe("each write mode against a plain recomputation", () => {
           const known = new Set(rows.map((row) => row.ref));
           expect(
             current
-              .filter((row) => name === "history-close" || known.has(row.ref))
+              .filter((row) => name !== "history-keep" || known.has(row.ref))
               .map(line)
               .sort(),
             at,

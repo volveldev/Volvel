@@ -632,3 +632,59 @@ describe("an incremental history", () => {
     models.set("dim/recent", RECENT);
   });
 });
+
+describe("one version of a key is true at a time (decision 0035)", () => {
+  const model = (path: string, codes: string, history: Record<string, unknown>) =>
+    manifest("model", path, {
+      sql: `select code, name, region, changed from customers where code in (${codes})`,
+      writeMode: "history",
+      mergeKey: ["code"],
+      history,
+    });
+  const add = async (rows: Record<string, unknown>[]) => {
+    const made = await alice.post(`${ws()}/rows/customers`, { rows });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+  };
+
+  test("a key that comes back with its old `at` starts where its last version ended", async () => {
+    const old = { code: 70, name: "Gu", region: "north", changed: "2020-01-01T00:00:00Z" };
+    await add([old, { ...old, code: 71 }]);
+    await deploy([model("dim/back", "70, 71", { at: "changed" })]);
+    await run("dim/back");
+    // It goes and comes back twice, each time dated years before it was closed.
+    for (const _ of [1, 2]) {
+      await remove("code = 70");
+      expect(await run("dim/back")).toMatchObject({ status: "succeeded", rows_gone: "1" });
+      await add([old]);
+      expect(await run("dim/back")).toMatchObject({ status: "succeeded", rows_inserted: "1" });
+    }
+    const versions = (await versionsOf("dim/back")).filter((one) => one.code === 70);
+    expect(versions).toHaveLength(3);
+    expect(versions[0].valid_from).toBe("2020-01-01T00:00:00.000Z");
+    expect(versions[1].valid_from).toBe(versions[0].valid_to);
+    expect(versions[2].valid_from).toBe(versions[1].valid_to);
+    expect(versions.map((one) => one.is_current)).toEqual([false, false, true]);
+
+    // An `at` after its last version ended is its start: the key was gone in between.
+    await remove("code = 70");
+    await run("dim/back");
+    const now = new Date().toISOString();
+    await add([{ ...old, changed: now }]);
+    await run("dim/back");
+    const last = (await versionsOf("dim/back")).filter((one) => one.code === 70).at(-1);
+    expect(last).toMatchObject({ valid_from: now, is_current: true });
+  });
+
+  test("a key given twice is refused, also when both rows match the current version", async () => {
+    await add([{ code: 72, name: "Hal", region: "north" }]);
+    await deploy([model("dim/twice", "72", { track: ["region"] })]);
+    await run("dim/twice");
+    await add([{ code: 72, name: "Hel", region: "north" }]);
+    const refused = await run("dim/twice");
+    expect(refused).toMatchObject({ status: "failed", error: { code: "repeated_key" } });
+    expect((refused.error as Any).message).toContain(
+      "The key (code) is given more than once by the SELECT: one key, in 2 rows, such as (72).",
+    );
+    expect((await versionsOf("dim/twice")).map((one) => one.name)).toEqual(["Hal"]);
+  });
+});

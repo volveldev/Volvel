@@ -94,6 +94,7 @@ history:
 - **What opens a version.** A change to a column in `history.track`. Left out, every column but the key, `at` and an incremental model's `by`. A change to another column is made in place on the current version.
 - **When it starts.** A version starts at the run's time, or at the value of `history.at`, a timestamp or date column of the SELECT. A change dated before its key's current version fails the run, naming the key.
 - **A key the SELECT no longer gives.** A run that reads every row closes its current version (`gone: close`, the default), or keeps it current (`gone: keep`). A run that reads a window never closes a key for being absent.
+- **A key that comes back.** It gets a new version. With `history.at`, that version starts at the row's `at`, or at the time the key's last version ended if that is later. So at each moment, one version of a key at most is true.
 - **The key.** It may not be empty, and a run that gives a key twice fails and names it, as a merge does.
 - **Tests** look at the current rows the run wrote. `unique` looks at the current rows of the table.
 - **Incremental.** With `incremental`, a run reads only its window. `by` is changed in place, never opening a version, and cannot be in `track`. A full refresh reads every row and writes it as history: it keeps every closed version, and closes the keys no longer given.
