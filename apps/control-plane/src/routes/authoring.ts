@@ -287,15 +287,27 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "that runs until it is deployed.",
           tags: ["authoring"],
           params: WorkspaceParams,
+          querystring: Type.Object({
+            path: Type.Optional(
+              Type.String({
+                pattern: PATH_PATTERN,
+                maxLength: 255,
+                description:
+                  "Only the draft at this path. The list is empty when there is none, or none you may see.",
+              }),
+            ),
+          }),
           response: { 200: listOf(DraftSummary) },
         },
       },
-      async ({ ctx, params }) => {
+      async ({ ctx, params, query }) => {
         const { workspace, full, held } = await enter(ctx, params, "resource:read");
+        const { path } = query;
         const all = await db
           .selectFrom("resource_draft")
           .selectAll()
           .where("workspace_id", "=", workspace.id)
+          .$if(path !== undefined, (rows) => rows.where("path", "=", path as string))
           .orderBy("path")
           .execute();
         const rows = [];
