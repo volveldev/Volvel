@@ -76,10 +76,15 @@ const panelOf = (page: Page) => page.getByRole("complementary", { name: "Assista
 /** The conversation itself: a reply is also said once whole in a live region beside it. */
 const logOf = (panel: Locator) => panel.getByRole("log", { name: "Conversation" });
 
-/** Sends a message from the composer, as a person does, with Enter. */
+/**
+ * Sends a message from the composer, as a person does, with Enter. Its button reads Stop until the
+ * last reply has ended, which is a moment after its words are all there, and Enter sends nothing
+ * before then: the words stay in the composer.
+ */
 async function ask(panel: Locator, text: string) {
   const composer = panel.getByRole("textbox", { name: "Message the assistant" });
   await composer.fill(text);
+  await expect(panel.getByRole("button", { name: "Send" })).toBeEnabled({ timeout: 60_000 });
   await composer.press("Enter");
 }
 
@@ -96,6 +101,16 @@ async function newChat(page: Page, at: string) {
 }
 
 test.describe.configure({ mode: "serial" });
+
+/**
+ * Every try starts with no chats of Maya's: a try that failed leaves its own, and the assistant
+ * button opens the chat of a reply she has not seen instead of a new one.
+ */
+test.beforeAll(async ({ browser }) => {
+  const { page, where } = await as(browser, "maya");
+  await call(page, "DELETE", `/tenants/${where.tenant}/assistant/conversations`);
+  await page.context().close();
+});
 
 test("Maya sees the assistant set up on its screen, with what it used @fernhill @access @assistant", async ({
   browser,
