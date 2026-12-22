@@ -166,6 +166,35 @@ describe("an answer that could not be passed on", () => {
     expect(await looks()).toEqual([null, 7]);
   });
 
+  test("does not wait on an instance its tenant is imported into", async () => {
+    const { p, source, works } = await delivered();
+    const other = await startTestApp();
+    try {
+      const passphrase = "correct horse battery staple";
+      const out = await t.admin.post(`/tenants/${p.tenant}/exports`, { passphrase, history: true });
+      expect(out.status, JSON.stringify(out.body)).toBe(200);
+      const moved = await other.admin.upload(
+        "/instance/tenant-imports",
+        out.bytes,
+        "application/x-tar",
+        { "x-export-passphrase": passphrase },
+      );
+      expect(moved.status, JSON.stringify(moved.body)).toBe(201);
+      const row = await other.db
+        .selectFrom("run")
+        .select(["status", "relay_pending_since"])
+        .where("id", "=", source.id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({ status: "succeeded", relay_pending_since: null });
+      expect(await passOnAnswers(other.kernel, later(60))).toBe(0);
+      // It is passed on where it was given.
+      expect(await passOnAnswers(t.kernel, later(60))).toBe(1);
+      expect(await works()).toHaveLength(1);
+    } finally {
+      await other.stop();
+    }
+  }, 60_000);
+
   test("is not looked for in a run that ended before answers were marked", async () => {
     const { source, works } = await delivered();
     await sql`update run set relay_pending_since = null where id = ${source.id}`.execute(t.db);

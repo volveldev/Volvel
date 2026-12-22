@@ -1069,6 +1069,14 @@ export async function importTenant(
           .execute();
       }
 
+      // What a trigger source gave belongs to the instance it was given on, which may pass it on yet.
+      await trx
+        .updateTable("run")
+        .set({ relay_pending_since: null })
+        .where("tenant_id", "=", tenantId)
+        .where("relay_pending_since", "is not", null)
+        .execute();
+
       // Counters the database keeps for itself move past every number that just arrived.
       const counters = await sql<{ table: string; column: string }>`
         select table_name as "table", column_name as "column" from information_schema.columns
