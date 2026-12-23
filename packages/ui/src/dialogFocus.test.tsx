@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Dialog } from "./Dialog.tsx";
 import { DialogsProvider, useDialogs } from "./Dialogs.tsx";
 import { SelectField } from "./Fields.tsx";
@@ -123,6 +123,52 @@ test("WLK-10: a confirmation starts on its main button, and on Cancel when the a
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" })),
   );
 });
+
+const sheets = {
+  "a side sheet": SideSheet,
+  "a dialog": Dialog,
+};
+
+test.each(Object.entries(sheets))(
+  "Escape pressed as a question opens over %s closes the question, and only it",
+  async (_, Panel) => {
+    const closed = vi.fn();
+    const answers: boolean[] = [];
+    function Ask() {
+      const dialogs = useDialogs();
+      return (
+        <button
+          type="button"
+          onClick={async () => answers.push(await dialogs.confirm({ title: "Delete it?" }))}
+        >
+          Delete
+        </button>
+      );
+    }
+    render(
+      <DialogsProvider>
+        <Panel open onClose={closed} title="An end user">
+          <input aria-label="Name" />
+          <Ask />
+        </Panel>
+      </DialogsProvider>,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
+    const ask = screen.getByRole("button", { name: "Delete" });
+    ask.focus();
+    fireEvent.click(ask);
+    // The question is drawn, and the focus has not moved into it yet: the panel hears the key.
+    expect(screen.getByText("Delete it?")).toBeTruthy();
+    expect(document.activeElement).toBe(ask);
+    fireEvent.keyDown(ask, { key: "Escape" });
+    await waitFor(() => expect(answers).toEqual([false]));
+    expect(closed).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText("Delete it?")).toBeNull());
+    // With the question gone the next press closes the panel, once.
+    fireEvent.keyDown(ask, { key: "Escape" });
+    expect(closed).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("WLK-10: a side sheet that asks for something to type opens in the first field, not on Close", async () => {
   render(

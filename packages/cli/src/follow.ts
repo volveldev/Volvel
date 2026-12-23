@@ -1,13 +1,15 @@
 /**
  * Following a run from a terminal: its log lines as they are written, and for
  * a flow run each step as it goes. The instance's event stream says when to
- * look again; without it, the CLI looks every two seconds.
+ * look again; without it, the CLI looks every two seconds. A look that is not
+ * answered says nothing about the run, so it is tried again (patience.ts).
  */
 
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import type { ApiReply, Io, Settings } from "./cli.js";
 import { clock, refusal, request } from "./cli.js";
-import { CliError } from "./errors.js";
+import { CliError, Stopped, Unfinished } from "./errors.js";
+import { patientRequest } from "./patience.js";
 
 /** How often to look without the stream, and at the latest with it. */
 const POLL_MS = 2000;
@@ -170,6 +172,41 @@ export interface Followed {
   exitCode: number;
 }
 
+/** The command that follows a run, a flow run or a pipeline run to its end. */
+export const followCommand = (
+  id: string,
+  target: { tenant?: string | undefined; workspace?: string | undefined },
+) => `volvel logs ${id} -f --tenant ${target.tenant} --workspace ${target.workspace}`;
+
+/** Said when following ends before the run does. The run can have ended since: nobody looked. */
+export const goesOn = (again: string) => `This does not stop the run. To follow it again: ${again}`;
+
+/** The ID is neither a script run's nor a flow run's. */
+export class NoSuchRun extends CliError {}
+
+/** Stops following on Ctrl+C, leaving the run to go on. */
+export function interruptible(): { signal: AbortSignal; done: () => void } {
+  const stop = new AbortController();
+  const onSignal = () => stop.abort();
+  process.once("SIGINT", onSignal);
+  return { signal: stop.signal, done: () => process.off("SIGINT", onSignal) };
+}
+
+/** Reads what is followed, again and again while there is no answer. */
+export const lookPatiently = (
+  settings: Settings,
+  io: Io,
+  { again, signal }: { again: string; signal?: AbortSignal | undefined },
+) =>
+  patientRequest(settings, io, {
+    signal,
+    stopped: () => new Stopped(again),
+    gaveUp: (happened, long) =>
+      new Unfinished(
+        `${happened} for ${long}, so this command stopped following. ${goesOn(again)}`,
+      ),
+  });
+
 const ENDED = new Set(["succeeded", "failed", "cancelled", "canceled"]);
 const took = (from: string, to: string | null) => {
   if (!to) return "";
@@ -187,21 +224,38 @@ export async function followRun(
   where: { base: string; tenantId: string },
   id: string,
   io: Io,
-  options: { follow: boolean; signal?: AbortSignal; quiet?: boolean },
+  options: {
+    follow: boolean;
+    signal?: AbortSignal;
+    quiet?: boolean;
+    /** The command that follows this run again, said when following ends before the run. */
+    again: string;
+    /** This command started the run: it goes on even when it cannot be read once. */
+    started?: boolean;
+  },
 ): Promise<Followed> {
-  const get = (path: string) => request(settings.url, `${where.base}${path}`, settings.token);
+  const look = lookPatiently(settings, io, options);
+  const get = (path: string) =>
+    options.follow
+      ? look(`${where.base}${path}`)
+      : request(settings.url, `${where.base}${path}`, settings.token);
+  /** The instance refused to show it. Once the run is known, that is not how the run ended. */
+  const refused = (reply: ApiReply, doing: string, known = options.follow) => {
+    const said = refusal(reply, doing);
+    return known ? new Unfinished(`${said.message}\n${goesOn(options.again)}`) : said;
+  };
   const first = await get(`/runs/${id}`);
   let kind: "script" | "flow";
   if (first.status === 200) kind = "script";
   else if (first.status === 404) {
     const flow = await get(`/flow-runs/${id}`);
     if (flow.status !== 200) {
-      if (flow.status === 404)
-        throw new CliError(`There is no run or flow run ${id} in that workspace.`);
-      throw refusal(flow, "read the flow run");
+      if (flow.status === 404 && !options.started)
+        throw new NoSuchRun(`There is no run or flow run ${id} in that workspace.`);
+      throw refused(flow, "read the flow run", options.started === true);
     }
     kind = "flow";
-  } else throw refusal(first, "read the run");
+  } else throw refused(first, "read the run", options.started === true);
 
   const stop = new AbortController();
   options.signal?.addEventListener("abort", () => stop.abort(), { once: true });
@@ -231,6 +285,12 @@ export async function followRun(
       })
     : Promise.resolve();
 
+  /** Waits until there is a reason to look again. */
+  const news = async () => {
+    await wake.wait(streaming ? QUIET_MS : POLL_MS, stop.signal);
+    if (stop.signal.aborted) throw new Stopped(options.again);
+  };
+
   const seq = new Map<string, number>();
   /** Prints the lines a run has that were not printed yet. */
   const drain = async (runId: string, prefix: string) => {
@@ -255,7 +315,9 @@ export async function followRun(
     if (kind === "script") {
       for (;;) {
         await drain(id, "");
-        const run = (await get(`/runs/${id}`)).body;
+        const seen = await get(`/runs/${id}`);
+        if (seen.status !== 200) throw refused(seen, "read the run");
+        const run = seen.body;
         if (ENDED.has(run.status) || !options.follow) {
           await drain(id, "");
           const ended = ENDED.has(run.status);
@@ -278,8 +340,7 @@ export async function followRun(
             exitCode: ended ? (EXIT[run.status as keyof typeof EXIT] ?? 1) : 0,
           };
         }
-        await wake.wait(streaming ? QUIET_MS : POLL_MS, stop.signal);
-        if (stop.signal.aborted) throw new Stopped(id);
+        await news();
       }
     }
 
@@ -292,7 +353,11 @@ export async function followRun(
         | undefined;
       for (const [flowRunId, prefix] of [...prefixes]) {
         const reply = await get(`/flow-runs/${flowRunId}`);
-        if (reply.status !== 200) continue;
+        if (reply.status !== 200) {
+          if (flowRunId === id) throw refused(reply, "read the flow run");
+          // A flow it starts that this key may not read.
+          continue;
+        }
         const flowRun = reply.body as {
           status: string;
           state: string;
@@ -341,8 +406,7 @@ export async function followRun(
           exitCode: ended ? (EXIT[root.status as keyof typeof EXIT] ?? 1) : 0,
         };
       }
-      await wake.wait(streaming ? QUIET_MS : POLL_MS, stop.signal);
-      if (stop.signal.aborted) throw new Stopped(id);
+      await news();
     }
   } finally {
     stop.abort();
@@ -350,11 +414,34 @@ export async function followRun(
   }
 }
 
-/** Following was stopped, by Ctrl+C: the run goes on. */
-export class Stopped extends CliError {
-  constructor(id: string) {
-    super(`Stopped following. The run goes on: volvel logs ${id} -f to follow it again.`);
-  }
+/** A flow run, as the instance gives it. */
+export interface FlowRun {
+  flow: string;
+  status: string;
+  state: string;
+  trigger: { type: string };
+  createdAt: string;
+  input?: unknown;
+  output?: unknown;
+  error: { message: string } | null;
+  steps: StepRow[];
+}
+
+/** `runs <id>` for a flow run: how it stands, and each step. Its steps' logs are in `logs <id>`. */
+export function flowRunLines(run: FlowRun, follow: string): string[] {
+  return [
+    `${run.flow} (flow): ${run.state.replace("_", " ")}`,
+    `Started by ${run.trigger.type} at ${clock(run.createdAt)}`,
+    ...(run.input === undefined ? [] : [`Input:  ${JSON.stringify(run.input)}`]),
+    ...(run.status === "succeeded" ? [`Output: ${JSON.stringify(run.output ?? null)}`] : []),
+    ...(run.error ? [`Error:  ${run.error.message}`] : []),
+    ...run.steps.map(
+      (step) => `  ${stepLine(step.item === "" ? step.node : `${step.node} #${step.item}`, step)}`,
+    ),
+    ENDED.has(run.status)
+      ? `To read its steps' logs: ${follow.replace(" -f ", " ")}`
+      : `To follow it: ${follow}`,
+  ];
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

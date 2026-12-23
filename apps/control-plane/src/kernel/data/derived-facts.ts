@@ -1,6 +1,8 @@
 import { sql } from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelTest, type ModelWriteMode } from "@volvel/manifest";
 import type { Kernel } from "../kernel.js";
+import { workspaceModelGraph } from "../models.js";
+import { modelInputsChanged, startsOnInputs } from "../pipelines.js";
 import { keptInOf } from "../resources.js";
 
 /**
@@ -70,6 +72,12 @@ export interface DerivedTableFacts {
   tests: ModelTest[];
   /** Where the model is kept, in the words every screen uses (#489). */
   keptIn: "repository" | "console";
+  /** It has not run in this workspace: its rows came with a copy, an import or a clone (#1182). */
+  copied: boolean;
+  /** An input changed after its last good run read it. */
+  inputsChanged: boolean;
+  /** That change does not start it: it is not known if it was read before the copy was made. */
+  heldSinceCopy: boolean;
   /** The newest runs of the model, newest first: at most `RUNS_SHOWN`. */
   runs: DerivedRun[];
 }
@@ -86,6 +94,15 @@ export const modelAt = (workspaceId: string, path: string) => sql<string | null>
     where r.workspace_id = ${workspaceId} and r.kind = ${MODEL_KIND} and r.path = ${path}),
   (select g.resource_id from model_run g
     where g.workspace_id = ${workspaceId} and g.model_path = ${path} order by g.id desc limit 1))`;
+
+/**
+ * In SQL: whether the rows of the model's table came with a copy of its workspace, an import or a
+ * clone, and the model has not run since (#1182). Such a table is not one that was never built.
+ */
+export const cameWithCopy = (id: ReturnType<typeof sql>) => sql<boolean>`(
+  exists (select 1 from model_copied c where c.resource_id = ${id} and c.built)
+  and not exists (select 1 from model_run g where g.resource_id = ${id}
+    and g.status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')))`;
 
 /**
  * The runs of a model, newest first, from the runner's records (`model_run`, decision 0014):
@@ -170,6 +187,37 @@ export async function modelRunsOf(
   });
 }
 
+/** What a table's page says of its model's inputs. Nothing changed, when they cannot be read. */
+async function inputsSaid(
+  kernel: Kernel,
+  workspaceId: string,
+  path: string,
+  body: Partial<ModelBody>,
+) {
+  // By the exact path: it is the model's own, and the caller followed the table's renames already.
+  const found = await kernel.db
+    .selectFrom("resource")
+    .select(["id", "tenant_id"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .where("path", "=", path)
+    .executeTakeFirst();
+  const graph = found ? await workspaceModelGraph(kernel.db, workspaceId) : undefined;
+  const inputs = graph?.models.find((one) => one.path === path)?.inputs.map((one) => one.name);
+  const fact =
+    found && inputs
+      ? (
+          await modelInputsChanged(kernel, workspaceId, found.tenant_id, [
+            { id: found.id, inputs },
+          ]).catch(() => undefined)
+        )?.get(found.id)
+      : undefined;
+  return {
+    inputsChanged: (fact?.changed.length ?? 0) > 0,
+    heldSinceCopy: (fact?.heldSinceCopy ?? false) && startsOnInputs(body),
+  };
+}
+
 /** The facts of the model at `model`, from its deployed body. */
 export async function derivedTableFacts(
   kernel: Kernel,
@@ -210,6 +258,14 @@ export async function derivedTableFacts(
           meta: (resource.meta ?? null) as { keptIn?: string } | null,
         })
       : "console",
+    ...(await inputsSaid(kernel, workspaceId, model, defined)),
+    copied:
+      (
+        await sql<{ copied: boolean }>`
+          select ${cameWithCopy(sql`r.id`)} as copied from resource r
+          where r.workspace_id = ${workspaceId} and r.kind = ${MODEL_KIND} and r.path = ${model}
+        `.execute(kernel.db)
+      ).rows[0]?.copied ?? false,
     runs: await modelRunsOf(kernel, workspaceId, model),
   };
 }

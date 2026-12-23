@@ -62,6 +62,13 @@ The deploy review's notes:
 - **A MySQL zero date** (`0000-00-00`) is read as empty, in a `date`, a `datetime` or a `timestamp`.
 - **A MySQL `bigint unsigned`** past 9223372036854775807 is refused when it lands, naming its row's key.
 - **A SQL Server `datetime2(7)`** is kept to the microsecond.
+- **A SQL Server alias type** (`create type … from …`) is read as the type it was made from. A type made in .NET is left out, and the review names its column.
+
+## Text in filters and pages
+
+A filter compares text by the rules of the source's own column, its collation. So "equals `a`" on a MySQL column can also find `A` and `á`, as it does in the source's own tools.
+
+A script that reads a table part by part with its own filter, such as "`code` more than the last code", must sort by that same column. The column must be the table's key, or have no value two times. If two rows hold the same value and a part ends between them, the script misses the second row.
 
 ## One moment per read
 

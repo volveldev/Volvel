@@ -94,6 +94,7 @@ export const ALWAYS = [
   "packages/ui/src/contrast.test.ts",
   "packages/ui/src/docColors.test.ts",
   "packages/ui/src/forced-colors.test.tsx",
+  "packages/ui/src/layers.test.tsx",
   "packages/worker/src/confine.test.ts",
   "packages/worker/src/firewall.test.ts",
   "packages/worker/src/host-bin.test.ts",
@@ -186,6 +187,7 @@ export const WHEN = {
   ],
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],
+  "packages/cli/src/lost-connection.test.ts": ["examples/acme/"],
   "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
   // It links the SDK that examples/acme has, and builds with it.
   "packages/cli/src/convert.property.test.ts": ["packages/sdk/"],
@@ -213,6 +215,7 @@ export const WHEN = {
   "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
   "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
   // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/arriving-changes.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/inputs-triggers.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).

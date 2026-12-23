@@ -4,7 +4,7 @@
  * console follows one until it ends.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api.ts";
+import { ApiError, api } from "./api.ts";
 import { useStreamConnected, useStreamEvents } from "./stream.ts";
 
 /** How long a task may wait for a worker before the person is told why. */
@@ -16,9 +16,17 @@ export interface TaskState {
   error: { message: string } | null;
 }
 
+/** What a task ends with when the server says it is not there, or not for this person to see. */
+const GONE: TaskState = {
+  status: "failed",
+  result: null,
+  error: { message: "The result cannot be found. Try again." },
+};
+
 /**
  * Follows a task until it ends: on the stream, or every two seconds while the
- * stream is down. `ended` is called once, with how it ended.
+ * stream is down or the last read of the task failed (its end is said once on the
+ * stream). `ended` is called once, with how it ended: as failed when its result cannot be found.
  */
 export function useTaskEnd(
   root: string,
@@ -29,22 +37,45 @@ export function useTaskEnd(
   const streaming = useStreamConnected();
   const latest = useRef(ended);
   latest.current = ended;
+  /** The task whose end was told: two reads at once can both see it. */
+  const told = useRef<string>(undefined);
+  const [missed, setMissed] = useState(false);
+  /** The task followed now: an answer about another one, or after the page is left, is dropped. */
+  const followed = useRef<string>(undefined);
+  useEffect(() => {
+    followed.current = taskId;
+    return () => {
+      followed.current = undefined;
+    };
+  }, [taskId]);
   const check = useCallback(async () => {
-    if (!taskId) return;
-    const task = await api.get<TaskState>(`${root}/tasks/${taskId}`).catch(() => undefined);
-    if (task && (task.status === "succeeded" || task.status === "failed")) latest.current(task);
+    if (!taskId || told.current === taskId) return;
+    const task = await api
+      .get<TaskState>(`${root}/tasks/${taskId}`)
+      .catch((error) =>
+        error instanceof ApiError && (error.status === 404 || error.status === 403)
+          ? GONE
+          : undefined,
+      );
+    if (followed.current !== taskId || told.current === taskId) return;
+    setMissed(task === undefined);
+    if (task?.status !== "succeeded" && task?.status !== "failed") return;
+    told.current = taskId;
+    latest.current(task);
   }, [root, taskId]);
   useEffect(() => {
     setSlow(false);
     if (!taskId) return;
-    void check();
     const patience = setTimeout(() => setSlow(true), PATIENCE_MS);
-    const poll = streaming ? undefined : setInterval(() => void check(), 2000);
-    return () => {
-      clearTimeout(patience);
-      if (poll) clearInterval(poll);
-    };
-  }, [taskId, check, streaming]);
+    return () => clearTimeout(patience);
+  }, [taskId]);
+  useEffect(() => {
+    if (!taskId) return;
+    void check();
+    if (streaming && !missed) return;
+    const poll = setInterval(() => void check(), 2000);
+    return () => clearInterval(poll);
+  }, [taskId, check, streaming, missed]);
   useStreamEvents(
     (event) => event.k === "task" && event.id === taskId,
     () => void check(),

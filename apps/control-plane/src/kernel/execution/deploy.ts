@@ -492,7 +492,8 @@ export async function deployBundle(
     deleted: 0,
     data: [] as string[],
     changes: [] as ResourceChange[],
-    warnings: [] as { path: string; message: string }[],
+    /** `notSetUp`: a run that reaches it fails until it is set up in this workspace. */
+    warnings: [] as { path: string; message: string; notSetUp?: true }[],
     /** Paths that answered for a renamed resource and now are a resource's own again. */
     aliasesRemoved: [] as string[],
     /** Changes to a name something outside calls: an agent's tool. */
@@ -1058,7 +1059,11 @@ export async function deployBundle(
   // A dev workspace takes a deploy with something unbound, and says so: a run that reaches it
   // fails with the same words. Production, and a promotion, refuse it.
   const warnOnly = current.type === "dev" && options.promotedFrom === undefined;
-  summary.warnings.unshift(...(warnOnly ? needed : []));
+  const notSetUp = (one: { path: string; message: string }) => ({
+    ...one,
+    notSetUp: true as const,
+  });
+  if (warnOnly) summary.warnings.unshift(...needed.map(notSetUp));
   const missing = warnOnly ? [] : needed;
   // What was promoted is promoted again; what was deployed, to production too, is deployed again.
   const again = options.promotedFrom !== undefined ? "promote again" : "deploy again";
@@ -1074,7 +1079,7 @@ export async function deployBundle(
   // A data source bound here for another kind of database than the bundle declares (decision 0023):
   // its binding is not used until it is set up again. Said in dev, refused where `missing` is.
   const otherKind = await sourcesOfAnotherKind(trx, workspace, content.manifests);
-  if (warnOnly) summary.warnings.push(...otherKind);
+  if (warnOnly) summary.warnings.push(...otherKind.map(notSetUp));
   else if (otherKind.length > 0) {
     throw new HttpError(
       409,

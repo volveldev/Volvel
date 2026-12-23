@@ -40,7 +40,12 @@ A proved domain stays proved after its record is removed. The domain then shows 
 
 ## Removing a domain
 
-**Remove** asks first. People already tied to the provider still sign in. Nobody new in the domain will. If it was the last proved domain of a provider of members, the provider is turned off and no longer required.
+**Remove** asks first. People already tied to the provider still sign in. For a provider of members, nobody new in the domain will.
+
+If it was the last proved domain, the provider changes too:
+
+- A provider of members is turned off and is no longer required.
+- A provider of end users stays on and is no longer required, so the people it covered can use a password again. The audit log records `identity_provider.enforcement_lifted`. To require it of everyone, press **Require it** after you remove the domain.
 
 ## If it does not work
 

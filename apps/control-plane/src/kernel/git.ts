@@ -9,12 +9,15 @@ import {
   type BundleManifest,
   docsRoots,
   fileOf,
+  firstOf,
+  howToRead,
   ignoredFolder,
   isRepositoryPath,
   isResourceFile,
   keyOf,
   movedFile,
   newFileOf,
+  notReadBack,
   ontoWritten,
   pagesOnlyFolders,
   parseRepositoryConfig,
@@ -338,6 +341,17 @@ async function readRepository(
   };
 }
 
+/** Whether a commit has a file, whatever `volvel.yaml` says of its folder. */
+const hasFile = (tip: { gitdir: string; commit: string }, filepath: string) =>
+  git.readBlob({ fs, gitdir: tip.gitdir, oid: tip.commit, filepath }).then(
+    () => true,
+    (error) => {
+      const { NotFoundError, ObjectTypeError } = git.Errors;
+      if (error instanceof NotFoundError || error instanceof ObjectTypeError) return false;
+      throw error;
+    },
+  );
+
 /** Keeps what `volvel.yaml` said about the folder, for the Repository page to show. */
 async function rememberFolder(db: Db, tenantId: string, repository: Repository) {
   const named = repository.folderFrom === "volvel.yaml" ? repository.folder : null;
@@ -409,6 +423,62 @@ async function replaceAt(
   return git.writeTree({ fs, gitdir, tree: next });
 }
 
+/** A file to write or remove in a tree, by the names of its path. */
+interface TreeChange {
+  segments: string[];
+  content: string | null;
+}
+
+/** Whether an entry of a tree is a file. A symlink is a blob too, and is not one. */
+const isFile = (entry: Entry) => entry.type === "blob" && entry.mode !== "120000";
+
+/**
+ * What the changes would write over that is not theirs to replace (#1209): a file or a symlink with
+ * the name of a folder on the way, or anything but a file with the name of the file. What the same
+ * changes remove is not in the way.
+ */
+async function inTheWay(
+  gitdir: string,
+  root: string,
+  changes: readonly TreeChange[],
+): Promise<string[]> {
+  const trees = new Map<string, Map<string, Entry>>();
+  const entries = async (oid: string) => {
+    const read =
+      trees.get(oid) ??
+      new Map((await git.readTree({ fs, gitdir, oid })).tree.map((one) => [one.path, one]));
+    trees.set(oid, read);
+    return read;
+  };
+  const removed = new Set(
+    changes.filter((one) => one.content === null).map((one) => one.segments.join("/")),
+  );
+  const found = new Set<string>();
+  for (const { segments, content } of changes) {
+    if (content === null) continue;
+    let oid = root;
+    for (const [at, name] of segments.entries()) {
+      const entry = (await entries(oid)).get(name);
+      const path = segments.slice(0, at + 1).join("/");
+      if (entry === undefined || removed.has(path)) break;
+      const last = at === segments.length - 1;
+      if (last ? !isFile(entry) : entry.type !== "tree") {
+        found.add(path);
+        break;
+      }
+      oid = entry.oid;
+    }
+  }
+  return [...found].sort();
+}
+
+/** The repository's settings, as somebody who reads a refusal in the console finds them. */
+const ON_THE_BRANCH = `${REPOSITORY_CONFIG} on the branch`;
+
+/** What is said when something on the branch has the name of what a push writes. */
+const wayProblem = (paths: readonly string[]) =>
+  `Nothing was written. The branch has something else at a path that this push writes to: ${firstOf(paths)}. Rename or remove it on the branch. Then try again.`;
+
 /**
  * The tree at `oid` with some files written and some removed, each by its path
  * from the tree's root. Everything else is left exactly as it is: a folder is
@@ -417,11 +487,11 @@ async function replaceAt(
 async function patchTree(
   gitdir: string,
   oid: string | undefined,
-  changes: readonly { segments: string[]; content: string | null }[],
+  changes: readonly TreeChange[],
 ): Promise<string | null> {
   const tree: Entry[] = oid ? (await git.readTree({ fs, gitdir, oid })).tree : [];
   const next = new Map(tree.map((entry) => [entry.path, entry]));
-  const below = new Map<string, { segments: string[]; content: string | null }[]>();
+  const below = new Map<string, TreeChange[]>();
   for (const change of changes) {
     const [first = "", ...rest] = change.segments;
     if (rest.length > 0) {
@@ -438,6 +508,8 @@ async function patchTree(
   }
   for (const [name, inner] of below) {
     const was = next.get(name);
+    // Nothing to remove under what is no folder, which stays.
+    if (was && was.type !== "tree" && inner.every((one) => one.content === null)) continue;
     const subtree = await patchTree(gitdir, was?.type === "tree" ? was.oid : undefined, inner);
     if (subtree) next.set(name, { mode: "040000", path: name, oid: subtree, type: "tree" });
     else next.delete(name);
@@ -831,14 +903,18 @@ interface Sides {
   /** The key of the workspace's resource each of its files is for. */
   keys: ReadonlyMap<string, string>;
   /**
-   * What to say when `after`, the repository as it would then be read, does not have a resource
-   * that one of these files of the workspace is for (#990). It would be taken as removed, and a
-   * person's work with it.
+   * What to say when `after`, the repository as it would then be read, does not read one of these
+   * files of the workspace back as the resource it is for (#990, #1113). The resource would be
+   * taken as removed, and a person's work with it. A pull that keeps a file nobody has pushed
+   * leaves nothing out yet, so it asks without `ignore`.
    */
   unread: (
     files: readonly ResourceFile[],
-    after: { files: ReadonlyMap<string, string> },
+    after: Pick<ReturnType<typeof parseRepositoryFiles>, "manifests" | "files">,
+    ignore?: readonly string[],
   ) => string | undefined;
+  /** The paths of the workspace's resources that a file here is written for. */
+  heldIn: (path: string) => readonly string[];
   /** Two of the workspace's resources that would be written to one file. */
   problems: string[];
   /** What reading the branch's files says that stops nothing: an old folder file, for one. */
@@ -1074,7 +1150,12 @@ async function sidesOf(
 ): Promise<Sides> {
   const { folder } = repository;
   const docs = docsRoots(repository.config, folder);
-  const options = { folder, roots: repository.config.roots, docs };
+  const options = {
+    folder,
+    roots: repository.config.roots,
+    docs,
+    ignore: repository.config.ignore,
+  };
   const remote = new Map(repository.files.map((file) => [file.path, file.content]));
   const parsed = parseRepositoryFiles(repository.files, {
     ...options,
@@ -1094,6 +1175,9 @@ async function sidesOf(
   // A folder of pages only keeps its file beside its pages: that is worked out from all of them (#846).
   const placed = { ...options, pagesOnly: pagesOnlyFolders(manifests) };
   const myKey = new Map<string, string>();
+  // Every resource a file is written for, one more than the file can hold too: a pull says what it
+  // would lose (#1113).
+  const myPaths = new Map<string, string[]>();
   const mineFiles: ResourceFile[] = [];
   const saidFiles: ResourceFile[] = [];
   const problems: string[] = [];
@@ -1126,6 +1210,7 @@ async function sidesOf(
       }
     }
     for (const file of files) {
+      myPaths.set(file.path, [...(myPaths.get(file.path) ?? []), manifest.path]);
       const other = myKey.get(file.path);
       if (other !== undefined) {
         problems.push(
@@ -1136,8 +1221,7 @@ async function sidesOf(
       myKey.set(file.path, keyOf(manifest));
       mineFiles.push(file);
     }
-    if (!named.has(keyOf(manifest)))
-      named.set(keyOf(manifest), stemOf(fileOf(manifest, folder, placed.pagesOnly, docs)));
+    if (!named.has(keyOf(manifest))) named.set(keyOf(manifest), stemOf(fileOf(manifest, placed)));
   }
   mineFiles.sort((a, b) => (a.path < b.path ? -1 : 1));
   return {
@@ -1151,19 +1235,16 @@ async function sidesOf(
       return (key === undefined ? undefined : named.get(key)) ?? stemOf(path);
     },
     keys: myKey,
-    unread: (files, after) => {
-      // By its file too: a page that was renamed says no key, is read under its path, and is
-      // matched with its resource by that path when it is deployed (`matchByKey`).
-      const read = new Set(after.files.values());
-      const lost = files.filter((file) => {
-        const key = myKey.get(file.path);
-        return key !== undefined && !after.files.has(key) && !read.has(file.path);
-      });
+    unread: (files, after, ignore) => {
+      // A file of a draft that an earlier push left on the branch is not one written here.
+      const written = files.flatMap((file) =>
+        (myPaths.get(file.path) ?? []).map((path) => ({ file: file.path, path })),
+      );
+      const lost = notReadBack(written, after, { ...options, ignore });
       if (lost.length === 0) return undefined;
-      const some = lost.slice(0, 5).map((file) => file.path);
-      const more = lost.length > some.length ? ` and ${lost.length - some.length} more` : "";
-      return `Volvel would not find these files again, and a pull would then delete what they hold: ${some.join(", ")}${more}. No folder in the docs list of ${REPOSITORY_CONFIG} holds them. Add a folder of the repository to that list, such as handbook, and try again.`;
+      return `Volvel would not read these files back, and a later pull would delete what they hold: ${firstOf(lost)}. ${howToRead(lost, { ...options, ignore }, ON_THE_BRANCH)} Then try again.`;
     },
+    heldIn: (path) => myPaths.get(path) ?? [],
     problems,
     warnings: readWarnings(parsed),
   };
@@ -1316,22 +1397,23 @@ export async function push(
             "Change or rename one of these resources in the console and deploy it, or correct its file on the branch and pull. Then push again.",
         );
       }
-      const unread = sides.unread(sides.mineFiles, after);
+      const unread = sides.unread(sides.mineFiles, after, repository.config.ignore);
       if (unread) {
         return failed(db, workspace, actor, "push", `Nothing was written. ${unread}`);
       }
       const { tree: rootTree } = await git
         .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
         .then((read) => read.commit);
-      const tree = await patchTree(
-        tip.gitdir,
-        rootTree,
-        // A file the branch holds may be removed as git names it; one written is named as a path is.
-        changes.map((change) => ({
-          segments: change.content === null ? change.path.split("/") : segmentsOf(change.path),
-          content: change.content,
-        })),
-      );
+      // A file the branch holds may be removed as git names it; one written is named as a path is.
+      const patches = changes.map((change) => ({
+        segments: change.content === null ? change.path.split("/") : segmentsOf(change.path),
+        content: change.content,
+      }));
+      const blocked = await inTheWay(tip.gitdir, rootTree, patches);
+      if (blocked.length > 0) {
+        return failed(db, workspace, actor, "push", wayProblem(blocked));
+      }
+      const tree = await patchTree(tip.gitdir, rootTree, patches);
       const message = `${options.message ?? "Deploy from the console"}\n\nWorkspace: ${workspace.slug}\n`;
       let commit: string;
       try {
@@ -1605,6 +1687,40 @@ async function pullOnce(
       if (unread) return stopped(`Nothing was changed. ${unread}`);
       // What a file does not say is kept as the resource has it: the name of its tool.
       const had = new Map(active.map((manifest) => [keyOf(manifest), manifest]));
+      // A file that is still on the branch, in a folder `volvel.yaml` now leaves unread, was not
+      // deleted by anyone: what it holds is deleted here only when whoever pulls says so (#1113).
+      const stays = new Set(parsed.manifests.map(keyOf));
+      const leaves = active.filter(
+        (one) =>
+          !stays.has(keyOf(one)) &&
+          !stays.has(one.path) &&
+          !options.allowDelete?.includes(one.path),
+      );
+      const leaving = new Set(leaves.map((one) => one.path));
+      const leftThere: { file: string; path: string }[] = [];
+      for (const file of Object.keys(mine).sort()) {
+        const held = sides.heldIn(file).filter((path) => leaving.has(path));
+        if (held.length === 0 || theirs[file] !== undefined || !(await hasFile(tip, file)))
+          continue;
+        leftThere.push(...held.map((path) => ({ file, path })));
+      }
+      if (leftThere.length > 0) {
+        return {
+          ...(await stopped(
+            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere.map((one) => one.file))}. ${howToRead(
+              leftThere.map((one) => one.file),
+              {
+                ...repository.config,
+                folder: repository.folder,
+                docs: docsRoots(repository.config, repository.folder),
+              },
+              ON_THE_BRANCH,
+            )} Then pull again.`,
+            [...new Set(leftThere.map((one) => one.path))],
+          )),
+          unread: true,
+        };
+      }
       const docs = docsRoots(repository.config, repository.folder);
       const pagesOnly = pagesOnlyFolders(active);
       const manifests = parsed.manifests.map(({ source, ...manifest }) => {
@@ -1614,7 +1730,13 @@ async function pullOnce(
         const consoles =
           was !== undefined &&
           was.source === undefined &&
-          source?.file === newFileOf(manifest, repository.folder, pagesOnly, docs);
+          source?.file ===
+            newFileOf(manifest, {
+              ...repository.config,
+              folder: repository.folder,
+              docs,
+              pagesOnly,
+            });
         return {
           ...manifest,
           ...(source && !consoles ? { source } : {}),
@@ -1691,6 +1813,7 @@ async function pullOnce(
                 roots: repository.config.roots,
                 pagesOnly: stillPagesOnly,
                 docs,
+                ignore: repository.config.ignore,
               }).some((file) => apartFiles.has(file.path)),
             )
             .map(keyOf),
@@ -2087,6 +2210,17 @@ export async function pushRelease(
     const { tree: rootTree } = await git
       .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
       .then((read) => read.commit);
+    const fail = async (problem: string) => {
+      await record(db, workspace, actor, {
+        kind: "push",
+        status: "failed",
+        message: problem,
+        detail: { release: branch, version: options.version },
+      });
+      return { status: "failed" as const, branch, problem };
+    };
+    const blocked = await inTheWay(tip.gitdir, rootTree, changes);
+    if (blocked.length > 0) return fail(wayProblem(blocked));
     let commit: string;
     try {
       commit = await commitAndPush(
@@ -2098,14 +2232,7 @@ export async function pushRelease(
         `Promoted version ${options.version} to ${workspace.slug}\n\nWorkspace: ${workspace.slug}\n`,
       );
     } catch (error) {
-      const problem = remoteProblem(error);
-      await record(db, workspace, actor, {
-        kind: "push",
-        status: "failed",
-        message: problem,
-        detail: { release: branch, version: options.version },
-      });
-      return { status: "failed", branch, problem };
+      return fail(remoteProblem(error));
     }
     await record(db, workspace, actor, {
       kind: "push",
@@ -2156,6 +2283,13 @@ export async function pushTenantAccess(
     const { tree: rootTree } = await git
       .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
       .then((read) => read.commit);
+    // The folder is replaced whole. A file or a symlink with its name is somebody else's.
+    const blocked = await inTheWay(tip.gitdir, rootTree, [
+      { segments: [TENANT_FOLDER, "any"], content: "" },
+    ]);
+    if (blocked.includes(TENANT_FOLDER)) {
+      return { status: "failed", branch, problem: wayProblem([TENANT_FOLDER]) };
+    }
     const tree = await replaceAt(
       tip.gitdir,
       rootTree,

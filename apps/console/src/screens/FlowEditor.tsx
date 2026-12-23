@@ -59,6 +59,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { isMissingInput } from "../InputDialog.tsx";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
@@ -562,6 +563,8 @@ export function FlowEditor({
   const [editedSinceTest, setEditedSinceTest] = useState(false);
   const live = useFlowRunLive(root, testRunId);
   const [problem, setProblem] = useState<string>();
+  /** The person may not read where the steps were arranged since the flow was deployed. */
+  const [layoutHidden, setLayoutHidden] = useState(false);
   // What the last refused deploy or test run named in this flow, until the next change to it.
   const [refusal, setRefusal] = useState<Problem[]>([]);
   const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
@@ -843,6 +846,7 @@ export function FlowEditor({
       return;
     }
     if (opened === savedAs.current && again === 0) return;
+    setLayoutHidden(false);
     (async () => {
       const found = await readDraft<FlowBody>(root, opened);
       if (!current) return;
@@ -861,15 +865,22 @@ export function FlowEditor({
         draft.reset(null, found.revision);
         setState("draft");
       } else {
-        const resource = await api.get<{ ownership: string; body: FlowBody }>(
+        const resource = await api.get<{ path: string; ownership: string; body: FlowBody }>(
           `${root}/resources/${opened}`,
         );
         if (!current) return;
         // Where the flow was arranged on its page since is newer than the positions in its body.
+        // It is asked for by the path the flow has now: only the resource is found by an old one.
         const arranged = await api
-          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${opened}`)
+          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${resource.path}`)
           .then((page) => page.layout)
-          .catch(() => undefined);
+          .catch((error) => {
+            // Someone who may read the resource and not the flow still opens it, and is told. Any
+            // other failure is shown: a save would put the old positions over the newer ones.
+            if ((error as ApiError).status !== 403) throw error;
+            if (current) setLayoutHidden(true);
+            return undefined;
+          });
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
         // There is no draft: what this editor held of one, or a clash over it, is over.
@@ -2310,8 +2321,14 @@ export function FlowEditor({
               sample={bannerSample}
               mayRun={mayTest}
               onClose={() => setTesting(false)}
-              onRunAgain={() =>
-                document.querySelector<HTMLFormElement>("[data-test-form] form")?.requestSubmit()
+              // It sends the test form. One without the run's input asks for a new one first.
+              onRunAgain={
+                isMissingInput(live.run?.input)
+                  ? undefined
+                  : () =>
+                      document
+                        .querySelector<HTMLFormElement>("[data-test-form] form")
+                        ?.requestSubmit()
               }
               onChanged={live.refresh}
             />
@@ -3277,12 +3294,21 @@ export function FlowEditor({
           }
         />
       </div>
-      {heldByCode || state === "removed" || draft.clashed || problem ? (
+      {heldByCode || state === "removed" || draft.clashed || layoutHidden || problem ? (
         <div className="flex flex-col gap-2 px-4 pt-3 md:px-5">
           {state === "removed" ? (
             <Notice tone="attention">
               This flow is removed in your drafts. Nothing changes until that draft is deployed. The
               steps shown are what is deployed now. Keep this flow to take the removal back.
+            </Notice>
+          ) : null}
+          {layoutHidden ? (
+            <Notice tone="attention">
+              The steps can have newer positions on this flow&apos;s page than here.{" "}
+              {mayWrite
+                ? "If you add or move a step and deploy, the newer positions are replaced. "
+                : null}
+              To see them, ask a tenant admin for permission to read flows.
             </Notice>
           ) : null}
           {draft.clashed ? (

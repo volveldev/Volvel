@@ -1,7 +1,14 @@
 import { Button, Details, useToastIfAny } from "@volvel/ui";
 import type { ColumnInfo, RecordData, RowsData, WidgetViewProps } from "@volvel/widgets";
 import { formatOfColumn, moneyText, parseMoney } from "@volvel/widgets";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type Tone as BadgeTone,
   type ColumnSpec,
@@ -155,7 +162,13 @@ function FieldEditor({
         : String(value),
   );
   const [problem, setProblem] = useState<string>();
-  const [saving, setSaving] = useState(false);
+  const [saving, drawSaving] = useState(false);
+  // Known at once: a field that goes in the same drawing as the answer is never drawn with it.
+  const busy = useRef(false);
+  const setSaving = (now: boolean) => {
+    busy.current = now;
+    drawSaving(now);
+  };
   const [offered, setOffered] = useState<readonly { value: string; label: string }[]>([]);
   useEffect(() => {
     if (type === "reference" && choices) void choices("record", column, "").then(setOffered);
@@ -221,7 +234,7 @@ function FieldEditor({
     });
   };
   const commit = async () => {
-    if (saving) return;
+    if (busy.current) return;
     const half = halfTyped();
     if (half) {
       fail(half);
@@ -267,7 +280,7 @@ function FieldEditor({
     stop();
   };
   const leave = () => {
-    if (over.current || saving) return;
+    if (over.current || busy.current) return;
     byLeaving.current = true;
     if (refused.current?.typed === typed && !halfTyped()) fail(refused.current.message);
     else if (touched.current || halfTyped()) void commit();
@@ -275,7 +288,8 @@ function FieldEditor({
   };
   const left = useRef(leave);
   left.current = leave;
-  useEffect(() => {
+  // As the field goes from the page, not after: what is refused in between has no field to say it.
+  useLayoutEffect(() => {
     gone.current = false;
     over.current = false;
     return () => {
