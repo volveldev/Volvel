@@ -403,6 +403,74 @@ describe("where a value goes on from the row", () => {
   });
 });
 
+test("a change that says what it was made from compares each digit of a long number", async () => {
+  const next = "1234567890123456790";
+  // Both are one double: read as numbers, nothing was changed.
+  expect(Number(ID)).toBe(Number(next));
+  const to = JSON.stringify({ id: "new" });
+  const holds = (json: string) =>
+    sql`update ${sql.id(workspaceSchema(workspace), "t_notes")} set extra = ${json}::jsonb where id = ${id}`.execute(
+      on.t.db,
+    );
+  const change = (values: string, from: string) =>
+    raw(
+      "POST",
+      `${on.ws}/row-changes/${id}/notes`,
+      `{"values": {"extra": ${values}}, "from": {"extra": ${from}}}`,
+    );
+  const before = `{"a": 1, "id": ${ID}}`;
+  for (const [is, was, same] of [
+    [before, before, true],
+    [before, `{"id": ${ID}, "a": 1}`, true],
+    [`{"a": 1, "id": ${next}}`, before, false],
+    [`{"a": 2, "id": ${ID}}`, before, false],
+    [`{"a": 1, "id": ${Number(ID)}}`, before, false],
+    [next, ID, false],
+    [ID, ID, true],
+    // As the API gave it, with its number rounded: all that can be compared is the double.
+    [before, JSON.stringify(JSON.parse(before)), true],
+  ] as const) {
+    await holds(is);
+    const answer = await change(to, was);
+    expect([answer.status, is, was]).toEqual([same ? 200 : 409, is, was]);
+    if (!same) expect(answer.body.code).toBe("row_changed");
+  }
+  // What someone else wrote is not "the value that is sent" because its double is the same.
+  await holds(`{"id": ${next}}`);
+  expect((await change(JSON.stringify({ id: Number(ID) }), '{"id": 1}')).status).toBe(409);
+  // A new value with such a number is refused, and one in `from` is not.
+  const refused = await change(`{"id": ${ID}}`, `{"id": ${next}}`);
+  expect(refused.status).toBe(400);
+  expect(refused.body.errors[0].path).toBe("/values/extra/id");
+  await holds(before);
+});
+
+test("a change that says what it was made from keeps a long number, and names it", async () => {
+  const before = `{"a": 1, "id": ${ID}}`;
+  const table = sql.id(workspaceSchema(workspace), "t_notes");
+  const reset = () =>
+    sql`update ${table} set extra = ${before}::jsonb where id = ${id}`.execute(on.t.db);
+  await reset();
+  await sql
+    .raw(`insert into visit values (8, '${before}', '{}')`)
+    .execute(source.router.platform());
+  for (const [path, column] of [
+    [`row-changes/${id}/notes`, "extra"],
+    ["source-row-changes/visit/8/old", "doc"],
+  ] as const) {
+    const payload = JSON.stringify({
+      values: { [column]: { a: 2, id: Number(ID) } },
+      from: { [column]: JSON.parse(before) },
+    });
+    const answer = await raw("POST", `${on.ws}/${path}`, payload);
+    expect([path, answer.status]).toEqual([path, 200]);
+    expect(answer.headers["volvel-kept"]).toBe(`/${column}/id=${ID}`);
+    // The row has other columns with such a number too.
+    expect(answer.headers["volvel-rounded"]).toContain(`/${column}/id=${ID}`);
+  }
+  await reset();
+});
+
 test("a change that is saved is answered, whatever the keys of its JSON are", async () => {
   await sql
     .raw(`insert into visit values (7, '{}', '{"\\ud800": ${ID}}')`)

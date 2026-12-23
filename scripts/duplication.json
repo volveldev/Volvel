@@ -56,7 +56,7 @@
   "apps/console/src/screens/CaseSentenceEditor.tsx apps/console/src/screens/CaseSentenceEditor.tsx": 8,
   "apps/console/src/screens/CodeSettings.tsx apps/console/src/screens/CodeSettings.tsx": 34,
   "apps/console/src/screens/ColumnControls.tsx apps/console/src/screens/Data.tsx": 14,
-  "apps/console/src/screens/Data.tsx apps/console/src/screens/Data.tsx": 86,
+  "apps/console/src/screens/Data.tsx apps/console/src/screens/Data.tsx": 71,
   "apps/console/src/screens/Data.tsx apps/console/src/screens/docs/Docs.tsx": 8,
   "apps/console/src/screens/Domains.tsx apps/console/src/screens/SingleSignOn.tsx": 7,
   "apps/console/src/screens/EndUsers.tsx apps/console/src/screens/Environments.tsx": 7,

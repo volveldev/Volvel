@@ -236,6 +236,11 @@ describe.skipIf(missing)("a SQL Server data source with a SQL login", () => {
       code: "source_read_only",
       detail: "Volvel reads SQL Server sources and does not write to them.",
     });
+    const changed = await alice.post(`${ws()}/source-row-changes/visit/300/ledger`, {
+      values: { fee_amt: 1 },
+      from: { fee_amt: 450 },
+    });
+    expect([changed.status, changed.body.code]).toEqual([409, "source_read_only"]);
 
     // The assistant is told so in the same words, so that it says them rather than try (#601).
     const principal = { type: "member" as const, id: aliceId };

@@ -39,6 +39,7 @@ The address holds `sort`, `filter`, `page`, `back`, `cols`, `match`, `unlock`, `
 
 - **Filtering.** Each column except a JSON or array one has a filter box under its heading. A filter that cannot be read is said under the grid in red, and nothing is asked of the database until it is fixed.
 - **Sorting.** Press a heading to sort up, then down, then not at all. Shift adds a column. A JSON column cannot be sorted.
+- **Two people, one value.** If another person changed the same value after you started, the console shows both values and asks **Keep theirs** or **Save mine**. This is also true in the inspector.
 - **Editing in place.** In a table with a key, double-click a cell, or press Enter or F2 on it. A column whose type Volvel cannot write is not edited. A key column of type UUID is shown in a fixed-width face.
 - **Empty values.** An empty value shows as the word "empty" in a quiet tone.
 - **The order of a table with no key** is a fixed one, so the pages do not shuffle between requests.

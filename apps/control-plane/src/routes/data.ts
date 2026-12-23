@@ -1,6 +1,8 @@
+import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { displayGuess, PATH_PATTERN } from "@volvel/manifest";
+import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { announceRows } from "../kernel/data/announce.js";
 import { purgeRetired } from "../kernel/data/apply.js";
@@ -39,12 +41,22 @@ import {
   getRow,
   type Row,
   type RowTarget,
+  refuseChangedSince,
   withData,
 } from "../kernel/data/rows.js";
 import { badRequest } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { AnyObject, Id, NoContent, NullableString, WorkspaceParams, WriteMode } from "./shared.js";
+import {
+  AnyObject,
+  Id,
+  NoContent,
+  NullableString,
+  ROW_CHANGE_BYTES,
+  RowChange,
+  WorkspaceParams,
+  WriteMode,
+} from "./shared.js";
 
 const pathPattern = new RegExp(PATH_PATTERN);
 export const WildParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
@@ -991,7 +1003,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { target, scope } = await enter(ctx, params, wildPath(params), "write");
         const batch = Array.isArray(body.rows) && Object.keys(body).length === 1;
         const rows = batch ? (body.rows as unknown[]) : [body];
-        refuseRounded(raw, target, batch);
+        refuseRounded(raw, target, batch ? "rows" : "row");
         if (rows.length === 0 || rows.length > 1000)
           throw badRequest("Send between 1 and 1,000 rows.");
         const items = await withData(
@@ -1057,6 +1069,44 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     );
 
+    /** Changes a row. With `from`, only if it still holds what the change was made from. */
+    const changeRow = async (
+      { ctx, raw }: { ctx: Parameters<typeof enter>[0]; raw: IncomingMessage },
+      reply: FastifyReply,
+      params: Parameters<typeof enter>[1] & { id: string; "*": string },
+      values: Record<string, unknown>,
+      from?: Record<string, unknown>,
+    ) => {
+      const { target, scope } = await enter(ctx, params, wildPath(params), "write");
+      refuseRounded(raw, target, from ? "values" : "row");
+      const numbers = keptNumbers();
+      const row = await withData(
+        kernel,
+        { tenantId: params.t, workspaceId: params.w },
+        scope,
+        async (data) => {
+          // In the change's own transaction: the row that was compared is the row that is changed.
+          if (from) await refuseChangedSince(data, target, params.id, values, from, raw);
+          return updateRowKeepingFiles(
+            kernel,
+            data,
+            { tenantId: params.t, id: params.w },
+            ctx.principal,
+            target,
+            params.id,
+            values,
+            ctx,
+            numbers.onNumbers,
+          );
+        },
+      );
+      ctx.mutated = true;
+      await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
+      sayRounded(reply, row);
+      numbers.say(reply);
+      return row;
+    };
+
     app.patch(
       `${base}/row/:id/*`,
       {
@@ -1076,33 +1126,34 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: AnyObject },
         },
       },
-      async ({ ctx, params, body, raw }, reply) => {
-        const { target, scope } = await enter(ctx, params, wildPath(params), "write");
-        refuseRounded(raw, target, false);
-        const numbers = keptNumbers();
-        const row = await withData(
-          kernel,
-          { tenantId: params.t, workspaceId: params.w },
-          scope,
-          (data) =>
-            updateRowKeepingFiles(
-              kernel,
-              data,
-              { tenantId: params.t, id: params.w },
-              ctx.principal,
-              target,
-              params.id,
-              body,
-              ctx,
-              numbers.onNumbers,
-            ),
-        );
-        ctx.mutated = true;
-        await announceRows(kernel, params.t, params.w, target.name, "updated", [params.id]);
-        sayRounded(reply, row);
-        numbers.say(reply);
-        return row;
+      async (request, reply) => changeRow(request, reply, request.params, request.body),
+    );
+
+    app.post(
+      `${base}/row-changes/:id/*`,
+      {
+        bodyLimit: ROW_CHANGE_BYTES,
+        config: {
+          access: access.custom(
+            "Needs `data:write` at the workspace or at the table, and the table's row policy decides which rows the caller may change. An app may call it for someone who is not signed in only where the table is open to anyone.",
+          ),
+          rateLimit: guestLimit,
+        },
+        schema: {
+          summary: "Change some of a row's values, unless someone else changed them",
+          description:
+            "As the change of a row, and it says in `from` the value that each column had when it " +
+            "was read. If one of them holds another value now, nothing is saved, and the answer is " +
+            "409 `row_changed`, whose `errors` name the columns. A change of another column, or to " +
+            "the value that is sent, is no conflict. Needs what the change of a row needs.",
+          tags: ["data"],
+          params: RowParams,
+          body: RowChange,
+          response: { 200: AnyObject },
+        },
       },
+      async (request, reply) =>
+        changeRow(request, reply, request.params, request.body.values, request.body.from),
     );
 
     app.get(

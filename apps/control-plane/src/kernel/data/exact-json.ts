@@ -230,15 +230,54 @@ const NAMED = 100;
 const roundedInBody = (request: IncomingMessage, wanted: (place: Place) => boolean): Found =>
   findRounded(bodies.get(request) ?? "", { most: NAMED, wanted });
 
+/** Where a body has a row's columns: it is the row, it is `{ rows }`, or it is `{ values, from }`. */
+const COLUMNS_AT = { row: 0, rows: 2, values: 1 } as const;
+
 /** Refuses a body of rows with a number in a `json` column that would be stored as another one. */
-export function refuseRounded(request: IncomingMessage, target: RowTarget, batch: boolean): void {
+export function refuseRounded(
+  request: IncomingMessage,
+  target: RowTarget,
+  has: keyof typeof COLUMNS_AT,
+): void {
   const json = new Set(
     target.columns.filter((column) => column.type === "json").map((column) => column.name),
   );
   if (json.size === 0) return;
-  const at = batch ? 2 : 0;
-  refuse(roundedInBody(request, (place) => place.depth > at && json.has(place.key(at))));
+  const at = COLUMNS_AT[has];
+  refuse(
+    roundedInBody(
+      request,
+      (place) =>
+        place.depth > at && json.has(place.key(at)) && (has !== "values" || place.key(0) === has),
+    ),
+  );
 }
+
+/** The long numbers of a value as one text, whatever the order of its keys is. */
+const longOnes = ({ numbers }: Found) =>
+  numbers
+    .map(({ path, number }) => `${path}=${number}`)
+    .sort()
+    .join("\n");
+
+/**
+ * Whether the long numbers in a row's value are others than those that the request's `from` has for
+ * the column. `from` can also have the value as the API gave it, with its numbers rounded: then,
+ * and when a value has more of them than can be named, only the doubles can be compared.
+ */
+export function longNumbersDiffer(request: IncomingMessage, row: Row, column: string): boolean {
+  const sent = findRounded(bodies.get(request) ?? "", {
+    wanted: (place) => place.key(0) === "from" && place.key(1) === column,
+  });
+  const now = foundIn(heldAt(row, column));
+  if (sent.numbers.length === 0 || sent.more || now.more) return false;
+  const start = `/from/${column.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+  const numbers = sent.numbers.map((one) => ({ ...one, path: one.path.slice(start.length) }));
+  return longOnes({ numbers }) !== longOnes(now);
+}
+
+/** Whether a row's value has a number that its parsed value does not. */
+export const hasLongNumbers = (row: Row, column: string): boolean => isChanged(heldAt(row, column));
 
 /**
  * Refuses an action's inputs with such a number inside a JSON value. A number that is the whole of

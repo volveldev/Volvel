@@ -254,7 +254,9 @@ describe("grid", () => {
     expect(input.value).toBe("10");
     fireEvent.input(input, { target: { value: "12.5" } });
     fireEvent.focusOut(input);
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "total", 12.5));
+    await waitFor(() =>
+      expect(onEdit).toHaveBeenCalledWith(rows[0], "total", 12.5, rows[0]?.total),
+    );
 
     // Escape leaves the value alone.
     fireEvent.click(screen.getByText("First"));
@@ -264,7 +266,7 @@ describe("grid", () => {
 
     // A yes-or-no column is a checkbox.
     fireEvent.click(screen.getAllByRole("checkbox")[0] as HTMLElement);
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "done", true));
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "done", true, rows[0]?.done));
     // A column that is not editable offers nothing to press.
     expect(screen.getByText("a").closest("button")).toBeNull();
   });
@@ -295,7 +297,7 @@ describe("grid", () => {
         fireEvent.input(box, { target: { value: `${box.value.replace(/\r\n/g, "\n")}!` } });
         fireEvent.focusOut(box);
         await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(1));
-        expect(onEdit).toHaveBeenCalledWith(expect.anything(), "memo", `${memo}!`);
+        expect(onEdit).toHaveBeenCalledWith(expect.anything(), "memo", `${memo}!`, memo);
         cleanup();
       }
     },
@@ -351,7 +353,9 @@ describe("grid", () => {
     fireEvent.input(box, { target: { value: "First\nand more" } });
     expect(onEdit).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: "Enter" });
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "First\nand more"));
+    await waitFor(() =>
+      expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "First\nand more", rows[0]?.title),
+    );
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
@@ -462,7 +466,9 @@ describe("grid navigation (the WAI-ARIA grid pattern)", () => {
     fireEvent.change(again, { target: { value: "Renamed" } });
     fireEvent.keyDown(again, { key: "Enter" });
     fireEvent.blur(again);
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "Renamed"));
+    await waitFor(() =>
+      expect(onEdit).toHaveBeenCalledWith(rows[0], "title", "Renamed", rows[0]?.title),
+    );
   });
 
   test("a cell opened while another is saved keeps what is typed in it (#1088)", async () => {
@@ -523,7 +529,7 @@ describe("grid navigation (the WAI-ARIA grid pattern)", () => {
     const { grid } = mount({ onEdit });
     const cell = grid.querySelector('[data-cell="1:3"]') as HTMLElement;
     fireEvent.doubleClick(cell);
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "done", true));
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(rows[0], "done", true, rows[0]?.done));
     expect((await screen.findByRole("alert")).textContent).toBe("Not allowed.");
     cell.focus();
     fireEvent.keyDown(cell, { key: "Enter" });

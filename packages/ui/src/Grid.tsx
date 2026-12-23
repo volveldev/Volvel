@@ -167,8 +167,11 @@ export interface GridProps<Row extends Record<string, unknown>> {
   onFilter?: (column: string, text: string) => void;
   /** What cannot be read in a filter box, by column. The box is marked, and the screen says what. */
   filterErrors?: Record<string, string>;
-  /** Saves one changed cell. A rejection's message is shown in the cell. */
-  onEdit?: (row: Row, column: string, value: unknown) => Promise<unknown>;
+  /**
+   * Saves one changed cell. A rejection's message is shown in the cell. `from` is the value the
+   * person began from, which `row` may no longer hold: it can be read again while they type.
+   */
+  onEdit?: (row: Row, column: string, value: unknown, from: unknown) => Promise<unknown>;
   /**
    * The row of the cell being changed is not among `rows` any more: it was deleted, or a filter
    * leaves it out. What the person changed was not saved, and its cell is gone: `typed` is what
@@ -178,6 +181,7 @@ export interface GridProps<Row extends Record<string, unknown>> {
   /**
    * The control that changes a cell of a column with `control`: a choice, a date, a row of
    * another table. `save` stores the value and closes it, `cancel` closes it with nothing changed.
+   * `from` is the value the person began from.
    * Return undefined for the grid's own box. `changed` tells the grid what was chosen, in words,
    * for `onEditLost`.
    */
@@ -185,7 +189,7 @@ export interface GridProps<Row extends Record<string, unknown>> {
     row: Row;
     column: GridColumn;
     value: unknown;
-    save: (next: unknown) => Promise<void>;
+    save: (next: unknown, from: unknown) => Promise<void>;
     cancel: () => void;
     changed: (chosen: string) => void;
   }) => ReactNode | undefined;
@@ -459,12 +463,12 @@ function EditableCell<Row extends Record<string, unknown>>({
     };
   }, []);
   /** Saves a value, and gives whether it went through. */
-  const send = async (next: unknown) => {
+  const send = async (next: unknown, began: unknown) => {
     const typed = own ?? chosen.current;
     setBusy(true);
     setError(undefined);
     try {
-      await onEdit(row, column.name, next);
+      await onEdit(row, column.name, next, began);
       setText(undefined);
       onEnd?.(true);
     } catch (caught) {
@@ -475,8 +479,22 @@ function EditableCell<Row extends Record<string, unknown>>({
       setBusy(false);
     }
   };
+  // The control is disabled while its value is saved, which takes the keyboard from it. Refused, the
+  // person goes on where they were, unless they have gone somewhere else.
+  const cell = useRef<HTMLSpanElement>(null);
+  const saving = useRef(false);
+  useEffect(() => {
+    const ended = saving.current && !busy;
+    saving.current = busy;
+    if (!ended || !controlled || error === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      cell.current?.querySelector<HTMLElement>("input, textarea, select")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [busy, controlled, error]);
   // A refusal is said in the cell.
-  const save = (next: unknown) => send(next).catch(() => {});
+  const save = (next: unknown) => send(next, from.current).catch(() => {});
 
   // In a navigable grid, a yes/no cell is not typed into: Enter, F2 and a double-click all toggle
   // it here, and a refusal is said in the cell instead of being dropped.
@@ -524,7 +542,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       : undefined;
   if (control !== undefined) {
     return (
-      <span className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
+      <span ref={cell} className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
         <CellError error={error} />
       </span>
@@ -602,7 +620,7 @@ function EditableCell<Row extends Record<string, unknown>>({
   const look =
     "-mx-1.5 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink";
   return (
-    <span className="flex flex-col gap-0.5">
+    <span ref={cell} className="flex flex-col gap-0.5">
       {lines > 0 ? (
         <textarea
           {...field}

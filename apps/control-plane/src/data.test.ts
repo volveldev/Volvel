@@ -1,7 +1,7 @@
 import { type Kysely, type PlatformSchema, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest, type TablePolicy } from "@volvel/manifest";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
   checkRulePaths,
   derivedReadClause,
@@ -219,6 +219,18 @@ afterAll(async () => {
   await dedicatedDb?.drop();
 });
 
+/** The name a table of the dev workspace has in the database. */
+const physicalOf = async (name: string) =>
+  (
+    await data
+      .selectFrom("data_table")
+      .select("physical_name")
+      .where("workspace_id", "=", dev)
+      .where("name", "=", name)
+      .where("status", "=", "active")
+      .executeTakeFirstOrThrow()
+  ).physical_name;
+
 describe("deploying tables", () => {
   test("a deploy creates the tables, each in the workspace's own schema, with its policy and indexes", async () => {
     const deployed = await deploy(bundle([customers, ordersV1, samples]));
@@ -327,6 +339,119 @@ describe("the data API", () => {
     expect((await alice.delete(`${ws()}/row/${sparse.id}/lab/samples`)).status).toBe(204);
     expect((await alice.get(`${ws()}/row/${sparse.id}/lab/samples`)).status).toBe(404);
     expect((await alice.get(`${ws()}/row/not-an-id/lab/samples`)).status).toBe(404);
+  });
+
+  describe("a change that says what it was made from (#1189)", () => {
+    const start = {
+      label: "open",
+      count: 1,
+      at: "2026-03-01T09:30:00.000Z",
+      day: "2026-03-01",
+      extra: { a: 1, b: { c: [1, 2] } },
+    };
+    let row: Any;
+    const change = (values: object, from: object) =>
+      alice.post(`${ws()}/row-changes/${row.id}/lab/samples`, { values, from });
+    const now = async () => (await alice.get(`${ws()}/row/${row.id}/lab/samples`)).body;
+    const other = async (values: object) =>
+      expect((await alice.patch(`${ws()}/row/${row.id}/lab/samples`, values)).status).toBe(200);
+    beforeEach(async () => {
+      row = (await alice.post(`${ws()}/rows/lab/samples`, start)).body.items[0];
+    });
+    afterEach(async () => {
+      await alice.delete(`${ws()}/row/${row.id}/lab/samples`);
+    });
+
+    test("is saved when nobody changed the value", async () => {
+      const saved = await change({ label: "closed" }, { label: "open" });
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ ...start, label: "closed" });
+      expect(await now()).toEqual(saved.body);
+    });
+
+    test("takes a text as long as the change of a row does, with its old value beside it", async () => {
+      const long = "a".repeat(900 * 1024);
+      await other({ label: long });
+      const next = `${long.slice(1)}b`;
+      const saved = await change({ label: next }, { label: long });
+      expect(saved.status).toBe(200);
+      expect((await now()).label === next).toBe(true);
+    });
+
+    test("is refused when someone else changed the value, and writes nothing", async () => {
+      await other({ label: "closed" });
+      const refused = await change({ label: "waiting", count: 5 }, { label: "open", count: 1 });
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("row_changed");
+      expect(refused.body.errors).toEqual([
+        { path: "/label", message: "someone else changed this value" },
+      ]);
+      expect(await now()).toMatchObject({ label: "closed", count: 1 });
+      // From the value it holds now, it is saved.
+      expect((await change({ label: "waiting" }, { label: "closed" })).body.label).toBe("waiting");
+    });
+
+    test("is saved when another column was changed, or the same value was given", async () => {
+      await other({ count: 9, label: "closed" });
+      expect((await change({ day: "2026-04-01" }, { day: start.day })).status).toBe(200);
+      expect((await change({ label: "closed" }, { label: "open" })).status).toBe(200);
+      expect(await now()).toMatchObject({ count: 9, label: "closed", day: "2026-04-01" });
+    });
+
+    test("compares a time by its moment, json by what it holds, and empty with empty", async () => {
+      // The database keeps microseconds, the API gives milliseconds: the same time.
+      const { physical_name: at } = await data
+        .selectFrom("data_column")
+        .innerJoin("data_table", "data_table.id", "data_column.table_id")
+        .select("data_column.physical_name")
+        .where("data_table.workspace_id", "=", dev)
+        .where("data_table.name", "=", "lab/samples")
+        .where("data_column.name", "=", "at")
+        .executeTakeFirstOrThrow();
+      const where = `"${workspaceSchema(dev)}"."${await physicalOf("lab/samples")}"`;
+      await sql
+        .raw(`update ${where} set "${at}" = '2026-03-01T09:30:00.123456Z' where id = '${row.id}'`)
+        .execute(data);
+      const read = (await now()).at;
+      expect((await change({ at: "2026-03-02T00:00:00Z" }, { at: read })).status).toBe(200);
+      // The same moment, written in another zone.
+      expect((await change({ at: null }, { at: "2026-03-02T02:00:00+02:00" })).body.at).toBeNull();
+      expect(
+        (await change({ extra: null }, { extra: { b: { c: [1, 2] }, a: 1 } })).body.extra,
+      ).toBeNull();
+      expect((await change({ extra: [1] }, { extra: null })).body.extra).toEqual([1]);
+      expect((await change({ extra: [2] }, { extra: null })).status).toBe(409);
+    });
+
+    test("of two at the same moment, one is saved and the other is told", async () => {
+      for (let round = 0; round < 10; round++) {
+        const { label } = await now();
+        const both = await Promise.all(
+          ["one", "two"].map((who) => change({ label: `${who} ${round}` }, { label })),
+        );
+        expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+        const won = both.find((answer) => answer.status === 200);
+        expect((await now()).label).toBe(won?.body.label);
+      }
+    });
+
+    test("needs the old value of each column, a row that is there, and values that fit", async () => {
+      const without = await change({ label: "a", count: 2 }, { label: "open" });
+      expect(without.status).toBe(400);
+      expect(without.body.errors).toEqual([{ path: "/from/count", message: "is required" }]);
+      expect((await change({ count: "x" }, { count: 1 })).status).toBe(400);
+      expect((await change({ nope: 1 }, { nope: 1 })).status).toBe(400);
+      expect((await change({}, {})).status).toBe(400);
+      expect(
+        (
+          await alice.post(`${ws()}/row-changes/018f0000-0000-7000-8000-000000000001/lab/samples`, {
+            values: { label: "a" },
+            from: { label: "b" },
+          })
+        ).status,
+      ).toBe(404);
+      expect(await now()).toMatchObject(start);
+    });
   });
 
   test("a value that does not fit its column is refused, with the column named", async () => {
@@ -701,6 +826,16 @@ describe("row policies", () => {
     expect(
       (await carol.client.patch(`${ws()}/row/${daves.id}/orders`, { note: "mine now" })).status,
     ).toBe(404);
+    // The change that says what it was made from tells nothing of a hidden row either: a right
+    // guess of its value and a wrong one get the same answer.
+    for (const note of ["dave's", "a guess"]) {
+      const guessed = await carol.client.post(`${ws()}/row-changes/${daves.id}/orders`, {
+        values: { note: "mine now" },
+        from: { note },
+      });
+      expect(guessed.status).toBe(404);
+      expect(guessed.body.code).toBe("not_found");
+    }
     expect((await carol.client.delete(`${ws()}/row/${daves.id}/orders`)).status).toBe(404);
     const forged = await carol.client.post(`${ws()}/rows/orders`, {
       number: "C-2",
@@ -1280,16 +1415,6 @@ describe("enum columns", () => {
       ownership: "ui",
       body: { columns, ...extra },
     });
-  const physicalOf = async (name: string) =>
-    (
-      await data
-        .selectFrom("data_table")
-        .select("physical_name")
-        .where("workspace_id", "=", dev)
-        .where("name", "=", name)
-        .where("status", "=", "active")
-        .executeTakeFirstOrThrow()
-    ).physical_name;
   const base = {
     title: { type: "text" },
     status: {
@@ -1903,7 +2028,7 @@ describe("tables made in the console, isolation and guards", () => {
   test("every change by a principal went through the write path", () => {
     expect(
       // Rows are the tenant's data, written without an audit entry each, one at a time or many.
-      t.unaudited.filter((route) => !/\/(rows?|row-deletions)\//.test(route)),
+      t.unaudited.filter((route) => !/\/(rows?|row-deletions|row-changes)\//.test(route)),
       JSON.stringify(t.unaudited),
     ).toEqual([]);
     expect(t.unexercised((route) => /\/table-purges$/.test(route))).toEqual([]);

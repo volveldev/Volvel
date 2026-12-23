@@ -10,6 +10,28 @@ export const Time = Type.String({ format: "date-time" });
 export const NullableId = Type.Union([Id, Type.Null()]);
 export const NullableTime = Type.Union([Time, Type.Null()]);
 export const NullableString = Type.Union([Type.String(), Type.Null()]);
+/**
+ * A change of a row that says what it was made from: the values to save, and the value each of
+ * those columns had when whoever sends it began (#1189).
+ */
+export const RowChange = Type.Object({
+  values: Type.Record(Type.String({ maxLength: 200 }), Type.Unknown(), {
+    minProperties: 1,
+    description: "The columns to change, with their new values.",
+  }),
+  from: Type.Record(Type.String({ maxLength: 200 }), Type.Unknown(), {
+    description:
+      "The value that each of these columns had when it was read, as the API gave it. A long number " +
+      "in a `json` column may have all its digits here, and each digit is then compared.",
+  }),
+});
+
+/**
+ * What a change of a row may send. It holds each value two times, as it was and as it is to be, so
+ * it takes twice what the change of a row alone takes (1 MB), and a little for the names.
+ */
+export const ROW_CHANGE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+
 /** Which page a widget's route is asked about: an interface's or a dashboard, as published or its draft. */
 export const PageAsked = {
   of: Type.Union([Type.Literal("interface"), Type.Literal("dashboard")]),

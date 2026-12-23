@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { parseValue } from "@volvel/ui";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { invalidatePrefix } from "./api.ts";
 import {
   APPLIED_LABEL,
@@ -146,6 +146,15 @@ const asked = (index: number) => new URL(calls[index]?.url ?? "", "http://x").se
 const lastRows = () =>
   asked(calls.findLastIndex((call) => call.method === "GET" && call.url.includes("/rows/orders")));
 
+/** The values a change of a row sends (`POST …/row-changes/…`), beside what each was before. */
+const valuesOf = (body: unknown) => (body as { values: Record<string, unknown> }).values;
+/** The changes of rows that were sent, in order. */
+const changes = () =>
+  calls
+    .filter((call) => /\/(source-)?row-changes\//.test(call.url))
+    .map((call) => call.body as { values: object; from: object });
+const patched = () => changes().map((change) => change.values);
+
 test("a table's rows are browsed with sorting, filters and paging", async () => {
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   await screen.findByText("A-1");
@@ -182,9 +191,9 @@ test("a table's rows are browsed with sorting, filters and paging", async () => 
 });
 
 test("a value is changed in place, and a row is added and deleted", async () => {
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], ...(body as object) },
+    { ...rows[0], ...valuesOf(body) },
   ];
   routes[`POST /api/v1${root}/rows/orders`] = (body) =>
     (body as { number?: string }).number
@@ -211,9 +220,7 @@ test("a value is changed in place, and a row is added and deleted", async () => 
   fireEvent.input(editing, { target: { value: "15" } });
   fireEvent.focusOut(editing);
   await screen.findByText("15");
-  await waitFor(() =>
-    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ total: 15 }),
-  );
+  await waitFor(() => expect(patched()[0]).toEqual({ total: 15 }));
   // The platform's own columns cannot be edited.
   expect(screen.getByText("r1").closest("button")).toBeNull();
 
@@ -746,9 +753,9 @@ test("an external source's tables are browsed, and one without a key cannot be c
     200,
     { items: [{ message: "hello" }], nextCursor: null },
   ];
-  routes[`PATCH /api/v1${root}/source-row/customers/1/erp`] = (body) => [
+  routes[`POST /api/v1${root}/source-row-changes/customers/1/erp`] = (body) => [
     200,
-    { id: 1, ...(body as object) },
+    { id: 1, ...valuesOf(body) },
   ];
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
   fireEvent.doubleClick(await screen.findByText("Ada"));
@@ -1713,9 +1720,7 @@ test("a reference is found by typing: the server is asked for the rows whose nam
   });
   fireEvent.click(await screen.findByRole("option", { name: "Zelda Corp" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save row" }));
-  await waitFor(() =>
-    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ customer: "c900" }),
-  );
+  await waitFor(() => expect(patched()[0]).toEqual({ customer: "c900" }));
 });
 
 test("a row's reference past the first 50 shows by name, and one hidden by row rules in words (#300)", async () => {
@@ -1737,9 +1742,9 @@ test("a row's reference past the first 50 shows by name, and one hidden by row r
 
 test("a file in the inspector is replaced and removed after asking, and the old one is said to stay in history", async () => {
   routes[`POST /api/v1${root}/files`] = () => [201, { id: "f2", name: "new.txt" }];
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], ...(body as object) },
+    { ...rows[0], ...valuesOf(body) },
   ];
   openOrderWithCustomerAndFile({ attachment: "f1" });
   const input = (await screen.findByLabelText("New file for attachment")) as HTMLInputElement;
@@ -1751,13 +1756,13 @@ test("a file in the inspector is replaced and removed after asking, and the old 
     expect(
       calls.some((call) => call.method === "POST" && call.url.includes("/files?name=new.txt")),
     ).toBe(true);
-    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ attachment: "f2" });
+    expect(patched()[0]).toEqual({ attachment: "f2" });
   });
 
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   expect(await answer("Remove")).toMatch(/old file stays in this row's history/);
   await waitFor(() =>
-    expect(calls.filter((call) => call.method === "PATCH").at(-1)?.body).toEqual({
+    expect(patched().at(-1)).toEqual({
       attachment: null,
     }),
   );
@@ -1768,7 +1773,7 @@ test("a removal that is not confirmed changes nothing", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
   await answer("Cancel");
   await waitFor(() => expect(screen.queryByText(/Remove the file from/)).toBeNull());
-  expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  expect(patched().length > 0).toBe(false);
 });
 
 test("TAB-10: rows checked on one page are not checked, or deleted, on another", async () => {
@@ -2858,9 +2863,9 @@ function openEmptyCells() {
     200,
     { items: [{ ...rows[0], ...empty }], nextCursor: null },
   ];
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], ...empty, ...(body as object) },
+    { ...rows[0], ...empty, ...valuesOf(body) },
   ];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
 }
@@ -2872,7 +2877,40 @@ async function firstRowCell(name: string) {
   const at = heads.findIndex((head) => head.textContent?.startsWith(name));
   return grid.querySelector(`[data-cell="1:${at}"]`) as HTMLElement;
 }
-const patched = () => calls.filter((call) => call.method === "PATCH").map((call) => call.body);
+
+test("a long number in a json value is sent back as the database has it, not rounded", async () => {
+  const id = "1234567890123456789";
+  const table = orders("ui");
+  (table.columns as unknown[]).push(column("extra", "json"));
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
+  routes[`GET /api/v1${root}/rows/orders`] = () => [
+    200,
+    {
+      items: [{ ...rows[0], extra: { id: Number(id) } }],
+      nextCursor: null,
+      roundedNumbers: [{ row: 0, column: "extra", numbers: [{ path: "/id", number: id }] }],
+    },
+  ];
+  const answers = globalThis.fetch;
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.includes("/row-changes/")) {
+      bodies.push(String(init?.body));
+      return Response.json({ ...rows[0], extra: { id: "new" } });
+    }
+    return answers(address, init);
+  });
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByText("A-1"));
+  const field = (await screen.findByRole("textbox", { name: "extra" })) as HTMLTextAreaElement;
+  expect(field.value).toContain(id);
+  fireEvent.change(field, { target: { value: '{"id":"new"}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Save row" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]?.replace(/\s/g, "")).toBe(
+    `{"values":{"extra":{"id":"new"}},"from":{"extra":{"id":${id}}}}`,
+  );
+});
 
 test("a moment nobody changed is not saved, from its cell or from the row's form", async () => {
   const table = orders("ui");
@@ -2883,9 +2921,9 @@ test("a moment nobody changed is not saved, from its cell or from the row's form
     200,
     { items: [{ ...rows[0], seen_at: at }], nextCursor: null },
   ];
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], seen_at: at, ...(body as object) },
+    { ...rows[0], seen_at: at, ...(body as { values: object }).values },
   ];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   // The cell's dialog, saved as it opened.
@@ -3052,9 +3090,9 @@ test("two rows saved at the same time both show what was saved", async () => {
   routes[`GET /api/v1${root}/rows/orders`] = (body, url) =>
     reads++ === 0 ? first(body, url) : new Promise(() => {});
   for (const row of rows)
-    routes[`PATCH /api/v1${root}/row/${row.id}/orders`] = async (body) => {
+    routes[`POST /api/v1${root}/row-changes/${row.id}/orders`] = async (body) => {
       await new Promise<void>((done) => waiting.push(done));
-      return [200, { ...row, ...(body as object) }];
+      return [200, { ...row, ...valuesOf(body) }];
     };
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   for (const [was, now] of [
@@ -3093,7 +3131,10 @@ test("a text changed in the row's inspector keeps its kind of line break (#1088)
   const held = { ...rows[0], number: "Line one\r\nLine two" };
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
   routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [held], nextCursor: null }];
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [200, { ...held, ...(body as object) }];
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
+    200,
+    { ...held, ...valuesOf(body) },
+  ];
   navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   const field = await screen.findByLabelText("number", { selector: "textarea" });
@@ -3106,9 +3147,9 @@ test("a text changed in the row's inspector keeps its kind of line break (#1088)
 test("what is typed in a row while it is saved stays in its field, unsaved (#1095)", async () => {
   let answer: (() => void) | undefined;
   const before = globalThis.fetch;
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], customer: null, attachment: null, ...(body as object) },
+    { ...rows[0], customer: null, attachment: null, ...valuesOf(body) },
   ];
   openOrderWithCustomerAndFile({});
   const field = async (name: string) =>
@@ -3118,7 +3159,7 @@ test("what is typed in a row while it is saved stays in its field, unsaved (#109
   const number = await field("number");
   const total = await field("total");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
-    if (init.method === "PATCH")
+    if (address.includes("/row-changes/"))
       await new Promise<void>((done) => {
         answer = done;
       });
@@ -3344,11 +3385,9 @@ test("a row read by its ID shows a long number in JSON, and saves another field 
   fireEvent.change(json, { target: { value: "{}" } });
   fireEvent.change(json, { target: { value: before } });
   fireEvent.change(screen.getByLabelText("number"), { target: { value: "Z-10" } });
-  routes[`PATCH /api/v1${root}/row/r9/orders`] = () => [200, { ...rows[0], id: "r9" }];
+  routes[`POST /api/v1${root}/row-changes/r9/orders`] = () => [200, { ...rows[0], id: "r9" }];
   fireEvent.click(screen.getByRole("button", { name: "Save row" }));
-  await waitFor(() =>
-    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ number: "Z-10" }),
-  );
+  await waitFor(() => expect(patched()).toEqual([{ number: "Z-10" }]));
 });
 
 test("TAB-34: Previous survives a reload, and a link to a row opens it when its page is not shown", async () => {
@@ -3388,7 +3427,7 @@ test("TAB-37: a refused row save names the field, and a refused Add row keeps th
     detail: "The row is not valid.",
     errors: [{ path: "/number", message: "is already used" }],
   };
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = () => [400, refused];
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = () => [400, refused];
   openOrderWithCustomerAndFile({});
   const number = await screen.findByLabelText("number", { selector: "input[name=number]" });
   fireEvent.input(number, { target: { value: "A-2" } });
@@ -3501,9 +3540,9 @@ test("Phase 30 walk-fix F: a refusal with a code shown in Add row's sheet offers
 
 test("m1fix: a file field with no file offers choosing one, and adding it asks nothing about a history", async () => {
   routes[`POST /api/v1${root}/files`] = () => [201, { id: "f2", name: "new.txt" }];
-  routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => [
     200,
-    { ...rows[0], ...(body as object) },
+    { ...rows[0], ...valuesOf(body) },
   ];
   openOrderWithCustomerAndFile({});
   await screen.findByLabelText("New file for attachment");
@@ -3512,9 +3551,7 @@ test("m1fix: a file field with no file offers choosing one, and adding it asks n
   expect(screen.getByRole("button", { name: "Select a file" })).toBeTruthy();
   const input = screen.getByLabelText("New file for attachment") as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(["hi"], "new.txt")] } });
-  await waitFor(() =>
-    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ attachment: "f2" }),
-  );
+  await waitFor(() => expect(patched()[0]).toEqual({ attachment: "f2" }));
   expect(screen.queryByText(/old file stays/)).toBeNull();
 });
 
@@ -4267,6 +4304,216 @@ test("#856: the inspector of a row that left the page shown closes, and asks fir
   navigate("/t/t1/workspaces/w1/tables/orders");
 });
 
+describe("two people who change the same value of a row (#1189)", () => {
+  /** The table with a server that holds one row and compares, as the control plane does. */
+  function twoPeople(start: Record<string, unknown> = {}) {
+    openEmptyCells();
+    const row: Record<string, unknown> = {
+      ...rows[0],
+      state: "open",
+      tags: null,
+      customer: null,
+      due: null,
+      paid: null,
+      ...start,
+    };
+    routes[`GET /api/v1${root}/rows/orders`] = () => [
+      200,
+      { items: [{ ...row }], nextCursor: null },
+    ];
+    routes[`GET /api/v1${root}/row/r1/orders`] = () => [200, { ...row }];
+    routes[`POST /api/v1${root}/row-changes/r1/orders`] = (body) => {
+      const { values, from } = body as { values: typeof row; from: typeof row };
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      const changed = Object.keys(values).filter(
+        (name) => !same(row[name], from[name]) && !same(row[name], values[name]),
+      );
+      if (changed.length > 0)
+        return [
+          409,
+          {
+            status: 409,
+            code: "row_changed",
+            detail: "Someone else changed it. Nothing was saved.",
+            errors: changed.map((name) => ({
+              path: `/${name}`,
+              message: "someone else changed this value",
+            })),
+          },
+        ];
+      Object.assign(row, values);
+      return [200, { ...row }];
+    };
+    return row;
+  }
+  const question = (title: string) => screen.findByRole("dialog", { name: title });
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const openNumber = async () => {
+    fireEvent.doubleClick(await firstRowCell("number"));
+    return (await screen.findByLabelText("number", { selector: "td textarea" })) as HTMLElement;
+  };
+  const typeNumber = async (value: string) => {
+    const box = await openNumber();
+    fireEvent.change(box, { target: { value } });
+    return box;
+  };
+
+  test("a cell asks which value to keep, and saves mine from the value that was shown", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    const asked = await question("Someone else changed number too");
+    expect(asked.textContent).toContain("Their valuetheirsYour valuemine");
+    expect(row.number).toBe("theirs");
+    press("Save mine");
+    await waitFor(() => expect(row.number).toBe("mine"));
+    expect(changes()).toEqual([
+      { values: { number: "mine" }, from: { number: "A-1" } },
+      { values: { number: "mine" }, from: { number: "theirs" } },
+    ]);
+    expect(await screen.findByText("mine")).toBeTruthy();
+  });
+
+  test("a cell keeps theirs, and shows it", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    await question("Someone else changed number too");
+    press("Keep theirs");
+    expect(await screen.findByText("theirs")).toBeTruthy();
+    expect(changes()).toHaveLength(1);
+    expect(screen.queryByLabelText("number", { selector: "td textarea" })).toBeNull();
+  });
+
+  test("a question closed without an answer saves nothing, and what was typed stays", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    fireEvent.keyDown(await question("Someone else changed number too"), { key: "Escape" });
+    await screen.findByText("Someone else changed it. Nothing was saved.");
+    const still = screen.getByLabelText("number", { selector: "td textarea" });
+    expect((still as HTMLTextAreaElement).value).toBe("mine");
+    // The keyboard goes on in the cell.
+    await waitFor(() => expect(document.activeElement).toBe(still));
+    expect(row.number).toBe("theirs");
+  });
+
+  test("a row read again while someone types does not hide that it changed", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    const before = calls.length;
+    await act(async () => invalidatePrefix(""));
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await act(async () => {});
+    fireEvent.blur(box);
+    await question("Someone else changed number too");
+    expect(row.number).toBe("theirs");
+  });
+
+  test("a third change, made while the question is open, is asked about too", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    await question("Someone else changed number too");
+    row.number = "a third";
+    press("Save mine");
+    await waitFor(async () =>
+      expect((await question("Someone else changed number too")).textContent).toContain("a third"),
+    );
+    expect(row.number).toBe("a third");
+  });
+
+  test("keeping theirs shows what a third person saved while the question was open", async () => {
+    const row = twoPeople();
+    const box = await typeNumber("mine");
+    row.number = "theirs";
+    fireEvent.blur(box);
+    await question("Someone else changed number too");
+    row.number = "a third";
+    // The list of rows is read again meanwhile, and has it already.
+    await readAgain();
+    press("Keep theirs");
+    await waitFor(() => expect(screen.queryByText("Your value")).toBeNull());
+    expect(await screen.findByText("a third")).toBeTruthy();
+    expect(screen.queryByText("theirs")).toBeNull();
+    expect(row.number).toBe("a third");
+  });
+
+  test("a choice and a reference are asked about by their names", async () => {
+    const row = twoPeople();
+    fireEvent.doubleClick(await firstRowCell("state"));
+    const select = await screen.findByLabelText("state");
+    row.state = null;
+    fireEvent.change(select, { target: { value: "closed" } });
+    expect((await question("Someone else changed state too")).textContent).toContain(
+      "Their valueEmptyYour valueClosed",
+    );
+    press("Keep theirs");
+    await waitFor(() => expect(screen.queryByText("Your value")).toBeNull());
+
+    routes[`GET /api/v1${root}/row/c1/customers`] = () => [200, { id: "c1", name: "Zelda Corp" }];
+    routes[`GET /api/v1${root}/row/c2/customers`] = () => [200, { id: "c2", name: "Ganon Ltd" }];
+    fireEvent.doubleClick(await firstRowCell("customer"));
+    const dialog = await screen.findByRole("dialog", { name: "Change customer" });
+    const picker = within(dialog).getByRole("combobox");
+    fireEvent.click(picker);
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Zelda Corp" }));
+    row.customer = "c2";
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    const asked = await question("Someone else changed customer too");
+    await waitFor(() =>
+      expect(asked.textContent).toContain("Their valueGanon LtdYour valueZelda Corp"),
+    );
+  });
+
+  test("the inspector saves the other fields with both answers", async () => {
+    const row = twoPeople();
+    navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+    const field = (name: string) =>
+      screen.findByLabelText(name, { selector: `input[name=${name}]` });
+    fireEvent.input(await field("number"), { target: { value: "mine" } });
+    fireEvent.input(await field("total"), { target: { value: "77" } });
+    row.number = "theirs";
+    press("Save row");
+    const asked = await question("Someone else changed number too");
+    expect(asked.textContent).toContain("Your other changes are saved with both answers.");
+    expect(row.total).toBe(10);
+    press("Keep theirs");
+    await waitFor(() => expect(row).toMatchObject({ number: "theirs", total: 77 }));
+    await waitFor(async () =>
+      expect(((await field("number")) as HTMLInputElement).value).toBe("theirs"),
+    );
+    navigate("/t/t1/workspaces/w1/tables/orders");
+  });
+
+  test("the inspector compares with the value the field began from, not the one read since", async () => {
+    const row = twoPeople();
+    navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+    const field = (name: string) =>
+      screen.findByLabelText(name, { selector: `input[name=${name}]` });
+    fireEvent.input(await field("number"), { target: { value: "mine" } });
+    row.number = "theirs";
+    const before = calls.length;
+    await act(async () => invalidatePrefix(""));
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await act(async () => {});
+    press("Save row");
+    await question("Someone else changed number too");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("Your value")).toBeNull());
+    expect(((await field("number")) as HTMLInputElement).value).toBe("mine");
+    expect(row.number).toBe("theirs");
+    expect(screen.queryByText("Row saved.")).toBeNull();
+    navigate("/t/t1/workspaces/w1/tables/orders");
+  });
+});
+
 /** A table sorted by number, down, whose rows the test changes while a cell is open. */
 function openSorted() {
   const table = {
@@ -4295,9 +4542,9 @@ const readAgain = async () => {
 test("the open cell stays with its row when the rows change places", async () => {
   const table = openSorted();
   for (const id of ["r1", "r2"])
-    routes[`PATCH /api/v1${root}/row/${id}/orders`] = (body) => {
+    routes[`POST /api/v1${root}/row-changes/${id}/orders`] = (body) => {
       const held = table.items.find((one) => (one as { id: string }).id === id) as object;
-      return [200, Object.assign(held, body)];
+      return [200, Object.assign(held, valuesOf(body))];
     };
   const box = await typeInCell("M-5", "M-5 half");
   // The other row is saved with a value that puts it last.
@@ -4310,7 +4557,7 @@ test("the open cell stays with its row when the rows change places", async () =>
   fireEvent.change(box, { target: { value: "M-5 half, typed on" } });
   fireEvent.blur(box);
   await waitFor(() => expect(patched()).toEqual([{ number: "M-5 half, typed on" }]));
-  expect(calls.find((call) => call.method === "PATCH")?.url).toContain("/row/r2/");
+  expect(calls.find((call) => call.url.includes("/row-changes/"))?.url).toContain("/r2/");
   // The focus goes to the cell where it is now.
   await waitFor(() => expect(document.activeElement?.textContent).toBe("M-5 half, typed on"));
   expect(document.activeElement?.getAttribute("data-cell")).toMatch(/^1:/);
@@ -4366,12 +4613,12 @@ test.each([
   async (status, times) => {
     const table = openSorted();
     let go: () => void = () => {};
-    routes[`PATCH /api/v1${root}/row/r2/orders`] = async (body) => {
+    routes[`POST /api/v1${root}/row-changes/r2/orders`] = async (body) => {
       await new Promise<void>((done) => {
         go = done;
       });
       return status === 200
-        ? [200, { ...rows[1], ...(body as object) }]
+        ? [200, { ...rows[1], ...valuesOf(body) }]
         : [404, { status: 404, detail: "The row was not found." }];
     };
     fireEvent.blur(await typeInCell("M-5", "on its way"));
@@ -4394,6 +4641,81 @@ test("a choice that was not saved is said by its name when its row leaves the li
   routes[`GET /api/v1${root}/rows/orders`] = () => [200, { items: [], nextCursor: null }];
   await readAgain();
   expect(await screen.findByText(/^Your change to state was not saved.*Closed$/)).toBeTruthy();
+});
+
+/** Everything that was written to a row, in any way. */
+const written = () =>
+  calls.filter((call) => call.method !== "GET" && /\/rows?(-changes)?\//.test(call.url));
+
+test.each([
+  ["tags", ["rush"], ["gift"]],
+  ["due", "2026-01-01", "2026-02-02"],
+  ["customer", "c1", "c2"],
+])(
+  "the dialog of %s saved as it was opened leaves another person's change alone (#1189)",
+  async (name, was, theirs) => {
+    openEmptyCells();
+    let value: unknown = was;
+    routes[`GET /api/v1${root}/rows/orders`] = () => [
+      200,
+      {
+        items: [{ ...rows[0], tags: null, due: null, customer: null, [name]: value }],
+        nextCursor: null,
+      },
+    ];
+    await readAgain();
+    await waitFor(async () => expect((await firstRowCell(name)).textContent).not.toBe("empty"));
+    fireEvent.doubleClick(await firstRowCell(name));
+    const dialog = await screen.findByRole("dialog", { name: `Change ${name}` });
+    value = theirs;
+    await readAgain();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(written()).toEqual([]);
+  },
+);
+
+test("a field of the row put back as it was is not saved, and shows what the row holds now (#1189)", async () => {
+  const table = openSorted();
+  table.items = [{ ...rows[0], number: "A-1" }];
+  navigate("/t/t1/workspaces/w1/tables/orders?row=r1");
+  await readAgain();
+  const field = (await screen.findByLabelText("number", {
+    selector: "input[name=number]",
+  })) as HTMLInputElement;
+  fireEvent.input(field, { target: { value: "A-1x" } });
+  table.items = [{ ...rows[0], number: "THEIRS" }];
+  await readAgain();
+  expect(field.value).toBe("A-1x");
+  fireEvent.input(field, { target: { value: "A-1" } });
+  // Nothing jumps under the person's hands: the field changes when they leave it.
+  expect(field.value).toBe("A-1");
+  const save = screen.getByRole("button", { name: "Save row" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(field.closest("form") as HTMLFormElement);
+  fireEvent.blur(field);
+  await waitFor(() => expect(field.value).toBe("THEIRS"));
+  expect(written()).toEqual([]);
+  navigate("/t/t1/workspaces/w1/tables/orders");
+});
+
+test.each([
+  ["a 500", () => [500, { status: 500, detail: "The server failed." }]],
+  [
+    "no network",
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])("a choice whose save fails says so in the cell: %s", async (_name, answered) => {
+  openEmptyCells();
+  routes[`POST /api/v1${root}/row-changes/r1/orders`] = answered as never;
+  fireEvent.doubleClick(await firstRowCell("state"));
+  const select = (await screen.findByLabelText("state")) as HTMLSelectElement;
+  fireEvent.change(select, { target: { value: "closed" } });
+  const alert = await within(select.closest("td") as HTMLElement).findByRole("alert");
+  expect(alert.textContent).toMatch(/The server failed|Failed to fetch|could not be reached/i);
+  expect(patched()).toHaveLength(1);
 });
 
 test("a later page whose rows are gone says so, not that the table has no rows", async () => {

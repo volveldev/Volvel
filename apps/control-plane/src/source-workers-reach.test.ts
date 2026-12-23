@@ -515,6 +515,10 @@ describe("its tables are what a worker last read, and nothing writes to it", () 
     const tried = [
       await t.admin.post(`${ws()}/source-rows/visits/old-records`, { note: "x" }),
       await t.admin.patch(`${ws()}/source-row/visits/1/old-records`, { note: "x" }),
+      await t.admin.post(`${ws()}/source-row-changes/visits/1/old-records`, {
+        values: { note: "x" },
+        from: { note: "y" },
+      }),
       await t.admin.delete(`${ws()}/source-row/visits/1/old-records`),
     ];
     for (const res of tried) {

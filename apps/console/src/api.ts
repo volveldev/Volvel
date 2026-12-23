@@ -125,6 +125,11 @@ export class ApiError extends Error {
   }
 }
 
+/** A body that is JSON text already, with numbers that `JSON.stringify` would round. */
+export class JsonText {
+  constructor(readonly text: string) {}
+}
+
 /**
  * Reads an answer. Something between the console and the server, such as a
  * proxy with its own error page, can answer with HTML: that is an `ApiError`
@@ -232,7 +237,10 @@ async function call<T>(
         ...(signal ? { signal } : {}),
         ...(body === undefined
           ? {}
-          : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+          : {
+              headers: { "content-type": "application/json" },
+              body: body instanceof JsonText ? body.text : JSON.stringify(body),
+            }),
       }),
   );
   const parsed = await read<T>(response);

@@ -11,7 +11,7 @@ By the end your client will read every refusal the same way, retry the ones that
 ## Before you start
 
 - A key and the instance's address, as in [Call the API with an API key](call-the-api-with-a-key).
-- The list of every code, with its status and what to do, is the [error codes reference](../../reference/errors). The same list is in `GET /api/v1/openapi.json` under `x-error-codes`, 61 codes in this version.
+- The list of every code, with its status and what to do, is the [error codes reference](../../reference/errors). The same list is in `GET /api/v1/openapi.json` under `x-error-codes`, 62 codes in this version.
 
 ## Read the answer
 
@@ -60,7 +60,7 @@ Program against `status` and `code`. Do not match on `detail`: it is for a perso
 1. Look at `status`. A 4xx answer is about the request, so sending the same request again gives the same answer, with the exceptions below. A 5xx answer is about the instance.
 2. For 400, read `errors`. Each `path` says which part was wrong (`/body/...`, `/querystring/...`, `/filter`). Nothing was changed. Some fields take a value or `null`, and `null` clears the field. For such a field, a `0`, an empty text or `false` that is not one of its values is refused. To clear the field, send `null`.
 3. For 401, send a valid key. For 403, the `detail` names the permission, and a person who manages access gives it by binding a role. A 404 may mean the thing is there and you may not know it: the two answer the same way on purpose.
-4. For 409, read the `code`. `conflict` means something changed since you read it: read again and retry. `draft_changed` and `path_taken` are in the next section.
+4. For 409, read the `code`. `conflict` means something changed since you read it: read again and retry. `draft_changed` and `path_taken` are in the next section. `row_changed` means that someone else changed the same value of a row: see [Read and export rows](read-and-export-rows).
 5. For 429, wait for the number of seconds in the `retry-after` header, then send the request again. The `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers come with it. See [how rate limits work](../../explanation/api/how-rate-limits-work).
 6. For 503, send the request again after `retry-after` seconds. `busy` (the database had no connection to spare, or the request ran too long) and `read_only` (the database takes no changes) carry it: `busy` says 2 or 5 seconds, `read_only` says 30, and reading still works then. A `busy` answer is safe to repeat. A `workspace_paused` or `trigger_paused` answer from a webhook means a person paused it: the sender retries once it is resumed.
 7. For 500, do not retry in a loop. Give the `requestId` to the operator.

@@ -383,6 +383,14 @@ describe.skipIf(missing)("a MySQL source the instance reaches", () => {
     expect(
       said(await alice.patch(`${ws()}/source-row/products/PIN-3/vetsupply`, { name: "Party" })),
     ).toEqual(refused);
+    expect(
+      said(
+        await alice.post(`${ws()}/source-row-changes/products/PIN-3/vetsupply`, {
+          values: { name: "Party" },
+          from: { name: "Piñata" },
+        }),
+      ),
+    ).toEqual(refused);
     expect(said(await alice.delete(`${ws()}/source-row/products/PIN-3/vetsupply`))).toEqual(
       refused,
     );
