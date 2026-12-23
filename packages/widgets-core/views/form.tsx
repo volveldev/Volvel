@@ -18,6 +18,7 @@ import {
   TextAreaField,
   TextField,
   useToastIfAny,
+  withItsBreaks,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
 import { moneyFormatOf, mustGive } from "@volvel/widgets";
@@ -516,9 +517,17 @@ function FormBody({
     if (says.length > 0) setNote(`${says.join(" ")} What you typed is kept.`);
   }, [original]);
 
+  // A one-line box drops the line breaks of a text without a word. A text that has some is changed in
+  // a box of several lines, which stays when the person takes the last one out.
+  const lined = useRef(new Set<string>());
   const info = (field: FieldConfig) => {
     const column = byName.get(field.column) as FormColumn;
-    const kind = kindOf(column);
+    const own = kindOf(column);
+    const hasLines = (value: unknown) => typeof value === "string" && /[\r\n]/.test(value);
+    if (own === "text" && (hasLines(values[column.name]) || hasLines(original?.[column.name]))) {
+      lined.current.add(column.name);
+    }
+    const kind = own === "text" && lined.current.has(column.name) ? "longtext" : own;
     return {
       column,
       kind,
@@ -629,8 +638,10 @@ function FormBody({
         continue;
       }
       if (edit) {
-        if (agree(kind, baseOf(column.name, original), value)) continue;
-        inputs[column.name] = isEmpty(value) ? null : value;
+        const base = baseOf(column.name, original);
+        if (agree(kind, base, value)) continue;
+        const own = typeof value === "string" ? withItsBreaks(value, base) : value;
+        inputs[column.name] = isEmpty(value) ? null : own;
       } else if (!isEmpty(value)) {
         inputs[column.name] = value;
       }

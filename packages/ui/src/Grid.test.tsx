@@ -301,6 +301,37 @@ describe("grid", () => {
     },
   );
 
+  test("a cell opened and left untouched does not write over what someone else saved meanwhile", async () => {
+    const onEdit = vi.fn(async () => undefined);
+    const held = { id: "a", title: "First", at: "2026-11-20T08:15:42.500Z", total: 10 };
+    const grid = (row: object) => (
+      <Grid
+        label="Rows"
+        columns={[
+          { name: "title", type: "text", editable: true },
+          { name: "at", type: "timestamp", editable: true },
+          { name: "total", type: "number", editable: true },
+        ]}
+        rows={[{ ...held, ...row }]}
+        rowKey={(r) => String(r.id)}
+        empty="None"
+        onEdit={onEdit}
+      />
+    );
+    const other = { title: "Theirs", at: "2026-12-01T09:00:00.000Z", total: 11 };
+    for (const name of ["title", "at", "total"] as const) {
+      const { rerender } = render(grid({}));
+      const cell = screen.getAllByTitle("Change this value")[Object.keys(other).indexOf(name)];
+      fireEvent.click(cell as HTMLElement);
+      const box = screen.getByLabelText(name);
+      rerender(grid(other));
+      fireEvent.focusOut(box);
+      expect(screen.queryByLabelText(name)).toBeNull();
+      cleanup();
+    }
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
   test("in a text, Shift and Enter is a line more, and Enter saves", async () => {
     const onEdit = vi.fn(async () => undefined);
     render(
