@@ -990,6 +990,9 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     const look = await frame(tenant, workspace.id);
     const home = place.kind === "domain" ? "/" : `${portalPath(place, tenant.slug)}/`;
     const missing = () => html(reply, 404, messagePage(look, NOT_FOUND(home)));
+    /** The app is not there. At its own hostname nothing else is either, so there is no way on. */
+    const noApp = () =>
+      html(reply, 404, messagePage(look, NOT_FOUND(fixedApp === undefined ? home : undefined)));
     // A docs app with the workspace's drafts laid over it, under `_draft`: a preview for its
     // writers. It is looked for first, since an app that is only a draft is in no bundle.
     const preview = draftPreview(rest, fixedApp);
@@ -1006,13 +1009,13 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
         missing,
       );
     }
-    if (!workspace.active_bundle_id) return missing();
+    if (!workspace.active_bundle_id) return noApp();
     const stored = await db
       .selectFrom("bundle")
       .select(["id", "storage_key"])
       .where("id", "=", workspace.active_bundle_id)
       .executeTakeFirst();
-    if (!stored) return missing();
+    if (!stored) return noApp();
     const bundle = await loadBundle(kernel, stored);
     const manifest = bundle.manifests
       .filter((candidate) => candidate.kind === "app")
@@ -1027,7 +1030,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       const aliases = await db
         .selectFrom("resource_alias")
         .innerJoin("resource", "resource.id", "resource_alias.resource_id")
-        .select(["resource_alias.path", "resource.path as now"])
+        .select(["resource_alias.path", "resource_alias.resource_id", "resource.path as now"])
         .where("resource_alias.workspace_id", "=", workspace.id)
         .where("resource_alias.kind", "=", "app")
         .where("resource_alias.expires_at", ">", new Date())
@@ -1035,13 +1038,32 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       const alias = aliases
         .sort((a, b) => b.path.length - a.path.length)
         .find((candidate) => rest === candidate.path || rest.startsWith(`${candidate.path}/`));
-      const [address = "", query] = request.url.split("?", 2);
-      if (alias && address.endsWith(rest)) {
-        const moved = `${address.slice(0, address.length - rest.length)}${alias.now}${rest.slice(alias.path.length)}`;
-        return reply.redirect(query === undefined ? moved : `${moved}?${query}`, 308);
+      if (alias) {
+        const base = appBasePath(place, {
+          tenantSlug: tenant.slug,
+          workspaceSlug: workspace.slug,
+          path: alias.now,
+        });
+        const inside = rest.slice(alias.path.length + 1);
+        const { search } = new URL(request.url, "http://app");
+        const to = `${base}${inside.split("/").map(encodeURIComponent).join("/")}${search}`;
+        // An app that was renamed and is back at a path it had. Until 0.15.0 a browser was let keep
+        // these redirects, so one may hold the first of them, from where the app is now to here,
+        // and would go round for ever. With an empty query it is another address to the browser,
+        // which then asks for it, and the same one to the app.
+        const wasThere = await db
+          .selectFrom("resource_version as first")
+          .innerJoin("resource_version as later", "later.resource_id", "first.resource_id")
+          .select("first.version")
+          .where("first.resource_id", "=", alias.resource_id)
+          .where("first.path", "=", alias.now)
+          .where("later.path", "=", alias.path)
+          .whereRef("later.version", ">", "first.version")
+          .executeTakeFirst();
+        return redirect(reply, wasThere ? `${to}${search === "" ? "?" : "&"}` : to, 308);
       }
     }
-    if (!manifest) return missing();
+    if (!manifest) return noApp();
     const body = manifest.body as {
       title: string;
       entry?: string;
@@ -1056,7 +1078,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       fallback?: boolean;
     };
     const documents = typeof body.docs === "string";
-    if (documents && body.published === false) return missing();
+    if (documents && body.published === false) return noApp();
     // The one answer an app takes is a docs app's, from its readers.
     if (!(request.method === "GET" || request.method === "HEAD") && !documents) {
       return plain(reply, 405, "Method not allowed.");
@@ -1138,7 +1160,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
       .where("kind", "=", "app")
       .where("path", "=", manifest.path)
       .executeTakeFirst();
-    if (!resource) return missing();
+    if (!resource) return noApp();
     const decision = await check(db, principal, "app:read", {
       tenantId: tenant.id,
       workspaceId: workspace.id,
@@ -2008,10 +2030,10 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
   });
 }
 
-const NOT_FOUND = (home: string) => ({
+const NOT_FOUND = (home: string | undefined) => ({
   title: "Nothing here",
   text: "There is no page at this address.",
-  link: { href: home, label: "Go to the start" },
+  ...(home === undefined ? {} : { link: { href: home, label: "Go to the start" } }),
 });
 const NOT_ALLOWED = {
   title: "Not for this account",
