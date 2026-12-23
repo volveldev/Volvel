@@ -15,7 +15,6 @@ import {
   PIPELINE_FILE,
   pagesOnlyFolders,
   parseRepositoryFiles,
-  resourceFileName,
   upgradeFlowFile,
 } from "@volvel/manifest";
 import { placesOf, resourceFiles, WORKSPACE_KINDS } from "./build.js";
@@ -195,8 +194,8 @@ async function placeFolderFiles(
   for (const manifest of parsed.manifests) {
     if (manifest.kind !== FOLDER_KIND) continue;
     const from = parsed.files.get(manifest.key ?? manifest.path);
-    const was = `${resources}/${resourceFileName(manifest.kind, manifest.path)}`;
-    const to = newFileOf(manifest, resources, pagesOnly, docs);
+    const was = `${resources}/${manifest.path}.yaml`;
+    const to = newFileOf(manifest, { ...config, folder: resources, docs, pagesOnly });
     if (from !== was || to === was) continue;
     placed.push({ from, to });
     if (!options.dryRun) {
