@@ -40,7 +40,7 @@ warning: 299 - "old/name was renamed to new/name. The old path stops answering o
 - `volvel-resource-moved` is the path the resource has now.
 - `warning` says the same in words.
 
-An idempotency key that was used on the old path still finds its first run. An agent's tool keeps its old name until the same date, with a description that says "Renamed: call <new name> instead."
+An idempotency key that was used on the old path still finds the first run of the renamed script or flow. If you make another script at the old path, the same key starts a run of that one. An agent's tool keeps its old name until the same date, with a description that says "Renamed: call <new name> instead."
 
 After the date the old path answers as a path that is not there: 404.
 
