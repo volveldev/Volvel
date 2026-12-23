@@ -1359,7 +1359,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       name: "read_rows",
       effect: "read",
       waiting: waitingOn,
-      description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. A number in JSON that is too long to give as a number is given as text; \`leftOut\` says which values have too many of them to give. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
+      description: `Reads rows of a table, as the person sees them: their permissions and the row policy decide which. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. A long number in JSON is given as text. To count or total rows ("how many…", "how much…"), use count_rows.`,
       inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
