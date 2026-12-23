@@ -42,7 +42,7 @@ What happens next depends on mail:
 - **The instance sends mail.** A link goes to the address, good for 48 hours, and the person is not signed in. They open the link and press **Finish and sign in**. Until then, signing in with the right password is refused, and sends a new link. The address is then **proved**.
 - **The instance sends no mail.** The person is signed in at once, and their address stays **not proved**. A table rule on the built-in `email` attribute does not match them.
 
-The **End users** screen shows each person's address as **Proved** or **Not proved**, and **Waiting for the link** for someone who has not used the sign-up link. A person you invite is proved when they use an invitation link the instance mailed; a link you copy and pass on does not prove it. See [What proves an end user's email address](../../../develop/explanation/apps/app-access).
+The **End users** screen shows each person's address as **Proved** or **Not proved**, and **Waiting for the link** for someone who has not used the sign-up link. A person you invite is proved when they use an invitation link the instance mailed; a link you copy and pass on does not prove it. If the instance stops sending mail while someone is **Waiting for the link**, make them a password reset link and pass it on. After they use it they can sign in, and their address stays **Not proved**. See [What proves an end user's email address](../../../develop/explanation/apps/app-access).
 
 ### If it does not work
 
