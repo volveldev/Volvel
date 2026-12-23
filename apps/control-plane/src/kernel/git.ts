@@ -420,6 +420,59 @@ async function replaceAt(
   return git.writeTree({ fs, gitdir, tree: next });
 }
 
+/** A file to write or remove in a tree, by the names of its path. */
+interface TreeChange {
+  segments: string[];
+  content: string | null;
+}
+
+/** Whether an entry of a tree is a file. A symlink is a blob too, and is not one. */
+const isFile = (entry: Entry) => entry.type === "blob" && entry.mode !== "120000";
+
+/**
+ * What the changes would write over that is not theirs to replace (#1209): a file or a symlink with
+ * the name of a folder on the way, or anything but a file with the name of the file. What the same
+ * changes remove is not in the way.
+ */
+async function inTheWay(
+  gitdir: string,
+  root: string,
+  changes: readonly TreeChange[],
+): Promise<string[]> {
+  const trees = new Map<string, Map<string, Entry>>();
+  const entries = async (oid: string) => {
+    const read =
+      trees.get(oid) ??
+      new Map((await git.readTree({ fs, gitdir, oid })).tree.map((one) => [one.path, one]));
+    trees.set(oid, read);
+    return read;
+  };
+  const removed = new Set(
+    changes.filter((one) => one.content === null).map((one) => one.segments.join("/")),
+  );
+  const found = new Set<string>();
+  for (const { segments, content } of changes) {
+    if (content === null) continue;
+    let oid = root;
+    for (const [at, name] of segments.entries()) {
+      const entry = (await entries(oid)).get(name);
+      const path = segments.slice(0, at + 1).join("/");
+      if (entry === undefined || removed.has(path)) break;
+      const last = at === segments.length - 1;
+      if (last ? !isFile(entry) : entry.type !== "tree") {
+        found.add(path);
+        break;
+      }
+      oid = entry.oid;
+    }
+  }
+  return [...found].sort();
+}
+
+/** What is said when something on the branch has the name of what a push writes. */
+const wayProblem = (paths: readonly string[]) =>
+  `Nothing was written. The branch has something else at a path that this push writes to: ${someOf(paths)}. Rename or remove it on the branch. Then try again.`;
+
 /**
  * The tree at `oid` with some files written and some removed, each by its path
  * from the tree's root. Everything else is left exactly as it is: a folder is
@@ -428,11 +481,11 @@ async function replaceAt(
 async function patchTree(
   gitdir: string,
   oid: string | undefined,
-  changes: readonly { segments: string[]; content: string | null }[],
+  changes: readonly TreeChange[],
 ): Promise<string | null> {
   const tree: Entry[] = oid ? (await git.readTree({ fs, gitdir, oid })).tree : [];
   const next = new Map(tree.map((entry) => [entry.path, entry]));
-  const below = new Map<string, { segments: string[]; content: string | null }[]>();
+  const below = new Map<string, TreeChange[]>();
   for (const change of changes) {
     const [first = "", ...rest] = change.segments;
     if (rest.length > 0) {
@@ -449,6 +502,8 @@ async function patchTree(
   }
   for (const [name, inner] of below) {
     const was = next.get(name);
+    // Nothing to remove under what is no folder, which stays.
+    if (was && was.type !== "tree" && inner.every((one) => one.content === null)) continue;
     const subtree = await patchTree(gitdir, was?.type === "tree" ? was.oid : undefined, inner);
     if (subtree) next.set(name, { mode: "040000", path: name, oid: subtree, type: "tree" });
     else next.delete(name);
@@ -1254,15 +1309,16 @@ export async function push(
       const { tree: rootTree } = await git
         .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
         .then((read) => read.commit);
-      const tree = await patchTree(
-        tip.gitdir,
-        rootTree,
-        // A file the branch holds may be removed as git names it; one written is named as a path is.
-        changes.map((change) => ({
-          segments: change.content === null ? change.path.split("/") : segmentsOf(change.path),
-          content: change.content,
-        })),
-      );
+      // A file the branch holds may be removed as git names it; one written is named as a path is.
+      const patches = changes.map((change) => ({
+        segments: change.content === null ? change.path.split("/") : segmentsOf(change.path),
+        content: change.content,
+      }));
+      const blocked = await inTheWay(tip.gitdir, rootTree, patches);
+      if (blocked.length > 0) {
+        return failed(db, workspace, actor, "push", wayProblem(blocked));
+      }
+      const tree = await patchTree(tip.gitdir, rootTree, patches);
       const message = `${options.message ?? "Deploy from the console"}\n\nWorkspace: ${workspace.slug}\n`;
       let commit: string;
       try {
@@ -2013,6 +2069,17 @@ export async function pushRelease(
     const { tree: rootTree } = await git
       .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
       .then((read) => read.commit);
+    const fail = async (problem: string) => {
+      await record(db, workspace, actor, {
+        kind: "push",
+        status: "failed",
+        message: problem,
+        detail: { release: branch, version: options.version },
+      });
+      return { status: "failed" as const, branch, problem };
+    };
+    const blocked = await inTheWay(tip.gitdir, rootTree, changes);
+    if (blocked.length > 0) return fail(wayProblem(blocked));
     let commit: string;
     try {
       commit = await commitAndPush(
@@ -2024,14 +2091,7 @@ export async function pushRelease(
         `Promoted version ${options.version} to ${workspace.slug}\n\nWorkspace: ${workspace.slug}\n`,
       );
     } catch (error) {
-      const problem = remoteProblem(error);
-      await record(db, workspace, actor, {
-        kind: "push",
-        status: "failed",
-        message: problem,
-        detail: { release: branch, version: options.version },
-      });
-      return { status: "failed", branch, problem };
+      return fail(remoteProblem(error));
     }
     await record(db, workspace, actor, {
       kind: "push",
@@ -2082,6 +2142,13 @@ export async function pushTenantAccess(
     const { tree: rootTree } = await git
       .readCommit({ fs, gitdir: tip.gitdir, oid: tip.commit })
       .then((read) => read.commit);
+    // The folder is replaced whole. A file or a symlink with its name is somebody else's.
+    const blocked = await inTheWay(tip.gitdir, rootTree, [
+      { segments: [TENANT_FOLDER, "any"], content: "" },
+    ]);
+    if (blocked.includes(TENANT_FOLDER)) {
+      return { status: "failed", branch, problem: wayProblem([TENANT_FOLDER]) };
+    }
     const tree = await replaceAt(
       tip.gitdir,
       rootTree,

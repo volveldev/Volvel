@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -1846,6 +1846,87 @@ describe("safety", () => {
     commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read the folder again");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
     expect([await there("limit"), await there("other")]).toEqual([200, 404]);
+  });
+
+  test("a push writes over no file, symlink or folder that somebody made by hand (#1209)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const paths = ["way1209/by/file", "way1209/link/file", "way1209/whole"];
+    const saved = await alice.post(`${ws()}/drafts/batch`, {
+      changes: paths.map((path) => ({
+        path,
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: "1" },
+      })),
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    // A file and a symlink with the name of a folder on the way, and a folder with the name of a file.
+    checkout();
+    mkdirSync(join(clone, "platform/way1209"), { recursive: true });
+    symlinkSync("../../src", join(clone, "platform/way1209/link"));
+    const whole = "platform/way1209/whole.variable.yaml";
+    commitHere(
+      { "platform/way1209/by": "Mine.\n", [`${whole}/note.txt`]: "Mine too.\n" },
+      "By hand",
+    );
+    const before = sh(["rev-parse", "vx/dev"], bare());
+    const refused = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(refused.status, JSON.stringify(refused)).toBe("failed");
+    expect(refused.problem).toContain(
+      `Nothing was written. The branch has something else at a path that this push writes to: platform/way1209/by, platform/way1209/link, ${whole}.`,
+    );
+    expect(sh(["rev-parse", "vx/dev"], bare())).toBe(before);
+
+    // Taken away on the branch, the push writes. What else is there by hand stays.
+    commitOnBranch(
+      {
+        "platform/way1209/by": null,
+        "platform/way1209/link": null,
+        [`${whole}/note.txt`]: null,
+        "platform/way1209/other": "Mine as well.\n",
+      },
+      "Out of the way",
+    );
+    const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
+    expect(pushed.status, JSON.stringify(pushed)).toBe("done");
+    expect(sh(["show", `vx/dev:platform/way1209/other`], bare())).toBe("Mine as well.");
+
+    // The release branch and the branch of the tenant's access are kept the same way.
+    const byHand = (branch: string, folder: string) => {
+      const was = sh(["rev-parse", branch], bare());
+      checkout(branch);
+      rmSync(join(clone, folder), { recursive: true });
+      writeFileSync(join(clone, folder), "Mine.\n");
+      sh(["add", "-A"], clone);
+      sh(
+        ["-c", "user.name=Dev", "-c", "user.email=d@acme.example", "commit", "-qm", "Mine"],
+        clone,
+      );
+      sh(["push", "-q", "origin", `work:${branch}`], clone);
+      return () => sh(["update-ref", `refs/heads/${branch}`, was], bare());
+    };
+    // The console's folder itself can be a file, too.
+    for (const folder of ["platform/orders", "platform"]) {
+      const undo = byHand("release/main", folder);
+      expect((await alice.post(`${ws(prod)}/git/release`, {})).body).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining(`this push writes to: ${folder}.`),
+      });
+      expect(sh(["show", `release/main:${folder}`], bare())).toBe("Mine.");
+      undo();
+    }
+    const undoAccess = byHand("vx/access", "tenant");
+    const { pushTenantAccess } = await import("./kernel/git.js");
+    expect(
+      await pushTenantAccess(t.app.kernel, { principal: "system" } as never, tenant, { number: 1 }),
+    ).toMatchObject({
+      status: "failed",
+      problem: expect.stringContaining("this push writes to: tenant."),
+    });
+    expect(sh(["show", "vx/access:tenant"], bare())).toBe("Mine.");
+    undoAccess();
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
   });
 
   test("disconnecting leaves the repository as it is", async () => {
