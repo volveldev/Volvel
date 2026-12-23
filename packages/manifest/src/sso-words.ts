@@ -18,6 +18,7 @@ export const SSO_REFUSAL_REASONS = [
   "not_in_tenant",
   "disabled",
   "runs_instance",
+  "too_many_tries",
 ] as const;
 export type SsoRefusalReason = (typeof SSO_REFUSAL_REASONS)[number];
 
@@ -43,4 +44,6 @@ export const SSO_REFUSAL_WORDS: Record<SsoRefusalReason, string> = {
   disabled: "Your account has been turned off.",
   runs_instance:
     "Your account runs this instance, and this sign-in does not open it. Use your password, or the instance sign-in.",
+  too_many_tries:
+    "Single sign-on was used too many times from your network in one minute. Wait one minute, then try again.",
 };
