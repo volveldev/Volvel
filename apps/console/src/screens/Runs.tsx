@@ -56,7 +56,14 @@ import {
 import { Link, navigate, TEXT_LINK, useUrlState } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { CancelOlder } from "./CancelOlder.tsx";
-import { LogWindowNote, startedBy, TRIGGER, useLiveRun, wholeLogDownload } from "./Execution.tsx";
+import {
+  LogWindowNote,
+  RoundedInputNote,
+  startedBy,
+  TRIGGER,
+  useLiveRun,
+  wholeLogDownload,
+} from "./Execution.tsx";
 import { limitsFact } from "./flow/stepOptionsWords.ts";
 import { RetryOnVersion } from "./RetryOnVersion.tsx";
 import {
@@ -1561,6 +1568,7 @@ export function ScriptRunPanel({
             label: "Input and output",
             content: (
               <div className="flex flex-col gap-3 pt-3">
+                <RoundedInputNote trigger={run.trigger} />
                 <JsonView label="Input" value={run.input} maxHeight="16rem" />
                 {run.status === "succeeded" ? (
                   <ResultView label="Result" value={run.output} maxHeight="16rem" />

@@ -4,6 +4,7 @@ import {
   type Found,
   findRounded,
   foundIn,
+  hasLongRun,
   isChanged,
   newWork,
   numberProblem,
@@ -192,14 +193,18 @@ export const RoundedValues = Type.Array(
 
 const bodies = new WeakMap<IncomingMessage, string>();
 
-/** Keeps the text of each JSON body that the routes of `app` are sent, for `refuseRounded` to read. */
-export function keepBodies(app: FastifyInstance): void {
+/**
+ * Keeps the text of each JSON body that the routes of `app` are sent, for `refuseRounded` and
+ * `roundedInput` to read. With `routes`, only of those, by how their addresses end.
+ */
+export function keepBodies(app: FastifyInstance, routes?: readonly string[]): void {
   const parse = app.getDefaultJsonParser("error", "error");
   app.addContentTypeParser<string>(
     "application/json",
     { parseAs: "string" },
     (request, body, done) => {
-      bodies.set(request.raw, body);
+      const { url = "" } = request.routeOptions;
+      if (!routes || routes.some((route) => url.endsWith(route))) bodies.set(request.raw, body);
       parse(request, body, done);
     },
   );
@@ -229,6 +234,19 @@ const NAMED = 100;
  */
 const roundedInBody = (request: IncomingMessage, wanted: (place: Place) => boolean): Found =>
   findRounded(bodies.get(request) ?? "", { most: NAMED, wanted });
+
+/** The numbers in the `input` of a request's body that reading it changed, by their paths in it. */
+export function roundedInput(request: IncomingMessage): Found {
+  const text = bodies.get(request) ?? "";
+  // Most bodies have no long number, and this is what it costs them to be known.
+  if (!hasLongRun(text)) return { numbers: [] };
+  const found = findRounded(text, { wanted: (place) => place.key(0) === "input" });
+  const inside = "/input".length;
+  return {
+    ...found,
+    numbers: found.numbers.map(({ path, number }) => ({ path: path.slice(inside), number })),
+  };
+}
 
 /** Refuses a body of rows with a number in a `json` column that would be stored as another one. */
 export function refuseRounded(request: IncomingMessage, target: RowTarget, batch: boolean): void {
