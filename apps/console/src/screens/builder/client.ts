@@ -1,5 +1,11 @@
 import type { PageWidget } from "@volvel/manifest";
-import { ActionError, choicesOf, type FilterOptions, WidgetReadError } from "@volvel/screens";
+import {
+  ActionError,
+  choicesOf,
+  type FilterOptions,
+  NoAnswerError,
+  WidgetReadError,
+} from "@volvel/screens";
 import type { ValueFormat } from "@volvel/widgets";
 import { ApiError, api } from "../../api.ts";
 import { askingWords } from "../../kit/WorkerWait.tsx";
@@ -135,6 +141,7 @@ export function pageClient(
           at,
           records: { ...(record ? { this: record } : {}), ...given.records },
           ...(given.inputs ? { inputs: given.inputs } : {}),
+          ...(given.idempotencyKey ? { idempotencyKey: given.idempotencyKey } : {}),
           ...(draft ? { draft: true } : {}),
           // "Today" is the reader's day (D21).
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -142,6 +149,7 @@ export function pageClient(
       } catch (error) {
         // A refusal says what was wrong with what was typed, by field, as the served app's does.
         if (!(error instanceof ApiError)) throw error;
+        if (error.status >= 502 && error.code === "error") throw new NoAnswerError(error);
         const fields: Record<string, string> = {};
         for (const one of error.fields) {
           const name = one.path.replace(/^\/inputs\//, "");
@@ -165,6 +173,7 @@ export function pageClient(
         });
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
+        if (error.status >= 502 && error.code === "error") throw new NoAnswerError(error);
         throw new ActionError(error.message, error.status);
       }
     },

@@ -24,6 +24,7 @@ import {
   columnsStore,
   type FilterOptions,
   helpingPage,
+  NoAnswerError,
   type PageDataClient,
   setFrameSource,
   useAddress,
@@ -57,6 +58,8 @@ function workspaceApi() {
 /** What the server refused, as an error the renderer draws: its words, and what was wrong with what was typed. */
 function refusal(error: unknown): unknown {
   if (!(error instanceof ApiError)) return error;
+  // Every answer of Volvel has a code: this one is of something before it, such as a proxy.
+  if (error.status >= 502 && error.code === "error") return new NoAnswerError(error);
   const fields: Record<string, string> = {};
   for (const one of error.errors) {
     const name = one.path.replace(/^\/inputs\//, "");
@@ -121,6 +124,7 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
             ? { records: given.records }
             : {}),
           ...(given.inputs ? { inputs: given.inputs } : {}),
+          ...(given.idempotencyKey ? { idempotencyKey: given.idempotencyKey } : {}),
           // "Today" is the reader's day (D21).
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         });

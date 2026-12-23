@@ -104,6 +104,7 @@ test("an action that names the record waits until the record is read, and then n
   await waitFor(() =>
     expect(act).toHaveBeenCalledWith("actions", "config/actions/0/action", {
       records: { this: "a" },
+      idempotencyKey: expect.any(String),
     }),
   );
 });

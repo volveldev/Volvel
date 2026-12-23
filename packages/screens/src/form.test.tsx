@@ -936,6 +936,7 @@ describe("a form whose submit asks to confirm", () => {
     expect(call).toHaveBeenCalledWith("form", "config/submit", {
       records: {},
       inputs: { number: "INV-9" },
+      idempotencyKey: expect.any(String),
     });
   });
 

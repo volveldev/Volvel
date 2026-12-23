@@ -224,6 +224,7 @@ describe("confirming an action", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark paid" }));
     await waitFor(() => expect(client.act).toHaveBeenCalledTimes(1));
     expect(client.act).toHaveBeenCalledWith("invoices", "config/rowActions/0/action", {
+      idempotencyKey: expect.any(String),
       records: { event: "a" },
     });
     expect(await screen.findByText("Marked paid.")).toBeTruthy();
@@ -335,6 +336,7 @@ describe("confirming an action", () => {
     fireEvent.click(screen.getByRole("button", { name: "Void" }));
     await waitFor(() => expect(client.act).toHaveBeenCalledTimes(1));
     expect(client.act).toHaveBeenCalledWith("invoices", "config/rowActions/0/action", {
+      idempotencyKey: expect.any(String),
       records: { event: "a" },
       inputs: { reason: "Duplicate" },
     });

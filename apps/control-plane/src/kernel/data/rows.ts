@@ -1369,6 +1369,8 @@ export async function insertRows(
   inputs: unknown[],
   scope: DataScope,
   onNumbers?: OnNumbers,
+  /** The ID of the one row, for a workspace's table. No row comes back when one with it is there. */
+  id?: string,
 ): Promise<Row[]> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1390,7 +1392,7 @@ export async function insertRows(
   // A row written by a person with no owner given becomes theirs.
   if (owner && scope.principalId)
     for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
-  const written = await naming(target, () => writer.insert(db, target, rows));
+  const written = await naming(target, () => writer.insert(db, target, rows, id));
   if (onNumbers) {
     for (const values of rows) {
       for (const [meta, value] of values) {

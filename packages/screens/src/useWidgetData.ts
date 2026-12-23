@@ -1,6 +1,7 @@
 import type { PageWidget } from "@volvel/manifest";
 import type { ColumnFilter, RoundedValue, WidgetData, WidgetState } from "@volvel/widgets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { inWords } from "./press.ts";
 import type { FilterValues, PageDataClient, WireData } from "./types.ts";
 import { isEmpty, toWidgetData } from "./wire.ts";
 
@@ -60,14 +61,6 @@ export const DOWNLOAD_ROWS = 10_000;
 
 /** What a later page that is not rows is: with a part of the rows, nobody would know of the rest. */
 const NO_ROWS = "The next rows did not come. Reload the page and try again.";
-
-/** A dropped connection comes in the browser's own words, such as "Failed to fetch": said plainly. */
-const inWords = (error: unknown): unknown =>
-  error instanceof TypeError
-    ? new Error("The server could not be reached. Check your connection and try again.", {
-        cause: error,
-      })
-    : error;
 
 const sentence = (error: unknown): { forbidden: boolean; message: string } => {
   const status = (error as { status?: unknown } | null)?.status;

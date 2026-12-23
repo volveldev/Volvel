@@ -81,6 +81,8 @@ export interface ActResponse {
   message?: string;
   /** How many scripts and flows it started: what they change comes after the answer. */
   started?: number;
+  /** When an earlier request with the same key did it: only when this one did nothing new. */
+  firstDoneAt?: string;
   /** What could not be started after the data was saved: the data is kept, and it is said. */
   notStarted?: { do: string; path: string }[];
 }
@@ -97,6 +99,14 @@ export class ActionError extends Error {
     this.name = "ActionError";
     this.status = status;
     this.fields = fields;
+  }
+}
+
+/** No answer came from Volvel: what was asked can have been done or not. */
+export class NoAnswerError extends Error {
+  constructor(cause?: unknown) {
+    super("The server could not be reached.", { cause });
+    this.name = "NoAnswerError";
   }
 }
 
@@ -141,7 +151,8 @@ export interface PageDataClient {
   /**
    * Runs an action a widget holds, named by where it is (`on/<event>`,
    * `config/<property>`, `config/<property>/<index>/action`), with the records it
-   * works on and what was asked. Rejects with an `ActionError` when it did not run.
+   * works on and what was asked. Rejects with an `ActionError` when it did not run,
+   * and with a `NoAnswerError` or the browser's own `TypeError` when that is not known.
    * Absent on a host that runs no actions.
    */
   act?(
@@ -150,6 +161,8 @@ export interface PageDataClient {
     given: {
       records?: { this?: string; event?: string; events?: string[] };
       inputs?: Record<string, unknown>;
+      /** Names the press: sent again with it, the action is not run twice. */
+      idempotencyKey?: string;
     },
   ): Promise<ActResponse>;
   /**

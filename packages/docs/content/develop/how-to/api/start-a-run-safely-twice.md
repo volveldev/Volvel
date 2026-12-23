@@ -54,7 +54,18 @@ The key belongs to the script or flow, not to its path. After a rename, the same
 | --- | --- | --- |
 | A webhook (`POST /api/v1/hooks/<token>`) | The `idempotency-key` header, 1 to 200 characters. The key counts for that webhook only. | A repeated delivery answers 202 with the same `runId`. See [Start a run from a webhook](start-a-run-from-a-webhook). |
 | An agent's tool call (MCP) | An `idempotencyKey` argument on each script and flow tool. | A repeated call answers with the first run. See [Connect an agent](connect-an-agent). |
+| An action of an app (`POST $WS/page-actions`) | An `idempotencyKey` in the body: a version 7 UUID in small letters, less than a day old. An app sends one by itself. | The scripts and flows of the action start once. An action that creates a row runs its data steps once, and the answer of a repeat that did nothing new has `firstDoneAt`. |
 | Batch | Not taken. | Each item is done by its own route as it would be alone. See [Act on many runs at once](act-on-many-runs-at-once). |
+
+For an action of an app, the key has these limits:
+
+- The new row takes the time in its ID from the key. If the key's time is more than a day from the server's time, a repeat creates a second row.
+- The records and the inputs are a part of what the key names. The same key with other inputs is a new request.
+- An action that only updates or deletes rows runs its data steps again.
+- If somebody deleted the new row before the repeat, the repeat creates it again.
+- A visitor who is not signed in gets no protection from the key, because Volvel cannot tell two visitors apart.
+
+The answer has `firstDoneAt` only when the repeat did nothing new: it changed no row, and each script and flow of the action had started before. It is the time when the first request did the action. A repeat that does an update again, or starts a flow that did not start the first time, has no `firstDoneAt`. If you want the action a second time, send a new key.
 
 A form's submission is kept by the form's own key. A schedule, a poll and an event start their runs with keys of their own, so the same time or the same event does not start a second run.
 

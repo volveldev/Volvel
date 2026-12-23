@@ -122,10 +122,12 @@ const open = async () => {
 };
 /** The focus goes from the field, as when the person presses another part of the page. */
 const leave = () => settled(() => (document.activeElement as HTMLElement).blur());
+/** An action that changes data goes with a key of its own (#1375). */
+const KEY = expect.any(String);
 const SAVED_IN_A = [
   "detail",
   "config/edit",
-  { records: { this: "a" }, inputs: { notes: "typed for a" } },
+  { idempotencyKey: KEY, records: { this: "a" }, inputs: { notes: "typed for a" } },
 ];
 
 test("a field left by choosing another row is saved in the record it was typed for, never in the other", async () => {
@@ -177,7 +179,10 @@ test("while the next record is read slowly, its actions wait, and what is typed 
   await waitFor(() => expect(paid().disabled).toBe(false));
   fireEvent.click(paid());
   await waitFor(() => expect(act).toHaveBeenCalledTimes(2));
-  expect((act.mock.calls as unknown[][])[1]?.[2]).toEqual({ records: { event: "b" } });
+  expect((act.mock.calls as unknown[][])[1]?.[2]).toEqual({
+    records: { event: "b" },
+    idempotencyKey: KEY,
+  });
 });
 
 test("a save under way while another row is chosen stays with its record, and says so when it fails", async () => {
@@ -422,7 +427,11 @@ test("a year that is half typed is not a date, and an empty field is saved as em
   fireEvent.keyDown(box(), { key: "Enter" });
   await waitFor(() =>
     expect(act.mock.calls).toEqual([
-      ["detail", "config/edit", { records: { this: "a" }, inputs: { notes: null } }],
+      [
+        "detail",
+        "config/edit",
+        { idempotencyKey: KEY, records: { this: "a" }, inputs: { notes: null } },
+      ],
     ]),
   );
 });
@@ -520,7 +529,11 @@ test("a list of choices is left by a press on an empty part of the page, not by 
   press(document.body);
   await waitFor(() =>
     expect(act.mock.calls).toEqual([
-      ["detail", "config/edit", { records: { this: "a" }, inputs: { notes: ["x", "y"] } }],
+      [
+        "detail",
+        "config/edit",
+        { idempotencyKey: KEY, records: { this: "a" }, inputs: { notes: ["x", "y"] } },
+      ],
     ]),
   );
 });
@@ -558,6 +571,7 @@ test("a press that is never let go (a context menu takes it) loses nothing that 
   await screen.findByText("about b");
   await waitFor(() => expect(act).toHaveBeenCalledTimes(3));
   expect((act.mock.calls as unknown[][])[2]?.[2]).toEqual({
+    idempotencyKey: KEY,
     records: { this: "a" },
     inputs: { notes: "typed later" },
   });

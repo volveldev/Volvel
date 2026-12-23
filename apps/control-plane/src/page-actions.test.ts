@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newId, sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { type Client, putSeen, startTestApp, type TestApp } from "./testing.js";
@@ -128,6 +129,62 @@ const recordWidgets = [
   button("attach", 11, {
     confirm: { title: "Attach", ask: [{ name: "file", label: "File", type: "text" }] },
     steps: [{ do: "update", record: "this", set: { doc: { asked: "file" } } }],
+  }),
+  // Changes the record, makes one with a value that no two may have, and starts a flow.
+  button("copy", 12, {
+    confirm: { title: "Copy", ask: [{ name: "ref", label: "Ref", type: "text" }] },
+    when: [open],
+    steps: [
+      { do: "update", record: "this", set: { status: { value: "paid" } } },
+      {
+        do: "create",
+        table: "invoices",
+        set: {
+          number: { record: "number" },
+          team: { value: "finance" },
+          ref: { asked: "ref" },
+        },
+      },
+      { do: "flow", path: "flows/ping", input: { number: { record: "number" } } },
+    ],
+  }),
+  button("replace", 13, {
+    steps: [
+      { do: "create", table: "invoices", set: { number: { record: "number" } } },
+      { do: "flow", path: "flows/ping", input: { number: { record: "number" } } },
+      { do: "delete", record: "this" },
+    ],
+  }),
+  // Everything after the delete needs what the record had.
+  button("archive", 14, {
+    steps: [
+      { do: "delete", record: "this" },
+      {
+        do: "create",
+        table: "invoices",
+        set: { number: { record: "number" }, team: { value: "finance" } },
+      },
+      { do: "flow", path: "flows/ping", input: { why: { record: "number" } } },
+      { do: "script", path: "strict-script", input: { why: { record: "number" } } },
+    ],
+  }),
+  button("discard", 15, {
+    steps: [
+      { do: "delete", record: "this" },
+      { do: "flow", path: "flows/ping", input: { number: { record: "number" } } },
+    ],
+  }),
+  button("mark", 16, {
+    steps: [
+      { do: "update", record: "this", set: { note: { value: "marked" } } },
+      { do: "flow", path: "flows/ping", input: { number: { record: "number" } } },
+    ],
+  }),
+  button("two", 17, {
+    steps: [
+      { do: "flow", path: "flows/ping", input: { number: { record: "number" } } },
+      { do: "flow", path: "flows/second", input: { why: { record: "number" } } },
+    ],
   }),
   button("stamp", 7, {
     steps: [{ do: "update", record: "this", set: { paid_on: { now: true } } }],
@@ -278,6 +335,7 @@ function bundle(): Bundle {
           paid_by: { type: "text" },
           note: { type: "text" },
           doc: { type: "file" },
+          ref: { type: "text", unique: true },
         },
         // The end users only read, and only their own group's rows.
         policy: {
@@ -286,6 +344,10 @@ function bundle(): Bundle {
         },
       }),
       manifest("flow", "flows/ping", {
+        nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
+        edges: [],
+      }),
+      manifest("flow", "flows/second", {
         nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
         edges: [],
       }),
@@ -733,9 +795,220 @@ describe("a form makes a row", () => {
     expect(stray.status).toBe(400);
     expect(stray.body.errors).toEqual([{ path: "/inputs/status", message: "is not asked for" }]);
     const rows = await alice.get(
-      `${ws()}/rows/invoices?filter=${encodeURIComponent(JSON.stringify([{ column: "number", op: "eq", value: "INV-F2" }]))}`,
+      `${ws()}/rows/invoices?filter=${encodeURIComponent(JSON.stringify({ column: "number", op: "eq", value: "INV-F2" }))}`,
     );
-    expect(rows.body.items ?? []).toEqual([]);
+    expect(rows.body.items).toEqual([]);
+  });
+});
+
+describe("the same press sent again with its key, as when no answer came (#1375)", () => {
+  const add = (who: Who, inputs: object, idempotencyKey?: string) =>
+    act(who, { page: "add", widget: "newform", at: "config/submit", inputs, idempotencyKey });
+  const numbered = async (number: string): Promise<Any[]> =>
+    (
+      await alice.get(
+        `${ws()}/rows/invoices?filter=${encodeURIComponent(JSON.stringify({ column: "number", op: "eq", value: number }))}`,
+      )
+    ).body.items;
+  const flowsOf = async (number: string) =>
+    (await t.db.selectFrom("flow_run").select(["id", "input"]).execute()).filter(
+      (run) => (run.input as Any)?.number === number,
+    );
+  const auditOf = async (action: string, id: string) =>
+    (await alice.get(`/tenants/${tenant}/audit?action=${action}`)).body.items.filter(
+      (one: Any) => one.targetId === id,
+    );
+
+  /** What a repeat answers: the same, and when the first was done. */
+  const repeatOf = (first: { body: Any }) => ({
+    ...first.body,
+    firstDoneAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+  });
+
+  test("a form makes one row, and the answer of the second says when it was made", async () => {
+    const before = Date.now();
+    const key = newId();
+    const first = await add(ivy, { number: "ONCE-1", team: "finance" }, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const again = await add(ivy, { number: "ONCE-1", team: "finance" }, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(repeatOf(first));
+    expect(await numbered("ONCE-1")).toHaveLength(1);
+    expect(first.body.firstDoneAt).toBeUndefined();
+    const at = new Date(again.body.firstDoneAt).getTime();
+    expect(Math.abs(at - before)).toBeLessThan(60_000);
+    // Rows are in the order of their IDs: this one is where the time of its key puts it.
+    expect(first.body.made.id.slice(0, 13)).toBe(key.slice(0, 13));
+  });
+
+  test("two at one moment make one row", async () => {
+    const key = newId();
+    const both = await Promise.all(
+      [1, 2, 3].map(() => add(ivy, { number: "ONCE-2", team: "finance" }, key)),
+    );
+    expect(both.map((one) => one.status)).toEqual([200, 200, 200]);
+    expect(new Set(both.map((one) => one.body.made.id)).size).toBe(1);
+    expect(await numbered("ONCE-2")).toHaveLength(1);
+  });
+
+  test("another key, other values, or another person is another press", async () => {
+    const key = newId();
+    const sent = { number: "ONCE-3", team: "finance" };
+    const made = [
+      await add(ivy, sent, key),
+      await add(jon, sent, key),
+      await add(ivy, { ...sent, total: 3 }, key),
+      await add(ivy, sent, newId()),
+      await add(ivy, sent),
+      await add(ivy, sent),
+    ];
+    expect(made.map((one) => one.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(new Set(made.map((one) => one.body.made.id)).size).toBe(6);
+  });
+
+  test("what the action changed is not changed again, and its flow is started once", async () => {
+    const id = await invoice({ number: "ONCE-4" });
+    const more = { inputs: { ref: "once-4" }, idempotencyKey: newId() };
+    const first = await press(ivy, "copy", id, more);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toMatchObject({ made: { table: "invoices" }, started: 1 });
+    // Someone opens it again before the second press comes. Its condition would hold once more.
+    await alice.patch(`${ws()}/row/${id}/invoices`, { status: "open" });
+    const again = await press(ivy, "copy", id, more);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(repeatOf(first));
+    expect((await rowOf(id)).status).toBe("open");
+    expect(await auditOf("page_action.update", id)).toHaveLength(1);
+    expect(await numbered("ONCE-4")).toHaveLength(2);
+    expect(await flowsOf("ONCE-4")).toHaveLength(1);
+  });
+
+  test("a condition that the action itself made false does not refuse the second", async () => {
+    const id = await invoice({ number: "ONCE-5" });
+    const more = { inputs: { ref: "once-5" }, idempotencyKey: newId() };
+    const first = await press(ivy, "copy", id, more);
+    expect((await press(ivy, "copy", id, more)).body).toEqual(repeatOf(first));
+    // A new press is held to it, as ever.
+    const other = await press(ivy, "copy", id, { inputs: { ref: "x" }, idempotencyKey: newId() });
+    expect(other.status).toBe(403);
+  });
+
+  test("a record that the action deleted does not refuse the second", async () => {
+    const id = await invoice({ number: "ONCE-6" });
+    const more = { idempotencyKey: newId() };
+    const first = await press(ivy, "replace", id, more);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const again = await press(ivy, "replace", id, more);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(repeatOf(first));
+    expect(await numbered("ONCE-6")).toHaveLength(1);
+    expect(await flowsOf("ONCE-6")).toHaveLength(1);
+  });
+
+  test("the steps after a delete have what the record had, with a key and without", async () => {
+    for (const [number, idempotencyKey] of [
+      ["GONE-1", newId()],
+      ["GONE-2", undefined],
+    ] as const) {
+      const moved = await press(ivy, "archive", await invoice({ number }), { idempotencyKey });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(moved.body).toMatchObject({ made: { table: "invoices" }, started: 2 });
+      expect(moved.body.notStarted).toBeUndefined();
+      expect(await numbered(number)).toHaveLength(1);
+      const inputs = [
+        ...(await t.db.selectFrom("flow_run").select("input").execute()),
+        ...(await t.db.selectFrom("run").select("input").execute()),
+      ].filter((run) => (run.input as Any)?.why === number);
+      expect(inputs).toHaveLength(2);
+      const discarded = await press(ivy, "discard", moved.body.made.id, { idempotencyKey });
+      expect(discarded.body).toMatchObject({ started: 1 });
+      expect(discarded.body.notStarted).toBeUndefined();
+      expect(await flowsOf(number)).toHaveLength(1);
+    }
+  });
+
+  test("a value that another row has is refused as ever, with a key and without", async () => {
+    await invoice({ number: "ONCE-7", ref: "taken" });
+    const id = await invoice({ number: "ONCE-7" });
+    for (const idempotencyKey of [newId(), undefined]) {
+      const refused = await press(ivy, "copy", id, { inputs: { ref: "taken" }, idempotencyKey });
+      expect(refused.status).toBe(400);
+      expect(refused.body.errors).toEqual([
+        { path: "/inputs/ref", message: "Another row already has this value." },
+      ]);
+    }
+    expect((await rowOf(id)).status).toBe("open");
+    expect(await numbered("ONCE-7")).toHaveLength(2);
+  });
+
+  test("a flow that did not start after the data was saved is started by the second", async () => {
+    const id = await invoice({ number: "ONCE-8" });
+    const more = { inputs: { ref: "once-8" }, idempotencyKey: newId() };
+    await sql`create function no_start() returns trigger language plpgsql as
+      $$ begin raise exception 'stopped here'; end $$`.execute(t.db);
+    await sql`create trigger no_start before insert on flow_run
+      for each row execute function no_start()`.execute(t.db);
+    let first: Any;
+    try {
+      first = await press(ivy, "copy", id, more);
+    } finally {
+      await sql`drop trigger no_start on flow_run`.execute(t.db);
+      await sql`drop function no_start()`.execute(t.db);
+    }
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.notStarted).toEqual([{ do: "flow", path: "flows/ping" }]);
+    expect(await flowsOf("ONCE-8")).toHaveLength(0);
+    const again = await press(ivy, "copy", id, more);
+    expect(again.body).toMatchObject({ made: first.body.made, started: 1 });
+    expect(again.body.notStarted).toBeUndefined();
+    // It started the flow, so it is not said that all was done before.
+    expect(again.body.firstDoneAt).toBeUndefined();
+    expect(await numbered("ONCE-8")).toHaveLength(2);
+    expect(await flowsOf("ONCE-8")).toHaveLength(1);
+  });
+
+  test("an action that only starts a flow starts it once", async () => {
+    const id = await invoice({ number: "ONCE-9" });
+    const more = { inputs: { why: "late" }, idempotencyKey: newId() };
+    const first = await press(ivy, "kick", id, more);
+    expect((await press(ivy, "kick", id, more)).body).toEqual(repeatOf(first));
+    expect(await flowsOf("ONCE-9")).toHaveLength(1);
+  });
+
+  test("an update that is done again is not called done before", async () => {
+    const id = await invoice({ number: "ONCE-11" });
+    const more = { idempotencyKey: newId() };
+    const first = await press(ivy, "mark", id, more);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    await alice.patch(`${ws()}/row/${id}/invoices`, { note: "by alice" });
+    expect((await press(ivy, "mark", id, more)).body).toEqual(first.body);
+    expect((await rowOf(id)).note).toBe("marked");
+    expect(await flowsOf("ONCE-11")).toHaveLength(1);
+  });
+
+  test("of two flows, one that starts only now is not called done before", async () => {
+    const id = await invoice({ number: "ONCE-12" });
+    const more = { idempotencyKey: newId() };
+    const first = await press(ivy, "two", id, more);
+    expect(first.body).toMatchObject({ started: 2 });
+    expect((await press(ivy, "two", id, more)).body).toEqual(repeatOf(first));
+    // As if the second flow had not started the first time.
+    const runs = await t.db.selectFrom("flow_run").select(["id", "input"]).execute();
+    const run = runs.find((one) => (one.input as Any)?.why === "ONCE-12");
+    await t.db
+      .updateTable("flow_run")
+      .set({ idempotency_key: `was-${id}` })
+      .where("id", "=", run?.id as string)
+      .execute();
+    expect((await press(ivy, "two", id, more)).body).toEqual(first.body);
+  });
+
+  test("a key that is not a version 7 UUID is refused, and one from a wrong clock saves", async () => {
+    const sent = { number: "ONCE-10", team: "finance" };
+    expect((await add(ivy, sent, "b9a3c1de-0f5b-4c1e-9d3f-2a7c5e8f1b60")).status).toBe(400);
+    const saved = await add(ivy, sent, "00000000-0000-7000-8000-000000000001");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.made.id.startsWith("00000000")).toBe(false);
   });
 });
 
