@@ -334,12 +334,12 @@ export async function endLeftModelRuns(kernel: Kernel, now = new Date()): Promis
       )
     order by m.id limit 100
   `.execute(kernel.db);
-  for (const one of left.rows) {
+  const end = async (one: (typeof left.rows)[number]) => {
     kernel.log.warn({ modelRun: one.model_run_id }, "a model run was left behind by its work");
     if (one.task_id) {
       const { endLeftExtract } = await import("./data/extract-run.js");
       await endLeftExtract(kernel, one.model_run_id, one.task_id);
-      continue;
+      return;
     }
     const run = one.run_id
       ? await kernel.db
@@ -352,13 +352,22 @@ export async function endLeftModelRuns(kernel: Kernel, now = new Date()): Promis
       const { endLandedModelRun } = await import("./pipelines.js");
       const failure = codeFailure({ message: LOST_RUN });
       await endLandedModelRun(kernel, one.model_run_id, "failed", failure);
-      continue;
+      return;
     }
     await afterModelWork(
       kernel,
       run,
       run.status as "succeeded" | "failed" | "cancelled",
       (run.error as RunFailure | null) ?? undefined,
+    );
+  };
+  for (const one of left.rows) {
+    // One whose database does not answer is tried again in a minute, and keeps no other waiting.
+    await end(one).catch((error) =>
+      kernel.log.error(
+        { err: error, modelRun: one.model_run_id },
+        "a model run could not be ended",
+      ),
     );
   }
   return left.rows.length;

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { httpLanding, landRows, Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -451,36 +452,50 @@ describe("before any worker runs", () => {
     }
   });
 
+  // As a control plane that stops leaves them: the run's end is stored, and nothing after it.
+  const leave = async (
+    path: string,
+    status: "succeeded" | "failed",
+    options: { message?: string; ago?: number } = {},
+  ) => {
+    const asked = await start({ model: path });
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const { body } = await asWorker("POST", "/claim", {
+      workerId: "0190a0b0-0000-7000-8000-000000000001",
+      waitSeconds: 0,
+      kinds: ["run"],
+    });
+    const { runId, script } = body.job;
+    expect(script.path).toBe(path);
+    const run = await t.db
+      .updateTable("run")
+      .set({
+        status,
+        finished_at: new Date(Date.now() - (options.ago ?? 120_000)),
+        error: options.message ? JSON.stringify({ message: options.message }) : null,
+      })
+      .where("id", "=", runId)
+      .returning(["queue_job_id", "workspace_id", "model_run_id"])
+      .executeTakeFirstOrThrow();
+    await t.kernel.queue.complete(queueName(run.workspace_id), run.queue_job_id as string);
+    return { id: asked.id as string, runId, modelRunId: run.model_run_id as string };
+  };
+  const inBackground = async (ids: string[]) => {
+    const background = startBackground(t.kernel, undefined, 50);
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        const ends = await Promise.all(ids.map((id) => pipelineRun(id)));
+        if (ends.every((one) => one.pipelineRun.finishedAt)) return ends;
+        await sleep(100);
+      }
+      throw new Error("The model runs are still under way.");
+    } finally {
+      await background.stop();
+    }
+  };
+
   test("a model run that the end of its code did not end is ended by the background, in the run's words; others are left", async () => {
-    // As a control plane that stops leaves them: the run's end is stored, and nothing after it.
-    const leave = async (
-      path: string,
-      status: "succeeded" | "failed",
-      options: { message?: string; ago?: number } = {},
-    ) => {
-      const asked = await start({ model: path });
-      await runModelJobs(t.kernel);
-      await settleModelJobs(t.kernel);
-      const { body } = await asWorker("POST", "/claim", {
-        workerId: "0190a0b0-0000-7000-8000-000000000001",
-        waitSeconds: 0,
-        kinds: ["run"],
-      });
-      const { runId, script } = body.job;
-      expect(script.path).toBe(path);
-      const run = await t.db
-        .updateTable("run")
-        .set({
-          status,
-          finished_at: new Date(Date.now() - (options.ago ?? 120_000)),
-          error: options.message ? JSON.stringify({ message: options.message }) : null,
-        })
-        .where("id", "=", runId)
-        .returning(["queue_job_id", "workspace_id", "model_run_id"])
-        .executeTakeFirstOrThrow();
-      await t.kernel.queue.complete(queueName(run.workspace_id), run.queue_job_id as string);
-      return { id: asked.id as string, runId, modelRunId: run.model_run_id as string };
-    };
     const failed = await leave("shop/feed", "failed", { message: "the feed is down" });
     const silent = await leave("shop/broken", "succeeded");
     const lost = await leave("shop/mismatch", "failed", {
@@ -497,19 +512,6 @@ describe("before any worker runs", () => {
       .execute();
     const recent = await leave("shop/stray", "failed", { message: "Just now.", ago: 0 });
 
-    const inBackground = async (ids: string[]) => {
-      const background = startBackground(t.kernel, undefined, 50);
-      try {
-        for (let i = 0; i < 100; i += 1) {
-          const ends = await Promise.all(ids.map((id) => pipelineRun(id)));
-          if (ends.every((one) => one.pipelineRun.finishedAt)) return ends;
-          await sleep(100);
-        }
-        throw new Error("The model runs are still under way.");
-      } finally {
-        await background.stop();
-      }
-    };
     const errorOf = (run: { modelRuns: Any[] }) => run.modelRuns[0].error;
     const ends = await inBackground([failed.id, silent.id, lost.id, gone.id]);
     expect(ends.map((one) => one.pipelineRun.status)).toEqual(Array(4).fill("failed"));
@@ -545,6 +547,24 @@ describe("before any worker runs", () => {
     await settleModelJobs(t.kernel);
     expect((await pipelineRun(again.id)).modelRuns[0].status).toBe("queued");
     await alice.post(`${ws()}/pipeline-runs/${again.id}/cancel`, {});
+  }, 60_000);
+
+  test("one that cannot be ended now does not keep the others under way", async () => {
+    const stuck = await leave("shop/feed", "failed", { message: "the feed is down" });
+    const other = await leave("shop/broken", "failed", { message: "the other is down" });
+    // The oldest is looked at first. Its end is refused, as when its database is away.
+    await sql`create function refuse_end() returns trigger language plpgsql as
+      $$ begin raise exception 'no answer'; end $$`.execute(t.db);
+    await sql`create trigger refuse_end before update on model_run for each row
+      when (old.id = ${sql.lit(stuck.modelRunId)}) execute function refuse_end()`.execute(t.db);
+    try {
+      await inBackground([other.id]);
+      expect((await pipelineRun(stuck.id)).modelRuns[0].status).toBe("running");
+    } finally {
+      await sql`drop trigger refuse_end on model_run`.execute(t.db);
+      await sql`drop function refuse_end()`.execute(t.db);
+    }
+    await inBackground([stuck.id]);
   }, 60_000);
 });
 
