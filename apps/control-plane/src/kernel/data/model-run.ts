@@ -1818,7 +1818,10 @@ async function write(
       const inserted = history ? history.opened : (root["Tuples Inserted"] ?? given);
       const updated = history
         ? history.touched
-        : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
+        : // With every column in the key there is nothing to update: `do nothing` met its rows.
+          plan.columns.length === plan.key.length
+          ? 0
+          : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
       const byPhysical = new Map<string, number>();
       scanned(root, byPhysical);
       const read: Record<string, number> = {};

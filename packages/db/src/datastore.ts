@@ -6,6 +6,7 @@ import copyStreams from "pg-copy-streams";
 import { surviveLostConnections } from "./lost-connection.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
+import { inUtc } from "./utc.js";
 
 /**
  * Where tenants' custom tables live: the platform database, or a dedicated
@@ -320,6 +321,7 @@ function pool(
     maxLifetimeSeconds: 60,
     connectionTimeoutMillis: 5_000,
     application_name: name,
+    ...inUtc,
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
