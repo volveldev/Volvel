@@ -287,7 +287,7 @@ describe("tenant import", () => {
     await writeFile(file(), ARCHIVE);
   });
 
-  test("waits for an import that takes longer than Node's fetch waits, and gives its report (#1153)", async () => {
+  test("waits for an import that takes longer than Node's fetch waits, and gives its report", async () => {
     // The limit is 5 minutes. Here it is made short, for every fetch of this process.
     const all = globalThis as unknown as Record<symbol, Dispatcher>;
     await fetch(url).then((res) => res.text());

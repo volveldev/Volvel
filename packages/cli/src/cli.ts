@@ -143,7 +143,7 @@ export interface RequestOptions {
   /** For one that changes something: how to see whether it was done, when no answer came. */
   look?: string;
   signal?: AbortSignal;
-  /** A POST with no body that is waited for while the connection holds: Node's fetch ends it after 5 minutes (#1153). */
+  /** A POST with no body that is waited for while the connection holds: Node's fetch ends it after 5 minutes. */
   long?: true;
 }
 
