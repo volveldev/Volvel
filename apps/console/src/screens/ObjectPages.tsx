@@ -20,7 +20,7 @@ import { SecretField } from "../kit/SecretField.tsx";
 import { Mono, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { RemoveButton, when } from "../ListScreen.tsx";
-import { Link, navigate, TEXT_LINK, useUrlParam } from "../router.tsx";
+import { Link, navigate, TEXT_LINK, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { CODE_KINDS, RecentRuns, type ScriptBody } from "./Authoring.tsx";
 import { useCodeChoices } from "./CodeSettings.tsx";
 import { CONNECTOR_NAMES, type ConnectionRow, ConnectionWizard } from "./ConnectionWizard.tsx";
@@ -280,6 +280,7 @@ function ReplaceSecret({
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const mayReplace = useMay(root, "secret:write")("secret:write");
+  useNavigationGuard(value !== "", `The new value of ${secret.name} is not saved.`);
   if (!mayReplace) {
     return (
       <p className="m-0 max-w-xl text-ink-muted">
