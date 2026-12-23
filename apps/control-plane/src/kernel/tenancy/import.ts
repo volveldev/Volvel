@@ -24,6 +24,7 @@ import { upgradeBundle } from "../execution/bundles.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
+import { expectObjects, keepObjects, removeUnkept, takeBackObjects } from "../object-removal.js";
 import { markCopied } from "../pipelines.js";
 import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
 import {
@@ -33,7 +34,6 @@ import {
   isWholeRow,
   manifestText,
 } from "./export.js";
-import { removeStored } from "./remove.js";
 import { CLOSED_ON_IMPORT, OF_A_MEMBER, OWNED_TABLES } from "./tables.js";
 import { type TarIndexEntry, tarChunks, tarIndex, tarLines, tarRead } from "./tar.js";
 
@@ -548,6 +548,12 @@ export async function inspectImport(
   }
 }
 
+/** Files that the import stored were removed before it ended, such as when it took a day. */
+const filesWent = () =>
+  conflict(
+    "Files of this tenant were removed while it was imported, so nothing was imported. Import the file again.",
+  );
+
 /**
  * A tenant deleted while its database did not answer leaves its schemas there, and its rows in the
  * catalog of tables. Whoever runs that database drops the schemas. The catalog rows of a schema that
@@ -618,6 +624,10 @@ function validBundle(kernel: Kernel, bytes: Buffer, digest: string): boolean {
   );
 }
 
+/**
+ * Brings an exported tenant into this instance as a new tenant. Either all of
+ * it arrives or none of it does.
+ */
 export async function importTenant(
   kernel: Kernel,
   actor: Actor,
@@ -1340,6 +1350,19 @@ export async function importTenant(
           throw refuse(`The export is refused: a row names the object ${key}, which is not in it.`);
         }
       }
+      // Every file is this tenant's own, by the checks above. A tenant that was deleted here may
+      // come back under the keys it had, and another import of it may have failed just now: files
+      // of it that are still to be removed are taken back before the store is asked.
+      // One that lost its connection can be writing its entries down at this moment: they are
+      // waited for, because only then they can be taken back.
+      const turn = sql`select pg_advisory_xact_lock(hashtext(${`import-files:${tenantId}`}))`;
+      await kernel.db.transaction().execute((own) => turn.execute(own));
+      const taken = await takeBackObjects(trx, [...offered]);
+      if (!taken) {
+        throw conflict(
+          "Files of this tenant are being removed at this moment, so nothing was imported. Try again in a few minutes.",
+        );
+      }
       // One object at a time is in memory: first every object is checked against what is stored
       // here, then the new ones are read again and written. Nothing is written until all agree.
       const fresh: TarIndexEntry[] = [];
@@ -1351,18 +1374,31 @@ export async function importTenant(
         if (digest !== undefined && !validBundle(kernel, await tarRead(file, entry), digest)) {
           throw refuse(`The export is refused: the bundle ${key} is not a valid bundle.`);
         }
-        const stored = await kernel.storage.get(key).catch(() => null);
-        if (stored === null) fresh.push(entry);
-        else if (!stored.equals(await tarRead(file, entry))) {
+        const stored = await kernel.storage.find(key);
+        if (stored === undefined) {
+          fresh.push(entry);
+        } else if (!stored.equals(await tarRead(file, entry))) {
           throw refuse(
             `The export is refused: the object ${key} is already stored here with other content.`,
           );
         }
       }
       const objects = incoming.length;
+      written.push(...fresh.map((entry) => entry.path.slice("objects/".length)));
+      // Written down before they are stored: when Volvel stops part way, they are removed later.
+      // One that was taken back needs no new entry: its old one is there again if this rolls back.
+      const expected = written.filter((key) => !taken.has(key));
+      if (expected.length > 0) {
+        await kernel.db.transaction().execute(async (own) => {
+          await turn.execute(own);
+          await expectObjects(own, expected);
+          // Fails when the import lost its connection. Then another import of this tenant can have
+          // brought these files in already, and nothing may be written down about them.
+          await sql`select 1`.execute(trx);
+        });
+      }
       for (const entry of fresh) {
         const key = entry.path.slice("objects/".length);
-        written.push(key);
         await kernel.storage.put(key, await tarRead(file, entry), "application/octet-stream");
       }
 
@@ -1453,6 +1489,9 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
+      // From this commit on, rows name these files.
+      if ((await keepObjects(trx, expected)).size < expected.length) throw filesWent();
+
       const result: ImportReport = {
         tenant: { id: tenantId, slug, name: manifest.tenant.name, dataLocation: location },
         counts,
@@ -1501,8 +1540,9 @@ export async function importTenant(
     kernel.data.forgetTenant(tenantId);
     return report;
   } catch (error) {
-    // Nothing was committed, so what reached the object store belongs to nothing.
-    await removeStored(kernel, written);
+    // What reached the object store belongs to nothing, unless the commit went through and what
+    // came after it failed. Then the files have no entry any more, and stay.
+    await removeUnkept(kernel, written);
     throw error;
   } finally {
     await file.close();
