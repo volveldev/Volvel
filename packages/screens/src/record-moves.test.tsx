@@ -18,7 +18,13 @@ import { corePack } from "@volvel/widgets-core/views";
 import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { PageView, type PageViewProps } from "./PageView.tsx";
-import { type FilterValues, type PageDataClient, viewRegistry, type WireData } from "./types.ts";
+import {
+  ActionError,
+  type FilterValues,
+  type PageDataClient,
+  viewRegistry,
+  type WireData,
+} from "./types.ts";
 
 afterEach(() => {
   cleanup();
@@ -285,6 +291,52 @@ describe.each([
     ).toHaveLength(1);
     expect(all.act).toHaveBeenCalledTimes(1);
   });
+});
+
+test.each([
+  [
+    "one field",
+    ["notes"],
+    { "/inputs/notes": "Another row already has this value." },
+    'Notes of INV-A was not saved. Another row already has this value. You typed "typed for a".',
+  ],
+  [
+    "one field of two that were sent",
+    ["number", "notes"],
+    { "/inputs/notes": "Another row already has this value." },
+    'What you typed for INV-A was not saved. Notes: Another row already has this value. You typed "typed for a".',
+  ],
+  [
+    "two fields",
+    ["number", "notes"],
+    { "/inputs/number": "This is too short.", "/inputs/notes": "This is too long." },
+    'What you typed for INV-A was not saved. Number: This is too short. You typed "I". Notes: This is too long. You typed "typed for a".',
+  ],
+])("a form refused after it was left names %s, and why", async (_name, typed, fields, words) => {
+  const all = await typedForA({
+    ...EDITS,
+    config: { ...EDITS.config, fields: [{ column: "number" }, { column: "notes" }] },
+  } as unknown as PageWidget);
+  const box = (name: RegExp) => screen.getByRole("textbox", { name }) as HTMLInputElement;
+  await waitFor(() => expect(box(/Notes/).value).toBe("about a"));
+  if (typed.includes("number")) fireEvent.change(box(/Number/), { target: { value: "I" } });
+  fireEvent.change(box(/Notes/), { target: { value: "typed for a" } });
+  let refuse: () => void = () => undefined;
+  all.act.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        refuse = () =>
+          reject(new ActionError("Some of what was typed needs another look.", 422, fields));
+      }),
+  );
+  fireEvent.submit(box(/Notes/).closest("form") as HTMLFormElement);
+  await waitFor(() => expect(all.act).toHaveBeenCalledTimes(1));
+  choose("INV-B");
+  await waitFor(() => expect(all.waiting.length).toBe(3));
+  all.waiting[2]?.answer(recordWire("b"));
+  await waitFor(() => expect(box(/Notes/).value).toBe("about b"));
+  refuse();
+  expect(await screen.findAllByText(words)).toHaveLength(1);
 });
 
 test("a form refused twice at once with the same words, and seen, does not say it again as it is left", async () => {

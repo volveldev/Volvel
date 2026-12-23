@@ -21,7 +21,7 @@ import {
   withItsBreaks,
 } from "@volvel/ui";
 import type { ColumnInfo, RecordData, WidgetViewProps } from "@volvel/widgets";
-import { moneyFormatOf, mustGive } from "@volvel/widgets";
+import { moneyFormatOf, moneyText, mustGive } from "@volvel/widgets";
 import {
   exactJson,
   heldProblem,
@@ -405,8 +405,7 @@ function FormBody({
   const here = useRef(true);
   // Why the save was refused, until the form has drawn it.
   const undrawn = useRef<string>(undefined);
-  const sayGone = (why: string) =>
-    toast?.danger(`What you typed for ${about} was not saved. ${why}`);
+  const sayGone = (words: string) => toast?.danger(words);
   const goes = useRef(sayGone);
   goes.current = sayGone;
   // As the form goes from the page, not after. A refusal that came at once with the next record was
@@ -599,13 +598,51 @@ function FormBody({
     return found;
   };
 
-  const refuse = (why: string) => {
+  const notSaved = `What you typed for ${about} was not saved.`;
+  /** Says why the save was refused: on the form, or in a message (`gone`) when the form has left. */
+  const refuse = (why: string, gone = `${notSaved} ${why}`) => {
     if (!here.current) {
-      sayGone(why);
+      sayGone(gone);
       return;
     }
-    undrawn.current = why;
+    undrawn.current = gone;
     setFailure({ why });
+  };
+  /** What was sent for a field, for a message, when it is short enough to say. */
+  const wrote = (name: string, sent: unknown) => {
+    const column = byName.get(name) as FormColumn;
+    const kind = kindOf(column);
+    const words =
+      kind === "money" && typeof sent === "number"
+        ? moneyText(sent, moneyOf(column))
+        : kind === "enum"
+          ? (offeredFor(column, undefined).find((one) => one.value === sent)?.label ?? "")
+          : typeof sent === "number" || kind === "text" || kind === "longtext" || kind === "date"
+            ? String(sent ?? "")
+            : "";
+    return words === "" || words.length > 40 || /[\r\n]/.test(words)
+      ? ""
+      : ` You typed "${words}".`;
+  };
+  /** The message for a form that has left the page: which fields were wrong, and why. */
+  const goneWords = (wrong: Record<string, string>, sent: Values) => {
+    const named = fields.filter(({ column }) => wrong[column] !== undefined);
+    const said = named.slice(0, 3).map((field) => {
+      const name = field.column;
+      return { label: info(field).label, rest: `${wrong[name]}${wrote(name, sent[name])}` };
+    });
+    const [first] = said;
+    if (!first) return undefined;
+    // Nothing else was sent: it is said as record details says it.
+    if (Object.keys(sent).length === 1) {
+      return `${first.label} of ${about} was not saved. ${first.rest}`;
+    }
+    const more = named.length - said.length;
+    return [
+      notSaved,
+      ...said.map(({ label, rest }) => `${label}: ${rest}`),
+      ...(more > 0 ? [`${more} more ${more === 1 ? "field was" : "fields were"} refused.`] : []),
+    ].join(" ");
   };
   const submit = async (event: { preventDefault(): void }) => {
     event.preventDefault();
@@ -679,13 +716,12 @@ function FormBody({
       return;
     }
     if ("cancelled" in outcome) return;
-    refuse(outcome.message);
-    if (!here.current) return;
     const fromServer: Record<string, string> = {};
     for (const [path, message] of Object.entries(outcome.fields ?? {})) {
       fromServer[columnOf(path)] = message;
     }
-    setErrors(fromServer);
+    refuse(outcome.message, goneWords(fromServer, inputs));
+    if (here.current) setErrors(fromServer);
   };
 
   const sections: { title: string | undefined; fields: FieldConfig[] }[] = [];
