@@ -68,6 +68,22 @@ const closed = (label: string) =>
   );
 const sent = (act: ReturnType<typeof draw>) => act.mock.calls.map((call) => call[1]);
 
+test.each([
+  ["Meter", "This number has too many digits to save as you typed it."],
+  ["Price", "This amount has too many digits to save as you typed it."],
+])(
+  "%s with too many digits is refused, with the reason, and the text stays",
+  async (label, why) => {
+    const act = draw();
+    const box = open(label) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "12345678901234567890.5" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText(why);
+    expect(sent(act)).toEqual([]);
+    expect(box.value).toBe("12345678901234567890.5");
+  },
+);
+
 describe("an editor nobody typed in saves nothing", () => {
   test.each([["Price"], ["Each"], ["Share"], ["Meter"], ["Due"], ["Paid"], ["State"], ["Number"]])(
     "%s, opened and closed with Enter",

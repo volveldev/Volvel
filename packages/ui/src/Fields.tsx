@@ -1,5 +1,6 @@
 import { Field } from "@base-ui/react/field";
 import { moneyText, parseMoney } from "@volvel/widgets";
+import { typedNumberProblem } from "@volvel/widgets/internal/json";
 import { ChevronDown } from "lucide-react";
 import type {
   ChangeEvent,
@@ -577,7 +578,8 @@ export interface NumberFieldProps extends Common {
   disabled?: boolean;
   /**
    * Called with the number typed, or undefined when the box was emptied. Half a number ("5e") is
-   * neither: the field says so, this is not called, and a form that asks `stopAtHalfTyped` is not sent.
+   * neither, nor is one of so many digits that another number would be saved: the field says so,
+   * this is not called, and a form that asks `stopAtHalfTyped` is not sent.
    */
   onChange?: (value: number | undefined) => void;
 }
@@ -587,16 +589,23 @@ export function NumberField(props: NumberFieldProps) {
   // The typed text is kept as it is, so that "1." or "-" is not rewritten half-way through.
   // It gives way only when a value is passed in that is not the number it spells.
   const [text, setText] = useState(() => numberText(value));
-  // Half a number, and the value it was typed over: another value passed in replaces it.
-  const [typedOver, setTypedOver] = useState<{ value: number | undefined }>();
+  // Half a number, or one that would be saved as another, and the value it was typed over: another
+  // value passed in replaces it.
+  const [typedOver, setTypedOver] = useState<{ value: number | undefined; why: string }>();
   const half = typedOver !== undefined && typedOver.value === value;
   const [left, setLeft] = useState(false);
   const held = !half && "value" in props && typedNumber(text) !== value;
   const read = (box: HTMLInputElement) => {
     // The browser gives half a number as empty, and says that it is not.
     if (box.validity?.badInput === true) {
-      setTypedOver({ value });
+      setTypedOver({ value, why: "This is not a number." });
       setText("");
+      return;
+    }
+    const long = typedNumberProblem(box.value);
+    if (long) {
+      setTypedOver({ value, why: long });
+      setText(box.value);
       return;
     }
     setTypedOver(undefined);
@@ -608,7 +617,7 @@ export function NumberField(props: NumberFieldProps) {
     <FieldFrame
       label={label}
       {...(hint ? { hint } : {})}
-      error={half && left ? "This is not a number." : error}
+      error={half && left ? typedOver.why : error}
       required={input.required}
       labelHidden={labelHidden}
     >
@@ -696,7 +705,9 @@ export function MoneyField(props: MoneyFieldProps) {
   const held = "value" in props && read.ok && typed !== value;
   const shown = held ? (value === undefined ? "" : moneyText(value, options)) : text;
   const problem = read.ok ? undefined : read.message;
-  const say = error ?? (left || text.length > 0 ? problem : undefined);
+  // An amount of too many digits that is held already is not this person's to correct.
+  const asHeld = value !== undefined && text === moneyText(value, options);
+  const say = error ?? (!asHeld && (left || text.length > 0) ? problem : undefined);
   return (
     <FieldFrame label={label} {...(hint ? { hint } : {})} error={say} required={input.required}>
       <div className="flex items-center gap-2">

@@ -10,6 +10,7 @@ Code as of commit `be324f78`, 2026-11-23. Written by the page's writer. "Checked
 | Text refuses the NUL character; JSON too | `rows:370-372,387-389` | writer; second agent 2026-11-23 | holds |
 | Whole number is a safe integer | `rows:373-375` | writer; second agent 2026-11-23 | holds |
 | Number is finite | `rows:376-378` | writer; second agent 2026-11-23 | holds |
+| A number that would be saved as another one is refused in the console and in apps, with the quoted words (#1467) | `packages/widget-sdk/src/json.ts` (`typedNumberProblem`), used by `parseValue` in `packages/ui/src/Grid.tsx`, `NumberField` in `packages/ui/src/Fields.tsx` and `packages/widgets-core/views/detail.tsx` | writer, tests `json.test.ts`, `Grid.test.tsx`, `half-values.test.tsx`, `detail-editor.test.tsx`, 2026-12-23 | holds |
 | Yes or no words in the console | `packages/ui/src/Grid.tsx:237-241` | writer, run; second agent 2026-11-23 | holds |
 | Date and time: ISO 8601 with zone for the API, stored as UTC ISO string; console reads local time or a zone | `rows:384-388`, `Grid.tsx:169-196` | writer; second agent 2026-11-23 | holds |
 | Date: a day that exists | `rows:389-391`, `Grid.tsx:243-256` | writer; second agent 2026-11-23 | holds |

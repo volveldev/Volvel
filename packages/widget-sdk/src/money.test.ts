@@ -91,6 +91,12 @@ describe("parseMoney", () => {
       expect(parseMoney(text, us)).toEqual({ ok: false, message: "Enter an amount like 123.45." });
     }
   });
+  it("says that an amount has too many digits, and takes the most that is kept as typed", () => {
+    const message = "This amount has too many digits to save as you typed it.";
+    expect(parseMoney("12345678901234567890.50", us)).toEqual({ ok: false, message });
+    expect(parseMoney("90071992547409.92", us)).toEqual({ ok: false, message });
+    expect(parseMoney("90071992547409.91", us)).toEqual({ ok: true, value: 9007199254740991 });
+  });
   it("refuses the sign of another currency in every column", () => {
     expect(parseMoney("$12", { ...us, currency: "EUR" }).ok).toBe(false);
     expect(parseMoney("US$12", { ...us, currency: "CAD" }).ok).toBe(false);

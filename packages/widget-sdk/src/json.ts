@@ -511,6 +511,16 @@ export const shortNumber = (number: string) =>
 export const numberProblem = (number: string, place = "") =>
   `The number ${shortNumber(number)}${place} ${whyNot(number)}. To save it as text, put it in quotes.`;
 
+/** Why a number that a person typed cannot be saved, when it would be saved as another one. */
+export function typedNumberProblem(typed: string): string | undefined {
+  const text = typed.trim().replace(/^\+/, "");
+  if (!isRounded(text)) return undefined;
+  const value = Number(text);
+  if (!Number.isFinite(value)) return "This number is too large to save.";
+  if (value === 0) return "This number is too close to 0 to save.";
+  return "This number has too many digits to save as you typed it.";
+}
+
 /** Why a value cannot be changed as text, when that text would not have each of its numbers. */
 export const heldProblem = (held: unknown): string | undefined =>
   foundIn(held).more

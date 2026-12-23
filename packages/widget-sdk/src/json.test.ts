@@ -10,6 +10,7 @@ import {
   type RoundedValue,
   readJson,
   roundedHeader,
+  typedNumberProblem,
   withNumbersAsText,
 } from "./json.js";
 
@@ -288,4 +289,19 @@ test("a person is told which number, where, and what to do", () => {
     "The number 1e400 at a is larger than a number in JSON can be here. To save it as text, put it in quotes.",
   );
   expect(longNumberProblem('{"a":1e-400}')).toMatch(/is closer to 0 than/);
+});
+
+test("a typed number that would be saved as another one is refused, with the reason", () => {
+  const long = "This number has too many digits to save as you typed it.";
+  for (const text of ["12345678901234567890.5", "9007199254740993", "-0.12345678901234567891"]) {
+    expect(typedNumberProblem(text), text).toBe(long);
+  }
+  expect(typedNumberProblem("1e400")).toBe("This number is too large to save.");
+  expect(typedNumberProblem("1e-400")).toBe("This number is too close to 0 to save.");
+  for (const text of ["", " 12.50 ", "+7", "007", "1.", ".5", "0.1", "9007199254740992", "1e3"]) {
+    expect(typedNumberProblem(text), text).toBeUndefined();
+  }
+  // As many programs write a number: the same one, not another.
+  expect(typedNumberProblem("0.10000000000000001")).toBeUndefined();
+  expect(typedNumberProblem("100000000000000000000")).toBeUndefined();
 });

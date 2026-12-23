@@ -28,7 +28,7 @@ Every table also has three columns it fills in: `id` (**ID**), `created_at` and 
 | --- | --- | --- |
 | **Text** | Any text. | It holds the character with code 0. |
 | **Whole number** | A whole number between -9,007,199,254,740,991 and 9,007,199,254,740,991. | It has a fraction or is larger. The console says "Enter a whole number." |
-| **Number** | A finite number. | It is not a number. The console says "Enter a number." |
+| **Number** | A finite number. | It is not a number. The console says "Enter a number." The console and the apps also refuse a number that would be saved as another one: "This number has too many digits to save as you typed it." |
 | **Yes or no** | `true` or `false`. In the console, `true`, `yes`, `y` or `1`, and `false`, `no`, `n` or `0`. | The console says "Enter yes or no." |
 | **Date and time** | A moment, stored in UTC. The API takes it as ISO 8601 with a zone, such as `2026-01-31T09:30:00Z`. The console takes it in your own clock, such as `2026-06-01 09:00`, or with a zone as written. | The moment does not exist (31 February, 25:00). The console says "Enter a date and time that exists, such as 2026-06-01 09:00." |
 | **Date** | A day, as `2026-01-31`, with no time zone. | The day does not exist. The console says "Enter a day that exists, such as 2026-06-01." |

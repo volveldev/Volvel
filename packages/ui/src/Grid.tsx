@@ -1,4 +1,9 @@
-import { exactJson, heldProblem, longNumberProblem } from "@volvel/widgets/internal/json";
+import {
+  exactJson,
+  heldProblem,
+  longNumberProblem,
+  typedNumberProblem,
+} from "@volvel/widgets/internal/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -355,6 +360,8 @@ export function parseValue(type: string, text: string, held?: unknown): unknown 
     const number = Number(trimmed);
     if (Number.isNaN(number)) throw new Error("Enter a number.");
     if (type === "integer" && !Number.isInteger(number)) throw new Error("Enter a whole number.");
+    const long = typedNumberProblem(trimmed);
+    if (long) throw new Error(long);
     return number;
   }
   if (type === "boolean") {

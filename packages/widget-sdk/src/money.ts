@@ -228,7 +228,9 @@ export function parseMoney(
       ? trimEnd(found.fraction, (digit) => digit === "0")
       : found.fraction.padEnd(2, "0");
   const digits = Number(`${found.whole}${fraction}`);
-  if (!Number.isSafeInteger(digits)) return notAnAmount(options);
+  if (!Number.isSafeInteger(digits)) {
+    return { ok: false, message: "This amount has too many digits to save as you typed it." };
+  }
   const value =
     found.sign * (options.minorUnits === false ? digits / 10 ** fraction.length : digits);
   return { ok: true, value: value === 0 ? 0 : value };

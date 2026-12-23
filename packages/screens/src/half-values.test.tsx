@@ -99,3 +99,30 @@ test.each(["date", "timestamp"])("a %s that cannot be read is said and not saved
   expect(act.mock.calls).toEqual([]);
   expect(screen.getByText(/^This is not a date\./)).toBeTruthy();
 });
+
+const LONG = "12345678901234567890.5";
+
+test("a number that would be saved as another one is said and not saved", async () => {
+  const { act, amount, save } = await formOf("number", 5);
+  fireEvent.change(amount, { target: { value: LONG } });
+  save();
+  await sentBy();
+  expect(act.mock.calls).toEqual([]);
+  expect(screen.getByText("This number has too many digits to save as you typed it.")).toBeTruthy();
+  // What was typed stays, to be corrected.
+  expect(amount.value).toBe(LONG);
+  fireEvent.change(amount, { target: { value: "12.5" } });
+  expect(screen.queryByText(/too many digits/)).toBeNull();
+  save();
+  await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+  expect((act.mock.calls as unknown[][])[0]?.[2]).toMatchObject({ inputs: { amount: 12.5 } });
+});
+
+test("a long number that the record holds already does not stop a save", async () => {
+  const { act, notes, save } = await formOf("number", 12345678901234567000);
+  fireEvent.change(notes, { target: { value: "new" } });
+  save();
+  await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+  const sent = (act.mock.calls as unknown[][])[0]?.[2] as { inputs: unknown };
+  expect(sent.inputs).toEqual({ notes: "new" });
+});
