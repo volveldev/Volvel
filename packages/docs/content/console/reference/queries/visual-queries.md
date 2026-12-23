@@ -37,7 +37,7 @@ A condition is a `column`, an `op` and a `value`.
 
 | `op` | Keeps rows where the column | `value` |
 | --- | --- | --- |
-| `eq`, `ne` | equals, or does not equal, the value | one text, number or true or false |
+| `eq`, `ne` | equals, or does not equal, the value. A row with no value in the column is in neither | one text, number or true or false |
 | `gt`, `gte`, `lt`, `lte` | is above, at least, below or at most the value. Not for a JSON, file or several-of-a-list column | one value, of a column that has an order: number, date, time, text or choice |
 | `in` | is any of the values, compared as text | a list of 1 to 200 |
 | `contains` | holds the text, ignoring capitals | text |
@@ -46,6 +46,8 @@ A condition is a `column`, an `op` and a `value`.
 | `between` | is from one end to the other, both included | `[from, to]`, two days written `2026-01-31` or two numbers, the first not after the second |
 
 A JSON, file or several-of-a-list column takes only `is_null` and `not_null`.
+
+`ne` compares with a value, so "Status is not Done" does not keep a row that has no status. All the conditions of a query must hold, so one query cannot keep both. To see the rows with no value, use a second query with `is_null`.
 
 ## Groups and measures
 

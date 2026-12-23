@@ -140,7 +140,15 @@ export interface Operator {
   test: string;
   label: string;
   input?: "text" | "number" | "date" | "none";
+  note?: string;
 }
+
+/** Of one record, "is not" is true for no value too (`conditionsHold`), and a filter of rows is not. */
+const IS_NOT = {
+  test: "is_not",
+  label: "is not",
+  note: "This is also true when the record has no value in this column.",
+} as const;
 
 const EMPTY_TESTS: Operator[] = [
   { test: "is_empty", label: "is empty", input: "none" },
@@ -156,7 +164,7 @@ export function operatorsFor(type: string): Operator[] {
     case "money":
       return [
         { test: "is", label: "is", input: "number" },
-        { test: "is_not", label: "is not", input: "number" },
+        { ...IS_NOT, input: "number" },
         { test: "gt", label: "is more than", input: "number" },
         { test: "gte", label: "is at least", input: "number" },
         { test: "lt", label: "is less than", input: "number" },
@@ -174,11 +182,11 @@ export function operatorsFor(type: string): Operator[] {
     case "enum":
     case "choice":
     case "boolean":
-      return [{ test: "is", label: "is" }, { test: "is_not", label: "is not" }, ...EMPTY_TESTS];
+      return [{ test: "is", label: "is" }, IS_NOT, ...EMPTY_TESTS];
     default:
       return [
         { test: "is", label: "is" },
-        { test: "is_not", label: "is not" },
+        IS_NOT,
         { test: "contains", label: "contains" },
         ...EMPTY_TESTS,
       ];

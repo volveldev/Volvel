@@ -171,7 +171,7 @@ exports[`the SQL the row layer sends Postgres > findRows: a reference by key, di
       51,
       0,
     ],
-    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where (("customer" = any ($1::uuid[]) or "customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($2::text[]) or lower("vx_o"."name"::text) = any ($3::text[])))) and not ("customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($4::text[]) or lower("vx_o"."name"::text) = any ($5::text[])))) and "customer" = $6) and true order by "t_orders"."id" asc limit $7 offset $8",
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where (("customer" = any ($1::uuid[]) or "customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($2::text[]) or lower("vx_o"."name"::text) = any ($3::text[])))) and ("customer" is not null and not ("customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($4::text[]) or lower("vx_o"."name"::text) = any ($5::text[]))))) and "customer" = $6) and true order by "t_orders"."id" asc limit $7 offset $8",
   },
 ]
 `;

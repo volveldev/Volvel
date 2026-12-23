@@ -687,7 +687,9 @@ function referenceNamed(
     ids.length > 0
       ? sql`(${dialect.among(reference, ids, "uuid")} or ${reference} in ${found})`
       : sql`${reference} in ${found}`;
-  return op === "ne" ? sql`not (${is})` : is;
+  // A row that points nowhere is not found by "is not", as with an ID. Said, because "nothing is in no
+  // rows" is false and not unknown: a name that no row has would find it.
+  return op === "ne" ? sql`(${reference} is not null and not (${is}))` : is;
 }
 
 /**

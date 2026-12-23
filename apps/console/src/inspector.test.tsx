@@ -309,7 +309,12 @@ test("a condition is added from the dashed chip as column, test and value", asyn
   const editor = within(await screen.findByRole("dialog"));
   // The first choice column is offered; the words are the column's own.
   expect((editor.getByLabelText("Field") as HTMLSelectElement).value).toBe("status");
+  const note = "Rows with no value in this column are left out.";
+  expect(editor.queryByText(note)).toBeNull();
   fireEvent.click(editor.getByLabelText("is not"));
+  expect(editor.getByText(note).id).toBe(
+    editor.getByLabelText("is not").getAttribute("aria-describedby"),
+  );
   fireEvent.change(editor.getByLabelText("Value"), { target: { value: "paid" } });
   // Nothing is written until it is added.
   expect(written).toEqual([]);

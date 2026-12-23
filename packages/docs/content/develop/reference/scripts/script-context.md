@@ -65,7 +65,7 @@ A data source whose connection in the workspace says it is reached by **workers 
 
 The columns are the ones a worker last read of the table. A read is answered at once when no worker of the pool has been seen for a minute: 'No worker of the "clinic" pool is online to read "lab" (last seen …). Start one, then try again.' Otherwise it waits up to 30 seconds for one, and a read still waiting after a second says so in the run's log: 'Waiting for a worker of the "clinic" pool to read "lab".' Each time a worker is given the source for a read, the audit log says `data_source.served` with the run and the script.
 
-A filter is a condition `{ column, op?, value? }` or `{ and: [...] }` or `{ or: [...] }`. `op` is `eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `has`, `contains`, `not_contains` or `is_null`.
+A filter is a condition `{ column, op?, value? }` or `{ and: [...] }` or `{ or: [...] }`. `op` is `eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `has`, `contains`, `not_contains` or `is_null`. A row with no value in the column is not found by `ne`, and is found by `not_contains`. To find both with `ne`, write `{ or: [{ column, op: "ne", value }, { column, op: "is_null" }] }`.
 
 ### An `HttpClient`
 

@@ -586,6 +586,13 @@ describe("the rows API's filter on a reference (the data grid's filter box, #291
       "V-3",
       "V-4",
     ]);
+    // Nor when no row has that name.
+    expect(await numbersOf(alice, { column: "clinic", op: "ne", value: "nortside" })).toEqual([
+      "V-1",
+      "V-2",
+      "V-3",
+      "V-4",
+    ]);
     // A table with no unique column is named by its display.
     expect(await numbersOf(alice, { column: "room", op: "eq", value: "exam 1" })).toEqual([
       "V-1",
@@ -603,6 +610,49 @@ describe("the rows API's filter on a reference (the data grid's filter box, #291
     expect(await numbersOf(jon, { column: "clinic", op: "contains", value: "south" })).toEqual([
       "V-3",
     ]);
+  });
+
+  test("leaves out a row with no value with 'is not', in the rows, the count and a widget's query", async () => {
+    // Every column that can be empty, with a value that rows have and with one that none has.
+    for (const [column, value] of [
+      ["clinic", "northside"],
+      ["clinic", "nortside"],
+      ["clinic", clinicIds.northside],
+      ["room", "Exam 1"],
+      ["room", "nowhere"],
+      ["kind", "surgery"],
+      ["kind", "nothing"],
+    ] as const) {
+      const filter = { column, op: "ne", value };
+      const both = { or: [filter, { column, op: "is_null" }] };
+      const is = await numbersOf(alice, { column, op: "eq", value });
+      const none = await numbersOf(alice, { column, op: "is_null" });
+      const not = await numbersOf(alice, filter);
+      expect(none.length, column).toBeGreaterThan(0);
+      expect([...is, ...none, ...not].sort(), `${column} ${value}`).toEqual([
+        "V-1",
+        "V-2",
+        "V-3",
+        "V-4",
+        "V-5",
+      ]);
+      expect(await numbersOf(alice, both)).toEqual([...none, ...not].sort());
+      const totals = await alice.get(
+        `${ws()}/aggregate/visits?filter=${encodeURIComponent(JSON.stringify(filter))}`,
+      );
+      expect(totals.body.items[0].values.count).toBe(not.length);
+      const query = {
+        table: "visits",
+        columns: ["number"],
+        filters: [filter],
+        sort: [{ by: "number" }],
+      };
+      const visual = await alice.get(
+        `${ws()}/queries/visual?query=${encodeURIComponent(JSON.stringify(query))}`,
+      );
+      expect(visual.status, JSON.stringify(visual.body)).toBe(200);
+      expect(visual.body.rows.map((row: Any) => row.number ?? row[0])).toEqual(not);
+    }
   });
 
   test("works the same in totals and in a CSV export", async () => {

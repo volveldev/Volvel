@@ -67,6 +67,12 @@ export const shownValue = (value: unknown): string =>
         : String(value);
 
 const NONE = { input: "none" } as const;
+/** Of rows, "is not" is a comparison with a value, as in the database: no value is not another one. */
+const NOT = {
+  test: "ne",
+  label: "is not",
+  note: "Rows with no value in this column are left out.",
+} as const;
 const empties: ConditionOperator[] = [
   { test: "is_null", label: "is empty", ...NONE },
   { test: "not_null", label: "is not empty", ...NONE },
@@ -78,7 +84,7 @@ export function operatorsFor(type: string): ConditionOperator[] {
     case "number":
       return [
         { test: "eq", label: "is", input: "number" },
-        { test: "ne", label: "is not", input: "number" },
+        { ...NOT, input: "number" },
         { test: "gt", label: "is more than", input: "number" },
         { test: "gte", label: "is at least", input: "number" },
         { test: "lt", label: "is less than", input: "number" },
@@ -99,13 +105,13 @@ export function operatorsFor(type: string): ConditionOperator[] {
         { test: "not_null", label: "has a date", ...NONE },
       ];
     case "choice":
-      return [{ test: "eq", label: "is" }, { test: "ne", label: "is not" }, ...empties];
+      return [{ test: "eq", label: "is" }, NOT, ...empties];
     case "boolean":
       return [{ test: "eq", label: "is", input: "text" }, ...empties];
     default:
       return [
         { test: "eq", label: "is", input: "text" },
-        { test: "ne", label: "is not", input: "text" },
+        { ...NOT, input: "text" },
         { test: "contains", label: "contains", input: "text" },
         { test: "in", label: "is one of", input: "text" },
         ...empties,

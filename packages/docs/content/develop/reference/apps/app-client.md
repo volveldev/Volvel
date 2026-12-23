@@ -40,6 +40,8 @@ subjects: [apps, app-client]
 
 `eq` (the default), `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `not_contains`, `is_null`.
 
+A row with no value in the column is not found by `ne`, and is found by `not_contains`. To find both with `ne`, join it to `is_null` with `or`.
+
 `aggregate` takes `{ group, measures, filter, sort, limit }`.
 
 | Option | Value |
