@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, api, apiFetch, askForAccess, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
+import { savedUnlessChanged } from "../kit/afterSave.ts";
 import { Can, useLacking, useNeeds } from "../kit/Can.tsx";
 import { count, counted, endSentence } from "../kit/format.ts";
 import { ListCollection } from "../kit/ListCollection.tsx";
@@ -313,8 +314,12 @@ export function WorkspaceSettings({
           : {}),
       });
       notify.success(`The settings of ${workspace.name} are saved.`);
-      discard();
-      detail.reload();
+      await detail.reload();
+      setName(savedUnlessChanged(name, undefined));
+      setZone(savedUnlessChanged(zone, undefined));
+      setLinked(savedUnlessChanged(linked, undefined));
+      limit.set(savedUnlessChanged(limit.typed, null));
+      modelRuns.set(savedUnlessChanged(modelRuns.typed, null));
       reload();
     } catch (error) {
       notify.error(error);

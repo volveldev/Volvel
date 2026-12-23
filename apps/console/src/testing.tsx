@@ -1,4 +1,4 @@
-import { configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach } from "vitest";
 import { Providers } from "./ask.tsx";
@@ -25,6 +25,19 @@ afterEach(() => {
 /** Renders a screen with the console's dialogs and toasts around it. */
 export function show(ui: ReactElement) {
   return render(ui, { wrapper: Providers });
+}
+
+/**
+ * Presses a button once it can be pressed: it is off while what it needs is read, and while what it
+ * did before is under way.
+ */
+export async function pressWhenOn(button: () => HTMLElement) {
+  await waitFor(() => {
+    const now = button() as HTMLButtonElement;
+    if (now.disabled || now.getAttribute("aria-disabled") === "true")
+      throw new Error("The button is still off.");
+  });
+  fireEvent.click(button());
 }
 
 /**

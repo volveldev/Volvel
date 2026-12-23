@@ -2,10 +2,12 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RetentionSettings } from "./screens/Retention.tsx";
-import { answer, show } from "./testing.tsx";
+import { answer, pressWhenOn, show } from "./testing.tsx";
 
 const base = "/tenants/t1";
 let sent: unknown[];
+/** While it is set, a save's answer waits for it. */
+let held: Promise<void> | undefined;
 
 const policy = (runsDays: number | null, assistantDays: number | null = null) => ({
   runsDays,
@@ -42,6 +44,7 @@ const policy = (runsDays: number | null, assistantDays: number | null = null) =>
 
 beforeEach(() => {
   sent = [];
+  held = undefined;
   let current = policy(null);
   vi.stubGlobal("fetch", async (_address: string, init: RequestInit = {}) => {
     if (init.method === "PUT") {
@@ -51,6 +54,7 @@ beforeEach(() => {
         body.runsDays === undefined ? current.runsDays : body.runsDays,
         body.assistantDays === undefined ? current.assistantDays : body.assistantDays,
       );
+      await held;
     }
     return Response.json(current);
   });
@@ -96,7 +100,7 @@ test("#261: assistant conversations have their own period, with the default, and
 
   // Back to the default, which is shorter: asked first, naming the kind.
   fireEvent.change(field, { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await pressWhenOn(() => screen.getByRole("button", { name: "Save" }));
   const said = await answer("Save and remove older history");
   expect(said).toContain("Keep assistant conversations for less time?");
   expect(said).toContain("Assistant conversations: from 365 days to 90.");
@@ -130,9 +134,31 @@ test("emptying a field that is longer than the default asks too", async () => {
   await waitFor(() => expect(sent).toEqual([{ runsDays: 90 }]));
   await waitFor(() => expect(runs.value).toBe("90"));
   fireEvent.change(runs, { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await pressWhenOn(() => screen.getByRole("button", { name: "Save" }));
   expect(await answer("Save and remove older history")).toContain("Runs: from 90 days to 30.");
   await waitFor(() => expect(sent).toEqual([{ runsDays: 90 }, { runsDays: null }]));
+});
+
+test("what is typed while a save is under way stays, and Save is offered for it", async () => {
+  show(<RetentionSettings base={base} />);
+  const runs = (await screen.findByLabelText(/Runs \(days\)/)) as HTMLInputElement;
+  const events = screen.getByLabelText(/Events \(days\)/) as HTMLInputElement;
+  let answered: () => void = () => {};
+  held = new Promise((done) => {
+    answered = done;
+  });
+  fireEvent.change(runs, { target: { value: "90" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toEqual([{ runsDays: 90 }]));
+  // One field changed again, and another for the first time.
+  fireEvent.change(runs, { target: { value: "120" } });
+  fireEvent.change(events, { target: { value: "45" } });
+  answered();
+  await screen.findByText("Retention saved.");
+  expect(runs.value).toBe("120");
+  expect(events.value).toBe("45");
+  await pressWhenOn(() => screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toEqual([{ runsDays: 90 }, { runsDays: 120, eventsDays: 45 }]));
 });
 
 test("a period outside the bounds is refused before anything is sent", async () => {
