@@ -23,3 +23,16 @@ describe("the diff", () => {
     expect(line?.className).toMatch(/pl-\[2ch\] -indent-\[2ch\]/);
   });
 });
+
+test("#931: the empty line after a text's last line is not drawn, unless it is what differs", () => {
+  const shown = (before: string, after: string) => {
+    const { container, unmount } = render(
+      <DiffView before={before} after={after} beforeLabel="Old" afterLabel="New" />,
+    );
+    const lines = [...container.querySelectorAll("pre > div")].map((one) => one.textContent);
+    unmount();
+    return lines;
+  };
+  expect(shown("", "title: Returns\n")).toEqual(["+ title: Returns"]);
+  expect(shown("a", "a\n")).toEqual(["  a", "+ "]);
+});

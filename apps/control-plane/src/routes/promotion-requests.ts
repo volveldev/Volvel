@@ -541,11 +541,15 @@ export function promotionRequestRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
         if (!(await ctx.standsIn(params.t))) await ctx.authorize("deployment:read", at);
         if (row.status !== "pending") throw conflict(`This request was ${row.status} already.`);
         await ctx.mutate(async (trx, audit) => {
-          await trx
+          // Decided since it was read: what was decided stands.
+          const withdrawn = await trx
             .updateTable("promotion_request")
             .set({ status: "withdrawn", decided_at: new Date() })
             .where("id", "=", row.id)
-            .execute();
+            .where("status", "=", "pending")
+            .returning("id")
+            .executeTakeFirst();
+          if (!withdrawn) throw conflict("This request was decided already.");
           await audit({
             action: "promotion.request_withdrawn",
             targetType: "promotion_request",

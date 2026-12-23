@@ -347,7 +347,8 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               Type.String({
                 minLength: 1,
                 maxLength: 64,
-                description: "The reader's time zone, for a date range by name. UTC when left out.",
+                description:
+                  "The reader's time zone, for a date range and the day a time falls on. UTC when left out.",
               }),
             ),
           }),
@@ -465,6 +466,8 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             catalog.visual,
             [{ column: groupBy[0] as string, op: "not_null" }, ...extra],
             "/filter",
+            undefined,
+            query.zone,
           );
           return (
             await runQuery(kernel, {

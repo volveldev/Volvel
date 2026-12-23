@@ -49,7 +49,7 @@ export function SetValues({
   values: Record<string, string>;
   onChange: (values: Record<string, string>) => void;
 }) {
-  const [rows, setRows] = useMapRows(values, onChange, (list, at) => !setNameProblem(list, at));
+  const [rows, setRows] = useMapRows(values, onChange);
   return (
     <NamedRows
       rows={rows}

@@ -123,8 +123,11 @@ function schemaOf(column: FormColumn, kind: Kind, held: unknown): JsonSchema {
   let one: JsonSchema;
   switch (kind) {
     case "integer":
-    case "money":
       one = { type: "integer" };
+      break;
+    case "money":
+      // Kept in whole units, a column of numbers takes a part of one: 12.50 dollars.
+      one = { type: column.type.toLowerCase() === "number" ? "number" : "integer" };
       break;
     case "number":
       one = { type: "number" };

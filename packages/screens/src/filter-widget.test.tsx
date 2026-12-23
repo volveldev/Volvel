@@ -388,7 +388,8 @@ describe("a number filter over a column that shows another number than it keeps"
   test.each([
     ["half a cent", cents, 1234.5, "12.35"],
     ["a part of a cent in whole units", { style: "currency" }, 19.995, "20.00"],
-    ["whole yen", { style: "currency", currency: "JPY" }, 1500.4, "1500"],
+    ["whole yen", { style: "currency", currency: "JPY" }, 1500, "1500"],
+    ["a part of a yen", { style: "currency", currency: "JPY" }, 1500.4, "1500.40"],
     ["dinars", { style: "currency", currency: "KWD" }, 1.23456, "1.235"],
     ["a third of 100%", { style: "percent" }, 1 / 3, "33.3333333333333"],
     ["a sum of floats", { style: "percent" }, 0.1 + 0.2, "30"],

@@ -17,6 +17,7 @@ import {
   useEditorOpenFor,
 } from "../kit/proposals.tsx";
 import { SecretField } from "../kit/SecretField.tsx";
+import { useShowAll } from "../kit/ShowAll.tsx";
 import { CertificateField, sourceSecretWords } from "../kit/SourceForm.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -51,22 +52,41 @@ const VALUE_LINES = 12;
  * the rest.
  */
 export function InputValue({ value }: { value: string }) {
-  const [all, setAll] = useState(false);
   const long = [...value].length > VALUE_SHOWN || value.split("\n").length > VALUE_LINES;
+  const { box, cutting, button } = useShowAll<HTMLSpanElement>(long);
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <span
+        ref={box}
         data-input-value=""
-        className={`w-full min-w-0 whitespace-pre-wrap font-mono text-code [overflow-wrap:anywhere] ${long && !all ? "line-clamp-12" : "block"}`}
+        className={`w-full min-w-0 whitespace-pre-wrap font-mono text-code [overflow-wrap:anywhere] ${cutting ? "line-clamp-12" : "block"}`}
       >
         {value}
       </span>
-      {long ? (
-        <Button size="small" variant="quiet" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show less" : "Show all"}
-        </Button>
-      ) : null}
+      {button}
     </span>
+  );
+}
+
+/** A card's diff, cut to 12 rem until **Show all**. A diff that is all in view has no button. */
+function CardDiff({
+  diff,
+}: {
+  diff: Pick<DraftProposal, "before" | "after" | "beforeLabel" | "afterLabel">;
+}) {
+  const { box, cutting, button } = useShowAll<HTMLPreElement>(diff.before !== diff.after);
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <DiffView
+        before={diff.before}
+        after={diff.after}
+        beforeLabel={diff.beforeLabel}
+        afterLabel={diff.afterLabel}
+        maxHeight={cutting ? "12rem" : "none"}
+        boxRef={box}
+      />
+      {button}
+    </div>
   );
 }
 
@@ -548,7 +568,6 @@ export function ActionCard({
   const [secret, setSecret] = useState("");
   const here = useEditorOpenFor(proposal?.kind, proposal?.path);
   const [applying, setApplying] = useState(false);
-  const [all, setAll] = useState(false);
   const working = deciding || applying;
   const now = useExpiry(action.expiresAt, action.status === "pending");
   const state = cardState(action, { refusal, working, now, ...(result ? { result } : {}) });
@@ -735,20 +754,7 @@ export function ActionCard({
           />
         </div>
       ) : null}
-      {diff ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <DiffView
-            before={diff.before}
-            after={diff.after}
-            beforeLabel={diff.beforeLabel}
-            afterLabel={diff.afterLabel}
-            maxHeight={all ? "none" : "12rem"}
-          />
-          <Button size="small" variant="quiet" onClick={() => setAll(!all)}>
-            {all ? "Show less" : "Show all"}
-          </Button>
-        </div>
-      ) : null}
+      {diff ? <CardDiff diff={diff} /> : null}
       {binding && onDecide && (state === "waiting" || state === "working") && words ? (
         // The password is typed here, and goes with Do it to this instance only (#379). There is
         // no form: Enter in the field never presses Do it (POLISH-010). A certificate is a file,

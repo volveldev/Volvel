@@ -75,13 +75,14 @@ function decimalsOf(currency: string | undefined): number {
   }
 }
 
-/** How many decimals an amount may have: money kept in hundredths has two in every currency. */
+/**
+ * How many decimals an amount may have. Two, or the three of a dinar: a column can hold a part of a
+ * yen or a forint, which the currency itself is written without. Hundredths have two.
+ */
 const placesOf = (options: MoneyOptions) =>
-  options.minorUnits === false ? decimalsOf(options.currency) : 2;
-const exampleOf = (options: MoneyOptions) => {
-  const places = placesOf(options);
-  return places === 0 ? "123" : `123${marks(options.locale).decimal}${"4567890".slice(0, places)}`;
-};
+  options.minorUnits === false ? Math.max(2, decimalsOf(options.currency)) : 2;
+const exampleOf = (options: MoneyOptions) =>
+  `123${marks(options.locale).decimal}${"4567890".slice(0, placesOf(options))}`;
 const notAnAmount = (options: MoneyOptions): { ok: false; message: string } => ({
   ok: false,
   message: `Enter an amount like ${exampleOf(options)}.`,
@@ -133,9 +134,33 @@ export function numberText(value: number, locale?: string): string {
 }
 
 /**
+ * Why an amount with too many decimals is not read. "10.000" is ten thousand to some and ten to
+ * others, so it is never guessed: both are named, and how to write each.
+ */
+function tooFine(
+  text: string,
+  { sign, whole, fraction }: { sign: 1 | -1; whole: string; fraction: string },
+  options: MoneyOptions,
+): { ok: false; message: string } {
+  const places = placesOf(options);
+  const kind = places === 2 ? CURRENCY_WORDS[options.currency ?? "USD"] : undefined;
+  const most = `at most ${places === 2 ? "two" : places} decimal places${kind ? ` (${kind})` : ""}, like ${exampleOf(options)}`;
+  const { decimal, group } = marks(options.locale);
+  const thousands = fraction.length === 3 && /^[1-9]\d{0,2}$/.test(whole) && !text.includes(group);
+  if (!thousands) return { ok: false, message: `Write ${most}.` };
+  const minus = sign === -1 ? "-" : "";
+  const part = trimEnd(fraction, (digit) => digit === "0");
+  const small = `${minus}${whole}${part ? `${decimal}${part}` : ""}`;
+  return {
+    ok: false,
+    message: `This can mean ${minus}${whole}${group}${fraction} or ${small}. Write ${minus}${whole}${fraction} for the first. For the second, write ${most}.`,
+  };
+}
+
+/**
  * An amount a person typed, read as the column keeps it, with no float error: "123.45" or, where
- * a comma is written, "123,45", is 12345 cents. Empty is no amount. More than two decimals, or
- * text that is not an amount, is a problem in words, not a guess.
+ * a comma is written, "123,45", is 12345 cents. Empty is no amount. More decimals
+ * than two (three for dinars), or text that is not an amount, is a problem in words, not a guess.
  */
 export function parseMoney(
   text: string,
@@ -150,34 +175,39 @@ export function parseMoney(
   const found = partsOf(bare, options.locale);
   if (!found) return notAnAmount(options);
   const places = placesOf(options);
-  if (/[1-9]/.test(found.fraction.slice(places))) {
-    const words =
-      places === 0
-        ? "Write a whole amount"
-        : places === 2
-          ? `Write at most two decimal places (${CURRENCY_WORDS[options.currency ?? "USD"] ?? "hundredths"})`
-          : `Write at most ${places} decimal places`;
-    return { ok: false, message: `${words}, like ${exampleOf(options)}.` };
-  }
-  const smallest = Number(`${found.whole}${found.fraction.slice(0, places).padEnd(places, "0")}`);
-  if (!Number.isSafeInteger(smallest)) return notAnAmount(options);
-  const value = found.sign * (options.minorUnits === false ? smallest / 10 ** places : smallest);
+  if (found.fraction.length > places) return tooFine(bare, found, options);
+  // The digits as they were typed, so that no float error comes in. Zeros at the end say nothing.
+  const fraction =
+    options.minorUnits === false
+      ? trimEnd(found.fraction, (digit) => digit === "0")
+      : found.fraction.padEnd(2, "0");
+  const digits = Number(`${found.whole}${fraction}`);
+  if (!Number.isSafeInteger(digits)) return notAnAmount(options);
+  const value =
+    found.sign * (options.minorUnits === false ? digits / 10 ** fraction.length : digits);
   return { ok: true, value: value === 0 ? 0 : value };
 }
 
 /**
  * A stored amount as it is typed: 12345 cents is "123.45", with the decimal mark of the locale and
- * the decimals of the currency ("1500" yen, "1.234" dinars). `minorUnits` left out means cents
- * here, and whole units in a `ValueFormat`: give it, as `amountText` does.
+ * the decimals of the currency ("1500" yen, "1.234" dinars). An amount that has a part of a yen is
+ * written with it ("1500.55"). `minorUnits` left out means cents here, and whole units in a
+ * `ValueFormat`: give it, as `amountText` does.
  */
 export function moneyText(value: number, options: MoneyOptions = {}): string {
   const cents = options.minorUnits !== false;
   const places = placesOf(options);
-  const smallest = Math.round(cents ? value : value * 10 ** places);
-  const abs = Math.abs(smallest);
   const unit = 10 ** places;
+  const smallest = Math.round(cents ? value : value * unit);
+  const { decimal } = marks(options.locale);
+  // Past what a number counts exactly, its parts cannot be told by a division.
+  if (!Number.isSafeInteger(smallest)) {
+    return new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 17 })
+      .format(cents ? value / 100 : value)
+      .replace(".", decimal);
+  }
+  const abs = Math.abs(smallest);
   const whole = `${smallest < 0 ? "-" : ""}${Math.trunc(abs / unit)}`;
-  // Yen kept in hundredths are whole yen, unless the column holds a part of one.
-  if (places === 0 || (abs % unit === 0 && decimalsOf(options.currency) === 0)) return whole;
-  return `${whole}${marks(options.locale).decimal}${String(abs % unit).padStart(places, "0")}`;
+  if (abs % unit === 0 && decimalsOf(options.currency) === 0) return whole;
+  return `${whole}${decimal}${String(abs % unit).padStart(places, "0")}`;
 }

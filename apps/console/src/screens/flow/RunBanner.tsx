@@ -11,6 +11,10 @@ import { Link } from "../../router.tsx";
 import type { FlowRunDetail } from "../Flows.tsx";
 import { runOver, waitingApprovals } from "./runState.ts";
 
+/** What a test run does and does not do: said before one is started, and in its banner. */
+export const TEST_RUN_DOES =
+  "A test runs the steps for real: they can change data and send messages. It does not deploy the flow.";
+
 /** The words under the test run's name: what it is doing, in the reader's terms. */
 export function bannerWords(
   run: FlowRunDetail,
@@ -174,6 +178,7 @@ export function RunBanner({
             <span className="text-danger">. {run.error.message}</span>
           ) : null}
         </p>
+        <p className="m-0 text-meta text-ink-muted">{TEST_RUN_DOES}</p>
         <p className="m-0 flex flex-wrap items-center gap-x-3 text-meta text-ink-muted">
           <span>
             Started <Time value={run.createdAt} />

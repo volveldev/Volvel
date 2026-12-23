@@ -1028,6 +1028,10 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       );
 
     const RetryPlan = Type.Object({
+      flow: Type.String({
+        description:
+          "The flow's path in that version. It differs from the run's when the flow was moved or renamed between them.",
+      }),
       bundleVersion: Type.Integer({ description: "The version the retry would run on." }),
       changed: Type.Array(Type.String(), {
         description:
@@ -1167,6 +1171,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const target = await retryTarget(params.w, row, query.bundle);
         return {
           ...plan,
+          flow: target.path,
           bundleVersion: target.version,
           changed: changedKept(plan.kept, body, target.body),
         };

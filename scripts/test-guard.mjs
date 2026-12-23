@@ -307,14 +307,14 @@ function withoutComments(text) {
 }
 
 /**
- * The lines of the description under `## Tests removed or weakened`, up to the next heading of its
- * level or higher, without HTML comments.
+ * The lines of the description under `## Tests removed or weakened`, or another heading, up to the
+ * next heading of its level or higher, without HTML comments.
  */
-export function answerLines(body) {
+export function answerLines(body, heading = HEADING) {
   const text = withoutComments((body ?? "").replace(/\r\n/g, "\n"));
   const lines = text.split("\n");
   const start = lines.findIndex((line) =>
-    new RegExp(`^#{1,3}\\s+${HEADING}\\s*#*\\s*$`, "i").test(line.trim()),
+    new RegExp(`^#{1,3}\\s+${heading}\\s*#*\\s*$`, "i").test(line.trim()),
   );
   if (start < 0) return [];
   const out = [];
