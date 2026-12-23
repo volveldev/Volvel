@@ -1772,9 +1772,19 @@ async function pullOnce(
           );
         } catch (error) {
           if (!(error instanceof HttpError) || error.statusCode >= 500) throw error;
+          // A resource that is not valid is named with its file, where it is mended.
+          const fileOf = new Map(
+            parsed.manifests.map((manifest) => [
+              `${manifest.path} (${manifest.kind})`,
+              parsed.files.get(keyOf(manifest)),
+            ]),
+          );
           const detail = [
             error.message,
-            ...(error.issues ?? []).map((issue) => `${issue.path} ${issue.message}`),
+            ...(error.issues ?? []).map((issue) => {
+              const file = fileOf.get(issue.path);
+              return `${file === undefined ? "" : `${file}: `}${issue.path} ${issue.message}`;
+            }),
           ].join(" ");
           return stopped(
             `What is on the branch cannot be deployed. ${detail}`,

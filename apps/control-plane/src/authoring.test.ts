@@ -359,6 +359,49 @@ describe("drafts", () => {
     expect((await alice.delete(`${ws()}/drafts/flows/wrong`)).status).toBe(204);
   });
 
+  test("a bundle with a model of a wrong shape is refused with the field and what it may be", async () => {
+    const { digest: _digest, ...unsigned } = fromRepository(1);
+    const send = async (body: unknown) => {
+      const model = {
+        kind: "model",
+        schemaVersion: 1,
+        path: "sales/daily",
+        ownership: "code",
+        body,
+      };
+      const whole = { ...unsigned, manifests: [...unsigned.manifests, model] } as Omit<
+        Bundle,
+        "digest"
+      >;
+      return alice.post(`${ws()}/bundles`, { ...whole, digest: bundleDigest(whole) });
+    };
+    const sql = "select 1 as total";
+    for (const [body, field, message] of [
+      [
+        { sql, tests: [{ not_null: ["total"] }] },
+        "/body/tests/0/type",
+        'must be one of "not_null"',
+      ],
+      [{ sql, tests: 5 }, "/body/tests", "must be array"],
+      [{ sql, incremental: "total" }, "/body/incremental", "must be object"],
+      [{ sql, mergeKey: "total" }, "/body/mergeKey", "must be array"],
+      [{ sql, triggers: { type: "manual" } }, "/body/triggers", "must be array"],
+      [{ sql, partition: { grain: "day" } }, "/body/partition", 'must be one of "day"'],
+      [
+        { sql, writeMode: "history", mergeKey: ["total"], history: { track: 5 } },
+        "/body/history/track",
+        "must be array",
+      ],
+    ] as const) {
+      const sent = await send(body);
+      expect(sent.status, JSON.stringify(sent.body)).toBe(400);
+      expect(sent.body.errors).toHaveLength(1);
+      expect(sent.body.errors[0].path).toBe("sales/daily (model)");
+      expect(sent.body.errors[0].message).toContain(`${field} `);
+      expect(sent.body.errors[0].message).toContain(message);
+    }
+  });
+
   test("a production workspace has no drafts", async () => {
     const refused = await alice.put(`${ws(prod)}/drafts/orders/hello`, {
       kind: "script",

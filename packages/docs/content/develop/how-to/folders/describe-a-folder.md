@@ -114,9 +114,9 @@ Before 0.13.0, the console wrote the file of a folder of pages in the resource f
 
 - **`lab has a folder.yaml and nothing in it. Add something to the folder, or remove the file.`** A folder exists because something is in it. A resource in a folder under it counts. Add something to the folder, or remove the file. The console's **New pipeline** saves a draft of the file before the folder holds anything. The deploy refuses that draft in the same words. Add the pipeline's first model before you deploy.
 - **`platform/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.`** The top of `platform/` is not a folder. Put the file in the folder it names.
-- **`revenue/folder (folder): /body must NOT have additional properties (schedule)`.** The body holds `description`, `icon` and `order`. Remove the other key. A schedule belongs to a model's `triggers`.
-- **`revenue/folder (folder): /body/description must NOT have more than 500 characters`.** Make the sentence shorter.
-- **`revenue/folder (folder): /body/icon must match pattern "^[a-z0-9][a-z0-9_-]*$"`.** Write the icon's name in lowercase, with `-` between words: `chart-column`, not `Chart Column`.
+- **`platform/revenue/folder.yaml: revenue/folder (folder): /body must NOT have additional properties (schedule)`.** The body holds `description`, `icon` and `order`. Remove the other key. A schedule belongs to a model's `triggers`.
+- **`platform/revenue/folder.yaml: revenue/folder (folder): /body/description must NOT have more than 500 characters`.** Make the sentence shorter.
+- **`platform/revenue/folder.yaml: revenue/folder (folder): /body/icon must match pattern "^[a-z0-9][a-z0-9_-]*$"`.** Write the icon's name in lowercase, with `-` between words: `chart-column`, not `Chart Column`.
 - **`platform/revenue.folder.yaml: a folder's file is platform/revenue/folder.yaml, in the folder it names.`** The file is not named as the other kinds are. Move it into the folder, and name it `folder.yaml`.
-- **`reports/folder (query): reports/folder is the path of a folder's file. Give the query another name.`** No other kind can have `folder` as the last part of its path. Rename the resource.
+- **`platform/reports/folder.query.yaml: reports/folder (query): reports/folder is the path of a folder's file. Give the query another name.`** No other kind can have `folder` as the last part of its path. Rename the resource.
 - **`platform/revenue/pipeline.yaml: platform/revenue has a folder.yaml too. Keep folder.yaml, which replaces pipeline.yaml, and remove pipeline.yaml.`** Remove `pipeline.yaml`. If its `description` differs, copy it into `folder.yaml` first.

@@ -327,7 +327,21 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
     ...manifests,
     ...coreNodesFor(manifests).filter((node) => !present.has(node.path)),
   ]);
-  if (problems.length > 0) throw new BuildError(problems);
+  if (problems.length > 0) {
+    // Each names its resource. For one read from a file, the file is said before it.
+    const fileOf = new Map<string, string>(
+      fromFiles.manifests.flatMap((manifest) => {
+        const file = parsed.files.get(keyOf(manifest));
+        return file === undefined ? [] : [[`${manifest.path} (${manifest.kind})`, file] as const];
+      }),
+    );
+    throw new BuildError(
+      problems.map((problem) => {
+        const file = fileOf.get(problem.split(": ")[0] as string);
+        return file === undefined ? problem : `${file}: ${problem}`;
+      }),
+    );
+  }
   // The models, by the one check the deploy route runs too, each problem on its file's line.
   const modelProblems = await checkRepositoryModels(manifests, read, parsed.files);
   if (modelProblems.length > 0) throw new BuildError(modelProblems);

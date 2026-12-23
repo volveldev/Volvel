@@ -490,6 +490,24 @@ describe("pulling", () => {
     expect(await sourceOf("orders/hello")).toContain("theirs again");
   });
 
+  test("a model on the branch whose test is not one is refused by its file and field", async () => {
+    const file = "platform/orders/daily.model.yaml";
+    commitOnBranch(
+      {
+        [file]:
+          "schemaVersion: 1\nbody:\n  sql: |\n    select 1 as total\n  tests:\n    - not_null: [total]\n",
+      },
+      "A test that is not one",
+    );
+    const pulled = await alice.post(`${ws()}/git/pull`, {});
+    // The next tests pull from the same branch.
+    commitOnBranch({ [file]: null }, "Without it");
+    expect(pulled.status, JSON.stringify(pulled.body)).toBe(200);
+    expect(JSON.stringify(pulled.body)).toContain(
+      `${file}: orders/daily (model) /body/tests/0/type is missing: it must be one of`,
+    );
+  });
+
   test("files on the branch that cannot be deployed are refused, and the workspace is left as it was", async () => {
     commitOnBranch(
       {

@@ -700,3 +700,80 @@ describe("a rule in SQL (#629)", () => {
     expect(back.manifests[0]?.body.tests).toEqual([rule("select * from this where x < 0")]);
   });
 });
+
+describe("a model whose body does not have the shape of its kind", () => {
+  const whole: Record<string, ModelInput["body"]> = {
+    sql: { sql: "select region from orders" },
+    merge: {
+      sql: "select region from orders",
+      writeMode: "merge",
+      mergeKey: ["region"],
+      incremental: { by: "region" },
+    },
+    history: {
+      sql: "select region from orders",
+      writeMode: "history",
+      mergeKey: ["region"],
+      history: { gone: "close" },
+    },
+    code: {
+      language: "typescript",
+      output: { type: "object", properties: { region: { type: "string" } } },
+      reads: ["orders"],
+    },
+    extract: { extract: { source: "warehouse", table: "visit" } },
+  };
+  const values = [
+    null,
+    5,
+    true,
+    "x",
+    [],
+    {},
+    [null],
+    [5],
+    [{}],
+    [["x"]],
+    { a: null },
+    { a: 5 },
+    [{ type: "unique" }],
+    [{ type: "sql" }],
+    [{ type: "sql", sql: 5 }],
+    [{ not_null: ["region"] }],
+    { type: "rules" },
+    { type: "rules", rules: [null] },
+    { at: 5, track: 5 },
+  ];
+  const fields = Object.keys((modelKind.body as { properties: object }).properties);
+
+  test.each(Object.keys(whole))("breaks no check, whichever field is wrong: %s", async (name) => {
+    for (const field of fields) {
+      for (const value of values) {
+        const body = { ...whole[name], [field]: value } as ModelInput["body"];
+        for (const more of [{}, { unread: true, anyTable: true }]) {
+          await expect(
+            checkModels([{ path: "a", body }], { ...tables, ...more }),
+            `${field}: ${JSON.stringify(value)}`,
+          ).resolves.toBeDefined();
+        }
+      }
+    }
+    for (const value of values) {
+      const body = value as unknown as ModelInput["body"];
+      await expect(checkModels([{ path: "a", body }], tables)).resolves.toBeDefined();
+    }
+  });
+
+  test("still says what it reads, and is a table that the other models may read", async () => {
+    const broken = { sql: "select region from orders", tests: 5 } as unknown as ModelInput["body"];
+    const { problems, graph } = await checkModels(
+      [{ path: "broken", body: broken }, model("reader", "select region from broken")],
+      tables,
+    );
+    expect(problems).toEqual([]);
+    expect(graph.edges).toEqual([{ from: "broken", to: "reader" }]);
+    expect(graph.models.find((one) => one.path === "broken")?.inputs).toMatchObject([
+      { name: "orders", kind: "table" },
+    ]);
+  });
+});

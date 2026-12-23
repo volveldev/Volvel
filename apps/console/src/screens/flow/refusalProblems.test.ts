@@ -45,6 +45,22 @@ describe("a refusal read as the flow's problems", () => {
     expect(flows[0]?.words).toBe("total, values sum: from the fields");
   });
 
+  test("a step with no type, which no field of it shows, is listed with its step", () => {
+    const { flows } = splitRefusal([
+      {
+        path: "orders/handle (flow)",
+        message: '/body/nodes/total/type is missing: it must be one of "set", "script"',
+      },
+    ]);
+    expect(refusalProblems(flows, "orders/handle", nodes)).toEqual([
+      {
+        message: 'total, type: is missing: it must be one of "set", "script"',
+        node: "total",
+        field: "type",
+      },
+    ]);
+  });
+
   test("a flow other than the open one is named, with no step to go to", () => {
     const { flows } = splitRefusal([checker("other/flow", "a/input", "wrong")]);
     expect(refusalProblems(flows, "orders/handle", nodes)).toEqual([

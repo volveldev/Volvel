@@ -4,6 +4,7 @@ import {
   codeSpan,
   type DescribedSourceTable,
   fileAt,
+  fitsItsKind,
   HISTORY_COLUMNS,
   isCodeModel,
   isExtractModel,
@@ -11,6 +12,7 @@ import {
   lookbackParts,
   MODEL_KIND,
   MODEL_TEST_THIS,
+  MODEL_WRITE_MODES,
   type ModelBody,
   type ModelExtract,
   type ModelPlace,
@@ -237,8 +239,13 @@ export async function checkModels(
   const nodes: ModelNode[] = [];
   const reads = new Map<string, ModelRead[]>();
 
-  for (const model of models) {
+  for (const given of models) {
+    // One without the shape of its kind has its problems said by the schema (`KindRegistry`), and
+    // can hold anything: only what it reads is looked at, for the graph and the other models.
+    const fits = fitsItsKind({ kind: MODEL_KIND, path: given.path, body: given.body });
+    const model = fits ? given : { ...given, body: onlyItsInputs(given.body) };
     const say: Say = (field, message, sql, verbatim) => {
+      if (!fits) return;
       const problem = located(model, field, message, sql);
       problems.push(verbatim ? { ...problem, verbatim: true } : problem);
     };
@@ -397,6 +404,22 @@ export async function checkModels(
         edges,
       ),
     },
+  };
+}
+
+/** What a model without the shape of its kind reads, as far as its body says it as a model does. */
+function onlyItsInputs(body: unknown): ModelBody {
+  const { sql, language, reads, writeMode, extract } = Object(body) as Record<string, unknown>;
+  const { source, table } = Object(extract) as Record<string, unknown>;
+  const mode = MODEL_WRITE_MODES.find((one) => one === writeMode);
+  return {
+    ...(typeof sql === "string" ? { sql } : {}),
+    ...(language === "typescript" ? { language } : {}),
+    ...(Array.isArray(reads) ? { reads: reads.filter((one) => typeof one === "string") } : {}),
+    ...(typeof source === "string" && typeof table === "string"
+      ? { extract: { source, table } }
+      : {}),
+    ...(mode ? { writeMode: mode } : {}),
   };
 }
 

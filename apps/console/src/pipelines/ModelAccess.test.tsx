@@ -127,6 +127,15 @@ test("Check as asks with the draft's rules and the rule's column, and says it as
   expect(screen.getByText("Writes rules")).toBeTruthy();
 }, 30_000);
 
+test("rules whose type is wrong say so above the rules", async () => {
+  serve({});
+  const sentence = 'must be one of "open", "owner", "rules"';
+  const message = `/body/rules/type ${sentence}`;
+  const problem = { path: "a (model)", message, field: "/body/rules/type", sentence };
+  show(<ModelAccess settings={settings({ rules }, { problems: [problem] })} />);
+  expect((await screen.findByRole("alert")).textContent).toBe(sentence);
+});
+
 test("a group can be checked, and a table never built says to run it once", async () => {
   const asked = serve({
     checkAs: () =>

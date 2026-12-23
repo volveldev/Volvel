@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { staleKindTypes, staleSchemas } from "./emit.js";
 import { PATH_PATTERN } from "./envelope.js";
+import { registerPlatformKinds } from "./kinds.js";
 import { KindRegistry } from "./registry.js";
 import { displayGuess } from "./table.js";
 
@@ -163,4 +164,41 @@ test("a reference names a row by its name or title when the table says nothing s
   expect(displayGuess([col("code", "text"), col("title", "text")])).toBe("title");
   expect(displayGuess([col("weight", "number"), col("breed", "text")])).toBe("breed");
   expect(displayGuess([col("old", "text", "retired"), col("weight", "number")])).toBeUndefined();
+});
+
+describe("a value that names none of the shapes it may have", () => {
+  const issues = (body: Record<string, unknown>) => {
+    const result = registerPlatformKinds(new KindRegistry()).validateManifest({
+      kind: "model",
+      schemaVersion: 1,
+      path: "sales/daily",
+      ownership: "code",
+      body: { sql: "select 1 as a", ...body },
+    });
+    return result.ok ? [] : result.issues;
+  };
+  const choices = '"not_null", "unique", "accepted_values", "references", "sql"';
+
+  test("is refused once, with the names it may have", () => {
+    expect(issues({ tests: [{ not_null: ["a"] }] })).toEqual([
+      { path: "/body/tests/0/type", message: `is missing: it must be one of ${choices}` },
+    ]);
+    expect(issues({ tests: [{ type: "notNull", column: "a" }] })).toEqual([
+      { path: "/body/tests/0/type", message: `must be one of ${choices}` },
+    ]);
+    for (const value of [null, 5, "not_null", ["a"]]) {
+      expect(issues({ tests: [value] })).toEqual([
+        {
+          path: "/body/tests/0",
+          message: `must be object, with a type that is one of ${choices}`,
+        },
+      ]);
+    }
+  });
+
+  test("one that names its shape is refused with the faults of that shape", () => {
+    expect(issues({ tests: [{ type: "not_null" }] })).toEqual([
+      { path: "/body/tests/0", message: "must have required property 'column'" },
+    ]);
+  });
 });
