@@ -53,7 +53,7 @@ The header shows the provider's name, its state (and **Required**), and "OIDC, f
 
 | Button | What it does |
 | --- | --- |
-| **Remove** | Asks you to type the provider's name. Its domains, group mapping and ties to people go with it. The people it signed in stay, and need another way in. |
+| **Remove** | Asks you to type the provider's name. Its domains, group mapping and ties to people go with it. The people it signed in stay, and need another way in. For an end user without a password, that is **New invitation link** on [End users](end-users). |
 | **Require it** / **Stop requiring it** | Shown only while the provider is on. Asks first. See [Require single sign-on](../../how-to/sso/require-single-sign-on). |
 | **Turn on** / **Turn off** | Turning off asks first and says which email domains the provider covers, whether it was required, and that "A directory that pushes people to it keeps pushing while it is off." Turning off also stops requiring it. |
 

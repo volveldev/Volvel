@@ -88,6 +88,7 @@ import {
   messagePage,
   type Notice,
   type PageFrame,
+  PLAIN_THEME_PATH,
   PORTAL_CSS,
   provePage,
   setPasswordPage,
@@ -96,7 +97,9 @@ import {
   withReturn,
 } from "./pages.js";
 import { SANDBOX_CORS_HEADERS } from "./sandbox-cors.js";
+import { sendPage as html } from "./send-page.js";
 import { actorOf, readCookie, signInEndUser, signOutOfApps } from "./sessions.js";
+import { DEFAULT_THEME, themeCss } from "./theme.js";
 import { tokenFor } from "./tokens.js";
 
 interface Tenant {
@@ -104,16 +107,6 @@ interface Tenant {
   slug: string;
   name: string;
 }
-
-/** The platform's own pages have no script at all. */
-const PAGE_POLICY = [
-  "default-src 'none'",
-  "style-src 'self'",
-  "img-src 'self'",
-  "form-action 'self'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
 
 /** Which pages a reader said whether they helped: short marks of them, kept in their own browser. */
 const VOTE_COOKIE = "vd_said";
@@ -292,15 +285,6 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     };
   }
 
-  const html = (reply: FastifyReply, status: number, body: string) =>
-    reply
-      .code(status)
-      .header("content-type", "text/html; charset=utf-8")
-      .header("content-security-policy", PAGE_POLICY)
-      .header("x-content-type-options", "nosniff")
-      .header("referrer-policy", "same-origin")
-      .header("cache-control", "no-store")
-      .send(body);
   /** What the portal's sign-in pages answer past their limit: why, what to do in a minute (`then`), and a way back. */
   const tooManyTries = (
     reply: FastifyReply,
@@ -597,6 +581,22 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
         invitation: invited.purpose === "invite",
         minPassword: MIN_PASSWORD_LENGTH,
       };
+      // Where single sign-on is required of them a password would be no use: they are sent to it.
+      const required = await endUserPasswordRefusedBy(db, tenant.id, invited.email);
+      if (required) {
+        return html(
+          reply,
+          isPost ? 403 : 200,
+          messagePage(look, {
+            title: `Sign in with ${required.name}`,
+            text: `${invited.email} signs in here with ${required.name}. There is no password to choose.`,
+            link: {
+              href: `${base}/sso/${required.id}/start`,
+              label: `Sign in with ${required.name}`,
+            },
+          }),
+        );
+      }
       if (!isPost) return html(reply, 200, setPasswordPage(look, at));
       try {
         const user = await db
@@ -1988,6 +1988,15 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
         .header("x-content-type-options", "nosniff")
         .header("cache-control", "public, max-age=3600")
         .send(PORTAL_CSS);
+    }
+    // The theme of a page that is no tenant's.
+    if (path === PLAIN_THEME_PATH) {
+      return reply
+        .code(200)
+        .header("content-type", "text/css; charset=utf-8")
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "public, max-age=3600")
+        .send(themeCss(DEFAULT_THEME));
     }
 
     // The files of a developer's widget: the frame page and its one script, which a sandboxed

@@ -28,7 +28,7 @@ interface EndUser {
   email: string;
   name: string;
   hasPassword: boolean;
-  /** An identity provider has signed them in: they set no password, and wait for no invitation. */
+  /** An identity provider that is on signs them in: they need no password and no invitation. */
   signsInWithProvider?: boolean;
   /** When the address was proved: a mailed link was used, or an identity provider vouched for it. */
   emailProvedAt?: string | null;
@@ -118,7 +118,7 @@ const failed = (error: unknown) => {
 function Status({ user }: { user: EndUser }) {
   if (user.disabled) return <StatePill state="disabled" />;
   if (user.awaitingProof) return <StatePill state="awaiting_proof" />;
-  // Invited until they have used the invitation, or a provider has signed them in.
+  // Invited until they have used the invitation, or signed in with a provider.
   if (!user.hasPassword && !user.signsInWithProvider && !user.lastSignedInAt)
     return <StatePill state="invited" />;
   return <StatePill state="active" />;
@@ -212,7 +212,8 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
             },
           ]
         : // Someone a provider signs in has no password to set: a link would add one beside it.
-          user.signsInWithProvider || user.lastSignedInAt
+          // When their provider is removed or off, a link is their only way back in.
+          user.signsInWithProvider
           ? []
           : [
               {

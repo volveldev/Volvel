@@ -1572,6 +1572,87 @@ describe("a tenant's end users signing in over SAML", () => {
     ).toBe(404);
   });
 
+  test("a person whose provider is off or gone needs another way in, and an invitation is one", async () => {
+    const made = await alice.post(providers(), {
+      audience: "end_users",
+      protocol: "saml",
+      name: "Passing",
+      config: { metadataXml: saml.metadata },
+      provision: true,
+    });
+    const url = `${providers()}/${made.body.id}`;
+    const person = await alice.post(`/tenants/${tenant}/end-users`, {
+      email: "gus@passing.example",
+      name: "Gus",
+    });
+    const gus = person.body.endUser.id as string;
+    await t.db
+      .insertInto("identity_link")
+      .values({
+        id: newId(),
+        provider_id: made.body.id,
+        tenant_id: tenant,
+        subject: "gus",
+        principal_type: "end_user",
+        principal_id: gus,
+      })
+      .execute();
+    const signsIn = async () =>
+      (await alice.get(`/tenants/${tenant}/end-users/${gus}`)).body.signsInWithProvider;
+    expect(await signsIn()).toBe(false);
+    expect((await alice.patch(url, { enabled: true })).status).toBe(200);
+    expect(await signsIn()).toBe(true);
+    expect((await alice.patch(url, { enabled: false })).status).toBe(200);
+    expect(await signsIn()).toBe(false);
+    expect((await alice.patch(url, { enabled: true })).status).toBe(200);
+    expect((await alice.delete(url)).status).toBe(204);
+    expect(await signsIn()).toBe(false);
+
+    const link = await alice.post(`/tenants/${tenant}/end-users/${gus}/links`, {
+      purpose: "invite",
+    });
+    expect(link.body.signsInWith).toBeNull();
+    const token = new URL(link.body.url).searchParams.get("token") as string;
+    const chrome = browser();
+    expect(
+      (await chrome.form(`${portal}/set-password`, { token, password: PASSWORD })).status,
+    ).toBe(303);
+    expect(await signedInAs(chrome)).toBe("gus@passing.example");
+  });
+
+  test("required, the link of an invitation or a reset leads to the provider", async () => {
+    const invited = await alice.post(`/tenants/${tenant}/end-users`, {
+      email: "ines@customer.example",
+      name: "Ines",
+    });
+    // One link from before it is required, and one of each kind after.
+    const url = `/tenants/${tenant}/end-users/${invited.body.endUser.id}/links`;
+    expect(invited.body.invitation.signsInWith).toBeNull();
+    await alice.patch(`${providers()}/${provider}`, { enforce: true });
+    const invite = await alice.post(url, { purpose: "invite" });
+    const reset = await alice.post(url, { purpose: "reset" });
+    for (const made of [invite, reset]) {
+      expect(made.status).toBe(201);
+      expect(made.body.signsInWith).toBe("Acme Customers");
+      const token = new URL(made.body.url).searchParams.get("token") as string;
+      const chrome = browser();
+      const opened = await chrome.get(`${portal}/set-password?token=${token}`);
+      const saved = await chrome.form(`${portal}/set-password`, { token, password: PASSWORD });
+      expect([opened.status, saved.status]).toEqual([200, 403]);
+      for (const page of [opened, saved]) {
+        expect(page.body).not.toContain('type="password"');
+        expect(page.body).toContain(`href="${portal}/sso/${provider}/start"`);
+        expect(page.body).toContain("Sign in with Acme Customers");
+      }
+    }
+    // The link was not used up: it sets a password once that is allowed again.
+    await alice.patch(`${providers()}/${provider}`, { enforce: false });
+    const token = new URL(reset.body.url).searchParams.get("token") as string;
+    expect((await browser().get(`${portal}/set-password?token=${token}`)).body).toContain(
+      'type="password"',
+    );
+  });
+
   test("required, it leaves end users no password", async () => {
     const invited = await alice.post(`/tenants/${tenant}/end-users`, {
       email: "lee@customer.example",

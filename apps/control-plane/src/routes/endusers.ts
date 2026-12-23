@@ -36,7 +36,7 @@ import {
 import { requireToHandOver } from "../kernel/grant-limits.js";
 import { access, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { requireEndUserPasswordAllowed } from "../kernel/sso/people.js";
+import { endUserPasswordRefusedBy, requireEndUserPasswordAllowed } from "../kernel/sso/people.js";
 import { accessResource, freeKey, releaseOne } from "../kernel/tenant/releases.js";
 import {
   afterName,
@@ -79,7 +79,7 @@ const EndUser = Type.Object({
   groups: Type.Array(Type.String(), { description: "The names of the groups the person is in." }),
   signsInWithProvider: Type.Boolean({
     description:
-      "Whether an identity provider has signed the person in. Such a person may have no password, and is not waiting for an invitation.",
+      "Whether an identity provider that is turned on signs the person in. Such a person may have no password, and needs no invitation.",
   }),
   disabled: Type.Boolean(),
   emailProvedAt: Type.Optional(
@@ -134,6 +134,10 @@ const Link = Type.Object({
   emailed: Type.Boolean({
     description:
       "Whether the link was sent to the person. False when the instance sends no mail, and the link is in `url` to pass on.",
+  }),
+  signsInWith: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "The identity provider the person must sign in with, by name, where passwords are turned off for them. The link's page then leads there and sets no password. Null for anyone else.",
   }),
 });
 
@@ -201,6 +205,12 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       hostname?: string,
     ) {
       const url = `${portalUrl(kernel, tenant.slug, hostname)}/set-password?token=${made.token}`;
+      // Where single sign-on is required of them, the link's page sends them there.
+      const required = await endUserPasswordRefusedBy(db, tenant.id, user.email);
+      const what = (password: string) =>
+        required
+          ? `You sign in with ${required.name}. Open this link to go there`
+          : `Open this link to choose ${password}`;
       const emailed =
         kernel.mail.configured &&
         (await kernel.mail.send({
@@ -211,13 +221,18 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               : `Reset your password at ${tenant.name}`,
           text:
             purpose === "invite"
-              ? `An account has been made for you at ${tenant.name}.\n\nOpen this link to choose your password:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}.\n`
-              : `Open this link to choose a new password for your account at ${tenant.name}:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}. If you did not ask for it, you can ignore this message.\n`,
+              ? `An account has been made for you at ${tenant.name}.\n\n${what("your password")}:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}.\n`
+              : `${what(`a new password for your account at ${tenant.name}`)}:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}. If you did not ask for it, you can ignore this message.\n`,
         }));
       // A link that went to the address proves it when used (#31). It is not handed back as well:
       // a link someone else holds proves nothing about the address.
       if (emailed) await noteMailed(db, made.token);
-      return { url: emailed ? null : url, expiresAt: iso(made.expiresAt), emailed };
+      return {
+        url: emailed ? null : url,
+        expiresAt: iso(made.expiresAt),
+        emailed,
+        signsInWith: required?.name ?? null,
+      };
     }
 
     /** The registered hostname to build a link on, when one was asked for. */
@@ -247,10 +262,11 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               from end_user_group_member m join end_user_group g on g.id = m.group_id
               where m.end_user_id = end_user.id
             ), '{}')`.as("groups"),
+          // A provider that is off or paused signs nobody in: its people need another way in.
           sql<boolean>`exists (select 1 from identity_link l
-              where l.principal_type = 'end_user' and l.principal_id = end_user.id)`.as(
-            "provider_linked",
-          ),
+              join identity_provider p on p.id = l.provider_id
+              where l.principal_type = 'end_user' and l.principal_id = end_user.id
+                and p.enabled and not p.paused)`.as("provider_linked"),
         ])
         .where("tenant_id", "=", tenantId);
 

@@ -9,6 +9,8 @@ export interface MadeLink {
   url: string | null;
   expiresAt: string;
   emailed: boolean;
+  /** The provider an end user must sign in with: the link then leads there, and sets no password. */
+  signsInWith?: string | null;
 }
 
 /** `reset` for an account that has a password, `invite` for one that has none yet. */
@@ -43,7 +45,9 @@ export function PasswordLinkDialog({
       title={link?.purpose === "invite" ? "Invitation link" : "Password reset link"}
       {...(link
         ? {
-            description: `Whoever opens it chooses ${link.purpose === "invite" ? "the" : "a new"} password for ${link.email}.`,
+            description: link.signsInWith
+              ? `${link.email} signs in with ${link.signsInWith}: passwords are turned off for them. The link opens a page that sends them there.`
+              : `Whoever opens it chooses ${link.purpose === "invite" ? "the" : "a new"} password for ${link.email}.`,
           }
         : {})}
     >
@@ -57,7 +61,7 @@ export function PasswordLinkDialog({
               </p>
             </OneTimeSecret>
           ) : (
-            <p className="m-0">
+            <p className="m-0 [overflow-wrap:anywhere]">
               It was emailed to {link.email}. It works once, until{" "}
               <Time value={link.expiresAt} mode="stamp" zone />. The link is not shown here.
             </p>
