@@ -105,6 +105,7 @@ import { describeRequests, PromotionRequest, visibleRequests } from "./promotion
 import {
   AnyObject,
   countPreview,
+  DeployWarnings,
   Id,
   iso,
   isoOrNull,
@@ -212,7 +213,7 @@ const Summary = Type.Object({
   unchanged: Type.Integer(),
   deleted: Type.Integer(),
   warnings: Type.Optional(
-    Type.Array(Type.Object({ path: Type.String(), message: Type.String() }), {
+    Type.Array(DeployWarnings.items, {
       description:
         "What the deploy went ahead with and whoever deployed should know: in a dev workspace, what the bundle needs that is not bound here yet; after a rename, something the new path already had of its own.",
     }),

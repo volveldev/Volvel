@@ -54,7 +54,16 @@ import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { keepsRepository, withoutMark } from "../kernel/repository-draft.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
-import { AnyObject, Id, iso, ModelReviews, NullableId, Time, WorkspaceParams } from "./shared.js";
+import {
+  AnyObject,
+  DeployWarnings,
+  Id,
+  iso,
+  ModelReviews,
+  NullableId,
+  Time,
+  WorkspaceParams,
+} from "./shared.js";
 
 const PathParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
 const pathPattern = new RegExp(PATH_PATTERN);
@@ -178,7 +187,7 @@ const Summary = Type.Object({
   deleted: Type.Integer(),
   models: Type.Optional(ModelReviews),
   data: Type.Array(Type.String()),
-  warnings: Type.Optional(Type.Array(Type.Object({ path: Type.String(), message: Type.String() }))),
+  warnings: Type.Optional(DeployWarnings),
   changes: Type.Array(
     Type.Object({
       change: Type.String(),
