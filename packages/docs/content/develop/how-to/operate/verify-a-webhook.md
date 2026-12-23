@@ -112,6 +112,7 @@ A signed request starts a run, under the trigger's name, which you can open from
 | `401`, "The *timestampHeader* header is missing or is not a time." or "The request's timestamp is too far from now." | The timestamp header is absent, or is older or newer than `toleranceSeconds`. Send the current time in seconds. |
 | `401` while the secret is not set | The sender is told "The signature does not match." The trigger's **Last refused** says "The secret *name* is not set in this workspace." Set it under **Secrets**. |
 | `503` `workspace_paused` or `trigger_paused` | The workspace, the trigger or the instance is paused. A sender that retries gets through once it is resumed. See [Pause triggers](../../../console/how-to/operate/pause-triggers). |
+| `503` `webhook_changing` | Deploys changed the webhook again and again at the moment it was called. The request started nothing. The sender must send it again after the time in `Retry-After`. |
 | `404` | The address is wrong, or the trigger was removed. |
 | `400` | The body could not be read. |
 

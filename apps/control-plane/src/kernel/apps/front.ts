@@ -55,7 +55,7 @@ import {
 } from "../endusers.js";
 import { HttpError } from "../errors.js";
 import { loadBundle } from "../execution/bundles.js";
-import { findForm, submitForm } from "../execution/triggers.js";
+import { FORM_CHANGED, findForm, SendAgain, submitForm } from "../execution/triggers.js";
 import type { Kernel } from "../kernel.js";
 import { logoAddress, logoVersion } from "../logo.js";
 import { resolvePrincipal } from "../principal.js";
@@ -76,11 +76,13 @@ import { appBasePath, domainUrl, portalPath, portalUrl } from "./address.js";
 import { APP_SHIM_JS, APP_SHIM_PATH } from "./app-shim.js";
 import { appFiles, readAsset } from "./assets.js";
 import { DOCS_POLICY, docsKept, docsOf } from "./docs.js";
+import { answersWithoutField, type FormAnswer } from "./form-answers.js";
 import { hostnameOf, type Place } from "./hosts.js";
 import { isStaticFile, Limiter, MemoryLimiter } from "./limit.js";
 import {
   forgotPage,
   formPage,
+  formSignInPage,
   homePage,
   injectContext,
   messagePage,
@@ -674,24 +676,31 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
     const formAt = /^\/forms\/(vxf_[A-Za-z0-9_-]{10,80})$/.exec(sub);
     if (formAt) {
       const found = await findForm(kernel, tenant.id, formAt[1] as string);
-      if (!found) {
-        return html(
+      const notHere = (answers: FormAnswer[]) =>
+        html(
           reply,
           404,
           messagePage(look, {
             title: "This form is not here",
             text: "The address may be wrong, or the form may have been taken down.",
+            answers,
           }),
         );
-      }
+      if (!found) return notHere(answersWithoutField(form));
       const { form: asked } = found;
       const own = await frame(tenant, found.state.workspace_id);
       const action = `${base}/forms/${formAt[1]}`;
+      const signIn = `${base}/sign-in?return=${encodeURIComponent(action)}`;
+      // The sign-in takes the person away from the page, and their answers with it: said before.
+      const signInFirst = (answers: FormAnswer[]) =>
+        answers.length === 0
+          ? redirect(reply, signIn)
+          : html(reply, 401, formSignInPage(look, { signIn, answers }));
       let by: { type: string; id: string } | undefined;
       if (asked.access === "signed_in") {
         const principal = await resolvePrincipal(kernel, request, tenant.id);
         if (principal.type === "anonymous" || !principal.id) {
-          return redirect(reply, `${base}/sign-in?return=${encodeURIComponent(action)}`);
+          return signInFirst(answersWithoutField(form));
         }
         by = { type: principal.type, id: principal.id };
       }
@@ -702,6 +711,7 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
           messagePage(own, {
             title: asked.title,
             text: "This form is not taking answers at the moment. Try again later.",
+            answers: answersWithoutField(form, undefined, asked),
           }),
         );
       }
@@ -719,22 +729,45 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
         );
       // A field no person sees was filled in. Whatever sent this is told it worked, and nothing starts.
       if ((form.website ?? "") !== "") return thanks();
-      const key = /^[0-9a-f-]{36}$/.test(form.key ?? "") ? (form.key as string) : randomUUID();
+      const ours = /^[0-9a-f-]{36}$/.test(form.key ?? "");
+      const key = ours ? (form.key as string) : randomUUID();
       const { input, problems } = readFormAnswer(asked, form);
-      const again = (text: string, status = 400) =>
+      const again = (text: string, status = 400, now = asked) =>
         html(
           reply,
           status,
           formPage(
             own,
-            { action, form: asked, key, sent: form, problems },
+            {
+              action,
+              form: now,
+              key,
+              sent: form,
+              problems: now === asked ? problems : readFormAnswer(now, form).problems,
+              left: answersWithoutField(form, now, asked),
+            },
             { kind: "danger", text },
           ),
         );
+      // A deploy changed the form while the page was open: what was written in a field that is gone
+      // would be lost. What only does not fit its field is said there. A program sends no key of a
+      // page, and what it sends beside the fields is left out.
+      if (ours && answersWithoutField(form, asked).some((one) => !(one.name in problems)))
+        return again(FORM_CHANGED, 409);
       if (Object.keys(problems).length > 0) return again("Some answers need another look.");
       try {
         await submitForm(kernel, found, input, by, key);
       } catch (error) {
+        if (error instanceof SendAgain) {
+          if (error.statusCode !== 409) return again(error.message, error.statusCode);
+          // It changed while it was sent: the person goes on with the form as it is now.
+          const now = await findForm(kernel, tenant.id, formAt[1] as string);
+          if (!now) return notHere(answersWithoutField(form, undefined, asked));
+          // What a form asks that now needs a sign-in is not shown without one.
+          if (now.form.access === "signed_in" && !by)
+            return signInFirst(answersWithoutField(form, undefined, asked));
+          return again(error.message, error.statusCode, now.form);
+        }
         if (!(error instanceof HttpError)) throw error;
         kernel.log.warn(
           { form: found.state.path, reason: error.message },

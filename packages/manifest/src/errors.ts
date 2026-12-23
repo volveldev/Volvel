@@ -308,6 +308,11 @@ export const ERROR_CODES = {
     "The webhook is paused",
     "It started nothing. Try again once it is resumed. It is paused on its own, or with every trigger in the instance.",
   ),
+  webhook_changing: code(
+    503,
+    "Deploys are changing the webhook",
+    "It started nothing, because deploys changed it again and again at the moment it was called. Send the request again after the time in `Retry-After`.",
+  ),
   signature_invalid: code(
     401,
     "The webhook's signature does not match",
