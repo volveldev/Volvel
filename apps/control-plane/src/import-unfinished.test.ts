@@ -2,7 +2,7 @@ import { newId, sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { tellOwedFailures } from "./kernel/execution/owed-alerts.js";
-import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { advancePipelineRun, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
 /**
@@ -127,6 +127,42 @@ describe("work that was going on when the tenant was exported (#1059)", () => {
     expect(await tellOwedFailures(b.kernel)).toBe(0);
     // Where it failed, it is still owed.
     expect(await tellOwedFailures(a.kernel)).toBe(1);
+  });
+
+  test("a model run that waits for one started after it arrives, wherever the export's batches are cut", async () => {
+    const s = await piped("pipelate");
+    const first = await a.db
+      .selectFrom("pipeline_run")
+      .select("id")
+      .where("tenant_id", "=", s.id)
+      .executeTakeFirstOrThrow();
+    // A later run takes "two" while the first run is still at "one".
+    fine(await s.alice.post(`${s.ws}/models/run`, { model: "two" }));
+    await sql`
+      update model_run set status = 'succeeded', started_at = now(), finished_at = now()
+      where tenant_id = ${s.id} and model_path = 'one'`.execute(a.db);
+    await advancePipelineRun(a.kernel, first.id);
+    const runs = await a.db
+      .selectFrom("model_run")
+      .select(["id", "waiting_for"])
+      .where("tenant_id", "=", s.id)
+      .orderBy("id")
+      .execute();
+    expect(runs.map((one) => one.waiting_for)).toEqual([null, runs[2]?.id, null]);
+    // An import takes 500 rows at a time: with 498 before them, the later run is in the next 500.
+    await sql`
+      insert into model_run select (jsonb_populate_record(null::model_run, to_jsonb(m) ||
+        jsonb_build_object('id', '00000000-0000-7000-8000-' || lpad(i::text, 12, '0')))).*
+      from model_run m, generate_series(1, 498) as i
+      where m.id = ${runs[0]?.id}`.execute(a.db);
+    fine(await move(s.alice, s.id, true));
+    await runnerPasses();
+    const here = await states(s.id);
+    expect(here).toHaveLength(501);
+    expect(here.filter((one: Any) => one.model === "two").map((one: Any) => one.status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
   });
 
   test("a change the assistant was making arrives as failed", async () => {

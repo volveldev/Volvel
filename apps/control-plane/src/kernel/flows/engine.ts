@@ -25,6 +25,7 @@ import {
   alreadyEnded,
   announceCanceled,
   cancelRun,
+  heldKeys,
   MAX_TAGS,
   refuseUnstorable,
   sameStart,
@@ -37,7 +38,7 @@ import { inputWords } from "../input-words.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { type AliasUse, formerPaths, resolveResource } from "../resolve.js";
-import { storable } from "../storable.js";
+import { storable, storedText } from "../storable.js";
 import { traceFlowRun, traceFor } from "../trace.js";
 import { expireLinks, mailApprovers } from "./approval-links.js";
 import { approvalOutcomeOf, isUnroutedOutcome } from "./approval-outcome.js";
@@ -198,9 +199,7 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
   let key = request.idempotencyKey ?? randomUUID();
   const formerFlows =
     request.idempotencyKey !== undefined && resource ? await formerPaths(trx, resource.id) : [];
-  for (const candidate of request.idempotencyKey === undefined
-    ? []
-    : [request.idempotencyKey, ...(request.keyIfTaken ? [request.keyIfTaken] : [])]) {
+  for await (const candidate of heldKeys(trx, request)) {
     key = candidate;
     const earlier = await trx
       .selectFrom("flow_run")
@@ -648,7 +647,9 @@ class Advance {
     // Each pass can make more nodes ready. A flow has at most 200 nodes, so this ends.
     for (let pass = 0; pass < 1000; pass++) {
       let moved = false;
-      for (const step of [...this.#steps.values()]) {
+      for (const { node_id, item_key } of [...this.#steps.values()]) {
+        // Read again: settling a For each can have stopped its other items in this same loop.
+        const step = this.#steps.get(stepKey(node_id, item_key)) as StepRow;
         if (isActive(step) && (await this.#settle(step))) moved = true;
       }
       // A refusal or a timeout with no edge for it ends the flow as it did before it was an
@@ -1528,14 +1529,24 @@ async function cancelFlowTree(kernel: Kernel, trx: Trx, flowRunId: string): Prom
   canceledFlows.set(trx, [...(canceledFlows.get(trx) ?? []), flowRun]);
   observe.flowRunEnded(kernel.metrics, "cancelled");
   await stopSteps(kernel, trx, flowRun);
-  if (kernel.telemetry.tracing) {
-    const steps = await trx
-      .selectFrom("step_run")
-      .select(["node_id", "item_key", "status", "started_at", "finished_at"])
-      .where("flow_run_id", "=", flowRunId)
-      .execute();
-    traceFlowRun(kernel, flowRun, steps, "cancelled");
-  }
+  await traceEnded(kernel, trx, flowRun, "cancelled");
+}
+
+/** Traces a flow run that was ended from outside a pass, with its steps as they came to be. */
+async function traceEnded(
+  kernel: Kernel,
+  trx: Trx,
+  flowRun: FlowRunRow,
+  status: "failed" | "cancelled",
+  message?: string,
+) {
+  if (!kernel.telemetry.tracing) return;
+  const steps = await trx
+    .selectFrom("step_run")
+    .select(["node_id", "item_key", "status", "started_at", "finished_at"])
+    .where("flow_run_id", "=", flowRun.id)
+    .execute();
+  traceFlowRun(kernel, flowRun, steps, status, message);
 }
 
 /** Cancels a flow run that is in progress, with its running steps. */
@@ -1718,29 +1729,41 @@ const MAX_ADVANCE_TRIES = 3;
 /** Flow runs the sweep could not move, and how many times in a row. */
 const stuck = new Map<string, number>();
 
+/**
+ * Fails a flow run no pass can move on, as a pass fails one: what its steps have going is stopped,
+ * and its end is told of. It needs nothing that can be what is broken: not the bundle, not the
+ * object store.
+ */
 async function failStuck(kernel: Kernel, flowRunId: string, cause: unknown) {
-  const message =
-    `The flow could not go on: ${cause instanceof Error ? cause.message : String(cause)}`.slice(
-      0,
-      500,
-    );
-  await kernel.db.transaction().execute(async (trx) => {
+  // It goes out in an alert, so it is masked first. If it cannot be, the reason stays in the log.
+  const known = await flowKnown(kernel, kernel.db, flowRunId).catch(() => undefined);
+  const said = cause instanceof Error ? cause.message : String(cause);
+  const message = known
+    ? storedText(`The flow could not go on: ${said}`, known, 500)
+    : "The flow could not go on. The reason is in the log of the control plane.";
+  const error = { message };
+  let canceled: ReturnType<typeof takeCanceled> = [];
+  let canceledFlowRuns: Finished["flowRun"][] = [];
+  const flowRun = await kernel.db.transaction().execute(async (trx) => {
     await lockFlowRun(trx, flowRunId);
-    await trx
-      .updateTable("step_run")
-      .set({ status: "cancelled", finished_at: new Date() })
-      .where("flow_run_id", "=", flowRunId)
-      .where("status", "in", ACTIVE)
-      .execute();
-    await trx
+    const failed = await trx
       .updateTable("flow_run")
-      .set({
-        status: "failed",
-        error: JSON.stringify({ message: storable(message) }),
-        finished_at: new Date(),
-      })
+      .set({ status: "failed", error: JSON.stringify(error), finished_at: new Date() })
       .where("id", "=", flowRunId)
       .where("status", "=", "running")
-      .execute();
+      .returningAll()
+      .executeTakeFirst();
+    // It ended after all, or was canceled, while this waited for its lock.
+    if (!failed) return undefined;
+    await stopSteps(kernel, trx, failed);
+    await traceEnded(kernel, trx, failed, "failed", message);
+    canceled = takeCanceled(trx);
+    canceledFlowRuns = takeCanceledFlows(trx);
+    return failed;
   });
+  if (!flowRun) return;
+  observe.flowRunEnded(kernel.metrics, "failed");
+  await announceCanceled(kernel, canceled);
+  await announceCanceledFlows(kernel, canceledFlowRuns);
+  await afterFlowRun(kernel, { status: "failed", flowRun, error });
 }

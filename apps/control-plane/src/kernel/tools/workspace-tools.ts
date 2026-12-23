@@ -357,7 +357,12 @@ export async function workspaceTools(
               targetId: result.run.id,
               tenantId: workspace.tenantId,
               workspaceId: workspace.id,
-              details: { script: resource.path, via, ...contextNow() },
+              details: {
+                script: resource.path,
+                via,
+                ...contextNow(),
+                ...(result.created ? {} : { repeated: true }),
+              },
             });
             return result;
           });
@@ -421,7 +426,12 @@ export async function workspaceTools(
               targetId: result.flowRun.id,
               tenantId: workspace.tenantId,
               workspaceId: workspace.id,
-              details: { flow: resource.path, via, ...contextNow() },
+              details: {
+                flow: resource.path,
+                via,
+                ...contextNow(),
+                ...(result.created ? {} : { repeated: true }),
+              },
             });
             return result;
           });
