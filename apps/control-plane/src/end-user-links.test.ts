@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { sql } from "@volvel/db";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { createPasswordToken, createRequestedResetToken } from "./kernel/endusers.js";
 import { startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -129,5 +131,116 @@ describe("an end user's invitation and reset links", () => {
     } finally {
       t.kernel.mail.deliver = undefined;
     }
+  });
+});
+
+describe("two changes to one end user's way in at the same moment", () => {
+  /**
+   * Runs `first` up to where it makes the hash of the new password, starts `second`, and lets
+   * `first` go on when `second` is there too or waits for a lock. So the order is always the same.
+   */
+  async function together<A, B>(first: () => Promise<A>, second: () => Promise<B>) {
+    const { password } = await t.kernel.auth.$context;
+    const hash = password.hash;
+    let reached = 0;
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const spy = vi.spyOn(password, "hash").mockImplementation(async (plain) => {
+      reached += 1;
+      await gate;
+      return hash(plain);
+    });
+    try {
+      const one = first();
+      await vi.waitFor(() => expect(reached).toBe(1), { timeout: 10_000 });
+      let done = false;
+      const two = second().finally(() => {
+        done = true;
+      });
+      await vi.waitFor(
+        async () => {
+          const waiting = await sql<{ n: number }>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+          `.execute(t.db);
+          expect(done || reached === 2 || (waiting.rows[0]?.n ?? 0) > 0).toBe(true);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+      go();
+      return await Promise.all([one, two]);
+    } finally {
+      go();
+      spy.mockRestore();
+    }
+  }
+
+  async function erin(slug: string) {
+    const a = await tenantWith(slug);
+    const email = `erin@${slug}.example`;
+    const made = await a.ann.post(`/tenants/${a.id}/end-users`, { email, name: "Erin" });
+    const user = { id: made.body.endUser.id as string, tenantId: a.id };
+    const resetLink = async () =>
+      (
+        (await t.db.transaction().execute((trx) => createRequestedResetToken(trx, user))) as {
+          token: string;
+        }
+      ).token;
+    const use = (token: string, password: string) =>
+      t.anonymous.post(`/tenants/${a.id}/end-user-auth/passwords`, { token, password });
+    const signIn = async (password: string) =>
+      (await t.anonymous.post(`/tenants/${a.id}/end-user-auth/sign-in`, { email, password }))
+        .status;
+    return { ...a, user, invitation: tokenOf(made.body.invitation.url), resetLink, use, signIn };
+  }
+
+  test("of two reset links the first sets the password, and the second no longer works", async () => {
+    const e = await erin("twolinks");
+    const [one, two] = [await e.resetLink(), await e.resetLink()];
+    const [first, second] = await together(
+      () => e.use(one, "the-first-long-password"),
+      () => e.use(two, "the-second-long-password"),
+    );
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(second.status, JSON.stringify(second.body)).toBe(410);
+    expect(second.body.code).toBe("link_expired");
+    expect(await e.signIn("the-first-long-password")).toBe(200);
+    expect(await e.signIn("the-second-long-password")).toBe(401);
+  });
+
+  test("the same for an invitation and a reset link", async () => {
+    const e = await erin("inviteandreset");
+    const reset = await e.resetLink();
+    const [first, second] = await together(
+      () => e.use(e.invitation, "the-first-long-password"),
+      () => e.use(reset, "the-second-long-password"),
+    );
+    expect([first.status, second.status]).toEqual([200, 410]);
+  });
+
+  test("an account disabled while its link is used ends up disabled, and both are answered", async () => {
+    const e = await erin("linkanddisable");
+    const link = await e.resetLink();
+    const [used, disabled] = await together(
+      () => e.use(link, "the-first-long-password"),
+      () => e.ann.patch(`/tenants/${e.id}/end-users/${e.user.id}`, { disabled: true }),
+    );
+    expect([used.status, disabled.status]).toEqual([200, 200]);
+    expect(await e.signIn("the-first-long-password")).toBe(401);
+  });
+
+  test("a link that staff make while another one is used waits for it", async () => {
+    const e = await erin("linkandnew");
+    // The newer one is used: the older one is the first that the new link ends.
+    await e.resetLink();
+    const link = await e.resetLink();
+    const [used, made] = await together(
+      () => e.use(link, "the-first-long-password"),
+      () => t.db.transaction().execute((trx) => createPasswordToken(trx, e.user, "reset")),
+    );
+    expect(used.status, JSON.stringify(used.body)).toBe(200);
+    expect((await e.use(made.token, "the-second-long-password")).status).toBe(200);
   });
 });

@@ -90,6 +90,46 @@ export async function createEndUser(
 }
 
 /**
+ * Locks the end user's row until the transaction ends. Using or making a link calls it first. The
+ * row is locked before the person's links, in that order everywhere, as a change of the password
+ * and disabling the account do: two such changes at the same moment wait for each other.
+ * (`for no key update`: rows that only refer to the person can still be added meanwhile.)
+ */
+async function holdEndUser(trx: Trx, endUserId: string): Promise<void> {
+  await trx
+    .selectFrom("end_user")
+    .select("id")
+    .where("id", "=", endUserId)
+    .forNoKeyUpdate()
+    .execute();
+}
+
+/** Uses a link, once, with the row of the person it is for locked first. Undefined when it is not good. */
+async function takeLink(
+  trx: Trx,
+  input: { tenantId: string; token: string },
+  purposes: ("invite" | "reset" | "prove")[],
+) {
+  const link = await trx
+    .selectFrom("end_user_token")
+    .select("end_user_id")
+    .where("token_hash", "=", hash(input.token))
+    .where("tenant_id", "=", input.tenantId)
+    .executeTakeFirst();
+  if (!link) return undefined;
+  await holdEndUser(trx, link.end_user_id);
+  return trx
+    .updateTable("end_user_token")
+    .set({ used_at: new Date() })
+    .where("token_hash", "=", hash(input.token))
+    .where("purpose", "in", purposes)
+    .where("used_at", "is", null)
+    .where("expires_at", ">", new Date())
+    .returning(["end_user_id", "purpose", "mailed", "made_by_type", "made_by_id"])
+    .executeTakeFirst();
+}
+
+/**
  * Ends every link an end user has not used yet: invitations and resets alike. Setting or
  * changing a password, and disabling the account, each call it, so that an older link cannot
  * set a password after the person (or their staff) has moved on.
@@ -113,6 +153,7 @@ export async function createPasswordToken(
   /** Who of the tenant made it for the person. They must still hold `end_user:write` when it is used. */
   madeBy?: Principal,
 ): Promise<{ token: string; expiresAt: Date }> {
+  await holdEndUser(trx, user.id);
   await trx
     .deleteFrom("end_user_token")
     .where("end_user_id", "=", user.id)
@@ -158,6 +199,7 @@ export async function createRequestedResetToken(
   trx: Trx,
   user: { id: string; tenantId: string },
 ): Promise<{ token: string; expiresAt: Date } | undefined> {
+  await holdEndUser(trx, user.id);
   const mine = () =>
     trx
       .selectFrom("end_user_token")
@@ -241,16 +283,7 @@ export async function proveWithToken(
   audit: Audit,
   input: { tenantId: string; token: string },
 ) {
-  const taken = await trx
-    .updateTable("end_user_token")
-    .set({ used_at: new Date() })
-    .where("token_hash", "=", hash(input.token))
-    .where("tenant_id", "=", input.tenantId)
-    .where("purpose", "=", "prove")
-    .where("used_at", "is", null)
-    .where("expires_at", ">", new Date())
-    .returning(["end_user_id"])
-    .executeTakeFirst();
+  const taken = await takeLink(trx, input, ["prove"]);
   if (!taken) {
     throw new HttpError(
       410,
@@ -382,16 +415,7 @@ export async function setPasswordWithToken(
   input: { tenantId: string; token: string; password: string; name?: string },
 ) {
   checkPassword(input.password);
-  const taken = await trx
-    .updateTable("end_user_token")
-    .set({ used_at: new Date() })
-    .where("token_hash", "=", hash(input.token))
-    .where("tenant_id", "=", input.tenantId)
-    .where("purpose", "in", ["invite", "reset"])
-    .where("used_at", "is", null)
-    .where("expires_at", ">", new Date())
-    .returning(["end_user_id", "purpose", "mailed", "made_by_type", "made_by_id"])
-    .executeTakeFirst();
+  const taken = await takeLink(trx, input, ["invite", "reset"]);
   if (!taken || !(await makerStillMakes(trx, input.tenantId, taken))) {
     throw new HttpError(
       410,
