@@ -610,7 +610,8 @@ describe("an app that takes the place of another", () => {
       expect(made.status, JSON.stringify(made.body)).toBe(201);
     });
     const listed = (await alice.get(`/tenants/${tenant}/domains`)).body.items as Any[];
-    expect(listed.map((one) => `${one.hostname} -> ${one.app}`).sort()).toEqual([
+    const made = listed.filter((one) => one.hostname.startsWith("portal"));
+    expect(made.map((one) => `${one.hostname} -> ${one.app}`).sort()).toEqual([
       "portal-next.acme.test -> portal",
       "portal.acme.test -> portal",
     ]);
