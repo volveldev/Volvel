@@ -2315,7 +2315,7 @@ export function FlowEditor({
           ) : null}
           <Appear
             open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
-            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-36 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
           >
             <RunBanner
               root={root}

@@ -1,4 +1,5 @@
-import type { ModelBody, ModelTest, ModelWriteMode } from "@volvel/manifest";
+import { sql } from "@volvel/db";
+import { MODEL_KIND, type ModelBody, type ModelTest, type ModelWriteMode } from "@volvel/manifest";
 import type { Kernel } from "../kernel.js";
 import { keptInOf } from "../resources.js";
 
@@ -77,6 +78,16 @@ export interface DerivedTableFacts {
 export const RUNS_SHOWN = 20;
 
 /**
+ * The resource of the model at a path, in SQL: its runs are found by it, so a renamed model keeps
+ * those it ran under its old path. For a model that is gone, that of the last to run at the path.
+ */
+export const modelAt = (workspaceId: string, path: string) => sql<string | null>`coalesce(
+  (select r.id from resource r
+    where r.workspace_id = ${workspaceId} and r.kind = ${MODEL_KIND} and r.path = ${path}),
+  (select g.resource_id from model_run g
+    where g.workspace_id = ${workspaceId} and g.model_path = ${path} order by g.id desc limit 1))`;
+
+/**
  * The runs of a model, newest first, from the runner's records (`model_run`, decision 0014):
  * the one place a derived table's page reads them from. The trigger and where a run came from
  * are its pipeline run's (#401): `trigger` is what started it (`manual`, `schedule`, `inputs`,
@@ -115,7 +126,7 @@ export async function modelRunsOf(
       "pipeline_run.started_from",
     ])
     .where("model_run.workspace_id", "=", workspaceId)
-    .where("model_run.model_path", "=", model)
+    .where("model_run.resource_id", "=", modelAt(workspaceId, model))
     // IDs are time-ordered (UUIDv7): newest first, as the index has them.
     .orderBy("model_run.id", "desc")
     .limit(limit)
