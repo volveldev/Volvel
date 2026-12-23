@@ -64,7 +64,29 @@ An app sees the result. The built-in attribute `email` holds an end user's addre
 
 ## Try mail without a server
 
-`MAIL_CAPTURE_DIR=/some/folder` writes each message the instance would send to a file there (`To:`, `Subject:`, then the text), readable, and sends nothing. It overrides `SMTP_URL`, and **Instance**, then **Health**, says "Written to files, for development". The instance warns in its log when it starts. It is for development and tests, never for an instance people use: the files hold one-time links. The Compose file does not pass `MAIL_CAPTURE_DIR`, so use it on an instance you start another way.
+`MAIL_CAPTURE_DIR=/some/folder` writes each message the instance would send to a file there (`To:`, `Subject:`, then the text), readable, and sends nothing. It overrides `SMTP_URL`, and **Instance**, then **Health**, says "Written to files, for development". The instance warns in its log when it starts. It is for development and tests, never for an instance people use: the files hold one-time links.
+
+On an instance installed with [Compose](install-with-compose), a second Compose file, `deploy/compose/compose.captured-mail.yaml`, sets it. The mail then goes to a folder of your machine that you name in `MAIL_DIR`.
+
+:::steps
+1. Make the folder. The outer folder is private, so that other users of the machine cannot read the links. The inner one is open, because the instance writes there as a user of its own:
+
+   ```bash
+   mkdir -p "$HOME/volvel-mail/files"
+   chmod 700 "$HOME/volvel-mail"
+   chmod 777 "$HOME/volvel-mail/files"
+   ```
+
+2. From the repository root, start the instance with both files. This also works when the instance runs already:
+
+   ```bash
+   export MAIL_DIR="$HOME/volvel-mail/files"
+   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.captured-mail.yaml up -d --wait
+   ```
+
+   `GET /api/v1/instance` answers `"mail": true`.
+3. To stop keeping mail, start the instance with the first file alone: `docker compose -f deploy/compose/compose.yaml up -d --wait`. Then delete the folder.
+:::
 
 ## If it does not work
 

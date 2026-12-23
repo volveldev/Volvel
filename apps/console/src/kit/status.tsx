@@ -204,7 +204,8 @@ export function StatePill({
       </span>
       {detail ? (
         <span data-detail="" className="min-w-0 break-words text-meta text-ink-subtle">
-          {detail}
+          {/* A name in it (a database, a host) wraps after its marks, not inside a word (#930). */}
+          {typeof detail === "string" ? <Breakable>{detail}</Breakable> : detail}
         </span>
       ) : null}
     </span>

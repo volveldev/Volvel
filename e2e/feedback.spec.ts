@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
 /**
@@ -76,6 +76,28 @@ test("each write is answered within a second, naming what it did @polish", async
     () => page.getByRole("button", { name: "Replace the value" }).click(),
     /Replaced the value of STRIPE_KEY/,
   );
+
+  // A private key pasted keeps its line breaks, in a new secret and in a replaced value, and Enter
+  // saves it (#1053). Only a browser's own paste drops them, so the clipboard is the real one.
+  const pem = "-----BEGIN TEST-----\nline one\nline two\n-----END TEST-----\n";
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate((text) => navigator.clipboard.writeText(text), pem);
+  const pasteAndSave = async (box: Locator, method: string) => {
+    await box.focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await expect(page.getByText(/^4 lines pasted/)).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("line one");
+    const sent = page.waitForRequest((r) => r.url().includes("/secrets") && r.method() === method);
+    await page.keyboard.press("Enter");
+    expect((await sent).postDataJSON().value).toBe(pem);
+  };
+  await page.getByRole("button", { name: "Replace the value" }).first().click();
+  await pasteAndSave(page.getByLabel("New value"), "PUT");
+  await page.goto(`${link}/secrets`);
+  await page.getByRole("button", { name: "New secret" }).first().click();
+  await page.getByRole("dialog").getByLabel("Name").fill("SIGNING_KEY");
+  await pasteAndSave(page.getByRole("dialog").getByLabel("Value"), "POST");
+  await expect(page.getByText(/The secret SIGNING_KEY is made/)).toBeVisible();
 
   // The workspace's triggers resumed and paused again: a dev workspace starts paused.
   await page.goto(`${link}/settings`);
