@@ -306,6 +306,16 @@ export interface ResourceAliasTable {
   last_used_at: Date | null;
 }
 
+/** What the console deleted of what the repository has, by key, until it is made again. */
+interface ResourceDeletionTable {
+  workspace_id: string;
+  key: string;
+  tenant_id: string;
+  kind: string;
+  basis_hash: string;
+  created_at: Generated<Date>;
+}
+
 /**
  * The saved query a data input of a deployed interface or dashboard named when it was deployed, by
  * its key. `dashboard_id` is the resource; `widget_id` is where the input is: `page/widget/input` on
@@ -443,13 +453,14 @@ export interface BundleTable {
   manifest_count: number;
   origin: Generated<"upload" | "compose" | "preview">;
   /**
-   * By resource key, what of the version the repository did not have when it last ran here. Null
+   * By resource key, what of the version the repository did not have when it last ran here, and
+   * what the console had deleted of what the repository has (`deleted`: its kind). Null
    * where that was never kept.
    */
   console_changes: ColumnType<
     Record<
       string,
-      { basis: string | null } & Pick<ResourceMeta, "keptIn" | "inCode" | "moved">
+      { basis: string | null; deleted?: string } & Pick<ResourceMeta, "keptIn" | "inCode" | "moved">
     > | null,
     string | null | undefined,
     string | null
@@ -2011,6 +2022,7 @@ export interface PlatformSchema {
   deployment: DeploymentTable;
   resource_draft: ResourceDraftTable;
   resource_alias: ResourceAliasTable;
+  resource_deletion: ResourceDeletionTable;
   dashboard_widget_query: DashboardWidgetQueryTable;
   tenant_release: TenantReleaseTable;
   git_repository: GitRepositoryTable;

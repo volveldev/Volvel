@@ -215,6 +215,28 @@ const inCode = (path: string, value: string): BundleManifest => ({
   ...variable(path, value),
   ownership: "code",
 });
+/** A resource deleted in the console: a draft of its deletion, deployed. */
+async function deleteInConsole(id: string, path: string) {
+  const { kind } = (await alice.get(`${ws(id)}/resources/${path}`)).body;
+  const saved = await alice.put(`${ws(id)}/drafts/${path}`, {
+    kind,
+    schemaVersion: 1,
+    body: {},
+    deleted: true,
+  });
+  expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+  const done = await alice.post(`${ws(id)}/changes/deploy`, { paths: [path] });
+  expect(done.status, JSON.stringify(done.body)).toBe(201);
+}
+const deletedIn = async (id: string) =>
+  (
+    await t.db
+      .selectFrom("resource_deletion")
+      .select("key")
+      .where("workspace_id", "=", id)
+      .orderBy("key")
+      .execute()
+  ).map((row) => row.key);
 /** The bundle the workspace runs now. */
 const running = async (id: string) =>
   (await alice.get(`${ws(id)}/deployments`)).body.items[0].bundleId as string;
@@ -294,6 +316,94 @@ describe("a version chosen from the workspace's own", () => {
     expect(forward.body.possible, JSON.stringify(forward.body.refusal)).toBe(true);
     expect((await choose(id, last)).status).toBe(201);
     expect(await valueAt(id, "extra")).toBe("2");
+  });
+
+  test("what the console deleted is asked about before it is made again (#1197)", async () => {
+    const id = await workspace();
+    const files = [variable("limit", "5"), variable("tier", "a")];
+    expect((await deploy(id, files)).status).toBe(201);
+    const first = await running(id);
+    await deleteInConsole(id, "limit");
+    const second = await running(id);
+    const asked = [{ path: "limit", message: consoleChangeMessage("deleted") }];
+
+    // The repository's deploy and its preview, and a rollback and its preview.
+    const refused = await deploy(id, files);
+    expect([refused.status, refused.body.code, refused.body.errors]).toEqual([
+      409,
+      "console_changed",
+      asked,
+    ]);
+    expect(refused.body.detail).toContain("deleted resources that this deploy would make again");
+    const preview = await alice.get(`${ws(id)}/deployment-preview?bundleId=${first}`);
+    expect([preview.body.possible, preview.body.refusal?.errors]).toEqual([false, asked]);
+    expect((await choose(id, first)).body.errors).toEqual(asked);
+    expect((await alice.get(`${ws(id)}/resources/limit`)).status).toBe(404);
+
+    // Forced, it is back, and nothing is left to ask about.
+    expect((await choose(id, first, { force: true })).status).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("5");
+    expect(await deletedIn(id)).toEqual([]);
+    expect((await deploy(id, files)).status).toBe(201);
+
+    // The version it was deleted in still says so when it is put back.
+    expect((await choose(id, second)).status).toBe(201);
+    expect(await deletedIn(id)).toEqual(["limit"]);
+    expect((await deploy(id, files)).body.errors).toEqual(asked);
+
+    // A repository without it agrees, so one that has it again later makes it.
+    expect((await deploy(id, [variable("tier", "a")])).status).toBe(201);
+    expect(await deletedIn(id)).toEqual([]);
+    expect((await deploy(id, files)).status).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("5");
+  });
+
+  test("a deletion is one of what the repository had, by its key", async () => {
+    const id = await workspace();
+    const files = [variable("limit", "5"), variable("tier", "a"), variable("gone", "1")];
+    expect((await deploy(id, files)).status).toBe(201);
+    // Made in the console, and deleted there: the repository never had it.
+    await editInConsole(id, "extra", "1");
+    await deleteInConsole(id, "extra");
+    expect(await deletedIn(id)).toEqual([]);
+    // Moved in the console: it is not deleted.
+    await renameInConsole(id, "limit", "limits/first", "5");
+    expect(await deletedIn(id)).toEqual([]);
+    // Deleted and made again in the console: it is changed, not deleted.
+    await deleteInConsole(id, "gone");
+    expect(await deletedIn(id)).toEqual(["gone"]);
+    await editInConsole(id, "gone", "2");
+    expect(await deletedIn(id)).toEqual([]);
+    // Deleted through the API, after its move: known by its key.
+    expect((await alice.delete(`${ws(id)}/resources/limits/first`)).status).toBe(204);
+    expect(await deletedIn(id)).toEqual(["limit"]);
+    // What the repository removes itself is not deleted here.
+    expect(
+      (await deploy(id, [variable("limit", "5"), variable("gone", "2")], { force: true })).status,
+    ).toBe(201);
+    expect(await deletedIn(id)).toEqual([]);
+  });
+
+  test("a clone knows what was deleted, and it goes with its workspace", async () => {
+    const id = await workspace();
+    const files = [variable("limit", "5"), variable("tier", "a")];
+    expect((await deploy(id, files)).status).toBe(201);
+    await deleteInConsole(id, "limit");
+    const slug = `copy-${made}`;
+    const asked = await alice.post(`${ws(id)}/clones`, { slug, name: "Copy" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    await expect
+      .poll(
+        async () =>
+          (await alice.get(`/tenants/${tenant}/workspace-clones/${asked.body.id}`)).body.status,
+        { timeout: 20_000 },
+      )
+      .toBe("succeeded");
+    const copy = asked.body.workspaceId as string;
+    expect(await deletedIn(copy)).toEqual(["limit"]);
+    expect((await deploy(copy, files)).body.code).toBe("console_changed");
+    expect((await alice.delete(`${ws(copy)}?confirm=${slug}`)).status).toBeLessThan(300);
+    expect(await deletedIn(copy)).toEqual([]);
   });
 
   test("a rollback that leaves what the console made as it is asks nothing", async () => {

@@ -51,9 +51,10 @@ export interface ConsoleChange {
   path: string;
   /**
    * Changed since the repository had it, or made there: `made_over` is one this deploy has too.
+   * `deleted` is one the console deleted, which would be made again.
    * `unknown` is one nobody can say that of, which would be removed, and `unknown_over` replaced.
    */
-  change: "changed" | "made" | "made_over" | "unknown" | "unknown_over";
+  change: "changed" | "made" | "made_over" | "deleted" | "unknown" | "unknown_over";
 }
 
 const CONSOLE_CHANGE: Record<ConsoleChange["change"], string> = {
@@ -62,6 +63,8 @@ const CONSOLE_CHANGE: Record<ConsoleChange["change"], string> = {
   made: "made in the console since the repository last had it, and this deploy would remove it",
   made_over:
     "made in the console since the repository last had it, and this deploy would replace it",
+  deleted:
+    "deleted in the console since the repository last had it, and this deploy would make it again",
   unknown:
     "Volvel does not know whether the console or the repository changed this last, and this deploy would remove it",
   unknown_over:

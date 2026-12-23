@@ -16,6 +16,7 @@ import {
   readConnection,
   readGroupMember,
 } from "../execution/bindings.js";
+import { carryDeletions } from "../execution/deletions.js";
 import { deployBundle, order } from "../execution/deploy.js";
 import { adoptBundle } from "../execution/promote.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
@@ -421,6 +422,7 @@ async function copyWorkspace(
   }
   // What the repository last had of each is the same for the copy.
   await carryBasis(trx, source.id, target.id);
+  await carryDeletions(trx, source.id, target.id);
   // A derived table may refer to a table too (decision 0013), so a model brings the references back.
   if (made.some((resource) => resource.kind === "table" || resource.kind === "model")) {
     const { db, store } = await kernel.data.within(trx, target.tenantId);

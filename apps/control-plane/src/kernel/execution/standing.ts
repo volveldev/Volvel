@@ -2,6 +2,7 @@ import type { ResourceMeta } from "@volvel/db";
 import { type BundleManifest, CORE_PREFIX, FOLDER_KIND, keyOf, MODEL_KIND } from "@volvel/manifest";
 import type { Trx } from "../audit.js";
 import { contentHash, UNKNOWN_BASIS } from "./basis.js";
+import { type Deletion, deletionsOf } from "./deletions.js";
 
 /**
  * How the resources of a version stand to the repository. It is a fact kept on the version
@@ -16,6 +17,8 @@ export interface ConsoleMark {
   keptIn?: ResourceMeta["keptIn"];
   inCode?: ResourceMeta["inCode"];
   moved?: ResourceMeta["moved"];
+  /** The console deleted it, and the repository had it: its kind. The version may still hold it. */
+  deleted?: string;
 }
 export type ConsoleMarks = Record<string, ConsoleMark>;
 
@@ -68,12 +71,16 @@ async function marksNow(trx: Trx, workspaceId: string): Promise<ConsoleMarks> {
     .where("workspace_id", "=", workspaceId)
     .where("path", "not like", `${CORE_PREFIX}%`)
     .execute();
-  return Object.fromEntries(
-    rows.flatMap((row) => {
+  const deleted = [...(await deletionsOf(trx, workspaceId))].map(
+    ([key, one]): [string, ConsoleMark] => [key, { basis: one.basis, deleted: one.kind }],
+  );
+  return Object.fromEntries([
+    ...deleted,
+    ...rows.flatMap((row): [string, ConsoleMark][] => {
       const mark = markOf(row);
       return mark ? [[row.key, mark]] : [];
     }),
-  );
+  ]);
 }
 
 /** Keeps on a version what is the console's in it, before another version takes its place. */
@@ -92,6 +99,14 @@ export async function keepMarks(
     .where("id", "=", bundleId)
     .execute();
 }
+
+/** What a version says is deleted, of what the repository has. */
+export const deletedIn = (marks: ConsoleMarks) =>
+  new Map(
+    Object.entries(marks).flatMap(([key, mark]): [string, Deletion][] =>
+      mark.deleted && mark.basis ? [[key, { kind: mark.deleted, basis: mark.basis }]] : [],
+    ),
+  );
 
 interface Version {
   id: string;
@@ -133,8 +148,13 @@ export function markToGive(
   if (standing.said && !standing.said.has(resource.key)) {
     return stored ? markOf(stored) : { basis: null };
   }
-  if (standing.marks) return standing.marks[resource.key];
   const hash = contentHash(resource);
+  if (standing.marks) {
+    const mark = standing.marks[resource.key];
+    if (!mark?.deleted) return mark;
+    // Deleted while the version ran, and made again with it: it is what it was before.
+    return hash === mark.basis ? undefined : { basis: mark.basis };
+  }
   if (stored?.ownership === resource.ownership && hash === contentHash(stored)) {
     return markOf(stored);
   }

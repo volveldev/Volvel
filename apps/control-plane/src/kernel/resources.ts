@@ -2,6 +2,7 @@ import { newId, type Ownership, type ResourceMeta } from "@volvel/db";
 import { changingAccess } from "./access-lock.js";
 import type { Audit, Db, Trx } from "./audit.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
+import { forgetDeletions } from "./execution/deletions.js";
 import { isAccessKind } from "./grant-limits.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
@@ -178,6 +179,7 @@ export async function putResource(
         updated_at: new Date(),
       })
       .execute();
+    await forgetDeletions(trx, workspace.id, columns.key);
   }
   await trx
     .insertInto("resource_version")
@@ -338,6 +340,7 @@ export async function deleteResource(
     workspaceId: existing.workspace_id,
     details: { kind: existing.kind, path: existing.path },
   });
+  return existing;
 }
 
 /**

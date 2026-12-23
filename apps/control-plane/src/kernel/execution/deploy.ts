@@ -58,7 +58,15 @@ import {
 import { loadUpgradedBundle } from "./bundles.js";
 import { exportChanged } from "./code-slices.js";
 import { unfitBindings } from "./connectors.js";
-import { type ConsoleMark, KEPT_KINDS, keepMarks, markToGive, type Standing } from "./standing.js";
+import { deletionsOf, noteDeletion, setDeletions } from "./deletions.js";
+import {
+  type ConsoleMark,
+  deletedIn,
+  KEPT_KINDS,
+  keepMarks,
+  markToGive,
+  type Standing,
+} from "./standing.js";
 
 interface ScriptBody {
   uses: { connections: string[]; secrets: string[]; variables: string[]; sources?: string[] };
@@ -600,11 +608,15 @@ export async function deployBundle(
   // What the console did since the repository last had it is not overwritten by surprise.
   const overridden: ConsoleChange[] = [];
   const chosen = options.standing?.chosen === true;
-  const known = existing.some((row) => row.basis_hash !== null && row.basis_hash !== UNKNOWN_BASIS);
+  const deleted = await deletionsOf(trx, workspace.id);
+  const known =
+    existing.some((row) => row.basis_hash !== null && row.basis_hash !== UNKNOWN_BASIS) ||
+    [...deleted.values()].some((one) => one.basis !== UNKNOWN_BASIS);
   // A deploy of the repository also asks where only code came from there: that gives no basis to
   // what the console made. An earlier version someone chose does not: what it is, it was before.
   const asks =
     known ||
+    deleted.size > 0 ||
     (!chosen &&
       existing.some(
         (row) =>
@@ -634,6 +646,10 @@ export async function deployBundle(
           : "changed";
       found.push({ path: row.path, change });
     }
+    for (const manifest of content.manifests) {
+      if (matched.has(manifest) || deleted.get(keyOf(manifest))?.kind !== manifest.kind) continue;
+      found.push({ path: manifest.path, change: "deleted" });
+    }
     // A removal asked for by name, or by a pull that took the resource's deletion, is not a surprise.
     const asked = new Set(options.settle?.map((one) => one.path));
     for (const row of removed) {
@@ -646,13 +662,19 @@ export async function deployBundle(
         found.push({ path: row.path, change: "changed" });
     }
     if (found.length > 0 && !options.repository.force) {
+      const again = found.filter((one) => one.change === "deleted").length;
       throw new HttpError(
         409,
         "console_changed",
         (found.every((one) => one.change.startsWith("unknown"))
           ? "This deploy would overwrite or remove resources that the console may have changed. "
-          : "The console changed or made resources that this deploy would overwrite or remove. ") +
-          "Run `volvel pull`, review, commit, and deploy again.",
+          : again === found.length
+            ? "The console deleted resources that this deploy would make again. "
+            : again > 0
+              ? "The console changed, made or deleted resources that this deploy would overwrite, remove or make again. "
+              : "The console changed or made resources that this deploy would overwrite or remove. ") +
+          "Run `volvel pull`, review, commit, and deploy again." +
+          (again > 0 ? " If the pull leaves the file of a deleted resource, delete the file." : ""),
         found
           .sort((a, b) => (a.path < b.path ? -1 : 1))
           .map((one) => ({ path: one.path, message: consoleChangeMessage(one.change) })),
@@ -730,6 +752,14 @@ export async function deployBundle(
       });
     }
     await deleteResource(trx, audit, workspace, row.path, kernel.hooks);
+    // Deleted in the console: a deploy of its drafts. A version says itself what was, below.
+    if (!options.standing && !options.pulled) {
+      await noteDeletion(trx, {
+        ...row,
+        tenant_id: workspace.tenantId,
+        workspace_id: workspace.id,
+      });
+    }
     summary.deleted += 1;
     note("deleted", row.kind, row.path);
   }
@@ -1179,6 +1209,11 @@ export async function deployBundle(
 
   // What the repository last had of each: what the version says, or what it is now.
   if (basis.size > 0) await setBasisOf(trx, workspace.id, basis);
+  // A version that speaks for all of the console's resources says what is deleted too. A deploy of
+  // the repository says that nothing is: what it does not have, neither side has.
+  if (options.standing && !options.standing.said) {
+    await setDeletions(trx, workspace, deletedIn(options.standing.marks ?? {}));
+  }
   if (options.repository) {
     if (overridden.length > 0) {
       await audit({

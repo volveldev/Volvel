@@ -78,6 +78,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["resource_id", "version"],
     export: "always",
   },
+  // What the console deleted of what the repository has.
+  {
+    table: "resource_deletion",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["workspace_id", "key"],
+    export: "always",
+  },
   // A path a renamed resource had. It comes after the resource it points at.
   {
     table: "resource_alias",

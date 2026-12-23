@@ -137,6 +137,11 @@ test("a rollback that would replace what was changed here says so in the console
                 "made in the console since the repository last had it, and this deploy would replace it",
             },
             {
+              path: "gone",
+              message:
+                "deleted in the console since the repository last had it, and this deploy would make it again",
+            },
+            {
               path: "unsure",
               message:
                 "Volvel does not know whether the console or the repository changed this last, and this deploy would replace it",
@@ -165,6 +170,7 @@ test("a rollback that would replace what was changed here says so in the console
   expect(second.textContent).toContain("replaced by version 1: limit");
   expect(second.textContent).toContain("replaced by version 1: both.");
   expect(second.textContent).toContain("removed by version 1: extra.");
+  expect(second.textContent).toContain("made again by version 1: gone.");
   expect(second.textContent).toContain("version 1 replaces or removes them: unsure.");
   expect(second.textContent).not.toContain("volvel pull");
   fireEvent.click(within(second).getByRole("button", { name: "Roll back anyway" }));

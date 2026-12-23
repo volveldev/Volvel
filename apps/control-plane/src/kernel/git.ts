@@ -36,6 +36,7 @@ import { guardedFetch } from "./egress.js";
 import { conflict, HttpError, notFound } from "./errors.js";
 import { setBasis } from "./execution/basis.js";
 import { decryptFor, encryptFor } from "./execution/bindings.js";
+import { forgetDeletions } from "./execution/deletions.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { sameOrigin } from "./origin.js";
@@ -1163,7 +1164,10 @@ export async function push(
       const state = left.length > 0 ? ("behind" as const) : ("synced" as const);
       if (changes.length === 0 && tip.exists) {
         await settle(db, workspace, tip.commit, local, sides.said, repository.folder);
-        if (!options.drafts) await setBasis(db, workspace.id);
+        if (!options.drafts) {
+          await setBasis(db, workspace.id);
+          if (left.length === 0) await forgetDeletions(db, workspace.id);
+        }
         await record(db, workspace, actor, {
           kind: "push",
           status: "nothing",
@@ -1231,7 +1235,11 @@ export async function push(
       }
       await settle(db, workspace, commit, local, sides.said, repository.folder, state);
       // What the branch now holds is what the workspace has deployed, saved drafts aside.
-      if (!options.drafts) await setBasis(db, workspace.id);
+      if (!options.drafts) {
+        await setBasis(db, workspace.id);
+        // Nor does it hold what was deleted here.
+        if (left.length === 0) await forgetDeletions(db, workspace.id);
+      }
       // An old file the push left on the branch, kept where the repository keeps it, is said as a pull says it.
       const warnings = readWarnings(after);
       await record(db, workspace, actor, {
@@ -1571,6 +1579,8 @@ async function pullOnce(
             .map(keyOf),
         ),
       });
+      // The branch and the workspace hold the same: neither has what was deleted here.
+      if (!ahead) await forgetDeletions(db, workspace.id);
       await db
         .updateTable("workspace_git")
         .set({

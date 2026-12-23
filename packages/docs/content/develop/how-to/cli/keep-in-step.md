@@ -20,6 +20,7 @@ Each resource owned as **Files** remembers the version the repository last had: 
 
 - **Changed:** the console edited a resource that the repository's files also change. The deploy would replace what the console wrote.
 - **Made:** a resource was made in the console, so the repository has never had it, and the deploy would remove it.
+- **Deleted:** the console deleted a resource that the repository still has, and the deploy would make it again. Volvel knows this for what was deleted after the upgrade to 0.15.0. A resource that was deleted before is made again without a question. `volvel deploy --preview` lists it as created.
 
 A workspace with no basis at all (one made only in the console, or the first deploy of a repository) is never refused.
 
@@ -55,6 +56,7 @@ A workspace with no basis at all (one made only in the console, or the first dep
    ```
 
    A file you changed since the last pull is kept, not overwritten. The pull exits 1 and lists it, and the deploy is still refused for it. Run `volvel pull --force` to take the console's version of that file, use `git diff` to see what changed, and put your own change on top.
+   For a resource that the console deleted, the pull removes the file if an earlier pull wrote it and nobody changed it since. If not, the pull keeps the file, exits 1 and says "not in the console: a deploy of this folder would add it". Delete that file yourself.
 4. Review the files, commit them, and deploy again. The pull told the workspace what it took, so the deploy that follows is the repository's and passes.
 :::
 
@@ -71,7 +73,7 @@ Deployed version 4 to cli-dev (dev): 0 created, 1 updated, 0 deleted, 7 unchange
   updated  variable   greeting
 ```
 
-The change the console made is lost. The deploy writes an audit entry, `deployment.forced`, with the path and the kind of each change it overrode (`changed`, `made` for one that is removed, `made_over` for one made in the console that is replaced, and `unknown` or `unknown_over` where Volvel does not know), and the bundle. It is in the tenant's audit log. `--force` needs no permission beyond the deploy's own, and `--preview --force` shows what a forced deploy would do.
+The change the console made is lost. The deploy writes an audit entry, `deployment.forced`, with the path and the kind of each change it overrode (`changed`, `made` for one that is removed, `made_over` for one made in the console that is replaced, `deleted` for one deleted in the console that is made again, and `unknown` or `unknown_over` where Volvel does not know), and the bundle. It is in the tenant's audit log. `--force` needs no permission beyond the deploy's own, and `--preview --force` shows what a forced deploy would do.
 
 ## Git sync
 
@@ -79,7 +81,7 @@ A workspace that follows a branch (see [Sync a workspace with Git](../../../cons
 
 ## Roll back in the console
 
-The console's **Deploy this version** and **Roll back to this version** go through the same check. When the version would replace or remove what was changed or made in the console since, it asks first: "Roll back *workspace* anyway?" (or "Deploy *workspace* anyway?"), and lists the paths under "Changed here since the repository last had it, and replaced by version N", "Made here since the repository last had it, and replaced by version N" and "Made here since the repository last had it, and removed by version N". It ends "Those changes are lost. Doing it anyway is written to the audit log." The button is **Roll back anyway** (**Deploy anyway** for a deploy), and sends the same `force`.
+The console's **Deploy this version** and **Roll back to this version** go through the same check. When the version would replace or remove what was changed or made in the console since, or make again what was deleted there, it asks first: "Roll back *workspace* anyway?" (or "Deploy *workspace* anyway?"), and lists the paths under "Changed here since the repository last had it, and replaced by version N", "Made here since the repository last had it, and replaced by version N", "Made here since the repository last had it, and removed by version N" and "Deleted here since the repository last had it, and made again by version N". It ends "Those changes are lost. Doing it anyway is written to the audit log." The button is **Roll back anyway** (**Deploy anyway** for a deploy), and sends the same `force`.
 
 A version that was deployed from the console holds changes that the repository does not have. When you roll back and then deploy that version again, those changes are still the console's: the next deploy of the repository is refused until you run `volvel pull`. The same is true of a version that came to the workspace by a promotion or a clone.
 

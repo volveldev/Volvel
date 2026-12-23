@@ -12,6 +12,7 @@ import {
 import { badRequest, conflict, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash } from "../kernel/execution/basis.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
+import { noteDeletion } from "../kernel/execution/deletions.js";
 import { folderTitles, placeOf } from "../kernel/folders.js";
 import {
   access,
@@ -1106,7 +1107,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             const { db: data } = await kernel.data.within(trx, workspace.tenantId);
             await refuseRetiringReferred(data, workspace.id, path);
           }
-          await deleteResource(trx, audit, workspace, path, kernel.hooks);
+          await noteDeletion(trx, await deleteResource(trx, audit, workspace, path, kernel.hooks));
         });
         return reply.code(204).send(null);
       },
