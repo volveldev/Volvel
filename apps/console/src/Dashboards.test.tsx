@@ -841,3 +841,153 @@ test("p31 fc: a dashboard shared with a group says the group's name as it is wri
   show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="d1" />);
   await screen.findByText("Yours. Seen by: Finance Leads.");
 });
+
+// ----- A change that could not be saved (#1598). -----
+
+/** Which of the two kinds of dashboard is open in its editor, and how the server answers a save. */
+const kinds = {
+  "a member's own dashboard": { id: "d1", put: `PUT ${api}/dashboards/d1`, clash: "conflict" },
+  "a dashboard the workspace keeps": {
+    id: "at/boards/lending",
+    put: `PUT ${api}/drafts/boards/lending`,
+    clash: "draft_changed",
+  },
+};
+const refusals: Record<string, () => [number, unknown]> = {
+  "no connection": () => {
+    throw new TypeError("Failed to fetch");
+  },
+  "a server that is busy": () => [503, { status: 503, detail: "The server is busy." }],
+  "a right taken away": () => [
+    403,
+    { status: 403, detail: "This needs the dashboard:write permission." },
+  ],
+};
+const addChart = async () => {
+  fireEvent.click(screen.getAllByRole("button", { name: /^Add to page/ })[0] as HTMLElement);
+  const dialog = within(await screen.findByRole("dialog", { name: "Add to page" }));
+  fireEvent.click(dialog.getByRole("button", { name: /Chart/ }));
+};
+/** Opens it in the editor. The server keeps what a save sends, unless `refuse` answers instead. */
+const openKept = async (kind: keyof typeof kinds) => {
+  const server: { stored: Any; refuse: (() => [number, unknown]) | undefined } = {
+    stored: mine,
+    refuse: undefined,
+  };
+  const drafts: Record<string, Any> = { "boards/lending": draftOf("boards/lending") };
+  keeping(drafts);
+  routes[`GET ${api}/dashboards/d1`] = () => [200, server.stored];
+  routes[`PUT ${api}/dashboards/d1`] = (body) => {
+    server.stored = { ...server.stored, ...(body as object), revision: server.stored.revision + 1 };
+    return [200, server.stored];
+  };
+  const kept = routes[kinds[kind].put] as (body: unknown, url: string) => [number, unknown];
+  routes[kinds[kind].put] = (body, url) => (server.refuse ? server.refuse() : kept(body, url));
+  show(<DashboardView root={root} link="/t/t1/workspaces/w1" id={kinds[kind].id} editable />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findAllByRole("button", { name: /^Add to page/ });
+  return server;
+};
+const charts = () => screen.queryAllByLabelText("Chart", { selector: "section" });
+const lastSaved = () => put(sent("PUT").length - 1);
+
+for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) {
+  for (const [why, refuse] of Object.entries(refusals)) {
+    test(`${kind}, and ${why}: the change stays, is said not to be saved, and leaving asks`, async () => {
+      const server = await openKept(kind);
+      server.refuse = refuse;
+      await addChart();
+      await screen.findByText(/^Not saved: /);
+      expect(charts()).toHaveLength(1);
+      expect(screen.queryByText("Saved.")).toBeNull();
+      const leaving = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(leaving);
+      expect(leaving.defaultPrevented).toBe(true);
+
+      // Done does not close the editor on work that is not saved.
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(sent("PUT").length).toBeGreaterThan(1));
+      await screen.findByText(/^Not saved: /);
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+
+      // Saved with the keyboard once it can be, and then nothing holds the page.
+      server.refuse = undefined;
+      fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+      await screen.findByText("Saved.");
+      expect(lastSaved().body.widgets.map((one: Any) => one.type)).toContain("core/chart");
+      const after = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(after);
+      expect(after.defaultPrevented).toBe(false);
+    });
+  }
+
+  test(`${kind}: a change after one that failed is saved with it, on the revision last known`, async () => {
+    const server = await openKept(kind);
+    server.refuse = refusals["a server that is busy"];
+    await addChart();
+    await screen.findByText(/^Not saved: /);
+    const revision = put(0).revision;
+    server.refuse = undefined;
+    await addChart();
+    await screen.findByText("Saved.");
+    expect(lastSaved().revision).toBe(revision);
+    expect(charts()).toHaveLength(2);
+    expect(lastSaved().body.widgets.filter((one: Any) => one.type === "core/chart")).toHaveLength(
+      2,
+    );
+  });
+
+  test(`${kind}: undo of a change that failed leaves what was there`, async () => {
+    const server = await openKept(kind);
+    server.refuse = refusals["a server that is busy"];
+    await addChart();
+    await screen.findByText(/^Not saved: /);
+    server.refuse = undefined;
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await screen.findByText("Saved.");
+    expect(charts()).toHaveLength(0);
+    expect(lastSaved().body.widgets.map((one: Any) => one.type)).not.toContain("core/chart");
+  });
+
+  test(`${kind}: a colleague's or another tab's newer version is not saved over by a later change`, async () => {
+    const server = await openKept(kind);
+    server.refuse = () => [
+      409,
+      { status: 409, code: kinds[kind].clash, detail: "Someone else saved this." },
+    ];
+    await addChart();
+    await screen.findByRole("button", { name: "Load their version" });
+    expect(charts()).toHaveLength(1);
+    server.refuse = undefined;
+    await addChart();
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sent("PUT")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Load their version" })).toBeTruthy();
+    expect(charts()).toHaveLength(2);
+  });
+
+  test(`${kind}: when the connection is back the change is sent again by itself`, async () => {
+    const server = await openKept(kind);
+    server.refuse = refusals["no connection"];
+    await addChart();
+    await screen.findByText(/^Not saved: /);
+    server.refuse = undefined;
+    await screen.findByText("Saved.", {}, { timeout: 4000 });
+    expect(charts()).toHaveLength(1);
+  });
+}
+
+test("a share that could not be saved is said in its dialog, and can be tried again", async () => {
+  const server = await openKept("a member's own dashboard");
+  server.refuse = refusals["a server that is busy"];
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByLabelText("Show it to everyone in this workspace"));
+  await dialog.findByText(/^Not saved: The server is busy/);
+  server.refuse = undefined;
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(dialog.queryByText(/^Not saved/)).toBeNull());
+  expect(server.stored.shared).toBe(true);
+  expect(sent("PUT").at(-1)?.body).toEqual({ shared: true, revision: 4 });
+});
