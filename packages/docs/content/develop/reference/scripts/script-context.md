@@ -57,7 +57,8 @@ This page is the same for a script written in the console, whose function is `ex
 A script holds a number as JavaScript does, with about 15 digits. A longer number, such as the ID `1234567890123456789`, comes to the script rounded, as `1234567890123456800`. When the script writes that JSON back, Volvel repairs what it can:
 
 - When a script or a flow changes a row, Volvel keeps a long number of the stored JSON where the new JSON has what it rounds to.
-- If two long numbers of that JSON round to the same number, or the new JSON has it more often than the row did, Volvel keeps them only where the list around them did not change. The others stay rounded.
+- Two long numbers of that JSON can round to the same number, or the new JSON can have the rounded number more often than the row did. Volvel then keeps a long number only when it is clear what it belongs to: each of them is still at its place, and the list and the object that hold it did not change. The others stay rounded.
+- Volvel keeps at most 1,000 long numbers in one value. The others stay rounded, also when you changed another key.
 
 The run's log says it once for each column, with the path of the number: that a long number was kept, or that a number can be rounded. The API does the same when a program changes a row. Its answer names the numbers that it kept in the header `volvel-kept`.
 

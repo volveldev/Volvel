@@ -6,6 +6,7 @@ import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import type { AnyDb } from "./kernel/data/dialect.js";
+import { describeTable, updateRow } from "./kernel/data/rows.js";
 import { type Client, putSeen, startTestApp, type TestApp } from "./testing.js";
 import { manifest } from "./testing-board.js";
 
@@ -318,4 +319,26 @@ test("the API keeps it, waits for another change of the row, and names what it k
   });
   expect((await waiting)?.headers["volvel-kept"]).toBe(`/extra/id=${B}`);
   expect(await here.stored("api")).toBe(`{"z": 1, "id": ${B}}`);
+}, 60_000);
+
+// A new row that refers to this one locks its key, so that lock must not stop a change of its JSON.
+test("two at once can each add a row that refers to this one, and then change its JSON", async () => {
+  const id = await apart.put("parent", `{"id": ${A}}`);
+  const workspace = apart.ws.split("/").at(-1) as string;
+  const schema = workspaceSchema(workspace);
+  const child = sql.id(schema, "child");
+  await sql`
+    create table ${child} (n int primary key, note uuid references ${sql.id(schema, "t_notes")} (id))
+  `.execute(apart.db);
+  const target = await describeTable(apart.db, workspace, "notes");
+  let added = 0;
+  const one = (n: number) =>
+    apart.db.transaction().execute(async (trx) => {
+      await sql`insert into ${child} values (${n}, ${id})`.execute(trx);
+      added += 1;
+      await expect.poll(() => added, { timeout: 10_000, interval: 10 }).toBe(2);
+      await updateRow(trx, target, id, { extra: { id: Number(A), by: n } });
+    });
+  await Promise.all([one(1), one(2)]);
+  expect(await apart.stored("parent")).toContain(A);
 }, 60_000);
