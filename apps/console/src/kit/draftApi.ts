@@ -40,7 +40,7 @@ export function isDraftClash(error: unknown): error is ApiError {
 }
 
 /** Nothing for an address that is not there; any other failure is thrown. */
-function noneAt(error: unknown): undefined {
+export function noneAt(error: unknown): undefined {
   if (error instanceof ApiError && error.status === 404) return undefined;
   throw error;
 }

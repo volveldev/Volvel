@@ -4,8 +4,8 @@ import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
-import { readDraft } from "./draftApi.ts";
-import { type DeploysDraft, DeployUnknown } from "./draftSave.ts";
+import { readDeployed, readDraft } from "./draftApi.ts";
+import { type DeploysDraft, DeployUnknown, type Live } from "./draftSave.ts";
 import { type RefusalItem, splitRefusal } from "./flowRefusal.ts";
 import { RefusalList } from "./RefusalList.tsx";
 
@@ -178,6 +178,7 @@ export function DeployMenu({
         ? await draft.deploying({
             check,
             read: () => readDraft(root, path),
+            live: () => readDeployed<Live>(root, path, undefined),
             deploy,
             found: (deployed) => (deployed ? afterDeploy() : sayNotDeployed(path)),
           })

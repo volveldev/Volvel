@@ -29,7 +29,7 @@ import { useDraftSave } from "../kit/draftSave.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { startPathIn } from "../kit/folderTree.ts";
 import { keysOf, useShortcut } from "../kit/keys.ts";
-import { Loading } from "../kit/LoadState.tsx";
+import { useFirstRead } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
 import { OwnName, ProductionNotice } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
@@ -314,6 +314,7 @@ export function ScriptEditor({
   const [busy, setBusy] = useState(false);
   // Bumped to read the resource again, as when a removal is taken back.
   const [again, setAgain] = useState(0);
+  const first = useFirstRead(() => setAgain((n) => n + 1), setProblem);
   const [schemaText, setSchemaText] = useState("");
   // What is saved and what is on screen go through one hook: a save sends the newest text, and
   // what is typed while one is in flight is saved after it.
@@ -478,11 +479,11 @@ export function ScriptEditor({
         );
         open(resource.body, resource.ownership === "ui" ? "deployed" : "repository");
       }
-    })().catch((error) => current && setProblem(failureText(error)));
+    })().catch((error) => current && first.failed(error));
     return () => {
       current = false;
     };
-  }, [root, opened, about, draft.reset, again]);
+  }, [root, opened, about, draft.reset, again, first.failed]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again after a deploy or a reload
   useEffect(() => {
@@ -654,8 +655,7 @@ export function ScriptEditor({
   useEffect(() => {
     if (unsavedOnRuns) setPaneTab("test");
   }, [unsavedOnRuns, setPaneTab]);
-  if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
-  if (!body) return <Loading />;
+  if (!body) return first.instead(`this ${about.noun}`);
 
   const fromRepository = state === "repository" && !body.source;
   /** A step that comes with the platform. It is the platform's to change. */
@@ -1248,6 +1248,7 @@ export function ScriptEditor({
       {draft.clashed ? (
         <DraftClash
           what={about.noun}
+          at={{ root, path }}
           mine={() => draft.value()?.body.source?.code}
           onTake={() => setAgain((n) => n + 1)}
         />

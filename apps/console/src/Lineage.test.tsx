@@ -144,6 +144,8 @@ test("a model's card says what starts it in the words of what it reads", () => {
 
 let status: unknown;
 let statusFails = false;
+/** How a read of one draft is answered: 502 when it fails, 404 when the draft is gone. */
+let draftAnswer = 404;
 let graph: ModelGraphAnswer = GRAPH;
 
 beforeEach(() => {
@@ -174,6 +176,7 @@ beforeEach(() => {
     if (path === `${api}/models/graph`) return json(graph);
     if (path === `${api}/models/status`)
       return statusFails ? json({ title: "no" }, 500) : json(status);
+    if (path.startsWith(`${api}/drafts/`)) return json({ title: "no" }, draftAnswer);
     if (path === `${api}/tables`) return json({ items: TABLES });
     if (path === `${api}/resources`)
       return json({
@@ -282,4 +285,19 @@ test("at a tablet's width the tables are a row of chips above the lanes, and eac
   expect(tables.querySelector('[data-feed="invoices"]')).toBeTruthy();
   // No line is drawn when the tables are not beside the lanes.
   expect(document.querySelector("[data-lineage] svg.absolute")).toBeNull();
+});
+
+test("a draft that cannot be read is said, not drawn as it is deployed, and Try again reads it (#1222)", async () => {
+  graph = {
+    ...GRAPH,
+    models: GRAPH.models.map((one, at) => (at === 0 ? { ...one, draft: true } : one)),
+  };
+  draftAnswer = 502;
+  show(<Lineage root={root} link={link} editable view="lineage" onView={() => {}} />);
+  await screen.findByText(/Could not load the pipelines' lineage/);
+  expect(screen.queryByRole("region", { name: "Pipeline revenue" })).toBeNull();
+  // Deployed or deleted since: there is no draft, and that is no failure.
+  draftAnswer = 404;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("region", { name: "Pipeline revenue" })).toBeTruthy();
 });

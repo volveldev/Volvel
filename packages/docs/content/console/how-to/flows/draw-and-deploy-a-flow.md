@@ -43,7 +43,7 @@ The header's state pill says **Deployed**. The flow is on the **Flows** list wit
 - **"N problems to fix" will not clear.** The item says what the step lacks. A new **Run a flow** or **On an event** step is listed until you choose what it runs or hears. A draft with an unfinished step saves, but a deploy refuses it.
 - **"Not deployed: N type errors."** or **"Not deployed: N errors."** An expression of the flow cannot work, such as `quote.price` when `quote` has no `price`. Nothing is deployed. Press **Go to the first**: each error is under **Problems**, at its step and field, with what is wrong. See [Fix a flow the editor marks](fix-a-flow-the-editor-marks).
 - **The deploy refuses a field.** A fault that only the server's schema knows arrives in words when you deploy. Open the step it names and fix the field.
-- **"Not saved: someone else saved this flow".** Another person saved first. Take their version, or press **Copy what I wrote** and merge by hand.
+- **"Not saved: someone else changed this flow".** Another person saved, deployed or deleted the draft first. The notice says which. Load what is there now, or press **Copy what I wrote** and merge by hand.
 - **A removed step.** Removing a step does not ask. Press **Undo** in the message, or :kbd[Mod+Z].
 - **A flow managed in the repository.** It is read only, under a thin bar. **Take over…** takes it over, and its next draft is the console's. Change it in the repository instead if you want it to stay there.
 

@@ -560,6 +560,7 @@ export function DocEditor({
       {draft.clashed ? (
         <DraftClash
           what="page"
+          at={{ root, path: where }}
           mine={() => source}
           onTake={async () => {
             const theirs = await api.get<Opened>(`${root}/docs/page/${where}`);

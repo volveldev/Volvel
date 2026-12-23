@@ -43,7 +43,7 @@ On a new flow the header also has **Path** (for example `orders/handle`; a path 
 | "Could not save. Trying again…" | A save failed. It is tried again after 1.5, 3, 6 and 12 seconds. |
 | "Could not save." | Five saves failed. It stops until the next change or **Retry**. |
 | "Draft saved" and how long ago | The draft is up to date. |
-| "Not saved: someone else saved this flow" | Another person saved a draft first. A notice offers their version, and **Copy what I wrote** keeps yours. |
+| "Not saved: someone else changed this flow" | Another person saved, deployed or deleted the draft first. A notice says which and offers what is there now, and **Copy what I wrote** keeps yours. |
 
 Leaving with unsaved changes asks "Your changes to *path* are not saved. Leave anyway?".
 

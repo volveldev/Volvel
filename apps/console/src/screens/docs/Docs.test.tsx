@@ -1068,6 +1068,12 @@ describe("the page editor", () => {
         ? [200, { revision: 4 }]
         : [409, { status: 409, code: "draft_changed", detail: "Someone else saved this page." }];
     };
+    // Their draft is there: the list says so, and it is read.
+    routes[`GET /api/v1${root}/drafts`] = () => [
+      200,
+      { items: [{ path: "handbook/support/refunds", change: "change" }] },
+    ];
+    routes[`GET /api/v1${root}/drafts/handbook/support/refunds`] = () => [200, { revision: 5 }];
     editor("handbook/support/refunds");
     const box = await source();
     const mine = text("title: Refund an order", "Mine.\n");

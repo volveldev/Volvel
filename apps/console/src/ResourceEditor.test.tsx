@@ -378,6 +378,9 @@ test("a draft someone else saved first offers to copy what was written before th
         { status: 409 },
       );
     }
+    if (address.includes("/drafts?path="))
+      return Response.json({ items: [{ path: "orders/batch-size", change: "create" }] });
+    if (address.endsWith("/drafts/orders/batch-size")) return Response.json({ revision: 2 });
     return before(address, init);
   });
   show(<ResourceEditor root={root} link={link} kind="variable" path={undefined} editable />);

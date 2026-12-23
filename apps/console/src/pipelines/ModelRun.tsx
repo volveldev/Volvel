@@ -12,8 +12,8 @@ import { type ReactNode, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { sayDeployFailed, sayNotDeployed } from "../kit/DeployMenu.tsx";
-import { readDraft } from "../kit/draftApi.ts";
-import type { DeploysDraft } from "../kit/draftSave.ts";
+import { readDeployed, readDraft } from "../kit/draftApi.ts";
+import type { DeploysDraft, Live } from "../kit/draftSave.ts";
 import { counted } from "../kit/format.ts";
 import { Code } from "../kit/status.tsx";
 import { Link, navigate } from "../router.tsx";
@@ -448,6 +448,7 @@ export async function deployDraft(
   try {
     const result = await draft.deploying({
       read: () => readDraft(root, path),
+      live: () => readDeployed<Live>(root, path, undefined),
       deploy: () =>
         api.post<{ bundleVersion: number }>(`${root}/changes/deploy`, { paths: [path] }),
       found: (deployed) => (deployed ? afterDeploy() : sayNotDeployed(path)),
