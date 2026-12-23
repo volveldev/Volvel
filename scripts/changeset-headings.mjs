@@ -20,7 +20,6 @@ export const HEADINGS = ["### For operators", "### For tenant developers"];
  * leaves the list when it has its heading. Add none: write the heading.
  */
 export const WITHOUT_HEADING = [
-  "clone-and-come-back.md",
   "column-filter-kept.md",
   "filters-as-shown.md",
   "form-and-grid-values.md",
