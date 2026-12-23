@@ -75,7 +75,6 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, KeyValues, useWide } from "../kit/layout.tsx";
 import { OwnName } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord } from "../kit/ownership.ts";
-import { useBackFromEmptyPage } from "../kit/paged.tsx";
 import {
   DerivedNote,
   DerivedTag,
@@ -470,14 +469,6 @@ function RowsBrowser(
     expanded?: Record<string, Record<string, unknown>>;
   }>(filterBroken ? null : `${props.rowsPath}?${query}`, { cancel: props.worker !== undefined });
   const pageData = filterBroken ? undefined : page.data;
-  const previous = () => {
-    const before = url.back.at(-1);
-    setUrl({
-      back: url.back.slice(0, -1),
-      page: before && before !== "-" ? before : undefined,
-    });
-  };
-  const goingBack = useBackFromEmptyPage(page, url.page, previous);
   // A worker reads these rows: past a second, the wait is said, and who is asked (decision 0024 §6).
   const asking = useAsking(props.worker !== undefined && page.loading);
   const waiting = props.worker ? askingWords(props.worker.pool) : undefined;
@@ -861,7 +852,7 @@ function RowsBrowser(
               return undefined;
             }}
             empty={
-              !pageData || goingBack
+              !pageData
                 ? asking
                   ? (waiting ?? "")
                   : props.worker && isNoWorker(page.error)
@@ -936,7 +927,17 @@ function RowsBrowser(
           </p>
         ) : null}
         <span className="flex gap-2">
-          <Button size="small" disabled={!url.page} onClick={previous}>
+          <Button
+            size="small"
+            disabled={!url.page}
+            onClick={() => {
+              const before = url.back.at(-1);
+              setUrl({
+                back: url.back.slice(0, -1),
+                page: before && before !== "-" ? before : undefined,
+              });
+            }}
+          >
             Previous
           </Button>
           <Button

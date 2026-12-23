@@ -3082,26 +3082,6 @@ test("TAB-36: the names of referenced rows are asked for the columns shown, and 
   navigate("/t/t1/workspaces/w1/tables/orders");
 });
 
-test("the last rows of the last page are gone: the table goes to the page before", async () => {
-  let last = [rows[1]];
-  routes[`GET /api/v1${root}/rows/orders`] = (_, url) =>
-    url.searchParams.has("cursor")
-      ? [200, { items: last, nextCursor: null }]
-      : [200, { items: [rows[0]], nextCursor: last.length > 0 ? "NTA" : null }];
-  routes[`DELETE /api/v1${root}/row/r2/orders`] = () => {
-    last = [];
-    return [204, null];
-  };
-  navigate("/t/t1/workspaces/w1/tables/orders?page=NTA&back=-&row=r2");
-  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Delete row" }));
-  await answer("Delete row");
-  await screen.findByText("A-1");
-  expect(document.body.textContent).not.toContain("This table has no rows yet.");
-  expect(location.search).not.toContain("page=");
-  navigate("/t/t1/workspaces/w1/tables/orders");
-});
-
 test("TAB-34: Previous survives a reload, and a link to a row opens it when its page is not shown", async () => {
   // The address of page 2 says where Previous goes, so a reload keeps it.
   navigate("/t/t1/workspaces/w1/tables/orders?page=NTA&back=-");
