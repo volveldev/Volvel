@@ -43,13 +43,16 @@ let removed = false;
 /** What `GET resources` lists, and who owns the flow being opened. */
 let listed: unknown[] = [];
 let owner: "ui" | "code" = "ui";
-/** Whether the read of the newer arranged positions fails. */
-let flowFails = false;
+/** The status the read of the flow's page answers with. */
+let flowStatus = 200;
+/** The path the flow has now, when the one it is opened by is an old one. */
+let renamedTo: string | undefined;
 
 interface FlowBody {
   direction?: "vertical" | "horizontal";
   nodes: Record<string, Record<string, unknown>>;
   edges: { from: string; to: string; output?: string; error?: boolean }[];
+  layout?: Record<string, { x: number; y: number }>;
 }
 
 const sendEmail = {
@@ -91,7 +94,8 @@ beforeEach(() => {
   removed = false;
   listed = [];
   owner = "ui";
-  flowFails = false;
+  flowStatus = 200;
+  renamedTo = undefined;
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -110,12 +114,14 @@ beforeEach(() => {
     if (path === `${api}/drafts/orders/sync` && removed)
       return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });
-    if (path === `${api}/flows/orders/sync`)
-      return flowFails
-        ? send(500, { detail: "The layout read failed." })
-        : send(200, { layout: arranged });
+    if (renamedTo && path === `${api}/flows/orders/sync`)
+      return send(404, { status: 404, code: "not_found", detail: "The flow was not found." });
+    if (path === `${api}/flows/${renamedTo ?? "orders/sync"}`)
+      return flowStatus === 200
+        ? send(200, { layout: arranged })
+        : send(flowStatus, { status: flowStatus, detail: "The layout read failed." });
     if (path === `${api}/resources/orders/sync`)
-      return send(200, { ownership: owner, body: deployed });
+      return send(200, { path: renamedTo ?? "orders/sync", ownership: owner, body: deployed });
     if (path === `${api}/resources`) return send(200, { items: listed });
     if (path === api) return send(200, { timeZone: zone });
     if (path === `${api}/scripts`) return send(200, { items: scripts });
@@ -165,13 +171,36 @@ const rename = (label: string, index: number, to: string) => {
 };
 
 describe("the flow editor, as a person uses it", () => {
-  test("a layout that cannot be read is said, not shown as old positions (#1273)", async () => {
-    deployed = { nodes: {}, edges: [] };
-    flowFails = true;
-    show(<FlowEditor root={root} link={link} path="orders/sync" />);
-    // The editor says the newer positions could not be read, instead of quietly opening with the
-    // body's old ones (which the person could then save over the newer arrangement).
+  /** Opens a flow of one step, placed at 10 in its body and at 700 on its page. */
+  const openArranged = () => {
+    deployed = { nodes: { start: manual }, edges: [], layout: { start: { x: 10, y: 0 } } };
+    arranged = { start: { x: 700, y: 0 } };
+    return show(<FlowEditor root={root} link={link} path="orders/sync" />);
+  };
+  const placed = async () => {
+    await waitFor(() => expect(document.querySelector(".react-flow__node")).toBeTruthy());
+    return (document.querySelector(".react-flow__node") as HTMLElement).style.transform;
+  };
+
+  test("a layout that cannot be read is said, and the old positions are not shown", async () => {
+    flowStatus = 500;
+    openArranged();
     await screen.findByText("The layout read failed.");
+    expect(document.querySelector(".react-flow__node")).toBeNull();
+  });
+
+  test("someone who may not read the flow's page opens the flow as deployed, and is told", async () => {
+    flowStatus = 403;
+    openArranged();
+    expect(await placed()).toContain("translate(10px");
+    await screen.findByText(/You do not have permission to read this flow's page/);
+  });
+
+  test("a renamed flow opened by its old path has the positions it was arranged in", async () => {
+    renamedTo = "orders/moved";
+    openArranged();
+    expect(await placed()).toContain("translate(700px");
+    expect(screen.queryByText(/You do not have permission/)).toBeNull();
   });
 
   test("renaming a schedule that came with the flow leaves its time zone alone (FLW-03)", async () => {
