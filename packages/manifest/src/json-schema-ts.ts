@@ -6,7 +6,9 @@
  * pattern, a range) is a runtime matter and is left to the schema.
  */
 
-type Schema = {
+type Schema = SchemaObject | boolean;
+
+type SchemaObject = {
   type?: string | string[];
   properties?: Record<string, Schema>;
   required?: string[];
@@ -27,7 +29,8 @@ type Schema = {
 const SHAPE = ["type", "properties", "items", "enum", "const", "$ref", "oneOf", "anyOf", "allOf"];
 
 /** Whether a branch only adds a condition (`{ required: ["a"] }`) and so draws nothing of its own. */
-const onlyConditions = (schema: Schema) => !SHAPE.some((key) => key in schema);
+const onlyConditions = (schema: Schema) =>
+  typeof schema === "object" && !SHAPE.some((key) => key in schema);
 
 const pad = (depth: number) => "  ".repeat(depth);
 
@@ -63,14 +66,24 @@ function wrapUnion(type: string): string {
   return type;
 }
 
-export function schemaToType(schema: Schema, root: Schema = schema, depth = 0): string {
+/** `within` holds the references that led here: one met again would be drawn without end. */
+export function schemaToType(
+  schema: Schema,
+  root: Schema = schema,
+  depth = 0,
+  within: readonly string[] = [],
+): string {
+  // A schema that is `true` takes any value, and one that is `false` takes none.
+  if (typeof schema === "boolean") return schema ? "unknown" : "never";
   if (schema.$ref !== undefined) {
     const prefix = "#/$defs/";
     const name = schema.$ref.startsWith(prefix) ? schema.$ref.slice(prefix.length) : undefined;
-    const target = name === undefined ? undefined : root.$defs?.[name];
+    const target = name === undefined || typeof root === "boolean" ? undefined : root.$defs?.[name];
     if (target === undefined)
       throw new Error(`A $ref other than "#/$defs/…" within the file: ${schema.$ref}`);
-    return schemaToType(target, root, depth);
+    if (within.includes(schema.$ref))
+      throw new Error(`A schema that refers to itself cannot be drawn: "${schema.$ref}".`);
+    return schemaToType(target, root, depth, [...within, schema.$ref]);
   }
   if (schema.const !== undefined) return literal(schema.const);
   if (schema.enum !== undefined) return schema.enum.map(literal).join(" | ");
@@ -80,20 +93,25 @@ export function schemaToType(schema: Schema, root: Schema = schema, depth = 0): 
   // A schema whose branches only say which of its fields must be given draws as the schema alone.
   const { oneOf: _one, anyOf: _any, ...base } = schema;
   const baseHasShape = SHAPE.some((key) => key !== "oneOf" && key !== "anyOf" && key in schema);
-  const own = baseHasShape ? single(base, root, depth) : undefined;
+  const own = baseHasShape ? single(base, root, depth, within) : undefined;
   if (shaped.length > 0) {
-    const union = shaped.map((branch) => schemaToType(branch, root, depth)).join(" | ");
+    const union = shaped.map((branch) => schemaToType(branch, root, depth, within)).join(" | ");
     return own === undefined ? union : `${wrapUnion(own)} & (${union})`;
   }
   if (own !== undefined) return own;
   return "unknown";
 }
 
-function single(schema: Schema, root: Schema, depth: number): string {
+function single(
+  schema: SchemaObject,
+  root: Schema,
+  depth: number,
+  within: readonly string[],
+): string {
   if (schema.allOf !== undefined) {
     const { allOf: _all, ...rest0 } = schema;
-    const rest = single(rest0, root, depth);
-    const parts = schema.allOf.map((part) => schemaToType(part, root, depth));
+    const rest = single(rest0, root, depth, within);
+    const parts = schema.allOf.map((part) => schemaToType(part, root, depth, within));
     return [rest, ...parts].filter((part) => part !== "unknown").join(" & ") || "unknown";
   }
   const types = Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
@@ -114,9 +132,9 @@ function single(schema: Schema, root: Schema, depth: number): string {
         case "array":
           return schema.items === undefined
             ? "unknown[]"
-            : `${wrapUnion(schemaToType(schema.items, root, depth))}[]`;
+            : `${wrapUnion(schemaToType(schema.items, root, depth, within))}[]`;
         case "object":
-          return objectType(schema, root, depth);
+          return objectType(schema, root, depth, within);
         default:
           throw new Error(`The type "${type}" is not one a generated type can draw.`);
       }
@@ -124,7 +142,12 @@ function single(schema: Schema, root: Schema, depth: number): string {
     .join(" | ");
 }
 
-function objectType(schema: Schema, root: Schema, depth: number): string {
+function objectType(
+  schema: SchemaObject,
+  root: Schema,
+  depth: number,
+  within: readonly string[],
+): string {
   const properties = Object.entries(schema.properties ?? {});
   const required = new Set(schema.required ?? []);
   const extra = schema.additionalProperties;
@@ -132,11 +155,11 @@ function objectType(schema: Schema, root: Schema, depth: number): string {
   for (const [name, value] of properties) {
     const key = isIdentifier(name) ? name : JSON.stringify(name);
     lines.push(
-      `${comment(value.description, depth + 1)}${pad(depth + 1)}${key}${required.has(name) ? "" : "?"}: ${schemaToType(value, root, depth + 1)};`,
+      `${comment(typeof value === "boolean" ? undefined : value.description, depth + 1)}${pad(depth + 1)}${key}${required.has(name) ? "" : "?"}: ${schemaToType(value, root, depth + 1, within)};`,
     );
   }
   if (extra !== undefined && typeof extra === "object") {
-    const type = schemaToType(extra, root, depth + 1);
+    const type = schemaToType(extra, root, depth + 1, within);
     // With named fields beside it, the other fields must fit the index signature too.
     lines.push(`${pad(depth + 1)}[name: string]: ${properties.length > 0 ? "unknown" : type};`);
   } else if (properties.length === 0 && extra !== false) {

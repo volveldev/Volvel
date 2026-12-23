@@ -3,6 +3,7 @@ import { AppView, useAddress } from "@volvel/screens";
 import { Button, Notice } from "@volvel/ui";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, useLoad } from "../../api.ts";
+import { readDraft } from "../../kit/draftApi.ts";
 import { Loading } from "../../kit/LoadState.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
 import { columnsPreferences } from "../../prefs.ts";
@@ -47,20 +48,13 @@ export function AppPreview({
 
   useEffect(() => {
     let current = true;
-    api.get<{ body: InterfaceBody }>(`${root}/drafts/${path}`).then(
-      (draft) => current && setBody(draft.body),
-      (error: unknown) => {
-        // No draft yet: what is published is what there is to look at. Refused: the person may not read it.
-        if (error instanceof ApiError && error.status === 404) {
-          api.get<{ body: InterfaceBody }>(`${root}/interfaces/${path}`).then(
-            (view) => current && setBody(view.body),
-            (again: unknown) => current && setProblem(words(again)),
-          );
-          return;
-        }
-        if (current) setProblem(words(error));
-      },
-    );
+    readDraft<InterfaceBody>(root, path)
+      // No draft yet: what is published is what there is to look at. Refused: the person may not read it.
+      .then((draft) => draft ?? api.get<{ body: InterfaceBody }>(`${root}/interfaces/${path}`))
+      .then(
+        (found) => current && setBody(found.body),
+        (error: unknown) => current && setProblem(words(error)),
+      );
     return () => {
       current = false;
     };
@@ -106,25 +100,23 @@ export function AppPreview({
             <Loading />
           </div>
         ) : (
-          <>
-            <div
-              data-preview-frame={device}
-              className="mx-auto flex flex-col gap-4 p-4"
-              style={{ maxWidth: width ? `${width}px` : "1400px" }}
-            >
-              <PageHeader compact title={body.title} />
-              <AppView
-                nav={nav}
-                pages={body.pages}
-                user={viewer}
-                registry={views}
-                clientFor={clientFor}
-                appKey={`preview.${path}`}
-                // The member's own order of a table's columns: the one the published app keeps for them.
-                columns={{ store: columnsPreferences, at: path }}
-              />
-            </div>
-          </>
+          <div
+            data-preview-frame={device}
+            className="mx-auto flex flex-col gap-4 p-4"
+            style={{ maxWidth: width ? `${width}px` : "1400px" }}
+          >
+            <PageHeader compact title={body.title} />
+            <AppView
+              nav={nav}
+              pages={body.pages}
+              user={viewer}
+              registry={views}
+              clientFor={clientFor}
+              appKey={`preview.${path}`}
+              // The member's own order of a table's columns: the one the published app keeps for them.
+              columns={{ store: columnsPreferences, at: path }}
+            />
+          </div>
         )}
       </div>
     </div>

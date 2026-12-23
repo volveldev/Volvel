@@ -529,7 +529,12 @@ describe("a tenant's members, pushed as Entra pushes them", () => {
     const sameId = await push(staff, "POST", "/Users", entraUser("bobby@acme.example", OBJECT_ID));
     expect(sameId.status).toBe(409);
     // A member is one person on the whole instance: only an email in a proved domain is believed.
-    const outside = await push(staff, "POST", "/Users", entraUser("eve@elsewhere.example", "e-1"));
+    const outside = await push(
+      staff,
+      "POST",
+      "/Users",
+      entraUser("eve@elsewhere.example", "eve-in-entra"),
+    );
     expect(outside.status).toBe(400);
     expect(outside.body.detail).toContain("has proved");
     expect(
@@ -544,7 +549,7 @@ describe("a tenant's members, pushed as Entra pushes them", () => {
     expect(seen.status, JSON.stringify(seen.body)).toBe(200);
     expect(seen.body.refusals[0]).toMatchObject({ method: "POST", resource: "Users", status: 400 });
     expect(seen.body.refusals[0].reason).toContain("has proved");
-    expect(JSON.stringify(seen.body.refusals)).not.toContain("e-1");
+    expect(JSON.stringify(seen.body.refusals)).not.toContain("eve-in-entra");
     expect(seen.body.people.map((one: { email: string }) => one.email)).toContain(
       "bob@acme.example",
     );

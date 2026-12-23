@@ -22,9 +22,15 @@ import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
 import { passwordSetBy } from "../members.js";
 import { holdAccount, holdsAnyPlace, startOverIfUnproved } from "../sign-ins.js";
-import { EXPORT_FORMAT, EXPORT_FORMATS_READ, type ExportManifest, manifestText } from "./export.js";
+import {
+  EXPORT_FORMAT,
+  EXPORT_FORMATS_READ,
+  type ExportManifest,
+  isWholeRow,
+  manifestText,
+} from "./export.js";
 import { removeStored } from "./remove.js";
-import { OWNED_TABLES } from "./tables.js";
+import { CLOSED_ON_IMPORT, OF_A_MEMBER, OWNED_TABLES } from "./tables.js";
 import { type TarIndexEntry, tarIndex, tarRead } from "./tar.js";
 
 export interface ImportOptions {
@@ -54,8 +60,8 @@ export interface ImportReport {
     withoutPassword: number;
   };
   objects: number;
-  /** Runs and flow runs that were unfinished in the export, recorded here as canceled. */
-  cancelled: { runs: number; flowRuns: number };
+  /** Runs, flow runs and pipeline runs that were unfinished in the export, recorded here as canceled. */
+  cancelled: { runs: number; flowRuns: number; pipelineRuns: number };
   /** Every workspace arrives with its triggers paused. */
   pausedWorkspaces: number;
   notCarried: string[];
@@ -119,6 +125,9 @@ export function leftOutNote(people: string[], tables: ReadonlyMap<string, number
       "Once the provider's domain is proved on this instance, each person is linked to the provider again when they next sign in through it. A directory pushes them again.",
   };
 }
+
+/** What a row says that was unfinished in the export, and is closed here. */
+const UNFINISHED = "This was unfinished when the tenant was exported, and was not carried over.";
 
 const refuse = (detail: string) => new HttpError(400, "import_refused", detail);
 const sha256 = (content: Buffer) => createHash("sha256").update(content).digest("hex");
@@ -637,6 +646,7 @@ export async function importTenant(
     /** Rows of the archive that are not brought in, per table, so that the counts still add up. */
     const leftOut = new Map<string, number>();
     const leftOutScimUsers = new Set<string>();
+    const leftOutDashboards = new Set<string>();
     /** The accounts already here that had a link or a pushed record left out. */
     const leftOutPeople = new Set<string>();
     const leave = (table: string) => {
@@ -721,6 +731,9 @@ export async function importTenant(
       ) {
         throw wrong("a row of an identity provider that is not in this export");
       }
+      if (table === "dashboard_share" && leftOutDashboards.has(String(row.dashboard_id))) {
+        return leave(table);
+      }
       const parent = PARENTS[table];
       if (parent && !seenIds(parent[1]).has(String(row[parent[0]]))) {
         throw wrong("a row of something that is not in this export");
@@ -743,12 +756,8 @@ export async function importTenant(
         });
         if (!shape.ok) throw wrong("a table or model definition that is not valid");
       }
-      if (table === "tenant_member" && !memberIds.has(String(row.member_id))) {
-        throw wrong("a member the export does not list");
-      }
-      if (table === "assistant_conversation" && !memberIds.has(String(row.member_id))) {
-        throw wrong("a conversation of someone the export does not list");
-      }
+      const stranger = OF_A_MEMBER[table as keyof typeof OF_A_MEMBER];
+      if (stranger && !memberIds.has(String(row.member_id))) throw wrong(stranger);
       if (REMEMBERED.has(table) && typeof row.id === "string") {
         const ids = seen.get(table) ?? new Set<string>();
         ids.add(row.id);
@@ -772,9 +781,6 @@ export async function importTenant(
           }
           return leave(table);
         }
-      }
-      if (table === "group_member" && !memberIds.has(String(row.member_id))) {
-        throw wrong("a member the export does not list");
       }
       if (table === "end_user_group_member" && !seenIds("end_user").has(String(row.end_user_id))) {
         throw wrong("an end user the export does not list");
@@ -843,6 +849,45 @@ export async function importTenant(
         }
       }
     }
+
+    // A dashboard stays when its owner is removed from the tenant: others may have it open, and the
+    // owner may come back. The export does not list its owner, and their account may not be here.
+    /** The dashboards that are shared with a group. */
+    const sharedWithGroup = new Set<string>();
+    /** Who gets a shared dashboard whose owner was removed: a tenant admin, or the oldest member. */
+    let heir: string | undefined;
+    async function findHeir(trx: Trx) {
+      for (const entry of parts(checked, "platform/dashboard_share")) {
+        for (const line of (await tarRead(file, entry)).toString("utf8").split("\n")) {
+          if (line) sharedWithGroup.add(String(JSON.parse(line).dashboard_id));
+        }
+      }
+      const first = await sql<{ id: string }>`
+        select m.member_id as id from tenant_member m where m.tenant_id = ${tenantId}
+        order by m.suspended_at is not null,
+          not exists (
+            select 1 from binding b join role r on r.id = b.role_id
+            where b.tenant_id = m.tenant_id and b.scope_type = 'tenant' and r.name = 'tenant_admin'
+              and r.tenant_id is null
+              and ((b.principal_type = 'member' and b.principal_id = m.member_id)
+                or (b.principal_type = 'group' and exists (
+                  select 1 from group_member g
+                  where g.group_id = b.principal_id and g.member_id = m.member_id)))),
+          m.created_at, m.member_id
+        limit 1
+      `.execute(trx);
+      heir = first.rows[0]?.id;
+    }
+    /** Holds a dashboard to someone the export lists. False for one that nobody could open. */
+    const ofSomeoneHere = (row: Record<string, unknown>): boolean => {
+      if (memberIds.has(String(row.member_id))) return true;
+      if (heir !== undefined && (row.shared === true || sharedWithGroup.has(String(row.id)))) {
+        row.member_id = heir;
+        return true;
+      }
+      leftOutDashboards.add(String(row.id));
+      return leave("member_dashboard");
+    };
 
     const report = await mutate(kernel.db, actor, async (trx, audit) => {
       // Every run, flow run and step loaded here would announce itself to the browsers.
@@ -923,24 +968,31 @@ export async function importTenant(
       const links: { id: string; active: string | null; linked: string | null }[] = [];
       for (const entry of OWNED_TABLES) {
         if (entry.export === "never") continue;
+        if (entry.table === "member_dashboard") await findHeir(trx);
         await load(
           trx,
           `platform/${entry.table}`,
           sql.table(entry.table) as never,
-          entry.table === "workspace"
-            ? (row) => {
-                validate(entry.table, row);
-                links.push({
-                  id: row.id as string,
-                  active: row.active_bundle_id as string | null,
-                  linked: row.linked_workspace_id as string | null,
-                });
-                row.active_bundle_id = null;
-                row.linked_workspace_id = null;
-                // The instance it came from may still be running. Two must not both act.
-                row.triggers_paused = true;
-              }
-            : (row) => validate(entry.table, row),
+          entry.table === "member_dashboard"
+            ? (row) => ofSomeoneHere(row) && validate(entry.table, row)
+            : entry.table === "workspace"
+              ? (row) => {
+                  validate(entry.table, row);
+                  links.push({
+                    id: row.id as string,
+                    active: row.active_bundle_id as string | null,
+                    linked: row.linked_workspace_id as string | null,
+                  });
+                  row.active_bundle_id = null;
+                  row.linked_workspace_id = null;
+                  // The instance it came from may still be running. Two must not both act.
+                  row.triggers_paused = true;
+                }
+              : (row) => {
+                  // Nothing waits here, and the run it waited for can be in a later batch.
+                  if (entry.table === "model_run") row.waiting_for = null;
+                  return validate(entry.table, row);
+                },
           // An instance keeps a tenant's audit entries when the tenant is deleted. If the
           // tenant comes back, the entries it brings that are already here are the same ones.
           entry.keep === true,
@@ -1027,6 +1079,14 @@ export async function importTenant(
           .execute();
       }
 
+      // What a trigger source gave belongs to the instance it was given on, which may pass it on yet.
+      await trx
+        .updateTable("run")
+        .set({ relay_pending_since: null })
+        .where("tenant_id", "=", tenantId)
+        .where("relay_pending_since", "is not", null)
+        .execute();
+
       // Counters the database keeps for itself move past every number that just arrived.
       const counters = await sql<{ table: string; column: string }>`
         select table_name as "table", column_name as "column" from information_schema.columns
@@ -1046,22 +1106,21 @@ export async function importTenant(
       }
 
       // History is a record here, not work to resume: whatever was unfinished is closed.
-      const note = JSON.stringify({
-        message: "This was unfinished when the tenant was exported, and was not carried over.",
-      });
-      const runs = await sql`
-        update run set status = 'cancelled', error = ${note}::jsonb, finished_at = now()
-        where tenant_id = ${tenantId} and status in ('queued', 'running')
-      `.execute(trx);
-      await sql`
-        update step_run set status = 'cancelled', finished_at = now()
-        where status in ('running', 'waiting')
-          and flow_run_id in (select id from flow_run where tenant_id = ${tenantId})
-      `.execute(trx);
-      const flowRuns = await sql`
-        update flow_run set status = 'cancelled', finished_at = now()
-        where tenant_id = ${tenantId} and status = 'running'
-      `.execute(trx);
+      const closed = new Map<string, number>();
+      for (const entry of OWNED_TABLES) {
+        for (const rule of CLOSED_ON_IMPORT[entry.table] ?? []) {
+          const done = await sql`
+            update ${sql.table(entry.table)} as t
+            set status = ${rule.closed}, ${sql.ref(rule.ended)} = now()
+              ${rule.why ? sql`, ${sql.ref(rule.why.column)} = ${JSON.stringify(rule.why.value(UNFINISHED))}::jsonb` : sql``}
+            where ${entry.ofTenant(tenantId)} and t.status in (${sql.join(rule.open)})
+          `.execute(trx);
+          closed.set(
+            entry.table,
+            (closed.get(entry.table) ?? 0) + Number(done.numAffectedRows ?? 0n),
+          );
+        }
+      }
 
       // Custom tables: their catalog, then each table as the catalog describes it, then its rows.
       const { db: data, store } = await kernel.data.withinLocation(trx, location);
@@ -1131,10 +1190,20 @@ export async function importTenant(
       for (const workspace of manifest.workspaces) {
         const catalog = await restoreStructure(data, store.role, workspace.id);
         for (const table of catalog) {
+          const columns = table.columns.map((column) => column.physicalName);
           await load(
             data,
             `data/${workspace.id}/${table.physicalName}`,
             sql.id(workspaceSchema(workspace.id), table.physicalName),
+            undefined,
+            false,
+            // An export made before 0.15.0 holds one column of a table that has a column named t.
+            async (rows) => {
+              if (rows.every((row) => isWholeRow(row, columns))) return;
+              throw refuse(
+                `The export is refused: it does not hold every column of the table "${table.name}" in the workspace "${workspace.slug}". Make a new export of the tenant, then import that file.`,
+              );
+            },
           );
         }
         if (catalog.length > 0) {
@@ -1263,15 +1332,6 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
-      // A change the assistant proposed that waits is not done here: the reply it would go on with
-      // was made with reasoning the export leaves out, which a provider needs to go on.
-      await trx
-        .updateTable("assistant_action")
-        .set({ status: "expired", decided_at: new Date() })
-        .where("tenant_id", "=", tenantId)
-        .where("status", "=", "pending")
-        .execute();
-
       // A provider was told the addresses of the instance the tenant came from, and a
       // domain was proved to that instance. Both are confirmed again here.
       await trx
@@ -1296,8 +1356,9 @@ export async function importTenant(
         },
         objects,
         cancelled: {
-          runs: Number(runs.numAffectedRows ?? 0n),
-          flowRuns: Number(flowRuns.numAffectedRows ?? 0n),
+          runs: closed.get("run") ?? 0,
+          flowRuns: closed.get("flow_run") ?? 0,
+          pipelineRuns: closed.get("pipeline_run") ?? 0,
         },
         pausedWorkspaces: links.length,
         notCarried: manifest.notCarried,

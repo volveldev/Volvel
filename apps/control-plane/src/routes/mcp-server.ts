@@ -2,8 +2,10 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { EgressRefused } from "../kernel/egress.js";
 import { HttpError } from "../kernel/errors.js";
 import type { Tool } from "../kernel/tools/tool.js";
+import { databaseRefusal } from "../problem.js";
 
 /**
  * Answers one Model Context Protocol request over Streamable HTTP, with no session: each request
@@ -18,8 +20,27 @@ export async function serveTools(
 ): Promise<void> {
   const server = new Server(info, { capabilities: { tools: {} } });
   let tools: Tool[] | undefined;
+  // An agent is told a failure in plain words. The details of one that is not a refusal are in the
+  // log.
+  const told = (error: unknown): HttpError => {
+    if (error instanceof HttpError) return error;
+    if (error instanceof EgressRefused) {
+      return new HttpError(400, "egress_refused", error.message);
+    }
+    request.log.error({ err: error }, "an agent's request failed");
+    return (
+      databaseRefusal(error) ??
+      new HttpError(
+        500,
+        "internal_error",
+        "Something went wrong on the instance. Try again. If it happens again, an operator can find the reason in the instance's logs.",
+      )
+    );
+  };
   const load = async () => {
-    tools ??= await loadTools();
+    tools ??= await loadTools().catch((error) => {
+      throw told(error);
+    });
     return tools;
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -44,9 +65,10 @@ export async function serveTools(
       const answer = await tool.call((call.arguments ?? {}) as Record<string, unknown>);
       // A run that failed is the tool's failure, though the call itself went through.
       return text(answer, tool.failed?.(answer) ?? false, Boolean(tool.outputSchema));
-    } catch (error) {
+    } catch (thrown) {
+      const error = told(thrown);
       // A refusal is the tool's answer, for the agent to read, not a protocol failure.
-      if (error instanceof HttpError && error.statusCode < 500) {
+      if (error.statusCode < 500) {
         return text(
           {
             error: error.message,

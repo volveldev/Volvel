@@ -15,6 +15,11 @@ beforeEach(() => {
   window.history.replaceState({}, "", `${link}/screens/screens/sales/preview`);
   vi.stubGlobal("fetch", async (address: string) => {
     if (address.includes("/drafts/")) return drafts();
+    // The list has the draft that is served by itself, as the server's does.
+    if (address.includes("/drafts?path=")) {
+      const one = drafts();
+      return one.ok ? answer(200, { items: [{ path: "screens/sales" }] }) : one;
+    }
     if (address.includes("/apps")) {
       return answer(200, {
         // As the control plane lists an app made in the builder: its own path, and the interface's.

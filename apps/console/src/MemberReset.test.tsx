@@ -16,11 +16,17 @@ let calls: { method: string; url: string; body: unknown }[];
 let made: { url: string | null; expiresAt: string; emailed: boolean };
 let held: string[];
 let refused: string | undefined;
+/** What the link's page is answered, in place of the account. */
+let linkFails: number | undefined;
+/** The tenants the instance's list gives Pat, as the server says them. */
+let tenants: { id: string; name: string; accessOpen?: boolean }[];
 
 beforeEach(() => {
   calls = [];
   held = ["member:write"];
   refused = undefined;
+  linkFails = undefined;
+  tenants = [];
   made = {
     url: "https://vx.test/reset-password/tok123tok123tok123tok123",
     expiresAt: "2026-11-23T12:00:00Z",
@@ -81,7 +87,7 @@ beforeEach(() => {
             name: "Pat",
             email: "pat@acme.test",
             createdAt: "2026-01-01T00:00:00Z",
-            tenants: [],
+            tenants,
           },
           {
             id: "m1",
@@ -95,6 +101,7 @@ beforeEach(() => {
       });
     }
     if (path.startsWith("/member-password-links/")) {
+      if (linkFails) return json({ status: linkFails, detail: "Rate limit exceeded" }, linkFails);
       if (method === "POST") return json(null, 204);
       return json({ email: "pat@acme.test", name: "Pat", expiresAt: "2026-11-23T12:00:00Z" });
     }
@@ -213,4 +220,58 @@ test("the link's page sets the password once the two match, and points to sign i
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({
     password: "a-long-new-password",
   });
+});
+
+test("#935: All members grays out the reset link without operator access to the member's tenants, and names them", async () => {
+  history.replaceState(null, "", "/");
+  held = ["member:write", "member:read"];
+  tenants = [
+    { id: "t1", name: "Fernhill", accessOpen: true },
+    { id: "t2", name: "Oakside", accessOpen: false },
+  ];
+  show(<InstanceMembers />);
+  const button = (await screen.findByRole("button", {
+    name: "Create a password reset link",
+  })) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  // It takes the focus on a wrapper, so the keyboard reaches the reason too.
+  fireEvent.focus(button.parentElement as HTMLElement);
+  const reason = await screen.findAllByText(/Open operator access to Oakside first/);
+  expect(reason[0]?.textContent).not.toContain("Fernhill");
+});
+
+test("#935: with operator access open to each tenant the reset link can be made", async () => {
+  history.replaceState(null, "", "/");
+  held = ["member:write", "member:read"];
+  tenants = [{ id: "t1", name: "Fernhill", accessOpen: true }];
+  show(<InstanceMembers />);
+  const button = (await screen.findByRole("button", {
+    name: "Create a password reset link",
+  })) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+});
+
+test("#935: past the limit the link's page says so and when to try again, and tries again", async () => {
+  linkFails = 429;
+  show(<ResetPassword token="tok123tok123tok123tok123" />);
+  await screen.findByRole("heading", { name: "Too many tries" });
+  expect(document.body.textContent).toContain("Wait one minute, then try again.");
+  expect(document.body.textContent).not.toContain("Nothing to set here");
+  linkFails = undefined;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByRole("heading", { name: "Choose a new password" });
+});
+
+test("#935: a link's page that could not be read does not say the link is gone", async () => {
+  linkFails = 503;
+  show(<ResetPassword token="tok123tok123tok123tok123" />);
+  await screen.findByRole("heading", { name: "The link could not be checked" });
+  screen.getByRole("button", { name: "Try again" });
+});
+
+test("#935: a link that no longer works says so, and offers no second try", async () => {
+  linkFails = 410;
+  show(<ResetPassword token="tok123tok123tok123tok123" />);
+  await screen.findByRole("heading", { name: "Nothing to set here" });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
