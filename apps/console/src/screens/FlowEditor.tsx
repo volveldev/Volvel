@@ -1563,23 +1563,25 @@ export function FlowEditor({
   const goToProblem = (problem: Problem) => {
     if (!problem.node) return;
     choose(problem.node);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const panel = inspector.current;
-        if (!panel) return;
-        // The field itself first: `input` is the expression, not `input-mode` that begins the same.
-        const field =
-          (problem.field &&
-            (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
-              panel.querySelector<HTMLElement>(
-                `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
-              ))) ||
-          panel.querySelector<HTMLElement>(
-            "input:not([type=hidden]), select, textarea, button[role=combobox]",
-          );
-        field?.focus();
-      }),
-    );
+    const focus = (tries: number) => {
+      const panel = inspector.current;
+      if (!panel) return;
+      // The field itself first: `input` is the expression, not `input-mode` that begins the same.
+      const field =
+        (problem.field &&
+          (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
+            panel.querySelector<HTMLElement>(
+              `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
+            ))) ||
+        panel.querySelector<HTMLElement>(
+          "input:not([type=hidden]), select, textarea, button[role=combobox]",
+        );
+      field?.focus();
+      // A sheet that was closed takes no focus until it starts to show, some frames later.
+      if (field && document.activeElement !== field && tries > 1)
+        requestAnimationFrame(() => focus(tries - 1));
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => focus(20)));
   };
   /** Where the header's count last took the person, so pressing it again goes to the next. */
   const problemCursor = useRef(0);
