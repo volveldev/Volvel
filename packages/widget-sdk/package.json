@@ -22,6 +22,10 @@
       "types": "./dist/frame.d.ts",
       "default": "./dist/frame.js"
     },
+    "./internal/json": {
+      "types": "./dist/json.d.ts",
+      "default": "./dist/json.js"
+    },
     "./page": {
       "types": "./dist/page.d.ts",
       "default": "./dist/page.js"

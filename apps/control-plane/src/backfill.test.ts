@@ -247,8 +247,11 @@ describe("what a backfill may be", () => {
           pipeline: "bf",
           paused: false,
           heldBy: null,
+          skips: null,
           window: null,
           whole: false,
+          // A backfill replaces no table whole.
+          rowsReplaced: null,
           running: null,
           last: null,
         },

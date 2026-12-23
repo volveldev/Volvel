@@ -405,8 +405,10 @@ html[data-theme="dark"] {
 }
 
 /*
- * Layers, lowest first. A sheet sits under a dialog opened from it; menus and
- * comboboxes over both; toasts over everything but the skip link.
+ * Layers, lowest first. A sheet sits under a dialog opened from it; toasts over everything but
+ * the skip link. Dialogs, and the panels, menus and lists that open from a control, share one
+ * layer. Each is put on the page as it opens, so the last one opened is in front: a list over the
+ * dialog that it was opened from, and a dialog over the panel that it was opened from (#1314).
  */
 @utility layer-sticky {
   z-index: 10;
@@ -418,7 +420,7 @@ html[data-theme="dark"] {
   z-index: 60;
 }
 @utility layer-popover {
-  z-index: 70;
+  z-index: 60;
 }
 @utility layer-toast {
   z-index: 80;

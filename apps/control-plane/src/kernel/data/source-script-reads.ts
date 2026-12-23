@@ -17,6 +17,7 @@ import {
   sourceChanged,
   sourceSchema,
 } from "@volvel/manifest";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import { HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { dialectOf } from "./dialect.js";
@@ -74,6 +75,7 @@ export function describedRowTarget(
         ...(meta.conversion ? { conversion: meta.conversion } : {}),
         // SQL Server's row layer writes a value as text by its type (`sqlserverTextSql`).
         ...(connector === "sqlserver" ? { sourceType: column.type } : {}),
+        ...(column.collation ? { collation: column.collation } : {}),
         ...(connector === "mysql" ? mysqlSourceType(column.type) : {}),
         required: !column.nullable,
         hasDefault: false,
@@ -137,7 +139,7 @@ export function fromWorkerText(
           : text === "t";
     case "json":
       try {
-        return JSON.parse(text);
+        return readJsonValue(text);
       } catch {
         return text;
       }

@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import {
   type ActingUser,
   type Action,
@@ -13,6 +14,7 @@ import {
 import type { WidgetRegistry } from "@volvel/widgets";
 import { writeAudit } from "../audit.js";
 import { announceRows } from "../data/announce.js";
+import { exactText, refuseRoundedInputs } from "../data/exact-json.js";
 import {
   deleteRowKeepingFiles,
   insertRowsKeepingFiles,
@@ -219,6 +221,8 @@ export async function runAction(
   ctx: RequestContext,
   params: { t: string; w: string },
   request: ActRequest,
+  /** The request as it was sent: its body has the numbers that reading it changed. */
+  sent?: IncomingMessage,
 ): Promise<ActResult> {
   const located = await locatePage(kernel, ctx, params, request);
   const widget = located.widgets.find((one) => one.id === request.widget);
@@ -326,6 +330,22 @@ export async function runAction(
     if (step.do === "update" || step.do === "delete") {
       await target(tableOf[step.record] as string);
     }
+  }
+
+  // A number that JSON cannot keep is refused.
+  if (sent) {
+    const intoJson = new Set<string>();
+    for (const step of action.steps) {
+      if (step.do !== "create" && step.do !== "update") continue;
+      const { columns } = await target(
+        step.do === "create" ? step.table : (tableOf[step.record] as string),
+      );
+      for (const [name, value] of Object.entries(step.set)) {
+        const type = columns.find((column) => column.name === name)?.type;
+        if (type === "json" && "asked" in value) intoJson.add(value.asked);
+      }
+    }
+    refuseRoundedInputs(sent, intoJson);
   }
 
   // ---- What was asked: only what the action asks for, each checked against its kind.
@@ -508,6 +528,11 @@ export async function runAction(
           // A day given for a moment means the start of that day in the reader's zone, kept with its zone (D21).
           const type = columns?.find((column) => column.name === name)?.type;
           if (type) resolved = dayValue(type, resolved, request.zone);
+          // JSON copied from a record has the numbers the record has.
+          if (type === "json" && "record" in value) {
+            const from = records[value.of ?? "this"];
+            if (from) resolved = exactText(from, value.record);
+          }
           if (resolved !== undefined) out[name] = resolved;
         }
         return out;

@@ -1,6 +1,7 @@
+import { exactJson, heldProblem, longNumberProblem } from "@volvel/widgets/internal/json";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { SelectAll, selectionState } from "./SelectAll.tsx";
 import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
 import { TermText, Toggletip, useGlossaryMatch } from "./Term.tsx";
@@ -169,9 +170,16 @@ export interface GridProps<Row extends Record<string, unknown>> {
   /** Saves one changed cell. A rejection's message is shown in the cell. */
   onEdit?: (row: Row, column: string, value: unknown) => Promise<unknown>;
   /**
+   * The row of the cell being changed is not among `rows` any more: it was deleted, or a filter
+   * leaves it out. What the person changed was not saved, and its cell is gone: `typed` is what
+   * they typed or chose. Say so. Not called when they had changed nothing.
+   */
+  onEditLost?: (column: string, typed: string) => void;
+  /**
    * The control that changes a cell of a column with `control`: a choice, a date, a row of
    * another table. `save` stores the value and closes it, `cancel` closes it with nothing changed.
-   * Return undefined for the grid's own box.
+   * Return undefined for the grid's own box. `changed` tells the grid what was chosen, in words,
+   * for `onEditLost`.
    */
   editor?: (edit: {
     row: Row;
@@ -179,6 +187,7 @@ export interface GridProps<Row extends Record<string, unknown>> {
     value: unknown;
     save: (next: unknown) => Promise<void>;
     cancel: () => void;
+    changed: (chosen: string) => void;
   }) => ReactNode | undefined;
   /** Replaces how a cell is shown. Return undefined to keep the grid's own rendering. */
   cell?: (row: Row, column: GridColumn) => ReactNode | undefined;
@@ -284,12 +293,19 @@ export function instantFromText(text: string): string {
   return at.toISOString();
 }
 
-/** A stored value as text a person can read and edit. */
-export function showValue(type: string, value: unknown): string {
+/** The text of a value that is read and edited as the same text. */
+function asTyped(type: string, value: unknown): string | undefined {
   if (value === null || value === undefined) return "";
   // Several of a column's values, as they are typed: with commas between.
   if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  if (type === "json" || typeof value === "object") return exactJson(value);
+  return undefined;
+}
+
+/** A stored value as text a person can read and edit. */
+export function showValue(type: string, value: unknown): string {
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "boolean") return value ? "Yes" : "No";
   if (type === "timestamp" && typeof value === "string") {
     const at = new Date(value);
@@ -302,19 +318,28 @@ export function showValue(type: string, value: unknown): string {
 
 /** The text a cell is edited as: the stored value, not its friendly form. */
 function editText(type: string, value: unknown): string {
-  if (value === null || value === undefined) return "";
-  // Several of a column's values, as they are typed: with commas between.
-  if (type === "enum_list" && Array.isArray(value)) return value.join(", ");
-  if (type === "json" || typeof value === "object") return JSON.stringify(value);
+  const written = asTyped(type, value);
+  if (written !== undefined) return written;
   if (type === "timestamp" && typeof value === "string") return localWall(value);
   return String(value);
+}
+
+/**
+ * Whether the text of an editor still says what it said when the editor opened. The text does not
+ * always hold all of a value (the parts of a second, a digit past the last one shown), so text that
+ * nobody changed is not read back with `parseValue`: the value stays as it is and is not sent. A
+ * moment is compared by its minute, which is what a date field shows and gives back.
+ */
+export function isUntouched(type: string, text: string, opened: string): boolean {
+  const said = (one: string) => (type === "timestamp" ? one.replace(" ", "T").slice(0, 16) : one);
+  return said(text) === said(opened);
 }
 
 /**
  * Turns typed text into a value of the column's type. Empty text means no value.
  * Throws with a message for text that cannot be that type.
  */
-export function parseValue(type: string, text: string): unknown {
+export function parseValue(type: string, text: string, held?: unknown): unknown {
   const trimmed = text.trim();
   if (trimmed === "") return null;
   if (NUMERIC.has(type)) {
@@ -335,11 +360,15 @@ export function parseValue(type: string, text: string): unknown {
       .filter(Boolean);
   }
   if (type === "json") {
+    let value: unknown;
     try {
-      return JSON.parse(trimmed);
+      value = JSON.parse(trimmed);
     } catch {
-      throw new Error("Enter valid JSON.");
+      throw new Error(heldProblem(held) ?? "Enter valid JSON.");
     }
+    const problem = longNumberProblem(trimmed, held);
+    if (problem) throw new Error(problem);
+    return value;
   }
   if (type === "timestamp") return instantFromText(trimmed);
   if (type === "date") {
@@ -358,6 +387,20 @@ export function parseValue(type: string, text: string): unknown {
   return type === "text" ? text : trimmed;
 }
 
+/** Why a cell's value was not saved. It wraps: a cell keeps its value on one line, and would cut this. */
+const CellError = ({ error }: { error: string | undefined }) =>
+  error ? (
+    <span role="alert" className="text-meta whitespace-normal text-danger">
+      {error}
+    </span>
+  ) : null;
+
+/** A text box gives every line break as `\n`: a text that held `\r\n` gets its own back. */
+export function withItsBreaks(text: string, held: unknown): string {
+  const own = typeof held === "string" && /\r\n/.test(held) && !/(^|[^\r])\n/.test(held);
+  return own ? text.replace(/\r?\n/g, "\r\n") : text;
+}
+
 function EditableCell<Row extends Record<string, unknown>>({
   row,
   column,
@@ -365,6 +408,7 @@ function EditableCell<Row extends Record<string, unknown>>({
   onEdit,
   editing,
   onEnd,
+  onGone,
   editor,
 }: {
   row: Row;
@@ -376,6 +420,8 @@ function EditableCell<Row extends Record<string, unknown>>({
   editing?: boolean;
   /** Called when editing ends; `back` is true when focus should return to the cell. */
   onEnd?: (back: boolean) => void;
+  /** Called when the cell leaves the page while it is changed, with what was typed and not saved. */
+  onGone?: (typed: string | undefined) => void;
 }) {
   const [own, setText] = useState<string>();
   // Set by Escape: the blur that follows as the input goes must not save what was typed.
@@ -388,9 +434,33 @@ function EditableCell<Row extends Record<string, unknown>>({
     : own;
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const hint = useId();
   const value = row[column.name];
+  // The value that what is typed began from. The row can get another one meanwhile, from someone
+  // else: only what the person changed is saved.
+  const from = useRef(value);
+  if (own === undefined) from.current = value;
 
-  const save = async (next: unknown) => {
+  // What is changed and not saved, for a cell whose row leaves the page. A save on its way then
+  // decides: it is lost only when that is refused.
+  const chosen = useRef<string>(undefined);
+  if (!editing) chosen.current = undefined;
+  const now = useRef({ typed: own, editing, busy, onGone });
+  useLayoutEffect(() => {
+    now.current = { typed: own, editing, busy, onGone };
+  });
+  const gone = useRef(false);
+  useLayoutEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      const { typed, editing: open, busy: saving, onGone: tell } = now.current;
+      if (open) tell?.(saving || cancelled.current ? undefined : (typed ?? chosen.current));
+    };
+  }, []);
+  /** Saves a value, and gives whether it went through. */
+  const send = async (next: unknown) => {
+    const typed = own ?? chosen.current;
     setBusy(true);
     setError(undefined);
     try {
@@ -398,11 +468,15 @@ function EditableCell<Row extends Record<string, unknown>>({
       setText(undefined);
       onEnd?.(true);
     } catch (caught) {
+      if (gone.current) now.current.onGone?.(typed);
       setError((caught as Error).message);
+      throw caught;
     } finally {
       setBusy(false);
     }
   };
+  // A refusal is said in the cell.
+  const save = (next: unknown) => send(next).catch(() => {});
 
   // In a navigable grid, a yes/no cell is not typed into: Enter, F2 and a double-click all toggle
   // it here, and a refusal is said in the cell instead of being dropped.
@@ -430,11 +504,7 @@ function EditableCell<Row extends Record<string, unknown>>({
           aria-label={column.name}
           onChange={(event) => save(event.currentTarget.checked)}
         />
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -445,31 +515,18 @@ function EditableCell<Row extends Record<string, unknown>>({
           row,
           column,
           value,
-          save: async (next) => {
-            setBusy(true);
-            setError(undefined);
-            try {
-              await onEdit(row, column.name, next);
-              onEnd?.(true);
-            } catch (caught) {
-              setError((caught as Error).message);
-              throw caught;
-            } finally {
-              setBusy(false);
-            }
-          },
+          save: send,
           cancel: () => onEnd?.(true),
+          changed: (one) => {
+            chosen.current = one;
+          },
         })
       : undefined;
   if (control !== undefined) {
     return (
       <span className="flex min-w-0 flex-col gap-0.5" aria-busy={busy || undefined}>
         {control}
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -478,11 +535,7 @@ function EditableCell<Row extends Record<string, unknown>>({
       <span className="flex min-w-0 flex-col gap-0.5">
         {/* Cut short with its cell, which ends a long value in an ellipsis. */}
         <span className="block truncate">{shown}</span>
-        {error ? (
-          <span role="alert" className="text-meta text-danger">
-            {error}
-          </span>
-        ) : null}
+        <CellError error={error} />
       </span>
     );
   }
@@ -506,50 +559,78 @@ function EditableCell<Row extends Record<string, unknown>>({
       cancelled.current = false;
       return;
     }
-    if (text === editText(column.type, value)) {
+    const typed = withItsBreaks(text, from.current);
+    if (own === undefined || typed === editText(column.type, from.current)) {
       setText(undefined);
       onEnd?.(false);
       return;
     }
     try {
-      return save(parseValue(column.type, text));
+      return save(parseValue(column.type, typed, from.current));
     } catch (caught) {
       setError((caught as Error).message);
     }
   };
+  // A text can run over lines, which an <input> drops without a word: it is edited in a text box.
+  const lines = column.type === "text" ? text.split(/\r?\n/).length : 0;
+  const field = {
+    autoFocus: true,
+    "aria-label": column.name,
+    "aria-invalid": error !== undefined,
+    value: text,
+    disabled: busy,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setText(event.currentTarget.value),
+    onBlur: commit,
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      // The grid's own keys are not for a cell being edited. The page's are: F1 and ⌘K go on.
+      if (keepsKey(event)) event.stopPropagation();
+      // Shift and Enter is a new line, where there can be one.
+      if (event.key === "Enter" && !(lines > 0 && event.shiftKey)) {
+        if (lines > 0) event.preventDefault();
+        event.currentTarget.blur();
+      }
+      if (event.key === "Escape") {
+        // What was there before is put back, and the cell keeps focus.
+        cancelled.current = true;
+        setError(undefined);
+        setText(undefined);
+        onEnd?.(true);
+      }
+    },
+  };
+  const look =
+    "-mx-1.5 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink";
   return (
     <span className="flex flex-col gap-0.5">
-      <input
-        // biome-ignore lint/a11y/noAutofocus: the person just asked to edit this cell
-        autoFocus
-        aria-label={column.name}
-        aria-invalid={error !== undefined}
-        value={text}
-        disabled={busy}
-        className="-mx-1.5 h-7 w-[calc(100%+0.75rem)] min-w-24 rounded-inner border border-action bg-surface px-1.5 text-ink"
-        onChange={(event) => setText(event.currentTarget.value)}
-        onFocus={() => {
-          cancelled.current = false;
-        }}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          // The grid's own keys are not for a cell being edited. The page's are: F1 and ⌘K go on.
-          if (keepsKey(event)) event.stopPropagation();
-          if (event.key === "Enter") event.currentTarget.blur();
-          if (event.key === "Escape") {
-            // What was there before is put back, and the cell keeps focus.
-            cancelled.current = true;
-            setError(undefined);
-            setText(undefined);
-            onEnd?.(true);
-          }
-        }}
-      />
-      {error ? (
-        <span role="alert" className="text-meta text-danger">
-          {error}
+      {lines > 0 ? (
+        <textarea
+          {...field}
+          rows={Math.min(lines, 6)}
+          aria-describedby={lines > 1 ? hint : undefined}
+          className={`${look} block resize-none whitespace-pre py-1 ${lines > 1 ? "overflow-auto" : "overflow-hidden"}`}
+          onFocus={(event) => {
+            cancelled.current = false;
+            // As in an input: what is typed goes on from the end.
+            const end = event.currentTarget.value.length;
+            event.currentTarget.setSelectionRange(end, end);
+          }}
+        />
+      ) : (
+        <input
+          {...field}
+          className={`${look} h-7`}
+          onFocus={() => {
+            cancelled.current = false;
+          }}
+        />
+      )}
+      {lines > 1 ? (
+        <span id={hint} className="whitespace-normal text-meta text-ink-muted">
+          Enter saves. Shift+Enter adds a line.
         </span>
       ) : null}
+      <CellError error={error} />
     </span>
   );
 }
@@ -577,12 +658,47 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
   // Row 0 is the headings; rows 1 to n are the data. Column 0 is the checkbox when there is one.
   const [active, setActive] = useState({ r: 1, c: offset });
   const [editing, setEditing] = useState<string>();
+  /**
+   * The cell that is open now, for one whose save ends after another was opened. It is held by the
+   * key of its row and its column: the rows can change places while it is open.
+   */
+  const open = useRef(editing);
+  open.current = editing;
+  const cellOf = (row: Row, column: GridColumn) => `${props.rowKey(row)}\n${column.name}`;
+  /** The rows and columns shown now, for what ends later. */
+  const shownNow = useRef({ props, offset });
+  shownNow.current = { props, offset };
+  const alive = useRef(false);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const table = useRef<HTMLTableElement>(null);
   const last = { r: rows.length, c: width - 1 };
   const at = {
     r: Math.min(active.r, last.r),
     c: Math.min(active.c, last.c),
   };
+  /**
+   * Gives focus back to a cell whose editing ended, where it is now, unless the person has gone
+   * somewhere else. A cell that is gone gives it to the one in its place.
+   */
+  const focusBack = (key: string, name: string, was: { r: number; c: number }) =>
+    requestAnimationFrame(() => {
+      const { props: shown, offset: first } = shownNow.current;
+      const row = shown.rows.findIndex((one) => shown.rowKey(one) === key);
+      const column = shown.columns.findIndex((one) => one.name === name);
+      const r = row >= 0 ? row + 1 : Math.min(was.r, shown.rows.length);
+      const c = column >= 0 ? column + first : was.c;
+      const cell = table.current?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
+      const now = document.activeElement;
+      if (now && now !== document.body && !cell?.contains(now) && !now.closest("[role=dialog]"))
+        return;
+      setActive({ r, c });
+      cell?.focus();
+    });
   const focus = (r: number, c: number) => {
     const next = { r: Math.max(0, Math.min(r, last.r)), c: Math.max(0, Math.min(c, last.c)) };
     setActive(next);
@@ -650,7 +766,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
     }
     if (!row) return;
     if (column?.editable && onEdit && (column.control || props.cell?.(row, column) === undefined)) {
-      setEditing(`${r}:${c}`);
+      setEditing(cellOf(row, column));
       return;
     }
     if (event.key === "Enter") props.onSelect?.(row);
@@ -769,7 +885,8 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                   aria-selected={checking ? ticked : chosen}
                   className={`${ground} hover:bg-sunken/60`}
                   onClick={(event) => {
-                    if ((event.target as HTMLElement).closest("input, a, button")) return;
+                    if ((event.target as HTMLElement).closest("button, input, a, select, textarea"))
+                      return;
                     props.onSelect?.(row);
                   }}
                 >
@@ -802,7 +919,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                       ) : (
                         showValue(column.type, value)
                       );
-                    const here = `${r}:${c}`;
+                    const here = cellOf(row, column);
                     return (
                       <td
                         key={column.name}
@@ -830,8 +947,21 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                             {...(props.editor ? { editor: props.editor } : {})}
                             editing={editing === here}
                             onEnd={(back) => {
+                              if (open.current !== here) return;
                               setEditing(undefined);
-                              if (back) focus(r, c);
+                              if (back) focusBack(key, column.name, { r, c });
+                            }}
+                            onGone={(typed) => {
+                              // Not when the whole grid goes, which asks for itself.
+                              queueMicrotask(() => {
+                                if (!alive.current) return;
+                                if (open.current === here) {
+                                  setEditing(undefined);
+                                  focusBack(key, column.name, { r, c });
+                                }
+                                if (typed !== undefined)
+                                  shownNow.current.props.onEditLost?.(column.name, typed);
+                              });
                             }}
                           />
                         ) : (

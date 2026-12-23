@@ -147,6 +147,17 @@ describe("p34-b7 what the host gives the frame", () => {
     expect(sent.props.state).toEqual({ status: "ready" });
   });
 
+  test("a view is told which numbers in the JSON of its rows were rounded", () => {
+    const numbers = [{ path: "/id", number: "1234567890123456789" }];
+    const roundedNumbers = [{ row: 0, column: "a", numbers }];
+    const { frame, post } = withRows({
+      data: { visits: { shape: "rows", columns, rows: [{ a: Object(5) }], roundedNumbers } },
+    });
+    say(frame.contentWindow, ready);
+    expect(post.mock.calls[0]?.[0].props.data.visits.roundedNumbers).toEqual(roundedNumbers);
+    expect(post.mock.calls[0]?.[0].props.data.visits.rows[0].a).toBe(5);
+  });
+
   test("the frame's request for the next page or an order calls the page's own functions", () => {
     const { frame, more, sortBy } = withRows();
     say(frame.contentWindow, {

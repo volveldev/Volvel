@@ -12,6 +12,7 @@ import { flowStateSql, type RunState, stepState } from "../execution/state.js";
 import { findWorkspace, type RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
+import { markMissing, missingFrom } from "../stored-values.js";
 import { decidedVia, decidedWords } from "./decided-words.js";
 import { eventSchema } from "./events.js";
 import { flowKnown } from "./known.js";
@@ -214,14 +215,14 @@ export async function flowRunDetail(
     };
   };
   if (!mayReadAll) {
+    const missing = await missingFrom(kernel, [row.input_ref, row.output_ref]);
     return {
       ...shownRun(row),
-      input: redact(
-        row.input_ref ? { stored: row.input_ref } : (row.input ?? null),
-        undefined,
-        known,
+      input: markMissing(
+        redact(row.input_ref ? { stored: row.input_ref } : (row.input ?? null), undefined, known),
+        missing,
       ),
-      output: redact(row.output ?? null, undefined, known),
+      output: markMissing(redact(row.output ?? null, undefined, known), missing),
       steps: [],
       retries: [],
     };
@@ -286,14 +287,28 @@ export async function flowRunDetail(
   const eventName = (run.trigger_detail as { event?: unknown } | null)?.event;
   const triggerSchema =
     typeof eventName === "string" ? await eventSchema(db, params.w, eventName) : undefined;
+  // What a run that is going stored is there. The storage is asked about one that ended.
+  const missing =
+    run.status === "running"
+      ? new Set<string>()
+      : await missingFrom(kernel, [
+          run.input_ref,
+          run.output_ref,
+          ...steps.flatMap((step) => [
+            step.input_ref,
+            step.output_ref,
+            step.run_input_ref,
+            step.run_output_ref,
+            step.child_input_ref,
+          ]),
+        ]);
+  const shown = (value: unknown) => markMissing(value, missing);
   return {
     ...shownRun(run),
-    input: redact(
-      run.input_ref ? { stored: run.input_ref } : (run.input ?? null),
-      triggerSchema,
-      known,
+    input: shown(
+      redact(run.input_ref ? { stored: run.input_ref } : (run.input ?? null), triggerSchema, known),
     ),
-    output: redact(run.output ?? null, undefined, known),
+    output: shown(redact(run.output ?? null, undefined, known)),
     retries: retries.map((one) => ({
       id: one.id,
       state: one.state,
@@ -309,27 +324,31 @@ export async function flowRunDetail(
       // of a foreach, the detail an approval showed. Masked as payloads are.
       // One that was kept with the step comes first; a step from before they were kept
       // reports what it did.
-      input: step.input_ref
-        ? { stored: step.input_ref }
-        : step.input !== null && step.input !== undefined
-          ? redact(step.input, undefined, known)
-          : stepInput(step, (script) => scriptSchemas.get(script)?.input, known),
+      input: shown(
+        step.input_ref
+          ? { stored: step.input_ref }
+          : step.input !== null && step.input !== undefined
+            ? redact(step.input, undefined, known)
+            : stepInput(step, (script) => scriptSchemas.get(script)?.input, known),
+      ),
       // A code step's output is its run's. Something large is named, not sent.
-      output: step.run_id
-        ? step.run_output_ref
-          ? { stored: step.run_output_ref }
-          : redact(
-              step.run_output ?? null,
-              step.run_script ? scriptSchemas.get(step.run_script)?.output : undefined,
-              known,
-            )
-        : step.output_ref
-          ? { stored: step.output_ref }
-          : redact(
-              step.output ?? null,
-              step.node_id === run.trigger_node ? triggerSchema : undefined,
-              known,
-            ),
+      output: shown(
+        step.run_id
+          ? step.run_output_ref
+            ? { stored: step.run_output_ref }
+            : redact(
+                step.run_output ?? null,
+                step.run_script ? scriptSchemas.get(step.run_script)?.output : undefined,
+                known,
+              )
+          : step.output_ref
+            ? { stored: step.output_ref }
+            : redact(
+                step.output ?? null,
+                step.node_id === run.trigger_node ? triggerSchema : undefined,
+                known,
+              ),
+      ),
       error: step.error ? { message: redactText(step.error.message, known) } : null,
       handled: step.handled,
       runId: step.run_id,

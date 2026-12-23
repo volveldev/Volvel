@@ -9,6 +9,7 @@ import {
   type Transaction,
 } from "@volvel/db";
 import { addWholeRowFunctions } from "@volvel/sql";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import type { Vault } from "../crypto.js";
@@ -49,6 +50,20 @@ interface ControlledTransaction extends Transaction<PlatformSchema> {
  */
 const open = new WeakMap<object, Map<DataStore, ControlledTransaction>>();
 
+/**
+ * A dedicated database did not commit. It says what that database said, under the same code. It is
+ * an error of its own kind because it passes through the platform's transaction, which must roll
+ * back after it as after any other: Kysely's own errors speak of the transaction they pass through.
+ */
+class DataCommitFailed extends Error {
+  override readonly name = "DataCommitFailed";
+  readonly code: string | undefined;
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.code = (cause as { code?: string } | null)?.code;
+  }
+}
+
 /** Commits what a platform transaction changed in dedicated databases. Called as its last step. */
 export async function commitDataTransactions(trx: object): Promise<void> {
   const held = open.get(trx);
@@ -59,12 +74,15 @@ export async function commitDataTransactions(trx: object): Promise<void> {
     try {
       await data.commit().execute();
     } catch (error) {
-      for (const later of all.slice(index + 1))
-        await later
+      // The one that failed too: only a rollback gives its connection back to the pool, or
+      // closes it when the rollback fails as well.
+      for (const left of all.slice(index)) {
+        await left
           .rollback()
           .execute()
           .catch(() => {});
-      throw error;
+      }
+      throw new DataCommitFailed(error);
     }
   }
 }
@@ -160,7 +178,9 @@ export class DataStores {
    */
   platform(options: { setUp?: boolean } = {}): Promise<DataStore> {
     this.#platform ??= this.#secret()
-      .then((secret) => this.#database.openDataStore(secret, options))
+      .then((secret) =>
+        this.#database.openDataStore(secret, { ...options, readJson: readJsonValue }),
+      )
       .then((store) => this.#upgraded(store, options.setUp !== false))
       .catch((error) => {
         this.#platform = undefined;
@@ -308,6 +328,7 @@ export class DataStores {
       connectionString,
       secret: await this.#secret(),
       maxConnections: 5,
+      readJson: readJsonValue,
       modelConnections: this.#modelConnections,
       modelTempFileLimitMb: this.#modelTempFileLimitMb,
       landingConnections: this.#landingConnections,

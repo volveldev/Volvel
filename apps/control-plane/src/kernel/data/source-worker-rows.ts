@@ -28,6 +28,7 @@ import {
   workerStatement,
 } from "@volvel/db";
 import { type SourceConfig, sourceConnectorTitle, sourceSchema } from "@volvel/manifest";
+import { readJsonValue } from "@volvel/widgets/internal/json";
 import { HttpError } from "../errors.js";
 import type { TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
@@ -180,7 +181,7 @@ export async function openThroughWorkers(
     while (askerLeft(task)) {
       task = await readThroughWorker(kernel, at, path, request, { ...options, share });
     }
-    return answerRows(engine, answerOf(path, task));
+    return answerRows(engine, answerOf(path, task), readJsonValue);
   };
   const db = relayedDb(engine, relay);
   // Its tables are what a worker last read of them, kept until read again (decision 0024 §5).

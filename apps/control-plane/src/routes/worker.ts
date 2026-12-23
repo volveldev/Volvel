@@ -1,7 +1,9 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { HEARTBEAT_SECONDS, sql } from "@volvel/db";
 import { Type } from "typebox";
 import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
+import { callerAddress } from "../kernel/caller-address.js";
 import { dialectOf } from "../kernel/data/dialect.js";
 import {
   callerOf,
@@ -13,6 +15,7 @@ import {
   storeFile,
   updateRowKeepingFiles,
 } from "../kernel/data/files.js";
+import type { WrittenNumbers } from "../kernel/data/keep-numbers.js";
 import {
   aggregateQueryFrom,
   aggregateRows,
@@ -47,10 +50,10 @@ import {
   PREVIEW_CAPS,
   PREVIEW_TRIGGER,
   queueName,
-  readPayload,
   runnable,
   shownKey,
   TAG_PATTERN,
+  type WorkerScope,
 } from "../kernel/execution/runs.js";
 import { servedValues, taskValues } from "../kernel/execution/served.js";
 import {
@@ -190,6 +193,44 @@ const MAX_LOG_FIELDS_BYTES = 32_000;
  * sends logs in parts of about 512 KB; the room here is for one that sends more.
  */
 const LOGS_BODY_LIMIT = 4 * 1024 * 1024;
+/** The most runs without their input that one claim ends before it answers. */
+const MAX_ENDED_BY_CLAIM = 10;
+
+/** How long a claim waits before it asks a storage that did not answer again. */
+const ASK_AGAIN_MS = [250, 1000];
+
+/**
+ * What a run that was just claimed is given. When the file of its input is gone, no attempt can
+ * run it: the run ends here, with the reason, and the claim looks for another. A storage that does
+ * not answer says nothing of the file: it is asked again, and the run is not ended for it.
+ */
+async function inputToRun(
+  kernel: Kernel,
+  worker: WorkerScope,
+  run: { id: string; attempt: number; input: unknown; input_ref: string | null },
+): Promise<{ input: unknown } | undefined> {
+  if (run.input_ref === null) return { input: run.input ?? null };
+  let content: Buffer | undefined;
+  for (let tries = 0; ; tries += 1) {
+    try {
+      content = await kernel.storage.find(run.input_ref);
+      break;
+    } catch (error) {
+      const wait = ASK_AGAIN_MS[tries];
+      if (wait === undefined) throw error;
+      await sleep(wait);
+    }
+  }
+  if (content) return { input: JSON.parse(content.toString("utf8")) };
+  const message =
+    "The script did not run: the input of this run is not in the file storage any more. Run it again with a new input.";
+  await failRun(kernel, worker, run.id, run.attempt, { message }, false).catch((error) => {
+    // Canceled at the same moment: it has ended.
+    if (!(error instanceof HttpError && error.statusCode === 409)) throw error;
+  });
+  return undefined;
+}
+
 /** The largest output a run may report, and the most rows or arguments one data call may carry. */
 export const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** An output sent as a JSON string, `outputJson`, is its JSON text escaped: up to twice as long. */
@@ -276,6 +317,47 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           fields: JSON.stringify({ logsLost: lost }),
         })
         .execute();
+    }
+
+    /**
+     * Says in the run's log what became of long numbers in the JSON it wrote. Once for each column
+     * and each attempt: a script that changes a thousand rows does not need a thousand lines. The
+     * rows are written by then, so a line that cannot be saved fails nothing.
+     */
+    async function recordNumbers(
+      run: Parameters<typeof servedValues>[2] & { id: string; attempt: number },
+      table: string,
+      written: ReadonlyMap<string, WrittenNumbers>,
+    ) {
+      if (written.size === 0) return;
+      // A path has keys that the script wrote, so the line is masked as the script's own lines are.
+      const known = await servedValues(kernel, db, run);
+      for (const [column, numbers] of written) {
+        for (const what of ["kept", "rounded"] as const) {
+          const [first] = numbers[what];
+          if (!first) continue;
+          const at = `\`${column}\` of \`${table}\`${first.path ? `, at \`${first.path}\`` : ""}`;
+          const words =
+            what === "kept"
+              ? `The run wrote a rounded number in ${at}. Volvel kept the long number that the row had there.`
+              : `A long number in ${at} can be rounded. A script holds only about 15 digits of a number. To keep each digit, write the number as text.`;
+          const message = storedText(words, known, MAX_LOG_MESSAGE);
+          const paths = numbers[what].slice(0, 10).map(({ path }) => path);
+          const fields = JSON.stringify(
+            cappedFields(storedFields({ longNumbers: what, table, column, paths }, known)),
+          );
+          await sql`
+            insert into run_log (run_id, attempt, logged_at, level, message, fields)
+            select ${run.id}, ${run.attempt}, now(), ${what === "kept" ? "info" : "warn"}, ${message}, ${fields}::jsonb
+            where not exists (
+              select 1 from run_log
+              where run_id = ${run.id} and attempt = ${run.attempt}
+                and fields ->> 'longNumbers' = ${what}
+                and fields ->> 'table' = ${table} and fields ->> 'column' = ${column}
+            )
+          `.execute(db);
+        }
+      }
     }
 
     /** The script manifest a run is pinned to, from the bundle it started on. */
@@ -426,12 +508,22 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, body, raw }) => {
         const machine = machineOf(worker, body.machine);
-        await seeWorker(kernel, worker, body.workerId, body.version, machine, body.connectors);
+        await seeWorker(
+          kernel,
+          worker,
+          body.workerId,
+          body.version,
+          machine,
+          body.connectors,
+          // A worker that names no kinds is given runs only.
+          body.kinds ?? ["run"],
+        );
         noteScriptsSeen(body.workerId, machine?.scripts);
         const deadline = Date.now() + (body.waitSeconds ?? 20) * 1000;
         // A worker that hung up must not be handed a job.
         const gone = () => raw.socket.destroyed;
         const takesRuns = body.kinds === undefined || body.kinds.includes("run");
+        let ended = 0;
         for (;;) {
           // A worker that hung up while this waited is handed nothing: woken by the work
           // that arrived, the claim would otherwise take it for no one.
@@ -471,6 +563,13 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (claimed) {
             armed.cancel();
             const { run } = claimed;
+            const given = await inputToRun(kernel, worker, run);
+            if (!given) {
+              // The worker asks again at once: after a restore without the files there can be many.
+              ended += 1;
+              if (ended === MAX_ENDED_BY_CLAIM) return { job: null };
+              continue;
+            }
             const bundle = await db
               .selectFrom("bundle")
               .select(["id", "digest", "storage_key"])
@@ -490,7 +589,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 },
                 ...(model ? { model: true as const } : {}),
                 ...(run.trigger_type === PREVIEW_TRIGGER ? { preview: PREVIEW_CAPS } : {}),
-                input: await readPayload(kernel, run.input, run.input_ref),
+                input: given.input,
                 bundle: { id: bundle.id, digest: bundle.digest },
                 timeoutSeconds: claimed.timeoutSeconds,
                 memoryMb: manifest?.memoryMb ?? DEFAULT_MEMORY_MB,
@@ -760,7 +859,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           db,
           {
             principal: { ...SYSTEM, name: "Worker" },
-            ipAddress: request.ip,
+            ipAddress: callerAddress(request.ip),
             requestId: request.id,
           },
           {
@@ -1282,6 +1381,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         };
         // Acting for a person, a file a row is given must be one that person may have.
         let actingFor: FileCaller | undefined;
+        /** What became of the long numbers in the JSON that is written, by column. */
+        const written = new Map<string, WrittenNumbers>();
+        const onNumbers = (column: string, { kept, rounded }: WrittenNumbers) => {
+          const all = written.get(column) ?? { kept: [], rounded: [] };
+          if (all.kept.length === 0) all.kept = kept;
+          if (all.rounded.length === 0) all.rounded = rounded;
+          written.set(column, all);
+        };
         const perform = async (
           data: Parameters<typeof findRows>[0],
           target: RowTarget,
@@ -1311,8 +1418,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     rows,
                     scope,
                     actingFor,
+                    onNumbers,
                   )
-                : insertRows(data, target, rows, scope);
+                : insertRows(data, target, rows, scope, onNumbers);
             }
             case "update":
               // A workspace table's file column names files Volvel stores: a replaced one is
@@ -1327,8 +1435,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     String(args.id),
                     args.patch,
                     actingFor,
+                    onNumbers,
                   )
-                : updateRow(data, target, String(args.id), args.patch);
+                : updateRow(data, target, String(args.id), args.patch, onNumbers);
             case "delete":
               if (own) {
                 await deleteRowKeepingFiles(
@@ -1400,9 +1509,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             const source = await openSource(kernel, db, run.tenant_id, run.workspace_id, now);
             connector = source.connector;
             const target = await sourceTable(source.db, source.schema, now, body.table);
-            return {
-              result: await perform(source.db, target, { principalId: null, all: true }, false),
-            };
+            const result = await perform(
+              source.db,
+              target,
+              { principalId: null, all: true },
+              false,
+            );
+            await recordNumbers(run, `${now}/${body.table}`, written).catch(() => {});
+            return { result };
           } catch (error) {
             // The engine's refusals, read by its own dialect.
             throw sourceFailure(path, translate(error, undefined, dialectOf({ connector })));
@@ -1446,6 +1560,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           scope,
           (data) => perform(data, target, scope, true),
         );
+        await recordNumbers(run, tablePath, written).catch(() => {});
         // What a model's code read is its run's "rows read", per input (decision 0017 §3).
         if (run.model_run_id) await countRead(run.model_run_id, body.table, body.op, result);
         else if (!isModelWork(run))

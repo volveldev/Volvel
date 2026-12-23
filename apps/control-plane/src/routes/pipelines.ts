@@ -3,7 +3,9 @@ import { sql } from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelWriteMode, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel/backfill.js";
-import { modelAt } from "../kernel/data/derived-facts.js";
+import { loadCatalog } from "../kernel/data/apply.js";
+import { cameWithCopy, modelAt } from "../kernel/data/derived-facts.js";
+import { rowEstimates } from "../kernel/data/enter.js";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
@@ -15,6 +17,7 @@ import {
   type ScheduleConfig,
   scheduleSeed,
 } from "../kernel/execution/triggers.js";
+import { type ModelWork, waitsForWorker } from "../kernel/execution/workers.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph, workspacePipelines } from "../kernel/models.js";
@@ -30,6 +33,7 @@ import {
   retryPipelineRun,
   runModels,
   type StartedFrom,
+  startsOnInputs,
 } from "../kernel/pipelines.js";
 import { pipelineTitleOf } from "../kernel/run-title.js";
 import { PipelineSchema } from "./models.js";
@@ -112,7 +116,10 @@ const PlanSchema = Type.Object({
   most: Type.Integer({
     description: "The most slices one backfill may have on this instance (`BACKFILL_SLICES_MOST`).",
   }),
-  modelRuns: Type.Integer({ description: "The model runs it would make, every slice counted." }),
+  modelRuns: Type.Integer({
+    description:
+      "The model runs it would make, every slice counted, without the models that a pause holds or that it leaves out (`skips`).",
+  }),
   words: Type.Union([Type.String(), Type.Null()], {
     description:
       "A backfill in words, as the assistant says it before one starts: paths and days are set in backticks. Null for a run that is not a backfill.",
@@ -131,6 +138,10 @@ const PlanSchema = Type.Object({
       heldBy: Type.Union([Type.String(), Type.Null()], {
         description:
           "The pause that holds it: its own path, or the paused folder above it (a parent pipeline's pause holds its sub-pipelines). Null when none does.",
+      }),
+      skips: Type.Union([Type.String(), Type.Null()], {
+        description:
+          "Why the run leaves this model out, for a reason other than a pause: it adds rows, and its table had rows before its first run. Null when it runs.",
       }),
       window: Type.Union(
         [
@@ -169,6 +180,10 @@ const PlanSchema = Type.Object({
             "Its last comparable run, as a guide: its last slice of the same grain, or else its last run that succeeded. Null when it has none.",
         },
       ),
+      rowsReplaced: Type.Union([Type.Integer(), Type.Null()], {
+        description:
+          "For a full refresh of a model that adds rows on each run (`append`): about how many rows its table has now. The run replaces them all with what the SELECT gives, so a row that the SELECT no longer gives is deleted for good. Null for every other run: its table can be made again from what it reads.",
+      }),
     }),
   ),
   running: Type.Boolean({
@@ -348,6 +363,12 @@ export const ModelRunSchema = Type.Object({
   waitingFor: Type.Union([Id, Type.Null()], {
     description: "Another run of the same model it waits behind.",
   }),
+  waitsForWorker: Type.Optional(
+    Type.String({
+      description:
+        "On one run, while the model waits for a worker to read its data source or run its code: why none has taken it yet, in words.",
+    }),
+  ),
   writeMode: WriteMode,
   reads: Type.Union(
     [
@@ -635,6 +656,41 @@ const toModelRun =
     finishedAt: isoOrNull(row.finished_at),
   });
 
+/** The model runs of a pipeline run that wait for a worker, each with why none has taken it. */
+async function workerWaits(db: Kernel["db"], pipelineRunId: string): Promise<Map<string, string>> {
+  const waiting = await sql<{
+    id: string;
+    tenant_id: string;
+    workspace_id: string;
+    pool: string | null;
+    connector: string | null;
+    work: ModelWork;
+  }>`
+    select m.id, m.tenant_id, m.workspace_id, r.pool, null as connector, 'run' as work
+    from model_run m join run r on r.model_run_id = m.id
+    where m.pipeline_run_id = ${pipelineRunId} and r.status = 'queued' and r.started_at is null
+    union all
+    select m.id, m.tenant_id, m.workspace_id, t.pool, t.connector, 'extract'
+    from model_run m join task t on t.subject = m.id::text and t.kind = 'extract'
+    where m.pipeline_run_id = ${pipelineRunId} and t.status = 'queued'
+  `.execute(db);
+  // Many models of a run wait for the same: each question is asked once.
+  const said = new Map<string, Promise<string>>();
+  const words = waiting.rows.map(async (one) => {
+    const key = JSON.stringify([one.pool, one.connector, one.work]);
+    const at = {
+      tenantId: one.tenant_id,
+      workspaceId: one.workspace_id,
+      pool: one.pool,
+      connector: one.connector,
+    };
+    const asked = said.get(key) ?? waitsForWorker(db, at, one.work);
+    said.set(key, asked);
+    return [one.id, await asked] as const;
+  });
+  return new Map(await Promise.all(words));
+}
+
 /** Model runs, each with the worker run a code model's code runs in (decision 0017 §4). */
 const modelRunRows = (db: Kernel["db"]) =>
   db
@@ -686,6 +742,29 @@ export const pipelineRoutes =
       const row = found.rows[0];
       if (!row) throw notFound("The pipeline run");
       return toPipelineRun(row);
+    };
+
+    /** About how many rows the table of each append model among these holds, by the model's path. */
+    const rowsOfAppends = async (at: { t: string; w: string }, paths: string[]) => {
+      const appends = await kernel.db
+        .selectFrom("resource")
+        .select("path")
+        .where("workspace_id", "=", at.w)
+        .where("kind", "=", MODEL_KIND)
+        .where("path", "in", paths.length > 0 ? paths : [""])
+        .where(sql<string>`body->>'writeMode'`, "=", "append")
+        .execute();
+      if (appends.length === 0) return new Map<string, number>();
+      const store = await kernel.data.forTenant(at.t);
+      const tables = (await loadCatalog(store.owner, at.w)).filter(
+        (table) => table.status === "active" && appends.some((one) => one.path === table.name),
+      );
+      const rows = await rowEstimates(
+        kernel,
+        at,
+        tables.map((table) => table.physicalName),
+      );
+      return new Map(tables.map((table) => [table.name, rows.get(table.physicalName) ?? 0]));
     };
 
     app.post(
@@ -837,6 +916,12 @@ export const pipelineRoutes =
             from,
             ...(body.full ? { fullRefresh: true } : {}),
           });
+          const replaced = body.full
+            ? await rowsOfAppends(
+                { t: params.t, w: params.w },
+                plan.models.filter((one) => !one.paused).map((one) => one.path),
+              )
+            : new Map<string, number>();
           // A check is asked with a body, so it is a POST, and it leaves nothing behind.
           ctx.mutated = true;
           return reply.code(200).send({
@@ -848,6 +933,7 @@ export const pipelineRoutes =
                   ? { pipelineRunId: one.running.pipelineRunId, since: iso(one.running.since) }
                   : null,
                 last: one.last ? { ...one.last, finishedAt: isoOrNull(one.last.finishedAt) } : null,
+                rowsReplaced: replaced.get(one.path) ?? null,
               })),
               runningRun: plan.runningRun
                 ? { id: plan.runningRun.id, since: iso(plan.runningRun.since) }
@@ -972,7 +1058,15 @@ export const pipelineRoutes =
           .execute();
         const range = pipelineRun.range;
         const slices = range ? slicesOf(range) : [];
-        return { pipelineRun, modelRuns: models.map(toModelRun(slices)) };
+        const waits = await workerWaits(kernel.db, params.id);
+        const shown = models.map(toModelRun(slices));
+        return {
+          pipelineRun,
+          modelRuns: shown.map((one) => {
+            const waitsForWorker = waits.get(one.id);
+            return waitsForWorker ? { ...one, waitsForWorker } : one;
+          }),
+        };
       },
     );
 
@@ -1201,8 +1295,25 @@ export const pipelineRoutes =
         },
       ),
       lastSucceededAt: NullableTime,
+      copied: Type.Boolean({
+        description:
+          "It has not run in this workspace: its table's rows came with a copy of the workspace, an import or a clone.",
+      }),
       inputsChanged: Type.Boolean({
-        description: "An input changed after its last successful run read it.",
+        description:
+          "An input changed after its last successful run read it. In a copy of a workspace, also when it is not known if a run had read it.",
+      }),
+      heldSinceCopy: Type.Boolean({
+        description:
+          "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
+      }),
+      heldAfterRename: Type.Boolean({
+        description:
+          "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
+      }),
+      heldForRows: Type.Boolean({
+        description:
+          "It adds rows on each run, it has no successful run, and its table has rows already, as when a model was deleted and made again. A change of an input does not start it, because a run would add all its rows again. A full refresh makes the table again.",
       }),
       stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
       freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
@@ -1397,8 +1508,13 @@ export const pipelineRoutes =
             and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
           order by resource_id, id desc
         `.execute(db);
-        const succeeded = await sql<{ id: string; at: Date | null; fresh: Date | null }>`
-          select r.id, ${lastGoodRun(sql`r.id`)} as fresh,
+        const succeeded = await sql<{
+          id: string;
+          at: Date | null;
+          fresh: Date | null;
+          copied: boolean;
+        }>`
+          select r.id, ${lastGoodRun(sql`r.id`)} as fresh, ${cameWithCopy(sql`r.id`)} as copied,
             (select max(m.finished_at) from model_run m
               where m.resource_id = r.id and m.status = 'succeeded') as at
           from resource r where r.id = any(${ids}::uuid[])
@@ -1435,10 +1551,18 @@ export const pipelineRoutes =
           workspace.tenantId,
           resources.map((one) => ({
             id: one.id,
+            path: one.path,
+            appends: (one.body as Partial<ModelBody>).writeMode === "append",
             inputs:
               nodes.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ?? [],
           })),
-        ).catch(() => new Map<string, Pick<InputsFact, "changed">>());
+        ).catch(
+          () =>
+            new Map<
+              string,
+              Pick<InputsFact, "changed" | "heldSinceCopy" | "heldAfterRename" | "heldForRows">
+            >(),
+        );
         const instance = await instanceTriggersPaused(kernel);
         const now = Date.now();
         return {
@@ -1449,8 +1573,11 @@ export const pipelineRoutes =
             const id = resource?.id ?? "";
             const going = current.rows.find((one) => one.resource_id === id);
             const ended = last.rows.find((one) => one.resource_id === id);
-            const { at: good = null, fresh = null } =
-              succeeded.rows.find((one) => one.id === id) ?? {};
+            const {
+              at: good = null,
+              fresh = null,
+              copied = false,
+            } = succeeded.rows.find((one) => one.id === id) ?? {};
             const within = body?.freshness?.withinSeconds ?? null;
             const own = pauses.some((one) => one.node_id === "" && one.path === node.path);
             const holding = heldBy([node.path], folderPauses).get(node.path);
@@ -1537,7 +1664,11 @@ export const pipelineRoutes =
                   : null;
               })(),
               lastSucceededAt: good ? iso(new Date(good)) : null,
+              copied,
               inputsChanged: (changed.get(id)?.changed.length ?? 0) > 0,
+              heldSinceCopy: (changed.get(id)?.heldSinceCopy ?? false) && startsOnInputs(body),
+              heldAfterRename: (changed.get(id)?.heldAfterRename ?? false) && startsOnInputs(body),
+              heldForRows: (changed.get(id)?.heldForRows ?? false) && startsOnInputs(body),
               stale: !!fresh && within !== null && now - new Date(fresh).getTime() > within * 1000,
               freshnessSeconds: within,
               // A pause holds what starts a model by itself: one with no schedule and no inputs

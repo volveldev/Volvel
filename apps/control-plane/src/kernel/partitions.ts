@@ -211,7 +211,12 @@ export async function modelPartitions(
   const node = graph.models.find((one) => one.path === resource.path);
   const changed = node
     ? await modelInputsChanged(kernel, workspace.id, workspace.tenantId, [
-        { id: resource.id, inputs: node.inputs.map((read) => read.name) },
+        {
+          id: resource.id,
+          path: resource.path,
+          inputs: node.inputs.map((read) => read.name),
+          appends: body.writeMode === "append",
+        },
       ]).catch(() => new Map<string, Pick<InputsFact, "changed">>())
     : new Map<string, Pick<InputsFact, "changed">>();
   const kept = body.keep ? keepParts(body.keep) : undefined;

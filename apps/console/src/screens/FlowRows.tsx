@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { describeType, valueAtPath } from "../kit/celScope.ts";
 import { CelField } from "./CelField.tsx";
 import { useFlowScope } from "./FlowScope.tsx";
+import type { RefusedNames } from "./flow/refusedNames.ts";
 
 /**
  * Rows of a name and an expression, the one list a step's panel draws wherever it names values:
@@ -279,12 +280,20 @@ function settled(rows: readonly KeptRow[], same: typeof exactly): KeptRow[] {
  */
 export function useMapRows(
   values: Record<string, string>,
-  onChange: (values: Record<string, string>) => void,
+  /** Given the map to store, and the names that were typed and are refused. */
+  onChange: (values: Record<string, string>, refused: RefusedNames) => void,
   /** Whether two names are one name: a header's are, whatever their case. */
   same = exactly,
+  /** The refused names the step has now, from when it was last on show. */
+  refused?: RefusedNames,
 ): [NamedRow[], (rows: NamedRow[]) => void, string[]] {
   const toRows = (map: Record<string, string>): KeptRow[] =>
-    Object.entries(map).map(([name, value]) => ({ name, value, stored: name, kept: name }));
+    Object.entries(map).map(([name, value]) => ({
+      name: refused?.[name] ?? name,
+      value,
+      stored: name,
+      kept: name,
+    }));
   const toMap = (list: readonly KeptRow[]) =>
     Object.fromEntries(list.map((row) => [row.stored as string, row.value] as const));
   const [rows, setRows] = useState<KeptRow[]>(() => toRows(values));
@@ -312,7 +321,12 @@ export function useMapRows(
       );
       setRows(now);
       ours.current = toMap(now);
-      onChange(ours.current);
+      onChange(
+        ours.current,
+        Object.fromEntries(
+          now.flatMap((row) => (row.stored === row.name ? [] : [[row.stored as string, row.name]])),
+        ),
+      );
     },
     rows.map((row) => row.stored ?? row.name),
   ];

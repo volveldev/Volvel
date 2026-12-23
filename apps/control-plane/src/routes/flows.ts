@@ -22,7 +22,7 @@ import {
   REDACTED,
   redact,
 } from "../kernel/execution/redact.js";
-import { callerKey, readPayload } from "../kernel/execution/runs.js";
+import { callerKey } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -62,6 +62,7 @@ import {
 import { access, findWorkspace, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
+import { valueToStartFrom } from "../kernel/stored-values.js";
 import { listOf, PageQuery, pageOf } from "../pagination.js";
 import { PREVIEW_LIMIT } from "./preview-limit.js";
 import {
@@ -1248,7 +1249,12 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const input =
           body.input !== undefined
             ? body.input
-            : await readPayload(kernel, row.input, row.input_ref);
+            : await valueToStartFrom(
+                kernel,
+                row.input,
+                row.input_ref,
+                "The input of this run is not in the file storage any more. Run it again with a new input.",
+              );
         const started = await ctx.mutate(async (trx, audit) => {
           const result = await startFlowRun(kernel, trx, {
             tenantId: params.t,

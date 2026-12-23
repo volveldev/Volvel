@@ -372,6 +372,44 @@ test("#1050: Next pressed twice goes one page on, and Previous comes back in one
   await screen.findByText("first@example.test");
 });
 
+test("the last person of the last page is deleted: the list goes to the page before", async () => {
+  const person = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    status: "active",
+    groups: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastSeenAt: null,
+  });
+  let last = [person("second")];
+  routes[`GET /api/v1${base}/end-users`] = () =>
+    calls.at(-1)?.url.includes("cursor=")
+      ? [200, { items: last, nextCursor: null }]
+      : [200, { items: [person("first")], nextCursor: last.length > 0 ? "c1" : null }];
+  routes[`GET /api/v1${base}/end-user-groups`] = () => [200, { items: [] }];
+  routes[`DELETE /api/v1${base}/end-users/second`] = () => {
+    last = [];
+    return [204, null];
+  };
+  let saidNobody = false;
+  const watch = new MutationObserver(() => {
+    saidNobody ||= Boolean(document.body.textContent?.includes("No end users yet"));
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  show(<EndUsers base={base} />);
+  await screen.findByText("first@example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByText("second@example.test"));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await answer("Delete");
+  await screen.findByText("first@example.test");
+  watch.disconnect();
+  expect(saidNobody).toBe(false);
+  // It is the only page now.
+  await waitFor(() => expect(screen.queryByText(/^Page \d/)).toBeNull());
+});
+
 // ----- Branding -----
 
 const portal = {
@@ -975,4 +1013,76 @@ test("w-builder 1: an app named in the address by its path (as the palette's Rec
   show(<Apps root={`${base}/workspaces/w1`} />);
   expect((await screen.findByRole("dialog")).textContent).toContain("Back office");
   history.replaceState(null, "", "/");
+});
+
+test("a second click makes no second link for an end user", async () => {
+  // Someone with no password yet is offered an invitation, which asks nothing first.
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [invited], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u2/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(invited.email));
+  const make = await screen.findByRole("button", { name: "New invitation link" });
+  fireEvent.click(make);
+  fireEvent.click(make);
+  await screen.findByRole("dialog");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+test("a reset link that is being made is not asked for again", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  // The link's answer is held back, so that it is still being made when the button is pressed again.
+  const served = globalThis.fetch;
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const answered = await served(address, init);
+    if (init?.method === "POST") await held;
+    return answered;
+  });
+  fireEvent.click(await screen.findByText(ada.email));
+  const name = "Create a password reset link";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await answer(name);
+  await waitFor(() => expect(sent("POST")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  arrive();
+  expect((await screen.findByRole("dialog")).textContent).toContain("https://x.test/link");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+test("a refused link is said in the end user's panel, and on the page once the panel is closed", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada, grace], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
+    503,
+    { status: 503, detail: "The database did not answer." },
+  ];
+  // A narrow screen: the panel is a sheet over the list.
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(ada.email));
+  const name = "Create a password reset link";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await waitFor(() => expect(screen.getByText(`${name} for ${ada.email}?`)).toBeTruthy());
+  const question = screen.getByText(`${name} for ${ada.email}?`).closest('[role="dialog"]');
+  fireEvent.click(within(question as HTMLElement).getByRole("button", { name }));
+  const said = await screen.findByText("The database did not answer.");
+  expect(said.closest('[role="dialog"]')?.textContent).toContain(ada.email);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(screen.getByText("The database did not answer.").closest('[role="dialog"]')).toBeNull(),
+  );
 });

@@ -242,24 +242,26 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         async ({ ctx, params, body }, reply) => {
           const content = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
           const workspace = ctx.workspace as WorkspaceRef;
-          const stored = await ctx.mutate(async (trx, audit) => {
-            const result = await storeAsset(kernel, trx, params.t, params.sha256, content);
-            await audit({
-              action: "bundle_asset.uploaded",
-              targetType: "bundle_asset",
-              targetId: null,
-              tenantId: params.t,
-              workspaceId: workspace.id,
-              details: {
-                sha256: params.sha256,
-                bytes: content.length,
-                alreadyStored: !result.created,
-              },
-            });
-            return result;
-          });
+          const created = await storeAsset(kernel, params.t, params.sha256, content, (keep) =>
+            ctx.mutate(async (trx, audit) => {
+              const isNew = await keep(trx);
+              await audit({
+                action: "bundle_asset.uploaded",
+                targetType: "bundle_asset",
+                targetId: null,
+                tenantId: params.t,
+                workspaceId: workspace.id,
+                details: {
+                  sha256: params.sha256,
+                  bytes: content.length,
+                  alreadyStored: !isNew,
+                },
+              });
+              return isNew;
+            }),
+          );
           return reply
-            .code(stored.created ? 201 : 200)
+            .code(created ? 201 : 200)
             .send({ sha256: params.sha256, size: content.length });
         },
       );

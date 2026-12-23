@@ -61,6 +61,8 @@ export interface ModelRun {
   after: string[];
   /** Another run of the same model it waits behind. */
   waitingFor: string | null;
+  /** While it waits for a worker: why none has taken it yet, in the control plane's words. */
+  waitsForWorker?: string;
   writeMode: WriteMode;
   /**
    * How it read and wrote, as its model said when it started (#625): its key, its `by`, its
@@ -186,6 +188,15 @@ export const modelRunName = (one: Pick<ModelRun, "path" | "slice">) =>
 /** True when a model is directly in a folder, not in a folder under it. */
 const isOwnModel = (model: string, folder: string) =>
   model.startsWith(`${folder}/`) && !model.slice(folder.length + 1).includes("/");
+
+/**
+ * For a retry of a pipeline's run: the models that ran then and are not in the pipeline now, so
+ * this run leaves them out (#1174).
+ */
+export const movedOut = (run: Pick<PipelineRun, "triggerDetail">): string[] => {
+  const paths = run.triggerDetail?.movedOut;
+  return Array.isArray(paths) ? paths.filter((one) => typeof one === "string") : [];
+};
 
 /**
  * What the run asked for, in words. A pipeline's backfill names the pipeline first: "a backfill

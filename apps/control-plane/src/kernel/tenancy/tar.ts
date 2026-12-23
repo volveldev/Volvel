@@ -104,6 +104,44 @@ export async function tarIndex(file: FileHandle): Promise<TarIndexEntry[]> {
   return entries;
 }
 
+/** Reads one entry piece by piece, so that a large one is never whole in memory. */
+export async function* tarChunks(
+  file: FileHandle,
+  entry: TarIndexEntry,
+  size = 1024 * 1024,
+): AsyncGenerator<Buffer> {
+  let done = 0;
+  while (done < entry.size) {
+    const chunk = Buffer.alloc(Math.min(size, entry.size - done));
+    const { bytesRead } = await file.read(chunk, 0, chunk.length, entry.offset + done);
+    if (bytesRead === 0) throw new Error("The archive is cut short.");
+    done += bytesRead;
+    yield chunk.subarray(0, bytesRead);
+  }
+}
+
+/** Reads the lines of one entry that are not empty, one by one. */
+export async function* tarLines(
+  file: FileHandle,
+  entry: TarIndexEntry,
+  size?: number,
+): AsyncGenerator<string> {
+  // A line is made into text once it is whole: a piece can end inside a character.
+  let held: Buffer[] = [];
+  for await (const chunk of tarChunks(file, entry, size)) {
+    let start = 0;
+    for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+      held.push(chunk.subarray(start, end));
+      const line = Buffer.concat(held).toString("utf8");
+      held = [];
+      start = end + 1;
+      if (line) yield line;
+    }
+    if (start < chunk.length) held.push(chunk.subarray(start));
+  }
+  if (held.length > 0) yield Buffer.concat(held).toString("utf8");
+}
+
 /** Reads one entry's bytes. */
 export async function tarRead(file: FileHandle, entry: TarIndexEntry): Promise<Buffer> {
   const content = Buffer.alloc(entry.size);

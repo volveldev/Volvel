@@ -38,6 +38,7 @@ import {
 import { contextFromContracts } from "../kit/celScope.ts";
 import { ago } from "../kit/format.ts";
 import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
+import { useLater } from "../kit/later.ts";
 import { glide } from "../kit/motion.ts";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import "@xyflow/react/dist/style.css";
@@ -64,6 +65,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { isMissingInput } from "../InputDialog.tsx";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
@@ -149,6 +151,7 @@ import { makeScriptDraft } from "./flow/newScript.ts";
 import { OddValues } from "./flow/OddValues.tsx";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
+import { type RefusedNames, refusedNameProblems } from "./flow/refusedNames.ts";
 import { readRun } from "./flow/runState.ts";
 import { ScriptChoice, scriptsStateOf } from "./flow/ScriptChoice.tsx";
 import { StepDrawer } from "./flow/StepDrawer.tsx";
@@ -558,6 +561,8 @@ export function FlowEditor({
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);
   }, [testing, testRunId, runParam, setRunParam]);
+  // What a press leads to a moment later: it ends with the editor.
+  const { after, onFrame } = useLater();
   /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   const addedIds = useRef(new Set<string>());
   const shelves = useRef(new Map<string, Map<string, StartSettings>>());
@@ -566,6 +571,8 @@ export function FlowEditor({
   const [editedSinceTest, setEditedSinceTest] = useState(false);
   const live = useFlowRunLive(root, testRunId);
   const [problem, setProblem] = useState<string>();
+  /** The person may not read where the steps were arranged since the flow was deployed. */
+  const [layoutHidden, setLayoutHidden] = useState(false);
   // What the last refused deploy or test run named in this flow, until the next change to it.
   const [refusal, setRefusal] = useState<Problem[]>([]);
   const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
@@ -780,6 +787,7 @@ export function FlowEditor({
     history.record(APPLIED_LABEL);
     const shown = directionOf(body.direction);
     const was = new Map(nodes.map((node) => [node.id, node.position]));
+    const names = new Map(nodes.map((node) => [node.id, node.data.refused]));
     const laid = { ...autoLayout(body.nodes, body.edges, shown), ...(body.layout ?? {}) };
     setDirection(shown);
     setDescription(body.description ?? "");
@@ -788,7 +796,7 @@ export function FlowEditor({
         id,
         type: "flow",
         position: was.get(id) ?? laid[id] ?? { x: 0, y: 0 },
-        data: { id, node },
+        data: { id, node, refused: names.get(id) },
         ...(id === selected ? { selected: true } : {}),
       })) as CanvasNode[],
     );
@@ -830,13 +838,13 @@ export function FlowEditor({
           ...(id === chosenInAddress ? { selected: true } : {}),
         })),
       );
-      setTimeout(() => {
+      after(() => {
         restoring.current = false;
       });
       setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
       setLoaded(true);
     },
-    [setNodes, setEdges, clearHistory],
+    [setNodes, setEdges, clearHistory, after],
   );
 
   useEffect(() => {
@@ -850,6 +858,7 @@ export function FlowEditor({
       return;
     }
     if (opened === savedAs.current && again === 0) return;
+    setLayoutHidden(false);
     (async () => {
       const found = await readDraft<FlowBody>(root, opened);
       if (!current) return;
@@ -868,17 +877,26 @@ export function FlowEditor({
         draft.reset(null, found.revision);
         setState("draft");
       } else {
-        const resource = await api.get<{ ownership: string; body: FlowBody }>(
+        const resource = await api.get<{ path: string; ownership: string; body: FlowBody }>(
           `${root}/resources/${opened}`,
         );
         if (!current) return;
         // Where the flow was arranged on its page since is newer than the positions in its body.
+        // It is asked for by the path the flow has now: only the resource is found by an old one.
         const arranged = await api
-          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${opened}`)
+          .get<{ layout?: FlowBody["layout"] }>(`${root}/flows/${resource.path}`)
           .then((page) => page.layout)
-          .catch(() => undefined);
+          .catch((error) => {
+            // Someone who may read the resource and not the flow still opens it, and is told. Any
+            // other failure is shown: a save would put the old positions over the newer ones.
+            if ((error as ApiError).status !== 403) throw error;
+            if (current) setLayoutHidden(true);
+            return undefined;
+          });
         if (!current) return;
         open(arranged ? { ...resource.body, layout: arranged } : resource.body);
+        // There is no draft: what this editor held of one, or a clash over it, is over.
+        draft.reset(null);
         setState(resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
@@ -938,14 +956,24 @@ export function FlowEditor({
         : undefined,
     [contracts.data],
   );
+  const refusedNames = useMemo(() => refusedNameProblems(nodes), [nodes]);
   const found = useMemo(() => {
     const own = problemsAt(flowNodes, flowEdges, specs, memberGroups, childFlows);
     // What a deploy refuses is told here too, in the same words, so the two lists agree.
     const refused = manifestProblems(flowNodes, flowEdges, own);
     // What the typed scope shows is wrong in an expression (a name a step does not give), then what a
     // deploy or a test run refused for that is not already listed above, by step and sentence.
-    return mergeProblems([...own, ...refused, ...flowScope.problems], refusal);
-  }, [flowNodes, flowEdges, specs, memberGroups, childFlows, flowScope.problems, refusal]);
+    return mergeProblems([...own, ...refused, ...refusedNames, ...flowScope.problems], refusal);
+  }, [
+    flowNodes,
+    flowEdges,
+    specs,
+    memberGroups,
+    childFlows,
+    refusedNames,
+    flowScope.problems,
+    refusal,
+  ]);
 
   const add = (
     entry: { base: string; make: () => FlowNode },
@@ -994,8 +1022,8 @@ export function FlowEditor({
     setSelected(id);
     touch();
     // The focus goes to the new step's drawer, at the pencil of its name, not to the page.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         document
           .querySelector<HTMLElement>(
             '[aria-label="The chosen step"] :is([data-step-drawer] header button[aria-label^="Rename "], input, select, textarea)',
@@ -1004,7 +1032,7 @@ export function FlowEditor({
       ),
     );
     // Brought into view where it is, at the same zoom: the rest of the graph stays put.
-    setTimeout(() => {
+    after(() => {
       if (!canvas) return;
       canvas.setCenter(at.x + 90, at.y + 30, { zoom: canvas.getZoom(), duration: glide(200) });
     }, 50);
@@ -1028,7 +1056,7 @@ export function FlowEditor({
     setBetween(undefined);
     if (!focus) return;
     // Back to what opened it: the button, or the connection's +.
-    requestAnimationFrame(() => {
+    onFrame(() => {
       const back = opener.current;
       (back?.isConnected ? back : addStepButton())?.focus();
     });
@@ -1159,7 +1187,11 @@ export function FlowEditor({
     );
     setFromList(undefined);
   }, [loaded, fromList]);
-  const update = (id: string, change: Partial<FlowNode>, how?: { alone: true }) => {
+  const update = (
+    id: string,
+    change: Partial<FlowNode>,
+    how?: { alone?: true; refused?: RefusedNames | undefined },
+  ) => {
     // A switch of how an input is given is a step to undo of its own, never folded into typing.
     history.record(
       `Change ${id}`,
@@ -1168,7 +1200,14 @@ export function FlowEditor({
     setNodes((before) =>
       before.map((node) =>
         node.id === id
-          ? { ...node, data: { id, node: changeStep(node.data.node as FlowNode, change) } }
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                node: changeStep(node.data.node as FlowNode, change),
+                ...(how?.refused ? { refused: how.refused } : {}),
+              },
+            }
           : node,
       ),
     );
@@ -1179,7 +1218,9 @@ export function FlowEditor({
     history.record(`Change ${id}`);
     setNodes((before) =>
       before.map((node) =>
-        node.id === id ? { ...node, data: { id, node: dropOddValue(node.data.node, at) } } : node,
+        node.id === id
+          ? { ...node, data: { ...node.data, node: dropOddValue(node.data.node, at) } }
+          : node,
       ),
     );
     touch();
@@ -1200,7 +1241,7 @@ export function FlowEditor({
         to,
       );
       updated += count;
-      return { ...node, data: { id: node.id, node: changed as unknown as FlowNode } };
+      return { ...node, data: { ...node.data, node: changed as unknown as FlowNode } };
     });
     setNodes(renamed);
     if (updated > 0)
@@ -1236,6 +1277,7 @@ export function FlowEditor({
         ...node,
         id,
         data: {
+          ...node.data,
           id,
           node: (keeps ? { ...changed, key: from } : changed) as unknown as FlowNode,
         },
@@ -1281,8 +1323,8 @@ export function FlowEditor({
   /** After steps are removed, the focus is never lost: it goes to the step before them. */
   const focusAfterRemoving = (gone: ReadonlySet<string>) => {
     const to = stepBefore(gone);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    onFrame(() =>
+      onFrame(() => {
         if (to) focusStep(to);
         else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
       }),
@@ -1574,23 +1616,24 @@ export function FlowEditor({
   const goToProblem = (problem: Problem) => {
     if (!problem.node) return;
     choose(problem.node);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const panel = inspector.current;
-        if (!panel) return;
-        // The field itself first: `input` is the expression, not `input-mode` that begins the same.
-        const field =
-          (problem.field &&
-            (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
-              panel.querySelector<HTMLElement>(
-                `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
-              ))) ||
-          panel.querySelector<HTMLElement>(
-            "input:not([type=hidden]), select, textarea, button[role=combobox]",
-          );
-        field?.focus();
-      }),
-    );
+    const focus = (tries: number) => {
+      const panel = inspector.current;
+      if (!panel) return;
+      // The field itself first: `input` is the expression, not `input-mode` that begins the same.
+      const field =
+        (problem.field &&
+          (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
+            panel.querySelector<HTMLElement>(
+              `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
+            ))) ||
+        panel.querySelector<HTMLElement>(
+          "input:not([type=hidden]), select, textarea, button[role=combobox]",
+        );
+      field?.focus();
+      // A sheet that was closed takes no focus until it starts to show, some frames later.
+      if (field && document.activeElement !== field && tries > 1) onFrame(() => focus(tries - 1));
+    };
+    onFrame(() => onFrame(() => focus(20)));
   };
   /** Where the header's count last took the person, so pressing it again goes to the next. */
   const problemCursor = useRef(0);
@@ -1607,8 +1650,8 @@ export function FlowEditor({
     problemCursor.current = 0;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current?.querySelector<HTMLElement>('[data-section="problems"] h3')?.focus(),
       ),
     );
@@ -1621,14 +1664,14 @@ export function FlowEditor({
     const positions = autoLayout(flowNodes, flowEdges, way);
     if (glide(TIDY_MS) > 0) {
       setGliding(true);
-      setTimeout(() => setGliding(false), TIDY_MS + 60);
+      after(() => setGliding(false), TIDY_MS + 60);
     }
     setNodes((before) =>
       before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
     );
     touch();
     // Fitted as the next render draws it: in the direction just chosen, with the new places.
-    setTimeout(() => fitFlowRef.current(glide(200)), 30);
+    after(() => fitFlowRef.current(glide(200)), 30);
   };
   /**
    * Draws the flow the other way and tidies it for that way (#217), as one history entry: one Undo
@@ -1716,8 +1759,8 @@ export function FlowEditor({
   /** Enter on a step: it is chosen, and the focus goes to the first of its settings. */
   const openStep = (id: string) => {
     choose(id);
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() =>
+    onFrame(() =>
+      onFrame(() =>
         inspector.current
           ?.querySelector<HTMLElement>(
             '[data-step-drawer] header button[aria-label^="Rename "], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]',
@@ -1731,12 +1774,12 @@ export function FlowEditor({
     const id = selected;
     setSelected(undefined);
     setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
-    if (id) requestAnimationFrame(() => requestAnimationFrame(() => focusStep(id)));
+    if (id) onFrame(() => onFrame(() => focusStep(id)));
   };
   /** Escape in the settings: back to the chosen step on the canvas. */
   const backToStep = () => {
     const id = selected;
-    if (id) requestAnimationFrame(() => focusStep(id));
+    if (id) onFrame(() => focusStep(id));
   };
   /** Where a way out comes among a step's ports: the arrows follow the cases in their order. */
   const portRank = (step: string, handle: string) => {
@@ -1906,6 +1949,11 @@ export function FlowEditor({
     dirty,
     `Your changes to ${path || "this new flow"} are not saved. Leave anyway?`,
   );
+  // A refused name is in no draft: leaving loses it, though all else is saved.
+  useNavigationGuard(
+    !dirty && refusedNames.length > 0,
+    `${refusedNames[0]?.message} This name is not saved. Leave anyway?`,
+  );
   // "Saved 12s ago" moves on by itself.
   useEffect(() => {
     const timer = setInterval(() => setTick((n) => n + 1), 10_000);
@@ -1935,6 +1983,18 @@ export function FlowEditor({
     return {
       count: refusedCount(flows),
       ...(placed ? { goToFirst: () => goToProblem(placed) } : {}),
+    };
+  };
+  /** Names that are refused are not in the draft, so the server cannot refuse them: this does. */
+  const namesToFinish = () => {
+    const [first, ...others] = refusedNames;
+    if (!first) return undefined;
+    return {
+      count:
+        others.length === 0
+          ? first.message.replace(/\.$/, "")
+          : `${refusedNames.length} names cannot be used`,
+      goToFirst: () => goToProblem(first),
     };
   };
   /** A test run that was refused for the flow's own faults: said by the panel, and listed. */
@@ -2117,8 +2177,11 @@ export function FlowEditor({
   if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
 
   const node = chosen?.data.node;
-  /** The expressions' mistakes: each field underlines its own, so the drawer does not box them again. */
-  const typedMessages = new Set(flowScope.problems.map((one) => one.message));
+  /**
+   * The expressions' mistakes and the refused names: each field says its own, so the drawer does
+   * not box them again.
+   */
+  const typedMessages = new Set([...flowScope.problems, ...refusedNames].map((one) => one.message));
   /** What the chosen step offers to connect: the same list the canvas draws its dots from. */
   const ports = node ? outputs(node) : [];
   /** The panel's way to say where the chosen step goes: the same connections a drag makes. */
@@ -2329,8 +2392,14 @@ export function FlowEditor({
               sample={bannerSample}
               mayRun={mayTest}
               onClose={() => setTesting(false)}
-              onRunAgain={() =>
-                document.querySelector<HTMLFormElement>("[data-test-form] form")?.requestSubmit()
+              // It sends the test form. One without the run's input asks for a new one first.
+              onRunAgain={
+                isMissingInput(live.run?.input)
+                  ? undefined
+                  : () =>
+                      document
+                        .querySelector<HTMLFormElement>("[data-test-form] form")
+                        ?.requestSubmit()
               }
               onChanged={live.refresh}
             />
@@ -2758,7 +2827,8 @@ export function FlowEditor({
                       key={chosen.id}
                       step={chosen.id}
                       values={(node.values as Record<string, string>) ?? {}}
-                      onChange={(values) => update(chosen.id, { values })}
+                      refused={chosen.data.refused}
+                      onChange={(values, refused) => update(chosen.id, { values }, { refused })}
                     />
                   ) : node.type === "delay" ? (
                     <WaitInput
@@ -3018,7 +3088,7 @@ export function FlowEditor({
         onClose={() => {
           // Back to the step it was opened from, still chosen; or to the canvas.
           const id = selected;
-          requestAnimationFrame(() => {
+          onFrame(() => {
             if (id && stepElement(id)) focusStep(id);
             else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
           });
@@ -3072,9 +3142,15 @@ export function FlowEditor({
             ownership: state === "repository" ? "code" : "ui",
           }}
           unsaved={dirty}
+          draft={draft}
           onDone={(next) => {
             if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-            else setState("draft");
+            // Only the title changed: what is on the screen stays, with what was typed since and Undo.
+            else {
+              setState("draft");
+              setSavedAt(Date.now());
+              drafts.reload();
+            }
           }}
         />
       ) : null}
@@ -3165,9 +3241,7 @@ export function FlowEditor({
                           before.map((one) => (one.selected ? { ...one, selected: false } : one)),
                         );
                         setSheet("half");
-                        requestAnimationFrame(() =>
-                          requestAnimationFrame(() => sheetHeading.current?.focus()),
-                        );
+                        onFrame(() => onFrame(() => sheetHeading.current?.focus()));
                       }}
                     >
                       This flow
@@ -3247,9 +3321,11 @@ export function FlowEditor({
                   root={root}
                   link={link}
                   path={path}
-                  disabled={busy}
-                  onDeployed={() => setState("deployed")}
+                  draft={draft}
                   onRefused={takeRefusal}
+                  onDeployed={() => setState("deployed")}
+                  unfinished={namesToFinish}
+                  disabled={busy}
                 />
               ) : null}
             </>
@@ -3299,12 +3375,21 @@ export function FlowEditor({
           }
         />
       </div>
-      {heldByCode || state === "removed" || draft.clashed || problem ? (
+      {heldByCode || state === "removed" || draft.clashed || layoutHidden || problem ? (
         <div className="flex flex-col gap-2 px-4 pt-3 md:px-5">
           {state === "removed" ? (
             <Notice tone="attention">
               This flow is removed in your drafts. Nothing changes until that draft is deployed. The
               steps shown are what is deployed now. Keep this flow to take the removal back.
+            </Notice>
+          ) : null}
+          {layoutHidden ? (
+            <Notice tone="attention">
+              The steps can have newer positions on this flow&apos;s page than here.{" "}
+              {mayWrite
+                ? "If you add or move a step and deploy, the newer positions are replaced. "
+                : null}
+              To see them, ask a tenant admin for permission to read flows.
             </Notice>
           ) : null}
           {draft.clashed ? (

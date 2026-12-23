@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { injectContext } from "./pages.js";
+import { injectContext, PORTAL_CSS } from "./pages.js";
 
 const html = `<!doctype html><html><head><title>App</title></head><body>
 <h1><!--vx:title--></h1>
@@ -47,4 +47,10 @@ test("an app written as code keeps its own title, and a dollar sign in a name is
   expect(at({ title: "Costs $& more", pages: [{ id: "p", title: "$' page" }] })).toContain(
     "<h1>Costs $&amp; more</h1>",
   );
+});
+
+test("a word that is longer than a phone is wide, such as an email address, is broken and does not widen a portal page", () => {
+  const card = /\nmain \{([^}]*)\}/.exec(PORTAL_CSS)?.[1];
+  expect(card).toContain("overflow-wrap: anywhere");
+  expect(card).toContain("min-width: 0");
 });

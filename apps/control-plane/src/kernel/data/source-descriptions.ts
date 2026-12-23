@@ -62,7 +62,7 @@ const CONNECTORS = new Set(["postgres", "mysql", "sqlserver"]);
 /**
  * One table a worker described, checked, with its connector's own fields (decision 0023 §7):
  * Postgres's `shown` (decision 0026 §4), MySQL's `columnType`, `unsigned` and `charset`, SQL
- * Server's `maxLength`, `precision` and `scale`.
+ * Server's `maxLength`, `precision`, `scale` and `collation`.
  */
 export function describedTable(table: unknown): AnyDescribedTable | undefined {
   // A name is at most 63 bytes in Postgres, 64 characters in MySQL, 128 in SQL Server.
@@ -100,6 +100,7 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
         ...(whole(one.maxLength) ? { maxLength: one.maxLength } : {}),
         ...(whole(one.precision) ? { precision: one.precision } : {}),
         ...(whole(one.scale) ? { scale: one.scale } : {}),
+        ...(text(one.collation) ? { collation: one.collation } : {}),
         nullable: one.nullable !== false,
         ...(one.onUpdate === true ? { onUpdate: true } : {}),
       },
