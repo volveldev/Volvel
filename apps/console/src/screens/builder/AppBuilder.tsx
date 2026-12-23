@@ -37,7 +37,7 @@ import { layoutByHandText } from "./PhoneFrame.tsx";
 import { PublishCheck } from "./PublishCheck.tsx";
 import { canAddPage, inMenu, movedPage } from "./pageKinds.ts";
 import { openerPlaces, problemWords } from "./publishCheck.ts";
-import { ReadOnlyLine, useReadOnly } from "./ReadOnly.tsx";
+import { ReadOnlyLine, useOnceKnown, useReadOnly } from "./ReadOnly.tsx";
 import { definitionOf } from "./registry.ts";
 import { syncSheetActions } from "./sheetActions.ts";
 import type { Start, Started } from "./starters.ts";
@@ -117,7 +117,8 @@ export function AppBuilder({
   /** Someone who may not edit here reads the app as it is published; nothing is changed, saved or published. */
   const { known: summaryKnown, readOnly: mayNot, why } = useReadOnly(root);
   // What the list says of it: waited for, since whether the repository manages it decides whether it can be changed.
-  const known = summaryKnown && (list.data !== undefined || list.error !== undefined);
+  const listKnown = useOnceKnown(root, list.data !== undefined || list.error !== undefined);
+  const known = summaryKnown && listKnown;
   const listedHere = list.data?.items.find((item) => item.path === path);
   /** Whether the repository manages it, with no draft yet: it is looked at until the person takes it over (D35). */
   const [tookOver, setTookOver] = useState(false);
