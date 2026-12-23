@@ -3,7 +3,15 @@
 // What a person types for one record is saved in that record or not at all, also when another row is
 // chosen while it is typed, read or saved (#1204).
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  act as settled,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { PageWidget } from "@volvel/manifest";
 import { ToastProvider } from "@volvel/ui";
 import { corePack } from "@volvel/widgets-core/views";
@@ -18,11 +26,17 @@ afterEach(() => {
 });
 
 const registry = viewRegistry(corePack);
-const columns = [
+const columnsOf = (type: string) => [
   { name: "id", type: "uuid", label: "Id" },
   { name: "number", type: "text", label: "Number" },
-  { name: "notes", type: "text", label: "Notes" },
+  {
+    name: "notes",
+    type,
+    label: "Notes",
+    ...(type === "enum_list" ? { values: [{ value: "x" }, { value: "y" }] } : {}),
+  },
 ];
+const columns = columnsOf("text");
 const ROWS: Record<string, Record<string, unknown>> = {
   a: { id: "a", number: "INV-A", notes: "about a" },
   b: { id: "b", number: "INV-B", notes: "about b" },
@@ -105,6 +119,8 @@ const open = async () => {
   fireEvent.change(box, { target: { value: "typed for a" } });
   return box;
 };
+/** The focus goes from the field, as when the person presses another part of the page. */
+const leave = () => settled(() => (document.activeElement as HTMLElement).blur());
 const SAVED_IN_A = [
   "detail",
   "config/edit",
@@ -125,11 +141,12 @@ test("a field left by choosing another row is saved in the record it was typed f
 test("a field that loses the focus is saved, one that was not changed is not, and Escape saves nothing", async () => {
   const { act } = await typedForA();
   fireEvent.click(await screen.findByRole("button", { name: /Edit Notes/ }));
-  fireEvent.blur(screen.getByRole("textbox", { name: "Notes" }));
+  leave();
   expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
   fireEvent.keyDown(await open(), { key: "Escape" });
   expect(act).not.toHaveBeenCalled();
-  fireEvent.blur(await open());
+  await open();
+  leave();
   await waitFor(() => expect(act.mock.calls).toEqual([SAVED_IN_A]));
 });
 
@@ -177,7 +194,11 @@ test("a save under way while another row is chosen stays with its record, and sa
   waiting[2]?.answer(recordWire("b"));
   await screen.findByText("about b");
   refuse(new Error("Notes is too long."));
-  expect(await screen.findByText("Notes of INV-A was not saved. Notes is too long.")).toBeTruthy();
+  expect(
+    await screen.findByText(
+      'Notes of INV-A was not saved. Notes is too long. You typed "typed for a".',
+    ),
+  ).toBeTruthy();
   expect(act.mock.calls).toEqual([SAVED_IN_A]);
   expect(screen.getByText("about b")).toBeTruthy();
 });
@@ -204,4 +225,165 @@ test("a form left by choosing another row says what was not saved, and starts on
   expect(await screen.findByText("What you typed for INV-A was not saved.")).toBeTruthy();
   expect(notes().value).toBe("about b");
   expect(act).not.toHaveBeenCalled();
+});
+
+/** A's Notes as a column of another type, open for editing. */
+async function typedAs(type: string, value: unknown) {
+  const all = held();
+  render(<Page client={all.client} widgets={[TABLE, detail(FOLLOWS, { edit: true })]} />);
+  await screen.findByText("INV-A");
+  choose("INV-A");
+  await waitFor(() => expect(all.waiting.length).toBe(2));
+  const wire = (id: string) =>
+    ({
+      shape: "record",
+      columns: columnsOf(type),
+      record: { id, number: `INV-${id.toUpperCase()}`, notes: value },
+    }) as WireData;
+  all.waiting[1]?.answer(wire("a"));
+  fireEvent.click(await screen.findByRole("button", { name: /Edit Notes/ }));
+  return { ...all, wire, box: () => screen.getByLabelText("Notes") as HTMLInputElement };
+}
+
+test.each([
+  ["number", 5, "This is not a number."],
+  ["date", "2026-01-02", "This is not a date."],
+])(
+  "half a %s is not sent as empty: not by Enter, not by leaving, and the notice says it",
+  async (type, value, words) => {
+    const { act, waiting, wire, box } = await typedAs(type, value);
+    // What a browser gives for "5e" or "03/04/----".
+    Object.defineProperty(box(), "validity", { value: { badInput: true } });
+    fireEvent.change(box(), { target: { value: "" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe(words);
+    leave();
+    choose("INV-B");
+    await waitFor(() => expect(waiting.length).toBe(3));
+    waiting[2]?.answer(wire("b"));
+    expect(await screen.findByText(`Notes of INV-A was not saved. ${words}`)).toBeTruthy();
+    expect(act).not.toHaveBeenCalled();
+  },
+);
+
+test("a year that is half typed is not a date, and an empty field is saved as empty", async () => {
+  const { act, box } = await typedAs("date", "2026-01-02");
+  fireEvent.change(box(), { target: { value: "0020-03-04" } });
+  leave();
+  expect(screen.getByRole("alert").textContent).toBe("This is not a date.");
+  expect(act).not.toHaveBeenCalled();
+  fireEvent.change(box(), { target: { value: "" } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await waitFor(() =>
+    expect(act.mock.calls).toEqual([
+      ["detail", "config/edit", { records: { this: "a" }, inputs: { notes: null } }],
+    ]),
+  );
+});
+
+test("a refresh of the same record that fails keeps the open field, and sends nothing", async () => {
+  const all = held();
+  const widgets = [TABLE, detail(FOLLOWS, { edit: true })];
+  const { rerender } = render(<Page client={all.client} widgets={widgets} />);
+  await screen.findByText("INV-A");
+  choose("INV-A");
+  await waitFor(() => expect(all.waiting.length).toBe(2));
+  all.waiting[1]?.answer(recordWire("a"));
+  const box = await open();
+  rerender(<Page client={all.client} widgets={widgets} refreshKey={1} />);
+  await waitFor(() => expect(all.waiting.length).toBe(3));
+  all.waiting[2]?.fail("Offline.");
+  expect(await screen.findByText("Offline.")).toBeTruthy();
+  // The very same box, with the focus still in it.
+  expect(screen.getByRole("textbox", { name: "Notes" })).toBe(box);
+  expect(document.activeElement).toBe(box);
+  expect((box as HTMLInputElement).value).toBe("typed for a");
+  expect(all.act).not.toHaveBeenCalled();
+});
+
+test("a read of the next record that fails does not leave the one before on screen", async () => {
+  const { waiting } = await typedForA();
+  await screen.findByText("about a");
+  choose("INV-B");
+  await waitFor(() => expect(waiting.length).toBe(3));
+  waiting[2]?.fail("Offline.");
+  expect(await screen.findByText("Offline.")).toBeTruthy();
+  expect(screen.queryByText("about a")).toBeNull();
+});
+
+test("a form that makes a record keeps what was typed when another row is chosen, or its read fails", async () => {
+  const form = {
+    id: "detail",
+    type: "core/form",
+    at: at(6, 6),
+    data: { record: { source: FOLLOWS } },
+    config: { mode: "create", fields: [{ column: "notes" }], submit: { steps: [] } },
+  } as unknown as PageWidget;
+  const { waiting } = await typedForA(form);
+  const notes = () => screen.getByRole("textbox", { name: /Notes/ }) as HTMLInputElement;
+  await waitFor(() => expect(notes()).toBeTruthy());
+  fireEvent.change(notes(), { target: { value: "a new one" } });
+  choose("INV-B");
+  await waitFor(() => expect(waiting.length).toBe(3));
+  waiting[2]?.answer(recordWire("b"));
+  await settled(() => new Promise((done) => setTimeout(done, 20)));
+  expect(notes().value).toBe("a new one");
+  choose("INV-A");
+  await waitFor(() => expect(waiting.length).toBe(4));
+  waiting[3]?.fail("Offline.");
+  expect(await screen.findByText("Offline.")).toBeTruthy();
+  expect(notes().value).toBe("a new one");
+});
+
+test("the window that loses the focus sends nothing and closes nothing", async () => {
+  const { act } = await typedForA();
+  const box = await open();
+  expect(document.activeElement).toBe(box);
+  fireEvent.blur(box);
+  expect(screen.getByRole("textbox", { name: "Notes" })).toBe(box);
+  expect(act).not.toHaveBeenCalled();
+});
+
+test("what was refused is not sent again by leaving", async () => {
+  const { act, waiting } = await typedForA();
+  act.mockRejectedValue(new Error("Too long."));
+  await open();
+  leave();
+  expect((await screen.findByRole("alert")).textContent).toBe("Too long.");
+  choose("INV-B");
+  await waitFor(() => expect(waiting.length).toBe(3));
+  waiting[2]?.answer(recordWire("b"));
+  expect(
+    await screen.findByText('Notes of INV-A was not saved. Too long. You typed "typed for a".'),
+  ).toBeTruthy();
+  expect(act).toHaveBeenCalledTimes(1);
+});
+
+test("a list of choices is left by a press on an empty part of the page, not by one between its boxes", async () => {
+  const { act } = await typedAs("enum_list", ["x"]);
+  const boxes = () => screen.getAllByRole("checkbox") as HTMLInputElement[];
+  const press = (on: Element) => {
+    fireEvent.mouseDown(on);
+    leave();
+    fireEvent.mouseUp(on);
+  };
+  fireEvent.click(boxes()[1] as HTMLInputElement);
+  press(boxes()[0]?.closest("fieldset") as Element);
+  expect(act).not.toHaveBeenCalled();
+  // The focus is gone from the list by now: the next press outside is the one that leaves it.
+  press(document.body);
+  await waitFor(() =>
+    expect(act.mock.calls).toEqual([
+      ["detail", "config/edit", { records: { this: "a" }, inputs: { notes: ["x", "y"] } }],
+    ]),
+  );
+});
+
+test("a list of choices that was not changed stays in its place until the press is over", async () => {
+  await typedAs("enum_list", ["x"]);
+  fireEvent.mouseDown(document.body);
+  leave();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  fireEvent.mouseUp(document.body);
+  await waitFor(() => expect(screen.queryAllByRole("checkbox")).toHaveLength(0));
 });

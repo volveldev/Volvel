@@ -60,6 +60,36 @@ const CURRENCY_WORDS: Record<string, string> = {
   AUD: "dollars and cents",
 };
 
+/** Whether the letters typed with an amount are its currency's: "USD", "US$", "euros", "kr". */
+function namesItsCurrency(text: string, options: MoneyOptions): boolean {
+  const lettersOf = (one: string) => (one.toLowerCase().match(/\p{L}+/gu) ?? []) as string[];
+  const typed = lettersOf(text).join("");
+  if (typed === "") return true;
+  const currency = options.currency ?? "USD";
+  // "US$" and "C$": the start of the code, with a sign.
+  if (/\p{Sc}/u.test(text) && currency.toLowerCase().startsWith(typed)) return true;
+  try {
+    return (["code", "symbol", "narrowSymbol", "name"] as const).some((currencyDisplay) => {
+      const style = {
+        style: "currency",
+        currency,
+        currencyDisplay,
+        maximumFractionDigits: 0,
+      } as const;
+      const format = new Intl.NumberFormat(usableLocale(options.locale), style);
+      // One and several: "dollar" and "dollars".
+      return [1, 5].some((amount) => {
+        const parts = format.formatToParts(amount);
+        const words = lettersOf(parts.find((one) => one.type === "currency")?.value ?? "");
+        return words.join("") === typed || words.includes(typed);
+      });
+    });
+  } catch {
+    // Not a code of a currency: nothing is known of how it is written.
+    return true;
+  }
+}
+
 const escaped = (mark: string) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const exampleOf = (options: MoneyOptions) => `123${marks(options.locale).decimal}45`;
 const notAnAmount = (options: MoneyOptions): { ok: false; message: string } => ({
@@ -89,6 +119,7 @@ export function parseMoney(
     text.replace(/[\s  ]/g, "").replace(/^([-+]?)[^\d.,\-+]+/, "$1"),
     (character) => !/[\d.,\-+]/.test(character),
   );
+  if (!namesItsCurrency(text, options)) return notAnAmount(options);
   if (text.trim() === "") return { ok: true, value: undefined };
   const shape = new RegExp(
     `^([-+]?)((?:\\d{1,3}(?:${escaped(group)}\\d{3})+|\\d*)(?:${escaped(decimal)}\\d*)?)$`,

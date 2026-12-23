@@ -565,9 +565,11 @@ function Cell({
       ? follows.find((id) => ctx.chosen[id] === undefined)
       : undefined;
   // The record the view is drawn for. Another one starts the view again, so that nothing opened,
-  // typed or chosen for the one before is still there. A frame of the tenant's own is told instead.
+  // typed or chosen for the one before is still there. A frame of the tenant's own is told instead,
+  // and a form that makes a record is about none: it keeps what was typed.
+  const makes = widget.config?.mode === "create";
   const shownRecord =
-    recordRead?.shape === "record" && !widget.type.startsWith("x/")
+    recordRead?.shape === "record" && !makes && !widget.type.startsWith("x/")
       ? String(recordRead.record?.id ?? "")
       : undefined;
   // The next record is chosen and not read yet: what is drawn is the one before.
@@ -748,7 +750,11 @@ function Cell({
       <Frame
         widget={widget}
         definition={definition}
-        reading={reading}
+        reading={
+          recordRead
+            ? { ...reading, keepsView: makes || (reading.keepsView === true && !before) }
+            : reading
+        }
         selected={selected}
         building={building}
         onRename={

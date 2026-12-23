@@ -328,7 +328,8 @@ export function Frame({
             >
               {state.message}
             </Notice>
-            {/* A filter by column can be why: the table stays, with its headings and the way to clear it. */}
+            {/* A filter by column can be why: the table stays, with its headings and the way to clear it.
+                A record whose refresh failed stays too, with what is being typed for it. */}
             {reading.keepsView ? children : null}
           </>
         );
@@ -357,7 +358,13 @@ export function Frame({
           </>
         );
       case "ready":
-        return children;
+        // In the place it has under a failed read, so that a view that stays is not started again.
+        return (
+          <>
+            {null}
+            {children}
+          </>
+        );
     }
   })();
   // Rows kept for a download: in the heading, or, with no heading, in a quiet corner (WID-29).

@@ -170,16 +170,61 @@ function FieldEditor({
   const over = useRef(false);
   const gone = useRef(false);
   const byLeaving = useRef(false);
+  const box = useRef<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(undefined);
+  const list = useRef<HTMLFieldSetElement>(null);
+  // What was last refused, and why: leaving the field does not send the same again.
+  const refused = useRef<{ typed: string; message: string }>(undefined);
+  const typed = type === "enum_list" ? JSON.stringify(ticked) : draft;
+  /** What was typed, for a notice, when it is short enough to say. */
+  const wrote = () => {
+    const words =
+      type === "enum_list"
+        ? listed.flatMap((one) => (ticked.includes(one.value) ? [one.label] : [])).join(", ")
+        : listed.length > 0
+          ? (listed.find((one) => one.value === draft)?.label ?? "")
+          : draft;
+    return words === "" || words.length > 40 || words.includes("\n")
+      ? ""
+      : ` You typed "${words}".`;
+  };
+  /** Half a number or half a date: the browser gives it as empty, and it is not. */
+  const halfTyped = () => {
+    const early = type === "date" && touched.current && /^0/.test(draft);
+    if (!early && box.current?.validity?.badInput !== true) return undefined;
+    return type === "date" ? "This is not a date." : "This is not a number.";
+  };
+  // The field is left as the mouse goes down. What is under the pointer must not move before the
+  // press is over, or the click falls beside it.
+  const press = useRef<{ target: Node; after: (() => void)[] }>(undefined);
+  const afterPress = (draw: () => void) => {
+    if (byLeaving.current && press.current) press.current.after.push(draw);
+    else draw();
+  };
   const fail = (message: string) => {
-    if (gone.current) toast?.danger(`${label} of ${about} was not saved. ${message}`);
-    else setProblem(message);
+    const words = wrote();
+    afterPress(() => {
+      if (gone.current) toast?.danger(`${label} of ${about} was not saved. ${message}${words}`);
+      else setProblem(message);
+    });
+  };
+  const refuse = (why: string) => {
+    const message = why || "It could not be saved.";
+    refused.current = { typed, message };
+    fail(message);
   };
   const finish = () => {
     over.current = true;
-    if (!gone.current) stop(!byLeaving.current);
+    afterPress(() => {
+      if (!gone.current) stop(!byLeaving.current);
+    });
   };
   const commit = async () => {
     if (saving) return;
+    const half = halfTyped();
+    if (half) {
+      fail(half);
+      return;
+    }
     if (type === "enum_list") {
       setSaving(true);
       const failed = await save(
@@ -187,7 +232,7 @@ function FieldEditor({
       );
       setSaving(false);
       if (failed === undefined) finish();
-      else fail(failed || "It could not be saved.");
+      else refuse(failed);
       return;
     }
     let amount: number | null | undefined;
@@ -213,7 +258,7 @@ function FieldEditor({
     const failed = await save(parsed);
     setSaving(false);
     if (failed === undefined) finish();
-    else fail(failed || "It could not be saved.");
+    else refuse(failed);
   };
   const cancel = () => {
     over.current = true;
@@ -222,16 +267,45 @@ function FieldEditor({
   const leave = () => {
     if (over.current || saving) return;
     byLeaving.current = true;
-    if (touched.current) void commit();
+    if (refused.current?.typed === typed && !halfTyped()) fail(refused.current.message);
+    else if (touched.current || halfTyped()) void commit();
     else finish();
   };
   const left = useRef(leave);
   left.current = leave;
   useEffect(() => {
     gone.current = false;
+    over.current = false;
     return () => {
       gone.current = true;
-      if (touched.current) left.current();
+      left.current();
+    };
+  }, []);
+  useEffect(() => {
+    const down = (event: MouseEvent) => {
+      const target = event.target as Node;
+      press.current = { target, after: [] };
+      // A list whose focus is already gone, after a press between its boxes, is left by the next one.
+      const inside = (one: Node | null) => list.current?.contains(one) === true;
+      if (list.current && !inside(target) && !inside(document.activeElement)) left.current();
+    };
+    const up = () => {
+      const after = press.current?.after ?? [];
+      press.current = undefined;
+      // The click comes right after the button is let go.
+      if (after.length > 0)
+        setTimeout(() => {
+          for (const draw of after) draw();
+        });
+    };
+    document.addEventListener("mousedown", down, true);
+    document.addEventListener("mouseup", up, true);
+    document.addEventListener("dragend", up, true);
+    return () => {
+      document.removeEventListener("mousedown", down, true);
+      document.removeEventListener("mouseup", up, true);
+      document.removeEventListener("dragend", up, true);
+      up();
     };
   }, []);
   const keys = (event: KeyboardEvent) => {
@@ -250,16 +324,22 @@ function FieldEditor({
     setDraft(text);
   };
   const common = {
+    ref: (element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null) => {
+      if (element) box.current = element;
+    },
     "aria-label": label,
     "aria-invalid": problem ? true : undefined,
     "aria-busy": saving || undefined,
     disabled: saving,
     onKeyDown: keys,
-    onBlur: leave,
+    onBlur: () => {
+      // The window lost the focus, and the field did not: nobody left it.
+      if (document.activeElement !== box.current) leave();
+    },
     className: CONTROL,
   };
   const listed =
-    type === "enum"
+    type === "enum" || type === "enum_list"
       ? (info?.values ?? []).map((one) => ({ value: one.value, label: one.label ?? one.value }))
       : type === "boolean"
         ? [
@@ -270,6 +350,7 @@ function FieldEditor({
   const control =
     type === "enum_list" ? (
       <fieldset
+        ref={list}
         aria-label={label}
         aria-invalid={problem ? true : undefined}
         className="m-0 flex flex-col gap-1 border-0 p-0"
@@ -282,8 +363,10 @@ function FieldEditor({
         }}
         onBlur={(event) => {
           // Another box of the list, or a press on its words, is not leaving it.
-          const to = event.relatedTarget;
-          if (to && !event.currentTarget.contains(to)) leave();
+          const within = (one: Node | null | undefined) =>
+            one != null && event.currentTarget.contains(one);
+          const to = event.relatedTarget ?? press.current?.target;
+          if (!within(to) && !within(document.activeElement)) leave();
         }}
       >
         {(info?.values ?? []).map((one, at) => (

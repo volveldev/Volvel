@@ -69,6 +69,19 @@ describe("parseMoney", () => {
     expect(parseMoney("1.2.3", us).ok).toBe(false);
     expect(parseMoney("-", us).ok).toBe(false);
   });
+  it("takes the words of its own currency beside the amount, and no other letters", () => {
+    for (const text of ["12 dollars", "1 dollar", "US$12", "USD 12", "$12"]) {
+      expect(parseMoney(text, us).ok).toBe(true);
+    }
+    expect(parseMoney("12 kr", { ...us, currency: "SEK" })).toEqual({ ok: true, value: 1200 });
+    expect(parseMoney("12 zł", { locale: "pl-PL", currency: "PLN" }).ok).toBe(true);
+    for (const text of ["12abc", "abc12", "12 EUR", "12o", "12 cents"]) {
+      expect(parseMoney(text, us)).toEqual({ ok: false, message: "Enter an amount like 123.45." });
+    }
+  });
+  it("does not judge the letters of a code that is no currency", () => {
+    expect(parseMoney("12 pts", { ...us, currency: "POINTS" })).toEqual({ ok: true, value: 1200 });
+  });
   it("keeps whole units when the column does", () => {
     expect(parseMoney("12.5", { ...us, minorUnits: false })).toEqual({ ok: true, value: 12.5 });
   });
