@@ -315,6 +315,8 @@ export const NOT_READERS = {
     "imports kernel.ts, which names the screens' built runtime; it serves no screen",
   "apps/control-plane/src/rekey.test.ts":
     "imports kernel.ts, which names the screens' built runtime; it serves no screen",
+  "apps/control-plane/src/tasks-model.property.test.ts":
+    "imports kernel.ts, which names the screens' built runtime; it serves no screen",
   ...Object.fromEntries(
     [1, 2, 3, 4, 5, 6, 7, 8].map((part) => [
       `apps/console/src/GateRoles-${part}.test.tsx`,
