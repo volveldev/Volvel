@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Page, PageWidget } from "@volvel/manifest";
+import { conditionsHold } from "@volvel/manifest/action";
 import { sampleOf } from "@volvel/ui";
 import { formatValue } from "@volvel/widgets";
 import { chart as coreChart, list } from "@volvel/widgets-core";
@@ -22,6 +23,7 @@ import { columnsByGrouping, groupability, sampleValue } from "./kit/inspector/gr
 import { Inspector } from "./kit/inspector/Inspector.tsx";
 import { FormatRow } from "./kit/inspector/measureControls.tsx";
 import { type Catalog, columnsNamed } from "./kit/inspector/model.ts";
+import { operatorsFor as recordOperators } from "./kit/inspector/timelineModel.ts";
 import { show } from "./testing.tsx";
 
 const catalog: Catalog = {
@@ -273,6 +275,17 @@ test("a condition is removed by its ×", async () => {
   expect(last().filters).toEqual([{ column: "total", op: "gt", value: 100 }]);
   fireEvent.click(panel().getByRole("button", { name: "Remove Total is more than 100" }));
   expect(last().filters).toBeUndefined();
+});
+
+test("'is not' says what becomes of no value: a filter leaves the row out, a rule of one record is true", () => {
+  const noteOf = (words: readonly { label: string; note?: string }[]) =>
+    words.find((one) => one.label === "is not")?.note;
+  for (const type of ["choice", "number", "text"]) {
+    expect(noteOf(operatorsFor(type)), type).toMatch(/left out/);
+    expect(noteOf(recordOperators(type)), type).toMatch(/also true/);
+  }
+  const done = { field: "status", test: "is_not", value: "done" } as const;
+  expect(conditionsHold([done], { this: { status: null } }, undefined)).toBe(true);
 });
 
 test("what an editor makes of a condition: a list for several values, one test for each 'is not'", () => {

@@ -366,7 +366,8 @@ export function compileVisual(
     }
     if (at.type === "reference" && (operator === "=" || operator === "<>")) {
       const is = referenceIs(at, [one.value]);
-      return operator === "=" ? is : `not (${is})`;
+      // A row that points nowhere is not found by "is not", whether or not a row has that name.
+      return operator === "=" ? is : `(${at.sql} is not null and not (${is}))`;
     }
     if (at.type === "timestamp" && typeof one.value === "string" && DAY_ONLY.test(one.value)) {
       return `${at.sql} ${operator} ${dayStart(at, one.value)}`;

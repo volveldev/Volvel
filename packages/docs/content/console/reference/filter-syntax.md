@@ -16,7 +16,7 @@ What is typed is applied about 300 ms after you stop typing. It is kept in the a
 | `10..20` | Rows from 10 to 20, both ends included. | **Whole number**, **Number**, **Date**, **Date and time** |
 | `10..` | Rows of 10 or more. | the same |
 | `..20` | Rows of 20 or less. | the same |
-| `!x`, or `not x` | Rows that are not exactly x. | All except **Several of a list** and **JSON** |
+| `!x`, or `not x` | Rows that are not exactly x. A row with no value is not among them: to find it, use `empty`. | All except **Several of a list** and **JSON** |
 | `!~x`, or `not containing x` | Rows whose text does not contain x. A row with no text matches. | **Text**, **Row of another table** |
 | `a \| b` | Rows that are a or b. | All |
 | `empty`, or `null` | Rows with no value. | All |

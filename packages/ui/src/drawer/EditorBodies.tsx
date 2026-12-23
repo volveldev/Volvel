@@ -34,6 +34,8 @@ export interface ConditionOperator {
   label: string;
   /** What is typed after it. Default: by the column's type; `none` for "is empty". */
   input?: "text" | "number" | "date" | "none" | "last" | "between";
+  /** What a person would not guess of the test, said under it while it is chosen. */
+  note?: string;
 }
 
 /** What a value may be taken from besides being typed: a column of the record the page is open on, or whoever is looking. */
@@ -157,6 +159,8 @@ export function ConditionEditor({
   const wordsBeside =
     asChoice || (inputOf(column, undefined) === "text" && suggest?.(column.id) !== undefined);
 
+  const said = operator?.note ? `${id}-said` : undefined;
+
   const chooseField = (field: string) => {
     const next = columns.find((one) => one.id === field);
     const first = next ? operators(next.type)[0] : undefined;
@@ -211,6 +215,7 @@ export function ConditionEditor({
             </label>
             <select
               id={`${id}-test`}
+              aria-describedby={said}
               value={operator?.test}
               onChange={(event) => chooseOperator(event.target.value)}
               className={`${control} w-full`}
@@ -270,6 +275,7 @@ export function ConditionEditor({
                       type="radio"
                       name={`${id}-test`}
                       checked={on}
+                      aria-describedby={on ? said : undefined}
                       onChange={() => chooseOperator(one.test)}
                       className="sr-only"
                     />
@@ -412,6 +418,11 @@ export function ConditionEditor({
           </div>
         </>
       )}
+      {said ? (
+        <p id={said} className="m-0 text-body-sm text-ink-muted">
+          {operator?.note}
+        </p>
+      ) : null}
       {note ? <p className="m-0 text-meta text-ink-muted">{note}</p> : null}
     </div>
   );

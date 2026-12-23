@@ -52,7 +52,7 @@ By the end you will have read rows with a filter, totalled them by a column, exp
 
 | `op` | Finds | Notes |
 | --- | --- | --- |
-| `eq`, `ne` | Equal, not equal. | `eq` is the default when `op` is left out. A `value` of `null` tests for no value. |
+| `eq`, `ne` | Equal, not equal. | `eq` is the default when `op` is left out. A `value` of `null` tests for no value. With `ne` and a value, a row with no value is not found. To find it too, join `is_null` with `or`. |
 | `gt`, `gte`, `lt`, `lte` | Greater, at least, less, at most. | Not for JSON columns. A time stands for its whole millisecond. |
 | `in` | Equal to one of 1 to 200 values. | `value` is a list. |
 | `contains` | Text that contains the value, ignoring capitals. | Text columns only. |
