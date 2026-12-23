@@ -50,6 +50,7 @@ import {
   DECLINED_RESULT,
   EXPIRED_RESULT,
   UNDONE_RESULT,
+  type unknownResult,
   WROTE_AGAIN,
   WROTE_AGAIN_RESULT,
 } from "../kernel/assistant/words.js";
@@ -750,7 +751,12 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         }
         const closed = (status: keyof typeof CLOSED_WORDS) =>
           new HttpError(409, "action_closed", CLOSED_WORDS[status]);
-        if (action.status !== "pending") throw closed(action.status);
+        if (action.status !== "pending") {
+          // Nobody knows whether it was done: never said to have failed.
+          const end = action.result as Partial<ReturnType<typeof unknownResult>> | null;
+          if (end?.unknown && end.error) throw new HttpError(409, "action_closed", end.error);
+          throw closed(action.status);
+        }
         if (action.created_at.getTime() < Date.now() - ACTION_TTL_MS) {
           await expire(ctx, params.id, new Date(Date.now() - ACTION_TTL_MS));
           throw closed("expired");

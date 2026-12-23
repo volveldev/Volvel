@@ -125,8 +125,10 @@ function StopLine({
 }
 
 /** What the tools answered, by their call's id, from the conversation as it is kept. */
-function resultsOf(messages: Message[]): Map<string, ActionResult> {
+function resultsOf(messages: Message[], actions: Action[]): Map<string, ActionResult> {
   const results = new Map<string, ActionResult>();
+  // A step that broke, or an instance that stopped, kept no message: the change's record says it.
+  for (const one of actions) if (one.result && one.callId) results.set(one.callId, one.result);
   for (const message of messages) {
     for (const part of message.parts) {
       if (part.type === "tool_result") {
@@ -416,7 +418,7 @@ export function AssistantPanel({
   const arrived = countMessages(kept, turn);
   const fresh = useNewSince(arrived, scroll.atEnd, conversation);
   const actions = read.data?.actions ?? [];
-  const results = resultsOf(messages);
+  const results = resultsOf(messages, actions);
   const actionCalls = new Set(actions.map((one) => one.callId));
   // A reply's changes are decided in order: those behind an earlier one wait for it (#460).
   const behind = behindOf(actions);

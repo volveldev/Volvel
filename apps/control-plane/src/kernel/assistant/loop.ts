@@ -40,6 +40,7 @@ import {
   redactText,
   streamMasker,
 } from "../execution/redact.js";
+import { actionAnswers, answerKey } from "./action-answers.js";
 import {
   addRead,
   isRefusal,
@@ -152,9 +153,9 @@ export interface ReplySetup {
 }
 
 /**
- * A conversation's messages as they are sent, in order. A tool call left with no result (a
- * change still waiting, or one left behind) is answered as not done, so no provider is sent a
- * call without its result. Each of the person's messages starts with its context block: the day,
+ * A conversation's messages as they are sent, in order. A tool call left with no result is
+ * answered from its change's row, which says what became of it (`actionAnswers`), or as not done
+ * (one still waiting, or never begun), so no provider is sent a call without its result. Each of the person's messages starts with its context block: the day,
  * the screen and the mode it was sent with (#369), made from what the message keeps, so a
  * message is the same bytes each time and the provider's cache holds across pages.
  */
@@ -162,10 +163,12 @@ export async function loadHistory(
   db: Db,
   conversationId: string,
   tenantId: string,
+  masking: Pick<Masking, "idOf">,
 ): Promise<Message[]> {
+  const made = await actionAnswers(db, conversationId, masking);
   const rows = await db
     .selectFrom("assistant_message")
-    .select(["role", "parts", "context", "mode", "created_at"])
+    .select(["id", "role", "parts", "context", "mode", "created_at"])
     .where("conversation_id", "=", conversationId)
     .where("tenant_id", "=", tenantId)
     .orderBy("seq")
@@ -205,14 +208,17 @@ export async function loadHistory(
     if (row.role === "assistant") {
       owed = parts
         .filter((part): part is ToolCallPart => part.type === "tool_call")
-        .map((call) => ({
-          type: "tool_result",
-          callId: call.id,
-          name: call.name,
-          content: "This was not done.",
-          isError: true,
-          workspaceId: null,
-        }));
+        .map(
+          (call) =>
+            made.get(answerKey(row.id, call.id)) ?? {
+              type: "tool_result",
+              callId: call.id,
+              name: call.name,
+              content: "This was not done.",
+              isError: true,
+              workspaceId: null,
+            },
+        );
     }
   }
   if (owed.length > 0) messages.push({ role: "tool", parts: owed });
@@ -416,7 +422,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
   const { emit } = setup;
   const mode: ChatMode = setup.mode ?? "ask_first";
   const listed = setup.listed ?? new Set<string>();
-  const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId);
+  const loaded = await loadHistory(setup.db, setup.conversationId, setup.tenantId, setup.masking);
   /** The workspaces a tool read in the conversation, by ID. */
   const read = workspacesIn(loaded.flatMap((message) => message.parts));
   /** The values of every workspace a result of the conversation names. */

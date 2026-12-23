@@ -17,6 +17,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Db, Trx } from "../audit.js";
 import { appendMessageIn } from "../conversations.js";
 import { storableJson } from "../storable.js";
+import { endLeftActions } from "./action-answers.js";
 import type { Ended, ReplyEvent } from "./loop.js";
 import { CUT_OFF_WORDS, type ReplyStop, stopWords } from "./words.js";
 
@@ -271,6 +272,10 @@ export class AssistantTurns {
         .catch((error) =>
           log.error({ err: error }, "The assistant's reply could not be marked as over"),
         );
+      // A change whose end could not be kept is not left as being done.
+      await endLeftActions(db, conversationId).catch((error) =>
+        log.error({ err: error }, "A change of the assistant could not be marked as over"),
+      );
       if (this.#running.get(conversationId) === turn) this.#running.delete(conversationId);
       turn.end();
     }
@@ -294,7 +299,9 @@ export class AssistantTurns {
   /**
    * Ends the turns lost with their replica: a beat older than `LOST_AFTER_MS`, of the person's
    * conversations or of one. Each ends `cut_off`, keeping the text it streamed in the step it was
-   * writing, and says so on its stream. A turn this replica runs is never lost.
+   * writing, and says so on its stream. A turn this replica runs is never lost. The changes such
+   * a turn was making end with it (`endLeftActions`), as do any an older version left in the
+   * conversation asked for.
    */
   async closeLost(where: { memberId?: string; conversationId?: string }) {
     const db = this.#db;
@@ -330,7 +337,9 @@ export class AssistantTurns {
             )
             .returning(["id", "tenant_id", "turn_id"])
             .executeTakeFirst();
-          if (claimed) await endLost(trx, claimed);
+          if (!claimed) return;
+          await endLost(trx, claimed);
+          await endLeftActions(trx, claimed.id);
         });
       } catch (error) {
         // Left to be retried, not dropped (see above). Keep going with the other lost turns.
@@ -339,6 +348,11 @@ export class AssistantTurns {
           "A lost reply was not tidied up; it will be retried",
         );
       }
+    }
+    if (where.conversationId !== undefined) {
+      await endLeftActions(db, where.conversationId).catch((error) =>
+        this.#log?.warn({ err: error }, "A change left behind was not ended; it will be retried"),
+      );
     }
   }
 }

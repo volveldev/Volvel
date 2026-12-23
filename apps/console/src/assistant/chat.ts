@@ -70,6 +70,8 @@ export interface Action {
   auto?: boolean;
   /** When the person undid a draft Auto saved. */
   undoneAt?: string | null;
+  /** What came of it, when no message of the conversation holds its result. */
+  result?: { content: unknown; isError: boolean };
 }
 
 /** How a chat runs the assistant's tools (#288). */

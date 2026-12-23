@@ -464,7 +464,6 @@
       "setConsolePolicy",
       "withNonce"
     ],
-    "apps/control-plane/src/kernel/conversations.ts": ["boundParts"],
     "apps/control-plane/src/kernel/dashboard-queries.ts": ["PAGE_KINDS_HELD", "placeOf"],
     "apps/control-plane/src/kernel/data/column-values.ts": ["isListable"],
     "apps/control-plane/src/kernel/data/derived-facts.ts": ["RUNS_SHOWN"],

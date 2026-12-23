@@ -10,6 +10,7 @@ import {
 } from "@volvel/assistant";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type AssistantTool, TOOL_SOURCES } from "./kernel/assistant/tools.js";
+import { AssistantTurns } from "./kernel/assistant/turns.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -56,6 +57,8 @@ const lastPrompt = () => JSON.stringify(calls.at(-1)?.prompt);
 // ---------------------------------------------------------------- the tools
 
 const called: Record<string, number> = {};
+/** What `decide_slowly` waits for. */
+let slow: Promise<void> = Promise.resolve();
 const count = (name: string) => {
   called[name] = (called[name] ?? 0) + 1;
 };
@@ -92,6 +95,19 @@ const testTools: (typeof TOOL_SOURCES)[number] = async (_kernel, _caller, worksp
     tool("operate_listed", "operate", { resourceId: reorderId }),
     tool("operate_unlisted", "operate", { resourceId: restockId }),
     tool("operate_anywhere", "operate"),
+    tool("break_listed", "operate", {
+      resourceId: reorderId,
+      call: async () => {
+        throw new Error("The database went away.");
+      },
+    }),
+    tool("decide_slowly", "decide", {
+      call: async () => {
+        count("decide_slowly");
+        await slow;
+        return { did: "decide_slowly" };
+      },
+    }),
   ];
 };
 
@@ -735,5 +751,145 @@ describe("when an admin turns Auto off", () => {
     }
     const back = await bea().patch(`${base()}/${existing}`, { mode: "auto" });
     expect(back.status).toBe(200);
+  }, 60_000);
+});
+
+describe("a change whose answer the conversation does not hold", () => {
+  /** What the model was told of a call, in the last prompt sent. */
+  const told = (callId: string) =>
+    ((calls.at(-1)?.prompt ?? []) as Any[])
+      .filter((one) => one.role === "tool")
+      .flatMap((one) => one.content)
+      .find((one: Any) => one.toolCallId === callId);
+  const rowOf = (id: string) =>
+    t.db.selectFrom("assistant_action").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+  /** The reply under way is one whose instance has said nothing for two minutes. */
+  const silent = (id: string) =>
+    t.db
+      .updateTable("assistant_conversation")
+      .set({
+        replying_since: new Date(Date.now() - 120_000),
+        replying_beat: new Date(Date.now() - 120_000),
+      })
+      .where("id", "=", id)
+      .execute();
+
+  test("a step that breaks does not take back what Auto did before it: the model and the screen are told", async () => {
+    await settings({ runWithoutAsking: [reorderId] });
+    say(
+      "zz one works and one breaks",
+      [
+        ...callOf("c_works", "operate_listed", {}),
+        ...callOf("c_breaks", "break_listed", {}),
+        ...callOf("c_never", "operate_listed", {}),
+      ],
+      [{ type: "text", text: "ok" }],
+    );
+    say("zz go on after it", [{ type: "text", text: "Going on." }]);
+    const id = await conversation("auto");
+    const { events } = await ask(id, "zz one works and one breaks");
+    expect(stopOf(events).reason).toBe("error");
+    expect((await autoRows(id)).map((one) => one.status)).toEqual(["done", "failed"]);
+    await ask(id, "zz go on after it");
+    expect(JSON.stringify(told("c_works"))).toContain('"did":"operate_listed"');
+    expect(JSON.stringify(told("c_works"))).not.toContain("not done");
+    expect(JSON.stringify(told("c_breaks"))).toContain("It failed on the instance");
+    // Never begun: it has no row.
+    expect(JSON.stringify(told("c_never"))).toContain("This was not done.");
+    const shown = (await loaded(id)).actions;
+    expect(shown[0].result).toEqual({ content: { did: "operate_listed" }, isError: false });
+    expect(shown[1].result.isError).toBe(true);
+
+    // Undone since: told so, as for one whose answer is kept.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ undone_at: new Date() })
+      .where("id", "=", shown[0].id)
+      .execute();
+    say("zz go on after the undo", [{ type: "text", text: "Going on." }]);
+    await ask(id, "zz go on after the undo");
+    expect(JSON.stringify(told("c_works"))).toContain("pressed Undo on this afterwards");
+  }, 60_000);
+
+  test("a change being done when its instance stopped ends as not known, and is not done again", async () => {
+    say("zz lost while doing", callOf("c_lost", "decide_thing", {}), [
+      { type: "text", text: "ok" },
+    ]);
+    say("zz go on after the stop", [{ type: "text", text: "Going on." }]);
+    const id = await conversation();
+    const action = actionOf((await ask(id, "zz lost while doing")).events);
+    // As Do it leaves the rows, when the instance stops before the change ends.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ status: "running" })
+      .where("id", "=", action.id)
+      .execute();
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({
+        replying_since: new Date(),
+        replying_beat: new Date(),
+        turn_id: "01890000-0000-7000-8000-000000000001",
+      })
+      .where("id", "=", id)
+      .execute();
+    // Its reply is not lost yet: another instance may be doing it.
+    expect((await loaded(id)).actions[0]).toMatchObject({ status: "running" });
+    expect((await loaded(id)).actions[0].result).toBeUndefined();
+
+    await silent(id);
+    const after = await loaded(id);
+    expect(after.messages.at(-1).stop).toBe("cut_off");
+    expect(after.actions[0]).toMatchObject({
+      status: "failed",
+      result: { isError: true, content: { unknown: true } },
+    });
+    expect(after.actions[0].result.content.error).toContain("it is not known whether it was done");
+
+    const before = called.decide_thing ?? 0;
+    const pressed = await decideWith(id, action.id, { decision: "do" });
+    expect(pressed.json.code).toBe("action_closed");
+    expect(pressed.json.detail).toContain("not known whether it was done");
+    expect(called.decide_thing ?? 0).toBe(before);
+    await ask(id, "zz go on after the stop");
+    expect(JSON.stringify(told("c_lost"))).toContain("not known whether it was done");
+  }, 60_000);
+
+  test("a change an older version left as being done ends when its chat is opened", async () => {
+    say("zz left before", callOf("c_left", "decide_thing", {}), [{ type: "text", text: "ok" }]);
+    const id = await conversation();
+    const action = actionOf((await ask(id, "zz left before")).events);
+    // The reply was ended as cut off, and the change stayed as it was.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ status: "running" })
+      .where("id", "=", action.id)
+      .execute();
+    expect((await loaded(id)).actions[0]).toMatchObject({
+      status: "failed",
+      result: { content: { unknown: true } },
+    });
+  }, 60_000);
+
+  test("an instance that was only slow writes the true end over it", async () => {
+    let go = () => {};
+    slow = new Promise((resolve) => {
+      go = resolve;
+    });
+    say("zz slowly", callOf("c_slow", "decide_slowly", {}), [{ type: "text", text: "ok" }]);
+    const id = await conversation();
+    const action = actionOf((await ask(id, "zz slowly")).events);
+    const pressed = decideWith(id, action.id, { decision: "do" });
+    await expect.poll(() => called.decide_slowly).toBe(1);
+    await silent(id);
+    await new AssistantTurns(t.db).closeLost({ conversationId: id });
+    expect((await rowOf(action.id)).result).toMatchObject({ unknown: true });
+    go();
+    await pressed;
+    expect(await rowOf(action.id)).toMatchObject({
+      status: "done",
+      result: { did: "decide_slowly" },
+    });
+    expect(called.decide_slowly).toBe(1);
   }, 60_000);
 });

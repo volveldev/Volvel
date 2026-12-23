@@ -135,6 +135,34 @@ export const WROTE_AGAIN = "wrote again";
 export const WROTE_AGAIN_RESULT =
   "The person wrote a new message instead of confirming this, so it was declined and not done. Do not say it was done; propose it again only if they still ask for it.";
 
+/** Where a person sees whether a change was made, by the tool that makes it. */
+const WHERE_TO_LOOK: Record<string, string> = {
+  run: "Look at the workspace's runs",
+  start: "Look at the workspace's runs",
+  cancel_run: "Look at the run",
+  cancel_flow_run: "Look at the run",
+  decide_approval: "Look at the run",
+  draft_resource: "Look at the draft",
+  delete_resource: "Look at the Deploy screen",
+  discard_draft: "Look at the Deploy screen",
+  pause_trigger: "Look at the Triggers screen",
+  resume_trigger: "Look at the Triggers screen",
+  save_my_dashboard: "Look at your dashboards",
+  share_my_dashboard: "Look at your dashboards",
+  delete_my_dashboard: "Look at your dashboards",
+};
+
+/**
+ * The result of a change that was begun and has no end: the instance stopped, or could not keep
+ * it. `error` is for the person and the model, `guidance` for the model alone.
+ */
+export const unknownResult = (tool: string) => ({
+  unknown: true,
+  error: `Volvel stopped while it did this, so it is not known whether it was done. ${WHERE_TO_LOOK[tool] ?? "Look at what it changes"} before you ask for it again.`,
+  guidance:
+    "This may have been done. Before you propose it again, use your tools to see whether it was. If you cannot see it, ask the person.",
+});
+
 /** What the model is told of a draft Auto saved, once the person undid it (#288). */
 export const UNDONE_RESULT =
   "The person pressed Undo on this afterwards: the draft is back as it was before you saved it. Do not count on it; save it again only if they ask.";

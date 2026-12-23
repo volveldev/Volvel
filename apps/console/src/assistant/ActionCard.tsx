@@ -218,6 +218,10 @@ const refusalWords = (content: unknown): string => {
   return typeof error === "string" ? error : "It was not done.";
 };
 
+/** Whether a change was begun and nobody knows its end: the instance stopped while it did it. */
+export const notKnown = (result: ActionResult | undefined): boolean =>
+  (result?.content as { unknown?: unknown } | null | undefined)?.unknown === true;
+
 /** What a run a result names is of: a script, a flow, or models (a pipeline run, #409). */
 type RunKind = "script" | "flow" | "pipeline";
 
@@ -271,7 +275,8 @@ export function cardState(
       return "expired";
     case "failed":
       // A run that was started and then failed was done: its record links to the failed run.
-      return runOf(options.result?.content) ? "done" : "refused";
+      if (runOf(options.result?.content)) return "done";
+      return notKnown(options.result) ? "unknown" : "refused";
   }
 }
 
@@ -864,7 +869,9 @@ export function ActionCard({
       </ConfirmationAccepted>
       <ConfirmationRejected>
         <div className="flex flex-col gap-1.5 text-meta" data-outcome={state}>
-          <p className={`m-0 ${state === "refused" ? "text-danger" : "text-ink-muted"}`}>
+          <p
+            className={`m-0 ${state === "refused" ? "text-danger" : state === "unknown" ? "text-attention" : "text-ink-muted"}`}
+          >
             {outcomeWords(state, action, refusal, result)}
             {state === "declined" && !action.wroteAgain && action.decidedAt ? (
               <>
@@ -873,6 +880,7 @@ export function ActionCard({
               </>
             ) : null}
           </p>
+          {state === "unknown" ? <WhereToLook link={workspaceLink} action={action} /> : null}
           {state === "expired" && onAskAgain ? (
             <Button size="small" onClick={onAskAgain} className="self-start">
               Ask again
@@ -894,6 +902,49 @@ export function ActionCard({
       </ConfirmationRejected>
     </Confirmation>
   );
+}
+
+/** The screen that shows whether a change was made, by the tool that makes it. */
+const SCREENS: Record<string, { page: string; name: string }> = {
+  run: { page: "runs", name: "the runs" },
+  start: { page: "runs", name: "the runs" },
+  cancel_run: { page: "runs", name: "the runs" },
+  cancel_flow_run: { page: "runs", name: "the runs" },
+  decide_approval: { page: "runs", name: "the runs" },
+  delete_resource: { page: "changes", name: "the Deploy screen" },
+  discard_draft: { page: "changes", name: "the Deploy screen" },
+  pause_trigger: { page: "triggers", name: "the Triggers screen" },
+  resume_trigger: { page: "triggers", name: "the Triggers screen" },
+};
+
+/**
+ * The way to where a person sees whether a change was made. A draft and a dashboard have their
+ * link in the change itself, except where Auto lists it.
+ */
+export function WhereToLook({ link, action }: { link: string; action: Action }) {
+  const screen = SCREENS[action.tool];
+  const binding = bindingOf(action.diff);
+  const to = !link
+    ? undefined
+    : screen
+      ? { href: `${link}/${screen.page}`, name: screen.name }
+      : binding
+        ? {
+            href: objectHref(link, binding.kind, binding.path),
+            name: binding.kind === "data_source" ? "the data source" : "the connection",
+          }
+        : undefined;
+  const made = draftProposalOf(action.diff)?.link ?? dashboardProposalOf(action.diff)?.link;
+  const shown =
+    to ??
+    (action.auto && made
+      ? { href: made, name: draftProposalOf(action.diff) ? "the draft" : "the dashboard" }
+      : undefined);
+  return shown ? (
+    <Link to={shown.href} className={`${TEXT_LINK} self-start`}>
+      Open {shown.name}
+    </Link>
+  ) : null;
 }
 
 /** What the card's row names the draft by. */
@@ -921,6 +972,7 @@ export function outcomeWords(
 ): string {
   if (state === "declined") return action.wroteAgain ? "Declined: you wrote again" : "You declined";
   if (state === "expired") return "Expired: ask again";
+  if (state === "unknown") return refusalWords(result?.content);
   if (state === "refused") {
     return `Refused: ${refusal ? refusal.words : refusalWords(result?.content)}`;
   }
@@ -957,6 +1009,8 @@ export function announcement(action: Action, state: ConfirmationState): string {
         : "You declined the change.";
     case "refused":
       return "The change was refused, and nothing was done.";
+    case "unknown":
+      return `It is not known whether this was done: ${plain}`;
     case "expired":
       return "The change expired, and nothing was done. Ask again if you still want it.";
   }

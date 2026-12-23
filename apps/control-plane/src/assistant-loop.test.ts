@@ -1531,7 +1531,7 @@ describe("the conversation as it is sent", () => {
   test("a call kept with no result is answered as not done", async () => {
     const id = await conversation();
     await ask(id, "write please").done();
-    const history = await loadHistory(t.db, id, tenant);
+    const history = await loadHistory(t.db, id, tenant, { idOf: async () => undefined });
     expect(history.at(-1)).toEqual({
       role: "tool",
       parts: [
