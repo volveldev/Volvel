@@ -10,8 +10,10 @@ export {
   type DataStoreOptions,
   dataRoleName,
   type LandingConnection,
+  lockKey,
   openDataStore,
   POLICY_NAMES,
+  workspaceSchemaLock,
 } from "./datastore.js";
 export {
   DatabaseNewerThanCodeError,

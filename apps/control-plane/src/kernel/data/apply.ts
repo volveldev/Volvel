@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { changeTrigger, newId, POLICY_NAMES, sql } from "@volvel/db";
+import { changeTrigger, newId, POLICY_NAMES, sql, workspaceSchemaLock } from "@volvel/db";
 import {
   type ColumnType,
   conditionColumn,
@@ -18,7 +18,7 @@ import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { type CatalogTable, type KeptValue, type NewColumn, planTable, type Step } from "./plan.js";
-import { querySchema, queryViewsLock, workspaceSchemaLock } from "./query/view-name.js";
+import { querySchema, queryViewsLock } from "./query/view-name.js";
 
 /** The database role that requests for tenant data switch to. Row policies apply to it. */
 
