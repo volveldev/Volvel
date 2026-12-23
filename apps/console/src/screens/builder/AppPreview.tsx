@@ -48,7 +48,7 @@ export function AppPreview({
 
   useEffect(() => {
     let current = true;
-    readDraft<InterfaceBody>(root, path)
+    readDraft<InterfaceBody>(root, path, "interface")
       // No draft yet: what is published is what there is to look at. Refused: the person may not read it.
       .then((draft) => draft ?? api.get<{ body: InterfaceBody }>(`${root}/interfaces/${path}`))
       .then(

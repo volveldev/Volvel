@@ -18,6 +18,7 @@ export interface Listed {
 
 /** What a draft save answers: the revision it made, and what stops the draft being published. */
 export interface DraftAnswer {
+  kind?: string;
   revision: number;
   body: InterfaceBody;
   problems?: { path: string; message: string }[];

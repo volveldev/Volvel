@@ -128,6 +128,24 @@ const order = () =>
 const saved = (check: () => boolean) =>
   waitFor(() => expect(check()).toBe(true), { timeout: 4000 });
 
+test("#1548: at the path of a draft of another kind, the builder says that nothing is there", async () => {
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    if (address === `${api}/drafts/sales`)
+      return json({
+        kind: "app",
+        revision: 1,
+        body: { title: "Sales", interface: "screens/sales" },
+      });
+    if (address === `${api}/interfaces/sales`)
+      return json({ detail: "The interface was not found." }, 404);
+    return before(address, init);
+  });
+  show(<InterfaceBuilder root={root} link="/t/t1/workspaces/w1" path="sales" />);
+  expect(await screen.findByText("The interface was not found.")).toBeTruthy();
+});
+
 test("the app is named in the header and renamed in place, with no field for it", async () => {
   await open();
   expect(screen.queryByLabelText("Name of the app")).toBeNull();

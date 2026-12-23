@@ -22,7 +22,7 @@ import { FieldAbout } from "../help/FieldAbout.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { putDraft, readDraft } from "../kit/draftApi.ts";
+import { putDraft, readDraft, readResource } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { startPathIn } from "../kit/folderTree.ts";
 import { useShortcut } from "../kit/keys.ts";
@@ -297,7 +297,7 @@ export function ResourceEditor({
     // the save was on its way: reading its draft back would put the first save over it (#207).
     if (opened === savedAs.current && again === 0) return;
     (async () => {
-      const draft = await readDraft<Body>(root, opened);
+      const draft = await readDraft<Body>(root, opened, kind);
       if (draft) {
         if (draft.deleted) {
           // A draft that removes it holds no settings: what is shown is what is deployed, and
@@ -306,16 +306,14 @@ export function ResourceEditor({
           open(resource.body, "removed", draft.revision);
         } else open(draft.body, "draft", draft.revision);
       } else {
-        const resource = await api.get<{ ownership: string; body: Body }>(
-          `${root}/resources/${opened}`,
-        );
+        const resource = await readResource<{ ownership: string; body: Body }>(root, opened, kind);
         open(resource.body, resource.ownership === "ui" ? "deployed" : "repository");
       }
     })().catch((error) => current && setProblem(failureText(error)));
     return () => {
       current = false;
     };
-  }, [root, opened, about, askedType, draft.reset, again]);
+  }, [root, opened, kind, about, askedType, draft.reset, again]);
 
   // Changes not saved are not lost by a click elsewhere, Back, or closing the tab. A draft
   // saves itself a few seconds after the last change; something new waits for its first Save,
