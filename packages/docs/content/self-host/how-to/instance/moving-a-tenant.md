@@ -119,6 +119,7 @@ The tenant is in **All tenants** with the same name, the slug you chose, and the
 - **"The export is larger than this instance accepts."** The limit is 50 GiB for one file.
 - **"This tenant is already being exported" or "This instance is writing as many exports as it allows at once" (429).** Wait for the time in `Retry-After` and try again. The command line does so by itself, 10 times.
 - **An export stops part-way.** The instance ended it: it was not read for `EXPORT_STALL_SECONDS`, or it took longer than `EXPORT_MAX_MINUTES`. The command line names the one it was.
+- **An export stops because a table changed.** Someone deployed or changed a table while the export was made, and the export could not read the rows of that table any more. Nothing is lost in the tenant. A `tenant.export_stopped` entry in the tenant's audit log names the table. Export again, and do not deploy or change tables until the export ends.
 - **The Import button stays disabled after you typed.** It waits for a check made with what is typed: wait a moment, or press **Check again**.
 - **"No database location is registered as "X"."** Register it first.
 - A staged upload that you do not import is removed an hour after it came. **Throw it away** removes it at once.

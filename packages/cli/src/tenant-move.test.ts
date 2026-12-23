@@ -212,6 +212,7 @@ describe("tenant export", () => {
     expect(stopped.code).toBe(1);
     expect(stopped.err).toContain("It was not ended by the time limit.");
     expect(stopped.err).toContain("EXPORT_STALL_SECONDS");
+    expect(stopped.err).toContain("The tenant's audit log says why");
     expect(stopped.err).toContain("Nothing is resumed");
     expect(
       await readdir(home).then((names) => names.includes("e.tar") || names.includes("e.tar.part")),

@@ -3,7 +3,7 @@ import type { Part } from "@volvel/assistant";
 import { type Kysely, type PlatformSchema, sql, type Transaction } from "@volvel/db";
 import { maskedParts } from "../conversations.js";
 import { workspaceSchema } from "../data/apply.js";
-import { notFound } from "../errors.js";
+import { conflict, type HttpError, notFound } from "../errors.js";
 import { type Known, redactKnown, redactText } from "../execution/redact.js";
 import { knownIn } from "../execution/served.js";
 import type { Kernel } from "../kernel.js";
@@ -126,12 +126,23 @@ export function manifestText(manifest: ExportManifest): string {
 interface ControlledTransaction extends Transaction<PlatformSchema> {
   rollback(): { execute(): Promise<void> };
 }
-const snapshot = async (db: Kysely<PlatformSchema>) =>
-  (await db
+const snapshot = async (db: Kysely<PlatformSchema>) => {
+  const trx = (await db
     .startTransaction()
     .setIsolationLevel("repeatable read")
     .setAccessMode("read only")
     .execute()) as unknown as ControlledTransaction;
+  // The first statement takes the snapshot, not the start of the transaction. Without one here, a
+  // tenant's own database was read as it was only when its tables' turn came.
+  await sql`select 1`.execute(trx).catch(async (error) => {
+    await trx
+      .rollback()
+      .execute()
+      .catch(() => {});
+    throw error;
+  });
+  return trx;
+};
 
 /** A part of a table is closed and written once it reaches about this size. */
 const PART_BYTES = 4 * 1024 * 1024;
@@ -182,6 +193,44 @@ export const isWholeRow = (row: unknown, columns: readonly string[]): boolean =>
   row !== null &&
   typeof (row as { id?: unknown }).id === "string" &&
   columns.every((column) => Object.hasOwn(row, column));
+
+/**
+ * Holds one table as the export's snapshot sees it, or ends the export. A change of a column's
+ * type, a truncate, and a drop with a new table of the same name put a table's rows in a new file,
+ * and to a snapshot from before that file is empty: the export would have no rows and no error.
+ * `pg_class` is read as the snapshot sees it; `pg_relation_filenode` says what is there now. Once
+ * the lock is held nothing can change that before the export ends. The lock stops no reader and
+ * no writer, and it is taken only when the table's turn comes, so no deploy waits for the whole
+ * export.
+ */
+async function holdTable(
+  db: Transaction<PlatformSchema>,
+  schema: string,
+  name: string,
+  changed: () => HttpError,
+) {
+  const seen = (
+    await sql<{ oid: string; file: string }>`
+      select c.oid::text as oid, c.relfilenode::text as file
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = ${schema} and c.relname = ${name}`.execute(db)
+  ).rows[0];
+  if (!seen) throw changed();
+  await sql`lock table ${sql.id(schema, name)} in access share mode`
+    .execute(db)
+    .catch((error: { code?: string }) => {
+      // The table, or its schema, was dropped.
+      throw error.code === "42P01" || error.code === "3F000" ? changed() : error;
+    });
+  // A partitioned table has no file of its own. Only the audit log is one: its months are dropped
+  // when they are older than every tenant keeps them, so an export has none of them.
+  if (seen.file === "0") return;
+  const now = (
+    await sql<{ file: string | null }>`
+      select pg_relation_filenode(${seen.oid}::oid)::text as file`.execute(db)
+  ).rows[0];
+  if (now?.file !== seen.file) throw changed();
+}
 
 export async function* exportTenant(
   kernel: Kernel,
@@ -370,8 +419,13 @@ export async function* exportTenant(
       counts.member = members.rows.length;
     }
 
+    const upgraded = () =>
+      conflict(
+        "The export stopped: Volvel's own tables changed while it was made, as an upgrade does. Wait for the upgrade to end, then export the tenant again.",
+      );
     for (const entry of OWNED_TABLES) {
       if (entry.export === "never" || (entry.export === "history" && !options.history)) continue;
+      await holdTable(trx, "public", entry.table, upgraded);
       yield* rows(
         trx,
         `platform/${entry.table}`,
@@ -382,6 +436,9 @@ export async function* exportTenant(
     }
 
     // The catalog of custom tables, then every table's rows: retired tables and columns too.
+    for (const catalog of ["data_table", "data_column"]) {
+      await holdTable(data, "public", catalog, upgraded);
+    }
     yield* rows(
       data,
       "data/catalog/data_table",
@@ -397,7 +454,7 @@ export async function* exportTenant(
     );
     const customTables = await data
       .selectFrom("data_table")
-      .select(["id", "workspace_id", "physical_name"])
+      .select(["id", "workspace_id", "physical_name", "name"])
       .where("tenant_id", "=", tenantId)
       .orderBy("workspace_id")
       .orderBy("physical_name")
@@ -416,6 +473,11 @@ export async function* exportTenant(
       const columns = customColumns
         .filter((column) => column.table_id === custom.id)
         .map((column) => column.physical_name);
+      const changed = () =>
+        conflict(
+          `The export stopped: the table "${custom.name}" changed while the export was made, so its rows could not be read. Nothing is lost in the tenant. Export it again, and do not deploy or change tables until the export ends.`,
+        );
+      await holdTable(data, workspaceSchema(custom.workspace_id), custom.physical_name, changed);
       // The tenant may be deleted once this file is made, so its first row is looked at: a file
       // without a column ends here, as an export that failed. How many rows there are needs no
       // second count: they are read to the last from one snapshot.
@@ -430,7 +492,7 @@ export async function* exportTenant(
             from ${sql.id(workspaceSchema(custom.workspace_id), custom.physical_name)} as t order by t.id`,
         (line) => {
           if (!looked && !isWholeRow(JSON.parse(line), columns)) {
-            throw new Error(`The export of the table ${name} does not hold whole rows.`);
+            throw changed();
           }
           looked = true;
           return line;

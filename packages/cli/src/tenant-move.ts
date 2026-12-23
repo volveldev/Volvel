@@ -143,7 +143,7 @@ export function endedBecause(
     ? ` An export is also ended when its reader takes nothing for ${limits.stallSeconds} seconds (EXPORT_STALL_SECONDS): check that the disk was not full or stuck.`
     : "";
   return new CliError(
-    `The export stopped ${where}: ${reason}. It was not ended by the time limit.${stall} The partial file was removed. Nothing is resumed: run it again.`,
+    `The export stopped ${where}: ${reason}. It was not ended by the time limit.${stall} The tenant's audit log says why when the instance ended it for another reason, such as a table that changed while the export was made. The partial file was removed. Nothing is resumed: run it again.`,
   );
 }
 

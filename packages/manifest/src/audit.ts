@@ -218,6 +218,7 @@ export const AUDIT_ACTIONS = [
   "table.purged",
   "tenant.created",
   "tenant.deleted",
+  "tenant.export_stopped",
   "tenant.exported",
   "tenant.imported",
   "tenant.retention_set",

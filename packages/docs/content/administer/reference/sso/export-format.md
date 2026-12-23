@@ -45,7 +45,7 @@ The instance's own master key is never in it.
 | `entries` | Every other file with its size and SHA-256. |
 | `authentication` | An HMAC-SHA-256 of the list, keyed from the tenant's data key. Only someone who can open `key.json` with the passphrase can make it. |
 
-The file is read from one snapshot of each database, so it is the tenant as it was at one moment.
+The file is read from one snapshot of each database, so it is the tenant as it was at one moment. A change that puts the rows of a table in a new place, such as a new type for a column, ends the export if it comes before the export reads that table. The tenant's audit log then has a `tenant.export_stopped` entry with the reason.
 
 ## Always, and only with history
 

@@ -81,6 +81,7 @@ test("an action's kind is read from how its name ends", () => {
   expect(verbOf("api_key.revoked")).toBe("Delete");
   expect(verbOf("portal.logo_removed")).toBe("Delete");
   expect(verbOf("run.started")).toBe("Execute");
+  expect(verbOf("tenant.export_stopped")).toBe("Execute");
   expect(verbOf("member.signed_in")).toBe("Execute");
   expect(verbOf("workspace.cloned")).toBe("Create");
   expect(verbOf("something.odd")).toBe("Other");

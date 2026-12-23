@@ -174,6 +174,32 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               details: { history },
             }),
           );
+          // The answer has begun when an export stops, so it cannot say why: the audit log does.
+          async function* told() {
+            try {
+              yield* exportTenant(kernel, params.t, { passphrase: body.passphrase, history });
+            } catch (error) {
+              kernel.log.error({ err: error, tenant: params.t }, "an export stopped");
+              const reason =
+                error instanceof HttpError
+                  ? error.message
+                  : "The export stopped because of an error. The log of the control plane has the reason.";
+              await ctx
+                .mutate((_trx, audit) =>
+                  audit({
+                    action: "tenant.export_stopped",
+                    targetType: "tenant",
+                    targetId: params.t,
+                    tenantId: params.t,
+                    details: { reason },
+                  }),
+                )
+                .catch((failed) =>
+                  kernel.log.error({ err: failed }, "why an export stopped was not recorded"),
+                );
+              throw error;
+            }
+          }
           const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "");
           return (
             reply
@@ -184,12 +210,7 @@ export function portabilityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 `max-minutes=${Math.round(exportLimits.totalMs / 60_000)}; stall-seconds=${Math.round(exportLimits.stallMs / 1000)}`,
               )
               .header("content-disposition", `attachment; filename="${tenant.slug}-${stamp}.tar"`)
-              .send(
-                readerBoundStream(
-                  exportTenant(kernel, params.t, { passphrase: body.passphrase, history }),
-                  release,
-                ),
-              )
+              .send(readerBoundStream(told(), release))
           );
         } catch (error) {
           release();
