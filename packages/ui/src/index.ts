@@ -83,7 +83,7 @@ export {
   utcOf,
 } from "./Grid.tsx";
 export { HeadingSlot, hasHeadingControls, OnHeading } from "./HeadingSlot.tsx";
-export { stopAtHalfTyped } from "./halfTyped.ts";
+export { halfTypedIn, stopAtHalfTyped } from "./halfTyped.ts";
 export { JsonView, type JsonViewProps } from "./JsonView.tsx";
 export {
   type LogLine,

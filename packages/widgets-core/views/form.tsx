@@ -6,6 +6,7 @@ import {
   DateField,
   EmptyState,
   FieldMarks,
+  halfTypedIn,
   type JsonSchema,
   MoneyField,
   MultiSelectField,
@@ -396,17 +397,21 @@ function FormBody({
   const named = name ? original?.[name.name] : undefined;
   const about =
     typeof named === "string" || typeof named === "number" ? String(named) : "the record before";
+  // A field keeps half a value to itself: the form looks once the field has read what was typed.
+  const [half, setHalf] = useState(false);
+  const look = () => queueMicrotask(() => setHalf(halfTypedIn(form.current) !== undefined));
   // What was sent and taken is saved, though the record is not read again yet: `baseOf` has it.
   const dirty =
     edit &&
     !pending &&
-    fields.some(({ column }) => {
-      const kind = kindOf(byName.get(column) as FormColumn);
-      const base = baseOf(column, original);
-      const text = typed[column];
-      const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
-      return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
-    });
+    (half ||
+      fields.some(({ column }) => {
+        const kind = kindOf(byName.get(column) as FormColumn);
+        const base = baseOf(column, original);
+        const text = typed[column];
+        const read = text === undefined ? { ok: true, value: values[column] } : readJson(text);
+        return problems[column] !== undefined || !read.ok || !agree(kind, read.value, base);
+      }));
   useEffect(() => {
     unsaved?.(dirty ? `What you typed for ${about} was not saved.` : undefined);
   }, [unsaved, dirty, about]);
@@ -828,6 +833,8 @@ function FormBody({
         noValidate
         aria-busy={pending}
         onSubmit={submit}
+        onInput={look}
+        onBlur={look}
         className="flex min-w-0 flex-col gap-4"
       >
         {failure ? <Notice tone="danger">{failure}</Notice> : null}
