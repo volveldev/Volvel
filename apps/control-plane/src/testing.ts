@@ -192,6 +192,8 @@ export async function startTestApp(
     connectionString: testDb.connectionString,
     // Many test files run at once against one server, each with several pools.
     maxConnections: options.maxConnections ?? 6,
+    // As `main.ts` gives it.
+    ...(options.config?.limits ? { modelConnections: options.config.limits.modelPoolSize } : {}),
     ...(options.queue ? { queue: options.queue } : {}),
   });
   await options.prepare?.(database);
