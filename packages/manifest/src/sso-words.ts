@@ -37,7 +37,7 @@ export const SSO_REFUSAL_WORDS: Record<SsoRefusalReason, string> = {
   domain_not_proved:
     "Your email address is not in a domain this sign-in is set up for. Ask your administrator.",
   email_not_trusted:
-    "Your account is tied to a different identity at the provider. Ask your administrator to untie it.",
+    "An account with your email address is already here, and this sign-in cannot open it. Ask your administrator.",
   no_account: "There is no account here for you yet. Ask your administrator for one.",
   not_in_tenant: "Your account has not been added here yet. Ask your administrator to add you.",
   disabled: "Your account has been turned off.",

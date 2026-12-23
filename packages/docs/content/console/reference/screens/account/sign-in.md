@@ -57,7 +57,7 @@ When single sign-on sends you back with a reason, a red notice shows it and the 
 | No email | "The identity provider did not send your email address. Tell your administrator: the provider's settings need a look." |
 | Email not verified | "The identity provider says your email address is not verified. Verify it there, then try again." |
 | Domain not proved | "Your email address is not in a domain this sign-in is set up for. Ask your administrator." |
-| Email not trusted | "Your account is tied to a different identity at the provider. Ask your administrator to untie it." |
+| Email not trusted | "An account with your email address is already here, and this sign-in cannot open it. Ask your administrator." |
 | No account | "There is no account here for you yet. Ask your administrator for one." |
 | Not in a tenant | "Your account has not been added here yet. Ask your administrator to add you." |
 | Account off | "Your account has been turned off." |
