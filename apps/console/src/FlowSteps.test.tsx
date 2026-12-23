@@ -369,6 +369,41 @@ test("fields become the one expression that gives the same input (FLW-05)", () =
   );
 });
 
+test("the value that has a name keeps it: the one that asks for it is refused, and a move renames nothing", () => {
+  const saved: Record<string, string>[] = [];
+  render(<SetValues step="calc" values={{ one: "1", two: "2" }} onChange={(v) => saved.push(v)} />);
+  const boxes = () => screen.getAllByLabelText("Name") as HTMLInputElement[];
+  const type = (at: number, value: string) =>
+    fireEvent.change(boxes()[at] as HTMLElement, { target: { value } });
+  // A later step reads `calc.two`: it still gets the value it got before.
+  type(0, "two");
+  expect(saved.at(-1)).toEqual({ one: "1", two: "2" });
+  const rows = screen.getAllByRole("listitem");
+  expect(rows[0]?.textContent).toContain('Until then, this value is saved as "one".');
+  expect(rows[1]?.textContent).not.toContain("Until then");
+  fireEvent.click(screen.getAllByRole("button", { name: /^Move .* down$/ })[0] as HTMLElement);
+  expect(boxes().map((one) => one.value)).toEqual(["two", "two"]);
+  expect(Object.entries(saved.at(-1) ?? {})).toEqual([
+    ["two", "2"],
+    ["one", "1"],
+  ]);
+  expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Until then");
+  // Once the name is free, the value that asks for it gets it.
+  type(0, "total");
+  expect(saved.at(-1)).toEqual({ total: "2", two: "1" });
+  expect(screen.queryByText(/Until then/)).toBeNull();
+});
+
+test("the header that has a name keeps it: the one that asks for it is the one refused", () => {
+  const rows = [
+    { name: "X-Two", value: "'1'" },
+    { name: "x-two", value: "'2'" },
+  ];
+  const stored = ["x-one", "x-two"];
+  expect(headerProblem(rows, 0, 200, stored)).toMatch(/set twice/);
+  expect(headerProblem(rows, 1, 200, stored)).toBeUndefined();
+});
+
 test("typing a name another value has keeps both, and Add and Remove work (FLW-06)", () => {
   const saved: Record<string, string>[] = [];
   render(<SetValues step="calc" values={{ one: "1", two: "2" }} onChange={(v) => saved.push(v)} />);

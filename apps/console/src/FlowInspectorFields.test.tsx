@@ -767,6 +767,29 @@ describe("the inspector of a flow's steps", () => {
     expect(within(list).getByText(/is not a plain name/).textContent).toContain("calc['my-total']");
   });
 
+  test("Set values: an undo of a name replaced in one change puts the name back", async () => {
+    for (const typed of ["one", ""]) {
+      await openAt(
+        {
+          nodes: { start: manual, calc: { type: "set", values: { one: "1", two: "2" } } },
+          edges: [{ from: "start", to: "calc" }],
+        },
+        "calc",
+        /Later steps read these as/,
+      );
+      const names = () =>
+        screen.getAllByLabelText("Name").map((one) => (one as HTMLInputElement).value);
+      fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
+        target: { value: typed },
+      });
+      expect(names()).toEqual(["one", typed]);
+      fireEvent.click(screen.getAllByRole("button", { name: /^Undo/ })[0] as HTMLElement);
+      await waitFor(() => expect(names()).toEqual(["one", "two"]));
+      expect(screen.queryByText(/Until then/)).toBeNull();
+      cleanup();
+    }
+  });
+
   test("Set values: a value whose name is taken or empty is still in the draft, and a reload shows it", async () => {
     const flow = (values: Record<string, string>): FlowBody => ({
       nodes: { start: manual, calc: { type: "set", values } },

@@ -13,8 +13,8 @@
 ### For tenant developers
 
 - **A value of a Set values step is not lost when its name is empty or used twice.** The draft keeps
-  the value under the name it had before, and the row says so. Before, the value was gone after a
-  reload.
+  the value under the name it had before, and the row says so. The other value with that name keeps
+  it, so later steps read what they read before. Before, the value was gone after a reload.
 - **An assistant card lists what is inside a value in the order its sentence names it.** Before, the
   parts of a value could be in another order than in the sentence.
 - **The banner of a flow's test run is true for each person who opens it.** It says "with the input it
