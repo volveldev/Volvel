@@ -219,6 +219,31 @@ describe("what the console changed", () => {
     expect(await value()).toBe("5");
   });
 
+  test("a rollback over a later change of something made in the console is refused too (#1190)", async () => {
+    const { at, on } = await changed("rolled-made");
+    const extra = async () => (await alice.get(`${at}/resources/extra`)).body;
+    for (const value of ["1", "2"]) {
+      const before = await alice.get(`${at}/drafts/extra`);
+      const saved = await alice.put(`${at}/drafts/extra`, {
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: value },
+        ...(before.status === 200 ? { revision: before.body.revision } : {}),
+      });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await alice.post(`${at}/changes/deploy`, {})).status).toBe(201);
+    }
+    // Version 1 is the repository's, 2 changed `limit`, 3 made `extra` and 4 changed it.
+    const refused = await cli(["rollback", "3", ...on]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("extra: made in the console");
+    expect(refused.err).toContain("--force");
+    expect((await extra()).body.default).toBe("2");
+    const forced = await cli(["rollback", "3", ...on, "--force"]);
+    expect(forced.code, forced.err).toBe(0);
+    expect((await extra()).body.default).toBe("1");
+  });
+
   test("a pull keeps it, where a rollback before 0.15 marked it as the repository's", async () => {
     const { at, id, dir, file, on, value } = await changed("marked");
     // What that rollback, and going forward again, left behind.

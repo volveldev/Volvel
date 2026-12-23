@@ -1,5 +1,6 @@
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { consoleChangeMessage } from "./kernel/execution/basis.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -265,6 +266,44 @@ describe("a version chosen from the workspace's own", () => {
     expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
     // What the repository has of that version is not held back.
     expect(refused.body.errors.map((one: { path: string }) => one.path)).toEqual(["limit"]);
+  });
+
+  test("a later change of what was made in the console is asked about, by the preview too (#1190)", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [inCode("fixed", "1"), variable("limit", "5")])).status).toBe(201);
+    await editInConsole(id, "extra", "1");
+    const second = await running(id);
+    await editInConsole(id, "extra", "2");
+    await editInConsole(id, "limit", "6");
+    const last = await running(id);
+    const asked = [
+      { path: "extra", message: consoleChangeMessage("made_over") },
+      { path: "limit", message: consoleChangeMessage("changed") },
+    ];
+    const preview = await alice.get(`${ws(id)}/deployment-preview?bundleId=${second}`);
+    expect([preview.body.possible, preview.body.refusal?.errors]).toEqual([false, asked]);
+    const refused = await choose(id, second);
+    expect([refused.status, refused.body.code]).toEqual([409, "console_changed"]);
+    expect(refused.body.errors).toEqual(asked);
+    expect(await valueAt(id, "extra")).toBe("2");
+
+    expect((await choose(id, second, { force: true })).status).toBe(201);
+    expect(await valueAt(id, "extra")).toBe("1");
+    // Forward again: nobody changed anything since, so nothing is asked.
+    const forward = await alice.get(`${ws(id)}/deployment-preview?bundleId=${last}`);
+    expect(forward.body.possible, JSON.stringify(forward.body.refusal)).toBe(true);
+    expect((await choose(id, last)).status).toBe(201);
+    expect(await valueAt(id, "extra")).toBe("2");
+  });
+
+  test("a rollback that leaves what the console made as it is asks nothing", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [variable("limit", "5")])).status).toBe(201);
+    await editInConsole(id, "extra", "1");
+    const second = await running(id);
+    expect((await deploy(id, [variable("limit", "7"), variable("extra", "1")])).status).toBe(201);
+    expect((await choose(id, second)).status).toBe(201);
+    expect(await valueAt(id, "limit")).toBe("5");
   });
 
   test("rolled back to a version of the repository, the next deploy of the repository passes", async () => {
