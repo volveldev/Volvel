@@ -505,7 +505,7 @@ describe("an external Postgres database as a data source", () => {
     await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea)`.execute(
       there,
     );
-    await sql`insert into visit values (1, '2026-03-05 08:30:00.5', 12.50, null)`.execute(there);
+    await sql`insert into visit values (1, '2026-03-05 08:30:00.5', 8412.50, null)`.execute(there);
     // What the deploys above read (and the table they named that was not there) is left behind.
     await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
     const ended = async (taskId: string) => {
@@ -561,9 +561,10 @@ describe("an external Postgres database as a data source", () => {
         { name: "seen_at", source: "seen_at", type: "timestamp" },
         { name: "fee", source: "fee_amt", type: "number" },
       ]);
-      expect(preview.rows).toEqual([["1", "2026-03-05 08:30:00.5+00", "12.50"]]);
+      expect(preview.rows).toEqual([["1", "2026-03-05 08:30:00.5+00", "8412.50"]]);
       // The task's own route, read with `run:read`, does not carry the source's rows.
-      expect(JSON.stringify(task.result)).not.toContain("12.50");
+      // The amount is longer than the seconds of a time, which the task has too.
+      expect(JSON.stringify(task.result)).not.toContain("8412.50");
       const audit = (await alice.get(`/tenants/${tenant}/audit?action=data_source.sampled`)).body;
       expect(JSON.stringify(audit)).toContain("visit");
 

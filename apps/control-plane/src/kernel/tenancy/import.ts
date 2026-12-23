@@ -988,7 +988,11 @@ export async function importTenant(
                   // The instance it came from may still be running. Two must not both act.
                   row.triggers_paused = true;
                 }
-              : (row) => validate(entry.table, row),
+              : (row) => {
+                  // Nothing waits here, and the run it waited for can be in a later batch.
+                  if (entry.table === "model_run") row.waiting_for = null;
+                  return validate(entry.table, row);
+                },
           // An instance keeps a tenant's audit entries when the tenant is deleted. If the
           // tenant comes back, the entries it brings that are already here are the same ones.
           entry.keep === true,
@@ -1074,6 +1078,14 @@ export async function importTenant(
           .where("id", "=", link.id)
           .execute();
       }
+
+      // What a trigger source gave belongs to the instance it was given on, which may pass it on yet.
+      await trx
+        .updateTable("run")
+        .set({ relay_pending_since: null })
+        .where("tenant_id", "=", tenantId)
+        .where("relay_pending_since", "is not", null)
+        .execute();
 
       // Counters the database keeps for itself move past every number that just arrived.
       const counters = await sql<{ table: string; column: string }>`

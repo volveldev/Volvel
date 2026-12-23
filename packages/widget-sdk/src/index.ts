@@ -571,7 +571,10 @@ export interface RowsData {
   more?: () => void;
   /** With a next page: how many rows there are in all, as the filters leave them. */
   total?: number;
-  /** For rows grouped by a column, with a next page: how many rows each group has in all, by what the group is. */
+  /**
+   * For rows grouped by a column, with a next page: how many rows each group has in all, by what
+   * the group is, in the order the rows have.
+   */
   groups?: readonly { key: unknown; count: number }[];
   /**
    * A table's rows in the order of one column, read from the server over all its rows, not the
@@ -631,6 +634,11 @@ export interface SummaryData {
   buckets?: Readonly<Record<string, "day" | "week" | "month" | "quarter" | "year">>;
   /** The days the page's date filter gives the first date breakdown, both ends: where a filled chart begins and ends. */
   span?: { from: string; to: string };
+  /**
+   * There are more groups than one read gives: these are the first of them, in their order. What
+   * goes around the widget says so; a view that adds its rows up is adding up a part.
+   */
+  cut?: boolean;
   /** For a figure with a trend: its first value over the time it covers, oldest first. `at` is a day. */
   trend?: readonly { at: string; value: number }[];
   /** For a breakdown by a reference column: the name of the row each id points to, by the id. */
