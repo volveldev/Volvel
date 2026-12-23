@@ -573,31 +573,26 @@ async function lastRunSourceChanged(
   models: readonly { id: string; path: string }[],
 ): Promise<Set<string>> {
   if (models.length === 0) return new Set();
-  // By the model's index (workspace, path, newest first), the model by its resource.
   const rows = await db
     .selectFrom("model_run")
-    .select(["model_path", "status", sql<string | null>`error->>'code'`.as("code")])
-    .distinctOn("model_path")
+    .select(["resource_id", "status", sql<string | null>`error->>'code'`.as("code")])
+    .distinctOn("resource_id")
     .where("workspace_id", "=", workspaceId)
-    .where(
-      "model_path",
-      "in",
-      models.map((one) => one.path),
-    )
     .where(
       "resource_id",
       "in",
       models.map((one) => one.id),
     )
     .where("finished_at", "is not", null)
-    .orderBy("model_path")
+    .orderBy("resource_id")
     .orderBy("id", "desc")
     .execute();
-  return new Set(
+  const changed = new Set(
     rows
       .filter((row) => row.status === "failed" && row.code === "source_changed")
-      .map((row) => row.model_path),
+      .map((row) => row.resource_id),
   );
+  return new Set(models.filter((one) => changed.has(one.id)).map((one) => one.path));
 }
 
 /**

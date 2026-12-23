@@ -4,6 +4,7 @@ import { setConversation } from "../help/store.ts";
 import { fetchStream } from "../kit/fetchStream.ts";
 import { noteEnded, noteWriting, type ReplyItem } from "./attention.ts";
 import type { AssistantContext } from "./context.ts";
+import { moveNewDraft } from "./drafts.ts";
 
 /**
  * The assistant's replies as they are written (#268), kept outside the panel so a reply goes on
@@ -505,7 +506,10 @@ export async function send(options: {
     turn: { text, reply: "", tools: [], actions: [], phase: "sending", before: options.before },
   }));
   // The new chat is this conversation now: the panel, and the address, follow it.
-  if (!options.conversation) setConversation(id);
+  if (!options.conversation) {
+    moveNewDraft(tenantId, id);
+    setConversation(id);
+  }
   const answer = await run(tenantId, id, key, `${conversationPath(tenantId, id)}/messages`, {
     text,
     context,

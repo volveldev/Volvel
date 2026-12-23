@@ -473,6 +473,14 @@ async function copyWorkspace(
     join resource mine on mine.workspace_id = ${target.id} and mine.path = theirs.path and mine.kind = theirs.kind
   `.execute(trx);
 
+  // What is paused by itself stays paused, with who paused it and why: the copy's triggers all
+  // start paused, and resuming them must not start what someone stopped on purpose.
+  await sql`
+    insert into trigger_pause (workspace_id, tenant_id, path, node_id, reason, paused_by, paused_at)
+    select ${target.id}, tenant_id, path, node_id, reason, paused_by, paused_at
+    from trigger_pause where workspace_id = ${source.id}
+  `.execute(trx);
+
   if (options.withData) {
     const files = await copyFiles(kernel, trx, source, target);
     report.files = files.size;

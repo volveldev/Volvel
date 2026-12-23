@@ -59,12 +59,16 @@ export const ALWAYS = [
   "packages/manifest/src/schema-safety.test.ts",
   "packages/sdk/src/pattern-examples.test.ts",
   "scripts/boundaries.test.mjs",
+  "scripts/baseline.test.mjs",
   "scripts/duplication.test.mjs",
   "scripts/unused.test.mjs",
   "scripts/mutation.test.mjs",
   "scripts/security-policy.test.mjs",
   "scripts/workflows.test.mjs",
   // They read a file of another package, the examples, deploy/, the docs or their fixtures.
+  "packages/app/src/example-acme-portal.test.ts",
+  "packages/app/src/example-clinic-load.test.ts",
+  "packages/app/src/example-front-desk.test.ts",
   "apps/console/src/SsoWords.test.tsx",
   "apps/console/src/help/around.test.ts",
   "apps/console/src/screens/CaseSentence.test.ts",
@@ -209,6 +213,7 @@ export const WHEN = {
   "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
   "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
   // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/inputs-triggers.test.ts": ["packages/db/migrations/"],
   "apps/control-plane/src/pipeline-file.test.ts": ["packages/db/migrations/"],
   // Fernhill's inventory and handbook, as the folder tree reads them (#761).
   "apps/control-plane/src/folders.test.ts": ["examples/fernhill/"],

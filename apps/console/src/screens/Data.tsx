@@ -38,6 +38,7 @@ import {
   SideSheet,
   type Suggestions,
   showValue,
+  stopAtHalfTyped,
   TermText,
   TextAreaField,
   TextField,
@@ -942,6 +943,8 @@ function RowsBrowser(
           <Button
             size="small"
             disabled={!pageData?.nextCursor}
+            // While a page is read, what is shown is the page before it, and so is its cursor.
+            loading={page.stale === true}
             onClick={() => {
               // One step forward: the page shown now is where Previous comes back to.
               setUrl({
@@ -1075,6 +1078,7 @@ function CellControl({
           className="flex flex-col gap-4"
           onSubmit={async (event) => {
             event.preventDefault();
+            if (stopAtHalfTyped(event.currentTarget)) return;
             setError(undefined);
             setBusy(true);
             try {
@@ -1465,6 +1469,8 @@ function RowEditor({
             ? // The reader's own clock, as a date field holds it; what is stored shows on hover.
               localWall(String(row[column.name]), "T")
             : String(row[column.name]);
+  // Counts each Discard: a date that could not be read is taken out of its box too.
+  const [discarded, setDiscarded] = useState(0);
   const dirty = Object.keys(text).length > 0;
   useNavigationGuard(dirty, "Your changes to this row are not saved.");
   useEffect(() => {
@@ -1481,6 +1487,7 @@ function RowEditor({
       className="flex flex-col gap-3"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (stopAtHalfTyped(event.currentTarget)) return;
         const values: Record<string, unknown> = {};
         const wrong: Record<string, string> = {};
         for (const [name, typed] of Object.entries(text)) {
@@ -1553,7 +1560,7 @@ function RowEditor({
           column.writable &&
           (column.type === "date" || column.type === "timestamp") ? (
           <DateField
-            key={column.name}
+            key={`${column.name} ${discarded}`}
             name={column.name}
             label={column.name}
             value={text[column.name] ?? shown(column)}
@@ -1624,6 +1631,7 @@ function RowEditor({
               onClick={() => {
                 setText({});
                 setErrors({});
+                setDiscarded((count) => count + 1);
               }}
             >
               Discard changes
@@ -1741,6 +1749,7 @@ function AddRow({
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
+          if (stopAtHalfTyped(event.currentTarget)) return;
           void submit();
         }}
       >
