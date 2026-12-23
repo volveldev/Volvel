@@ -110,7 +110,6 @@
   "apps/control-plane/src/kernel/endusers.ts apps/control-plane/src/kernel/endusers.ts": 6,
   "apps/control-plane/src/kernel/execution/basis.ts apps/control-plane/src/kernel/execution/deploy.ts": 6,
   "apps/control-plane/src/kernel/execution/basis.ts apps/control-plane/src/kernel/tenant/releases.ts": 12,
-  "apps/control-plane/src/kernel/execution/bundles.ts apps/control-plane/src/kernel/execution/promote.ts": 7,
   "apps/control-plane/src/kernel/execution/deploy.ts apps/control-plane/src/kernel/execution/deploy.ts": 21,
   "apps/control-plane/src/kernel/execution/supervisor.ts packages/worker/src/host.ts": 7,
   "apps/control-plane/src/kernel/execution/triggers.ts apps/control-plane/src/kernel/execution/triggers.ts": 18,

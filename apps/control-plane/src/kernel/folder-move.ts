@@ -28,6 +28,7 @@ import { badRequest, HttpError } from "./errors.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import { keepsRepository, marked, repositoryMarkOf, withoutMark } from "./repository-draft.js";
+import { holdWorkspace } from "./workspace-lock.js";
 
 /** The most drafts one move saves: what one `POST …/drafts/batch` takes (decision 0031 §8). */
 export const MOVE_LIMIT = 500;
@@ -726,6 +727,7 @@ export async function saveFolderMove(
   from: string,
   to: string,
 ): Promise<{ review: MoveReview; paths: string[] }> {
+  await holdWorkspace(trx, workspace.id);
   const { review, drafts } = await planOf(kernel, trx, workspace, from, to);
   if (review.problem) {
     const tooMany = review.changes > MOVE_LIMIT && review.blocked.length === 0;
