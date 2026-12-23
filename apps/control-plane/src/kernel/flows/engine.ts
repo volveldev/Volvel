@@ -95,11 +95,19 @@ type StepRow = {
   run_id: string | null;
   child_flow_run_id: string | null;
   wake_at: Date | null;
+  decided_via: string | null;
   detail: Record<string, unknown>;
 };
 
 const ACTIVE: StepStatus[] = ["running", "waiting"];
 const isActive = (step: StepRow) => ACTIVE.includes(step.status);
+/**
+ * A decision ends its step outside a pass, so until a pass has come after it, what it leads to is
+ * not started. `advanceDueFlows` finds these by the same rule.
+ */
+const isUnseenDecision = (step: StepRow) =>
+  step.status === "succeeded" && step.decided_via !== null && !step.handled;
+
 /**
  * What a large payload of a flow run is stored as, under `flow-runs/<id>/`. The flow run's own
  * input and answer have a folder, and each step has one, so that no step's name can be the flow
@@ -716,7 +724,13 @@ class Advance {
       }
       if (!moved) break;
     }
-    if ([...this.#steps.values()].some(isActive)) return undefined;
+    if ([...this.#steps.values()].some(isActive)) {
+      // What each decision leads to has been started with this: the sweep need not look again.
+      for (const step of [...this.#steps.values()]) {
+        if (isUnseenDecision(step)) await this.#update(step, { handled: true });
+      }
+      return undefined;
+    }
     return this.#finish("succeeded");
   }
 
@@ -1790,7 +1804,7 @@ export async function decideApproval(
 
 /**
  * Advances every flow run that has something to do: one that has just
- * started, one whose step's work has ended, one whose wait is over. This is
+ * started, one whose step's work has ended, one whose wait is over or was decided. This is
  * what makes a flow run survive a restart: whatever was in progress when the
  * control plane stopped is found here when it starts again.
  */
@@ -1812,6 +1826,12 @@ export async function advanceDueFlows(kernel: Kernel): Promise<number> {
       or exists (
         select 1 from step_run s
         where s.flow_run_id = f.id and s.status = 'waiting' and s.wake_at <= now()
+      )
+      -- Decided while another step was going, and the flow not moved on since (isUnseenDecision).
+      or exists (
+        select 1 from step_run s
+        where s.flow_run_id = f.id and s.status = 'succeeded'
+          and s.decided_via is not null and not s.handled
       )
     )
     order by f.id
