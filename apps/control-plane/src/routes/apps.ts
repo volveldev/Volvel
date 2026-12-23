@@ -20,6 +20,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from "../kernel/
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { access, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { logoVersion } from "../kernel/logo.js";
 import { ownPath } from "../kernel/return-path.js";
 import { listOf } from "../pagination.js";
 import {
@@ -84,6 +85,10 @@ const Portal = Type.Object({
     dark: ThemeTokens,
   }),
   logo: Type.Boolean({ description: "Whether a logo is set." }),
+  logoVersion: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "Changes when the logo does. Add it to the logo's address as `?v=`. Null without a logo.",
+  }),
   mail: Type.Boolean({
     description: "Whether this instance sends mail, for invitations and resets.",
   }),
@@ -237,24 +242,26 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         async ({ ctx, params, body }, reply) => {
           const content = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
           const workspace = ctx.workspace as WorkspaceRef;
-          const stored = await ctx.mutate(async (trx, audit) => {
-            const result = await storeAsset(kernel, trx, params.t, params.sha256, content);
-            await audit({
-              action: "bundle_asset.uploaded",
-              targetType: "bundle_asset",
-              targetId: null,
-              tenantId: params.t,
-              workspaceId: workspace.id,
-              details: {
-                sha256: params.sha256,
-                bytes: content.length,
-                alreadyStored: !result.created,
-              },
-            });
-            return result;
-          });
+          const created = await storeAsset(kernel, params.t, params.sha256, content, (keep) =>
+            ctx.mutate(async (trx, audit) => {
+              const isNew = await keep(trx);
+              await audit({
+                action: "bundle_asset.uploaded",
+                targetType: "bundle_asset",
+                targetId: null,
+                tenantId: params.t,
+                workspaceId: workspace.id,
+                details: {
+                  sha256: params.sha256,
+                  bytes: content.length,
+                  alreadyStored: !isNew,
+                },
+              });
+              return isNew;
+            }),
+          );
           return reply
-            .code(stored.created ? 201 : 200)
+            .code(created ? 201 : 200)
             .send({ sha256: params.sha256, size: content.length });
         },
       );
@@ -491,6 +498,7 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         signUp: row?.sign_up ?? false,
         theme: { tokens: row?.theme.tokens ?? {}, dark: row?.theme.dark ?? {} },
         logo: Boolean(row?.logo_key),
+        logoVersion: logoVersion(row?.logo_key),
         mail: kernel.mail.configured,
         portalUrl: `${kernel.hosts.appsOrigin}/portal/${tenant.slug}/`,
       };

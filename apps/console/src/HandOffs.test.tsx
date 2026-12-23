@@ -59,7 +59,15 @@ test("one change is deployed from the editor in two presses, and the toast offer
   ];
   const deployed = vi.fn();
   history.replaceState(null, "", `${link}/scripts/edit/orders/sync?fromRun=w2%3Ar9`);
-  show(<DeployMenu root={root} link={link} path="orders/sync" onDeployed={deployed} />);
+  show(
+    <DeployMenu
+      root={root}
+      link={link}
+      path="orders/sync"
+      draft={undefined}
+      onDeployed={deployed}
+    />,
+  );
   // Wait for where it promotes to, so the toast can name it.
   await waitFor(() => expect(calls.some((one) => one.url === "/tenants/t1/workspaces")).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
@@ -90,7 +98,15 @@ test("a change that cannot be deployed alone says why, and deploys nothing", asy
       },
     },
   ];
-  show(<DeployMenu root={root} link={link} path="orders/sync" onDeployed={() => {}} />);
+  show(
+    <DeployMenu
+      root={root}
+      link={link}
+      path="orders/sync"
+      draft={undefined}
+      onDeployed={() => {}}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "This change only" }));
   expect(await screen.findByText(/only in a draft/)).toBeTruthy();

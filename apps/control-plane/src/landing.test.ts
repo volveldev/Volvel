@@ -780,6 +780,46 @@ describe("a landing session", () => {
     expect(await ended(modelRunId)).toMatchObject({ status: "succeeded", rows_inserted: "12" });
   });
 
+  test("copies of an opening at the same moment get one session, which takes rows", async () => {
+    // Connections that are open already, as on an instance in use: the copies then run together.
+    await Promise.all(Array.from({ length: 8 }, () => sql`select pg_sleep(0.02)`.execute(t.db)));
+    for (let round = 0; round < 8; round += 1) {
+      const { modelRunId, transport } = await underWay("landed/replace");
+      const opened = await Promise.all([transport.open(), transport.open(), transport.open()]);
+      const [session] = await sessionsOf(modelRunId);
+      expect(opened.map((one) => one.session)).toEqual(Array(3).fill(session?.id));
+      expect(session?.status).toBe("open");
+      // One more, after them, is answered the same: its rows land and are written.
+      expect(await landRows(transport, orders(3))).toEqual({ chunks: 1, rows: 3 });
+      expect(await ended(modelRunId)).toMatchObject({ status: "succeeded", rows_given: "3" });
+      expect(await sessionsOf(modelRunId)).toHaveLength(1);
+    }
+    // The copies left no staging table of their own.
+    const left = await sql<{ name: string }>`
+      select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'vx_landing' and c.relkind = 'r' and c.relname ~ '^s_'
+    `.execute((await store()).owner);
+    const known = await t.db.selectFrom("landing_session").select("id").execute();
+    const named = new Set(known.map((one) => stagingName(one.id)));
+    expect(left.rows.filter((one) => !named.has(one.name))).toEqual([]);
+  });
+
+  test("a copy of a commit at the same moment is told that the rows were committed", async () => {
+    for (let round = 0; round < 8; round += 1) {
+      const { modelRunId, transport } = await underWay("landed/replace");
+      const { session } = await transport.open();
+      const said = await Promise.allSettled(
+        Array.from({ length: 3 }, () => transport.commit(session, { chunks: 0, rows: 0 })),
+      );
+      const refused = said.filter((one) => one.status === "rejected");
+      expect(refused).toHaveLength(2);
+      for (const one of refused) {
+        expect(one.reason.message).toContain("This attempt's rows were committed.");
+      }
+      expect(await ended(modelRunId)).toMatchObject({ status: "succeeded" });
+    }
+  });
+
   test("a staging table no session names is dropped once it is an hour old", async () => {
     const data = await store();
     // A UUIDv7 of two hours ago.

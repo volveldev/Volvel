@@ -26,10 +26,17 @@ function View() {
   const props = useWidgetProps(frame);
   if (!props) return null;
   const { config, data, state } = props;
+  // Each state has words of its own: a read that failed or is refused is not "no visits".
   if (state.status !== "ready") {
-    return (
-      <p style={{ margin: 8 }}>{state.status === "loading" ? "Loading" : "No visits to show."}</p>
-    );
+    const words =
+      state.status === "loading"
+        ? "Loading"
+        : state.status === "empty"
+          ? "No visits to show."
+          : state.status === "failed"
+            ? `The visits could not be read. ${state.message}`
+            : `You may not see these visits. ${state.message}`;
+    return <p style={{ margin: 8 }}>{words}</p>;
   }
   const visits = data.visits?.shape === "summary" ? data.visits : undefined;
   const clinics = data.clinics?.shape === "rows" ? data.clinics : undefined;
