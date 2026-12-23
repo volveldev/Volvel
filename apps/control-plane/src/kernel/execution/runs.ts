@@ -495,6 +495,35 @@ export function sameStart(
   return earlier.flowRunId === null && earlier.triggerType === wanted.triggerType;
 }
 
+/**
+ * Makes a start with a key wait for another with the same key in the same workspace, until that one
+ * commits. Without it, two that came at once both found no earlier run, and the second was refused
+ * by the database in place of being answered with the first (#1031). Taken before looking for the
+ * earlier run, and held until the transaction ends. A start with no key takes none.
+ */
+export async function holdKey(trx: Trx, workspaceId: string, key: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`start:${workspaceId}:${key}`}, 0))`.execute(
+    trx,
+  );
+}
+
+/** The keys a start may be kept by, in the order they are tried, each held before it is looked for. */
+export async function* heldKeys(
+  trx: Trx,
+  request: {
+    workspaceId: string;
+    idempotencyKey?: string | undefined;
+    keyIfTaken?: string | undefined;
+  },
+) {
+  if (request.idempotencyKey === undefined) return;
+  for (const key of [request.idempotencyKey, request.keyIfTaken]) {
+    if (!key) continue;
+    await holdKey(trx, request.workspaceId, key);
+    yield key;
+  }
+}
+
 export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun) {
   const { request, body, bundleId, resourceId, alias } = await checkRunStart(
     kernel,
@@ -510,9 +539,7 @@ export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun)
   let key = request.idempotencyKey ?? randomUUID();
   const formerScripts =
     request.idempotencyKey !== undefined && resourceId ? await formerPaths(trx, resourceId) : [];
-  for (const candidate of request.idempotencyKey === undefined
-    ? []
-    : [request.idempotencyKey, ...(request.keyIfTaken ? [request.keyIfTaken] : [])]) {
+  for await (const candidate of heldKeys(trx, request)) {
     key = candidate;
     const earlier = await trx
       .selectFrom("run")
