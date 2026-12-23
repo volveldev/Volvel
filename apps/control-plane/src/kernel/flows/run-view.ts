@@ -3,9 +3,11 @@
  * masked in one place (POLISH-013). The flows API (`routes/flows.ts`) and the assistant's reading
  * tools (#264) both come through here.
  */
+
 import type { Db, Trx } from "../audit.js";
 import { isCaller, standsIn } from "../authorize.js";
 import { notFound } from "../errors.js";
+import { shownAlert } from "../execution/alerts.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
 import { flowStateSql, type RunState, stepState } from "../execution/state.js";
@@ -60,7 +62,7 @@ export const toFlowRun = (row: FlowRunRow) => ({
   retryOf: row.retry_of,
   parentFlowRunId: row.parent_flow_run_id,
   traceId: row.trace_id ?? null,
-  alert: row.alert ?? null,
+  alert: shownAlert(row.alert),
   createdAt: iso(row.created_at),
   finishedAt: isoOrNull(row.finished_at),
 });

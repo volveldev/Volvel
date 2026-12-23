@@ -17,6 +17,7 @@ import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/aut
 import { forgetHealth } from "../kernel/data/health.js";
 import { describeBundleExtracts } from "../kernel/data/source-descriptions.js";
 import { badRequest, conflict, guestStart, HttpError, notFound } from "../kernel/errors.js";
+import { shownAlert } from "../kernel/execution/alerts.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { bindGroupMember } from "../kernel/execution/bindings.js";
 import {
@@ -1867,7 +1868,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ...(await keyed(params.t, params.w, row)),
           input: shown.input,
           output: shown.output,
-          alert: row.alert,
+          alert: shownAlert(row.alert),
           idempotencyKey: shownKey(row.idempotency_key),
           peakMemoryMb: row.peak_memory_mb ?? null,
           reruns: (

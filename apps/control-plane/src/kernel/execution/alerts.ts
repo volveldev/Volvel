@@ -1,6 +1,6 @@
 import type { FailureAlert } from "@volvel/db";
 import { sql } from "@volvel/db";
-import { mutate, SYSTEM } from "../audit.js";
+import { mutate, SYSTEM, type Trx } from "../audit.js";
 import type { Kernel } from "../kernel.js";
 import { observe } from "../metrics.js";
 import { pipelineRunTitleText } from "../run-title.js";
@@ -44,6 +44,30 @@ const ALERT_TITLE: Record<Alerted, string> = {
   model_freshness: "Table stale",
   data_source_finding: "Data source changed",
 };
+
+/** Kept as the alert of a failure that nobody asked to be told of: it is settled, and not shown. */
+const NOT_ASKED = { none: true };
+
+/** What a failure's `alert` shows: nothing when none was asked for. */
+export const shownAlert = (alert: Record<string, unknown> | null | undefined) =>
+  alert && !alert.none ? alert : null;
+
+/**
+ * Whether a failure's record does not say what became of its alert: it was not begun, or the
+ * replica sending it stopped (#1162).
+ */
+export const NOT_SETTLED = sql<boolean>`(alert is null or not alert ?| array['none', 'suppressed', 'handlerRunId', 'handlerError', 'notified'])`;
+
+/** The handler was started for this failure before: nothing changes, so there is nothing to audit. */
+class AlreadyStarted extends Error {
+  constructor(readonly runId: string) {
+    super("The failure handler was started before.");
+  }
+}
+
+/** One at a time tells of a failure: the replica that ended the run, or one that found it owed. */
+const oneTeller = (trx: Trx, id: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`vx_alert:${id}`}, 0))`.execute(trx);
 
 interface FailedRun {
   id: string;
@@ -102,14 +126,7 @@ export async function sendAlerts(kernel: Kernel, run: FailedRun): Promise<void> 
       (await kernel.db.selectFrom("run").select("pool").where("id", "=", run.id).executeTakeFirst())
         ?.pool ?? null,
   });
-  if (outcome) {
-    await kernel.db
-      .updateTable("run")
-      // A worker may have delivered already; what it said stands.
-      .set({ alert: sql`${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb)` })
-      .where("id", "=", run.id)
-      .execute();
-  }
+  await keep(kernel, "run", run.id, outcome);
 }
 
 /** The same for a flow run that failed. A flow uses the workspace's alert. */
@@ -126,14 +143,7 @@ export async function alertFlowFailure(
     attempt: 1,
     error,
   });
-  if (outcome) {
-    await kernel.db
-      .updateTable("flow_run")
-      // A worker may have delivered already; what it said stands.
-      .set({ alert: sql`${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb)` })
-      .where("id", "=", flowRun.id)
-      .execute();
-  }
+  await keep(kernel, "flow_run", flowRun.id, outcome);
 }
 
 /** The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. */
@@ -228,7 +238,13 @@ async function keep(
   id: string,
   outcome: Record<string, unknown> | undefined,
 ) {
-  if (!outcome) return;
+  if (!outcome) {
+    if (table === "model_freshness" || table === "data_source_finding") return;
+    await sql`update ${sql.table(table)} set alert = ${JSON.stringify(NOT_ASKED)}::jsonb where id = ${id} and alert is null`.execute(
+      kernel.db,
+    );
+    return;
+  }
   // A worker may have delivered already; what it said stands.
   await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id}`.execute(
     kernel.db,
@@ -275,6 +291,7 @@ async function alert(
   if (wanted.script) {
     try {
       const handler = await mutate(kernel.db, { principal: SYSTEM }, async (trx, audit) => {
+        await oneTeller(trx, failure.id);
         const started = await startRun(kernel, trx, {
           tenantId: failure.tenantId,
           workspaceId: failure.workspaceId,
@@ -284,6 +301,7 @@ async function alert(
           startedBy: { type: "system", id: null },
           idempotencyKey: `alert:${failure.id}`,
         });
+        if (!started.created) throw new AlreadyStarted(started.run.id);
         await audit({
           action: "run.alert_started",
           targetType: "run",
@@ -296,7 +314,8 @@ async function alert(
       });
       outcome.handlerRunId = handler.id;
     } catch (error) {
-      outcome.handlerError = (error as Error).message;
+      if (error instanceof AlreadyStarted) outcome.handlerRunId = error.runId;
+      else outcome.handlerError = (error as Error).message;
     }
   }
 
@@ -309,14 +328,15 @@ async function alert(
       });
       if (!connection)
         throw new Error(`The connection "${wanted.notify}" is not set up in this workspace.`);
-      await queueTask(kernel.db, {
+      const subject = `${table}:${failure.id}`;
+      const task: Parameters<typeof queueTask>[1] = {
         tenantId: failure.tenantId,
         workspaceId: failure.workspaceId,
         // The run's own pool; a flow has none, so where a script that uses the connection runs.
         pool:
           failure.pool ?? (await poolOfConnection(kernel.db, failure.workspaceId, wanted.notify)),
         kind: "deliver",
-        subject: `${table}:${failure.id}`,
+        subject,
         request: {
           connection: wanted.notify,
           payload: {
@@ -324,6 +344,17 @@ async function alert(
             run: { ...summary, workspace: workspace.slug },
           },
         },
+      };
+      await kernel.db.transaction().execute(async (trx) => {
+        await oneTeller(trx, failure.id);
+        const queued = await trx
+          .selectFrom("task")
+          .select("id")
+          .where("tenant_id", "=", failure.tenantId)
+          .where("kind", "=", "deliver")
+          .where("subject", "=", subject)
+          .executeTakeFirst();
+        if (!queued) await queueTask(trx, task);
       });
       // Said once a worker has posted it.
       outcome.notified = null;
@@ -366,7 +397,17 @@ async function gate(
       limit 1
     `.execute(trx);
     const previous = last.rows[0];
-    if (previous?.recent) {
+    // Begun by a replica that stopped, or by one that is slow: it was let through then.
+    const own = await sql<{ alert: Record<string, unknown> | null }>`
+      select alert from ${sql.table(table)} where id = ${failure.id}
+    `.execute(trx);
+    const had = own.rows[0]?.alert;
+    if (had?.suppressed) return { suppressed: true as const, sameAs: String(had.sameAs) };
+    if (!had?.alertedAt && previous?.recent) {
+      const counted = JSON.stringify({ suppressed: true, sameAs: previous.id });
+      await sql`
+        update ${sql.table(table)} set alert = ${counted}::jsonb where id = ${failure.id}
+      `.execute(trx);
       await sql`
         update ${sql.table(table)} set alert = alert || jsonb_build_object(
           'repeats', coalesce((alert->>'repeats')::int, 0) + 1,
@@ -378,7 +419,7 @@ async function gate(
     // This one is the alert now; a failure that comes while it is being sent is counted on it.
     await sql`
       update ${sql.table(table)}
-      set alert = coalesce(alert, '{}'::jsonb) || jsonb_build_object('alertedAt', ${new Date().toISOString()}::text)
+      set alert = jsonb_build_object('alertedAt', ${new Date().toISOString()}::text) || coalesce(alert, '{}'::jsonb)
       where id = ${failure.id}
     `.execute(trx);
     return { suppressed: false as const, missed: Number(previous?.alert.repeats ?? 0) };
