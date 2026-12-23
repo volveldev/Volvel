@@ -872,6 +872,32 @@ describe("the inspector of a flow's steps", () => {
       expect(names()).toEqual(["one", ""]);
       expect(screen.getByRole("button", { name: /^1 problem to fix/ })).toBeTruthy();
     });
+
+    test("stays beside a value of the wrong kind, through a rename, an undo and the way back", async () => {
+      const values = { total: 5, one: "1", two: "2" } as unknown as Record<string, string>;
+      await openAt(
+        { ...flow, nodes: { start: manual, calc: { type: "set", values } } },
+        "calc",
+        /Later steps read these as/,
+      );
+      type(2, "one");
+      // Saved in between: two changes within a second are one step to undo.
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ total: 5, one: "1", two: "2" });
+      type(0, "sum");
+      expect(names()).toEqual(["sum", "one", "one"]);
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ sum: 5, one: "1", two: "2" });
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(names()).toEqual(["total", "one", "one"]));
+      fireEvent.click(screen.getByRole("button", { name: /^Close/ }));
+      await waitFor(() => expect(screen.queryAllByLabelText("Name")).toHaveLength(0));
+      fireEvent.click(await screen.findByText("calc"));
+      await waitFor(() => expect(names()).toEqual(["total", "one", "one"]));
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ total: 5, one: "1", two: "2" });
+      // The wrong value goes, and the refused name is still asked for.
+      fireEvent.click(screen.getByRole("button", { name: /^Remove the value of/ }));
+      await waitFor(() => expect(names()).toEqual(["one", "one"]));
+      expect((await lastSaved()).nodes.calc?.values).toEqual({ one: "1", two: "2" });
+    });
   });
 
   test("For each: Items must give a list, and a number is marked; keep going says the list holds errors (#156)", async () => {

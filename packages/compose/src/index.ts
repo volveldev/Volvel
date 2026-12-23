@@ -11,6 +11,7 @@ import {
   entryFor,
   type FlowBody,
   flowReferences,
+  flowToRead,
   formatFor,
   keyOf,
   MAX_SOURCE_LENGTH,
@@ -375,7 +376,8 @@ export function coreNodesFor(manifests: readonly BundleManifest[]): BundleManife
     if (manifest.kind !== "flow") continue;
     const body = manifest.body as unknown as FlowBody;
     if (typeof body?.nodes !== "object" || body.nodes === null) continue;
-    for (const reference of flowReferences(body)) {
+    // A flow of the wrong shape is refused by the checks that come after, which name its faults.
+    for (const reference of flowReferences(flowToRead(body))) {
       if (reference.kind === "script" && reference.target.startsWith(CORE_PREFIX)) {
         used.add(reference.target);
       }

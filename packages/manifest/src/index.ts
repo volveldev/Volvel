@@ -186,6 +186,17 @@ export {
   type SourceRange,
 } from "./flow-check.js";
 export {
+  changeStep,
+  dropOddValue,
+  flowToRead,
+  type OddValue,
+  oddPlace,
+  oddValues,
+  putStepBack,
+  setStepAside,
+  setStepsAside,
+} from "./flow-odd.js";
+export {
   childFlowProblems,
   type DetailRow,
   detailProblems,
