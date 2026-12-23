@@ -3251,12 +3251,11 @@ export function FlowEditor({
           ) : null}
           {layoutHidden ? (
             <Notice tone="attention">
-              You do not have permission to read this flow&apos;s page. The steps are shown where
-              the deployed flow places them, and the positions on its page can be newer.{" "}
+              The steps can have newer positions on this flow&apos;s page than here.{" "}
               {mayWrite
-                ? "If you add or move a step and deploy the flow, your positions replace the newer ones. "
+                ? "If you add or move a step and deploy, the newer positions are replaced. "
                 : null}
-              To see the newest positions, ask a tenant admin for permission to read flows.
+              To see them, ask a tenant admin for permission to read flows.
             </Notice>
           ) : null}
           {draft.clashed ? (

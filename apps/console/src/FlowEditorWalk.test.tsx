@@ -193,7 +193,7 @@ describe("the flow editor, as a person uses it", () => {
     flowStatus = 403;
     openArranged();
     expect(await placed()).toContain("translate(10px");
-    await screen.findByText(/You do not have permission to read this flow's page/);
+    await screen.findByText(/ask a tenant admin for permission to read flows/);
   });
 
   test("a renamed flow opened by its old path has the positions it was arranged in", async () => {
