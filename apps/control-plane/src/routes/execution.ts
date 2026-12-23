@@ -58,6 +58,7 @@ import {
   previewPromotion,
   promote,
   promotionOf,
+  standingToDeploy,
 } from "../kernel/execution/promote.js";
 import {
   countRuns,
@@ -95,7 +96,7 @@ import {
 } from "../kernel/execution/workers.js";
 import { awaitResponse } from "../kernel/flows/engine.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
-import { pushRelease } from "../kernel/git.js";
+import { markingAhead, pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, guestLimit, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { METRICS, metricHeader } from "../kernel/metric-list.js";
@@ -839,16 +840,20 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           { tenantId: workspace.tenantId, workspaceId: workspace.id },
           body.bundleId,
         );
-        const result = await ctx.mutate(async (trx, audit) =>
-          deployBundle(
+        const result = await ctx.mutate(async (trx, audit) => {
+          // A bundle that says nothing about console-managed resources keeps the workspace's.
+          const kept = await keepConsoleManaged(
             kernel,
             trx,
             audit,
             workspace,
             ctx.principal,
-            // A bundle that says nothing about console-managed resources keeps the workspace's.
-            await keepConsoleManaged(kernel, trx, audit, workspace, ctx.principal, body.bundleId),
-            {
+            body.bundleId,
+          );
+          const standing = await standingToDeploy(kernel, trx, workspace.id, body.bundleId, kept);
+          return markingAhead(trx, workspace.id, () =>
+            deployBundle(kernel, trx, audit, workspace, ctx.principal, kept, {
+              standing,
               ...(body.message ? { message: body.message } : {}),
               ...(body.settleDrafts ? { settle: body.settleDrafts } : {}),
               ...(body.allowDelete ? { allowDelete: body.allowDelete } : {}),
@@ -856,9 +861,9 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 force: body.force === true,
                 ...(body.allowMove ? { allowMove: body.allowMove } : {}),
               },
-            },
-          ),
-        );
+            }),
+          );
+        });
         await publishPlatformEvent(kernel, {
           tenantId: workspace.tenantId,
           workspaceId: workspace.id,

@@ -151,5 +151,6 @@
   "0150_worker_kinds.sql": "8d922bf1d2de0dca41c7a875c712b53fcf2be8aa905788c7ae5890634f33d285",
   "0151_model_run_table_marks.sql": "0b31daca13f0453a1388990d7cbfdde7f23e1055a1624953d567a35258fad0b5",
   "0152_run_key_of_resource.sql": "1d4c13f9190804fadeab08bc919a81c831763c372df4f4285be2fe55e48e6907",
-  "0153_object_removal.sql": "9d72bd8595ccc48754e1b809fbd0d720461f900f533b4a681f6bc258f01a55cd"
+  "0153_object_removal.sql": "9d72bd8595ccc48754e1b809fbd0d720461f900f533b4a681f6bc258f01a55cd",
+  "0154_bundle_console_changes.sql": "3b50e99ff7e3cb4e214ab59bb159f55e23fce17b302e1cc95a44f89fd91bade8"
 }

@@ -43,7 +43,7 @@ By the end the workspace runs an earlier version of its code. A rollback is a de
 
 - **Resources made in the console.** A rollback puts code back. Tables, flows and other resources made in the console keep their current state. To make the instance hold the console's resources as they are, it makes a new version that holds the earlier code with them. The command then names that new number: `runs what version 3 had, as version 5`. When no console resource differs, it says `runs version 3 again`.
 - **Data.** Rows, runs and history are not touched.
-- **What differs between the versions.** A resource the earlier version had and the current one dropped is created again, and one only the current version has is deleted. The command lists them as a deploy does: going back from a version that added a variable shows `deleted  variable   greeting`. A table the earlier version lacks is retired, and the command says `Table notes retired. Its rows are kept.` The command has no `--allow-delete`.
+- **What differs between the versions.** A resource the earlier version had and the current one dropped is created again, and one only the current version has is deleted. The command lists them as a deploy does: going back from a version that added a variable shows `deleted  variable   greeting`. A table the earlier version lacks is retired, and the command says `Table notes retired. Its rows are kept.` When a rollback would delete something that holds history or data and create something of the same kind, it is refused. Allow it by name with `--allow-delete <path>`, as for a deploy.
 - **How far back.** The instance lists the newest 100 versions of a workspace. An older one cannot be named: the command says `has no version N among its newest 100` and lists the ten newest numbers, ending `and older ones`.
 
 ## The result
@@ -55,5 +55,6 @@ By the end the workspace runs an earlier version of its code. A rollback is a de
 - **`Version 1 is the one cli-dev runs now. Nothing was changed.`** The version is the active one. The exit code is 1.
 - **`cli-dev has no version 9 among its newest 2. It has 2, 1.`** There is no such version, or it is older than the newest 100. The message lists up to the 10 newest numbers.
 - **`Say which version to go back to: volvel rollback <version> --tenant <slug> --workspace <slug>.`** The version was left out or is not a whole number.
+- **`The console changed or made resources that this deploy would overwrite or remove.`** A rollback is a deploy, and goes through the same check. Run `volvel pull` to keep the console's changes in the repository. To overwrite them, roll back again with `--force`: that is written to the audit log. See [Keep the console and the repository in step](keep-in-step).
 - **A bundle of a core this instance no longer runs.** The instance runs an upgraded core and the version was built for one it does not support: see [Versions](../../reference/command-line/versions).
 - **A refusal about bindings, in a production workspace.** The earlier version needs a connection or secret that is not set up there now. Set it up, then roll back again. A dev workspace takes the rollback and warns.
