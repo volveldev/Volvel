@@ -969,7 +969,7 @@ function EditLocation({ row, onDone }: { row: Location; onDone: () => void }) {
             {
               name: "connectionString",
               label: "New connection string",
-              type: "password",
+              type: "secret",
               required: false,
               placeholder: "postgres://user:password@host:5432/database",
               hint: "Leave it empty to keep the address. Stored encrypted, and never shown again.",
@@ -1082,7 +1082,7 @@ export function DatabaseLocations() {
           {
             name: "connectionString",
             label: "Connection string",
-            type: "password",
+            type: "secret",
             placeholder: "postgres://user:password@host:5432/database",
             hint: "Stored encrypted, and never shown again.",
           },
