@@ -21,7 +21,7 @@ import {
   standsIn,
   type Target,
 } from "./authorize.js";
-import { forbidden, forbiddenBecause, HttpError, notFound, unauthenticated } from "./errors.js";
+import { forbidden, forbiddenBecause, notFound, unauthenticated } from "./errors.js";
 import type { WorkerScope } from "./execution/runs.js";
 import { resolveWorker } from "./execution/workers.js";
 import type { Kernel } from "./kernel.js";
@@ -226,15 +226,7 @@ export class RequestContext {
   #refusal(decision: Decision, permission: string) {
     if (this.principal.type === "anonymous") return unauthenticated();
     if (!decision.related) return notFound("The tenant");
-    // Said to the member themselves: another role would change nothing until they are resumed.
-    if (decision.suspended) {
-      return new HttpError(
-        403,
-        "membership_suspended",
-        "You are suspended in this tenant, so your roles here do not count. Ask an administrator of the tenant to resume you.",
-      );
-    }
-    return forbidden(permission);
+    return forbidden(permission, decision.suspended);
   }
 
   /** Keeps a permission that let the request in, when a write asks it again. */
