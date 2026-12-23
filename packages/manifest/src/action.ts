@@ -22,6 +22,7 @@ import {
   SERVER_STEPS,
   type Step,
 } from "@volvel/widgets/action";
+import { isIsoTime } from "./times.js";
 
 export * from "@volvel/widgets/action";
 export * from "./placeholders.js";
@@ -428,14 +429,26 @@ export function conditionFields(
 }
 
 /**
+ * Two times as numbers, when both are times with their zone. One moment is written in several ways:
+ * a widget reads `…+00:00` where a row has `….000Z`, and a rule may name another zone. They are
+ * compared by the millisecond, as the rows API's filters are: a row's time reaches the server's
+ * check in milliseconds, so a finer comparison in the browser would not agree with it.
+ */
+const moments = (value: unknown, wanted: unknown): [number, number] | undefined =>
+  isIsoTime(value) && isIsoTime(wanted) ? [Date.parse(value), Date.parse(wanted)] : undefined;
+
+/** Whether a value is this one: the same moment, or else the same text. */
+function isSame(value: unknown, wanted: unknown): boolean {
+  const times = moments(value, wanted);
+  return times ? times[0] === times[1] : String(value) === String(wanted);
+}
+
+/**
  * `is` and `is not` take one value, or several as an array, read as "any of" and "none of".
- * An empty list matches nothing.
+ * An empty list matches nothing. A list among the several is one value: it is not opened.
  */
 function isAmong(value: unknown, wanted: unknown): boolean {
-  const text = String(value);
-  return Array.isArray(wanted)
-    ? wanted.some((one) => String(one) === text)
-    : text === String(wanted);
+  return Array.isArray(wanted) ? wanted.some((one) => isSame(value, one)) : isSame(value, wanted);
 }
 
 export interface ActingUser {
@@ -491,7 +504,9 @@ export function conditionsHold(
         const a = typeof value === "number" ? value : Number(value);
         const b = Number(one.value);
         const comparable = Number.isFinite(a) && Number.isFinite(b);
-        const [x, y] = comparable ? [a, b] : [String(value), String(one.value)];
+        const [x, y] = comparable
+          ? [a, b]
+          : (moments(value, one.value) ?? [String(value), String(one.value)]);
         if (one.test === "gt") return x > y;
         if (one.test === "gte") return x >= y;
         if (one.test === "lt") return x < y;
