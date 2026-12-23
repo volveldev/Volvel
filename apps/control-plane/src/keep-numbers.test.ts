@@ -52,11 +52,23 @@ describe("a stored number is put back where only it can be meant", () => {
     ],
     // biome-ignore lint/suspicious/noExplicitAny: a script's value has any shape.
   ] as [string, string, (value: any) => unknown, string][])("%s", (_, stored, change, text) => {
-    expect(written(stored, change)).toEqual({ text, rounded: [] });
+    const { kept, ...rest } = written(stored, change);
+    expect(rest).toEqual({ text, rounded: [] });
+    expect(kept.length).toBeGreaterThan(0);
+  });
+
+  // A decision: which of the two was meant cannot be seen, and a lost ID is worse than this.
+  test("also when the rounded number itself was meant; after the value was empty, it is stored", () => {
+    expect(written(`{"id":${A}}`, () => ({ id: Number(READ) })).text).toBe(`{"id":${A}}`);
+    expect(keepNumbers(`{"id":${READ}}`, null).text).toBe(`{"id":${READ}}`);
   });
 
   test("the value is the number itself", () => {
-    expect(keepNumbers(READ, readJsonValue(A))).toEqual({ text: A, rounded: [] });
+    expect(keepNumbers(READ, readJsonValue(A))).toEqual({
+      text: A,
+      kept: [{ path: "", number: A }],
+      rounded: [],
+    });
   });
 });
 
@@ -80,6 +92,7 @@ describe("where another could be meant, the number stays rounded and is told of"
     expect(keepNumbers(`{"id":${READ}}`, undefined).rounded).toHaveLength(1);
     expect(keepNumbers('{"id":5,"at":0.1}', undefined)).toEqual({
       text: '{"id":5,"at":0.1}',
+      kept: [],
       rounded: [],
     });
   });
@@ -88,6 +101,7 @@ describe("where another could be meant, the number stays rounded and is told of"
 test("text copied from a row is right as it is", () => {
   expect(keepNumbers(`{"id":${A}}`, readJson(`{"id":${B}}`))).toEqual({
     text: `{"id":${A}}`,
+    kept: [],
     rounded: [],
   });
 });

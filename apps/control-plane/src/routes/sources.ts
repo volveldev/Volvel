@@ -6,7 +6,7 @@ import type { SourceConnectorName } from "@volvel/manifest";
 import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { MAX_CERTIFICATE_BYTES } from "../kernel/data/entra.js";
-import { keepBodies, refuseRounded, sayRounded } from "../kernel/data/exact-json.js";
+import { keepBodies, keptNumbers, refuseRounded, sayRounded } from "../kernel/data/exact-json.js";
 import {
   MAX_FILE_BYTES,
   mayReadFile,
@@ -763,13 +763,15 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // like, never "file", and the files Volvel stores are named only by a workspace table's
         // file column. A source's own file reference is plain text to Volvel, not a file it keeps.
         await refuseWriteThroughWorkers(db, { tenantId: params.t, workspaceId: params.w }, path);
+        const numbers = keptNumbers();
         const row = await onSource(params, path, async (source) => {
           const target = await sourceTable(source.db, source.schema, path, params.table);
           refuseRounded(raw, target, false);
-          return updateRow(source.db, target, params.key, body);
+          return updateRow(source.db, target, params.key, body, numbers.onNumbers);
         });
         ctx.mutated = true;
         sayRounded(reply, row);
+        numbers.say(reply);
         return row;
       },
     );

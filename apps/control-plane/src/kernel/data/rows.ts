@@ -21,7 +21,7 @@ import {
 } from "./dialect.js";
 import { postgresDialect } from "./dialects/postgres.js";
 import { ExactJson, keepBare } from "./exact-json.js";
-import { keepNumbers, type OnRounded } from "./keep-numbers.js";
+import { keepNumbers, type OnNumbers } from "./keep-numbers.js";
 import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
@@ -1331,6 +1331,7 @@ export async function insertRows(
   target: RowTarget,
   inputs: unknown[],
   scope: DataScope,
+  onNumbers?: OnNumbers,
 ): Promise<Row[]> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1353,6 +1354,16 @@ export async function insertRows(
   if (owner && scope.principalId)
     for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
   const written = await naming(target, () => writer.insert(db, target, rows));
+  if (onNumbers) {
+    for (const values of rows) {
+      for (const [meta, value] of values) {
+        if (meta.type !== "json" || typeof value !== "string") continue;
+        // A new row has nothing stored to put back.
+        const numbers = keepNumbers(value, undefined);
+        if (numbers.rounded.length > 0) onNumbers(meta.name, numbers);
+      }
+    }
+  }
   return written.map((row) => shape(target, row));
 }
 
@@ -1361,7 +1372,7 @@ export async function updateRow(
   target: RowTarget,
   id: string,
   patch: unknown,
-  onRounded?: OnRounded,
+  onNumbers?: OnNumbers,
 ): Promise<Row> {
   refuseDerived(target);
   const writer = writerOf(target);
@@ -1388,7 +1399,7 @@ export async function updateRow(
       for (const [meta, text] of json) {
         const kept = keepNumbers(text as string, stored?.[meta.name]);
         values.set(meta, kept.text);
-        if (kept.rounded.length > 0) onRounded?.(meta.name, kept.rounded);
+        if (kept.kept.length > 0 || kept.rounded.length > 0) onNumbers?.(meta.name, kept);
       }
     }
     return writer.update(held, target, key, values);

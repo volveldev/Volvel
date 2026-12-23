@@ -14,8 +14,16 @@ import {
  * is put back where what is written can only have come from it.
  */
 
-/** Told of the numbers of a column that were stored, and that may not be what was read. */
-export type OnRounded = (column: string, numbers: readonly RoundedNumber[]) => void;
+/** What became of the long numbers in one JSON value that is written. */
+export interface WrittenNumbers {
+  /** Stored before, and put back in place of what they round to. */
+  kept: RoundedNumber[];
+  /** Stored as they came, and maybe not what was read. */
+  rounded: RoundedNumber[];
+}
+
+/** Told of a column's long numbers, when its JSON has some. */
+export type OnNumbers = (column: string, numbers: WrittenNumbers) => void;
 
 /** A whole number past which a double skips some: one that is written was likely rounded. */
 const skips = (value: number) => Number.isInteger(value) && !Number.isSafeInteger(value);
@@ -87,13 +95,10 @@ function spotsIn(value: unknown, stored: unknown, held: ReadonlySet<number>): Sp
  * at its own place only, and in a list only when that list is as it was. An item that moved would
  * otherwise get the exact number of another, which is worse than a rounded one.
  */
-export function keepNumbers(
-  text: string,
-  stored: unknown,
-): { text: string; rounded: RoundedNumber[] } {
+export function keepNumbers(text: string, stored: unknown): WrittenNumbers & { text: string } {
   const next = readJson(text);
   // Text that has long numbers itself was copied from a row (`exactText`), and is right.
-  if (isChanged(next)) return { text, rounded: [] };
+  if (isChanged(next)) return { text, kept: [], rounded: [] };
   const { numbers, more } = foundIn(stored);
   /** By what they round to: the stored numbers, each by its path, and how often there is one. */
   const held = new Map<number, Map<string, string>>();
@@ -102,7 +107,7 @@ export function keepNumbers(
     held.set(value, (held.get(value) ?? new Map()).set(path, number));
   }
   const spots = spotsIn(next, stored, new Set(held.keys()));
-  if (spots.length === 0) return { text, rounded: [] };
+  if (spots.length === 0) return { text, kept: [], rounded: [] };
   const times = new Map<unknown, number>();
   for (const { value } of spots) times.set(value, (times.get(value) ?? 0) + 1);
   const sure = new Map<unknown, string | undefined>();
@@ -127,5 +132,5 @@ export function keepNumbers(
     if (number !== undefined && (path !== "" || !spot.above)) kept.push({ path, number });
     else if (rounded.length < TOLD.numbers) rounded.push({ path, number: String(spot.value) });
   }
-  return { text: kept.length > 0 ? jsonWith(next, kept) : text, rounded };
+  return { text: kept.length > 0 ? jsonWith(next, kept) : text, kept, rounded };
 }

@@ -52,6 +52,24 @@ This page is the same for a script written in the console, whose function is `ex
 | `aggregate(options?)` | Counts, sums, averages, least and most, over the rows or over groups. `group` up to 3 columns (a date can be gathered with `created_at:month`, `day`, `week` or `year`), `measures` up to 5 (`count`, `count:column`, `sum:column`, `avg:column`, `min:column`, `max:column`), `filter`, `sort`, and `limit` (default 200, at most 1,000). Gives `{ items, truncated }`. |
 | `as(principalId)` | The same table as one person sees it: its row rules apply as they would to that person. Use `ctx.table(orders).as(ctx.run.startedBy.id)` in a script started from an app. |
 
+#### Long numbers in a `json` column
+
+A script holds a number as JavaScript does, with about 15 digits. A longer number, such as the ID `1234567890123456789`, comes to the script rounded, as `1234567890123456800`. When the script writes that JSON back, Volvel repairs what it can:
+
+- When a script or a flow changes a row, Volvel keeps a long number of the stored JSON where the new JSON has what it rounds to.
+- If two long numbers of that JSON round to the same number, or the new JSON has it more often than the row did, Volvel keeps them only where the list around them did not change. The others stay rounded.
+
+The run's log says it once for each column, with the path of the number: that a long number was kept, or that a number can be rounded. The API does the same when a program changes a row. Its answer names the numbers that it kept in the header `volvel-kept`.
+
+To store exactly the rounded number where the row has the long one, make the column empty first:
+
+```ts
+await ctx.table("orders").update(id, { extra: null });
+await ctx.table("orders").update(id, { extra: { id: 1234567890123456800 } });
+```
+
+To keep each digit of a new number, write it as text: `"1234567890123456789"`.
+
 ### A source reached only through workers
 
 A data source whose connection in the workspace says it is reached by **workers only** (a database on a client's network) is read through a worker of its pool, whatever pool the script runs on. The script's own process is never given the source's password. The same calls work, with these differences:
