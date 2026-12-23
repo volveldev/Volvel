@@ -1376,9 +1376,9 @@ async function suspectedRenames(
 
 /**
  * Removes the workspace's drafts that a deploy made true: one whose files are
- * the files of what is now deployed at its path, and a removal whose path is
- * no longer there. Compared as the files the repository would hold, so how a
- * draft keeps its code does not matter. A deploy from the CLI or from Git of
+ * the files of what is now deployed at its path, and a removal of a resource
+ * that is no longer there. Compared as the files the repository would hold, so
+ * how a draft keeps its code does not matter. A deploy from the CLI or from Git of
  * what was pulled from the console leaves nothing behind on the Changes screen.
  */
 export async function settleDrafts(
@@ -1389,7 +1389,7 @@ export async function settleDrafts(
 ): Promise<string[]> {
   const drafts = await trx
     .selectFrom("resource_draft")
-    .select(["path", "key", "kind", "schema_version", "body", "deleted", "revision"])
+    .select(["path", "key", "kind", "title", "schema_version", "body", "deleted", "revision"])
     .where("workspace_id", "=", workspaceId)
     .execute();
   if (drafts.length === 0) return [];
@@ -1398,14 +1398,37 @@ export async function settleDrafts(
       .filter((manifest) => manifest.ownership === "ui")
       .map((manifest) => [manifest.path, manifest]),
   );
-  const filesOf = (manifest: BundleManifest) =>
-    JSON.stringify(renderResourceFiles([manifest], platformKinds));
+  // What is there now, and not what the bundle has: a resource can be written straight to the
+  // workspace, and no bundle has that one (#1075).
+  const present = await trx
+    .selectFrom("resource")
+    .select(["key", "path"])
+    .where("workspace_id", "=", workspaceId)
+    .execute();
+  const keys = new Set(present.map((row) => row.key));
+  const keyAt = new Map(present.map((row) => [row.path, row.key]));
+  // An app, an interface and a form have their title in their body, which is not said twice.
+  const filesOf = ({ title, ...manifest }: BundleManifest) =>
+    JSON.stringify(
+      renderResourceFiles(
+        [
+          title && title !== (manifest.body as { title?: unknown }).title
+            ? { ...manifest, title }
+            : manifest,
+        ],
+        platformKinds,
+      ),
+    );
   const taken = new Map(carried.map((one) => [one.path, one.revision]));
   const settled = drafts.filter((draft) => {
     if (taken.get(draft.path) === draft.revision) return true;
     const there = deployed.get(draft.path);
-    if (draft.deleted) return !manifests.some((manifest) => manifest.path === draft.path);
+    if (draft.deleted) return !keys.has(draft.key);
     if (!there || there.kind !== draft.kind) return false;
+    // The draft can be a rename of another resource to this path. The key is asked of the resource,
+    // because a file need not say it: a page that was renamed says none, and is still the same one.
+    const key = keyAt.get(draft.path);
+    if (key !== undefined && key !== draft.key) return false;
     return (
       filesOf(there) ===
       filesOf({
@@ -1414,6 +1437,9 @@ export async function settleDrafts(
         path: draft.path,
         ownership: "ui",
         body: draft.body as Record<string, unknown>,
+        ...(there.key !== undefined ? { key: there.key } : {}),
+        // Null says nothing of the title, and "" takes it away (#1084).
+        ...((draft.title ?? there.title) ? { title: draft.title ?? there.title } : {}),
       })
     );
   });

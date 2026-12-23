@@ -657,6 +657,8 @@ export const INSTANCE_TABLES = [
   "instance_secret",
   // Rate-limit counters, keyed by route and caller, shared by every replica.
   "rate_limit",
+  // Files to remove from the file storage, by their keys. The rows that named them are gone.
+  "object_removal",
   // In the platform database these hold every shared tenant's catalog. They are
   // handled with the tables they describe, which may be in another database.
   "data_table",

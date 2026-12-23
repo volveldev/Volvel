@@ -31,6 +31,8 @@ let holdDeploy: boolean;
 let letDeployGo: () => void;
 /** How the answer of a deploy that went through is lost on its way. */
 let loseAnswer: "network" | "proxy" | undefined;
+/** Set to have the server go on with a deploy after a proxy gave up on it, until it is called. */
+let finishLater: (() => void) | undefined | "wanted";
 /** Set to have every read of the draft fail, as when the connection is gone. */
 let offline: boolean;
 /** Set to hold each read of the draft until it is let go. */
@@ -47,6 +49,7 @@ beforeEach(() => {
   holdDeploy = false;
   letDeployGo = () => {};
   loseAnswer = undefined;
+  finishLater = undefined;
   offline = false;
   holdReads = undefined;
   duringPreview = () => {};
@@ -105,6 +108,14 @@ beforeEach(() => {
     if (at === `${api}/changes/preview`) {
       duringPreview();
       return Response.json({ possible: true, refusal: null });
+    }
+    if (at === `${api}/changes/deploy` && finishLater === "wanted") {
+      deploys.push(draft?.body as Body);
+      finishLater = () => {
+        deployed = draft?.body;
+        draft = undefined;
+      };
+      return new Response("<h1>504 Gateway Time-out</h1>", { status: 504 });
     }
     if (at === `${api}/changes/deploy`) {
       deployed = draft?.body;
@@ -482,12 +493,131 @@ test("a flow whose draft another tab deployed can be loaded again and changed", 
   draft = undefined;
   await flow.type("mine");
   fireEvent.click(
-    await screen.findByRole("button", { name: "Load their version" }, { timeout: 6000 }),
+    await screen.findByRole("button", { name: "Load what is deployed" }, { timeout: 6000 }),
   );
-  await answer("Load theirs");
+  await answer("Load it");
   await waitFor(() => expect(flow.shown()).toBe("deployed there"));
   noClash();
   await flow.type("mine again");
   await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
   expect(puts[0]?.description).toBe("mine again");
 }, 20_000);
+
+describe.each(["script", "flow", "schedule", "model", "app"])(
+  "a deploy of the %s editor that ends after its answer was lost (#1265)",
+  (name) => {
+    const editor = editors.find((one) => one.name === name) as Editor;
+    /** The deploy is asked for, a proxy gives up on it, and the draft is still there. */
+    const giveUp = async () => {
+      kind = editor.kind;
+      draft = { revision: 3, body: editor.body };
+      show(editor.ui);
+      finishLater = "wanted";
+      await editor.deploy();
+      await waitFor(() => expect(typeof finishLater).toBe("function"));
+      await settle(100);
+      return () => typeof finishLater === "function" && finishLater();
+    };
+
+    test("is this person's own: the next change is a new draft", async () => {
+      const finish = await giveUp();
+      finish();
+      await editor.type("typed since");
+      await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
+      expect(editor.saved(puts[0] as Body)).toBe("typed since");
+      expect(refused).toBe(1);
+      await screen.findByText(/^(Deployed orders\/thing|Published)\./);
+      noClash();
+    }, 20_000);
+
+    test("and took a change saved in between, is this person's own too", async () => {
+      const finish = await giveUp();
+      await editor.type("saved in between");
+      await waitFor(() => expect(puts).toHaveLength(1), { timeout: 6000 });
+      finish();
+      await editor.type("typed since");
+      await waitFor(() => expect(puts).toHaveLength(2), { timeout: 6000 });
+      expect(editor.saved(deployed as Body)).toBe("saved in between");
+      expect(editor.saved(puts[1] as Body)).toBe("typed since");
+      noClash();
+    }, 20_000);
+
+    test("is someone else's when something else is deployed: the notice stays", async () => {
+      await giveUp();
+      deployed = { ...editor.body, description: "theirs" };
+      draft = undefined;
+      await editor.type("mine");
+      expect(
+        await screen.findByRole("button", { name: "Load what is deployed" }, { timeout: 6000 }),
+      ).toBeTruthy();
+      expect(puts).toHaveLength(0);
+    }, 20_000);
+
+    test("says nothing of someone else's draft: the notice stays", async () => {
+      await giveUp();
+      draft = { revision: 9, body: { ...editor.body, description: "theirs" } };
+      await editor.type("mine");
+      expect(
+        await screen.findByRole("button", { name: "Load their version" }, { timeout: 6000 }),
+      ).toBeTruthy();
+      expect(puts).toHaveLength(0);
+    }, 20_000);
+  },
+);
+
+test.each(["app", "query"])(
+  "the %s editor keeps what is on the screen when their draft cannot be read (#1222)",
+  async (name) => {
+    const editor = [...editors, query].find((one) => one.name === name) as Editor;
+    kind = editor.kind;
+    deployed = { ...editor.body, title: "What is deployed", sql: "select 'deployed'" };
+    draft = { revision: 3, body: editor.body };
+    if (name === "query") history.replaceState(null, "", `/?query=${path}`);
+    show(editor.ui);
+    if (name === "query") await waitFor(() => expect(editor.shown()).toBe("select 1"));
+    else await screen.findByRole("button", { name: "Rename the app" });
+    draft = { revision: 4, body: { ...editor.body, title: "Theirs", sql: "select 'theirs'" } };
+    await editor.type("mine");
+    if (name === "query") {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: /^Save query/ }));
+    }
+    const take = await screen.findByRole(
+      "button",
+      { name: "Load their version" },
+      { timeout: 6000 },
+    );
+    offline = true;
+    fireEvent.click(take);
+    await answer("Load theirs");
+    expect(await screen.findByText(/Failed to fetch|could not be reached/i)).toBeTruthy();
+    await settle(100);
+    expect(editor.shown()).toContain("mine");
+    expect(editor.shown()).not.toContain("deployed'");
+    // The notice is still there, and the next try loads theirs.
+    offline = false;
+    fireEvent.click(await screen.findByRole("button", { name: "Load their version" }));
+    await answer("Load theirs");
+    await waitFor(() => expect(editor.shown()).toMatch(/theirs/i));
+    noClash();
+  },
+  20_000,
+);
+
+test.each(["script", "flow", "schedule"])(
+  "the %s editor that could not read what it opens offers Try again",
+  async (name) => {
+    const editor = editors.find((one) => one.name === name) as Editor;
+    kind = editor.kind;
+    draft = { revision: 3, body: editor.body };
+    offline = true;
+    show(editor.ui);
+    await screen.findByText(new RegExp(`^Could not load this ${name}`));
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await editor.type("typed");
+    expect(screen.queryByText(/Could not load/)).toBeNull();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  },
+  20_000,
+);

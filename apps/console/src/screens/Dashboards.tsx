@@ -27,7 +27,8 @@ import { useHelpTopic } from "../help/store.ts";
 import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { isDraftClash, putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
+import { putDraft, readDeployed, readDraft } from "../kit/draftApi.ts";
+import { useDraftSave } from "../kit/draftSave.ts";
 import { useEvery } from "../kit/every.ts";
 import { useFolders } from "../kit/FolderTable.tsx";
 import { useHistory } from "../kit/history.ts";
@@ -37,13 +38,14 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
+import { useSaveRetries } from "../kit/saveRetries.ts";
 import { DraftMark, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { useBleedWhile } from "../kit/workbench.ts";
 import { Page } from "../ListScreen.tsx";
 import { columnsPreferences } from "../prefs.ts";
-import { Link, navigate, useUrlParam } from "../router.tsx";
+import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useViewer } from "../viewer.ts";
 import { pageClient } from "./builder/client.ts";
 import { NAME_MAX } from "./builder/names.ts";
@@ -155,6 +157,23 @@ const audienceOf = (row: Summary) =>
     : (row.sharedWith ?? []).length > 0
       ? (row.sharedWith ?? []).map((group) => group.name).join(", ")
       : "only you";
+
+/**
+ * What a save of a member's own dashboard sends: only what differs from what the server has, so
+ * that a share does not write the widgets again.
+ */
+function changesOf(next: Dashboard, stored: Dashboard | undefined) {
+  const groups = (of: Dashboard | undefined) => (of?.sharedWith ?? []).map((group) => group.id);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const changes = {
+    ...(next.title === stored?.title ? {} : { title: next.title }),
+    ...(next.shared === stored?.shared ? {} : { shared: next.shared }),
+    ...(same(groups(next), groups(stored)) ? {} : { sharedWith: groups(next) }),
+  };
+  return Object.keys(changes).length > 0 && same(next.body, stored?.body)
+    ? changes
+    : { ...changes, body: next.body };
+}
 
 /** Asks, then makes a dashboard this member's. Its spinner turns until the server has answered. */
 function TakeOver({
@@ -405,10 +424,10 @@ export function DashboardView({
   const [selected, setSelected] = useState<string>();
   const [sharing, setSharing] = useState(false);
   const [describing, setDescribing] = useState(false);
-  /** Saves that have been asked for and not yet answered. */
-  const [pending, setPending] = useState(0);
-  // What was written when someone else saved the draft first: kept on the screen, not saved.
-  const [clash, setClash] = useState<DashboardBody>();
+  /** Why the last save was refused, until the next change or the next save that goes through. */
+  const [failure, setFailure] = useState<string>();
+  /** A member's own dashboard as the server has it, which a save sends the differences to. */
+  const stored = useRef<Dashboard>(undefined);
   /** Counted up when a save is kept, when it is time to refresh, and by "Refresh now". */
   const [refreshKey, setRefreshKey] = useState(0);
   // Its name is the last crumb, which makes "Dashboards" before it the way back to the list.
@@ -421,7 +440,66 @@ export function DashboardView({
     (state) => state && restoring.current(state),
   );
   const forget = history.clear;
-  const queue = useRef({ waiting: 0, revision: 0, last: Promise.resolve() });
+  // Every change is drawn at once and saved after, one save after another, each on the revision the
+  // one before it made. One that cannot be saved stays on the screen, and is said not to be saved.
+  const draft = useDraftSave<Dashboard, Dashboard>({
+    send: async (next, revision) => {
+      if (next.kind === "resource") {
+        // A dashboard the workspace keeps is saved as a draft, on the draft it read (or on none).
+        const saved = await putDraft<{ body: DashboardBody; revision: number }>(
+          root,
+          next.path as string,
+          {
+            kind: "dashboard",
+            schemaVersion: 3,
+            body: next.body as unknown as Record<string, unknown>,
+          },
+          revision !== undefined ? { revision } : { first: true },
+        );
+        return {
+          ...next,
+          body: saved.body,
+          revision: saved.revision,
+          stand: next.stand === "new" ? "new" : "draft",
+        };
+      }
+      try {
+        return await api.put<Dashboard>(`${root}/dashboards/${id}`, {
+          ...changesOf(next, stored.current),
+          revision,
+        });
+      } catch (error) {
+        // Saved in another tab first: the same clash as a draft's, under the name it has there.
+        if (error instanceof ApiError && error.code === "conflict")
+          throw new ApiError(error.status, { code: "draft_changed", detail: error.message });
+        throw error;
+      }
+    },
+    applied: (answer, _sent, current) => {
+      stored.current = answer;
+      setFailure(undefined);
+      // An answer that is not the newest would draw over what was changed since.
+      if (!current) return;
+      draft.adopt(answer);
+      setLoaded(answer);
+      setRefreshKey((n) => n + 1);
+    },
+    failed: (error) => setFailure(failureText(error)),
+  });
+  const { reset } = draft;
+  const { again } = useSaveRetries(draft, loaded);
+  // Also while it is only looked at: a name or a share is changed there too.
+  useNavigationGuard(draft.dirty, "A change is not saved yet.");
+  /** Shows what the server has, with nothing unsaved. */
+  const take = useCallback(
+    (dashboard: Dashboard) => {
+      stored.current = dashboard;
+      reset(dashboard, dashboard.revision > 0 ? dashboard.revision : undefined);
+      setFailure(undefined);
+      setLoaded(dashboard);
+    },
+    [reset],
+  );
 
   /**
    * The dashboard as it stands: a member's as it is kept; one the workspace keeps as its draft
@@ -480,13 +558,13 @@ export function DashboardView({
     setMissing(undefined);
     forget();
     fetchDashboard().then(
-      (dashboard) => current && setLoaded(dashboard),
+      (dashboard) => current && take(dashboard),
       (error: ApiError) => current && setMissing(error),
     );
     return () => {
       current = false;
     };
-  }, [fetchDashboard, forget, attempt]);
+  }, [fetchDashboard, forget, take, attempt]);
 
   // What the filters are set to, kept in the address so a link shows the same thing.
   const filterValues = useMemo<FilterValues>(() => {
@@ -523,7 +601,7 @@ export function DashboardView({
       history.record(APPLIED_LABEL);
       restoring.current(next as unknown as DashboardBody);
     },
-    readOnly: !editingNow || clash !== undefined,
+    readOnly: !editingNow || draft.clashed,
   });
 
   // When each widget's answer was read. The dashboard is as old as the oldest of them.
@@ -571,104 +649,30 @@ export function DashboardView({
   const mine = loaded.kind === "member" && loaded.mine;
   const edit = editingNow;
 
-  /**
-   * Every save goes through one queue, one after another, each on the revision the one before it
-   * made. A rename, a share and a change made just before it are saved in the order they were
-   * made, and none is refused as saved elsewhere because another of this screen's own was still
-   * in flight. Only the last answer is shown as saved: an earlier one would draw over a later change.
-   */
-  const send = (
-    change: { body?: DashboardBody; title?: string; shared?: boolean; sharedWith?: string[] },
-    onFailure?: () => Promise<void>,
-  ): Promise<boolean> => {
-    const line = queue.current;
-    // Nothing is saved over what someone else saved until this one has chosen.
-    if (clash) return Promise.resolve(false);
-    line.waiting += 1;
-    setPending((n) => n + 1);
-    const run = line.last.then(async () => {
-      try {
-        if (resource) {
-          // A dashboard the workspace keeps is saved as a draft, on the draft it read (or on none).
-          const saved = await putDraft<{ body: DashboardBody; revision: number }>(
-            root,
-            resource.path as string,
-            {
-              kind: "dashboard",
-              schemaVersion: 3,
-              body: (change.body ?? resource.body) as unknown as Record<string, unknown>,
-            },
-            line.revision > 0 ? { revision: line.revision } : { first: true },
-          );
-          line.revision = saved.revision;
-          line.waiting -= 1;
-          if (line.waiting === 0) {
-            setLoaded((now) =>
-              now
-                ? {
-                    ...now,
-                    body: saved.body,
-                    revision: saved.revision,
-                    stand: now.stand === "new" ? "new" : "draft",
-                  }
-                : now,
-            );
-            setRefreshKey((n) => n + 1);
-          }
-          return true;
-        }
-        const saved = await api.put<Dashboard>(`${root}/dashboards/${id}`, {
-          ...change,
-          revision: line.revision,
-        });
-        line.revision = saved.revision;
-        line.waiting -= 1;
-        if (line.waiting === 0) {
-          setLoaded(saved);
-          setRefreshKey((n) => n + 1);
-        }
-        return true;
-      } catch (error) {
-        line.waiting -= 1;
-        if (resource && isDraftClash(error)) {
-          // What is on the screen is kept: showing the draft that is kept would draw it away.
-          setClash((change.body ?? resource.body) as DashboardBody);
-          return false;
-        }
-        notify.error(error);
-        await onFailure?.();
-        return false;
-      } finally {
-        setPending((n) => n - 1);
-      }
-    });
-    line.last = run.then(() => undefined);
-    return run;
+  /** A change: drawn at once and saved after, so that a dragged widget is not drawn back first. */
+  const change = (next: Partial<Dashboard>) => {
+    const changed = { ...loaded, ...next };
+    setFailure(undefined);
+    draft.edit(changed);
+    setLoaded(changed);
   };
-  /** After a save that was refused: what was drawn was not kept, so show what the server has. */
-  const showWhatIsKept = async () => {
-    const kept = await fetchDashboard().catch(() => undefined);
-    if (kept && queue.current.waiting === 0) setLoaded(kept);
-  };
-  /** Saves the dashboard with what changed, and shows it as saved. */
-  const save = (change: {
-    body?: DashboardBody;
-    title?: string;
-    shared?: boolean;
-    sharedWith?: string[];
-  }) => send(change, showWhatIsKept);
-  /**
-   * A change to what the dashboard holds, drawn at once and saved after. Waiting for the save
-   * would draw a dragged widget back where it began, and then play it to where it was put.
-   * Saves go one after another, each on the revision the one before it made, so several
-   * changes made quickly (arrow keys held down, undo pressed three times) are all kept.
-   */
-  if (queue.current.waiting === 0) queue.current.revision = loaded.revision;
-  const keep = (next: DashboardBody) => {
-    setLoaded({ ...loaded, body: next });
-    void send({ body: next }, showWhatIsKept);
-  };
+  const keep = (next: DashboardBody) => change({ body: next });
   restoring.current = keep;
+  const clash = draft.clashed;
+  const refused = !clash && failure !== undefined;
+  // Where the editor's toolbar, which says it too, is not in view.
+  const notSaved = refused ? (
+    <Notice
+      tone="danger"
+      action={
+        <Button size="small" onClick={() => void again()}>
+          Try again
+        </Button>
+      }
+    >
+      Not saved: {failure}
+    </Notice>
+  ) : null;
 
   const audience = audienceOf(loaded);
   const asking = body.widgets
@@ -731,7 +735,7 @@ export function DashboardView({
         if (!sure) return;
         try {
           await api.delete(`${root}/dashboards/${id}`);
-          navigate(`${link}/dashboards`);
+          navigate(`${link}/dashboards`, { kept: true });
         } catch (error) {
           notify.error(error);
         }
@@ -756,16 +760,17 @@ export function DashboardView({
           name="shared"
           checked={loaded.shared}
           hint="They can look and not change it. Each person sees only the rows they may read."
-          onChange={(shared) => void save({ shared })}
+          onChange={(shared) => change({ shared })}
         />
         {loaded.shared ? null : (
           <SharedWith
             root={root}
             chosen={(loaded.sharedWith ?? []).map((group) => group.id)}
             named={(loaded.sharedWith ?? []).map((group) => group.name)}
-            onChange={(sharedWith) => void save({ sharedWith })}
+            onChange={(sharedWith) => change({ sharedWith })}
           />
         )}
+        {notSaved}
         <div className="flex justify-end">
           <Button onClick={() => setSharing(false)}>Done</Button>
         </div>
@@ -782,11 +787,12 @@ export function DashboardView({
         setDescribing(false);
         const { description: _was, ...rest } = body;
         const description = next.description.trim();
-        void save({
-          ...(next.name !== undefined && next.name !== loaded.title ? { title: next.name } : {}),
-          ...(description !== (body.description ?? "")
-            ? { body: { ...rest, ...(description ? { description } : {}) } }
-            : {}),
+        const name = next.name === loaded.title ? undefined : next.name;
+        const described = description !== (body.description ?? "");
+        if (name === undefined && !described) return;
+        change({
+          ...(name === undefined ? {} : { title: name }),
+          ...(described ? { body: { ...rest, ...(description ? { description } : {}) } } : {}),
         });
       }}
     />
@@ -813,12 +819,11 @@ export function DashboardView({
   const clashNotice = clash ? (
     <DraftClash
       what="dashboard"
-      mine={() => JSON.stringify(clash, null, 2)}
+      mine={() => JSON.stringify(body, null, 2)}
       onTake={async () => {
-        const theirs = await fetchDashboard();
-        queue.current.revision = theirs.revision;
-        setLoaded(theirs);
-        setClash(undefined);
+        take(await fetchDashboard());
+        // Undo would put back, over theirs, what this person has just given up.
+        forget();
         setRefreshKey((n) => n + 1);
       }}
     />
@@ -847,9 +852,12 @@ export function DashboardView({
             title: loaded.title,
             saving: clash
               ? { failed: "someone else saved this dashboard" }
-              : pending > 0
-                ? "saving"
-                : "saved",
+              : failure !== undefined
+                ? { failed: failure }
+                : draft.dirty
+                  ? "saving"
+                  : "saved",
+            saveNow: () => void again(),
             savedWords: "Saved.",
             // A dashboard the workspace keeps is a draft others may have open; a member's own is not.
             presence: resource ? (
@@ -863,7 +871,13 @@ export function DashboardView({
             notices: clashNotice,
             history,
             primary: (
-              <Button variant="primary" onClick={() => setMode(undefined)}>
+              <Button
+                variant="primary"
+                // What cannot be saved keeps the editor open, where it is said why.
+                onClick={async () => {
+                  if (await again()) setMode(undefined);
+                }}
+              >
                 Done
               </Button>
             ),
@@ -930,6 +944,7 @@ export function DashboardView({
                   link={link}
                   row={{ path: resource.path as string, kind: "dashboard", ownership: "ui" }}
                   label="Name and path"
+                  unsaved={refused || clash}
                   onDone={(next) => {
                     if (next !== resource.path) navigate(resourceAddress(link, next));
                     else setAttempt((n) => n + 1);
@@ -951,7 +966,8 @@ export function DashboardView({
                         : "deployed"
                 }
                 onDone={(did) => {
-                  if (did === "discarded" && stand === "new") navigate(`${link}/dashboards`);
+                  if (did === "discarded" && stand === "new")
+                    navigate(`${link}/dashboards`, { kept: true });
                   else setAttempt((n) => n + 1);
                 }}
               />
@@ -993,6 +1009,7 @@ export function DashboardView({
         />
       ) : null}
       {clashNotice}
+      {notSaved}
       {stand === "removed" ? (
         <Notice tone="attention">
           This dashboard is removed in your drafts. Nothing changes until that draft is deployed.
@@ -1160,7 +1177,7 @@ function SharedWith({
   chosen: string[];
   /** The names of the groups it is shown to now, for when the list of groups cannot be read. */
   named: string[];
-  onChange: (groups: string[]) => void;
+  onChange: (groups: { id: string; name: string }[]) => void;
 }) {
   const tenantBase = root.split("/workspaces/")[0] ?? "";
   const groups = useLoad<{ items: { id: string; name: string }[] }>(`${tenantBase}/groups`);
@@ -1189,15 +1206,26 @@ function SharedWith({
       </p>
     );
   }
+  const known = groups.data.items;
   return (
     <MultiSelectField
       label="Or show it to these groups"
-      options={groups.data.items.map((group) => ({ value: group.id, label: group.name }))}
+      options={known.map((group) => ({ value: group.id, label: group.name }))}
       value={chosen}
       placeholder="Nobody else"
       inline
       hint="Members in them can look and not change it. Each sees only the rows they may read."
-      onChange={onChange}
+      onChange={(ids) =>
+        onChange(
+          ids.map(
+            (id) =>
+              known.find((group) => group.id === id) ?? {
+                id,
+                name: named[chosen.indexOf(id)] ?? id,
+              },
+          ),
+        )
+      }
     />
   );
 }

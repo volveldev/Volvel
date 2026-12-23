@@ -26,7 +26,7 @@ import { putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { startPathIn } from "../kit/folderTree.ts";
 import { useShortcut } from "../kit/keys.ts";
-import { Loading } from "../kit/LoadState.tsx";
+import { useFirstRead } from "../kit/LoadState.tsx";
 import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { listenChoices } from "../kit/platformEvents.ts";
@@ -226,6 +226,7 @@ export function ResourceEditor({
   // Counted up to read the resource again, as when someone else's version is loaded.
   const [again, setAgain] = useState(0);
   const [problem, setProblem] = useState<string>();
+  const first = useFirstRead(() => setAgain((n) => n + 1), setProblem);
   const [pathTaken, setPathTaken] = useState<string>();
   const [tried, setTried] = useState(false);
   // What is saved and what is on screen go through one hook: a save sends what was typed last,
@@ -311,11 +312,11 @@ export function ResourceEditor({
         );
         open(resource.body, resource.ownership === "ui" ? "deployed" : "repository");
       }
-    })().catch((error) => current && setProblem(failureText(error)));
+    })().catch((error) => current && first.failed(error));
     return () => {
       current = false;
     };
-  }, [root, opened, about, askedType, draft.reset, again]);
+  }, [root, opened, about, askedType, draft.reset, again, first.failed]);
 
   // Changes not saved are not lost by a click elsewhere, Back, or closing the tab. A draft
   // saves itself a few seconds after the last change; something new waits for its first Save,
@@ -402,8 +403,7 @@ export function ResourceEditor({
     readOnly: !editable || state === "removed" || state === "repository",
   });
 
-  if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
-  if (!body) return <Loading />;
+  if (!body) return first.instead(`this ${about.noun}`);
 
   const removed = state === "removed";
   // One defined in code is read only until it is taken over: Take over saves it as a file (#679).
@@ -660,6 +660,7 @@ export function ResourceEditor({
       {draft.clashed ? (
         <DraftClash
           what={about.noun}
+          at={{ root, path }}
           mine={() => JSON.stringify(draft.value()?.body ?? body, null, 2)}
           onTake={() => setAgain((n) => n + 1)}
         />

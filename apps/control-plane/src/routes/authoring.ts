@@ -41,7 +41,8 @@ import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
 import { roundedBefore, roundedInRequest } from "../kernel/execution/rounded-input.js";
 import { startRun } from "../kernel/execution/runs.js";
-import { downstreamOf, keptNodes, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
+import { kickFlow, startFlowRun } from "../kernel/flows/engine.js";
+import { retryPlan } from "../kernel/flows/retry.js";
 import { MOVE_LIMIT, plannedChanges, saveFolderMove } from "../kernel/folder-move.js";
 import { folderTitles, placeOf } from "../kernel/folders.js";
 import { draftManifests, markAhead } from "../kernel/git.js";
@@ -51,6 +52,7 @@ import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { keepsRepository, withoutMark } from "../kernel/repository-draft.js";
 import { valueToStartFrom } from "../kernel/stored-values.js";
+import { lockNewKeys } from "../kernel/workspace-lock.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
 import {
@@ -1049,6 +1051,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         const paths = await ctx.mutate(async (trx, audit) => {
           const out: string[] = [];
+          // Before any draft's row, or two batches could wait for each other in a circle.
+          if (changes.some((change) => !change.deleted)) await lockNewKeys(trx, workspace.id);
           for (const change of changes) {
             // What is at a path is deleted as it is there: a deployed resource by a draft that
             // deletes it, and a draft alone (a new page, or one a rename moved here) by deleting
@@ -1497,21 +1501,16 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       if (!now.nodes[testFrom.node]) throw badRequest(`The flow has no step ${testFrom.node}.`);
       const steps = await db
         .selectFrom("step_run")
-        .select(["node_id", "item_key", "status", "handled"])
+        .select(["node_id", "item_key", "status", "handled", "output_name"])
         .where("flow_run_id", "=", earlier.id)
         .execute();
-      const kept = keptNodes(ranOn, steps, earlier.trigger_node);
-      for (const node of downstreamOf(now, testFrom.node)) kept.delete(node);
-      const same = (one: unknown, other: unknown) =>
-        JSON.stringify(sorted(one)) === JSON.stringify(sorted(other));
-      const changed = [...kept].filter(
-        (node) =>
-          !same(ranOn.nodes[node], now.nodes[node]) ||
-          !same(
-            ranOn.edges.filter((edge) => edge.to === node),
-            now.edges.filter((edge) => edge.to === node),
-          ),
-      );
+      const { kept, changed } = retryPlan({
+        ranOn,
+        runsOn: now,
+        steps,
+        triggerNode: earlier.trigger_node,
+        testFrom: testFrom.node,
+      });
       if (changed.length > 0) {
         throw new HttpError(
           409,
@@ -1521,6 +1520,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       }
       return {
         flowRunId: earlier.id,
+        kept,
         triggerNode: earlier.trigger_node,
         input: await valueToStartFrom(
           kernel,
@@ -1796,9 +1796,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               },
               startedBy,
               bundleId,
-              ...(from
-                ? { retryOf: from.flowRunId, seed: true, rerunFrom: body.testFrom?.node }
-                : {}),
+              ...(from ? { retryOf: from.flowRunId, kept: from.kept } : {}),
             });
             await audit({
               action: "flow_run.started",
@@ -1834,17 +1832,4 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     );
   };
-}
-
-/** A value with object keys in order, so two equal values compare equal as text. */
-function sorted(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sorted);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, inner]) => [key, sorted(inner)]),
-    );
-  }
-  return value;
 }

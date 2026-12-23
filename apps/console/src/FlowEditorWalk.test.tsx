@@ -656,7 +656,7 @@ describe("the flow editor, as a person uses it", () => {
     const status = screen
       .getAllByRole("status")
       .find((one) => /Saving|Not saved|Could not save/.test(one.textContent ?? ""));
-    expect(status?.textContent).toBe("Not saved: someone else saved this flow");
+    expect(status?.textContent).toBe("Not saved: someone else changed this flow");
   });
 
   test("WLK-15: in Add step, Enter in the search adds the first match", async () => {

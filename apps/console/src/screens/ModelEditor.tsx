@@ -1072,7 +1072,7 @@ function OpenModel({
   const notices = (
     <>
       {keep.clashed ? (
-        <DraftClash what="model" mine={() => body.sql} onTake={() => load()} />
+        <DraftClash what="model" at={{ root, path }} mine={() => body.sql} onTake={() => load()} />
       ) : null}
       {check?.finding ? <FindingNotice finding={check.finding} link={link} /> : null}
     </>

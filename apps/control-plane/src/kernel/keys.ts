@@ -16,7 +16,8 @@ const MAX_KEY = 255;
 /**
  * The key a new resource at `path` gets: the path, or, when that is another resource's key, the
  * path with the first free number after it (`orders-2`). `wanted` is a key it had before, for a
- * draft that comes back from its history: it is taken when nothing else has it by now.
+ * draft that comes back from its history: it is taken when nothing else has it by now. Whoever
+ * writes the key takes `lockNewKeys` before this, or somebody else can be given it too.
  */
 export async function keyForNew(
   trx: Db | Trx,

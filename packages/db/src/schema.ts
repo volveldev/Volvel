@@ -968,7 +968,7 @@ export interface ModelRunTable {
   rows_closed: ColumnType<string | null, number | null | undefined, number | null>;
   /** A history run: versions closed because a full read no longer gave their key. */
   rows_gone: ColumnType<string | null, number | null | undefined, number | null>;
-  /** Rows read from each input, by its path. */
+  /** How many rows of each input the run read, by its path: never more than the input held. */
   rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** The version of the model it read. Null for a run made before 0.15. */
   model_version: Generated<number | null>;
@@ -1819,6 +1819,15 @@ export interface TaskTable {
   expires_at: Date;
 }
 
+/** A file to remove from the file storage. Its entry goes when the file is gone. */
+interface ObjectRemovalTable {
+  key: string;
+  not_before: Generated<Date>;
+  tries: Generated<number>;
+  since: Generated<Date>;
+  held_until: Date | null;
+}
+
 /** One rate-limited key's count in its current window, shared by every replica. */
 export interface RateLimitTable {
   key: string;
@@ -2102,6 +2111,7 @@ export interface PlatformSchema {
   end_user_preference: EndUserPreferenceTable;
   member_saved_view: MemberSavedViewTable;
   rate_limit: RateLimitTable;
+  object_removal: ObjectRemovalTable;
   tenant_retention: TenantRetentionTable;
   tenant_assistant: TenantAssistantTable;
   assistant_unasked_run: AssistantUnaskedRunTable;

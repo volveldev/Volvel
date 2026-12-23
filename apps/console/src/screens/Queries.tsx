@@ -18,7 +18,7 @@ import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { PermissionTo } from "../kit/Can.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
-import { type DraftRead, putDraft } from "../kit/draftApi.ts";
+import { type DraftRead, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { counted } from "../kit/format.ts";
 import { keysOf } from "../kit/keys.ts";
@@ -419,9 +419,8 @@ export function Queries({
     if (!listed) return;
     const [list, theirs] = await Promise.all([
       api.get<{ items: SavedQuery[] }>(`${root}/queries`),
-      api
-        .get<DraftRead<Partial<SavedQuery>>>(`${root}/drafts/${listed.path}`)
-        .catch(() => undefined),
+      // Nothing only when there is no draft: a read that failed is said, and the text stays.
+      readDraft<Partial<SavedQuery>>(root, listed.path),
     ]);
     const now = list.items.find((one) => one.path === listed.path);
     const body = theirs && !theirs.deleted ? theirs.body : now;
@@ -612,7 +611,7 @@ export function Queries({
       }
       // A discarded draft or a removal taken back: the query is as it is deployed, and
       // what was on screen is not the query's any more. A removal made opens as one.
-      void takeTheirs();
+      takeTheirs().catch(notify.error);
     },
   });
 
@@ -840,7 +839,14 @@ export function Queries({
           onTakeOver={() => setTookOver(current.path)}
         />
       ) : null}
-      {keep.clashed ? <DraftClash what="query" mine={() => text} onTake={takeTheirs} /> : null}
+      {keep.clashed ? (
+        <DraftClash
+          what="query"
+          {...(current ? { at: { root, path: current.path } } : {})}
+          mine={() => text}
+          onTake={takeTheirs}
+        />
+      ) : null}
       {maySql ? null : (
         <Notice tone="plain">
           Writing and running SQL takes <PermissionTo permission="sql:read" />.{" "}

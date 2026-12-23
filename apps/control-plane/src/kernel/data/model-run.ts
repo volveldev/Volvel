@@ -50,6 +50,7 @@ import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
 import { type RunMarks, runMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
+import { actual, type PlanNode, rowsSaid, type Scanned, scannedRows } from "./plan-rows.js";
 
 /**
  * The run of one model (decision 0012, #400): its SELECT checked again, its result written into
@@ -1438,30 +1439,29 @@ async function columnTypes(
   return new Map(found.rows.map((row) => [row.name, row.type]));
 }
 
-/** A plan node as `explain (format json)` gives it: only what a run reads of it. */
-interface PlanNode {
-  "Node Type": string;
-  "Relation Name"?: string;
-  "Actual Rows"?: number;
-  "Actual Loops"?: number;
-  "Parent Relationship"?: string;
-  /** For a CTE's own plan, `CTE <name>`. */
-  "Subplan Name"?: string;
-  "Tuples Inserted"?: number;
-  "Conflicting Tuples"?: number;
-  "Rows Removed by Conflict Filter"?: number;
-  Plans?: PlanNode[];
-}
-
-const actual = (node: PlanNode | undefined) =>
-  Math.round((node?.["Actual Rows"] ?? 0) * (node?.["Actual Loops"] ?? 1));
-
-/** Rows each table was read for, by its name in the database, from every scan of the plan. */
-function scanned(node: PlanNode, into: Map<string, number>) {
-  if (node["Relation Name"] && node["Node Type"] !== "ModifyTable") {
-    into.set(node["Relation Name"], (into.get(node["Relation Name"]) ?? 0) + actual(node));
-  }
-  for (const child of node.Plans ?? []) scanned(child, into);
+/**
+ * How many rows of a table a run read. A join can go over a table once for each row of another,
+ * and a SELECT can name it twice, so the scans can give more rows than there are: then it is
+ * never more than the table holds. For many rows the plan mostly says how many that is, since the
+ * count took 5% of a run on a table of 5 million rows. Otherwise the rows are counted, up to what
+ * the scans gave.
+ */
+async function rowsRead(
+  trx: Trx,
+  plan: Prepared,
+  physicalName: string,
+  scan: Scanned | undefined,
+  signed: () => Promise<unknown>,
+): Promise<number> {
+  const said = rowsSaid(scan);
+  if (said !== undefined) return said;
+  await signed();
+  const held = await sql<{ n: string }>`
+    select count(*) as n from (
+      select 1 from ${sql.id(workspaceSchema(plan.workspaceId), physicalName)} limit ${scan?.rows ?? 0}
+    ) as held
+  `.execute(trx);
+  return Number(held.rows[0]?.n ?? 0);
 }
 
 /** What a history's statement did, by its CTEs' plans (decision 0020 §3). */
@@ -1816,12 +1816,12 @@ async function write(
           plan.columns.length === plan.key.length
           ? 0
           : Math.max(conflicting - (root["Rows Removed by Conflict Filter"] ?? 0), 0);
-      const byPhysical = new Map<string, number>();
-      scanned(root, byPhysical);
+      const byPhysical = scannedRows(root);
       const read: Record<string, number> = {};
       for (const input of plan.catalog) {
         if (input.id === plan.table.id || !plan.inputs.includes(input.name)) continue;
-        read[input.name] = byPhysical.get(input.physicalName) ?? 0;
+        const scan = byPhysical.get(input.physicalName);
+        read[input.name] = await rowsRead(trx, plan, input.physicalName, scan, signed);
       }
 
       if (partition?.firstKept && plan.by && byType) {
