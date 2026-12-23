@@ -243,6 +243,8 @@ interface Plan {
     whole?: boolean;
     running?: { pipelineRunId: string; since: string } | null;
     last: { written: number; slice: { from: string; to: string } | null } | null;
+    /** For a full refresh of a model that adds rows: the rows its table has, all replaced. */
+    rowsReplaced?: number | null;
   }[];
   /** The pipelines the models are in, with their titles (#763). Absent from an older instance. */
   pipelines?: { path: string; title: string | null }[];
@@ -313,6 +315,27 @@ export function planLines(plan: Plan, pipeline?: string): string[] {
   ];
 }
 
+/**
+ * What a full refresh replaces: each model that adds rows and whose table has some. Such a table can
+ * hold rows its inputs no longer do. None when no such model runs. The console asks from the same check.
+ */
+function replacedLines(plan: Plan): string[] {
+  const full = plan.models.flatMap((one) =>
+    one.rowsReplaced ? [{ path: one.path, rows: one.rowsReplaced }] : [],
+  );
+  if (full.length === 0) return [];
+  const it = full.length === 1;
+  return [
+    `This full refresh replaces every row of ${it ? "a model that adds" : `${full.length} models that add`} rows on each run:`,
+    ...full.map(({ path, rows }) => {
+      // The instance estimates the rows of a large table.
+      const count = `${rows >= 10_000 ? "about " : ""}${rows.toLocaleString("en-US")}`;
+      return `  ${path}: ${count} ${rows === 1 ? "row" : "rows"} now`;
+    }),
+    `Rows that ${it ? "the model no longer gives" : "the models no longer give"} are deleted, and you cannot get them back.`,
+  ];
+}
+
 /** The slices a backfill may be cut into. */
 const SLICES = ["day", "week", "month"];
 
@@ -320,7 +343,8 @@ const SLICES = ["day", "week", "month"];
  * `run <model> --tenant <slug> --workspace <slug>`: starts a run of a deployed model, and of what
  * it asks for, then follows the pipeline run until it ends. `run --pipeline <path>` runs each
  * model of a pipeline (#673). With `--from` and `--until` days, a
- * backfill of that range in slices (decision 0019 §6). Exits 0 when it succeeded, 1 when it
+ * backfill of that range in slices (decision 0019 §6). A full refresh that replaces the rows of a
+ * model that adds rows asks first, at a terminal and without `--yes`. Exits 0 when it succeeded, 1 when it
  * failed, 3 when it was canceled.
  */
 export async function runModel(args: string[], io: Io): Promise<number> {
@@ -341,6 +365,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       until: { type: "string" },
       slice: { type: "string" },
       check: { type: "boolean" },
+      yes: { type: "boolean" },
     },
   });
   const [model, ...extra] = positionals;
@@ -400,31 +425,45 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   }
   const settings = await loadSettings(io.env);
   const { base } = await locate(settings, values.tenant, values.workspace);
-  const started = await request(settings.url, `${base}/models/run`, settings.token, {
-    method: "POST",
-    ...(values.check
-      ? { changes: false }
-      : { look: "The console's Runs page, under Operate, shows whether the run was started." }),
-    body: {
-      ...(pipeline ? { pipeline } : { model }),
-      ...(values.downstream ? { downstream: true } : {}),
-      ...(values.upstream ? { upstream: true } : {}),
-      ...(to.length > 0 ? { to } : {}),
-      // Left out, the instance cuts a partitioned model by its partitions, any other by day.
-      ...(range ? { range: { from: range.from, to: range.to } } : {}),
-      ...(range && values.slice !== undefined ? { slice: range.slice } : {}),
-      ...(values["full-refresh"] ? { full: true } : {}),
-      ...(values.check ? { check: true } : {}),
-    },
-  });
-  if (started.status === 404 && started.body?.code === "not_found") {
-    // The model the instance did not find: the one run, or one named by --to.
-    const missing = /The model "([^"]+)"/.exec(String(started.body?.detail ?? ""))?.[1] ?? model;
-    throw new CliError(
-      `There is no deployed model "${missing}" in ${values.workspace}. Deploy it first, or check its path.`,
-    );
+  /** Sends the run, or with `check` asks what it would do, which starts nothing. */
+  const send = async (check: boolean): Promise<ApiReply> => {
+    const reply = await request(settings.url, `${base}/models/run`, settings.token, {
+      method: "POST",
+      ...(check
+        ? { changes: false }
+        : { look: "The console's Runs page, under Operate, shows whether the run was started." }),
+      body: {
+        ...(pipeline ? { pipeline } : { model }),
+        ...(values.downstream ? { downstream: true } : {}),
+        ...(values.upstream ? { upstream: true } : {}),
+        ...(to.length > 0 ? { to } : {}),
+        // Left out, the instance cuts a partitioned model by its partitions, any other by day.
+        ...(range ? { range: { from: range.from, to: range.to } } : {}),
+        ...(range && values.slice !== undefined ? { slice: range.slice } : {}),
+        ...(values["full-refresh"] ? { full: true } : {}),
+        ...(check ? { check: true } : {}),
+      },
+    });
+    if (reply.status === 404 && reply.body?.code === "not_found") {
+      // The model the instance did not find: the one run, or one named by --to.
+      const missing = /The model "([^"]+)"/.exec(String(reply.body?.detail ?? ""))?.[1] ?? model;
+      throw new CliError(
+        `There is no deployed model "${missing}" in ${values.workspace}. Deploy it first, or check its path.`,
+      );
+    }
+    if (reply.status >= 300) throw refusal(reply, `run ${what}`);
+    return reply;
+  };
+  if (values["full-refresh"] && !values.check && !values.yes) {
+    const replaced = replacedLines((await send(true)).body.plan as Plan);
+    for (const line of replaced) io.err(line);
+    // With no terminal to ask at, such as in CI, the list is a warning and the run starts.
+    if (replaced.length > 0 && io.confirm && !(await io.confirm("Run the full refresh?"))) {
+      io.err("Nothing was started.");
+      return 1;
+    }
   }
-  if (started.status >= 300) throw refusal(started, `run ${what}`);
+  const started = await send(values.check === true);
   // A check starts nothing: it says what the run would run, as the console's dialog does (#530).
   if (values.check) {
     const plan = started.body.plan as Plan;
