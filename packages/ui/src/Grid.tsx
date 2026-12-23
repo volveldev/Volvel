@@ -2,6 +2,7 @@ import { exactJson, heldProblem, longNumberProblem } from "@volvel/widgets/inter
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { withItsBreaks } from "./breaks.ts";
 import { SelectAll, selectionState } from "./SelectAll.tsx";
 import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
 import { TermText, Toggletip, useGlossaryMatch } from "./Term.tsx";
@@ -394,12 +395,6 @@ const CellError = ({ error }: { error: string | undefined }) =>
       {error}
     </span>
   ) : null;
-
-/** A text box gives every line break as `\n`: a text that held `\r\n` gets its own back. */
-export function withItsBreaks(text: string, held: unknown): string {
-  const own = typeof held === "string" && /\r\n/.test(held) && !/(^|[^\r])\n/.test(held);
-  return own ? text.replace(/\r?\n/g, "\r\n") : text;
-}
 
 function EditableCell<Row extends Record<string, unknown>>({
   row,

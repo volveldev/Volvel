@@ -9,6 +9,7 @@ export {
   type IconSize,
   iconClassesOf,
 } from "./Button.tsx";
+export { withItsBreaks } from "./breaks.ts";
 export { Chart, type ChartProps } from "./Chart.tsx";
 export {
   CODE_FIELD_MAX_ROWS,
@@ -82,7 +83,6 @@ export {
   parseValue,
   showValue,
   utcOf,
-  withItsBreaks,
 } from "./Grid.tsx";
 export { HeadingSlot, hasHeadingControls, OnHeading } from "./HeadingSlot.tsx";
 export { halfTypedIn, stopAtHalfTyped } from "./halfTyped.ts";

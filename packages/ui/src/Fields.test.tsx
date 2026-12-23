@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { type ComponentProps, useState } from "react";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { MoneyField, TextAreaField, TextField } from "./Fields.tsx";
 
 afterEach(cleanup);
@@ -61,4 +62,96 @@ test.each([
 ])("a money field in %s shows %s beside its box", (currency, beside) => {
   render(<MoneyField name="price" label="Price" currency={currency} />);
   expect(screen.getByLabelText("Price").parentElement?.textContent).toBe(beside);
+});
+
+describe("a one-line field that is given a text of several lines", () => {
+  const seen: string[] = [];
+  /** A field as a form holds it: what is typed comes back as its value. */
+  function Held({ first, ...rest }: { first: string } & Partial<ComponentProps<typeof TextField>>) {
+    const [value, setValue] = useState(first);
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          sent();
+        }}
+      >
+        <TextField
+          name="n"
+          label="Note"
+          {...rest}
+          value={value}
+          onChange={(next) => {
+            seen.push(next);
+            setValue(next);
+          }}
+        />
+        <button type="button" onClick={() => setValue("Another")}>
+          Another
+        </button>
+      </form>
+    );
+  }
+  const sent = vi.fn();
+  const box = () => screen.getByLabelText("Note") as HTMLInputElement | HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.input(box(), { target: { value } });
+  afterEach(() => {
+    seen.length = 0;
+    sent.mockClear();
+  });
+
+  test("shows the lines, and a letter more keeps them", () => {
+    render(<Held first={"Line one\nLine two"} />);
+    expect(box().value).toBe("Line one\nLine two");
+    type(`${box().value}!`);
+    expect(seen).toEqual(["Line one\nLine two!"]);
+  });
+
+  test("gives a text from Windows its own line breaks back", () => {
+    render(<Held first={"Line one\r\nLine two"} />);
+    expect(box().value).toBe("Line one\nLine two");
+    type("Line one\nLine two!");
+    type("Line one\nLine two");
+    expect(seen).toEqual(["Line one\r\nLine two!", "Line one\r\nLine two"]);
+  });
+
+  test("keeps its box, and the focus, when the last line break is taken out", () => {
+    render(<Held first={"Line one\nLine two"} />);
+    const before = box();
+    before.focus();
+    type("Line oneLine two");
+    type("");
+    type("New");
+    expect(box()).toBe(before);
+    expect(document.activeElement).toBe(before);
+    // Another value from outside is a new text, on one line again.
+    fireEvent.click(screen.getByText("Another"));
+    expect(box().tagName).toBe("INPUT");
+    expect(box().value).toBe("Another");
+  });
+
+  test("keeps the hint, the error, the count, and what may not be typed in", () => {
+    render(
+      <Held first={"One\nTwo"} hint="Say why" error="Not that" showCount maxLength={50} readOnly />,
+    );
+    expect(box().tagName).toBe("TEXTAREA");
+    expect((box() as HTMLTextAreaElement).readOnly).toBe(true);
+    expect(screen.getByRole("alert").textContent).toBe("Not that");
+    expect(screen.getByText("Say why")).toBeTruthy();
+    expect(document.querySelector("[data-field-count]")?.textContent).toBe("7 of 50");
+  });
+
+  test("a text of one line, a password, an email, and a field with its own Enter stay one line", () => {
+    const own = [
+      { first: "One line" },
+      { first: "One\nTwo", type: "password" },
+      { first: "One\nTwo", type: "email" },
+      { first: "One\nTwo", onKeyDown: () => undefined },
+    ] as const;
+    for (const props of own) {
+      render(<Held {...props} />);
+      expect(box().tagName).toBe("INPUT");
+      cleanup();
+    }
+  });
 });
