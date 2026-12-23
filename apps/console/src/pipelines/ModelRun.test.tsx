@@ -13,7 +13,7 @@ afterEach(() => {
 /** The Run menu of `sales/log`, open. */
 function open(full: boolean | "adds" = false) {
   vi.spyOn(api, "post").mockResolvedValue({
-    plan: { models: [{ path: "sales/log", rowsReplaced: 1204 }] },
+    plan: { modelRuns: 1, models: [{ path: "sales/log", rowsReplaced: 1204 }] },
   });
   render(<RunMenu root="/r" link="/w" path="sales/log" deployed drafted={false} may full={full} />);
   fireEvent.click(screen.getByRole("button", { name: "Run sales/log" }));

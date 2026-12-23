@@ -25,6 +25,8 @@ export interface PlanModel {
 
 /** `POST …/models/run` with `check: true`: `plan`. */
 export interface RunPlan {
+  /** The model runs it makes, without the models that it skips. */
+  modelRuns: number;
   models: PlanModel[];
   /** The pipelines its models are in and those above them, with their titles (#763). */
   pipelines?: { path: string; title: string | null; parent: string | null }[] | undefined;
@@ -82,18 +84,26 @@ export function pipelineRunWords(plan: RunPlan, path?: string): string {
     .join(" · ");
 }
 
+/** The other models of a plan that run, and " · 1 skipped" for those that a run leaves out. */
+function othersOf(plan: RunPlan, self: string): { running: string[]; skipped: string } {
+  const others = plan.models.filter((one) => one.path !== self);
+  const running = others.filter((one) => !one.paused && !one.skips).map((one) => one.path);
+  const n = others.length - running.length;
+  return { running, skipped: n > 0 ? ` · ${n} skipped` : "" };
+}
+
 /** "vetbase/visits first, then this one" for a run of what a model reads, then it. */
 export function upstreamWords(plan: RunPlan, self: string): string {
-  const before = plan.models.filter((one) => one.path !== self);
-  if (before.length === 0) return "It reads no other model, so it runs alone";
-  return `${listOf(before.map((one) => one.path))} first, then ${nameOf(self, self)}`;
+  const { running, skipped } = othersOf(plan, self);
+  if (running.length > 0) return `${listOf(running)} first, then ${nameOf(self, self)}${skipped}`;
+  return skipped ? `Only this one${skipped}` : "It reads no other model, so it runs alone";
 }
 
 /** "This one, then revenue/daily_by_clinic" for a run of a model and what reads it. */
 export function downstreamWords(plan: RunPlan, self: string): string {
-  const after = plan.models.filter((one) => one.path !== self);
-  if (after.length === 0) return "No model reads it, so it runs alone";
-  return `This one, then ${listOf(after.map((one) => one.path))}`;
+  const { running, skipped } = othersOf(plan, self);
+  if (running.length > 0) return `This one, then ${listOf(running)}${skipped}`;
+  return skipped ? `Only this one${skipped}` : "No model reads it, so it runs alone";
 }
 
 /** "Running since 02:00": a run going now, which a new start would wait for (decision 9). */

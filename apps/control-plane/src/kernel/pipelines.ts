@@ -22,6 +22,7 @@ import {
   type SliceGrain,
   slicesOf,
   sliceWords,
+  whatRuns,
   wholePartitions,
 } from "./backfill.js";
 import { queueCodeModelRun } from "./code-models.js";
@@ -262,6 +263,43 @@ export interface BackfillPlan {
   filled: string[];
 }
 
+/** The models of a planned start that do not run: those a pause holds, and those left out. */
+const notRunOf = (
+  plan: Pick<
+    Awaited<ReturnType<typeof planPipelineRun>>,
+    "paths" | "held" | "resources" | "filled"
+  >,
+) => ({
+  paused: plan.paths.filter((path) => plan.held.has(path)),
+  filled: plan.resources.filter((one) => plan.filled.has(one.id)).map((one) => one.path),
+});
+
+/** A start as the assistant's card of it plans it: by the same plan as the start itself. */
+const planForCard = <T>(
+  kernel: Kernel,
+  workspaceId: string,
+  start: Omit<PipelineStart, "workspaceId" | "trigger" | "startedBy" | "from">,
+  read: (plan: Awaited<ReturnType<typeof planPipelineRun>>) => T,
+): Promise<T> =>
+  kernel.db.transaction().execute(async (trx) =>
+    read(
+      await planPipelineRun(kernel, trx, {
+        workspaceId,
+        ...start,
+        trigger: { type: "manual" },
+        startedBy: { type: "assistant", id: null },
+        from: "assistant",
+      }),
+    ),
+  );
+
+/** The models of a start that do not run, for the assistant's card of it: see `whatRuns`. */
+export const notRunIn = (
+  kernel: Kernel,
+  workspace: { id: string },
+  start: Pick<PipelineStart, "models" | "pipeline" | "downstream" | "upstream" | "to">,
+) => planForCard(kernel, workspace.id, start, notRunOf);
+
 /**
  * A backfill's plan (decision 0019 §6), worked out by the same `planPipelineRun` a start and a
  * check of one (`check: true`, the console's dialog, #530) go through, and refused in the same
@@ -275,29 +313,18 @@ export async function backfillPlan(
     models: string[];
     /** A pipeline's backfill (#797): its models and its sub-pipelines', in place of `models`. */
     pipeline?: string | undefined;
-    downstream?: boolean | undefined;
+    downstream?: boolean;
     range: BackfillRange;
   },
 ): Promise<BackfillPlan> {
-  return await kernel.db.transaction().execute(async (trx) => {
-    const plan = await planPipelineRun(kernel, trx, {
-      workspaceId: workspace.id,
-      models: start.models,
-      ...(start.pipeline !== undefined ? { pipeline: start.pipeline } : {}),
-      ...(start.downstream ? { downstream: true } : {}),
-      range: start.range,
-      trigger: { type: "manual" },
-      startedBy: { type: "assistant", id: null },
-      from: "assistant",
-    });
-    const range = plan.range as BackfillRange;
+  return await planForCard(kernel, workspace.id, start, (plan) => {
+    const checked = plan.range as BackfillRange;
     return {
-      range,
-      slices: slicesOf(range, plan.count),
+      range: checked,
+      slices: slicesOf(checked, plan.count),
       order: plan.paths,
       sliced: plan.paths.filter((path) => plan.sliced.has(path)),
-      paused: plan.paths.filter((path) => plan.held.has(path)),
-      filled: plan.resources.filter((one) => plan.filled.has(one.id)).map((one) => one.path),
+      ...notRunOf(plan),
     };
   });
 }
@@ -752,7 +779,7 @@ export interface PipelinePlan {
   slices: number;
   /** The most slices one backfill may have (`BACKFILL_SLICES_MOST`). */
   most: number;
-  /** The model runs it would make, every slice of every model counted. */
+  /** The model runs it would make, every slice counted: by `whatRuns`, so no paused model. */
   modelRuns: number;
   /**
    * A backfill in words, as the assistant's card says it (`backfillWords`, #531): the console's
@@ -925,13 +952,11 @@ export async function checkPipelineRun(
             slices: slicesOf(range, count),
             order: paths,
             sliced: paths.filter((path) => sliced.has(path)),
-            filled: resources.filter((one) => filled.has(one.id)).map((one) => one.path),
-            ...(start.pipeline !== undefined
-              ? { pipeline: true, paused: paths.filter((path) => held.has(path)) }
-              : {}),
+            ...notRunOf({ paths, held, resources, filled }),
+            ...(start.pipeline !== undefined ? { pipeline: true } : {}),
           })
         : null,
-      modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),
+      modelRuns: whatRuns(models).runs,
       models,
       running: runningOf !== undefined,
       runningRun: runningOf?.running

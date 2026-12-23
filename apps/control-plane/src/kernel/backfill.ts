@@ -241,9 +241,8 @@ export function backfillWords(
   const slices = `${n.toLocaleString("en-US")} ${n === 1 ? "slice" : "slices"} of ${GRAIN_WORDS[range.slice]}`;
   const days = range.from === range.to ? `on ${range.from}` : `from ${range.from} to ${range.to}`;
   if (plan.pipeline) return pipelineBackfillWords(model, plan, { slices, days });
-  const others = plan.sliced.filter((one) => one !== model);
-  const filled = plan.filled ?? [];
-  const once = plan.order.filter((one) => !plan.sliced.includes(one) && !filled.includes(one));
+  const { sliced, once, runs } = backfillRuns(plan);
+  const others = sliced.filter((one) => one !== model);
   const after = [
     others.length > 0
       ? `${pathsWords(others)} ${others.length === 1 ? "runs" : "run"} the same slices`
@@ -252,15 +251,10 @@ export function backfillWords(
       ? `${pathsWords(once)} ${once.length === 1 ? "runs" : "run"} once, after the last slice`
       : "",
   ].filter(Boolean);
-  const runs = plan.sliced.length * n + once.length;
   return [
     `Backfill the model \`${model}\` ${days}: ${slices}, each a run of its own, oldest first, that writes the rows of its days again.`,
     ...(after.length > 0 ? [`Then ${after.join(", and ")}.`] : []),
-    ...(filled.length > 0
-      ? [
-          `${pathsWords(filled)} ${filled.length === 1 ? "does" : "do"} not run: the table had rows before the model's first run, and a run adds all its rows again.`,
-        ]
-      : []),
+    ...skipWords("backfill", plan.order, plan),
     `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
   ].join(" ");
 }
@@ -279,6 +273,61 @@ const folderOfPath = (path: string) =>
   path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 
 /**
+ * What a start runs, and how many model runs that is: each model once, or once for each slice. A
+ * model that a pause holds, or that is left out (`skips`), does not run. This is the one rule for
+ * it: the API's check, and so the CLI and the console, and the assistant's cards count by it.
+ */
+export function whatRuns<
+  T extends { slices: number | null; paused?: boolean; skips?: string | boolean | null },
+>(models: readonly T[]): { running: T[]; runs: number } {
+  const running = models.filter((one) => !one.paused && !one.skips);
+  return { running, runs: running.reduce((sum, one) => sum + (one.slices ?? 1), 0) };
+}
+
+/** Said of the models that a run does not run: those a pause holds, and those left out (#1340). */
+export function skipWords(
+  what: "run" | "backfill",
+  order: readonly string[],
+  not: { paused?: readonly string[] | undefined; filled?: readonly string[] | undefined },
+): string[] {
+  const paused = order.filter((one) => not.paused?.includes(one));
+  const filled = order.filter((one) => not.filled?.includes(one));
+  return [
+    ...(paused.length > 0
+      ? [
+          `A pause holds ${pathsWords(paused)}, so the ${what} skips ${paused.length === 1 ? "it" : "them"}.`,
+        ]
+      : []),
+    ...(filled.length > 0
+      ? [
+          `${pathsWords(filled)} ${filled.length === 1 ? "does" : "do"} not run: the table had rows before the model's first run, and a run adds all its rows again.`,
+        ]
+      : []),
+  ];
+}
+
+/** The models of a backfill's plan that run in slices, those that run once, and all their runs. */
+function backfillRuns(plan: {
+  slices: readonly Slice[];
+  order: readonly string[];
+  sliced: readonly string[];
+  paused?: readonly string[] | undefined;
+  filled?: readonly string[] | undefined;
+}) {
+  const { running, runs } = whatRuns(
+    plan.order.map((path) => ({
+      path,
+      slices: plan.sliced.includes(path) ? plan.slices.length : null,
+      paused: plan.paused?.includes(path) ?? false,
+      skips: plan.filled?.includes(path) ?? false,
+    })),
+  );
+  const paths = (inSlices: boolean) =>
+    running.filter((one) => (one.slices !== null) === inSlices).map((one) => one.path);
+  return { sliced: paths(true), once: paths(false), runs };
+}
+
+/**
  * A pipeline's backfill in words (#797, decision 0031 §7): the pipeline and its sub-pipelines, the
  * slices, which models run each slice and which run once, and which a pause skips.
  */
@@ -289,11 +338,11 @@ function pipelineBackfillWords(
     order: readonly string[];
     sliced: readonly string[];
     paused?: readonly string[] | undefined;
+    filled?: readonly string[] | undefined;
     title?: string | null | undefined;
   },
   said: { slices: string; days: string },
 ): string {
-  const n = plan.slices.length;
   const subs = [
     ...new Set(plan.order.map(folderOfPath).filter((folder) => folder.startsWith(`${pipeline}/`))),
   ].sort();
@@ -301,9 +350,7 @@ function pipelineBackfillWords(
     subs.length === 0
       ? `the pipeline ${pipelineNamed(pipeline, plan.title)}`
       : `the pipeline ${pipelineNamed(pipeline, plan.title)} and its ${subs.length === 1 ? "sub-pipeline" : "sub-pipelines"} ${pathsWords(subs)}`;
-  const paused = new Set(plan.paused ?? []);
-  const sliced = plan.sliced.filter((one) => !paused.has(one));
-  const once = plan.order.filter((one) => !plan.sliced.includes(one) && !paused.has(one));
+  const { sliced, once, runs } = backfillRuns(plan);
   const each = [
     sliced.length > 0
       ? `${pathsWords(sliced)} ${sliced.length === 1 ? "runs" : "run"} each slice${sliced.length > 1 ? ", in the order they read each other" : ""}`
@@ -312,16 +359,10 @@ function pipelineBackfillWords(
       ? `${pathsWords(once)} ${once.length === 1 ? "runs" : "run"} once, after the last slice of what ${once.length === 1 ? "it reads" : "they read"}`
       : "",
   ].filter(Boolean);
-  const skipped = plan.order.filter((one) => paused.has(one));
-  const runs = sliced.length * n + once.length;
   return [
     `Backfill ${what} ${said.days}: ${said.slices}, each a run of its own, oldest first, that writes the rows of its days again.`,
     ...(each.length > 0 ? [`${upperFirst(each.join("; "))}.`] : []),
-    ...(skipped.length > 0
-      ? [
-          `A pause holds ${pathsWords(skipped)}, so the backfill skips ${skipped.length === 1 ? "it" : "them"}.`,
-        ]
-      : []),
+    ...skipWords("backfill", plan.order, plan),
     `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
   ].join(" ");
 }

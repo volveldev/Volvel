@@ -198,27 +198,35 @@ describe("what each Run choice will do", () => {
   });
 
   test("a pipeline's run, what a model reads, and what reads it", () => {
-    const plan = { models: [model("vetbase/visits"), model("vetbase/daily_visits")] };
+    const plan = { modelRuns: 1, models: [model("vetbase/visits"), model("vetbase/daily_visits")] };
     expect(pipelineRunWords(plan)).toBe("2 models, vetbase/visits first");
-    expect(pipelineRunWords({ models: [model("a", { paused: true }), model("b")] })).toBe(
-      "2 models, b first · 1 paused and skipped",
-    );
+    expect(
+      pipelineRunWords({ modelRuns: 1, models: [model("a", { paused: true }), model("b")] }),
+    ).toBe("2 models, b first · 1 paused and skipped");
     expect(upstreamWords(plan, "vetbase/daily_visits")).toBe("vetbase/visits first, then this one");
-    expect(upstreamWords({ models: [model("a")] }, "a")).toBe(
+    expect(upstreamWords({ modelRuns: 1, models: [model("a")] }, "a")).toBe(
       "It reads no other model, so it runs alone",
     );
     expect(downstreamWords(plan, "vetbase/visits")).toBe("This one, then vetbase/daily_visits");
+    const leaves = {
+      modelRuns: 2,
+      models: [model("a"), model("b"), model("c", { skips: "Its table had rows." })],
+    };
+    expect(downstreamWords(leaves, "a")).toBe("This one, then b · 1 skipped");
+    const only = { modelRuns: 1, models: [model("a", { paused: true }), model("b")] };
+    expect(upstreamWords(only, "b")).toBe("Only this one · 1 skipped");
   });
 
   test("a run going now is said, so the choice opens it", () => {
     const since = "2026-12-10T02:00:00Z";
     const plan = {
+      modelRuns: 1,
       models: [model("a", { running: { pipelineRunId: "pr1", since } })],
       runningRun: { id: "pr1", since },
     };
     expect(runningWords(plan)).toMatch(/^Running since \d\d:\d\d$/);
     expect(runningWords(plan, "a")).toMatch(/^Running since/);
-    expect(runningWords({ models: [model("a")] }, "a")).toBeUndefined();
+    expect(runningWords({ modelRuns: 1, models: [model("a")] }, "a")).toBeUndefined();
   });
 });
 

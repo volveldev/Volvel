@@ -8,6 +8,8 @@ import {
   settleModelJobs,
   startChangedModels,
 } from "./kernel/pipelines.js";
+import { modelRunner } from "./kernel/tools/run-models.js";
+import type { Caller } from "./kernel/tools/workspace-tools.js";
 import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
 
 /**
@@ -540,6 +542,7 @@ describe("a model deleted and made again at its path, whose table comes back wit
       merges: null,
       adds: expect.stringContaining("had rows before the model's first run"),
     });
+    expect(plan.modelRuns).toBe(2);
     fine(await alice.post(`${ws}/models/run`, start));
     await drain();
     expect(await counts(ws)).toEqual({ adds: 3, merges: 3 });
@@ -566,5 +569,62 @@ describe("a model deleted and made again at its path, whose table comes back wit
     await deploy(ws, [...parts("table", "orders"), more]);
     expect(await step()).toBe(1);
     expect(fine(await alice.get(`${ws}/rows/later`)).items).toHaveLength(3);
+  });
+
+  test("a backfill of a pipeline and what reads it says which model it leaves out", async () => {
+    const { ws } = await setUp("table", "orders");
+    const visits = manifest("table", "visits", "visits", {
+      columns: { ref: { type: "text" }, day: { type: "date" } },
+    });
+    const days = manifest("model", "p/days", "p/days", {
+      sql: "select ref, day from visits",
+      writeMode: "merge",
+      mergeKey: ["ref"],
+      incremental: { by: "day" },
+    });
+    const log = manifest("model", "q/log", "q/log", {
+      sql: 'select ref from "p/days"',
+      writeMode: "append",
+    });
+    await deploy(ws, [visits, days, log], ["orders", "adds", "merges"]);
+    fine(await alice.post(`${ws}/rows/visits`, { rows: [{ ref: "1", day: "2026-12-01" }] }));
+    fine(await alice.post(`${ws}/models/run`, { model: "p/days", downstream: true }));
+    await drain();
+    await deploy(ws, [visits, days], ["q/log"]);
+    await deploy(ws, [visits, days, log]);
+    const range = { from: "2026-12-01", to: "2026-12-02", slice: "day" };
+    for (const of of [{ pipeline: "p" }, { model: "p/days" }]) {
+      const { plan } = fine(
+        await alice.post(`${ws}/models/run`, { ...of, downstream: true, range, check: true }),
+      );
+      expect(plan.modelRuns).toBe(2);
+      expect(plan.words).toContain("`q/log` does not run: the table had rows");
+      expect(plan.words).toContain("2 model runs in all.");
+      expect(plan.words).not.toContain("once, after the last slice");
+    }
+
+    // The assistant's card says it too, of a run and of a backfill.
+    const id = ws.split("/").at(-1) as string;
+    const caller = { allowed: async () => true } as unknown as Caller;
+    const at = { id, tenantId: tenant, slug: "w" };
+    const card = async (call: object) => {
+      const runner = await modelRunner(t.kernel, caller, at, () => ({}));
+      const made = await runner?.resolve("p/days", { downstream: true, ...call });
+      return (made as Any).tool.describe({}).summary as string;
+    };
+    const alone = "Run the model `p/days`: it writes its table again. ";
+    expect(await card({})).toMatch(new RegExp(`^${alone}\`q/log\` does not run: the table had`));
+    expect(await card({ range })).toContain("2 model runs in all.");
+
+    // A model that a pause holds is not counted and not said to run, by the same rule.
+    fine(await alice.put(`${ws}/models/pauses/q`, {}));
+    for (const of of [{ pipeline: "p" }, { model: "p/days" }]) {
+      const { plan } = fine(
+        await alice.post(`${ws}/models/run`, { ...of, downstream: true, range, check: true }),
+      );
+      expect(plan.modelRuns).toBe(2);
+      expect(plan.words).toContain("A pause holds `q/log`, so the backfill skips it. 2 model runs");
+    }
+    expect(await card({})).toBe(`${alone}A pause holds \`q/log\`, so the run skips it.`);
   });
 });

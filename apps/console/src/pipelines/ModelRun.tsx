@@ -175,7 +175,7 @@ export function RunMenu({
         request(asked),
       );
       const plan = planOf(checks[asked]);
-      const runs = plan ? plan.models.filter((one) => !one.paused && !one.skips).length : 0;
+      const runs = plan?.modelRuns ?? 0;
       setAsked(undefined);
       notify.success(
         `Started a run of ${plan && (runs > 1 || asked === "pipeline") ? counted(runs, "model") : path}.`,
@@ -217,8 +217,8 @@ export function RunMenu({
   ];
   const plan = planOf(asked ? checks[asked] : undefined);
   const deletes = asked === "full" && full === "adds";
-  // What runs: a model a pause holds is skipped, so the button counts the rest.
-  const runs = plan ? plan.models.filter((one) => !one.paused && !one.skips).length : 0;
+  // What runs, as the server counts it: without a model that a pause holds or that is left out.
+  const runs = plan?.modelRuns ?? 0;
   const grouped =
     plan && asked === "pipeline"
       ? runGroups(plan.models, (one) => one.pipeline ?? "", plan.pipelines ?? [], path)

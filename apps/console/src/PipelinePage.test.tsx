@@ -58,6 +58,7 @@ beforeEach(() => {
   posted = [];
   plan = {
     running: false,
+    modelRuns: 2,
     models: [
       {
         path: "sales/daily",
@@ -429,6 +430,7 @@ test("a parent's run confirmation groups what runs by pipeline and sub-pipeline,
   });
   plan = {
     running: false,
+    modelRuns: 2,
     models: [
       one("revenue/daily", "revenue"),
       one("revenue/forecast/base", "revenue/forecast", {
