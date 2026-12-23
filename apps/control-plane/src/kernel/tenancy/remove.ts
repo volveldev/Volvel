@@ -104,7 +104,12 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
  * Drops the custom tables of some workspaces, wherever the tenant keeps them. It locks them all
  * first, in the order of their names, so it does not wait for a write part way through.
  */
-async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceIds: string[]) {
+export async function dropTables(
+  kernel: Kernel,
+  trx: Trx,
+  tenantId: string,
+  workspaceIds: string[],
+) {
   if (workspaceIds.length === 0) return 0;
   const { db } = await kernel.data.within(trx, tenantId);
   // A dedicated database is a transaction of its own: it waits as briefly.
