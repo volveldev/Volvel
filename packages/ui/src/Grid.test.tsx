@@ -384,6 +384,21 @@ describe("grid", () => {
     );
   });
 
+  test("a moment that does not exist is refused, with a zone as without one", () => {
+    const said = "Enter a date and time that exists, such as 2026-06-01 09:00.";
+    for (const typed of [
+      "2026-02-31T09:00Z",
+      "2026-02-29T23:30:00.5-05:00",
+      "2026-04-31 09:00+02:00",
+      "2026-03-01T24:00Z",
+      "2026-02-31 09:00",
+    ])
+      expect(() => parseValue("timestamp", typed), typed).toThrow(said);
+    // One that exists is the instant it says, also where its zone puts it on another day.
+    expect(parseValue("timestamp", "2028-02-29T23:30:00.5-05:00")).toBe("2028-03-01T04:30:00.500Z");
+    expect(parseValue("timestamp", "2026-02-28 09:00z")).toBe("2026-02-28T09:00:00.000Z");
+  });
+
   test("values are parsed and shown by type", () => {
     expect(parseValue("integer", " 42 ")).toBe(42);
     expect(() => parseValue("integer", "4.2")).toThrow("Enter a whole number.");

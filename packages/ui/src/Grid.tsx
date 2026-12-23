@@ -272,7 +272,15 @@ export function instantFromText(text: string): string {
   const local = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(text);
   if (zoned) {
     const at = new Date(text.replace(" ", "T"));
-    if (Number.isNaN(at.getTime())) throw new Error(said);
+    // 31 February comes out as 3 March: the clock as it was written must read back the same.
+    const written = text.slice(0, 16).replace(" ", "T").toUpperCase();
+    const clock = new Date(`${written}Z`);
+    if (
+      Number.isNaN(at.getTime()) ||
+      Number.isNaN(clock.getTime()) ||
+      !clock.toISOString().startsWith(written)
+    )
+      throw new Error(said);
     return at.toISOString();
   }
   if (!local) throw new Error(said);
