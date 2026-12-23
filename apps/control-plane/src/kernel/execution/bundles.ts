@@ -10,6 +10,7 @@ import {
   checkBundleManifests,
   checkFlowTypes,
   flowTypeProblemText,
+  isOddText,
   MODEL_KIND,
   PIPELINE_KIND,
   upgradeFlowBody,
@@ -27,6 +28,7 @@ import { ExpressionError } from "../flows/expressions.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { modelIssue, workspaceTablePaths } from "../models.js";
+import { REPLACEMENT, storable } from "../storable.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
@@ -84,6 +86,21 @@ export async function loadBundle(
 const upgradedOf = new WeakMap<Bundle, Bundle>();
 
 /**
+ * A stored bundle with each title as the database keeps it. An upload refuses a title with a null
+ * character or half of a character, and did not always (#1287): a bundle stored before that is
+ * still deployed, and what the console composes onto it is not refused for its title.
+ */
+function withTitlesKept(stored: Bundle): Bundle {
+  if (!stored.manifests.some(({ title }) => title !== undefined && isOddText(title))) return stored;
+  const manifests = stored.manifests.map((manifest) =>
+    manifest.title === undefined
+      ? manifest
+      : { ...manifest, title: storable(manifest.title, REPLACEMENT) },
+  );
+  return { ...stored, manifests };
+}
+
+/**
  * A stored bundle with each flow in the shape of today (`upgradeBundle`). What reads a flow of a
  * bundle, to run it, show it or deploy it, reads it this way; what serves the bundle to a worker
  * does not, since the worker checks the digest of what it was uploaded as.
@@ -95,7 +112,7 @@ export async function loadUpgradedBundle(
   const content = await loadBundle(kernel, bundle);
   let upgraded = upgradedOf.get(content);
   if (!upgraded) {
-    upgraded = upgradeBundle(content);
+    upgraded = upgradeBundle(withTitlesKept(content));
     upgradedOf.set(content, upgraded);
   }
   return upgraded;

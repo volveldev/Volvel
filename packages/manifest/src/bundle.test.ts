@@ -387,3 +387,39 @@ describe("a binding's role", () => {
     expect(checkBundleManifests([binding("portal_usr")])).toEqual([]);
   });
 });
+
+describe("text that the database cannot hold (#1287)", () => {
+  const said = "has a null character, or half of a character. Remove it.";
+
+  test.each([
+    ["a title", variable("a", { title: "a\u0000b" }), "/title"],
+    ["half of a character", variable("a", { title: "a\ud83d" }), "/title"],
+    ["a description", variable("a", { body: { description: "a\u0000b" } }), "/body/description"],
+    [
+      "a label",
+      variable("a", { kind: "table", body: { columns: { id: { title: "\udc00" } } } }),
+      "/body/columns/id/title",
+    ],
+    [
+      "a folder's description",
+      variable("a/folder", { kind: "folder", body: { description: "\u0000" } }),
+      "/body/description",
+    ],
+    ["a page", variable("a", { kind: "doc", body: { source: "# A\u0000" } }), "/body/source"],
+    ["a list", variable("a", { body: { tags: ["a", "b\u0000"] } }), "/body/tags/1"],
+    ["a field's name", variable("a", { body: { "x\u0000": 1 } }), "/body/x\ufffd"],
+  ])("is refused, with its place: %s", (_what, manifest, place) => {
+    expect(checkBundleManifests([manifest])).toContain(
+      `${manifest.path} (${manifest.kind}): ${place} ${said}`,
+    );
+  });
+
+  test("whole characters are taken, and each odd place of a resource is said", () => {
+    expect(checkBundleManifests([variable("a", { title: "😀 é\n" })])).toEqual([]);
+    const two = variable("a", { title: "\u0000", body: { default: "\u0000" } });
+    expect(checkBundleManifests([two])).toEqual([
+      `a (variable): /body/default ${said}`,
+      `a (variable): /title ${said}`,
+    ]);
+  });
+});

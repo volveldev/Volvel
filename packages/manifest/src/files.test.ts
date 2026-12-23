@@ -770,7 +770,9 @@ describe("the file a resource is kept in", () => {
     }
     for (const bad of outside) {
       expect(checkBundleManifests([limit(bad)]), bad).toEqual([
-        expect.stringContaining("lending/limit (variable): /source/file must match pattern"),
+        expect.stringContaining(
+          `lending/limit (variable): /source/file ${bad.includes("\u0000") ? "has a null character" : "must match pattern"}`,
+        ),
       ]);
     }
   });

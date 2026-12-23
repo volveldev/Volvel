@@ -15,6 +15,7 @@ import { checkFlow, type FlowBody, flowExpressions, flowGrants, flowReferences }
 import { RESERVED_STEP_NAMES, scopeAtPath } from "./flow-scope.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { BUILTIN_CONNECTORS, isThemeValue, registerPlatformKinds } from "./kinds.js";
+import { oddTextProblems } from "./odd-text.js";
 import {
   checkDashboard,
   checkInterface,
@@ -284,9 +285,15 @@ export function checkBundleManifests(
         `${manifest.path} (${manifest.kind}): /body/worker names a pool called default. That is the queue of ${manifest.kind === "script" ? "scripts" : manifest.kind === "model" ? "code models" : "sources"} that name no pool: leave worker out to use it, or name a pool you have made.`,
       );
     }
+    // No text of a resource can hold them: a deploy could not store it (#1287).
+    const odd = oddTextProblems(manifest);
+    for (const { path, message } of odd)
+      problems.push(`${manifest.path} (${manifest.kind}): ${path} ${message}`);
     const result = registry.validateManifest(manifest);
     if (!result.ok) {
       for (const issue of result.issues) {
+        // Said already, in words that name the character.
+        if (odd.some(({ path }) => path === issue.path)) continue;
         problems.push(`${manifest.path} (${manifest.kind}): ${issue.path} ${issue.message}`);
       }
     }

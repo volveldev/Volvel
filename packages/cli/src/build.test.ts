@@ -525,6 +525,18 @@ describe("resources managed in the console, as files in the repository", () => {
     }
   };
 
+  test("a text that the instance cannot store is refused by the build (#1287)", async () => {
+    expect(
+      await failing({
+        "platform/orders/limit.variable.yaml":
+          'schemaVersion: 1\ntitle: "a\\0b"\nbody:\n  description: "c\\0d"\n  default: "1"\n',
+      }),
+    ).toEqual([
+      "orders/limit (variable): /title has a null character, or half of a character. Remove it.",
+      "orders/limit (variable): /body/description has a null character, or half of a character. Remove it.",
+    ]);
+  });
+
   test("they are built into the same bundle, marked console-managed, and run beside the code", async () => {
     const dir = await withFiles({
       "platform/orders/hello.script.yaml": yaml,

@@ -354,6 +354,7 @@ export {
   outputColumns,
   untypedOutputField,
 } from "./model-output.js";
+export { isOddText, ODD_TEXT, oddTextPlaces, oddTextProblems } from "./odd-text.js";
 export {
   type CheckContext,
   CONTAINER_HEAD_ROWS,
