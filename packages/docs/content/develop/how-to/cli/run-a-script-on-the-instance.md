@@ -60,13 +60,17 @@ By the end your working copy has run on a worker in a dev workspace, with that w
    ```
 
    A run still going ends with the line that follows it.
+
+   The ID of a flow run shows how the flow run stands, with a line for each step. To read what its steps logged, use `volvel logs` with the same ID.
 5. Follow a run, or read its log again:
 
    ```bash
    volvel logs 01a20a4a-b3f2-7424-86af-2d0d7f13a731 --tenant fernhill --workspace cli-dev -f
    ```
 
-   Without `-f`, `logs` prints what the run has logged and stops, with exit code 0 even when the run has not ended. With `-f` it follows to the end. Press :kbd[Ctrl+C] to stop following: the run goes on, and the command says `Stopped following. The run goes on: volvel logs <id> -f to follow it again.`
+   Without `-f`, `logs` prints what the run has logged and stops, with exit code 0 even when the run has not ended. With `-f` it follows to the end. Press :kbd[Ctrl+C] to stop following: the run goes on, and the command says `Stopped following. The run goes on: volvel logs <id> -f --tenant fernhill --workspace cli-dev to follow it again.`
+
+   If the instance does not answer while the command follows a run, for example because it restarts, the command asks again for up to 2 minutes.
 :::
 
 ## Cancel a backlog
@@ -77,7 +81,7 @@ By the end your working copy has run on a worker in a dev workspace, with that w
 
 The run is in the workspace's runs like any other, started by `manual`. Its bundle is not offered for deploying, and the instance removes it after 7 days, unless it was deployed or uploaded for deploying in the meantime.
 
-The command's exit code is the run's: 0 when it succeeded, 1 when it failed, 3 when it was canceled.
+The command's exit code is the run's: 0 when it succeeded, 1 when it failed, 3 when it was canceled. Exit code 6 is not a result of the run. The command lost the instance and stopped following, and the run goes on. The message gives the command that follows it again.
 
 ## If it does not work
 

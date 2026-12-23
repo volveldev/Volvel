@@ -1518,14 +1518,9 @@ async function queuedAtLeast(trx: Trx, workspaceId: string, limit: number): Prom
 async function stillGoing(trx: Trx, state: TriggerRow, label: string): Promise<boolean> {
   if (state.target_kind === "model") {
     // A model's run that has not started will read the newest rows anyway (decision 0014 §4).
-    const waiting = await trx
-      .selectFrom("model_run")
-      .select("id")
-      .where("workspace_id", "=", state.workspace_id)
-      .where("model_path", "=", state.target_path)
-      .where("status", "in", ["waiting", "queued"])
-      .executeTakeFirst();
-    return waiting !== undefined;
+    // The trigger is registered under its model's resource.
+    const { wholeRunsOf } = await import("../pipelines.js");
+    return (await wholeRunsOf(trx, [state.resource_id], ["waiting", "queued"])).size > 0;
   }
   const table = state.target_kind === "flow" ? "flow_run" : "run";
   const going =

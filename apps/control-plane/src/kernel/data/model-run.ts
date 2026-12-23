@@ -1,6 +1,8 @@
 import {
   CompiledQuery,
   type DataStore,
+  isDatabaseAway,
+  isPoolTimeout,
   type LandingColumn,
   type ModelRunReads,
   type ModelRunStatus,
@@ -46,6 +48,7 @@ import { resolveResource } from "../resolve.js";
 import { currentColumnOf, loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect, rebuiltTest } from "./derived.js";
 import { clearLanding, type LandedRows, stagingName } from "./landing.js";
+import { changeMarks } from "./marks.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -233,27 +236,61 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .set({
         statement: prepared.statement,
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
-        ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
+        ...(session
+          ? {}
+          : { input_marks: JSON.stringify(prepared.marks), model_version: prepared.version }),
         write_mode: prepared.mode,
         reads: JSON.stringify(prepared.reads),
       })
       .where("id", "=", runId)
       .execute();
-    const written = await write(kernel, store, prepared, async (pid) => {
+    // A cancel reads the connection to stop. One that came before the connection was known, or
+    // between two statements, stopped nothing: the pipeline run is asked, once the connection is
+    // recorded and again last of all. After that the commit decides, and the record says what it did.
+    const holds = async (pid: number | null) => {
       await kernel.db
         .updateTable("model_run")
         .set({ backend_pid: pid })
         .where("id", "=", runId)
         .execute();
-    });
+      if (!started.pipeline_run_id) return;
+      const pipeline = await kernel.db
+        .selectFrom("pipeline_run")
+        .select("status")
+        .where("id", "=", started.pipeline_run_id)
+        .executeTakeFirst();
+      if (pipeline?.status === "cancelled") throw canceledRun();
+    };
+    const written = await write(kernel, store, prepared, holds, () => holds(null));
     outcome = { status: "succeeded", written, tests: written.tests };
   } catch (error) {
-    if (error instanceof RunStopped) {
+    if (prepared?.committing && commitUnknown(error)) {
+      // The rows may be there. The run goes on until its database has said (`finishLostModelRun`),
+      // so no other run of the model writes meanwhile. What it staged is kept as long.
+      kernel.log.warn({ err: error, modelRun: runId }, "a model run lost the answer to its commit");
+      const { ran } = prepared;
+      return kernel.db
+        .updateTable("model_run")
+        .set({
+          backend_pid: null,
+          error: JSON.stringify(asking("connection")),
+          ...(ran ? { statement: ran.statement, write_mode: ran.mode, window_by: ran.by } : {}),
+          ...(ran ? { window_from: ran.from } : {}),
+          ...(ran?.to !== undefined ? { window_to: ran.to } : {}),
+        })
+        .where("id", "=", runId)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+    }
+    const known = error instanceof RunStopped ? error : interrupted(error);
+    if (known) {
+      if (known !== error)
+        kernel.log.warn({ err: error, modelRun: runId }, "a model run was interrupted");
       outcome = {
-        status: error.status,
-        error: { code: error.code, message: error.message },
-        ...(error.tests ? { tests: error.tests } : {}),
-        ...(error.counted ? { counted: error.counted } : {}),
+        status: known.status,
+        error: { code: known.code, message: known.message },
+        ...(known.tests ? { tests: known.tests } : {}),
+        ...(known.counted ? { counted: known.counted } : {}),
       };
     } else {
       kernel.log.error({ err: error, modelRun: runId }, "a model run failed unexpectedly");
@@ -364,6 +401,9 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
   return finished;
 }
 
+const canceledRun = () =>
+  new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+
 /** A column the run writes: its name in the SELECT and the table, and its type as Postgres writes it. */
 interface WrittenColumn {
   name: string;
@@ -450,6 +490,8 @@ interface Partitioned {
 interface Prepared {
   /** The model run, named in the write's own transaction (decision 0014 §3). */
   runId: string;
+  /** Set once every statement of the write is done: only the commit is left. */
+  committing?: boolean;
   /** How it reads and writes, as the definition it runs says (#625), kept on the run. */
   reads: ModelRunReads;
   workspaceId: string;
@@ -480,6 +522,8 @@ interface Prepared {
   statement: string;
   insert: string;
   marks: Record<string, number>;
+  /** The version of the model it was prepared from. */
+  version: number;
   /** For an incremental model, unless the run is a full refresh. */
   incremental?: Incremental;
   /** The run was asked to read every row and replace the table (decision 0019 §5). */
@@ -508,6 +552,8 @@ interface Prepared {
 /** A model as deployed, its derived table, and the columns a run writes into it. */
 export interface ModelTarget {
   path: string;
+  /** The version of the model this is. */
+  version: number;
   body: ModelBody;
   catalog: CatalogTable[];
   table: CatalogTable;
@@ -531,7 +577,7 @@ export async function modelTarget(
   const resource = run.resource_id
     ? await kernel.db
         .selectFrom("resource")
-        .select(["id", "path", "body"])
+        .select(["id", "path", "version", "body"])
         .where("id", "=", run.resource_id)
         .where("workspace_id", "=", run.workspace_id)
         .where("kind", "=", MODEL_KIND)
@@ -571,7 +617,7 @@ export async function modelTarget(
   // A history's own columns are written by the platform, not given by the rows (decision 0020 §2).
   const platform = new Set<string>(body.writeMode === "history" ? HISTORY_COLUMNS : []);
   const columns = every.filter((column) => !platform.has(column.name));
-  return { path: resource.path, body, catalog, table, columns, every };
+  return { path: resource.path, version: resource.version, body, catalog, table, columns, every };
 }
 
 /** Whether two lists of columns are the same columns, in the same order, of the same types. */
@@ -604,7 +650,11 @@ async function prepare(
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
-  const { path, body, catalog, table, columns, every } = await modelTarget(kernel, store, run);
+  const { path, version, body, catalog, table, columns, every } = await modelTarget(
+    kernel,
+    store,
+    run,
+  );
   let select: string;
   let inputs: string[];
   if (landed) {
@@ -818,25 +868,15 @@ async function prepare(
     };
   }
 
-  // Each input's change mark as the run starts, for "inputs changed" (decision 0014 §5).
+  // Each input's change mark as the run starts, before it reads any of them, for "inputs changed"
+  // (decision 0014 §5): a write that commits after this starts a run, if this one read it or not.
   const read = catalog.filter((one) => inputs.includes(one.name));
-  const marked =
-    read.length === 0
-      ? []
-      : await store.owner
-          .selectFrom("data_mark")
-          .select(["table_id", "sequence"])
-          .where(
-            "table_id",
-            "in",
-            read.map((one) => one.id),
-          )
-          .execute();
+  const marked = await changeMarks(
+    store.owner,
+    read.map((one) => one.id),
+  );
   const marks = Object.fromEntries(
-    read.map((one) => [
-      one.name,
-      Number(marked.find((mark) => mark.table_id === one.id)?.sequence ?? 0),
-    ]),
+    read.map((one) => [one.name, marked.get(one.id)?.sequence ?? 0]),
   );
   return {
     runId: run.id,
@@ -862,6 +902,7 @@ async function prepare(
     statement: incremental?.statement ?? statement,
     insert,
     marks,
+    version,
     full,
     landed: !!landed,
     ...(by ? { by } : {}),
@@ -1594,6 +1635,8 @@ async function write(
   store: DataStore,
   plan: Prepared,
   onBackend: (pid: number) => Promise<void>,
+  /** Called last in the transaction: what it throws rolls the write back. */
+  beforeCommit: () => Promise<void>,
 ): Promise<Written> {
   const timeoutMs = kernel.config.limits.modelStatementTimeoutMs;
   const most = kernel.config.limits.modelRowsMost;
@@ -1623,6 +1666,8 @@ async function write(
         set_config('TimeZone', 'UTC', true),
         set_config('search_path', 'pg_catalog', true)`.execute(trx);
       await onBackend(pid.rows[0]?.pid as number);
+      // Held to the end of the write, so that whoever asks if it was kept waits for its commit.
+      await sql`select pg_advisory_xact_lock(${writeLock(plan.runId)})`.execute(trx);
       // Two runs of one model never write at once (decision 0012 §3): the runner keeps them
       // apart (#401), and this holds whatever it does.
       const locked = await sql<{ ok: boolean }>`
@@ -1839,6 +1884,8 @@ async function write(
         }
         ran.whole = !windowed && plan.mode === "replace";
       }
+      await beforeCommit();
+      plan.committing = true;
       return {
         given,
         inserted,
@@ -1855,6 +1902,76 @@ async function write(
   }
 }
 
+/** What to do when it is not known if a run's rows were saved: more than a person starts a model. */
+export const LOOK_FIRST =
+  "Look at the table before the model runs again. A person can start it, and so can its schedule or a new change in its inputs.";
+
+/** The code of a run whose database has not said yet if it kept the rows. */
+export const ASKING = "asking";
+
+/** What such a run's record holds: what a person reads, and the question itself (`askUnansweredModelRuns`). */
+export interface Asking {
+  code: typeof ASKING;
+  message: string;
+  /** The connection was lost, or the replica running it stopped. */
+  why: "connection" | "stopped";
+  /** Since when it is asked, how many times it was with no answer, and when it is next. */
+  since: string;
+  asks: number;
+  next: string;
+}
+
+export const asking = (why: Asking["why"], now = new Date()): Asking => ({
+  code: ASKING,
+  message: `Volvel lost the connection to the database, or stopped, while the rows were being saved. It does not know if they were saved. It asks the database until it answers, and this model does not run again before that. If the database will not come back, cancel the run. ${LOOK_FIRST}`,
+  why,
+  since: now.toISOString(),
+  asks: 0,
+  next: now.toISOString(),
+});
+
+/** How such a run ends when a person does not wait for the answer. It counts as tried. */
+export const NOT_KNOWN = {
+  code: "not_known",
+  message: `The run was canceled. Volvel does not know if the rows were saved, because the database gave no answer. ${LOOK_FIRST}`,
+};
+
+/** Whether an error of a commit leaves open if the write was kept: any that is no refusal. */
+function commitUnknown(error: unknown): boolean {
+  if (error instanceof RunStopped) return false;
+  const { code } = (error ?? {}) as { code?: string };
+  // `statement_completion_unknown`, or no answer of Postgres's at all.
+  return isDatabaseAway(error) || code === "40003" || !/^[0-9A-Z]{5}$/.test(code ?? "");
+}
+
+const writeLock = (runId: string) => sql`hashtextextended(${`vx_model_run:${runId}`}, 0)`;
+
+/**
+ * Whether a model run's write was kept, as its own database says: the write's transaction names the
+ * run beside the rows (decision 0014 §3). It waits for a write that is still going. Throws when the
+ * database gives no answer to rely on: it is away, the write has not ended, or it is a standby,
+ * which may not have the last commits yet.
+ */
+export async function writeKept(store: DataStore, runId: string): Promise<boolean> {
+  // Each statement sees what is committed as it starts, whatever the server's default: the row is
+  // looked for after the lock was waited for, and must be seen then.
+  const read = store.owner.transaction().setIsolationLevel("read committed");
+  return read.execute(async (trx) => {
+    const { rows } = await sql<{ standby: boolean }>`
+      select pg_is_in_recovery() as standby, set_config('lock_timeout', '2000', true)
+    `.execute(trx);
+    if (rows[0]?.standby)
+      throw new Error("The database is a standby: it may lack the last writes.");
+    await sql`select pg_advisory_xact_lock(${writeLock(runId)})`.execute(trx);
+    const kept = await trx
+      .selectFrom("data_model_write")
+      .select("model_run_id")
+      .where("model_run_id", "=", runId)
+      .executeTakeFirst();
+    return !!kept;
+  });
+}
+
 /** A Postgres error that ended a run, in words for a person. */
 export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: number): unknown {
   const { code, message = "" } = error as { code?: string; message?: string };
@@ -1865,7 +1982,7 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
           "timeout",
           `The run took longer than ${duration(timeoutMs)}, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.`,
         )
-      : new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+      : canceledRun();
   }
   // `configuration_limit_exceeded`: more temporary files than one statement may spill to.
   if (code === "53400" && message.includes("temp_file_limit")) {
@@ -1900,6 +2017,44 @@ export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: numb
     );
   }
   return error;
+}
+
+/** What a run that says nothing about its model tells a person to do. */
+export const TRY_AGAIN =
+  "Run it again. If the model runs when its inputs change, Volvel tries it again by itself.";
+export const CONNECTION_LOST =
+  "The connection to the database was lost while the model ran. This happens, for example, when the database restarts.";
+
+/**
+ * A run that the database ended for a reason of its own before its rows were saved, in words for a
+ * person: the database was away (`isDatabaseAway`), it lost to other work (40), or the database had no
+ * room (53). It says nothing about the model, so the change it was started for is tried again
+ * (`NOT_TRIED`). Undefined for any other error.
+ */
+export function interrupted(error: unknown): RunStopped | undefined {
+  const said = interruptedWords(error);
+  if (!said) return undefined;
+  return new RunStopped("failed", "interrupted", `${said} Nothing was written. ${TRY_AGAIN}`);
+}
+
+function interruptedWords(error: unknown): string | undefined {
+  const { code = "" } = (error ?? {}) as { code?: string };
+  if (code === "53300" || isPoolTimeout(error)) {
+    return "The database had no free connection for the run.";
+  }
+  if (code === "25006") {
+    return "The database takes no writes now. This happens, for example, while another server takes over from it.";
+  }
+  if (isDatabaseAway(error)) return CONNECTION_LOST;
+  if (/^40/.test(code)) {
+    return "The database stopped the run, because it and other work were waiting for each other.";
+  }
+  if (code === "53100") {
+    return "The database's disk is full, so the rows could not be saved. Ask the operator to make room on the disk.";
+  }
+  if (code === "53200") return "The database had no memory left for the run.";
+  if (/^53/.test(code)) return "The database reached one of its limits.";
+  return undefined;
 }
 
 const duration = (ms: number) => {

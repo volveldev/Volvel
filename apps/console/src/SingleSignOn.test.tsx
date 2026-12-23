@@ -767,3 +767,47 @@ test("a refused field in a provider's settings is said at that field, not in one
   expect(name.value).toBe("Acme Login 2");
   expect(screen.getAllByText(/The issuer must be an https address\./)).toHaveLength(1);
 });
+
+test("removing a domain of a required provider of end users says who can use a password again", async () => {
+  const current: IdentityProvider = {
+    ...oidc,
+    audience: "end_users",
+    enabled: true,
+    enforce: true,
+  };
+  const domain = (id: string, verified: boolean) => ({
+    id,
+    domain: `${id}.example`,
+    verified,
+    verifiedAt: verified ? "2026-11-01T10:00:00Z" : null,
+    checkedAt: null,
+    problem: null,
+    record: { name: `_vx.${id}.example`, value: "vx" },
+  });
+  let domains = [domain("one", true), domain("two", true), domain("three", false)];
+  routes[`GET ${base}`] = () => [200, { items: [current] }];
+  routes[`GET ${base}/p1/group-maps`] = () => [200, { items: [] }];
+  routes[`GET ${base}/p1/domains`] = () => [200, { items: domains }];
+  for (const { id } of domains) {
+    routes[`DELETE ${base}/p1/domains/${id}`] = () => {
+      domains = domains.filter((one) => one.id !== id);
+      return [204, null];
+    };
+  }
+  show(<SingleSignOn base="/tenants/t1" />);
+  fireEvent.click(await screen.findByRole("button", { name: current.name }));
+  fireEvent.click(screen.getByRole("tab", { name: "Domains" }));
+  const remove = async (name: string) => {
+    const row = (await screen.findByText(name)).closest("div.p-3") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    const text = await answer("Remove");
+    await waitFor(() => expect(screen.queryByText(name)).toBeNull());
+    return text;
+  };
+  const again = "can use a password again";
+  expect(await remove("three.example")).not.toContain(again);
+  expect(await remove("two.example")).toContain(`End users with an email in this domain ${again}.`);
+  expect(await remove("one.example")).toContain(
+    `This is the provider's last proved domain, so single sign-on is no longer required: the end users it covers ${again}.`,
+  );
+});

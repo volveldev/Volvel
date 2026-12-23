@@ -23,3 +23,4 @@ Lines are current at commit `aabf96af` (branch p34-b6) plus the docs of this lan
 | On a page the host posts the page's real `state`. | `TenantWidgetHost.tsx:118` | b7 | holds |
 | A rows input crosses as plain data with `hasMore` and `canSort`; the package makes `more()` and `sortBy()` that post `more` and `sort`. | `packages/widget-sdk/src/frame.ts` `toWireData`/`fromWireData`; `packages/widget-frame/src/index.ts`; `frame.test.ts` | b7 | holds |
 | A post that fails: "This widget could not be given its data", logged. | `TenantWidgetHost.tsx:128-137,225`; `TenantWidgetHost.test.tsx` | b7 | holds |
+| The scaffold's words for loading, empty, failed and forbidden. | `packages/cli/src/widget.ts:80-83` | writer, read in code, not run, 2026-12-23 | holds |

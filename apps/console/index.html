@@ -18,6 +18,7 @@
       // What an address is certain to ask for is asked for now, while the scripts arrive: who is
       // signed in, the workspace's counts, and for an app's builder the app and its drafts. A
       // screen takes the answer when it asks (`api.ts`), once. A failed one is asked again then.
+      // Not the tenant's counts: only some may read them, and here that is not known (`Shell.tsx`).
       (() => {
         const at = /^\/t\/([^/]+)(?:\/workspaces\/([^/]+)(?:\/([^?#]*))?)?/.exec(location.pathname);
         if (!at) return;
@@ -36,7 +37,6 @@
         ask("/me/preferences");
         ask("/instance/branding");
         ask(`/tenants/${at[1]}/workspaces`);
-        ask(`/tenants/${at[1]}/summary`);
         if (!at[2]) return;
         const root = `/tenants/${at[1]}/workspaces/${at[2]}`;
         ask(root);

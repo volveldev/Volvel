@@ -10,6 +10,7 @@ import { eventSchema } from "../flows/events.js";
 import { findWorkspace, type RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
+import { markMissing, missingFrom } from "../stored-values.js";
 import { payloadSchemas } from "./bundles.js";
 import { redact, redactError, redactText } from "./redact.js";
 import { withoutPaths } from "./rounded-input.js";
@@ -266,16 +267,22 @@ export async function shownPayloads(kernel: Kernel, row: Awaited<ReturnType<type
   const { db } = kernel;
   const known = await servedValues(kernel, db, row);
   const schemas = await payloadSchemas(kernel, row.bundle_id, row.script_path);
+  // A file that is gone is said to be, and does not keep the rest from being shown.
+  const missing = await missingFrom(kernel, [row.input_ref, row.output_ref]);
+  const read = async (inline: unknown, ref: string | null, schema: typeof schemas.input) =>
+    ref !== null && missing.has(ref)
+      ? markMissing({ stored: ref }, missing)
+      : redact(await readPayload(kernel, inline, ref), schema, known);
   return {
     ...(row.error ? { error: redactError({ message: row.error.message }, known) } : {}),
     input: redact(
-      redact(await readPayload(kernel, row.input, row.input_ref), schemas.input, known),
+      await read(row.input, row.input_ref, schemas.input),
       // An event's input is held to the event's schema too: it is its payload.
       typeof row.trigger_detail?.event === "string"
         ? await eventSchema(db, row.workspace_id, row.trigger_detail.event)
         : undefined,
     ),
-    output: redact(await readPayload(kernel, row.output, row.output_ref), schemas.output, known),
+    output: await read(row.output, row.output_ref, schemas.output),
   };
 }
 

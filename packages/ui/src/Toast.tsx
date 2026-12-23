@@ -246,9 +246,13 @@ export function ToastProvider({
       {/* biome-ignore lint/a11y/noStaticElementInteractions: holding the messages while they are pointed at is not an action */}
       <div
         // A panel docked at the right edge says how much room it takes (`--vx-toast-inset`): a
-        // message never covers the buttons of what it is about.
-        style={{ right: "calc(1rem + var(--vx-toast-inset, 0px))" }}
-        className="pointer-events-none fixed bottom-4 left-4 layer-toast flex flex-col items-end gap-2 md:items-center"
+        // message never covers the buttons of what it is about. A sheet over the page says how high
+        // its foot is (`--vx-toast-lift`).
+        style={{
+          right: "calc(1rem + var(--vx-toast-inset, 0px))",
+          bottom: "calc(1rem + var(--vx-toast-lift, 0px))",
+        }}
+        className="pointer-events-none fixed left-4 layer-toast flex flex-col items-end gap-2 md:items-center"
         onMouseEnter={hold}
         onMouseLeave={release}
         onFocus={hold}
@@ -259,11 +263,14 @@ export function ToastProvider({
         {/*
          * Both lists are always on the page, so what is added to them is read out once, as it
          * appears: the others politely, a failure as an alert. The text is never in the page twice.
+         * An open sheet or dialog hides all that is outside it from a screen reader, but not what has
+         * `aria-live`. For the failures that is `off`: each is an alert itself, and a second live
+         * region around it could read it twice.
          */}
         <div aria-live="polite" className="flex flex-col items-end gap-2 md:items-center">
           {visible.filter((toast) => toast.tone !== "danger").map(card)}
         </div>
-        <div className="flex flex-col items-end gap-2 md:items-center">
+        <div aria-live="off" className="flex flex-col items-end gap-2 md:items-center">
           {visible.filter((toast) => toast.tone === "danger").map(card)}
         </div>
       </div>
