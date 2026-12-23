@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { startTestApp, type TestApp } from "@volvel/control-plane/testing";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { consoleResourcesLeft, refusal, run, settingsPath } from "./cli.js";
@@ -129,12 +129,15 @@ test("a deploy names the console resources it would delete before it uploads (CL
 });
 
 /** An instance that answers as a script says, for what the test app cannot be made to do. */
-async function standIn(answers: (method: string, path: string) => [number, unknown] | undefined) {
+async function standIn(
+  answers: (method: string, path: string, query: URLSearchParams) => [number, unknown] | undefined,
+) {
   const { createServer } = await import("node:http");
   const server = createServer((request, response) => {
     const [status, body] = answers(
       request.method ?? "GET",
       (request.url ?? "").split("?")[0] ?? "",
+      new URLSearchParams((request.url ?? "").split("?")[1]),
     ) ?? [404, { detail: "no such route" }];
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
@@ -156,6 +159,102 @@ const tenantRoutes =
       return [200, { items: [{ id: "w1", slug: "main", type: workspaceType }] }];
     return extra(method, path);
   };
+
+test("a pull puts each file where this repository reads it back, or writes nothing (#990, #1113)", async () => {
+  const page = { path: "docs/guide.md", content: "---\ntitle: Guide\n---\n\nText.\n" };
+  const limit = {
+    path: "inventory/limit.variable.yaml",
+    content: 'schemaVersion: 1\nbody:\n  default: "5"\n',
+  };
+  const folder = (path: string, title: string) => ({
+    path: `${path}/folder.yaml`,
+    content: `schemaVersion: 1\ntitle: ${title}\nbody: {}\n`,
+  });
+  /** Pulls into a new repository, and gives what it then holds. */
+  const pull = async (
+    config: string,
+    files: { path: string; content: string }[],
+    basis: string[] = [],
+  ) => {
+    const dir = await mkdtemp(join(tmpdir(), "vx-cli-pull-"));
+    await writeFile(join(dir, "volvel.yaml"), config);
+    let asked = "";
+    const instance = await standIn((method, path, query) => {
+      if (path !== "/api/v1/tenants/t1/workspaces/w1/resource-files")
+        return tenantRoutes(() => undefined)(method, path);
+      asked = query.toString();
+      const known = basis.map((one) => ({ path: one, hash: "h" }));
+      return [200, { files, elsewhere: [], drafts: [], bundleVersion: 1, basis: known }];
+    });
+    try {
+      const args = ["pull", "--dir", dir, "--tenant", "acme", "--workspace", "main"];
+      const result = await cli(args, { VOLVEL_URL: instance.address, VOLVEL_TOKEN: "k" });
+      const held = (await readdir(dir, { recursive: true, withFileTypes: true }))
+        .filter((one) => one.isFile())
+        .map((one) => relative(dir, join(one.parentPath, one.name)))
+        .filter((one) => one !== "volvel.yaml" && !one.startsWith(".platform"))
+        .sort();
+      const text = async (file: string) => await readFile(join(dir, file), "utf8");
+      const texts = Object.fromEntries(
+        await Promise.all(held.map(async (file) => [file, await text(file)] as const)),
+      );
+      return { ...result, asked, held, texts };
+    } finally {
+      await instance.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  // The instance names a file as if there were no volvel.yaml. So does one from before the rule.
+  expect(await pull("docs: [handbook]\n", [page])).toMatchObject({
+    code: 0,
+    err: "",
+    asked: "",
+    held: ["handbook/guide.md"],
+  });
+  expect(await pull("resources: conf\n", [page])).toMatchObject({ held: ["conf/docs/guide.md"] });
+
+  // Under a root inside the console's folder, a file says its path, and a folder's file goes elsewhere.
+  const rooted = await pull("roots: [platform/inventory]\n", [
+    limit,
+    folder("inventory", "Inventory"),
+  ]);
+  expect(rooted).toMatchObject({
+    code: 0,
+    held: ["platform/docs/inventory/folder.yaml", "platform/inventory/limit.variable.yaml"],
+  });
+  expect(rooted.texts["platform/inventory/limit.variable.yaml"]).toContain("path: inventory/limit");
+
+  // An instance from before 0.15.0 gives the folder `docs/x` the file of the folder of pages `x`.
+  const x = folder("docs/x", "X");
+  expect(await pull("", [x], ["docs/x/folder"])).toMatchObject({
+    code: 0,
+    held: ["platform/docs/docs/x/folder.yaml"],
+  });
+  expect(
+    await pull("", [x, { ...page, path: "docs/x/page.md" }], ["x/folder", "x/page"]),
+  ).toMatchObject({
+    held: ["platform/docs/x/folder.yaml", "platform/docs/x/page.md"],
+  });
+  const both = await pull("", [x, x], ["docs/x/folder", "x/folder"]);
+  expect(both).toMatchObject({ code: 1, held: [] });
+  expect(both.err).toContain(
+    "two folders the same file: docs/x and x (platform/docs/x/folder.yaml). Rename one of the two folders in the console, or upgrade the instance.",
+  );
+
+  // A file that has no place is named, and none is written.
+  const lost = await pull("ignore: [platform/inventory]\n", [page, limit]);
+  expect(lost).toMatchObject({ code: 1, held: [] });
+  expect(lost.err).toContain("Nothing was written.");
+  expect(lost.err).toContain(
+    "platform/inventory/limit.variable.yaml. The list ignore: in volvel.yaml names platform/inventory. Take it out of that list, or move its resources to another folder in the console. Then run pull again.",
+  );
+
+  // A long list never goes in the address, where an instance takes 2,000 characters.
+  const many = (name: string) =>
+    `${name}:\n${Array.from({ length: 90 }, (_, at) => `  - packages/some-package-name-${at}\n`).join("")}`;
+  const long = await pull(`${many("ignore")}${many("roots")}`, [page]);
+  expect(long).toMatchObject({ code: 0, err: "", asked: "", held: ["platform/docs/guide.md"] });
+});
 
 test("an unexpected reply is one line, and the trace comes with VOLVEL_DEBUG (CLI-07)", async () => {
   const instance = await standIn((_method, path) =>

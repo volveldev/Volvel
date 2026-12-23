@@ -17,7 +17,7 @@ By the end you will have run a flow again, or stopped runs that will not finish.
 :::steps
 1. Open the run from **Operate**, then **Runs**, or from the flow's page.
 2. Press **Re-run** and choose:
-   - **Retry from the failed step…** keeps the steps that succeeded, were skipped or failed and were handled, and the approvals already granted. Steps that were refused or pending are asked again.
+   - **Retry from the failed step…** keeps the steps that succeeded, were skipped or failed and were handled, and the approvals already granted. Steps that were refused or pending are asked again. When a **For each** is not kept, the retry runs all of its items again, also the items that succeeded. For example, an item that sent an email sends it again.
    - **Retry from the failed step on vN (deployed now)…** is listed when the flow has been deployed again since the run. It does the same on the deployed version, if the kept steps are drawn the same there.
    - **Again from the start** runs every step again with the same input and the same version.
    - **Again, with other input…** asks for new input.

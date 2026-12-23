@@ -124,11 +124,11 @@ export function kindOf(value: unknown): Kind {
 export const MASKED = "[redacted]";
 
 /** A value too large to send: the server names where it is kept. */
-export const isStored = (value: unknown): value is { stored: string } =>
+export const isStored = (value: unknown): value is { stored: string; missing?: true } =>
   typeof value === "object" &&
   value !== null &&
   !Array.isArray(value) &&
-  Object.keys(value).length === 1 &&
+  Object.keys(value).every((key) => key === "stored" || key === "missing") &&
   typeof (value as { stored?: unknown }).stored === "string";
 
 export interface ValueRow {

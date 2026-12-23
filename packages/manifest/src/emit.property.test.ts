@@ -3,7 +3,14 @@ import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import type { BundleManifest } from "./bundle.js";
 import { renderSchemas } from "./emit.js";
-import { DOC_KIND, parseResourceFiles, renderResourceFiles } from "./files.js";
+import {
+  DOC_KIND,
+  FOLDER_KIND,
+  parseRepositoryFiles,
+  parseResourceFiles,
+  renderRepositoryFiles,
+  renderResourceFiles,
+} from "./files.js";
 import { platformKinds } from "./kinds.js";
 import { anyChange, anyManifest, consoleKinds, taken } from "./testing/arbitraries.js";
 import { fc, PROPERTY_TIMEOUT, runs } from "./testing/properties.js";
@@ -51,26 +58,36 @@ describe("the schema of a kind takes what the kind takes, and refuses what it re
   );
 });
 
-/** Long names and a blank title, which the schema of a file takes and Volvel refuses (#991). */
-const looseNames = ({ path, key, title }: BundleManifest) =>
-  [path, key].some((one) => typeof one === "string" && one.length > 255) ||
-  (typeof title === "string" && title.trim() === "");
 /** What only the reader can know of a file: how its text is written, and where it is kept. */
 const NOT_THE_SCHEMAS =
   /as a block|not a resource path|top of a folder|needs its source|not named|has no source/;
 
+/** A repository where `kept/` gives no path, so a file in it says its own. */
+const KEPT = { folder: "platform", roots: [] };
+
 describe("the schema of a kind's file takes what is read from the file, and refuses the rest", () => {
-  const agrees = (kind: string, which: (one: BundleManifest) => boolean) => {
+  const agrees = (kind: string) => {
     const accepts = schemaOf("files", kind);
     fc.assert(
-      fc.property(anyOrChanged(kind).filter(which), (manifest) => {
+      fc.property(anyOrChanged(kind), (one) => {
+        // A path from a file's name is not in the file, so a long one is said there. The file of a
+        // folder never says its path.
+        const long = typeof one.path === "string" && one.path.length > 255;
+        if (long && kind === FOLDER_KIND) return;
+        const manifest = long
+          ? { ...one, source: { file: `kept/a.${kind}.yaml`, generated: false } }
+          : one;
         let files: ReturnType<typeof renderResourceFiles>;
         try {
-          files = renderResourceFiles([manifest], platformKinds);
+          files = long
+            ? renderRepositoryFiles([manifest], platformKinds, KEPT)
+            : renderResourceFiles([manifest], platformKinds);
         } catch {
           return; // No resource the console holds, so no file to read.
         }
-        const read = parseResourceFiles(files);
+        const read = long
+          ? parseRepositoryFiles(files, { ...KEPT, kinds: new Set([kind]) })
+          : parseResourceFiles(files);
         const written = files.find((one) => one.path.endsWith(".yaml"));
         if (!written || read.problems.some((one) => NOT_THE_SCHEMAS.test(one))) return;
         let said: unknown;
@@ -85,7 +102,5 @@ describe("the schema of a kind's file takes what is read from the file, and refu
     );
   };
   const kinds = consoleKinds.filter((kind) => kind !== DOC_KIND);
-  test.each(kinds)("%s", (kind) => agrees(kind, (one) => !looseNames(one)), PROPERTY_TIMEOUT);
-  test.skip("a path or a key that is too long, and a blank title (#991)", () =>
-    agrees("variable", looseNames));
+  test.each(kinds)("%s", agrees, PROPERTY_TIMEOUT);
 });

@@ -37,6 +37,24 @@ A number in a `json` column can have more digits than a JavaScript number holds,
 
 `state.status` is `ready`, `loading`, `empty`, `failed` or `forbidden`; the last three carry a `message`. On a page, the view is given the state of the page's read of its data: `loading` before the first rows arrive, `empty` (with the page's words) when the inputs read nothing, `failed` or `forbidden` (each with a message the viewer may see) when the read did not work or the viewer may not see it, and `ready` otherwise. The view stays in its cell through each, and draws them; for a failed or forbidden read the page also draws a **Try again** button under it. `volvel dev --widgets` posts the state you choose, so a view can be tried with each.
 
+Give each state words of its own. A read that failed is not the same as a read that found nothing: a person who reads "No visits" believes it.
+
+```tsx
+if (state.status !== "ready") {
+  const words =
+    state.status === "loading"
+      ? "Loading"
+      : state.status === "empty"
+        ? "No visits to show."
+        : state.status === "failed"
+          ? `The visits could not be read. ${state.message}`
+          : `You may not see these visits. ${state.message}`; // forbidden
+  return <p>{words}</p>;
+}
+```
+
+No state says that the data is old. While the page reads again, the view keeps the state and the data that it had.
+
 ## Size
 
 `size.w` and `size.h` are the cell in grid cells (12 columns, rows of 40 pixels), and `size.narrow` is true when the page is a phone's width or so. The view is drawn in the cell's own box. Size what you draw by the box, not the window.

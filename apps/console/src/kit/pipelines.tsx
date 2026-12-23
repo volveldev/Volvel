@@ -157,6 +157,10 @@ export interface ModelFacts {
   current?: { status: string } | null | undefined;
   /** The last run that ended, or null when it has never run. */
   last?: { status: string } | null | undefined;
+  /** It has not run here: its rows came with a copy of the workspace, an import or a clone (#1182). */
+  copied?: boolean | undefined;
+  /** Nothing starts it for that change: what it had read before the copy is not known (#1182). */
+  heldSinceCopy?: boolean | undefined;
   /** Whether an input changed after the last successful run read it (decision 0014, section 5). */
   inputsChanged?: boolean | undefined;
   /** Whether its schedule and "inputs changed" are paused. */
@@ -175,7 +179,7 @@ export function modelStatusOf(facts: ModelFacts): ModelStatus {
   if (last === "failed") return "failed";
   if (last === "tests_failed") return "tests_failing";
   if (last === "blocked") return "blocked";
-  if (!facts.last) return facts.paused ? "paused" : "never_built";
+  if (!facts.last && !facts.copied) return facts.paused ? "paused" : "never_built";
   if (facts.paused) return "paused";
   return facts.inputsChanged ? "stale" : "fresh";
 }
@@ -236,6 +240,23 @@ export function modelStatusSentence(status: ModelStatus, built = true): string {
     case "paused":
       return `Its schedule is paused: it runs only when started by hand. ${rows}.`;
   }
+}
+
+/**
+ * Why a model of a copied workspace waits, though an input changed (#1182): said on the model, on
+ * its pipeline and on its table, by this one sentence.
+ */
+export function HeldSinceCopy() {
+  return (
+    <p className="m-0 min-w-0 text-ink-muted" data-held-since-copy="">
+      This workspace is a copy. Volvel does not know if the model had read the newest rows of its
+      inputs before the copy was made, so it does not start by itself for them. If rows are missing
+      in its table, select <strong>Run a full refresh…</strong> in the model's <strong>Run</strong>{" "}
+      menu. <strong>Run this model</strong> adds all the rows that the SELECT gives, also those that
+      the table has already. The next change of an input starts the model again, but not while its
+      triggers are paused.
+    </p>
+  );
 }
 
 /**

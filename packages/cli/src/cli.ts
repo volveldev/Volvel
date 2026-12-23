@@ -15,11 +15,26 @@ import { convertRepository, describeConvert } from "./convert.js";
 import { startDevServer } from "./dev.js";
 import { siteApps } from "./dev-site.js";
 import { startWidgetServer, widgetsOf } from "./dev-widgets.js";
-import { CliError, UsageError } from "./errors.js";
-import { type Followed, followRun, Stopped } from "./follow.js";
+import { CliError, NoAnswer, Stopped, UNFINISHED_EXIT, Unfinished, UsageError } from "./errors.js";
+import {
+  type FlowRun,
+  type Followed,
+  flowRunLines,
+  followCommand,
+  followRun,
+  interruptible,
+  NoSuchRun,
+} from "./follow.js";
 import { inputOf } from "./input.js";
 import { init, runLocally } from "./local.js";
-import { isModelRun, runModel, showPipelineRun } from "./model-run.js";
+import {
+  followPipelineRun,
+  isModelRun,
+  pipelineExit,
+  runModel,
+  showPipelineRun,
+} from "./model-run.js";
+import { isAnswer, isProxys } from "./patience.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { sources } from "./sources.js";
@@ -118,13 +133,44 @@ export interface ApiReply {
   body: any;
 }
 
+export interface RequestOptions {
+  /** GET when left out. */
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  /** False for a request that is not a GET and changes nothing a person would look for. */
+  changes?: false;
+  /** For one that changes something: how to see whether it was done, when no answer came. */
+  look?: string;
+  signal?: AbortSignal;
+}
+
+/** The connection was not made, so nothing was sent. Any other failure can come after the instance read it. */
+const NOT_SENT = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
 export async function request(
   url: string,
   path: string,
   token?: string,
-  send?: { method: string; body?: unknown },
+  send?: RequestOptions,
 ): Promise<ApiReply> {
+  const changes = (send?.method ?? "GET") !== "GET" && send?.changes !== false;
+  /** It was sent, and no answer of the instance came back: it can be done, or not. */
+  const unknown = (happened: string) =>
+    new Unfinished(
+      `${happened}, so this command does not know whether the instance did what it asked. ${
+        send?.look ?? "Look at what is there now before you run it again."
+      }`,
+    );
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`${trimTrailingSlashes(url)}/api/v1${path}`, {
       method: send?.method ?? "GET",
@@ -133,18 +179,36 @@ export async function request(
         // A run the instance starts for this request records that it came from the CLI.
         "x-volvel-client": "cli",
         ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
+        ...send?.headers,
       },
       ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
+      ...(send?.signal ? { signal: send.signal } : {}),
     });
-  } catch {
-    throw new CliError(`Could not reach ${url}. Check the URL and that the instance is running.`);
+    text = await response.text();
+  } catch (error) {
+    const code = ((error as Error).cause as { code?: string } | undefined)?.code;
+    if (changes && !NOT_SENT.has(code ?? "")) {
+      throw unknown(`The connection to ${url} ended before it answered`);
+    }
+    throw new NoAnswer(`Could not reach ${url}`, "Check the URL and that the instance is running.");
   }
-  const text = await response.text();
   let body: unknown = null;
+  let readable = true;
   try {
     body = text === "" ? null : JSON.parse(text);
   } catch {
-    throw new CliError(`${url} did not answer like a platform instance. Check the URL.`);
+    readable = false;
+  }
+  if (changes && isProxys(response.status, body)) {
+    throw unknown(`${url} answered ${response.status} without the instance's own words`);
+  }
+  if (!readable) {
+    const advice = "Check the URL.";
+    // A proxy's 403 or 404 is an answer. Its 502, or its page in place of an answer, is not.
+    if (response.status >= 400 && isAnswer(response.status)) {
+      throw new CliError(`${url} did not answer like a platform instance. ${advice}`);
+    }
+    throw new NoAnswer(`${url} did not answer like a platform instance`, advice);
   }
   return { status: response.status, body };
 }
@@ -557,6 +621,7 @@ async function deploy(args: string[], io: Io) {
     // Stored as a bundle made to be tried, never offered for deploying, and removed after a week.
     const tried = await request(settings.url, `${base}/bundles?preview=true`, settings.token, {
       method: "POST",
+      changes: false,
       body: bundle,
     });
     if (tried.status >= 300) throw refusal(tried, "check the bundle", bundle.formatVersion);
@@ -594,11 +659,13 @@ async function deploy(args: string[], io: Io) {
 
   const uploaded = await request(settings.url, `${base}/bundles`, settings.token, {
     method: "POST",
+    changes: false,
     body: bundle,
   });
   if (uploaded.status >= 300) throw refusal(uploaded, "upload the bundle", bundle.formatVersion);
   const deployed = await request(settings.url, `${base}/deployments`, settings.token, {
     method: "POST",
+    look: "To see whether it was deployed, run the same command with --preview: when nothing would change, it was.",
     body: {
       bundleId: uploaded.body.id,
       ...(message ? { message } : {}),
@@ -870,6 +937,7 @@ async function promote(args: string[], io: Io): Promise<number> {
   }
   const promoted = await request(settings.url, `${base}/promotions`, settings.token, {
     method: "POST",
+    look: "To see whether it was promoted, run the same command with --preview: when nothing would change, it was.",
     body: {
       ...(allowed.length > 0 ? { allowDelete: allowed } : {}),
       ...(values["confirm-breaking"] ? { confirmBreaking: true } : {}),
@@ -949,6 +1017,7 @@ async function rollback(args: string[], io: Io): Promise<number> {
     (await messageFor(values.message, resolve("."), io.env)) ?? `Went back to version ${version}`;
   const deployed = await request(settings.url, `${base}/deployments`, settings.token, {
     method: "POST",
+    look: `The console's Versions list says which version ${values.workspace} runs.`,
     body: { bundleId: chosen.id, message },
   });
   if (deployed.status >= 300) throw refusal(deployed, `go back to version ${version}`);
@@ -1159,9 +1228,18 @@ async function runs(args: string[], io: Io) {
   }
 
   const found = await request(settings.url, `${base}/runs/${id}`, settings.token);
-  // Not a script run's ID: a pipeline run's, as `volvel run <model>` gives, is shown with its models.
-  if (found.status === 404 && (await showPipelineRun(settings, base, id, !!values.json, io))) {
-    return;
+  if (found.status === 404) {
+    // Not a script run's ID: a flow run's, as the list gives, is shown with its steps, and a
+    // pipeline run's, as `volvel run <model>` gives, with its models.
+    const flow = await request(settings.url, `${base}/flow-runs/${id}`, settings.token);
+    if (flow.status === 200) {
+      const run = flow.body as FlowRun;
+      if (values.json) io.out(JSON.stringify({ flowRun: run }));
+      else for (const line of flowRunLines(run, followCommand(id, values))) io.out(line);
+      return;
+    }
+    if (await showPipelineRun(settings, base, id, !!values.json, io)) return;
+    if (flow.status !== 404) throw refusal(flow, "read the flow run");
   }
   if (found.status !== 200) throw refusal(found, "read the run");
   const run = found.body;
@@ -1188,18 +1266,8 @@ async function runs(args: string[], io: Io) {
     io.out(`  ${clock(line.time)} ${line.level.padEnd(5)} ${line.message}${fields}`);
   }
   if (run.status === "queued" || run.status === "running") {
-    io.out(
-      `To follow it: volvel logs ${id} -f --tenant ${values.tenant} --workspace ${values.workspace}`,
-    );
+    io.out(`To follow it: ${followCommand(id, values)}`);
   }
-}
-
-/** Stops following on Ctrl+C, leaving the run to go on. */
-function interruptible(): { signal: AbortSignal; done: () => void } {
-  const stop = new AbortController();
-  const onSignal = () => stop.abort();
-  process.once("SIGINT", onSignal);
-  return { signal: stop.signal, done: () => process.off("SIGINT", onSignal) };
 }
 
 async function logs(args: string[], io: Io): Promise<number> {
@@ -1213,13 +1281,23 @@ async function logs(args: string[], io: Io): Promise<number> {
     throw new CliError("Say which run: volvel logs <run id> --tenant <slug> --workspace <slug>");
   const settings = await loadSettings(io.env);
   const { base, tenant } = await locate(settings, values.tenant, values.workspace);
+  const again = followCommand(id, values);
   const watch = interruptible();
   try {
     const followed = await followRun(settings, { base, tenantId: tenant.id }, id, io, {
       follow: values.follow === true,
       signal: watch.signal,
+      again,
     });
     return followed.exitCode;
+  } catch (error) {
+    if (!(error instanceof NoSuchRun)) throw error;
+    // A pipeline run's ID, as `volvel run <model>` gives: followed as that command follows it.
+    const status = values.follow
+      ? await followPipelineRun(settings, base, id, io, { signal: watch.signal, again })
+      : await showPipelineRun(settings, base, id, false, io);
+    if (status === undefined) throw error;
+    return pipelineExit(status);
   } finally {
     watch.done();
   }
@@ -1242,6 +1320,7 @@ async function runRemote(args: string[], io: Io): Promise<number> {
   const [path] = positionals;
   if (!path) throw new CliError("Say what to run: volvel run <script or flow path> --remote ...");
   const input = await inputOf(values.input);
+  const target = `--tenant ${values.tenant} --workspace ${values.workspace}`;
   const settings = await loadSettings(io.env);
   const { base, workspace, tenant } = await locate(settings, values.tenant, values.workspace);
   if (workspace.type !== "dev") {
@@ -1274,12 +1353,14 @@ async function runRemote(args: string[], io: Io): Promise<number> {
   await uploadFiles(settings, base, built, io);
   const uploaded = await request(settings.url, `${base}/bundles?preview=true`, settings.token, {
     method: "POST",
+    changes: false,
     body: built.bundle,
   });
   if (uploaded.status >= 300)
     throw refusal(uploaded, "upload this build", built.bundle.formatVersion);
   const started = await request(settings.url, `${base}/test-runs`, settings.token, {
     method: "POST",
+    look: `To see whether the run was started: volvel runs ${target}.`,
     body: { [kind]: path, bundleId: uploaded.body.id, input },
   });
   if (started.status >= 300) throw refusal(started, `start ${path}`);
@@ -1292,6 +1373,8 @@ async function runRemote(args: string[], io: Io): Promise<number> {
     followed = await followRun(settings, { base, tenantId: tenant.id }, started.body.runId, io, {
       follow: true,
       signal: watch.signal,
+      started: true,
+      again: followCommand(started.body.runId, values),
     });
   } finally {
     watch.done();
@@ -1534,6 +1617,10 @@ export async function run(given: string[], first: Io): Promise<number> {
     if (error instanceof UsageError) {
       io.err(error.message);
       return 2;
+    }
+    if (error instanceof Unfinished) {
+      io.err(error.message);
+      return UNFINISHED_EXIT;
     }
     if (error instanceof CliError || error instanceof BuildError) {
       io.err(
