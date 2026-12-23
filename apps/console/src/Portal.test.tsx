@@ -372,6 +372,44 @@ test("#1050: Next pressed twice goes one page on, and Previous comes back in one
   await screen.findByText("first@example.test");
 });
 
+test("the last person of the last page is deleted: the list goes to the page before", async () => {
+  const person = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    status: "active",
+    groups: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastSeenAt: null,
+  });
+  let last = [person("second")];
+  routes[`GET /api/v1${base}/end-users`] = () =>
+    calls.at(-1)?.url.includes("cursor=")
+      ? [200, { items: last, nextCursor: null }]
+      : [200, { items: [person("first")], nextCursor: last.length > 0 ? "c1" : null }];
+  routes[`GET /api/v1${base}/end-user-groups`] = () => [200, { items: [] }];
+  routes[`DELETE /api/v1${base}/end-users/second`] = () => {
+    last = [];
+    return [204, null];
+  };
+  let saidNobody = false;
+  const watch = new MutationObserver(() => {
+    saidNobody ||= Boolean(document.body.textContent?.includes("No end users yet"));
+  });
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  show(<EndUsers base={base} />);
+  await screen.findByText("first@example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByText("second@example.test"));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  await answer("Delete");
+  await screen.findByText("first@example.test");
+  watch.disconnect();
+  expect(saidNobody).toBe(false);
+  // It is the only page now.
+  await waitFor(() => expect(screen.queryByText(/^Page \d/)).toBeNull());
+});
+
 // ----- Branding -----
 
 const portal = {
