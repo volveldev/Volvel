@@ -325,10 +325,17 @@ test("a Promote step with nothing deployed says so once: no spinner, no retry, P
 
 test("a file that differs from the branch says how: new, removed or changed, and on which side", () => {
   expect(
-    ["new_here", "removed_here", "new_there", "removed_there", "changed"].map((change) =>
-      differenceLabel({ here: change.endsWith("here"), change }),
+    ["new_here", "removed_here", "new_there", "removed_there", "unread_there", "changed"].map(
+      (change) => differenceLabel({ here: change.endsWith("here"), change }),
     ),
-  ).toEqual(["New here", "Removed here", "New there", "Removed there", "Changed there"]);
+  ).toEqual([
+    "New here",
+    "Removed here",
+    "New there",
+    "Removed there",
+    "Not read there",
+    "Changed there",
+  ]);
   // An instance from before it said so.
   expect(differenceLabel({ here: true })).toBe("Changed here");
 });

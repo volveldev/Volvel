@@ -520,3 +520,41 @@ test("a release branch whose history could not be read is not said to have no co
   await screen.findByText(/Could not load the last commit to it/);
   expect(screen.queryByText(/Nothing has been committed to it yet/)).toBeNull();
 });
+
+test("a file that is on the branch and not read is not called removed, and says what to change (#1253)", async () => {
+  routes[`GET /api/v1${root}/git`] = () => [
+    200,
+    { repository, branch: "console/dev", state: "behind", syncedCommit: "abc1234def" },
+  ];
+  const unreadAdvice = "The list ignore: in volvel.yaml on the branch names platform/stock.";
+  const at = (conflict: boolean) => ({
+    ...compare(false),
+    unreadAdvice,
+    files: [
+      {
+        path: "platform/stock/limit.variable.yaml",
+        resource: "platform/stock/limit.variable",
+        here: conflict,
+        branch: true,
+        conflict,
+        change: "unread_there",
+        ...(conflict ? { mine: "mine", theirs: null } : {}),
+      },
+    ],
+  });
+  routes[`GET /api/v1${root}/git/compare`] = () => [200, at(false)];
+  const list = show(<GitSync root={root} link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText("Not read there")).toBeTruthy();
+  expect(screen.queryByText("Removed there")).toBeNull();
+  expect(screen.getByText(/still on the branch/).textContent).toContain(
+    `A pull asks before it deletes what the file holds. ${unreadAdvice} Then pull.`,
+  );
+  list.unmount();
+
+  // Changed here too, the branch's side to choose from does not say that it is gone.
+  routes[`GET /api/v1${root}/git/compare`] = () => [200, at(true)];
+  show(<GitSync root={root} link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText("(on the branch, but not read)")).toBeTruthy();
+  expect(screen.queryByText("(removed)")).toBeNull();
+  expect(screen.getByText(/still on the branch/)).toBeTruthy();
+});

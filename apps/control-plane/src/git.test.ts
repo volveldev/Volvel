@@ -2077,6 +2077,77 @@ describe("safety", () => {
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
   });
 
+  test("the comparison says that a file is on the branch and not read, not that it was removed (#1253)", async () => {
+    expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
+    const names = ["edited", "gone", "same"];
+    const file = (name: string) => `platform/unread1253/${name}.variable.yaml`;
+    const save = async (list: string[], value: string) => {
+      const changes = list.map((name) => ({
+        path: `unread1253/${name}`,
+        kind: "variable",
+        schemaVersion: 1,
+        body: { default: value },
+      }));
+      expect((await alice.post(`${ws()}/drafts/batch`, { changes })).status).toBe(200);
+      expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    };
+    await save(names, "1");
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+    commitOnBranch(
+      {
+        [file("gone")]: null,
+        "volvel.yaml": "docs: [handbook]\nignore: [platform/unread1253]\n",
+      },
+      "Delete one, and leave the folder unread",
+    );
+    const compared = async () => {
+      const { files, unreadAdvice } = (await alice.get(`${ws()}/git/compare`)).body as {
+        files: { path: string; change: string; conflict: boolean; resource: string }[];
+        unreadAdvice?: string;
+      };
+      return { files: files.filter((one) => one.path.includes("unread1253")), unreadAdvice };
+    };
+    const first = await compared();
+    expect(first.files.map((one) => [one.path, one.change])).toEqual([
+      [file("edited"), "unread_there"],
+      [file("gone"), "removed_there"],
+      [file("same"), "unread_there"],
+    ]);
+    expect(first.unreadAdvice).toBe(
+      "The list ignore: in volvel.yaml on the branch names platform/unread1253. Take it out of that list, or move its resources to another folder in the console.",
+    );
+
+    // Edited here too, it is a conflict. Taking the branch's side deletes nothing unasked.
+    await save(["edited"], "2");
+    const edited = (await compared()).files.find((one) => one.path === file("edited"));
+    expect(edited).toMatchObject({ change: "unread_there", conflict: true });
+    const choose = async (side: "mine" | "theirs") =>
+      (await alice.post(`${ws()}/git/pull`, { resolutions: { [edited?.resource ?? ""]: side } }))
+        .body;
+    const taken = await choose("theirs");
+    expect(taken, JSON.stringify(taken)).toMatchObject({
+      status: "failed",
+      suspected: ["unread1253/edited", "unread1253/same"],
+      unread: true,
+    });
+    const kept = await choose("mine");
+    expect(kept, JSON.stringify(kept)).toMatchObject({
+      status: "failed",
+      suspected: ["unread1253/same"],
+    });
+    for (const name of names) {
+      expect((await alice.get(`${ws()}/resources/unread1253/${name}`)).status, name).toBe(200);
+    }
+
+    // Read again, nothing is said of them any more.
+    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read the folder again");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
+    const last = await compared();
+    expect(last.unreadAdvice).toBeUndefined();
+    expect(last.files.map((one) => [one.path, one.change])).toEqual([[file("edited"), "changed"]]);
+    expect((await alice.post(`${ws()}/git/push`, {})).body.status).toBe("done");
+  });
+
   /** Puts a file where a branch has a folder, as a person would, and gives how to undo it. */
   const byHand = (branch: string, folder: string) => {
     const was = sh(["rev-parse", branch], bare());

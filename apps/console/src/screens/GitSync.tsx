@@ -30,6 +30,8 @@ interface Compare {
   conflicts: number;
   /** What reading the branch's files says that stops nothing. Older instances do not say. */
   warnings?: string[];
+  /** What to change so that Volvel reads the files that are `unread_there`. */
+  unreadAdvice?: string;
   files: {
     path: string;
     /** The resource the file belongs to, as a pull names it. */
@@ -38,7 +40,13 @@ interface Compare {
     branch: boolean;
     conflict: boolean;
     /** Older instances do not say. */
-    change?: "new_here" | "removed_here" | "new_there" | "removed_there" | "changed";
+    change?:
+      | "new_here"
+      | "removed_here"
+      | "new_there"
+      | "removed_there"
+      | "unread_there"
+      | "changed";
     mine?: string | null;
     theirs?: string | null;
   }[];
@@ -62,6 +70,8 @@ export function differenceLabel(file: { here: boolean; change?: string }): strin
       return "New there";
     case "removed_there":
       return "Removed there";
+    case "unread_there":
+      return "Not read there";
     default:
       return file.here ? "Changed here" : "Changed there";
   }
@@ -385,7 +395,10 @@ export function GitSync({
                                 choices[stem] === side ? "border-action" : "border-transparent"
                               }`}
                             >
-                              {(side === "mine" ? file.mine : file.theirs) ?? "(removed)"}
+                              {(side === "mine" ? file.mine : file.theirs) ??
+                                (side === "theirs" && file.change === "unread_there"
+                                  ? "(on the branch, but not read)"
+                                  : "(removed)")}
                             </pre>
                           </div>
                         ))}
@@ -418,6 +431,13 @@ export function GitSync({
                 </p>
               ) : null}
             </section>
+          ) : null}
+          {compare.data.unreadAdvice ? (
+            <p className="m-0 text-meta text-ink-muted [overflow-wrap:anywhere]">
+              Not read there: the file is still on the branch, in a folder that Volvel does not
+              read. A pull asks before it deletes what the file holds. {compare.data.unreadAdvice}{" "}
+              Then pull.
+            </p>
           ) : null}
           <KeyValues
             rows={[{ label: "Repository", value: status.data?.repository?.url ?? "—", mono: true }]}

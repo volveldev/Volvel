@@ -72,13 +72,17 @@ When files changed on both sides, the section **Changed on both sides: choose fo
 | **Take branch** | Takes the branch's version on the next pull. |
 | **Undo** | Takes the choice back. |
 
-The chosen side is tagged **Kept**: after **Take branch** it is the branch's side that carries the tag. A file that was removed on one side shows "(removed)". A pull needs a choice for every resource.
+The chosen side is tagged **Kept**: after **Take branch** it is the branch's side that carries the tag. A file that was removed on one side shows "(removed)". A file that is on the branch, in a folder that Volvel does not read, shows "(on the branch, but not read)". A pull needs a choice for every resource.
 
 When `volvel.yaml` moves the resources folder after the last sync, a file that is in the old folder at the last sync and in the new one now is read as moved: a file edited here shows as **Changed here**, not as changed on both sides.
 
 ### Files that differ
 
-When nothing is in conflict, **Files that differ** lists each file with a tag: **New here**, **Removed here**, **New there**, **Removed there**, **Changed here** or **Changed there**. A long path goes onto a second line before it is cut. Point at a cut path to see all of it. A line under it explains **New here**: "a resource made in the console since the last sync, or one the repository's code defined that a draft took over. Code is not synced, so until then it had no file. A push adds the file to the branch; remove its definition from the code there, or a deploy from the repository takes it back." The row **Repository** gives the repository's address.
+When nothing is in conflict, **Files that differ** lists each file with a tag: **New here**, **Removed here**, **New there**, **Removed there**, **Not read there**, **Changed here** or **Changed there**. A long path goes onto a second line before it is cut. Point at a cut path to see all of it. A line under it explains **New here**: "a resource made in the console since the last sync, or one the repository's code defined that a draft took over. Code is not synced, so until then it had no file. A push adds the file to the branch; remove its definition from the code there, or a deploy from the repository takes it back."
+
+**Not read there** marks a file that is still on the branch, in a folder that Volvel does not read. Nobody deleted it. This happens when `ignore:` in `volvel.yaml` names the folder, or when the folder has the name `build`, `dist` or `node_modules`. A line under the list says what to change. A pull asks before it deletes what the file holds.
+
+The row **Repository** gives the repository's address.
 
 ### After the console moves a folder
 
