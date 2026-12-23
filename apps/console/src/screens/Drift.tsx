@@ -2,6 +2,7 @@ import { Closing, SideSheet } from "@volvel/ui";
 import { useState } from "react";
 import { useLoad } from "../api.ts";
 import { DiffView } from "../kit/DiffView.tsx";
+import { sortedJson } from "../kit/diff.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Panel, SectionLabel } from "../kit/layout.tsx";
 import { Mono, type State, StatePill } from "../kit/status.tsx";
@@ -21,6 +22,8 @@ interface DriftItem {
 interface Drift {
   target: { id: string; name: string; slug: string; type: string };
   versions: { here: number | null; there: number | null };
+  /** Whether both run the same bundle: two can differ where no resource does. */
+  sameBundle: boolean;
   counts: Record<DriftState, number>;
   items: DriftItem[];
 }
@@ -65,7 +68,9 @@ export function DriftView({ root, hereName }: { root: string; hereName: string }
             {hereName} runs <Mono>v{data.versions.here ?? "–"}</Mono>, {there} runs{" "}
             <Mono>v{data.versions.there ?? "–"}</Mono>.{" "}
             {differs === 0
-              ? `${hereName} and ${there} run the same resources.`
+              ? data.sameBundle
+                ? `${hereName} and ${there} run the same resources.`
+                : "No resource differs, but they do not run the same bundle. Code that scripts share can differ."
               : `${differs} of ${data.items.length} resources differ.`}
           </p>
           <FilterChips
@@ -162,7 +167,11 @@ function DriftSheet({
             ))}
           </ul>
         ) : null}
-        {one.data ? (
+        {one.data &&
+        item.state === "changed" &&
+        sortedJson(one.data.here).join() === sortedJson(one.data.there).join() ? (
+          <p className="m-0 text-ink-muted">Its definition is the same on both sides.</p>
+        ) : one.data ? (
           <DiffView
             before={one.data.there}
             after={one.data.here}

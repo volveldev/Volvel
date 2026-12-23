@@ -181,17 +181,17 @@ A request has one of the states pending, promoted, declined, withdrawn or supers
 
 ## How a workspace differs from where it promotes to
 
-At the foot of **Promote** a section **How *here* differs from *there*** compares the two workspaces by path. It says "*Here* runs v*N*, *there* runs v*N*." and either "*Here* and *there* run the same resources." or "N of N resources differ."
+At the foot of **Promote** a section **How *here* differs from *there*** compares the two workspaces by path. It says "*Here* runs v*N*, *there* runs v*N*." and then one of these: "*Here* and *there* run the same resources.", "N of N resources differ.", or "No resource differs, but they do not run the same bundle. Code that scripts share can differ."
 
 | Chip | What it lists |
 | --- | --- |
 | **All that differ** | Every resource that is not in sync. The default. |
-| **Changed in *here*** | The same path on both sides with different content. |
+| **Changed in *here*** | The same path on both sides, with a different definition, different code or, for an app and a custom widget, different files. |
 | **Only in *here*** | A resource the target does not have. |
 | **Only in *there*** | A resource only the target has. |
 | **In sync** | The same on both sides. |
 
-The chip is in the address, as `?show=`. Each row has the path, the kind, a state and one line about what differs, or "Made there: a promotion leaves it." for a resource made in the target that a promotion does not touch. A row opens a sheet with the path, a sentence for each difference, and the two versions line by line. Drift matches by path, so a renamed resource shows as two rows: the old path in one workspace and the new in the other.
+The chip is in the address, as `?show=`. Each row has the path, the kind, a state and one line about what differs, or "Made there: a promotion leaves it." for a resource made in the target that a promotion does not touch. A row opens a sheet with the path, a sentence for each difference, and the two versions line by line. When only the code or the files differ, the sheet says so and shows no lines. Drift matches by path, so a renamed resource shows as two rows: the old path in one workspace and the new in the other.
 
 ## In the editors
 
