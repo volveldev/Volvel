@@ -49,6 +49,7 @@ import {
   NoContent,
   NullableId,
   NullableTime,
+  nameOf,
   pageArgs,
   toPage,
 } from "./shared.js";
@@ -144,7 +145,7 @@ const LinkView = Type.Object({
 });
 const _ProviderParams = Type.Object({ t: Type.Optional(Id), p: Id });
 const Settings = {
-  name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  name: Type.Optional(nameOf(80)),
   config: Type.Optional(AnyObject),
   clientSecret: Type.Optional(
     Type.Union([Type.String({ minLength: 1, maxLength: 4000 }), Type.Null()], {
@@ -277,7 +278,7 @@ export function ssoRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   : Type.Literal("members"),
               protocol: Type.Union([Type.Literal("oidc"), Type.Literal("saml")]),
               ...Settings,
-              name: Type.String({ minLength: 1, maxLength: 80 }),
+              name: nameOf(80),
             }),
             response: { 201: ProviderView },
           },

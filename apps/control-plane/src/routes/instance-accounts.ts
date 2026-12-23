@@ -7,7 +7,7 @@ import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
 import { ApiKey, insertApiKey, NewApiKey, toApiKey } from "./identity.js";
-import { Id, iso, isoOrNull, NoContent, NullableTime, Time } from "./shared.js";
+import { Id, iso, isoOrNull, NoContent, NullableTime, nameOf, Time } from "./shared.js";
 
 /**
  * Service accounts of the instance (#36): a key that is not a person, made by an operator, holding
@@ -20,7 +20,7 @@ const RoleName = Type.Union([Type.Literal("instance_reader"), Type.Literal("inst
   description: "The built-in role the account holds at the instance.",
 });
 const DESCRIPTION_MAX = 500;
-const Name = Type.String({ minLength: 1, maxLength: 63 });
+const Name = nameOf(63);
 /** An instance key always ends: 90 days when no date is given, 365 days at most. */
 const DEFAULT_KEY_DAYS = 90;
 const MAX_KEY_DAYS = 365;
@@ -449,7 +449,7 @@ export function instanceAccountRoutes(kernel: Kernel): FastifyPluginAsyncTypebox
           tags: ["identity"],
           params: AccountParams,
           body: Type.Object({
-            name: Type.String({ minLength: 1, maxLength: 200 }),
+            name: nameOf(200),
             expiresAt: Type.Optional(Time),
           }),
           response: { 201: NewApiKey },

@@ -39,7 +39,16 @@ import {
   userResource,
 } from "../kernel/sso/scim.js";
 import { PageQuery } from "../pagination.js";
-import { AnyObject, Id, iso, isoOrNull, NoContent, NullableTime, pageArgs } from "./shared.js";
+import {
+  AnyObject,
+  Id,
+  iso,
+  isoOrNull,
+  NoContent,
+  NullableTime,
+  nameOf,
+  pageArgs,
+} from "./shared.js";
 
 const SCIM_TYPE = "application/scim+json";
 const MAX_PAGE = 200;
@@ -321,7 +330,7 @@ export function scimRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             tags,
             params: Params,
             body: Type.Object({
-              name: Type.String({ minLength: 1, maxLength: 80 }),
+              name: nameOf(80),
               expiresInDays: Type.Optional(Type.Integer({ minimum: 1, maximum: 3650 })),
             }),
             response: {
