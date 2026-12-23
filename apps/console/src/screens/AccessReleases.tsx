@@ -1,10 +1,12 @@
 import { Button, Notice } from "@volvel/ui";
-import { useEffect, useRef, useState } from "react";
-import { ApiError, api, type Me, useLoad } from "../api.ts";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ApiError, api, type Me, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { count } from "../kit/format.ts";
+import { ErrorState } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
+import { LoadMore, usePagedList } from "../kit/paged.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { useUrlParam } from "../router.tsx";
@@ -81,14 +83,14 @@ function what(release: AccessRelease): string {
   return `${said.join(". ")}${changes.length > 3 ? `, and ${changes.length - 3} more` : ""}.`;
 }
 /** Every change an access change made or would make, one to a line. */
-function Changes({ release, intro }: { release: AccessRelease; intro: string }) {
+function Changes({ release, intro }: { release: AccessRelease; intro: ReactNode }) {
   const changes = release.summary.changes;
   const warnings = release.summary.warnings ?? [];
   return (
     <span className="flex flex-col gap-2">
       <span>{intro}</span>
       {changes.length === 0 ? (
-        <span>It changes nothing.</span>
+        <span>Nothing.</span>
       ) : (
         <ul className="m-0 max-h-64 overflow-auto pl-5 text-left">
           {changes.map((one) => (
@@ -98,7 +100,9 @@ function Changes({ release, intro }: { release: AccessRelease; intro: string }) 
       )}
       {warnings.length > 0 ? (
         <span className="flex flex-col gap-1">
-          <span className="font-medium">Read before you answer:</span>
+          <span className="font-medium">
+            {release.status === "awaiting_approval" ? "Read before you answer:" : "Warnings:"}
+          </span>
           <ul className="m-0 max-h-40 overflow-auto pl-5 text-left">
             {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
@@ -109,6 +113,20 @@ function Changes({ release, intro }: { release: AccessRelease; intro: string }) 
     </span>
   );
 }
+/** What the changes of an access change are, by how it ended: only one that is applied changed anything. */
+const introOf = (status: string) =>
+  status === "applied"
+    ? "It changed:"
+    : status === "awaiting_approval"
+      ? "It would change:"
+      : "Nothing of it was applied. What it asked for:";
+
+/** The status of an access change, the same in its row and in its dialog. */
+function Status({ status }: { status: string }) {
+  const [label, state] = STATUS[status] ?? [status, "skipped"];
+  return <StatePill state={state}>{label}</StatePill>;
+}
+
 // The cause is in the refusal's own fields, so it is worded as everywhere else in the console.
 const failed = (error: unknown) => failureText(error);
 
@@ -118,12 +136,32 @@ const failed = (error: unknown) => failureText(error);
  * one can be gone back to.
  */
 export function AccessReleases({ base, framed }: { base: string; framed?: Framed }) {
-  const releases = useLoad<{ items: AccessRelease[] }>(`${base}/access/releases`);
+  // Every one there is, a page at a time (#1045).
+  const releases = usePagedList<AccessRelease>(`${base}/access/releases`);
+  // Those that wait for an answer come first, however many newer ones there are.
+  const waits = usePagedList<AccessRelease>(`${base}/access/releases?status=awaiting_approval`, {
+    limit: 200,
+  });
+  const first = new Set((waits.items ?? []).map((one) => one.id));
+  const rows =
+    releases.items && (waits.items || waits.error)
+      ? [...(waits.items ?? []), ...releases.items.filter((one) => !first.has(one.id))]
+      : undefined;
+  const reload = () => {
+    releases.reload();
+    waits.reload();
+  };
   const access = useLoad<{ approval: boolean; mayChange?: boolean }>(`${base}/access`);
   const [problem, setProblem] = useState<string>();
   // One access change, with all its changes and what it warns of, has an address: `?release=<id>`.
   const [openId, setOpenId] = useUrlParam<string>("release", undefined, { push: true });
   const shown = useRef<string | undefined>(undefined);
+  // A link to one past the pages loaded opens it all the same: it is read by itself.
+  const listed = rows?.find((one) => one.id === openId);
+  const alone = useLoadOf<AccessRelease>(
+    openId && rows && !listed ? `${base}/access/releases/${openId}` : null,
+  );
+  const opened = listed ?? alone.data;
   const me = useLoad<Me>("/me");
   // From a tablet up the answers have a column of their own. On a phone they sit under the text,
   // where nothing is clipped, and the column is not drawn.
@@ -132,8 +170,9 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
   // The button that was pressed leaves the list once it is answered: focus goes to what is left of
   // the list, not to the page body.
   const [refocus, setRefocus] = useState(false);
+  const ready = rows !== undefined;
   useEffect(() => {
-    if (!refocus || releases.data === undefined) return;
+    if (!refocus || !ready) return;
     const table = document.querySelector<HTMLElement>("table");
     const target =
       table?.querySelector<HTMLElement>("tbody button, tbody a") ??
@@ -143,7 +182,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
       target.focus();
     }
     setRefocus(false);
-  }, [refocus, releases.data]);
+  }, [refocus, ready]);
   // An older server does not say, and then the server's own refusal answers.
   const mayChange = access.data?.mayChange ?? true;
   const askedByMe = (release: AccessRelease) =>
@@ -157,7 +196,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
     if (decision === "decline") {
       const why = await ask.prompt({
         title: `Decline access change ${release.number}?`,
-        text: <Changes release={release} intro="Nothing of it is applied. It would have:" />,
+        text: <Changes release={release} intro="Nothing of it is applied. What it asked for:" />,
         label: "Why (kept with the access change, shown to whoever asked)",
         action: "Decline",
         danger: true,
@@ -178,7 +217,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
             intro={
               decision === "approve"
                 ? "It applies at once, and does all of this:"
-                : "Nothing of it is applied. It would have:"
+                : "Nothing of it is applied. What it asked for:"
             }
           />
         ),
@@ -197,7 +236,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
           ? `Access change ${release.number} is applied.`
           : `Access change ${release.number} is ${decision === "decline" ? "declined" : "withdrawn"}.`,
       );
-      releases.reload();
+      reload();
       setRefocus(true);
     } catch (error) {
       setProblem(failed(error));
@@ -241,21 +280,38 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
       shown.current = undefined;
       return;
     }
-    if (releases.data === undefined || shown.current === openId) return;
-    shown.current = openId;
-    const release = releases.data.items.find((one) => one.id === openId);
-    if (!release) {
-      setProblem("There is no access change with that address. It may belong to another tenant.");
+    if (shown.current === openId) return;
+    if (!opened) {
+      if (!alone.error) return;
+      shown.current = openId;
+      setProblem(
+        alone.error.status === 404
+          ? "No access change you may read has that address."
+          : failed(alone.error),
+      );
       setOpenId(undefined);
       return;
     }
-    void showAll(release).then(() => setOpenId(undefined));
+    shown.current = openId;
+    void showAll(opened).then(() => setOpenId(undefined));
   });
   /** Every change of an access change, whatever its status: the list shows three. */
   const showAll = (release: AccessRelease) =>
     ask.confirm({
       title: `Access change ${release.number}`,
-      text: <Changes release={release} intro="It changed:" />,
+      text: (
+        <Changes
+          release={release}
+          intro={
+            // A link can open one with no row beside it: how it ended is said here too.
+            <span className="flex flex-col items-start gap-2">
+              <Status status={release.status} />
+              {release.comment ? <span>“{release.comment}”</span> : null}
+              <span>{introOf(release.status)}</span>
+            </span>
+          }
+        />
+      ),
       action: "Close",
       cancel: "Back",
     });
@@ -325,12 +381,12 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
           ? `Going back to access change ${release.number} is access change ${made.number}, and waits for a second person. Nothing has changed yet.`
           : `The tenant's access is what access change ${release.number} left.`,
       );
-      releases.reload();
+      reload();
     } catch (error) {
       // A change that waits has not happened: it is said to wait, not to be done, and not as a failure.
       if (error instanceof ApiError && error.code === "awaiting_approval") {
         notify.info(error.message);
-        releases.reload();
+        reload();
         return;
       }
       setProblem(failed(error));
@@ -347,9 +403,13 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
           onClick={async () => {
             setProblem(undefined);
             if (approval) {
-              const waiting = releases.data?.items.filter(
-                (one) => one.status === "awaiting_approval",
-              ).length;
+              // Asked of the server: one that waits can be on a page that is not loaded.
+              const waiting = await api
+                .get<{ items: unknown[] }>(`${base}/access/releases?status=awaiting_approval`)
+                .then(
+                  (found) => found.items.length,
+                  () => undefined,
+                );
               const sure = await ask.confirm({
                 title: "Stop asking for a second person?",
                 text: `From now on, a change to the tenant's groups, service accounts and roles, and to what they are given, applies as soon as it is made, with nobody else approving it. ${
@@ -389,13 +449,32 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
             </Notice>
           ) : null}
           {problem ? <Notice tone="danger">{problem}</Notice> : null}
+          {waits.error && !releases.error ? (
+            <ErrorState
+              error={waits.error}
+              what="the access changes that wait for approval"
+              onRetry={waits.reload}
+            />
+          ) : null}
         </>,
       )}
       label="Access changes"
-      rows={releases.data?.items}
+      rows={rows}
       error={releases.error}
-      onRetry={releases.reload}
+      onRetry={reload}
       rowKey={(row) => row.id}
+      table={{
+        footer: (
+          <LoadMore
+            shown={rows?.length ?? 0}
+            hasMore={releases.hasMore}
+            loading={releases.loadingMore}
+            error={releases.moreError}
+            noun="access changes"
+            onMore={releases.loadMore}
+          />
+        ),
+      }}
       columns={[
         {
           header: "#",
@@ -446,10 +525,7 @@ export function AccessReleases({ base, framed }: { base: string; framed?: Framed
         },
         {
           header: "Status",
-          cell: (row) => {
-            const [label, state] = STATUS[row.status] ?? [row.status, "skipped"];
-            return <StatePill state={state}>{label}</StatePill>;
-          },
+          cell: (row) => <Status status={row.status} />,
         },
         {
           header: "By",

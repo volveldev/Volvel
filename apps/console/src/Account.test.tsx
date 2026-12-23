@@ -337,14 +337,27 @@ test("a person changes their own password on Account, and the form says what wen
   fireEvent.input(form.getByLabelText("New password again"), {
     target: { value: "a much longer one" },
   });
-  answerWith = [400, { status: 400, detail: "Invalid password" }];
+  answerWith = [400, { status: 400, code: "invalid_password", detail: "Invalid password" }];
   fireEvent.click(change);
   await within(panel).findByText("The current password is not right.");
+  // Only that refusal is about the current password: another says what it is (#1049).
+  answerWith = [400, { status: 400, code: "password_compromised", detail: "Choose another one." }];
+  fireEvent.click(form.getByRole("button", { name: "Change password" }));
+  await within(panel).findByText(/Choose another one\./);
+  expect(within(panel).queryByText("The current password is not right.")).toBeNull();
+  // Longer than the server takes: said before anything is sent.
+  const long = "x".repeat(129);
+  fireEvent.input(form.getByLabelText("New password"), { target: { value: long } });
+  fireEvent.input(form.getByLabelText("New password again"), { target: { value: long } });
+  expect(change.disabled).toBe(true);
+  expect(form.getByText("Use at most 128 characters. This is 129.")).toBeTruthy();
+  for (const label of ["New password", "New password again"])
+    fireEvent.input(form.getByLabelText(label), { target: { value: "a much longer one" } });
   answerWith = [200, {}];
   fireEvent.click(form.getByRole("button", { name: "Change password" }));
   await within(panel).findByText("Your password is changed. Your other sessions were signed out.");
   const sent = calls.filter((call) => call.url === "/api/v1/auth/change-password");
-  expect(sent[1]?.body).toEqual({
+  expect(sent[2]?.body).toEqual({
     currentPassword: "the old one 123",
     newPassword: "a much longer one",
     revokeOtherSessions: true,

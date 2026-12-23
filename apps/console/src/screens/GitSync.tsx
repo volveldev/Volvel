@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type Loaded, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { ago } from "../kit/format.ts";
-import { ErrorState } from "../kit/LoadState.tsx";
+import { ErrorState, Pending } from "../kit/LoadState.tsx";
 import {
   EmptyCanvas,
   HistoryRow,
@@ -720,6 +720,8 @@ function ReleaseBranch({
                   ? `nothing to write, ${ago(last.createdAt)}`
                   : `done ${ago(last.createdAt)}${last.commit ? ` at ${last.commit.slice(0, 7)}` : ""}`}
             </span>
+          ) : operations.error || !operations.data ? (
+            <Pending of={operations} what="the last commit to it" />
           ) : (
             <span className="text-meta text-ink-muted">Nothing has been committed to it yet.</span>
           )}
