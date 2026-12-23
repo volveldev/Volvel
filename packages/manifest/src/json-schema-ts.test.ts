@@ -57,6 +57,33 @@ describe("a JSON Schema as a TypeScript type", () => {
     expect(squash(type)).toBe("{ a?: string; b?: string; }");
   });
 
+  test("a schema that is true takes anything, and one that is false takes nothing", () => {
+    expect(schemaToType({ oneOf: [true, { type: "string" }] })).toBe("unknown | string");
+    expect(schemaToType({ anyOf: [false] })).toBe("never");
+    expect(schemaToType({ allOf: [true, { type: "string" }] })).toBe("string");
+    expect(schemaToType({ type: "array", items: true })).toBe("unknown[]");
+    expect(schemaToType({ $defs: { any: true }, $ref: "#/$defs/any" })).toBe("unknown");
+    expect(
+      squash(schemaToType({ type: "object", properties: { a: true, b: false }, required: ["a"] })),
+    ).toBe("{ a: unknown; b?: never; }");
+  });
+
+  test("a schema that refers to itself is refused in words", () => {
+    const tree = {
+      $defs: { node: { type: "object", properties: { next: { $ref: "#/$defs/node" } } } },
+      $ref: "#/$defs/node",
+    };
+    expect(() => schemaToType(tree)).toThrow(
+      'A schema that refers to itself cannot be drawn: "#/$defs/node".',
+    );
+    // The same one twice, side by side, is not a loop.
+    const pair = {
+      $defs: { a: { type: "string" } },
+      oneOf: [{ $ref: "#/$defs/a" }, { $ref: "#/$defs/a" }],
+    };
+    expect(schemaToType(pair)).toBe("string | string");
+  });
+
   test("a $ref within the file is followed; one outside it is refused", () => {
     const root = { $defs: { Id: { type: "string" } }, type: "object" } as const;
     expect(schemaToType({ $ref: "#/$defs/Id" }, root)).toBe("string");

@@ -8,7 +8,13 @@ import { readConnection } from "./kernel/execution/bindings.js";
 import { tenantsNeedingWorkers } from "./kernel/execution/supervisor.js";
 import { fireDueSchedules } from "./kernel/execution/triggers.js";
 import { revealSecret } from "./kernel/secrets.js";
-import { INSTANCE_TABLES, OWNED_TABLES } from "./kernel/tenancy/tables.js";
+import {
+  CLOSED_ON_IMPORT,
+  INSTANCE_TABLES,
+  NOTHING_TO_CLOSE,
+  OF_A_MEMBER,
+  OWNED_TABLES,
+} from "./kernel/tenancy/tables.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -1258,6 +1264,37 @@ describe("database locations", () => {
   });
 });
 
+describe("a workspace's settings", () => {
+  const make = async (slug: string) =>
+    (await alice.post(`/tenants/${tenant}/workspaces`, { slug, name: slug, type: "dev" })).body
+      .id as string;
+
+  test("two changes at the same moment are both kept (#1062)", async () => {
+    const id = await make("raced");
+    for (let round = 0; round < 20; round += 1) {
+      await alice.patch(ws(id), { triggersPaused: false });
+      const answers = await Promise.all([
+        alice.patch(ws(id), { triggersPaused: true }),
+        alice.patch(ws(id), { name: `Round ${round}` }),
+        alice.patch(ws(id), { concurrencyLimit: round + 1 }),
+      ]);
+      expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
+      expect((await alice.get(ws(id))).body).toMatchObject({
+        triggersPaused: true,
+        name: `Round ${round}`,
+        concurrencyLimit: round + 1,
+      });
+    }
+  });
+
+  test("a request that names nothing changes nothing", async () => {
+    const id = await make("unnamed");
+    const before = (await alice.get(ws(id))).body;
+    const same = await alice.patch(ws(id), {});
+    expect([same.status, same.body]).toEqual([200, before]);
+  });
+});
+
 describe("the list of tenant-owned tables", () => {
   test("names every table in the database, so none is forgotten when a tenant is deleted or exported", async () => {
     const present = (
@@ -1281,6 +1318,52 @@ describe("the list of tenant-owned tables", () => {
     ).rows.map((row) => row.name);
     const owned = new Set<string>(OWNED_TABLES.map((entry) => entry.table));
     expect(carrying.filter((name) => !owned.has(name) && name !== "data_table")).toEqual([]);
+  });
+
+  const exported = () =>
+    new Set<string>(
+      OWNED_TABLES.filter((entry) => entry.export !== "never").map((entry) => entry.table),
+    );
+
+  test("says what an import does with work that was unfinished, for every exported table with a status (#1059)", async () => {
+    const found = (
+      await sql<{ name: string; allowed: string | null }>`
+        select c.table_name as name, (
+          select string_agg(pg_get_constraintdef(k.oid), ' ') from pg_constraint k
+          where k.contype = 'c' and k.conrelid = format('public.%I', c.table_name)::regclass
+            and pg_get_constraintdef(k.oid) like '%(status = ANY%'
+        ) as allowed
+        from information_schema.columns c
+        where c.table_schema = 'public' and c.column_name = 'status' order by 1
+      `.execute(t.db)
+    ).rows.filter((row) => exported().has(row.name));
+    const named = [...Object.keys(CLOSED_ON_IMPORT), ...Object.keys(NOTHING_TO_CLOSE)].sort();
+    // A new table with a status is added to one of the two, in kernel/tenancy/tables.ts.
+    expect(found.map((row) => row.name)).toEqual(named);
+    // And every status of a table that holds work is one that is over, or one an import closes.
+    const OVER = new Set(
+      "succeeded failed cancelled skipped tests_failed blocked done declined expired".split(" "),
+    );
+    for (const { name, allowed } of found) {
+      const rules = CLOSED_ON_IMPORT[name as keyof typeof CLOSED_ON_IMPORT];
+      if (!rules) continue;
+      const all = [...(allowed ?? "").matchAll(/'([a-z_]+)'::text/g)].map((one) => one[1] ?? "");
+      expect(all.length, name).toBeGreaterThan(0);
+      expect(all.filter((one) => !OVER.has(one)).sort(), name).toEqual(
+        rules.flatMap((rule) => rule.open).sort(),
+      );
+    }
+  });
+
+  test("says what an import does with a row of someone the export does not list, for every exported table that names a member (#1061)", async () => {
+    const naming = (
+      await sql<{ name: string }>`
+        select distinct conrelid::regclass::text as name from pg_constraint
+        where contype = 'f' and confrelid in ('member'::regclass, 'tenant_member'::regclass)
+        order by 1
+      `.execute(t.db)
+    ).rows.map((row) => row.name);
+    expect(naming.filter((name) => exported().has(name))).toEqual(Object.keys(OF_A_MEMBER).sort());
   });
 });
 

@@ -458,8 +458,11 @@ describe("the theme control (phase 33)", () => {
     press("dark");
     expect(localStorage.getItem("vx-pref:theme")).toBe('"dark"');
     expect(localStorage.getItem("vd-theme")).toBeNull();
+    // The console's mark for a change it has not sent yet: this choice is newer (#1103).
+    localStorage.setItem("vx-pref-unsent:theme", '{"id":"1-0.5","at":1,"value":"dark"}');
     press("system");
     expect(localStorage.getItem("vx-pref:theme")).toBeNull();
+    expect(localStorage.getItem("vx-pref-unsent:theme")).toBeNull();
   });
 
   test("a phone has one button that goes to the next choice and says the one in force (P33)", () => {

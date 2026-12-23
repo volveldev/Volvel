@@ -3,6 +3,7 @@ import type { CacheProvider } from "@node-saml/node-saml";
 import { newId } from "@volvel/db";
 import { type Actor, ANONYMOUS, type Db, mutate, writeAudit } from "../audit.js";
 import type { Kernel } from "../kernel.js";
+import { storableJson } from "../storable.js";
 import { summarize } from "./claims.js";
 import { type OidcPending, oidcFinish, oidcStart } from "./oidc.js";
 import { type Asserted, resolvePerson, SsoRefusal } from "./people.js";
@@ -384,7 +385,7 @@ async function recordTest(
   await mutate(kernel.db, who, async (trx, audit) => {
     await trx
       .updateTable("identity_provider")
-      .set({ last_test: JSON.stringify(test) })
+      .set({ last_test: storableJson(test) })
       .where("id", "=", provider.id)
       .execute();
     await audit({

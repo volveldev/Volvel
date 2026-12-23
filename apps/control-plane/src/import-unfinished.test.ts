@@ -1,0 +1,217 @@
+import { newId, sql } from "@volvel/db";
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { type Client, startTestApp, type TestApp, tenantWith } from "./testing.js";
+
+/**
+ * A tenant arrives as it was at rest: nothing that was going on goes on here, and what a removed
+ * member left behind does not keep it from arriving.
+ */
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+type Any = any;
+const PASSPHRASE = "correct horse battery staple";
+let a: TestApp;
+let b: TestApp;
+
+beforeAll(async () => {
+  [a, b] = await Promise.all([startTestApp(), startTestApp()]);
+}, 120_000);
+afterAll(async () => {
+  await a?.stop();
+  await b?.stop();
+});
+
+const manifest = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
+  kind,
+  schemaVersion: 1,
+  path,
+  ownership: "code",
+  body,
+});
+const fine = (r: Any) => {
+  expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+  return r.body;
+};
+async function setUp(slug: string, who = ["alice", "bob"]) {
+  const made = await tenantWith(a, slug, who);
+  const alice = made.clients.alice as Client;
+  const w = fine(
+    await alice.post(`/tenants/${made.id}/workspaces`, { slug: "dev", name: "Dev", type: "dev" }),
+  ).id as string;
+  return { ...made, alice, w, ws: `/tenants/${made.id}/workspaces/${w}` };
+}
+async function move(alice: Client, id: string, history: boolean) {
+  const out = await alice.post(`/tenants/${id}/exports`, { passphrase: PASSPHRASE, history });
+  expect(out.status).toBe(200);
+  return b.admin.upload("/instance/tenant-imports", out.bytes, "application/x-tar", {
+    "x-export-passphrase": PASSPHRASE,
+  });
+}
+
+describe("work that was going on when the tenant was exported (#1059)", () => {
+  /** A pipeline run of two models, the second reading the first, before either ran. */
+  async function piped(slug: string) {
+    const s = await setUp(slug);
+    const unsigned = {
+      formatVersion: 1 as const,
+      sdkVersion: "0.5.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: [
+        manifest("table", "orders", { columns: { amount: { type: "integer" } } }),
+        manifest("model", "one", { sql: "select amount from orders" }),
+        manifest("model", "two", { sql: "select amount from one" }),
+      ],
+      code: "",
+    };
+    const stored = fine(
+      await s.alice.post(`${s.ws}/bundles`, { ...unsigned, digest: bundleDigest(unsigned) }),
+    );
+    fine(await s.alice.post(`${s.ws}/deployments`, { bundleId: stored.id }));
+    fine(await s.alice.post(`${s.ws}/models/run`, { model: "one", downstream: true }));
+    return s;
+  }
+  const states = async (tenant: string) =>
+    (
+      await sql<Any>`
+        select m.model_path as model, m.status, m.finished_at is not null as ended, m.error, p.status as run
+        from model_run m join pipeline_run p on p.id = m.pipeline_run_id
+        where p.tenant_id = ${tenant} order by 1`.execute(b.db)
+    ).rows;
+  const runnerPasses = async () => {
+    for (let pass = 0; pass < 3; pass += 1) {
+      await runModelJobs(b.kernel);
+      await settleModelJobs(b.kernel);
+    }
+  };
+
+  test("a pipeline run in progress arrives canceled, and the tenant can be deleted", async () => {
+    const s = await piped("pipe");
+    const report = fine(await move(s.alice, s.id, true));
+    expect(report.cancelled).toEqual({ runs: 0, flowRuns: 0, pipelineRuns: 1 });
+    await runnerPasses();
+    const canceled = {
+      status: "cancelled",
+      ended: true,
+      error: expect.objectContaining({ code: "cancelled" }),
+      run: "cancelled",
+    };
+    expect(await states(s.id)).toEqual([
+      { model: "one", ...canceled },
+      { model: "two", ...canceled },
+    ]);
+    expect((await b.admin.post(`/tenants/${s.id}/deletion`, { confirm: "pipe" })).status).toBe(204);
+  });
+
+  test("a model that waited for one that had ended does not run", async () => {
+    const s = await piped("pipew");
+    await sql`
+      update model_run set status = 'succeeded', started_at = now(), finished_at = now()
+      where tenant_id = ${s.id} and model_path = 'one'`.execute(a.db);
+    fine(await move(s.alice, s.id, true));
+    await runnerPasses();
+    expect((await states(s.id)).map((one: Any) => [one.model, one.status, one.run])).toEqual([
+      ["one", "succeeded", "cancelled"],
+      ["two", "cancelled", "cancelled"],
+    ]);
+  });
+
+  test("a change the assistant was making arrives as failed", async () => {
+    const s = await setUp("acting");
+    const conversation = newId();
+    const id = newId();
+    await a.db
+      .insertInto("assistant_conversation")
+      .values({
+        id: conversation,
+        tenant_id: s.id,
+        member_id: s.members.alice as string,
+        workspace_id: s.w,
+      })
+      .execute();
+    const message = newId();
+    await a.db
+      .insertInto("assistant_message")
+      .values({
+        id: message,
+        conversation_id: conversation,
+        tenant_id: s.id,
+        seq: 1,
+        role: "assistant",
+        parts: "[]",
+      })
+      .execute();
+    await sql`
+      insert into assistant_action
+        (id, tenant_id, conversation_id, message_id, call_id, position, tool, input, summary, status)
+      values (${id}, ${s.id}, ${conversation}, ${message}, 'c1', 0, 'deploy', '{}', 'Deploy', 'running')
+    `.execute(a.db);
+    fine(await move(s.alice, s.id, true));
+    const here = await b.db
+      .selectFrom("assistant_action")
+      .select(["status", "result"])
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(here.status).toBe("failed");
+    expect(here.result).toContain("was not carried over");
+  });
+});
+
+describe("a removed member's own dashboards (#1061)", () => {
+  const board = async (s: Awaited<ReturnType<typeof setUp>>, title: string) =>
+    fine(await (s.clients.bob as Client).post(`${s.ws}/dashboards`, { title })).id as string;
+  const remove = async (s: Awaited<ReturnType<typeof setUp>>) =>
+    expect((await s.alice.delete(`/tenants/${s.id}/members/${s.members.bob}`)).status).toBe(204);
+  const here = async (tenant: string) =>
+    (
+      await b.db
+        .selectFrom("member_dashboard")
+        .select(["title", "member_id"])
+        .where("tenant_id", "=", tenant)
+        .orderBy("title")
+        .execute()
+    ).map((one) => [one.title, one.member_id]);
+
+  test("do not keep the tenant from arriving, with or without history", async () => {
+    for (const history of [false, true]) {
+      const s = await setUp(history ? "board-history" : "board");
+      await board(s, "Mine");
+      await remove(s);
+      fine(await move(s.alice, s.id, history));
+      expect(await here(s.id)).toEqual([]);
+    }
+  });
+
+  test("one that others had open arrives too, and a tenant admin has it", async () => {
+    const s = await setUp("shared-board");
+    const group = fine(await s.alice.post(`/tenants/${s.id}/groups`, { name: "Team" })).id;
+    await a.db
+      .updateTable("member_dashboard")
+      .set({ shared: true })
+      .where("id", "=", await board(s, "For everyone"))
+      .execute();
+    await a.db
+      .insertInto("dashboard_share")
+      .values({
+        dashboard_id: await board(s, "For the team"),
+        group_id: group,
+        tenant_id: s.id,
+      })
+      .execute();
+    await board(s, "Only Bob's");
+    await remove(s);
+    fine(await move(s.alice, s.id, false));
+    expect(await here(s.id)).toEqual([
+      ["For everyone", s.members.alice],
+      ["For the team", s.members.alice],
+    ]);
+    expect(
+      await b.db
+        .selectFrom("dashboard_share")
+        .select("group_id")
+        .where("tenant_id", "=", s.id)
+        .execute(),
+    ).toEqual([{ group_id: group }]);
+  });
+});

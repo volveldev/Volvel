@@ -39,6 +39,11 @@ class FakeSource {
     this.readyState = 0;
     this.onerror?.();
   }
+  /** The server refused the stream: the browser gives up, and the page opens a new one later. */
+  refuse() {
+    this.readyState = FakeSource.CLOSED;
+    this.onerror?.();
+  }
 }
 
 let asked: string[];
@@ -125,6 +130,57 @@ test("a change in a workspace has what is shown of it read again, and nothing el
   // Events may have been missed: everything is read again.
   act(() => FakeSource.last?.emit("snapshot", {}));
   await waitFor(() => expect(reads("/tenants/t1/workspaces/w2/summary")).toBe(2));
+});
+
+test("what changed while the stream was refused is read again once the page's next stream opens (#939)", async () => {
+  // A refused stream (too many open at once, or a control plane that restarts) is one the browser
+  // gives up on. The page then opens a new one, which cannot say what it last heard: the server
+  // answers `ready`, not `snapshot`.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    show(
+      <Tab>
+        <Watch path="/tenants/t1/workspaces/w1/models/status" />
+      </Tab>,
+    );
+    const refused = FakeSource.last;
+    act(() => refused?.refuse());
+    await screen.findByText("read /tenants/t1/workspaces/w1/models/status");
+    expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(1);
+    // The model ends here, on the server: no stream is open to say so.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(FakeSource.last).not.toBe(refused);
+    act(() => {
+      FakeSource.last?.onopen?.();
+      FakeSource.last?.emit("ready", {});
+    });
+    await waitFor(() => expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(2));
+    // Once is enough: a stream that stays open says what changes.
+    act(() => FakeSource.last?.emit("ready", {}));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the first stream of a page has nothing read twice", async () => {
+  show(
+    <Tab>
+      <Watch path="/tenants/t1/workspaces/w1/models/status" />
+    </Tab>,
+  );
+  await screen.findByText("read /tenants/t1/workspaces/w1/models/status");
+  act(() => {
+    FakeSource.last?.onopen?.();
+    FakeSource.last?.emit("ready", {});
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(1);
 });
 
 test("the runs list stops polling while events arrive, and starts again when they stop", async () => {

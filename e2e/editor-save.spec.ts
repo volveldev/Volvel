@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { CODE_EDITOR, expect, type Page, type Request, test } from "./test.ts";
+import { CODE_EDITOR, expect, type Page, type Request, scriptSaved, test } from "./test.ts";
 
 /**
  * One way for an editor to save (phase 22, M2), in a browser. ⌘S right after typing saves
@@ -141,7 +141,7 @@ test("in the script editor, ⌘S right after typing saves what was typed, and ty
   await expect.poll(() => puts.length).toBe(1);
   expect(puts[0]?.postDataJSON().body.source.code).toContain("//first");
   await expect(page).toHaveURL(/\/scripts\/edit\/hello\/saving$/);
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(page);
 
   // Typed and saved at once.
   await editor.locator(".view-lines").click();
@@ -152,7 +152,7 @@ test("in the script editor, ⌘S right after typing saves what was typed, and ty
   expect(puts[1]?.postDataJSON().body.source.code).toContain("//second");
 
   // With the save held for two seconds, what is typed meanwhile is saved after it.
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(page);
   let held = false;
   await page.route(`**/drafts/hello/saving`, async (route) => {
     if (route.request().method() === "PUT" && !held) {
@@ -169,7 +169,7 @@ test("in the script editor, ⌘S right after typing saves what was typed, and ty
   await page.unrouteAll({ behavior: "wait" });
   expect(puts[3]?.postDataJSON().body.source.code).toContain("//third//fourth");
   expect(puts[3]?.postDataJSON().revision).toBeGreaterThan(puts[2]?.postDataJSON().revision);
-  await expect(page.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(page);
   const stored = await call(page, "GET", `${W}/drafts/hello/saving`);
   expect(stored.body.source.code).toContain("//third//fourth");
 });

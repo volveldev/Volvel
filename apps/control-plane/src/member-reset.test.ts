@@ -256,6 +256,17 @@ describe("who may make a member's password link (phase 35, A3)", () => {
     expect(tokens).toHaveLength(0);
   });
 
+  test("#935: the instance's list says for each member's tenant whether this operator has access open there", async () => {
+    const a = await tenantWith("listopen");
+    const open = async (who = t.admin) =>
+      (await who.get("/members?search=pat@listopen.example")).body.items[0].tenants;
+    expect(await open()).toEqual([{ id: a.id, name: "listopen", accessOpen: false }]);
+    const grant = await openGrant(a.id);
+    expect(await open()).toEqual([{ id: a.id, name: "listopen", accessOpen: true }]);
+    await t.admin.delete(`/tenants/${a.id}/access-grants/${grant}`);
+    expect(await open()).toEqual([{ id: a.id, name: "listopen", accessOpen: false }]);
+  });
+
   test("under a grant the operator may, and the entry is in the tenant's log with who made it", async () => {
     const a = await tenantWith("withgrant");
     await openGrant(a.id);

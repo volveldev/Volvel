@@ -3,6 +3,7 @@ import { type AssistantStop, type AssistantThinking, newId, sql } from "@volvel/
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
 import { type Known, redactJoined, redactKnown } from "./execution/redact.js";
+import { storableJson } from "./storable.js";
 import { cutUtf8 } from "./utf8-cut.js";
 
 /**
@@ -130,8 +131,8 @@ export async function appendMessage(
         tenant_id: message.tenantId,
         seq,
         role: message.role,
-        parts: JSON.stringify(parts),
-        context: message.context ? JSON.stringify(message.context) : null,
+        parts: storableJson(parts),
+        context: message.context ? storableJson(message.context) : null,
         mode: message.mode ?? null,
         provider: message.provider ?? null,
         model: message.model ?? null,
@@ -325,7 +326,7 @@ export async function addResults(
     );
     await trx
       .updateTable("assistant_message")
-      .set({ parts: JSON.stringify([...parts, ...added]) })
+      .set({ parts: storableJson([...parts, ...added]) })
       .where("id", "=", messageId)
       .execute();
   });

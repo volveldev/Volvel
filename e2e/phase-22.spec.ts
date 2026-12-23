@@ -1,6 +1,14 @@
 import { signInAs } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
-import { type Browser, CODE_EDITOR, expect, type Page, type Request, test } from "./test.ts";
+import {
+  type Browser,
+  CODE_EDITOR,
+  expect,
+  type Page,
+  type Request,
+  scriptSaved,
+  test,
+} from "./test.ts";
 
 /**
  * The exit criterion of phase 22, walked in a browser on the Fernhill example
@@ -144,7 +152,7 @@ test("POLISH-012: ⌘S right after typing in the script editor sends what was ty
   // A new script's first save is a create.
   expect(puts[0]?.postDataJSON().create).toBe(true);
   await expect(owner).toHaveURL(new RegExp(`/scripts/edit/${path}$`));
-  await expect(owner.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(owner);
 
   await editor.locator(".view-lines").click();
   await owner.keyboard.press("Control+End");
@@ -152,6 +160,8 @@ test("POLISH-012: ⌘S right after typing in the script editor sends what was ty
   await owner.keyboard.press("Control+s");
   await expect.poll(() => puts.length).toBe(2);
   expect(puts[1]?.postDataJSON().body.source.code).toContain("//second");
+  // The next test opens this draft again: a save still on its way would be refused there as a clash.
+  await scriptSaved(owner);
 });
 
 test("POLISH-012: what is typed while a save is on its way is saved after it, on the newer revision @fernhill @operate", async () => {
@@ -179,7 +189,7 @@ test("POLISH-012: what is typed while a save is on its way is saved after it, on
   await owner.unrouteAll({ behavior: "wait" });
   expect(puts[1]?.postDataJSON().body.source.code).toContain("//third//fourth");
   expect(puts[1]?.postDataJSON().revision).toBeGreaterThan(puts[0]?.postDataJSON().revision);
-  await expect(owner.getByText("Unsaved changes")).toHaveCount(0, { timeout: 15_000 });
+  await scriptSaved(owner);
   const stored = await ok(owner, "GET", `${W}/drafts/${path}`);
   expect(stored.body.source.code).toContain("//third//fourth");
 });

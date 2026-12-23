@@ -159,6 +159,7 @@ beforeEach(() => {
       return json({ runsAtOnce: 4, pausedFolders: [], models: [] });
     if (path === `${api}/alert-settings`) return json({ default: {} });
     if (path === `${api}/models/next-runs`) return json({ nextRuns: [] });
+    if (path === `${api}/drafts`) return json({ items: draft ? [draft] : [] });
     if (path.startsWith(`${api}/drafts/`)) {
       if (method === "PUT") return json({ revision: 5, body: body?.body });
       return draft ? json(draft) : none();

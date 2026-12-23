@@ -93,7 +93,7 @@ const clinic = await ctx.connections("clinics").get(input.clinic);
 
 `HttpClient` has `request(path, options)`, `get(path, options)` and `post(path, json, options)`. It gives `{ status, ok, headers, text, json() }`. Options are `method`, `headers`, `query`, `json`, `body` and `allowFailure`.
 
-- A path goes under the connection's `baseUrl`. A request to another origin throws: "A connection can only call its own base URL, not X." An empty path, `post("")`, means the `baseUrl` exactly as given, which is what a chat webhook needs.
+- A path goes under the connection's `baseUrl`. Its first part can contain a colon, such as `/messages:send`. A request to another origin throws: "A connection can only call its own base URL, not X." An empty path, `post("")`, means the `baseUrl` exactly as given, which is what a chat webhook needs.
 - A 4xx or 5xx answer throws an `HttpError`, "GET https://… answered 404.", with the query, the fragment and any credentials left out of the address. `allowFailure: true` returns the answer instead.
 - Up to 5 redirects are followed, each only if it stays at the connection's origin. A redirect to another origin throws, saying the request was not sent there. A 301 or 302 answer to a POST, and a 303, is asked again as a GET.
 - The connection's own headers replace a caller's header of the same name, ignoring case. The credential is sent as the connection's `auth` says: `bearer`, `header` with a `name`, or `basic` with a `username`. With no `auth`, none is sent.

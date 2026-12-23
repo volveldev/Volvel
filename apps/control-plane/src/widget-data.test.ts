@@ -354,6 +354,24 @@ const board = {
         },
       },
     },
+    {
+      ...byMonth,
+      id: "against",
+      at: { x: 0, y: 45, w: 12, h: 5 },
+      data: {
+        rows: {
+          source: {
+            visual: {
+              table: "notes",
+              groupBy: [{ column: "created_at", bucket: "day" }, { column: "invoice" }],
+              measures: [{ fn: "count", as: "n" }],
+            },
+          },
+          filters: [{ filter: "when", column: "created_at" }],
+        },
+      },
+      config: { mark: "line", compare: true, compareTo: "when" },
+    },
   ],
 };
 
@@ -825,6 +843,27 @@ describe("a summary says the period it was cut into, and the days asked for (WID
     const open = await read({ when: null });
     expect(open.buckets).toEqual({ created_at_month: "month" });
     expect(open.span).toBeUndefined();
+  });
+});
+
+describe("a summary compared with the period before (#997)", () => {
+  test("says the days it is compared over, and names the groups only the period before has", async () => {
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    // Every note was made a moment ago: none in the two days asked for, all in the two before.
+    const when = { from: day(1), to: day(2) };
+    const answer = await asked(alice, {
+      of: "dashboard",
+      path: "boards/by-team",
+      widget: "against",
+      filters: { when },
+    });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const read = answer.body.inputs.rows;
+    expect(read.rows).toEqual([]);
+    expect(read.compared).toEqual(when);
+    expect(read.previous).toHaveLength(4);
+    expect(Object.values(read.names.invoice).sort()).toEqual(["INV-1", "INV-2", "INV-3"]);
   });
 });
 
