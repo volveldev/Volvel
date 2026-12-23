@@ -49,3 +49,29 @@ export function inputWords(input: Record<string, unknown>): string {
   );
   return given.length > 0 ? ` with ${given.join(", ")}` : "";
 }
+
+/**
+ * A call's inputs in the order the card's sentence says them (#931). The action keeps its input as
+ * JSON the database puts in an order of its own, so the order is read from the sentence: where it
+ * says the name with its value, else the name, else the value in code, as a tool's own words do.
+ * An input the sentence does not name comes last.
+ */
+export function inSentenceOrder(
+  inputs: readonly [string, unknown][],
+  summary: string,
+): [string, unknown][] {
+  const placeOf = ([name, value]: [string, unknown]): number => {
+    const said = [`${literal(name)} ${summaryWords(name, value)}`, `${literal(name)} `].flatMap(
+      (words) => [` with ${words}`, `, ${words}`],
+    );
+    for (const words of [...said, ...(typeof value === "string" ? [codeSpan(value)] : [])]) {
+      const at = summary.indexOf(words);
+      if (at >= 0) return at;
+    }
+    return summary.length;
+  };
+  return inputs
+    .map((input) => ({ input, place: placeOf(input) }))
+    .sort((a, b) => a.place - b.place)
+    .map((one) => one.input);
+}

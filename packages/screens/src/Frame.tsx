@@ -317,16 +317,20 @@ export function Frame({
         );
       case "failed":
         return (
-          <Notice
-            tone="danger"
-            action={
-              <Button size="small" onClick={reading.retry}>
-                Try again
-              </Button>
-            }
-          >
-            {state.message}
-          </Notice>
+          <>
+            <Notice
+              tone="danger"
+              action={
+                <Button size="small" onClick={reading.retry}>
+                  Try again
+                </Button>
+              }
+            >
+              {state.message}
+            </Notice>
+            {/* A filter by column can be why: the table stays, with its headings and the way to clear it. */}
+            {reading.keepsView ? children : null}
+          </>
         );
       case "forbidden":
         return <Notice tone="attention">You may not see this. {state.message}</Notice>;

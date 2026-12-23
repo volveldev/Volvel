@@ -595,6 +595,11 @@ export interface RowsData {
   /** A read narrowed by the newest `filtered` is on its way: the rows given are from before it. */
   filtering?: boolean;
   /**
+   * The rows could not be read under `filtered`, and why, in words. `rows` is empty and `columns` are
+   * still given, so that the view keeps its headings and the way to take a filter off.
+   */
+  filterProblem?: string;
+  /**
    * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
    * a column of that row the page's words read (`{clinic.code}`), as text.
    */

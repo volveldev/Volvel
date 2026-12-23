@@ -1,6 +1,6 @@
 import { Button, TextField } from "@volvel/ui";
 import { KeyRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
 import { ago } from "../kit/format.ts";
 
 /** Text as it is kept: a Windows line end (or an old Mac's) is one line break, as in a text area. */
