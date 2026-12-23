@@ -47,6 +47,7 @@ A deploy that changes tables in a dedicated database commits there first and in 
 
 - **"That database could not be prepared."** The reason follows it, for example the connection refused. The user must own the database and be allowed to create roles.
 - **"That is this instance's own database."** Register a different one.
+- **Postgres refuses to drop the role of a database that you dropped.** The instance makes one role on the server for each dedicated database. The name of the role starts with `vxd_`, and the role stays when you remove the location or drop the database. To drop it after the database, run `drop owned by <vxd_ role>;` and then `drop role <vxd_ role>;`, as a superuser. This query gives the name of the role: `select 'vxd_' || left(encode(sha256('<database name>'), 'hex'), 20);`.
 - **A restore.** Restore each dedicated database from the same moment as the instance's. The instance's database holds only their addresses. See [Restore an instance](restore-an-instance).
 
 Related: [Database locations screen](../../reference/console/databases), [Sizing and scaling](../../explanation/running/sizing-and-scaling).

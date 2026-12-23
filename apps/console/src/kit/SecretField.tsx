@@ -1,6 +1,6 @@
 import { Button, TextField } from "@volvel/ui";
 import { KeyRound } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ago } from "../kit/format.ts";
 
 /** Text as it is kept: a Windows line end (or an old Mac's) is one line break, as in a text area. */
@@ -37,20 +37,35 @@ function HiddenValue({
   const held = value.includes("\n");
   const lines = linesOf(value);
   const take = (
-    event: ClipboardEvent<HTMLInputElement> | DragEvent<HTMLInputElement>,
-    data: DataTransfer,
+    event: { currentTarget: EventTarget | null; preventDefault: () => void },
+    given: string,
   ) => {
-    const text = withPlainBreaks(data.getData("text/plain"));
+    const text = withPlainBreaks(given);
     const line = text.replace(/\n+$/, "");
     const several = line.includes("\n");
     if (line === "" || (!several && !held)) return;
     event.preventDefault();
-    const { selectionStart, selectionEnd } = event.currentTarget;
+    const { selectionStart, selectionEnd } = event.currentTarget as HTMLInputElement;
     const start = selectionStart ?? value.length;
     // Lines already held are replaced whole: there is no place among them to point at.
     if (held) onChange(several ? text : line);
     else onChange(value.slice(0, start) + text + value.slice(selectionEnd ?? start));
   };
+  // The clipboard of a phone's keyboard gives no paste: its text comes as if it were typed, with
+  // its line breaks still in it. React's own `onBeforeInput` is another event, without them.
+  // A key press and a word come the same way, so only text of several lines is taken: while lines are
+  // held, one letter must not take their place.
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => {
+    const input = root.current?.querySelector("input");
+    const typed = (event: InputEvent) => {
+      if (event.cancelable && event.data && linesOf(withPlainBreaks(event.data)) > 1)
+        latest.current(event, event.data);
+    };
+    input?.addEventListener("beforeinput", typed);
+    return () => input?.removeEventListener("beforeinput", typed);
+  }, []);
   return (
     <div ref={root} className="flex flex-col">
       <TextField
@@ -59,8 +74,8 @@ function HiddenValue({
         value={held ? `${lines} lines, not shown` : value}
         readOnly={held}
         onChange={onChange}
-        onPaste={(event) => take(event, event.clipboardData)}
-        onDrop={(event) => take(event, event.dataTransfer)}
+        onPaste={(event) => take(event, event.clipboardData.getData("text/plain"))}
+        onDrop={(event) => take(event, event.dataTransfer.getData("text/plain"))}
         onKeyDown={(event) => {
           if (held && (event.key === "Backspace" || event.key === "Delete")) onChange("");
         }}

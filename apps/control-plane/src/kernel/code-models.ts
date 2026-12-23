@@ -38,6 +38,36 @@ export const codeModelGroup = (workspaceId: string) => `models:${workspaceId}`;
 /** The trigger a code model's run is recorded with. */
 export const MODEL_TRIGGER = "model";
 
+/**
+ * Marks a code model's run again as a worker takes it, before its code reads anything: what was
+ * written while it waited is read by it. When the marks cannot be read, those of when it was queued
+ * stay, which count less: at worst, one run more.
+ */
+export async function markTakenModelRun(
+  kernel: Kernel,
+  run: { tenant_id: string; workspace_id: string; model_run_id: string | null },
+): Promise<void> {
+  if (!run.model_run_id) return;
+  try {
+    const before = await kernel.db
+      .selectFrom("model_run")
+      .select("input_marks")
+      .where("id", "=", run.model_run_id)
+      .executeTakeFirst();
+    const reads = Object.keys(before?.input_marks ?? {});
+    if (reads.length === 0) return;
+    const marks = await inputMarks(kernel, run.tenant_id, run.workspace_id, reads);
+    await kernel.db
+      .updateTable("model_run")
+      .set({ input_marks: JSON.stringify(marks) })
+      .where("id", "=", run.model_run_id)
+      .where("status", "=", "running")
+      .execute();
+  } catch (error) {
+    kernel.log.warn({ err: error }, "a code model's inputs could not be marked as it started");
+  }
+}
+
 /** Each input's change mark now, by its path: what "inputs changed" compares with (decision 0014 §5). */
 async function inputMarks(
   kernel: Kernel,
@@ -77,6 +107,8 @@ export async function queueCodeModelRun(
     };
     modelRun: { id: string; model_path: string };
     resourceId: string;
+    /** The version of the model `body` is. */
+    version: number;
     body: ModelBody;
     limit: number;
   },
@@ -148,6 +180,7 @@ export async function queueCodeModelRun(
       job_id: null,
       waiting_for: null,
       input_marks: JSON.stringify(marks),
+      model_version: start.version,
     })
     .where("id", "=", modelRun.id)
     .where("status", "=", "waiting")

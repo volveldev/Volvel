@@ -348,6 +348,33 @@ describe("an extract's run on the worker", () => {
     await deploy([SOURCE, extract(), READER]);
   }, 60_000);
 
+  test("a replace by window keeps the rows of the hour the clocks go back over (#1019)", async () => {
+    // Madrid, 25 October 2026: 02:00 to 03:00 happens twice. The source keeps wall times. The
+    // newest row less the lookback is 00:30Z, the first 02:30 of that night.
+    await sql`create table booked (visit_no int primary key, at timestamp not null)`.execute(
+      there(),
+    );
+    await sql`insert into booked values (1, '2026-10-25 01:30'), (2, '2026-10-25 02:10'),
+      (3, '2026-10-25 02:50'), (4, '2026-10-26 01:30')`.execute(there());
+    const BOOKED = manifest("model", "booked_copy", {
+      extract: { source: "old-records", table: "booked", zones: { at: "Europe/Madrid" } },
+      writeMode: "replace",
+      incremental: { by: "at", lookback: "1 day" },
+    });
+    try {
+      await deploy([SOURCE, extract(), READER, BOOKED]);
+      // Nothing changes at the source between the runs.
+      for (const _ of ["every row", "its window", "its window again"]) {
+        const detail = await ran({ model: "booked_copy" });
+        expect(detail.pipelineRun.status, JSON.stringify(detail.modelRuns)).toBe("succeeded");
+        expect((await rowsOf("booked_copy")).map((row) => row.visit_no)).toEqual([1, 2, 3, 4]);
+      }
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+      await sql`drop table booked`.execute(there());
+    }
+  });
+
   test("the source's faults are said in its words, and the table keeps its rows", async () => {
     const before = (await rowsOf("old_records_reader")).length;
     await sql`alter table visit rename column fee_amt to fee`.execute(there());

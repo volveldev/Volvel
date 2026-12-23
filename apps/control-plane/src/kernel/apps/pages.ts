@@ -79,6 +79,8 @@ export interface PageFrame {
   tenantName: string;
   themeHref: string;
   logoHref: string | undefined;
+  /** Changes with the logo; an app adds it to the address itself. */
+  logoVersion?: string | null;
   /** Where the tenant's icons are, by size. Without it a page names no icon. */
   iconsHref?: string | undefined;
 }

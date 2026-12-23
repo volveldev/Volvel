@@ -64,6 +64,7 @@ The dashboard is in the list under **Dashboards** as **Yours**, with **Seen by**
 
 - **New dashboard is missing.** You lack `dashboard:write`. The empty state says "Making one takes the dashboard:write permission, which your role does not have here."
 - **"A member can keep 20 dashboards in a workspace. Delete one first."** You are at the limit.
+- **You cannot change a dashboard because its owner was removed from the tenant.** Press **Take over…** on it. You need `workspace:write` and `dashboard:write`. See [Take over a dashboard](../../reference/screens/data/dashboards#take-over-a-dashboard).
 - **The name is refused as too long.** "Use at most 100 characters. This is 101." The button is off until it fits.
 - **The groups cannot be listed.** Without `group:read` the dialog says so and keeps who it is shown to. It can still be shown to everyone or kept to you.
 - **A widget says it reads what the workspace does not have.** A notice above the dashboard lists the table or query it names that is not there. The dashboard is kept as it is.

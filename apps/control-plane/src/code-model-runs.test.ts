@@ -292,6 +292,31 @@ describe("before any worker runs", () => {
     expect(runs["shop/totals"].status).toBe("blocked");
   });
 
+  test("what is written while it waits for a worker is read by it, so it is no change afterwards", async () => {
+    const asked = await start({ model: "shop/feed" });
+    const marks = async () =>
+      (
+        await t.db
+          .selectFrom("model_run")
+          .select("input_marks")
+          .where("pipeline_run_id", "=", asked.id)
+          .executeTakeFirstOrThrow()
+      ).input_marks?.orders as number;
+    const queued = await marks();
+    const row = await alice.post(`${ws()}/rows/orders`, { region: "late", amount: 1 });
+    expect(row.status).toBe(201);
+    const claimed = await asWorker("POST", "/claim", {
+      workerId: "0190a0b0-0000-7000-8000-000000000001",
+      waitSeconds: 0,
+      kinds: ["run"],
+    });
+    expect(claimed.body.job.script.path).toBe("shop/feed");
+    expect(await marks()).toBe(queued + 1);
+    await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`, {});
+    const gone = await alice.delete(`${ws()}/row/${row.body.items[0].id}/orders`);
+    expect(gone.status, JSON.stringify(gone.body)).toBe(204);
+  });
+
   test("a preview with no worker is canceled after thirty seconds, in words, and audited", async () => {
     const workspace = await t.db
       .selectFrom("workspace")
