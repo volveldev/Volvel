@@ -319,6 +319,17 @@ function editText(type: string, value: unknown): string {
 }
 
 /**
+ * Whether the text of an editor still says what it said when the editor opened. The text does not
+ * always hold all of a value (the parts of a second, a digit past the last one shown), so text that
+ * nobody changed is not read back with `parseValue`: the value stays as it is and is not sent. A
+ * moment is compared by its minute, which is what a date field shows and gives back.
+ */
+export function isUntouched(type: string, text: string, opened: string): boolean {
+  const said = (one: string) => (type === "timestamp" ? one.replace(" ", "T").slice(0, 16) : one);
+  return said(text) === said(opened);
+}
+
+/**
  * Turns typed text into a value of the column's type. Empty text means no value.
  * Throws with a message for text that cannot be that type.
  */

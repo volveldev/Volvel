@@ -24,6 +24,7 @@ import {
   type GridColumn,
   type GridSort,
   iconClassesOf,
+  isUntouched,
   keepsKey,
   localWall,
   Menu,
@@ -1069,6 +1070,7 @@ function CellControl({
           ? ""
           : String(value),
   );
+  const [opened] = useState(text);
   const choose = (next: string) => {
     setText(next);
     // An ID says nothing to a person: that a row was chosen is said without it.
@@ -1164,6 +1166,10 @@ function CellControl({
           onSubmit={async (event) => {
             event.preventDefault();
             if (stopAtHalfTyped(event.currentTarget)) return;
+            if (isUntouched(column.type, text, opened)) {
+              cancel();
+              return;
+            }
             setError(undefined);
             setBusy(true);
             try {
@@ -1577,7 +1583,7 @@ function RowEditor({
         const wrong: Record<string, string> = {};
         for (const [name, typed] of Object.entries(text)) {
           const column = columns.find((one) => one.name === name);
-          if (!column) continue;
+          if (!column || isUntouched(column.type, typed, shown(column))) continue;
           try {
             values[name] = parseValue(column.type, withItsBreaks(typed, row[name]));
           } catch (error) {
@@ -1586,6 +1592,11 @@ function RowEditor({
         }
         setErrors(wrong);
         if (Object.keys(wrong).length > 0) return;
+        if (Object.keys(values).length === 0) {
+          // Each field says again what the row holds: there is nothing to save.
+          setText({});
+          return;
+        }
         setBusy(true);
         try {
           await onSave(values);
