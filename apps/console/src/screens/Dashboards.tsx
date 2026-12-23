@@ -72,6 +72,10 @@ interface Summary {
   description?: string;
   mine: boolean;
   owner: string;
+  /** Its owner was removed from the tenant: nobody can change it until someone takes it over. */
+  ownerLeft?: boolean;
+  /** Whether this member can take it over now. */
+  mayTakeOver?: boolean;
   shared: boolean;
   sharedWith?: { id: string; name: string }[];
   revision: number;
@@ -142,6 +146,32 @@ function withDrafts(items: Summary[], drafts: DraftRow[]): ListRow[] {
     });
   }
   return rows;
+}
+
+/** Who a dashboard is shown to. Group names are said as written: only Volvel's words are in lower case. */
+const audienceOf = (row: Summary) =>
+  row.shared
+    ? "everyone in this workspace"
+    : (row.sharedWith ?? []).length > 0
+      ? (row.sharedWith ?? []).map((group) => group.name).join(", ")
+      : "only you";
+
+/** Asks, then makes a dashboard this member's. Resolves to whether it did. */
+async function takeOver(root: string, row: Summary): Promise<boolean> {
+  const sure = await ask.confirm({
+    title: `Take over ${row.title}?`,
+    text: `This dashboard becomes yours. It stays open to the people who see it now: ${audienceOf(row)}. You cannot give it back to ${row.owner}, also if they are added to this tenant again.`,
+    action: "Take over",
+  });
+  if (!sure) return false;
+  try {
+    await api.post(`${root}/dashboards/${row.id}/take-over`, {});
+    notify.success(`${row.title} is yours now.`);
+    return true;
+  } catch (error) {
+    notify.error(error);
+    return false;
+  }
 }
 
 /** Dashboards in a workspace: the reader's own, those shared with them, and those the workspace keeps. */
@@ -251,7 +281,18 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
           header: "Whose",
           priority: 2,
           cell: (row) =>
-            row.kind === "resource" ? "The workspace's" : row.mine ? "Yours" : row.owner,
+            row.kind === "resource" ? (
+              "The workspace's"
+            ) : row.mine ? (
+              "Yours"
+            ) : row.ownerLeft ? (
+              <span className="flex flex-col">
+                {row.owner}
+                <span className="text-meta text-ink-muted">No longer a member</span>
+              </span>
+            ) : (
+              row.owner
+            ),
         },
         {
           header: "Seen by",
@@ -270,6 +311,26 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
           priority: 3,
           cell: (row) => (row.draft === "new" ? "" : <Time value={row.updatedAt} mode="ago" />),
         },
+        // Only while there is one to take over: any other list has no column for it.
+        ...(list.data?.items.some((row) => row.mayTakeOver)
+          ? [
+              {
+                header: "",
+                cell: (row: ListRow) =>
+                  row.mayTakeOver ? (
+                    <Button
+                      size="small"
+                      aria-label={`Take over ${row.title}`}
+                      onClick={async () => {
+                        if (await takeOver(root, row)) list.reload();
+                      }}
+                    >
+                      Take over…
+                    </Button>
+                  ) : null,
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -595,12 +656,7 @@ export function DashboardView({
   };
   restoring.current = keep;
 
-  // Group names are said as written: only the words Volvel supplies begin a sentence in lower case.
-  const audience = loaded.shared
-    ? "everyone in this workspace"
-    : (loaded.sharedWith ?? []).length > 0
-      ? (loaded.sharedWith ?? []).map((group) => group.name).join(", ")
-      : "only you";
+  const audience = audienceOf(loaded);
   const asking = body.widgets
     .filter((one) => Object.keys(definitionOf(one.type)?.data ?? {}).length > 0)
     .map((one) => one.id);
@@ -844,6 +900,14 @@ export function DashboardView({
               </Button>
               {menu}
             </>
+          ) : loaded.mayTakeOver ? (
+            <Button
+              onClick={async () => {
+                if (await takeOver(root, loaded)) setAttempt((n) => n + 1);
+              }}
+            >
+              Take over…
+            </Button>
           ) : resource && editable ? (
             <>
               {/* One defined in code is taken over first, from the bar under the title (#679). */}
@@ -890,6 +954,15 @@ export function DashboardView({
       }
     >
       {body.description ? <p className="-mt-3 m-0 text-body-sm text-ink-muted">{whose}</p> : null}
+      {loaded.ownerLeft ? (
+        <Notice tone="info">
+          {loaded.owner} is no longer a member of this tenant, so nobody can change or delete this
+          dashboard.{" "}
+          {loaded.mayTakeOver
+            ? "Take it over to make it yours."
+            : "A member with the permissions workspace:write and dashboard:write in this workspace can take it over."}
+        </Notice>
+      ) : null}
       {loaded.problems && loaded.problems.length > 0 ? (
         <Notice tone="attention">
           <p className="m-0">

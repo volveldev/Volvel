@@ -580,6 +580,48 @@ test("QSD-MP2: a dashboard the repository defines is read only until it is taken
   expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 });
 
+test("a dashboard whose owner was removed is taken over from the list, which offers it only there", async () => {
+  const left = { ...mine, id: "d2", title: "Sales", mine: false, owner: "Sam", shared: true };
+  let items: object[] = [mine, { ...left, ownerLeft: true, mayTakeOver: true }];
+  routes[`GET ${api}/dashboards`] = () => [200, { items }];
+  routes[`POST ${api}/dashboards/d2/take-over`] = () => {
+    items = [mine, { ...left, mine: true, owner: "Mona", ownerLeft: false, mayTakeOver: false }];
+    return [200, items[1]];
+  };
+  show(<Dashboards root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByText("No longer a member");
+  fireEvent.click(screen.getByRole("button", { name: /^Take over/ }));
+  const said = await answer("Take over");
+  expect(said).toContain("This dashboard becomes yours.");
+  expect(said).toContain("who see it now: everyone in this workspace.");
+  expect(said).toContain("You cannot give it back to Sam");
+  await waitFor(() => expect(screen.queryByText("No longer a member")).toBeNull());
+  expect(sent("POST")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: /^Take over/ })).toBeNull();
+});
+
+test("a dashboard whose owner was removed says why nobody can change it, and who can take it over", async () => {
+  const left = { ...mine, mine: false, owner: "Sam", shared: true, ownerLeft: true };
+  routes[`GET ${api}/dashboards/d1`] = () => [200, { ...left, mayTakeOver: false }];
+  show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="d1" />);
+  await screen.findByText(
+    /Sam is no longer a member of this tenant.*workspace:write and dashboard:write/,
+  );
+  expect(screen.queryByRole("button", { name: "Take over…" })).toBeNull();
+  cleanup();
+  let now: object = { ...left, mayTakeOver: true };
+  routes[`GET ${api}/dashboards/d1`] = () => [200, now];
+  routes[`POST ${api}/dashboards/d1/take-over`] = () => {
+    now = { ...mine, shared: true };
+    return [200, now];
+  };
+  show(<DashboardView root={root} link="/t/t1/workspaces/w1" id="d1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Take over…" }));
+  await answer("Take over");
+  await screen.findByRole("button", { name: "Edit" });
+  expect(screen.queryByText(/no longer a member/)).toBeNull();
+});
+
 test("QSD-MP2: in production it is looked at, with nothing to change it with", async () => {
   routes[`GET ${api}/dashboards/r1`] = () => [
     200,
