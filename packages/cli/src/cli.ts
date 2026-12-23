@@ -6,7 +6,15 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
-import { ENV_TYPES_FILE, resourceOfFile, sourceConnectorTitle } from "@volvel/manifest";
+import {
+  type BundleManifest,
+  ENV_TYPES_FILE,
+  keyOf,
+  parseResourceFiles,
+  resourceFileName,
+  resourceOfFile,
+  sourceConnectorTitle,
+} from "@volvel/manifest";
 import { trimTrailingSlashes } from "@volvel/markup/slashes";
 import { ACCESS_ACTIONS, tenantAccess } from "./access.js";
 import { appSources, BuildError, type Built, buildRepository, describeBundle } from "./build.js";
@@ -35,6 +43,7 @@ import {
   showPipelineRun,
 } from "./model-run.js";
 import { isAnswer, isProxys } from "./patience.js";
+import { kindOf } from "./placed.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { sources } from "./sources.js";
@@ -534,37 +543,71 @@ const allowDeleteOption = {
   "allow-delete": { type: "string" as const, multiple: true as const },
 };
 
+interface DeployedFile {
+  path: string;
+  content?: string;
+  /** Whose file it is, for one that is not in the console's folder. */
+  resource?: string;
+}
+
+/** The key of each resource, by its path, as the files that an instance gave say it. */
+function keysOf(files: readonly DeployedFile[]): Map<string, string> {
+  const given = files.flatMap(({ path, content, resource }) => {
+    if (content === undefined) return [];
+    if (resource === undefined) return [{ path, content }];
+    // One kept elsewhere in the repository is read as if it were in the console's folder.
+    const usual = resourceFileName(kindOf(path), resource);
+    return [{ path: path.endsWith(".ts") ? usual.replace(/\.yaml$/, ".ts") : usual, content }];
+  });
+  return new Map(parseResourceFiles(given).manifests.map((one) => [one.path, keyOf(one)]));
+}
+
 /**
  * What a deploy of this repository would delete from what the console made: the resources the
  * workspace runs from the console that the repository has no file for. Said before anything is
- * uploaded, because the bundle speaks for the whole set.
+ * uploaded, because the bundle speaks for the whole set. A resource is known by its key, as the
+ * deploy knows it: one with its key at another path is renamed, and not deleted. `key` is given
+ * for one whose path has a file that does not say its key.
  */
 export function consoleResourcesLeft(
-  deployed: { files: { path: string }[]; elsewhere?: { resource?: string }[] },
-  bundlePaths: string[],
+  deployed: { files: DeployedFile[]; elsewhere?: DeployedFile[] },
+  bundled: readonly { path: string; key?: string | undefined }[],
   allowed: string[],
-): string[] {
-  const here = new Set(bundlePaths);
+): { path: string; key?: string }[] {
+  const here = new Set(bundled.map(keyOf));
+  const paths = new Set(bundled.map((one) => one.path));
   const allow = new Set(allowed);
+  const elsewhere = (deployed.elsewhere ?? []).filter((file) => file.resource !== undefined);
+  const keys = keysOf([...deployed.files, ...elsewhere]);
   const there = new Set([
     ...deployed.files.map((file) => resourceOfFile(file.path)),
-    ...(deployed.elsewhere ?? []).flatMap((file) => (file.resource ? [file.resource] : [])),
+    ...elsewhere.map((file) => file.resource as string),
   ]);
-  return [...there].filter((path) => !here.has(path) && !allow.has(path)).sort();
+  return [...there].sort().flatMap((path) => {
+    const key = keys.get(path) ?? path;
+    if (here.has(key) || allow.has(path)) return [];
+    return [{ path, ...(paths.has(path) ? { key } : {}) }];
+  });
 }
 
 async function refuseToDropConsoleResources(
   settings: Settings,
   base: string,
-  bundlePaths: string[],
+  bundled: readonly BundleManifest[],
   allowed: string[],
 ) {
   const reply = await request(settings.url, `${base}/resource-files?drafts=false`, settings.token);
   // Someone who may not read them all cannot tell, and the server decides as it always has.
   if (reply.status !== 200) return;
-  const left = consoleResourcesLeft(reply.body, bundlePaths, allowed);
+  const left = consoleResourcesLeft(reply.body, bundled, allowed);
   if (left.length === 0) return;
-  const shown = left.slice(0, 10).map((path) => `  - ${path}`);
+  const shown = left
+    .slice(0, 10)
+    .map(({ path, key }) =>
+      key === undefined
+        ? `  - ${path}`
+        : `  - ${path} (the file at this path is for another resource: this one needs \`key: ${key}\`)`,
+    );
   if (left.length > shown.length) shown.push(`  and ${left.length - shown.length} more`);
   throw new CliError(
     [
@@ -608,12 +651,10 @@ async function deploy(args: string[], io: Io) {
   // A resource deleted in the console and pulled is meant to go: its file is gone on purpose.
   // A bundle with no console file at all leaves the console's resources as they are.
   if (!values.force && bundle.manifests.some((manifest) => manifest.ownership === "ui")) {
-    await refuseToDropConsoleResources(
-      settings,
-      base,
-      bundle.manifests.map((manifest) => manifest.path),
-      [...(values["allow-delete"] ?? []), ...carried.map((one) => one.path)],
-    );
+    await refuseToDropConsoleResources(settings, base, bundle.manifests, [
+      ...(values["allow-delete"] ?? []),
+      ...carried.map((one) => one.path),
+    ]);
   }
   await uploadFiles(settings, base, built, say);
 

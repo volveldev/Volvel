@@ -114,18 +114,41 @@ test("login warns about a plain http address that is not this machine", async ()
 test("a deploy names the console resources it would delete before it uploads (CLI-13)", () => {
   const deployed = {
     files: [{ path: "orders/size.variable.yaml" }, { path: "docs/guide/intro.md" }],
-    elsewhere: [{ resource: "lending/limit" }],
+    elsewhere: [{ resource: "lending/limit", path: "src/limit.variable.yaml" }],
   };
-  expect(consoleResourcesLeft(deployed, ["orders/size"], [])).toEqual([
-    "guide/intro",
-    "lending/limit",
-  ]);
-  expect(consoleResourcesLeft(deployed, ["orders/size"], ["guide/intro", "lending/limit"])).toEqual(
-    [],
-  );
+  const at = (...paths: string[]) => paths.map((path) => ({ path }));
+  const both = ["guide/intro", "lending/limit"];
+  expect(consoleResourcesLeft(deployed, at("orders/size"), [])).toEqual(at(...both));
+  expect(consoleResourcesLeft(deployed, at("orders/size"), both)).toEqual([]);
+  expect(consoleResourcesLeft(deployed, at("orders/size", ...both), [])).toEqual([]);
+});
+
+test("a deploy knows a console resource by its key, so a rename deletes nothing (#1592)", () => {
+  const variable = (key?: string) =>
+    `${key ? `key: ${key}\n` : ""}schemaVersion: 1\nbody:\n  default: "1"\n`;
+  const deployed = {
+    files: [
+      { path: "limits/least.variable.yaml", content: variable() },
+      { path: "limits/most.variable.yaml", content: variable("limits/top") },
+    ],
+    // A script that the repository keeps in a place of its own, renamed before.
+    elsewhere: [
+      { resource: "take", path: "src/take.script.yaml", content: variable("give") },
+      { resource: "take", path: "src/take.script.ts", content: "export default () => ({});\n" },
+    ],
+  };
+  const left = (...bundled: { path: string; key?: string }[]) =>
+    consoleResourcesLeft(deployed, bundled, []);
+  const kept = [
+    { path: "limits/most", key: "limits/top" },
+    { path: "take", key: "give" },
+  ];
+  expect(left({ path: "limits/lowest", key: "limits/least" }, ...kept)).toEqual([]);
+  // The same path with no key is another resource, and the old one goes.
+  expect(left({ path: "limits/lowest" }, ...kept)).toEqual([{ path: "limits/least" }]);
   expect(
-    consoleResourcesLeft(deployed, ["orders/size", "guide/intro", "lending/limit"], []),
-  ).toEqual([]);
+    left({ path: "limits/least" }, { path: "limits/most" }, { path: "taken", key: "give" }),
+  ).toEqual([{ path: "limits/most", key: "limits/top" }]);
 });
 
 /** An instance that answers as a script says, for what the test app cannot be made to do. */
