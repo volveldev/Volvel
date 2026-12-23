@@ -268,6 +268,10 @@ const DerivedModel = Type.Object(
       description:
         "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
     }),
+    heldAfterRename: Type.Boolean({
+      description:
+        "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
+    }),
     runs: Type.Array(
       Type.Object({
         id: Type.String(),

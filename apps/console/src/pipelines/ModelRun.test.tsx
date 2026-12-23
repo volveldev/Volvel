@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../api.ts";
-import { HeldSinceCopy } from "../kit/pipelines.tsx";
+import { WhyHeld } from "../kit/pipelines.tsx";
 import { RunMenu } from "./ModelRun.tsx";
 
 afterEach(() => {
@@ -20,7 +20,8 @@ function open(full: boolean | "adds" = false) {
 }
 
 test("a model held in a copy is told to use a choice that its Run menu has (#1182)", async () => {
-  const { container } = render(<HeldSinceCopy />);
+  const { container } = render(<WhyHeld of={{ heldSinceCopy: true }} />);
+  expect(container.textContent).toContain("before the copy was made, so it does not start");
   const named = [...container.querySelectorAll("strong")].map((one) => one.textContent);
   expect(named).toEqual(["Run a full refresh…", "Run", "Run this model"]);
   open("adds");
@@ -32,6 +33,15 @@ test("a model held in a copy is told to use a choice that its Run menu has (#118
   expect(text).toContain("The table of sales/log has 1,204 rows now.");
   expect(text).toContain("no longer gives are deleted, and you cannot get them back.");
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Cancel"));
+});
+
+test("a model held after a rename says so, and one that is not held says nothing (#1335)", () => {
+  const { container, rerender } = render(<WhyHeld of={{ heldAfterRename: true }} />);
+  expect(container.textContent).toContain(
+    "was renamed. Volvel does not know if the model had read its newest rows before the rename, so it does not start by itself",
+  );
+  rerender(<WhyHeld of={{}} />);
+  expect(container.textContent).toBe("");
 });
 
 test("a model that writes its whole table each time is not offered one", async () => {

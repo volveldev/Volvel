@@ -36,9 +36,13 @@ const manifest = (kind: string, path: string, body: Record<string, unknown>): Bu
   ownership: "code",
   body,
 });
-const ORDERS = manifest("table", "orders", {
-  columns: { amount: { type: "integer" }, region: { type: "text" } },
+const orders = (path: string): BundleManifest => ({
+  ...manifest("table", path, {
+    columns: { amount: { type: "integer" }, region: { type: "text" } },
+  }),
+  key: "orders",
 });
+const ORDERS = orders("orders");
 const OUTPUT = {
   type: "object",
   properties: { region: { type: "string" }, amount: { type: "integer" } },
@@ -52,6 +56,20 @@ const codeModel = (path: string, entry: string, more: Record<string, unknown> = 
     reads: ["orders"],
     ...more,
   });
+
+const MODELS = [
+  codeModel("shop/feed", "feed"),
+  manifest("model", "shop/totals", {
+    sql: 'select region, sum(amount) as total from "shop/feed" group by region',
+  }),
+  codeModel("shop/broken", "broken"),
+  manifest("model", "shop/after-broken", { sql: 'select count(*) as n from "shop/broken"' }),
+  codeModel("shop/mismatch", "mismatch"),
+  codeModel("shop/slow", "slow"),
+  codeModel("shop/flaky", "flaky", { retries: { limit: 1, delaySeconds: 0, backoff: false } }),
+  codeModel("shop/writer", "writer"),
+  codeModel("shop/stray", "stray", { reads: [] }),
+];
 
 /**
  * The bundle's code: code models as `defineModel` makes them, `{ output, rows }`, with an output
@@ -128,12 +146,12 @@ export const stray = {
 };
 `;
 
-async function deploy(given: BundleManifest[]) {
+async function deploy(given: BundleManifest[], table = ORDERS) {
   const unsigned = {
-    formatVersion: 1 as const,
-    sdkVersion: "0.5.0",
+    formatVersion: 4 as const,
+    sdkVersion: "0.13.0",
     core: { min: "0.0.0", below: "99.0.0" },
-    manifests: [ORDERS, ...given],
+    manifests: [table, ...given],
     code: CODE,
   };
   const stored = await alice.post(`${ws()}/bundles`, {
@@ -227,26 +245,14 @@ beforeAll(async () => {
       triggersPaused: false,
     })
   ).body.id;
-  await deploy([
-    codeModel("shop/feed", "feed"),
-    manifest("model", "shop/totals", {
-      sql: 'select region, sum(amount) as total from "shop/feed" group by region',
-    }),
-    codeModel("shop/broken", "broken"),
-    manifest("model", "shop/after-broken", { sql: 'select count(*) as n from "shop/broken"' }),
-    codeModel("shop/mismatch", "mismatch"),
-    codeModel("shop/slow", "slow"),
-    codeModel("shop/flaky", "flaky", { retries: { limit: 1, delaySeconds: 0, backoff: false } }),
-    codeModel("shop/writer", "writer"),
-    codeModel("shop/stray", "stray", { reads: [] }),
-  ]);
-  const orders = await alice.post(`${ws()}/rows/orders`, {
+  await deploy(MODELS);
+  const added = await alice.post(`${ws()}/rows/orders`, {
     rows: [
       { amount: 10, region: "north" },
       { amount: 7, region: "south" },
     ],
   });
-  expect(orders.status, JSON.stringify(orders.body)).toBe(201);
+  expect(added.status, JSON.stringify(added.body)).toBe(201);
   const credential = await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "models" });
   expect(credential.status, JSON.stringify(credential.body)).toBe(201);
   token = credential.body.token;
@@ -309,6 +315,40 @@ describe("before any worker runs", () => {
     await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`, {});
     const gone = await alice.delete(`${ws()}/row/${row.body.items[0].id}/orders`);
     expect(gone.status, JSON.stringify(gone.body)).toBe(204);
+  });
+
+  test("an input that is renamed while it waits is still marked again as it starts (#1335)", async () => {
+    const asked = await start({ model: "shop/feed" });
+    const marks = async () =>
+      await t.db
+        .selectFrom("model_run")
+        .select(["input_marks", "table_marks"])
+        .where("pipeline_run_id", "=", asked.id)
+        .executeTakeFirstOrThrow();
+    const queued = Object.entries((await marks()).table_marks ?? {});
+    expect(queued).toHaveLength(1);
+    const [table, count] = queued[0] as [string, number];
+    const reading = (name: string) =>
+      MODELS.map((one) =>
+        one.body.reads ? { ...one, body: { ...one.body, reads: [name] } } : one,
+      );
+    await deploy(reading("sales"), orders("sales"));
+    const row = await alice.post(`${ws()}/rows/sales`, { region: "late", amount: 1 });
+    expect(row.status, JSON.stringify(row.body)).toBe(201);
+    const claimed = await asWorker("POST", "/claim", {
+      workerId: "0190a0b0-0000-7000-8000-000000000001",
+      waitSeconds: 0,
+      kinds: ["run"],
+    });
+    expect(claimed.body.job.script.path).toBe("shop/feed");
+    expect(await marks()).toEqual({
+      input_marks: { sales: count + 1 },
+      table_marks: { [table]: count + 1 },
+    });
+    await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`, {});
+    const gone = await alice.delete(`${ws()}/row/${row.body.items[0].id}/sales`);
+    expect(gone.status, JSON.stringify(gone.body)).toBe(204);
+    await deploy(MODELS);
   });
 
   test("one that the connected workers do not take fails, and says so (#1206)", async () => {

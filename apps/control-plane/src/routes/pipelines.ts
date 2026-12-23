@@ -1300,6 +1300,10 @@ export const pipelineRoutes =
         description:
           "An input changed before this workspace was copied, and it is not known if the model had read the change. That change does not start the model by itself. A new change, a schedule or a person does.",
       }),
+      heldAfterRename: Type.Boolean({
+        description:
+          "An input was renamed, and it is not known if the model's last good run, which is older than Volvel 0.15, had read its newest rows. They do not start the model by themselves. A new change, a schedule or a person does.",
+      }),
       stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
       freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
       paused: Type.Boolean({
@@ -1536,10 +1540,14 @@ export const pipelineRoutes =
           workspace.tenantId,
           resources.map((one) => ({
             id: one.id,
+            appends: (one.body as Partial<ModelBody>).writeMode === "append",
             inputs:
               nodes.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ?? [],
           })),
-        ).catch(() => new Map<string, Pick<InputsFact, "changed" | "heldSinceCopy">>());
+        ).catch(
+          () =>
+            new Map<string, Pick<InputsFact, "changed" | "heldSinceCopy" | "heldAfterRename">>(),
+        );
         const instance = await instanceTriggersPaused(kernel);
         const now = Date.now();
         return {
@@ -1644,6 +1652,7 @@ export const pipelineRoutes =
               copied,
               inputsChanged: (changed.get(id)?.changed.length ?? 0) > 0,
               heldSinceCopy: (changed.get(id)?.heldSinceCopy ?? false) && startsOnInputs(body),
+              heldAfterRename: (changed.get(id)?.heldAfterRename ?? false) && startsOnInputs(body),
               stale: !!fresh && within !== null && now - new Date(fresh).getTime() > within * 1000,
               freshnessSeconds: within,
               // A pause holds what starts a model by itself: one with no schedule and no inputs

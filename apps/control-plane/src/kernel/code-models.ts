@@ -3,7 +3,7 @@ import type { ModelBody } from "@volvel/manifest";
 import { type Principal, type Trx, writeAudit } from "./audit.js";
 import { loadCatalog } from "./data/apply.js";
 import { afterLandingAttempt } from "./data/landing.js";
-import { changeMarks } from "./data/marks.js";
+import { type RunMarks, runMarks } from "./data/marks.js";
 import {
   announceCanceled,
   cancelRun,
@@ -52,15 +52,22 @@ export async function markTakenModelRun(
   try {
     const before = await kernel.db
       .selectFrom("model_run")
-      .select("input_marks")
+      .select(["input_marks", "table_marks"])
       .where("id", "=", run.model_run_id)
       .executeTakeFirst();
-    const reads = Object.keys(before?.input_marks ?? {});
-    if (reads.length === 0) return;
-    const marks = await inputMarks(kernel, run.tenant_id, run.workspace_id, reads);
+    // By their tables: one may have been renamed while the run waited.
+    const ids = Object.keys(before?.table_marks ?? {});
+    const names = before?.table_marks ? [] : Object.keys(before?.input_marks ?? {});
+    if (ids.length === 0 && names.length === 0) return;
+    const marks = await inputMarks(
+      kernel,
+      run.tenant_id,
+      run.workspace_id,
+      (one) => ids.includes(one.id) || names.includes(one.name),
+    );
     await kernel.db
       .updateTable("model_run")
-      .set({ input_marks: JSON.stringify(marks) })
+      .set(marks)
       .where("id", "=", run.model_run_id)
       .where("status", "=", "running")
       .execute();
@@ -69,24 +76,19 @@ export async function markTakenModelRun(
   }
 }
 
-/** Each input's change mark now, by its path: what "inputs changed" compares with (decision 0014 §5). */
+/** Each input's change mark now: what "inputs changed" compares with (decision 0014 §5). */
 async function inputMarks(
   kernel: Kernel,
   tenantId: string,
   workspaceId: string,
-  reads: string[],
-): Promise<Record<string, number>> {
-  if (reads.length === 0) return {};
+  reads: (table: { id: string; name: string }) => boolean,
+): Promise<RunMarks> {
   const store = await kernel.data.forTenant(tenantId);
-  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
-    (one) => one.status === "active",
-  );
-  const read = catalog.filter((one) => reads.includes(one.name));
-  const marks = await changeMarks(
+  const catalog = await loadCatalog(store.owner, workspaceId);
+  return runMarks(
     store.owner,
-    read.map((one) => one.id),
+    catalog.filter((one) => one.status === "active" && reads(one)),
   );
-  return Object.fromEntries(read.map((one) => [one.name, marks.get(one.id)?.sequence ?? 0]));
 }
 
 /**
@@ -127,7 +129,7 @@ export async function queueCodeModelRun(
     kernel,
     pipelineRun.tenant_id,
     pipelineRun.workspace_id,
-    body.reads ?? [],
+    (one) => !!body.reads?.includes(one.name),
   );
   const id = newId();
   const jobId = await kernel.queue.enqueue(
@@ -180,7 +182,7 @@ export async function queueCodeModelRun(
       run_id: id,
       job_id: null,
       waiting_for: null,
-      input_marks: JSON.stringify(marks),
+      ...marks,
       model_version: start.version,
     })
     .where("id", "=", modelRun.id)

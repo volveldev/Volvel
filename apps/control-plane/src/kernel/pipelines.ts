@@ -40,6 +40,7 @@ import {
   TRY_AGAIN,
   writeKept,
 } from "./data/model-run.js";
+import type { CatalogTable } from "./data/plan.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, holdKey, takeCanceled } from "./execution/runs.js";
@@ -1935,6 +1936,8 @@ interface InputsTrigger {
   path: string;
   config: Record<string, unknown>;
   cursor: unknown;
+  /** Whether the model adds rows. */
+  appends: boolean;
   /** As Postgres writes it, to the microsecond: whether another replica fired it since is compared. */
   fired: string | null;
 }
@@ -1943,6 +1946,8 @@ interface InputsTrigger {
 export interface ModelInputs {
   id: string;
   inputs: string[];
+  /** Whether it adds rows (`writeMode: append`): a run too many adds them a second time. */
+  appends: boolean;
 }
 
 /** What changed in a model's inputs. */
@@ -1955,10 +1960,16 @@ export interface InputsFact {
   unknown: string[];
   /** It would start, if what it had read before its workspace was copied was known (#1182). */
   heldSinceCopy: boolean;
+  /**
+   * It would start, if it was known that its last good run did not read an input that was renamed
+   * since. Only for a run that has no `table_marks` (#1335).
+   */
+  heldAfterRename: boolean;
   /** When the last of `changed` was written. */
   lastChange: Date | null;
-  /** Each input's mark now. */
+  /** Each input's mark now, by its name and by its table's ID. */
   marks: Record<string, number>;
+  tables: Record<string, number>;
 }
 
 /**
@@ -2025,6 +2036,35 @@ export async function modelInputsChanged(
   return inputFacts({ db: kernel.db, data: store.owner }, workspaceId, models);
 }
 
+/** How far the clocks of the platform's database and of a tenant's may be apart. */
+const CLOCKS_MS = 10 * 60_000;
+
+/**
+ * The count of a table that a run recorded: undefined when the run did not read the table, and
+ * "unsure" when that cannot be told (#1335). A run records it by the table's ID. One made before
+ * that has only the names of then. A name is sure only when no other table has it or ever had it.
+ */
+function markOf(
+  run: { marks: Record<string, number> | null; tables: Record<string, number> | null },
+  table: CatalogTable,
+  catalog: readonly CatalogTable[],
+): number | undefined | "unsure" {
+  if (run.tables) return run.tables[table.id];
+  const names = [table.name, ...table.previousNames];
+  const others = catalog.filter((one) => one.id !== table.id);
+  const shared = names.some((name) =>
+    others.some((one) => one.name === name || one.previousNames.includes(name)),
+  );
+  const recorded = names.filter((name) => run.marks?.[name] !== undefined);
+  if (!shared && recorded.length === 1) return run.marks?.[recorded[0] as string];
+  // Never renamed, and its name was never another's: the run did not read it.
+  return !shared && table.previousNames.length === 0 ? undefined : "unsure";
+}
+const sureMark = (...of: Parameters<typeof markOf>) => {
+  const mark = markOf(...of);
+  return mark === "unsure" ? undefined : mark;
+};
+
 async function inputFacts(
   { db, data }: ModelStores,
   workspaceId: string,
@@ -2036,9 +2076,12 @@ async function inputFacts(
     const found = await sql<{
       id: string;
       marks: Record<string, number> | null;
+      tables: Record<string, number> | null;
+      started: Date | null;
       code: string | null;
     }>`
       select distinct on (m.resource_id) m.resource_id as id, m.input_marks as marks,
+        m.table_marks as tables, m.started_at as started,
         m.error->>'code' as code
       from model_run m join resource r on r.id = m.resource_id
       where m.resource_id = any(${of}::uuid[]) and m.slice is null
@@ -2062,10 +2105,12 @@ async function inputFacts(
     where resource_id = any(${of}::uuid[])
   `.execute(db);
   const copied = new Map(arrived.rows.map((one) => [one.id, one]));
-  const catalog = (await loadCatalog(data, workspaceId)).filter((one) => one.status === "active");
-  const idOf = new Map(catalog.map((one) => [one.name, one.id]));
+  const catalog = await loadCatalog(data, workspaceId);
+  const tableOf = new Map(
+    catalog.filter((one) => one.status === "active").map((one) => [one.name, one]),
+  );
   const ids = [...new Set(models.flatMap((one) => one.inputs))]
-    .map((name) => idOf.get(name))
+    .map((name) => tableOf.get(name)?.id)
     .filter((one): one is string => !!one);
   const marks = await changeMarks(data, ids);
   for (const model of models) {
@@ -2074,25 +2119,39 @@ async function inputFacts(
       untried: [],
       unknown: [],
       heldSinceCopy: false,
+      heldAfterRename: false,
       lastChange: null,
       marks: {},
+      tables: {},
     };
     const copy = copied.get(model.id);
     for (const input of model.inputs) {
-      const table = idOf.get(input) ?? "";
+      const found = tableOf.get(input);
+      const table = found?.id ?? "";
       const mark = marks.get(table);
-      if (!mark?.changedAt) continue;
+      if (!found || !mark?.changedAt) continue;
       fact.marks[input] = mark.sequence;
+      fact.tables[table] = mark.sequence;
       const last = tried.get(model.id);
       const isNow = (count: number | undefined) => Number(count ?? 0) === mark.sequence;
-      if (isNow(good.get(model.id)?.marks?.[input]) || isNow(copy?.read[table])) continue;
+      const before = good.get(model.id);
+      // An import takes the numbers off the runs it brings: what they read is in the copy's record.
+      const says = before?.tables || before?.marks || copy?.read[table] === undefined;
+      const read = before && says ? markOf(before, found, catalog) : undefined;
+      if ((read !== "unsure" && isNow(read)) || isNow(copy?.read[table])) continue;
+      // Nothing was written since well before that run started: it read everything.
+      const since = before?.started ? mark.changedAt.getTime() - before.started.getTime() : null;
+      if (read === "unsure" && since !== null && since < -CLOCKS_MS) continue;
       fact.changed.push(input);
       // Null: a copy older than these records, whose counts are not taken yet (`settleCopied`).
       if (copy && (copy.unknown === null || isNow(copy.unknown[table]))) {
         // Before the run that failed: it says nothing of these rows. Only a good run ends this.
         fact.unknown.push(input);
         fact.heldSinceCopy = true;
-      } else if (isNow(last?.marks?.[input])) {
+      } else if (model.appends && read === "unsure" && (since === null || since <= CLOCKS_MS)) {
+        fact.unknown.push(input);
+        fact.heldAfterRename = true;
+      } else if (last && isNow(sureMark(last, found, catalog))) {
         if (last?.code === NOT_KNOWN.code) fact.unknown.push(input);
       } else {
         fact.untried.push(input);
@@ -2100,6 +2159,7 @@ async function inputFacts(
       if (!fact.lastChange || mark.changedAt > fact.lastChange) fact.lastChange = mark.changedAt;
     }
     fact.heldSinceCopy &&= fact.untried.length === 0;
+    fact.heldAfterRename &&= fact.untried.length === 0;
     result.set(model.id, fact);
   }
   return result;
@@ -2350,7 +2410,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
   if (await instanceTriggersPaused(kernel)) return 0;
   const due = await sql<InputsTrigger>`
     select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor,
-      t.last_fired_at::text as fired
+      t.last_fired_at::text as fired, r.body->>'writeMode' is not distinct from 'append' as appends
     from trigger_state t
     join resource r on r.id = t.resource_id
     join workspace w on w.id = t.workspace_id
@@ -2372,6 +2432,7 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
       const graph = await workspaceModelGraph(kernel.db, workspaceId);
       const models = triggers.map((one) => ({
         id: one.resource_id,
+        appends: one.appends,
         inputs:
           graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ??
           [],
@@ -2437,7 +2498,8 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
             // What it was started for, also when it ends before it reads anything (its SELECT is
             // refused, or a person cancels it). It is marked again as it reads.
             await sql`
-              update model_run m set input_marks = ${JSON.stringify(fact.marks)}, model_version = r.version
+              update model_run m set input_marks = ${JSON.stringify(fact.marks)},
+                table_marks = ${JSON.stringify(fact.tables)}, model_version = r.version
               from resource r
               where r.id = m.resource_id and m.pipeline_run_id = ${run.id}
                 and m.resource_id = ${trigger.resource_id}

@@ -1179,7 +1179,7 @@ export async function importTenant(
         where tenant_id = ${tenantId} and status in ('queued', 'running')
           and error->>'code' = ${ASKING}
       `.execute(trx);
-      await sql`update model_run set input_marks = null
+      await sql`update model_run set input_marks = null, table_marks = null
         where tenant_id = ${tenantId} and input_marks is not null`.execute(trx);
       const closed = new Map<string, number>();
       for (const entry of OWNED_TABLES) {

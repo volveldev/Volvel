@@ -14,7 +14,6 @@ import { count, duration, listOf } from "../kit/format.ts";
 import { ObjectLink, objectHref } from "../kit/objects.tsx";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
-  HeldSinceCopy,
   historyWritten,
   type IncrementalReads,
   type ModelRunWindow,
@@ -23,6 +22,7 @@ import {
   modelRunState,
   modelStatusOf,
   readersCounted,
+  WhyHeld,
   WindowAt,
   WindowRead,
   type WriteMode,
@@ -93,6 +93,7 @@ export interface DerivedModelFacts {
   copied?: boolean | undefined;
   inputsChanged?: boolean | undefined;
   heldSinceCopy?: boolean | undefined;
+  heldAfterRename?: boolean | undefined;
   runs: DerivedRun[];
 }
 
@@ -223,7 +224,7 @@ export function DerivedFacts({
         <dt className="text-ink-subtle">Status</dt>
         <dd className="m-0 min-w-0">
           <ModelStatusPill status={status} built={built} explain />
-          {table.model?.heldSinceCopy ? <HeldSinceCopy /> : null}
+          <WhyHeld of={table.model} />
         </dd>
         <div className="hidden sm:contents">
           <dt className="text-ink-subtle">Rows last changed</dt>

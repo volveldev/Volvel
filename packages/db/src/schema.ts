@@ -974,6 +974,8 @@ export interface ModelRunTable {
   model_version: Generated<number | null>;
   /** Each input's change mark when the run started, by its path. */
   input_marks: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
+  /** The same counts by the ID of the input's table, which a rename keeps. Null before 0.15. */
+  table_marks: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** Each test, whether it held, and a sample of the rows that broke it. */
   tests: NullableJson;
   /** The backend that ran the write, for a cancel. */

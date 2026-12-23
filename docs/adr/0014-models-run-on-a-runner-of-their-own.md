@@ -110,6 +110,13 @@ From #1063, #1071, #1073 and #1074. These rules replace what sections 4 and 5 sa
 - **A model is its resource.** Its runs, its place in the queue and the time its table went stale are found by `resource_id`. `model_path` is the path a run had, for people.
 - **After the upgrade**, a model with this trigger whose last run read an input within a few seconds of a write runs once more: the older mark did not count that write.
 
+## Amendment: a mark belongs to a table, not to its name (2026-12-23)
+
+From #1335.
+
+- **A run records its marks by the ID of each input's table** (`model_run.table_marks`), which a rename, a rename back and a swap of two names keep. `input_marks` holds the same counts by the names of then, for people and for the API. A table that takes the name of a deleted or renamed one has another ID, so all its rows are new.
+- **A run from before this column has names alone.** A name is matched only when one table has or had it, deleted tables included. When it cannot be matched, the times are compared, with 10 minutes for clocks that differ. The input was last written well before the run started: the run read it all. It was written well after: that is a change. Between the two, nothing is known: an append model does not start by itself and says so (`heldAfterRename`), because a run too many adds its rows twice. The other modes run once more.
+
 ## Consequences
 
 - Two new platform tables, one queue, two background steps (models; fold and inputs), and one trigger and one log per workspace table in every data store, added to existing tables by a migration and to a dedicated database's catalog.

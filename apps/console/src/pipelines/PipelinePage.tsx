@@ -57,11 +57,11 @@ import { useGrowInPlace } from "../kit/motion.ts";
 import { objectHref } from "../kit/objects.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import {
-  HeldSinceCopy,
   ImpactPreview,
   type ImpactTable,
   ModelStatusPill,
   RunsUnknown,
+  WhyHeld,
 } from "../kit/pipelines.tsx";
 import { TakeOverBar } from "../kit/ReadOnlyBar.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -1955,7 +1955,7 @@ function ModelPanel({
           {failing && node.facts?.lastError ? (
             <p className="m-0 text-danger">{node.facts.lastError}</p>
           ) : null}
-          {node.facts?.heldSinceCopy ? <HeldSinceCopy /> : null}
+          <WhyHeld of={node.facts} />
         </div>
       ) : null}
       <section aria-label="How it works" className="flex flex-col">

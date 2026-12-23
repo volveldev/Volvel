@@ -25,9 +25,9 @@ import { type ComponentProps, type ReactNode, type RefObject, useRef, useState }
 import { count, counted, hm, listOf, zonedRunWords } from "../kit/format.ts";
 import { objectHref } from "../kit/objects.tsx";
 import {
-  HeldSinceCopy,
   type ModelStatus,
   ModelStatusPill,
+  WhyHeld,
   type WriteMode,
   WriteModeSentence,
   writeModeSentence,
@@ -282,7 +282,7 @@ export function RailStatus({
             ? "Its rows came with the copy of this workspace."
             : "Run it to build its table."}
         </RailNote>
-        {facts?.heldSinceCopy ? <HeldSinceCopy /> : null}
+        <WhyHeld of={facts} />
       </>,
     );
   }
@@ -309,7 +309,7 @@ export function RailStatus({
           {writtenWords(mode, facts.lastRows ?? null)}
         </span>
       )}
-      {facts.heldSinceCopy ? <HeldSinceCopy /> : null}
+      <WhyHeld of={facts} />
     </>,
   );
 }
