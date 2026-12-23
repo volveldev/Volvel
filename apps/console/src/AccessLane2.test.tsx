@@ -264,6 +264,12 @@ test("ACC-28: an end user a provider signed in is Active, and is offered no invi
             items: [
               endUser({ signsInWithProvider: true, lastSignedInAt: "2026-11-19T00:00:00Z" }),
               endUser({ id: "e2", email: "new@customer.test" }),
+              // Their provider was removed, or is off: they have signed in, and now cannot.
+              endUser({
+                id: "e3",
+                email: "gone@customer.test",
+                lastSignedInAt: "2026-11-19T00:00:00Z",
+              }),
             ],
             nextCursor: null,
           },
@@ -277,6 +283,10 @@ test("ACC-28: an end user a provider signed in is Active, and is offered no invi
   expect(screen.getByRole("button", { name: "Disable" })).toBeTruthy();
   const waiting = screen.getByText("new@customer.test").closest("tr") as HTMLElement;
   expect(within(waiting).getByText("Invited")).toBeTruthy();
+  const stranded = screen.getByText("gone@customer.test").closest("tr") as HTMLElement;
+  expect(within(stranded).getByText("Active")).toBeTruthy();
+  fireEvent.click(screen.getByText("gone@customer.test"));
+  expect(await screen.findByRole("button", { name: "New invitation link" })).toBeTruthy();
 });
 
 test("ACC-31: a link to an end user past the first page opens them, read by themselves", async () => {

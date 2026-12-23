@@ -5,24 +5,28 @@ import type {
 } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { type InterfaceBody, interfaceTables } from "@volvel/manifest";
+import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { appUrl, domainUrl } from "../kernel/apps/address.js";
 import { MAX_ASSET_BYTES, storeAsset } from "../kernel/apps/assets.js";
 import { challengeProblem, challengeOf as domainChallenge } from "../kernel/apps/challenge.js";
 import { hostnameOf } from "../kernel/apps/hosts.js";
+import { messagePage, PLAIN_THEME_PATH } from "../kernel/apps/pages.js";
+import { sendPage } from "../kernel/apps/send-page.js";
 import { actorOf, createHandoff, startAppSession, takeHandoff } from "../kernel/apps/sessions.js";
 import { cleanTheme, resolveTheme, themeCss } from "../kernel/apps/theme.js";
 import { APP_TOKEN_PREFIX, renewAppToken } from "../kernel/apps/tokens.js";
 import { type Trx, writeAudit } from "../kernel/audit.js";
 import { principalLabel } from "../kernel/binding-labels.js";
 import { guardedFetch } from "../kernel/egress.js";
-import { badRequest, conflict, forbidden, HttpError, notFound } from "../kernel/errors.js";
+import { badRequest, conflict, HttpError, notFound } from "../kernel/errors.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { access, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { logoVersion } from "../kernel/logo.js";
 import { ownPath } from "../kernel/return-path.js";
 import { listOf } from "../pagination.js";
+import { errorHandler } from "../problem.js";
 import {
   Id,
   iso,
@@ -1100,9 +1104,58 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     // ----- Staff at an app's address -----
 
+    /** A refusal at an address that a browser opens: a page, under the name of the address. */
+    const refusedPage = async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      status: number,
+      message: { title: string; text: string; link?: { href: string; label: string } },
+    ) => {
+      const place = await kernel.hosts.place(request);
+      return sendPage(
+        reply,
+        status,
+        messagePage(
+          {
+            tenantName: request.host,
+            themeHref:
+              place.kind === "domain"
+                ? `/api/v1/tenants/${place.domain.tenantId}/theme.css`
+                : PLAIN_THEME_PATH,
+            logoHref: undefined,
+          },
+          message,
+        ),
+      );
+    };
+    /** The same for what the routes below do not say themselves, such as the limit. */
+    const refusedInBrowser = async (
+      error: FastifyError,
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) => {
+      const status = error.statusCode ?? 500;
+      if (status < 400 || status >= 500) return errorHandler(error, request, reply);
+      return refusedPage(
+        request,
+        reply,
+        status,
+        status === 429
+          ? {
+              title: "Too many tries",
+              text: "Too many staff sign-ins came from your network in one minute. Wait one minute, then try again.",
+            }
+          : {
+              title: "This link does not work",
+              text: "It is not complete, or it is for another address. Go back to the app and press Staff sign-in again.",
+            },
+      );
+    };
+
     app.get(
       "/app-handoffs/start",
       {
+        errorHandler: refusedInBrowser,
         config: {
           access: access.custom(
             "Needs a member's own sign-in at the instance's address. An API key is refused.",
@@ -1150,7 +1203,15 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("tenant_id", "=", query.tenant)
           .where("member_id", "=", memberId)
           .executeTakeFirst();
-        if (!staff) throw notFound("The tenant");
+        if (!staff) {
+          // The same words for a tenant that is not there.
+          const who = ctx.principal.email ?? "another account";
+          return refusedPage(request, reply, 404, {
+            title: "Not staff here",
+            text: `You are signed in to the console as ${who}, and that account is not staff at ${to.host}. Ask an administrator there to add it. To use another account, sign out of the console first.`,
+            link: { href: new URL(back, to.origin).toString(), label: `Back to ${to.host}` },
+          });
+        }
         const code = await db.transaction().execute(async (trx) => {
           const made = await createHandoff(trx, {
             tenantId: query.tenant,
@@ -1176,6 +1237,7 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     app.get(
       "/app-sessions/start",
       {
+        errorHandler: refusedInBrowser,
         config: {
           access: access.publicWith(
             "Needs the one-time hand-off code in the query, which `/app-handoffs/start` gave.",
@@ -1217,7 +1279,13 @@ export function appRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           );
           return taken;
         });
-        if (!handoff) throw forbidden("app:read");
+        if (!handoff) {
+          return refusedPage(request, reply, 403, {
+            title: "This sign-in did not finish",
+            text: "It took too long, or was already used. Go back and start again.",
+            link: { href: safePath(query.return) ?? "/", label: `Back to ${request.host}` },
+          });
+        }
         return reply
           .header("cache-control", "no-store")
           .redirect(safePath(query.return) ?? "/", 302);

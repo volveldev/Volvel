@@ -76,6 +76,9 @@ small.wrong { display: block; margin-top: 4px; color: var(--vx-danger); font-siz
 .trap { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
 `;
 
+/** Where the theme of a page that is no tenant's is served. */
+export const PLAIN_THEME_PATH = "/_platform/portal-theme.css";
+
 export interface PageFrame {
   /** The tenant's name, shown above every page. */
   tenantName: string;

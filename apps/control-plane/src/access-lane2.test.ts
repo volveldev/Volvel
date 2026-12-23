@@ -423,6 +423,7 @@ describe("releases of access, lane acc2", () => {
         protocol: "oidc",
         name: "Customers",
         config: "{}" as never,
+        enabled: true,
       })
       .execute();
     await t.db

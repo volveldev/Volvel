@@ -45,7 +45,7 @@ Only an owner with a direct `tenant_admin` binding can make codes. Each code wor
 | An end user in a proved domain, or any end user when the provider has none | No |
 | API keys | They keep working |
 
-A person who has no password to use is shown "Sign in with <name>. Passwords are turned off for you." when they try to set one.
+A person who has no password to use is shown "Sign in with <name>. Passwords are turned off for you." when they try to set one. An end user who opens an invitation or a password reset link gets a page with a link to the provider, and no field for a password.
 
 ## Sign in with a recovery code
 

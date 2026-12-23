@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { sql } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { readAsset, storeAsset, sweepAppFiles, sweepDueAppFiles } from "./kernel/apps/assets.js";
@@ -2141,9 +2141,10 @@ describe("a hostname of the tenant's own", () => {
     const arrived = await visitor.get(`${exchange.pathname}${exchange.search}`);
     expect(arrived.status).toBe(302);
     expect(arrived.location).toBe("/customers/42");
-    expect((await browser(t, DOMAIN).get(`${exchange.pathname}${exchange.search}`)).status).toBe(
-      403,
-    );
+    const again = await browser(t, DOMAIN).get(`${exchange.pathname}${exchange.search}`);
+    expect(again.status).toBe(403);
+    expect(again.body).toContain("<h1>This sign-in did not finish</h1>");
+    expect(again.body).toContain('href="/customers/42"');
 
     const session = (await visitor.get(`/api/v1/tenants/${tenant}/session`)).body;
     expect(session.principal).toMatchObject({ type: "member", email: "alice@acme.example" });
@@ -2181,6 +2182,15 @@ describe("a hostname of the tenant's own", () => {
       `/api/v1/app-handoffs/start?tenant=${tenant}&to=${encodeURIComponent(`http://${DOMAIN}`)}`,
     );
     expect(outsider.status).toBe(404);
+    expect(outsider.body).toContain("<h1>Not staff here</h1>");
+    expect(outsider.body).toContain(`href="http://${DOMAIN}/"`);
+    // Without what it needs, a page too, and never a way to another site.
+    const broken = await gina.get(
+      `/api/v1/app-handoffs/start?tenant=${tenant}&to=${encodeURIComponent("https://evil.example")}`,
+    );
+    expect(broken.status).toBe(400);
+    expect(broken.body).toContain("<h1>This link does not work</h1>");
+    expect(broken.body).not.toContain("evil.example");
     // At an app's address a change must come from that address, not even from the console's.
     const fromConsole = await visitor.post(
       `/api/v1/tenants/${tenant}/workspaces/${prod}/rows/orders`,
@@ -2319,6 +2329,36 @@ describe("a second address for apps", () => {
   });
   afterAll(async () => {
     await s?.stop();
+  });
+
+  test("a staff sign-in that is refused is a page, the same for a tenant that is not there", async () => {
+    const other = await seed(s, "globex", "gina@globex.example");
+    const gina = browser(s, MAIN);
+    await gina.signInMember("gina@globex.example", PASSWORD);
+    const start = (tenantId: string) =>
+      gina.get(
+        `/api/v1/app-handoffs/start?tenant=${tenantId}&to=${encodeURIComponent(`http://${APPS}`)}&return=%2Fportal%2Facme%2F`,
+      );
+    const [notIn, notThere] = [await start(id), await start(newId())];
+    expect([notIn.status, notThere.status]).toEqual([404, 404]);
+    expect(notIn.body).toContain("<h1>Not staff here</h1>");
+    expect(notIn.body).toContain("gina@globex.example");
+    expect(notIn.body).toContain(`href="http://${APPS}/portal/acme/"`);
+    expect(notThere.body).toBe(notIn.body);
+    expect((await gina.get("/_platform/portal-theme.css")).body).toContain("--vx-action");
+    expect((await start(other.id)).status).toBe(302);
+
+    // Past the limit too.
+    const flood = () =>
+      s.app.inject({
+        url: `/api/v1/app-handoffs/start?tenant=${id}&to=${encodeURIComponent(`http://${APPS}`)}`,
+        headers: { host: MAIN },
+        remoteAddress: "203.0.113.70",
+      });
+    let last = await flood();
+    for (let tries = 0; last.statusCode !== 429 && tries < 70; tries += 1) last = await flood();
+    expect(last.statusCode).toBe(429);
+    expect(last.body).toContain("<h1>Too many tries</h1>");
   });
 
   test("apps are served there and not at the instance's own address", async () => {
