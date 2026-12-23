@@ -202,6 +202,16 @@ export interface RowWriter {
     key: unknown,
     values: Map<ColumnMeta, unknown>,
   ): Promise<Row | undefined>;
+  /**
+   * Some columns of one row, which stays locked until the transaction ends: nobody else changes it
+   * between this read and the write that follows from it.
+   */
+  hold(
+    db: AnyDb,
+    target: RowTarget,
+    key: unknown,
+    columns: readonly ColumnMeta[],
+  ): Promise<Row | undefined>;
   /** Deletes one row by key: whether one was deleted. */
   remove(db: AnyDb, target: RowTarget, key: unknown): Promise<boolean>;
   /** Deletes rows by key and gives back the keys deleted. */

@@ -139,6 +139,13 @@ const write: RowWriter = {
     `.execute(db);
     return result.rows[0];
   },
+  async hold(db, target, key, columns) {
+    const result = await sql<Row>`
+      select ${sql.join(columns.map(selected))} from ${table(target)}
+      where ${keyRef(target)} = ${key} for update
+    `.execute(db);
+    return result.rows[0];
+  },
   async remove(db, target, key) {
     const result = await sql`
       delete from ${table(target)}
