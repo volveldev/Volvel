@@ -10,8 +10,8 @@ import {
   request,
   type Settings,
 } from "./cli.js";
-import { CliError } from "./errors.js";
-import { EXIT } from "./follow.js";
+import { CliError, Stopped, Unfinished } from "./errors.js";
+import { EXIT, followCommand, goesOn, interruptible, lookPatiently } from "./follow.js";
 
 interface ModelRun {
   id: string;
@@ -102,6 +102,8 @@ interface PipelineRun {
   /** That pipeline's title when the run started (#812). Absent from an older instance. */
   pipelineTitle?: string | null;
   upstream?: boolean;
+  /** Null while a model of it still runs, also in one that was canceled. */
+  finishedAt?: string | null;
   error: string | null;
 }
 
@@ -400,6 +402,9 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   const { base } = await locate(settings, values.tenant, values.workspace);
   const started = await request(settings.url, `${base}/models/run`, settings.token, {
     method: "POST",
+    ...(values.check
+      ? { changes: false }
+      : { look: "The console's Runs page, under Operate, shows whether the run was started." }),
     body: {
       ...(pipeline ? { pipeline } : { model }),
       ...(values.downstream ? { downstream: true } : {}),
@@ -428,11 +433,16 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     return 0;
   }
   const first = started.body.pipelineRun as PipelineRun;
+  const again = followCommand(first.id, values);
   if (!values.json) {
     // What it runs: the models asked for, and with `--downstream` or `--to`, the others too.
-    const detail = await request(settings.url, `${base}/pipeline-runs/${first.id}`, settings.token);
+    const path = `${base}/pipeline-runs/${first.id}`;
+    // With --no-wait the command is done: what it runs is said when it can be, and not waited for.
+    const detail = values["no-wait"]
+      ? await request(settings.url, path, settings.token).catch(() => undefined)
+      : await lookPatiently(settings, io, { again })(path);
     const runs =
-      detail.status < 300
+      detail && detail.status < 300
         ? (detail.body.modelRuns as ModelRun[])
         : first.models.map((path) => ({ path }) as ModelRun);
     const paths = [...new Set(runs.map((one) => one.path))];
@@ -451,79 +461,86 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     if (values.json) io.out(JSON.stringify({ pipelineRun: first }));
     return 0;
   }
-  return await follow(
-    settings,
-    base,
-    first.id,
-    values.json === true,
-    io,
-    `--tenant ${values.tenant} --workspace ${values.workspace}`,
-  );
-}
-
-async function follow(
-  settings: Settings,
-  base: string,
-  id: string,
-  json: boolean,
-  io: Io,
-  target: string,
-): Promise<number> {
-  const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const said_ = new Map<string, string>();
-  let stopped = false;
-  const onSignal = () => {
-    stopped = true;
-  };
-  process.once("SIGINT", onSignal);
+  const watch = interruptible();
   try {
-    for (;;) {
-      const read: ApiReply = await request(
-        settings.url,
-        `${base}/pipeline-runs/${id}`,
-        settings.token,
-      );
-      if (read.status !== 200) throw refusal(read, "read the pipeline run");
-      const pipelineRun = read.body.pipelineRun as PipelineRun;
-      const modelRuns = read.body.modelRuns as ModelRun[];
-      if (!json) {
-        for (const one of modelRuns) {
-          if (said_.get(one.id) === one.status) continue;
-          said_.set(one.id, one.status);
-          // Waiting and queued are not news: the run is listed when it starts or ends.
-          if (one.status === "waiting" || one.status === "queued") continue;
-          io.out(modelRunLine(one, pipelineRun.fullRefresh === true));
-          for (const line of failedRuleLines(one.tests)) io.out(line);
-        }
-      }
-      if (pipelineRun.status !== "running") {
-        const status = pipelineRun.status;
-        if (json) io.out(JSON.stringify({ pipelineRun, modelRuns }));
-        else {
-          io.out(
-            status === "succeeded"
-              ? "Succeeded."
-              : `${said(status).replace(/^./, (c) => c.toUpperCase())}.${pipelineRun.error ? ` ${pipelineRun.error}` : ""}`,
-          );
-        }
-        return EXIT[status as keyof typeof EXIT] ?? 1;
-      }
-      if (stopped) {
-        io.err(
-          `Stopped following. The run goes on: volvel runs ${id} ${target}, or the console's Runs, shows it.`,
-        );
-        return 130;
-      }
-      await sleep(1000);
-    }
+    const status = await followPipelineRun(settings, base, first.id, io, {
+      signal: watch.signal,
+      again,
+      started: true,
+      json: values.json === true,
+    });
+    return pipelineExit(status as string);
   } finally {
-    process.off("SIGINT", onSignal);
+    watch.done();
   }
 }
 
 /**
- * `runs <id>` for a pipeline run: what it ran and how each model ended. Undefined when the ID is
- * not a pipeline run's.
+ * Whether a pipeline run has ended. A canceled one ends once its models have: one whose rows were
+ * being saved can still succeed. An older instance does not say when, and its status is the end.
+ */
+const hasEnded = (run: PipelineRun): boolean => run.status !== "running" && run.finishedAt !== null;
+
+/** What a pipeline run's status is as an exit code. One that goes on is not a failure to show. */
+export const pipelineExit = (status: string): number =>
+  status === "running" ? 0 : (EXIT[status as keyof typeof EXIT] ?? 1);
+
+/**
+ * Prints each model run as it starts and ends, until the pipeline run ends, and gives its status.
+ * Undefined when the ID is not a pipeline run's and this command did not start it.
+ */
+export async function followPipelineRun(
+  settings: Settings,
+  base: string,
+  id: string,
+  io: Io,
+  options: { signal: AbortSignal; again: string; started?: boolean; json?: boolean },
+): Promise<string | undefined> {
+  const { signal, again, json } = options;
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const look = lookPatiently(settings, io, { again, signal });
+  const said_ = new Map<string, string>();
+  let known = options.started === true;
+  for (;;) {
+    const read: ApiReply = await look(`${base}/pipeline-runs/${id}`);
+    if (read.status !== 200) {
+      if (read.status === 404 && !known) return undefined;
+      const why = refusal(read, "read the pipeline run");
+      throw known ? new Unfinished(`${why.message}\n${goesOn(again)}`) : why;
+    }
+    known = true;
+    const pipelineRun = read.body.pipelineRun as PipelineRun;
+    const modelRuns = read.body.modelRuns as ModelRun[];
+    if (!json) {
+      for (const one of modelRuns) {
+        if (said_.get(one.id) === one.status) continue;
+        said_.set(one.id, one.status);
+        // Waiting and queued are not news: the run is listed when it starts or ends.
+        if (one.status === "waiting" || one.status === "queued") continue;
+        io.out(modelRunLine(one, pipelineRun.fullRefresh === true));
+        for (const line of failedRuleLines(one.tests)) io.out(line);
+      }
+    }
+    if (hasEnded(pipelineRun)) {
+      const status = pipelineRun.status;
+      if (json) io.out(JSON.stringify({ pipelineRun, modelRuns }));
+      else {
+        io.out(
+          status === "succeeded"
+            ? "Succeeded."
+            : `${said(status).replace(/^./, (c) => c.toUpperCase())}.${pipelineRun.error ? ` ${pipelineRun.error}` : ""}`,
+        );
+      }
+      return status;
+    }
+    if (!signal.aborted) await sleep(1000);
+    if (signal.aborted) throw new Stopped(again);
+  }
+}
+
+/**
+ * `runs <id>` for a pipeline run: what it ran and how each model ended. Gives its status
+ * (`running` until it has ended), or undefined when the ID is not a pipeline run's.
  */
 export async function showPipelineRun(
   settings: Settings,
@@ -531,7 +548,7 @@ export async function showPipelineRun(
   id: string,
   json: boolean,
   io: Io,
-): Promise<true | undefined> {
+): Promise<string | undefined> {
   const read = await request(settings.url, `${base}/pipeline-runs/${id}`, settings.token);
   if (read.status === 404) return undefined;
   if (read.status !== 200) throw refusal(read, "read the pipeline run");
@@ -539,21 +556,22 @@ export async function showPipelineRun(
   const modelRuns = read.body.modelRuns as ModelRun[];
   if (json) {
     io.out(JSON.stringify({ pipelineRun, modelRuns }));
-    return true;
+    return pipelineRun.status;
   }
+  const ended = hasEnded(pipelineRun);
   const kind = pipelineRun.fullRefresh
     ? ", a full refresh"
     : pipelineRun.range
       ? `, a backfill, ${rangeLine(pipelineRun.range)}`
       : "";
   io.out(
-    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${runTitleText(pipelineRun)}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.pipeline ? `the pipeline ${runTitleText(pipelineRun)}` : pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}${ended || pipelineRun.status === "running" ? "" : ". Not all of its models have ended yet."}`,
   );
   for (const one of modelRuns) {
     io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
     for (const line of failedRuleLines(one.tests)) io.out(`  ${line}`);
   }
-  return true;
+  return ended ? pipelineRun.status : "running";
 }
 
 /** A backfill's range from `--from`, `--until` and `--slice`, checked before anything is sent. */

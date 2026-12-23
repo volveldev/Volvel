@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLater } from "../../kit/later.ts";
 import { moveActive } from "../../kit/listbox.ts";
 import { outlineIcon } from "../builder/widgetIcons.ts";
 import {
@@ -322,6 +323,7 @@ export function StepPicker({
     onPick(made);
   };
 
+  const { onFrame } = useLater();
   const createScript = async () => {
     const path = (making ?? "").trim();
     const wrong = newScriptPathProblem(path, taken);
@@ -339,7 +341,7 @@ export function StepPicker({
       if (making !== undefined) {
         setMaking(undefined);
         setProblem(undefined);
-        requestAnimationFrame(() => field.current?.focus());
+        onFrame(() => field.current?.focus());
       } else onClose(true);
     } else if (event.key === "Tab" && making === undefined) {
       // Tab leaves the picker: it closes, and the focus is where it was before it opened.

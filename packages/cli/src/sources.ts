@@ -1,7 +1,7 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Io, loadSettings, locate, refusal, request } from "./cli.js";
-import { CliError } from "./errors.js";
+import { CliError, Unfinished } from "./errors.js";
+import { patientRequest } from "./patience.js";
 import { bindSource, testSource, unbindSource } from "./source-bindings.js";
 
 /**
@@ -192,8 +192,10 @@ async function readAgain(args: string[], io: Io): Promise<number> {
   }
   const settings = await loadSettings(io.env);
   const { base } = await locate(settings, values.tenant, values.workspace);
+  const later = `The read stays asked for 10 minutes. To see what it found: volvel sources ${path} --tenant ${values.tenant} --workspace ${values.workspace}`;
   const asked = await request(settings.url, `${base}/data-source-reads/${path}`, settings.token, {
     method: "POST",
+    look: "To ask again does no harm: run the command again.",
     body: values.table !== undefined ? { table: values.table } : {},
   });
   if (asked.status !== 202) throw refusal(asked, `ask a worker to read ${path}`);
@@ -202,24 +204,24 @@ async function readAgain(args: string[], io: Io): Promise<number> {
     `Asked a worker to read ${values.table !== undefined ? `${path}.${values.table}` : `the tables of ${path}`}. Waiting up to ${READ_WAIT_MS / 1000} seconds.`,
   );
   const query = values.table !== undefined ? `?table=${encodeURIComponent(values.table)}` : "";
-  for (;;) {
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const look = patientRequest(settings, io, {
+    gaveUp: (happened, long) =>
+      new Unfinished(`${happened} for ${long}, so this command stopped waiting. ${later}`),
+  });
+  // Counted in looks a second apart, so that time without an answer is not a worker's silence.
+  for (let looks = 1; ; looks++) {
     await sleep(1000);
-    const reading = await request(
-      settings.url,
-      `${base}/data-source-reads/${path}`,
-      settings.token,
-    );
+    const reading = await look(`${base}/data-source-reads/${path}`);
     const state = reading.body?.reading as
       | { status: string; error: string | null }
       | null
       | undefined;
     if (state?.status === "failed") throw new CliError(state.error ?? "The read failed.");
-    const found = await request(
-      settings.url,
-      `${base}/data-source-schemas/${path}${query}`,
-      settings.token,
-    );
-    if (found.status !== 200) throw refusal(found, `read the schema of ${path}`);
+    const found = await look(`${base}/data-source-schemas/${path}${query}`);
+    if (found.status !== 200) {
+      throw new Unfinished(`${refusal(found, `read the schema of ${path}`).message}\n${later}`);
+    }
     const schema = found.body as Schema;
     const fresh = schema.tables.some((one) => Date.parse(one.readAt) >= since - 1000);
     const going = state?.status === "queued" || state?.status === "running";
@@ -227,10 +229,8 @@ async function readAgain(args: string[], io: Io): Promise<number> {
       for (const line of schemaLines(schema, values.table)) io.out(line);
       return 0;
     }
-    if (Date.now() - since > READ_WAIT_MS) {
-      throw new CliError(
-        `No worker answered in ${READ_WAIT_MS / 1000} seconds. The read stays asked for 10 minutes: run volvel sources ${path} later to see what it found.`,
-      );
+    if (looks * 1000 >= READ_WAIT_MS) {
+      throw new Unfinished(`No worker answered in ${READ_WAIT_MS / 1000} seconds. ${later}`);
     }
   }
 }

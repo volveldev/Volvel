@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   prepareTools,
   SCRIPTED_KEY,
@@ -17,6 +17,7 @@ import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { recentAuthLog } from "./kernel/auth.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { bootstrapAdmin } from "./kernel/bootstrap.js";
+import { createWorkerCredential, seeWorker } from "./kernel/execution/workers.js";
 import { convertPipelineFiles } from "./kernel/folder-files.js";
 import type { WorkspaceRef } from "./kernel/http.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
@@ -439,6 +440,56 @@ export async function tenantWith(t: TestApp, slug: string, who: string[]) {
     clients[name] = await t.signIn(`${name}@${slug}.example`, TENANT_PASSWORD);
   }
   return { id, members, clients };
+}
+
+/**
+ * Every worker of a tenant's pool is gone, and was last seen this long ago, until `back` is called.
+ *
+ * To set `last_seen_at` back is not enough after a worker is stopped. The worker drops its open
+ * claim, but the server may not have read that claim yet: it then records the worker as seen now,
+ * and a read waits 30 seconds for it. So the pool's credentials are revoked, and a worker of a
+ * credential nobody holds is the one last seen. A claim that arrives late changes nothing.
+ */
+export async function poolGone(
+  t: TestApp,
+  pool: { tenantId: string; pool: string | null },
+  agoMs: number,
+) {
+  const at = new Date();
+  await t.db
+    .updateTable("worker_credential")
+    .set({ revoked_at: at })
+    .where("tenant_id", "=", pool.tenantId)
+    .where("pool", "is not distinct from", pool.pool)
+    .where("revoked_at", "is", null)
+    .execute();
+  const { row } = await createWorkerCredential(t.db, { ...pool, name: "gone" });
+  const scope = {
+    credentialId: row.id,
+    tenantId: pool.tenantId,
+    workspaceId: null,
+    pool: pool.pool,
+  };
+  await seeWorker(t.kernel, scope, randomUUID());
+  await t.db
+    .updateTable("worker")
+    .set({ last_seen_at: new Date(Date.now() - agoMs) })
+    .where("credential_id", "=", row.id)
+    .execute();
+  return {
+    /** The pool's one live credential, for a test that has another worker of it seen. */
+    scope,
+    /** The pool's own credentials work again, and the worker that was gone is forgotten. */
+    async back() {
+      await t.db.deleteFrom("worker_credential").where("id", "=", row.id).execute();
+      await t.db
+        .updateTable("worker_credential")
+        .set({ revoked_at: null })
+        .where("tenant_id", "=", pool.tenantId)
+        .where("revoked_at", "=", at)
+        .execute();
+    },
+  };
 }
 
 /** A tool as it is listed: by MCP, or to a provider for the assistant. */

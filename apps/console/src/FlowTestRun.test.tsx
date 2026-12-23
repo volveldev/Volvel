@@ -171,6 +171,7 @@ test("values are typed from what they are, masked values stay masked, and a decl
   expect(kindOf([1])).toBe("list");
   expect(kindOf(null)).toBe("nothing");
   expect(isStored({ stored: "ref" })).toBe(true);
+  expect(isStored({ stored: "ref", missing: true })).toBe(true);
   expect(isStored({ stored: "ref", more: 1 })).toBe(false);
   const rows = rowsOf(
     { amount: "12", token: "[redacted]", lines: [1, 2, 3] },
@@ -247,7 +248,7 @@ test("a refusal by the server is shown in the banner as a notice that stays", as
   fireEvent.click(screen.getByRole("button", { name: "Approve as me" }));
   await answer("Approve as me");
   expect(await screen.findByText(/Only the person who started this test run/)).toBeTruthy();
-  expect(screen.getByText(/with the input you gave/)).toBeTruthy();
+  expect(screen.getByText(/with the input it was given/)).toBeTruthy();
 });
 
 test("Stop cancels the run without asking, says Stopping until it is over, and Run again follows", async () => {
@@ -566,6 +567,19 @@ describe("the test run's banner in the editor", () => {
     fireEvent.click(within(banner).getByRole("button", { name: "Run again" }));
     await waitFor(() => expect(started).toHaveLength(1));
     expect(started[0]).toMatchObject({ flow: "orders/count", input: { n: 7 } });
+  });
+
+  test("a run whose input is gone is not run again as it was: the form asks for a new input (#1308)", async () => {
+    reads = [{ ...done(), input: { stored: `flow-runs/${RUN}/run/input.json`, missing: true } }];
+    history.replaceState(null, "", `/?run=${RUN}`);
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireLate();
+    expect(
+      await screen.findByText(/is not in the file storage any more. Give a new input/),
+    ).toBeTruthy();
+    const banner = screen.getByRole("region", { name: "Test run status" });
+    expect(within(banner).queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(started).toHaveLength(0);
   });
 
   test("a test started from a sample names it, and one changed from it does not", async () => {

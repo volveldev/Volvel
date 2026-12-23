@@ -66,6 +66,7 @@ import {
   type ModelRun,
   modelRunName,
   modelRunsNamed,
+  movedOut,
   type PipelineRun,
   type PipelineRunDetail,
   poolWords,
@@ -192,7 +193,7 @@ function PipelineRunView({
           {failed.error?.message ?? run.error}
         </Notice>
       ) : run.error ? (
-        <Notice tone={run.status === "cancelled" ? "info" : "danger"}>{run.error}</Notice>
+        <Notice tone={run.status === "failed" ? "danger" : "info"}>{run.error}</Notice>
       ) : null}
       {/* A backfill's slices counted as they end (#530); drawn in the Slices view (#529). */}
       <BackfillProgress
@@ -326,7 +327,17 @@ function PipelineRunHeader({
     ? pipelineHref(link, named.path)
     : objectHref(link, "model", run.model);
   const again = (choice: PipelineRetry, models?: string[]) =>
-    pipelineAgain({ root, id: run.id, target: runTitleText(run), models, started }, choice);
+    pipelineAgain(
+      {
+        root,
+        id: run.id,
+        target: runTitleText(run),
+        models,
+        started,
+        fullRefresh: run.fullRefresh === true,
+      },
+      choice,
+    );
 
   const cancel = async () => {
     const sure = await ask.confirm({
@@ -427,6 +438,12 @@ function PipelineRunHeader({
             </span>
             {run.retryOf ? (
               <Link to={`${link}/pipeline-runs/${run.retryOf}`}>Retry of a run</Link>
+            ) : null}
+            {movedOut(run).length > 0 ? (
+              <span className="min-w-0 break-words text-ink-muted">
+                Not run, because {movedOut(run).length === 1 ? "it is" : "they are"} not in this
+                pipeline now: {movedOut(run).join(", ")}
+              </span>
             ) : null}
           </>
         }
@@ -888,6 +905,9 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
       );
     case "skipped":
       return <Notice tone="info">{message ?? "It is paused, so it was not run."}</Notice>;
+    case "succeeded":
+      // Its rows are there, and something about the run is not known, such as how many.
+      return message ? <Notice tone="attention">{message}</Notice> : null;
     case "cancelled":
       return (
         <Notice tone="info">
@@ -919,14 +939,15 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
             <Code wrap>
               {one.snapshot.source}.{one.snapshot.table}
             </Code>
-            . If none takes it within 10 minutes, the run fails and its table keeps the rows it had.
+            . A busy worker takes it when it is free. After 10 minutes with no worker connected, the
+            run fails, and its table keeps the rows it had.
           </Notice>
         );
       if (one.work?.status === "queued")
         return (
           <Notice tone="info">
-            Waiting for a worker of {poolWords(one.work.pool)} to take its code. With none in 10
-            minutes, it fails and says so.
+            Waiting for a worker of {poolWords(one.work.pool)} to take its code. A busy worker takes
+            it when it is free. After 10 minutes with no worker connected, the run fails.
           </Notice>
         );
       return (
@@ -935,6 +956,8 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
         </Notice>
       );
     case "running":
+      // Its database has not said yet if it kept the rows.
+      if (message) return <Notice tone="attention">{message}</Notice>;
       if (one.snapshot && one.snapshot.at === null)
         return (
           <Notice tone="info">
@@ -1003,7 +1026,15 @@ function ModelRunPanel({
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
   const again = (choice: PipelineRetry, models: string[], named?: string) =>
     pipelineAgain(
-      { root, id: run.id, target: runTitleText(run), models, name: named, started },
+      {
+        root,
+        id: run.id,
+        target: runTitleText(run),
+        models,
+        name: named,
+        started,
+        fullRefresh: run.fullRefresh === true,
+      },
       choice,
     );
   const reads = Object.entries(one.rows?.read ?? {});
