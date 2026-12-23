@@ -935,6 +935,8 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
         </Notice>
       );
     case "running":
+      // Its database has not said yet if it kept the rows.
+      if (message) return <Notice tone="attention">{message}</Notice>;
       if (one.snapshot && one.snapshot.at === null)
         return (
           <Notice tone="info">
