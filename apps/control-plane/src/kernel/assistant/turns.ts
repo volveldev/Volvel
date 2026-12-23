@@ -14,8 +14,8 @@
  */
 import { newId } from "@volvel/db";
 import type { FastifyBaseLogger } from "fastify";
-import type { Db } from "../audit.js";
-import { appendMessage } from "../conversations.js";
+import type { Db, Trx } from "../audit.js";
+import { appendMessageIn } from "../conversations.js";
 import { storableJson } from "../storable.js";
 import type { Ended, ReplyEvent } from "./loop.js";
 import { CUT_OFF_WORDS, type ReplyStop, stopWords } from "./words.js";
@@ -138,11 +138,13 @@ export interface StartTurn {
 /** The turns this replica runs, by conversation. */
 export class AssistantTurns {
   readonly #db: Db;
+  readonly #log: FastifyBaseLogger | undefined;
   readonly #running = new Map<string, RunningTurn>();
   #closing = false;
 
-  constructor(db: Db) {
+  constructor(db: Db, log?: FastifyBaseLogger) {
     this.#db = db;
+    this.#log = log;
   }
 
   /** The turn this replica runs in the conversation, if any. */
@@ -297,29 +299,55 @@ export class AssistantTurns {
   async closeLost(where: { memberId?: string; conversationId?: string }) {
     const db = this.#db;
     const here = [...this.#running.keys()];
-    const lost = await db
-      .updateTable("assistant_conversation")
-      .set({ replying_since: null, replying_beat: null, stop_asked_at: null })
+    const cutoff = new Date(Date.now() - LOST_AFTER_MS);
+    const candidates = await db
+      .selectFrom("assistant_conversation")
+      .select("id")
       .where("replying_since", "is not", null)
-      .where((eb) =>
-        eb.or([
-          eb("replying_beat", "is", null),
-          eb("replying_beat", "<", new Date(Date.now() - LOST_AFTER_MS)),
-        ]),
-      )
+      .where((eb) => eb.or([eb("replying_beat", "is", null), eb("replying_beat", "<", cutoff)]))
       .$if(where.memberId !== undefined, (q) => q.where("member_id", "=", where.memberId as string))
       .$if(where.conversationId !== undefined, (q) =>
         q.where("id", "=", where.conversationId as string),
       )
       .$if(here.length > 0, (q) => q.where("id", "not in", here))
-      .returning(["id", "tenant_id", "turn_id"])
       .execute();
-    for (const one of lost) await endLost(db, one).catch(() => undefined);
+    for (const { id } of candidates) {
+      // The claim and the tidy-up are one transaction, so that a failed one is found again. The
+      // claim clears the "replying" flags only while the turn is still lost (another replica may
+      // have taken it, or a beat may have come in), so whoever wins returns the row and the loser
+      // returns nothing. `endLost` keeps the streamed text and sets `unseen` on the same
+      // transaction. If any write fails, it rolls back, the flags return as they were, and the next
+      // `closeLost` picks the turn up again.
+      try {
+        await db.transaction().execute(async (trx) => {
+          const claimed = await trx
+            .updateTable("assistant_conversation")
+            .set({ replying_since: null, replying_beat: null, stop_asked_at: null })
+            .where("id", "=", id)
+            .where("replying_since", "is not", null)
+            .where((eb) =>
+              eb.or([eb("replying_beat", "is", null), eb("replying_beat", "<", cutoff)]),
+            )
+            .returning(["id", "tenant_id", "turn_id"])
+            .executeTakeFirst();
+          if (claimed) await endLost(trx, claimed);
+        });
+      } catch (error) {
+        // Left to be retried, not dropped (see above). Keep going with the other lost turns.
+        this.#log?.warn(
+          { err: error, conversationId: id },
+          "A lost reply was not tidied up; it will be retried",
+        );
+      }
+    }
   }
 }
 
-/** Ends one lost turn: what it streamed in its last step kept, then `cut_off`. */
-async function endLost(db: Db, turn: { id: string; tenant_id: string; turn_id: string | null }) {
+/**
+ * Ends one lost turn: what it streamed in its last step kept, then `cut_off`. Runs on the caller's
+ * transaction so the whole tidy-up commits or rolls back together.
+ */
+async function endLost(db: Trx, turn: { id: string; tenant_id: string; turn_id: string | null }) {
   const events = turn.turn_id
     ? await db
         .selectFrom("assistant_turn_event")
@@ -347,7 +375,7 @@ async function endLost(db: Db, turn: { id: string; tenant_id: string; turn_id: s
     .filter((one) => one.type === "text")
     .map((one) => String((one.data as { delta?: unknown }).delta ?? ""))
     .join("");
-  const kept = await appendMessage(db, {
+  const kept = await appendMessageIn(db, {
     conversationId: turn.id,
     tenantId: turn.tenant_id,
     role: "assistant",

@@ -865,6 +865,21 @@ export interface ModelFreshnessTable {
 }
 
 /**
+ * What a model had read of its inputs when its workspace arrived as a copy (#1182). `read` and
+ * `unknown` hold counts of the copy's own writes, by the ID of the input's table.
+ */
+interface ModelCopiedTable {
+  resource_id: string;
+  tenant_id: string;
+  workspace_id: string;
+  built: boolean;
+  read: ColumnType<Record<string, number>, string, string>;
+  /** Null for a copy older than this table, until its counts are taken (`settleCopied`). */
+  unknown: ColumnType<Record<string, number> | null, string, string>;
+  copied_at: Generated<Date>;
+}
+
+/**
  * A partition of a model's derived table, and the last run that wrote it (decision 0021 §5,
  * #525). One row per partition, kept while the model is deployed with the same grain.
  */
@@ -2032,6 +2047,7 @@ export interface PlatformSchema {
   data_source_finding: DataSourceFindingTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
+  model_copied: ModelCopiedTable;
   data_model_write: DataModelWriteTable;
   step_run: StepRunTable;
   flow_layout: FlowLayoutTable;

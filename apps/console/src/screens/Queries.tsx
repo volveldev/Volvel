@@ -700,6 +700,7 @@ export function Queries({
                 pencil
                 unsaved={keep.dirty}
                 removing={removing}
+                draft={keep}
                 onDone={(path) => {
                   saved.reload();
                   if (path !== current.path) {

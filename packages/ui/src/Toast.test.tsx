@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button } from "./Button.tsx";
+import { Dialog } from "./Dialog.tsx";
+import { SideSheet } from "./SideSheet.tsx";
 import { ToastProvider, type Toasts, useToast } from "./Toast.tsx";
 
 afterEach(cleanup);
@@ -78,3 +80,111 @@ test("WLK-12f: the messages' right edge keeps clear of a panel that says how muc
   const holder = document.querySelector<HTMLElement>(".layer-toast");
   expect(holder?.style.right).toBe("calc(1rem + var(--vx-toast-inset, 0px))");
 });
+
+test("messages stay above the foot of an open sheet, and come down when it is gone", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(61);
+  const lift = () => document.documentElement.style.getPropertyValue("--vx-toast-lift");
+  const sheet = (open: boolean) => (
+    <SideSheet open={open} onClose={() => {}} title="A schedule" footer={<Button>Fire now</Button>}>
+      It fires each hour.
+    </SideSheet>
+  );
+  const { rerender } = render(<ToastProvider>{sheet(true)}</ToastProvider>);
+  await waitFor(() => expect(lift()).toBe("61px"));
+  expect(document.querySelector<HTMLElement>(".layer-toast")?.style.bottom).toBe(
+    "calc(1rem + var(--vx-toast-lift, 0px))",
+  );
+  rerender(<ToastProvider>{sheet(false)}</ToastProvider>);
+  await waitFor(() => expect(lift()).toBe(""));
+  height.mockRestore();
+});
+
+test("a sheet that goes leaves the messages above the foot of the one that stays", async () => {
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.textContent === "Fire now" ? 61 : 97;
+    });
+  const lift = () => document.documentElement.style.getPropertyValue("--vx-toast-lift");
+  const both = (first: boolean, second: boolean) => (
+    <ToastProvider>
+      <SideSheet open={first} onClose={() => {}} title="One" footer={<Button>Fire now</Button>}>
+        One
+      </SideSheet>
+      <SideSheet open={second} onClose={() => {}} title="Two" footer={<Button>Rename</Button>}>
+        Two
+      </SideSheet>
+    </ToastProvider>
+  );
+  const { rerender } = render(both(true, false));
+  await waitFor(() => expect(lift()).toBe("61px"));
+  rerender(both(true, true));
+  await waitFor(() => expect(lift()).toBe("97px"));
+  // The older one goes: the newer one's height stays.
+  rerender(both(false, true));
+  await waitFor(() => expect(screen.queryByText("Fire now")).toBeNull());
+  expect(lift()).toBe("97px");
+  // The newer one goes while the older one is open: the older one's height is back.
+  rerender(both(true, true));
+  await waitFor(() => expect(lift()).toBe("61px"));
+  rerender(both(true, false));
+  await waitFor(() => expect(screen.queryByText("Rename")).toBeNull());
+  expect(lift()).toBe("61px");
+  rerender(both(false, false));
+  await waitFor(() => expect(lift()).toBe(""));
+  height.mockRestore();
+});
+
+const over = {
+  nothing: () => null,
+  "a side sheet": (open: boolean) => (
+    <SideSheet open={open} onClose={() => {}} title="A schedule">
+      It fires each hour.
+    </SideSheet>
+  ),
+  "a dialog": (open: boolean) => (
+    <Dialog open={open} onClose={() => {}} title="Pause it?">
+      It stops until you resume it.
+    </Dialog>
+  ),
+};
+
+/** The live regions that hold this text and would read it out, from the inside out. */
+function readBy(text: string) {
+  const regions: string[] = [];
+  let hidden = false;
+  for (let at: Element | null = screen.getByText(text); at; at = at.parentElement) {
+    if (at.getAttribute("aria-hidden") === "true" || at.hasAttribute("inert")) hidden = true;
+    const live =
+      at.getAttribute("aria-live") ?? (at.getAttribute("role") === "alert" ? "assertive" : "off");
+    if (live !== "off") regions.push(live);
+  }
+  return hidden ? "hidden" : regions;
+}
+
+test.each(Object.entries(over))(
+  "with %s open, a screen reader is given each message once",
+  async (name, layer) => {
+    const into: { toasts?: Toasts } = {};
+    const page = (open: boolean) => (
+      <ToastProvider>
+        <Grab into={into} />
+        {layer(open)}
+      </ToastProvider>
+    );
+    const { rerender } = render(page(false));
+    // One is there before it opens, and the others come while it is open.
+    act(() => into.toasts?.danger("It failed before."));
+    rerender(page(true));
+    if (name !== "nothing") await screen.findByRole("dialog");
+    act(() => into.toasts?.danger("It failed after."));
+    act(() => into.toasts?.success("It is saved."));
+    await waitFor(() => expect(readBy("It failed before.")).toEqual(["assertive"]));
+    expect(readBy("It failed after.")).toEqual(["assertive"]);
+    expect(readBy("It is saved.")).toEqual(["polite"]);
+    expect(screen.getAllByRole("alert").map((one) => one.textContent)).toEqual([
+      "It failed before.",
+      "It failed after.",
+    ]);
+  },
+);

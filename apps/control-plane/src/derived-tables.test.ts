@@ -304,6 +304,10 @@ from orders group by region`,
       mergeKey: ["region"],
       tests: [],
       keptIn: "repository",
+      // The workspace is no copy, and the model has read nothing that changed since.
+      copied: false,
+      heldSinceCopy: false,
+      inputsChanged: false,
       // No run of it yet.
       runs: [],
     });

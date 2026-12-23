@@ -1,5 +1,21 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ApiError } from "../api.ts";
 import { isDraftClash } from "./draftApi.ts";
+
+/** The answer of a deploy was lost, and the draft could not be read to see whether it went through. */
+export class DeployUnknown extends Error {
+  constructor() {
+    super(
+      "Volvel does not know if the deploy went through, because the answer did not arrive. What you changed is still here.",
+    );
+  }
+}
+
+/** Whether a request may have been carried out all the same: no answer came, or a proxy gave its own. */
+const answerLost = (error: unknown) =>
+  !(error instanceof ApiError) ||
+  [502, 503, 504].includes(error.status) ||
+  error.code === "unreadable_response";
 
 /**
  * One way for an editor to save a draft. The editor keeps its own state for what is on the
@@ -11,7 +27,11 @@ import { isDraftClash } from "./draftApi.ts";
  *   revision the first save returned.
  * - What the server answers is given to `applied` with whether it is still the newest. An
  *   answer that is not must not replace what the person has typed since.
- * - The newest revision it has been given is the one it sends.
+ * - The revision it sends is the one its own last save answered, or the one the editor opened
+ *   (`reset`), or the one Name and path made of it (`renamed`). It is never taken from a later
+ *   read: that would save over what someone else saved in between without a word.
+ * - The editor's deploy goes through `deploying`: the deploy clears the draft, so the next save
+ *   makes a new one, and what is typed meanwhile waits for it.
  * - A save the server refuses because someone else saved the draft first is not tried again and
  *   not reported to `failed`: `clashed` is true, for the editor to show `DraftClash`, until the
  *   editor loads their version (`reset`).
@@ -29,6 +49,14 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
   const saved = useRef(0);
   const revision = useRef<number>(undefined);
   const flight = useRef<Promise<boolean>>(undefined);
+  /** A deploy on its way, which saves wait for. Resolves to whether it went through. */
+  const held = useRef<Promise<boolean>>(undefined);
+  /** Set while it is not known whether a deploy went through: how to read it, and whom to tell. */
+  const unsure = useRef<{
+    read: () => Promise<{ revision: number } | undefined>;
+    found: (deployed: boolean) => void;
+    asking?: Promise<boolean>;
+  }>(undefined);
   const clash = useRef(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -52,6 +80,7 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
     version.current += 1;
     saved.current = version.current;
     revision.current = at;
+    unsure.current = undefined;
     setShown(revision.current);
     setDirty(false);
     clash.current = false;
@@ -63,65 +92,200 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
     latest.current = value;
   }, []);
 
-  /** A revision learned some other way, such as from a deploy. An older one is ignored. */
-  const know = useCallback((at: number | undefined) => {
-    if (at !== undefined && revision.current !== undefined && at < revision.current) return;
-    revision.current = at;
-    setShown(at);
+  const isDirty = useCallback(() => version.current !== saved.current, []);
+  const value = useCallback((): T | undefined => latest.current, []);
+
+  /** The draft was deployed: it is gone, and the next save makes a new one. */
+  const forget = useCallback(() => {
+    revision.current = undefined;
+    setShown(undefined);
   }, []);
+
+  /** Whether it is known what became of the last deploy, read now if it is not. */
+  const findOut = useCallback(async (): Promise<boolean> => {
+    const open = unsure.current;
+    if (!open) return true;
+    open.asking ??= open.read().then(
+      (now) => {
+        // A version loaded meanwhile answers it as well.
+        if (unsure.current !== open) return true;
+        unsure.current = undefined;
+        if (!now) forget();
+        open.found(!now);
+        return true;
+      },
+      () => {
+        delete open.asking;
+        return false;
+      },
+    );
+    return open.asking;
+  }, [forget]);
 
   /**
    * Saves what is there now, and what is typed during the save after it. Resolves to whether
    * everything is saved. `force` saves a draft that has not changed (a new one).
    */
-  const save = useCallback((force = false): Promise<boolean> => {
-    if (flight.current) return flight.current;
-    // Someone else's draft stands in the way: nothing is sent until their version is loaded.
-    if (clash.current) return Promise.resolve(false);
-    if (!force && version.current === saved.current) return Promise.resolve(true);
-    const run = async () => {
-      setSaving(true);
-      let first = true;
-      try {
-        while (first || version.current !== saved.current) {
-          first = false;
-          const sent = latest.current as T;
-          const at = version.current;
-          let answer: A;
-          try {
-            answer = await hooks.current.send(sent, revision.current);
-          } catch (error) {
-            if (isDraftClash(error)) {
-              clash.current = true;
-              setClashed(true);
-            } else hooks.current.failed?.(error);
-            return false;
+  const save = useCallback(
+    (force = false): Promise<boolean> => {
+      if (flight.current) return flight.current;
+      // While the draft is deployed nothing is sent: it would be refused, or be deployed half typed.
+      // A forced save of what the deploy took has nothing left to save.
+      if (held.current) return held.current.then((deployed) => save(force && !deployed));
+      if (unsure.current)
+        return findOut().then((known) => {
+          if (known) return save(force && revision.current !== undefined);
+          hooks.current.failed?.(new DeployUnknown());
+          return false;
+        });
+      // Someone else's draft stands in the way: nothing is sent until their version is loaded.
+      if (clash.current) return Promise.resolve(false);
+      if (!force && version.current === saved.current) return Promise.resolve(true);
+      const run = async () => {
+        setSaving(true);
+        let first = true;
+        try {
+          while (first || version.current !== saved.current) {
+            first = false;
+            const sent = latest.current as T;
+            const at = version.current;
+            let answer: A;
+            try {
+              answer = await hooks.current.send(sent, revision.current);
+            } catch (error) {
+              if (isDraftClash(error)) {
+                clash.current = true;
+                setClashed(true);
+              } else hooks.current.failed?.(error);
+              return false;
+            }
+            if (revision.current === undefined || answer.revision >= revision.current) {
+              revision.current = answer.revision;
+              setShown(answer.revision);
+            }
+            const current = version.current === at;
+            if (current) {
+              saved.current = at;
+              setDirty(false);
+            }
+            hooks.current.applied?.(answer, sent, current);
           }
-          if (revision.current === undefined || answer.revision >= revision.current) {
-            revision.current = answer.revision;
-            setShown(answer.revision);
-          }
-          const current = version.current === at;
-          if (current) {
-            saved.current = at;
-            setDirty(false);
-          }
-          hooks.current.applied?.(answer, sent, current);
+          return true;
+        } finally {
+          flight.current = undefined;
+          setSaving(false);
         }
-        return true;
+      };
+      flight.current = run();
+      return flight.current;
+    },
+    [findOut],
+  );
+
+  /**
+   * Deploys the draft this editor holds. The draft is gone from then on, and the next save makes a
+   * new one over what is deployed. Saves wait until the deploy ends.
+   *
+   * `read` gives the draft as the server has it, right before `deploy`: when it is not the one this
+   * editor holds, nothing is deployed, `clashed` is true, and this resolves to nothing. The person
+   * would deploy what they have not seen, and then save over it.
+   *
+   * When the answer of the deploy is lost, the draft is read once more. Gone, it was deployed, and
+   * this resolves to `"deployed"`. If that read fails too, this throws `DeployUnknown`, and `found`
+   * is told the outcome when `checkAgain`, or the next save, has read it.
+   */
+  const deploying = useCallback(
+    async <R, C = never>({
+      check,
+      read,
+      deploy,
+      found,
+    }: {
+      /** What is asked before the deploy. An answer is a refusal: it is returned, and nothing is deployed. */
+      check?: () => Promise<C | undefined>;
+      read: () => Promise<{ revision: number } | undefined>;
+      deploy: () => Promise<R>;
+      found: (deployed: boolean) => void;
+    }): Promise<R | C | "deployed" | undefined> => {
+      while (held.current) await held.current;
+      let gone = false;
+      let release: (deployed: boolean) => void = () => {};
+      held.current = new Promise((resolve) => {
+        release = resolve;
+      });
+      try {
+        await flight.current;
+        if (clash.current) return undefined;
+        const waited = unsure.current !== undefined;
+        if (!(await findOut())) throw new DeployUnknown();
+        if (waited && revision.current === undefined) {
+          // The last deploy went through after all, which `found` has said.
+          gone = true;
+          return undefined;
+        }
+        const refused = await check?.();
+        if ((await read())?.revision !== revision.current) {
+          clash.current = true;
+          setClashed(true);
+          return undefined;
+        }
+        if (refused !== undefined) return refused;
+        let done: R | "deployed";
+        try {
+          done = await deploy();
+        } catch (error) {
+          // With no draft of its own among what is deployed, a draft that is not there says nothing.
+          if (revision.current === undefined || !answerLost(error)) throw error;
+          let now: { revision: number } | undefined;
+          try {
+            now = await read();
+          } catch {
+            unsure.current = { read, found };
+            throw new DeployUnknown();
+          }
+          if (now) throw error;
+          done = "deployed";
+        }
+        gone = true;
+        forget();
+        return done;
       } finally {
-        flight.current = undefined;
-        setSaving(false);
+        held.current = undefined;
+        release(gone);
       }
-    };
-    flight.current = run();
-    return flight.current;
+    },
+    [findOut, forget],
+  );
+
+  /** Reads again whether the deploy went through, and saves what waited for it. */
+  const checkAgain = useCallback(async (): Promise<boolean> => {
+    const known = await findOut();
+    if (known && version.current !== saved.current) void save();
+    return known;
+  }, [findOut, save]);
+
+  /**
+   * Name and path saved the draft with another title or path. `over` is the revision it was based
+   * on. When that is what this editor holds, what is on the screen stays and the new revision is
+   * its own: the text of the draft did not change. When it is not, someone else saved it between.
+   */
+  const renamed = useCallback((over: number | undefined, at: number) => {
+    if (clash.current) return;
+    if (over === revision.current) {
+      revision.current = at;
+      setShown(at);
+    } else {
+      clash.current = true;
+      setClashed(true);
+    }
   }, []);
 
   return {
     edit,
     reset,
-    know,
+    deploying,
+    checkAgain,
+    renamed,
     adopt,
     save,
     dirty,
@@ -131,11 +295,23 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
     /** The revision to show or to send with something else. */
     revision: shown,
     /** Read at the moment of a key press: the render may not have happened yet. */
-    isDirty: () => version.current !== saved.current,
+    isDirty,
     /** The newest value, or none before one was loaded or edited. */
-    value: (): T | undefined => latest.current,
+    value,
     /** The revision the next save sends. */
     known: () => revision.current,
     sending: () => flight.current !== undefined,
   };
 }
+
+/** What a deploy asks of the editor whose draft it deploys. */
+export type DeploysDraft = Pick<
+  ReturnType<typeof useDraftSave<unknown, { revision: number }>>,
+  "deploying" | "checkAgain"
+>;
+
+/** What Name and path asks of the editor whose draft it saves. */
+export type RenamesDraft = Pick<
+  ReturnType<typeof useDraftSave<unknown, { revision: number }>>,
+  "renamed"
+>;

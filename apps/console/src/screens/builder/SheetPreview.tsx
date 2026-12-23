@@ -179,6 +179,8 @@ export function SheetPreviewHost({
     >
       {sample.record ? (
         <PageView
+          // As in the served app: another record starts the page again.
+          key={sample.record}
           widgets={page.widgets}
           filters={[]}
           registry={views}

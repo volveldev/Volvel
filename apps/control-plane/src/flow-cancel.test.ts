@@ -301,3 +301,130 @@ test("a step whose run was canceled on its own just before is canceled, not fail
     { flow: "cancelled", step: "cancelled" },
   );
 });
+
+describe("a For each whose items have all ended as its flow is stopped", () => {
+  const steps = (carryOn: boolean) =>
+    place(t, [
+      script("work"),
+      script("breaks"),
+      manifest("flow", "f", {
+        nodes: {
+          start: manual,
+          each: {
+            type: "foreach",
+            items: "[{'n': 1}, {'n': 2}]",
+            script: "work",
+            concurrency: 2,
+            ...(carryOn ? { continueOnError: true } : {}),
+          },
+          breaks: { type: "script", script: "breaks" },
+        },
+        edges: [
+          { from: "start", to: "each" },
+          { from: "start", to: "breaks" },
+        ],
+      }),
+    ]);
+
+  /** Starts the flow. Gives it with its claimed runs: the two items, in order, and the other step. */
+  async function going(carryOn = false) {
+    const p = await steps(carryOn);
+    const id = await p.start("f");
+    await until(async () => (await runsOf(id)).length === 3);
+    const claimed = [await p.claim(), await p.claim(), await p.claim()];
+    const items = claimed
+      .filter((one) => one.step_node === "each")
+      .sort((a, b) => Number(a.step_item) - Number(b.step_item));
+    const breaks = claimed.find((one) => one.step_node === "breaks") as (typeof claimed)[0];
+    return {
+      p,
+      id,
+      first: items[0] as (typeof claimed)[0],
+      last: items[1] as (typeof claimed)[0],
+      breaks,
+    };
+  }
+  type Going = Awaited<ReturnType<typeof going>>;
+  /** Cancels the flow, and runs `end` after the cancel has begun and before it stops the items. */
+  async function cancelAs({ p, id }: Going, end: () => Promise<unknown>) {
+    const restore = beforeJobStops(end);
+    const canceled = await t.admin.post(`${p.ws}/flow-runs/${id}/cancel`).finally(restore);
+    expect(canceled.status).toBe(200);
+    expect((await p.flowRun(id)).status).toBe("cancelled");
+  }
+  const retried = async ({ p, id }: Going) => {
+    const retry = await t.admin.post(`${p.ws}/flow-runs/${id}/retry`, { from: "failed" });
+    expect(retry.status, JSON.stringify(retry.body)).toBe(201);
+    await until(async () =>
+      (await runsOf(retry.body.id)).some((one) => one.step_node === "breaks"),
+    );
+    return retry.body.id as string;
+  };
+  const itemsRun = async (id: string) =>
+    (await runsOf(id)).filter((one) => one.step_node === "each").length;
+
+  test("is kept by a retry after a cancel, with what its items gave", async () => {
+    const f = await going();
+    await cancelAs(f, async () => {
+      await completeRun(t.kernel, f.p.scope, f.first.id, 1, { n: 1 });
+      await completeRun(t.kernel, f.p.scope, f.last.id, 1, { n: 2 });
+    });
+    const again = await retried(f);
+    expect({ step: (await stepOf(f.id, "each")).status, items: await itemsRun(again) }).toEqual({
+      step: "succeeded",
+      items: 0,
+    });
+    expect((await stepOf(again, "each")).output).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  test("is kept by a retry after another step failed", async () => {
+    const f = await going();
+    const restore = beforeJobStops(async () => {
+      await completeRun(t.kernel, f.p.scope, f.first.id, 1, { n: 1 });
+      await completeRun(t.kernel, f.p.scope, f.last.id, 1, { n: 2 });
+    });
+    await failRun(t.kernel, f.p.scope, f.breaks.id, 1, { message: "Broke" });
+    await until(async () => (await f.p.flowRun(f.id)).status === "failed").finally(restore);
+    const again = await retried(f);
+    expect({ step: (await stepOf(f.id, "each")).status, items: await itemsRun(again) }).toEqual({
+      step: "succeeded",
+      items: 0,
+    });
+    expect((await stepOf(again, "each")).output).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
+  test("that goes on past a failed item is kept too, with that item's error in its place", async () => {
+    const f = await going(true);
+    await cancelAs(f, async () => {
+      await completeRun(t.kernel, f.p.scope, f.first.id, 1, { n: 1 });
+      await failRun(t.kernel, f.p.scope, f.last.id, 1, { message: "Card refused" });
+    });
+    const again = await retried(f);
+    expect(await itemsRun(again)).toBe(0);
+    expect((await stepOf(again, "each")).output).toEqual([
+      { n: 1 },
+      { error: { message: "Card refused" } },
+    ]);
+  });
+
+  test("fails when an item failed and it does not go on past one", async () => {
+    const f = await going();
+    await cancelAs(f, async () => {
+      await completeRun(t.kernel, f.p.scope, f.first.id, 1, { n: 1 });
+      await failRun(t.kernel, f.p.scope, f.last.id, 1, { message: "Card refused" });
+    });
+    const step = await stepOf(f.id, "each");
+    expect({ status: step.status, error: step.error }).toEqual({
+      status: "failed",
+      error: { message: "Item 1 failed: Card refused" },
+    });
+  });
+
+  test("is canceled, and runs again whole, when an item was stopped", async () => {
+    const f = await going();
+    await cancelAs(f, () => completeRun(t.kernel, f.p.scope, f.first.id, 1, { n: 1 }));
+    expect((await stepOf(f.id, "each")).status).toBe("cancelled");
+    const again = await retried(f);
+    await until(async () => (await itemsRun(again)) === 2);
+  });
+});

@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, apiFetch, invalidatePrefix, read, setRead } from "../api.ts";
-import { setConversation } from "../help/store.ts";
+import { getSlot, setConversation } from "../help/store.ts";
 import { fetchStream } from "../kit/fetchStream.ts";
+import { match } from "../router.tsx";
 import { noteEnded, noteWriting, type ReplyItem } from "./attention.ts";
 import type { AssistantContext } from "./context.ts";
+import { moveNewDraft } from "./drafts.ts";
 
 /**
  * The assistant's replies as they are written (#268), kept outside the panel so a reply goes on
@@ -139,6 +141,8 @@ export interface Failure {
 
 interface Chat {
   turn?: Turn | undefined;
+  /** A new chat that is being made: its first message is sent, and it has no ID to send another to. */
+  making?: boolean | undefined;
   failure?: Failure | undefined;
   /** What was refused on each card, by the action's id, until the conversation moves on. */
   refusals?: Record<string, Refusal> | undefined;
@@ -464,6 +468,10 @@ export const NOT_IN_ORDER = "not_in_order";
 export const isBusy = (tenantId: string, conversation: string | undefined) =>
   chats.get(keyOf(tenantId, conversation))?.turn !== undefined;
 
+/** Whether a new chat is being made now, asked before the panel has drawn it. */
+export const isMaking = (tenantId: string) =>
+  chats.get(keyOf(tenantId, undefined))?.making === true;
+
 /**
  * Sends the person's message, making the conversation first when it is a new chat. Resolves with
  * `accepted`, or with the failure when nothing was taken, so the panel puts the words back.
@@ -478,12 +486,15 @@ export async function send(options: {
   before: number;
   /** For a new chat: Auto, when the person turned it on before their first message (#288). */
   mode?: ChatMode | undefined;
+  /** Told the new chat's ID once it is made. */
+  onMade?: (conversation: string) => void;
 }): Promise<"accepted" | Failure> {
   const { tenantId, text, context } = options;
   let id = options.conversation;
   const newKey = keyOf(tenantId, undefined);
   if (!id) {
-    put(newKey, () => ({}));
+    const turn: Turn = { text, reply: "", tools: [], actions: [], phase: "sending", before: 0 };
+    put(newKey, () => ({ making: true, turn }));
     try {
       const response = await apiFetch(`/tenants/${tenantId}/assistant/conversations`, {
         method: "POST",
@@ -504,8 +515,16 @@ export async function send(options: {
   put(key, () => ({
     turn: { text, reply: "", tools: [], actions: [], phase: "sending", before: options.before },
   }));
-  // The new chat is this conversation now: the panel, and the address, follow it.
-  if (!options.conversation) setConversation(id);
+  // The new chat is this conversation now: the panel, and the address, follow it, unless the
+  // person opened another chat, or another tenant, while it was made.
+  if (!options.conversation) {
+    moveNewDraft(tenantId, id);
+    options.onMade?.(id);
+    const here = match("/t/:t/*", location.pathname)?.t;
+    if (getSlot().conversation === undefined && (here === undefined || here === tenantId))
+      setConversation(id);
+    put(newKey, () => ({}));
+  }
   const answer = await run(tenantId, id, key, `${conversationPath(tenantId, id)}/messages`, {
     text,
     context,

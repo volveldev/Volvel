@@ -335,12 +335,50 @@ test("an end user is disabled and deleted through their own routes, and both ask
   expect(sent("DELETE")[0]?.url).toBe(`/api/v1${base}/end-users/u1`);
 });
 
+test("#1050: Next pressed twice goes one page on, and Previous comes back in one press", async () => {
+  const person = (id: string) => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    status: "active",
+    groups: [],
+    createdAt: "2026-11-01T10:00:00.000Z",
+    lastSeenAt: null,
+  });
+  const before = globalThis.fetch;
+  let late: (() => void) | undefined;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.includes("cursor=")) {
+      await new Promise<void>((done) => (late = done));
+      calls.push({ method: "GET", url: address, body: undefined, headers: {} });
+      return new Response(JSON.stringify({ items: [person("second")], nextCursor: "c2" }));
+    }
+    return before(address, init);
+  });
+  routes[`GET /api/v1${base}/end-users`] = () => [
+    200,
+    { items: [person("first")], nextCursor: "c1" },
+  ];
+  routes[`GET /api/v1${base}/end-user-groups`] = () => [200, { items: [] }];
+  show(<EndUsers base={base} />);
+  await screen.findByText("first@example.test");
+  const next = screen.getByRole("button", { name: "Next" });
+  fireEvent.click(next);
+  await waitFor(() => expect(late).toBeTruthy());
+  fireEvent.click(next);
+  late?.();
+  await screen.findByText("second@example.test");
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await screen.findByText("first@example.test");
+});
+
 // ----- Branding -----
 
 const portal = {
   signUp: false,
   theme: { tokens: { action: "#7c3aed" }, dark: {} },
   logo: false,
+  logoVersion: null as string | null,
   mail: false,
   portalUrl: "https://apps.example.test/portal/acme/",
 };
@@ -461,7 +499,7 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   routes[`GET /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal`] = () => [200, current];
   routes[`PUT /api/v1${base}/portal/logo`] = () => {
-    current = { ...portal, logo: true };
+    current = { ...portal, logo: true, logoVersion: "v2" };
     return [204, null];
   };
   show(<Branding base={base} />);
@@ -491,7 +529,8 @@ test("self sign-up is saved with the page, and a logo is checked before it is se
   const logo = new File(["png bytes"], "logo.png", { type: "image/png" });
   fireEvent.change(input, { target: { files: [logo] } });
   const image = await screen.findByAltText("The tenant's logo");
-  expect(image.getAttribute("src")).toContain(`/api/v1${base}/portal/logo`);
+  // The address follows the logo stored, whoever put it there: a kept image is not shown (#1051).
+  expect(image.getAttribute("src")).toBe(`/api/v1${base}/portal/logo?v=v2`);
   const upload = sent("PUT")[1];
   expect(upload?.url).toBe(`/api/v1${base}/portal/logo`);
   expect(upload?.headers["content-type"]).toBe("image/png");
@@ -936,4 +975,76 @@ test("w-builder 1: an app named in the address by its path (as the palette's Rec
   show(<Apps root={`${base}/workspaces/w1`} />);
   expect((await screen.findByRole("dialog")).textContent).toContain("Back office");
   history.replaceState(null, "", "/");
+});
+
+test("a second click makes no second link for an end user", async () => {
+  // Someone with no password yet is offered an invitation, which asks nothing first.
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [invited], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u2/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(invited.email));
+  const make = await screen.findByRole("button", { name: "New invitation link" });
+  fireEvent.click(make);
+  fireEvent.click(make);
+  await screen.findByRole("dialog");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+test("a reset link that is being made is not asked for again", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
+    201,
+    { url: "https://x.test/link", expiresAt: "2026-11-13T00:00:00.000Z", emailed: false },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  // The link's answer is held back, so that it is still being made when the button is pressed again.
+  const served = globalThis.fetch;
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const answered = await served(address, init);
+    if (init?.method === "POST") await held;
+    return answered;
+  });
+  fireEvent.click(await screen.findByText(ada.email));
+  const name = "Create a password reset link";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await answer(name);
+  await waitFor(() => expect(sent("POST")).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  arrive();
+  expect((await screen.findByRole("dialog")).textContent).toContain("https://x.test/link");
+  expect(sent("POST")).toHaveLength(1);
+});
+
+test("a refused link is said in the end user's panel, and on the page once the panel is closed", async () => {
+  routes[`GET /api/v1${base}/end-users`] = () => [200, { items: [ada, grace], nextCursor: null }];
+  routes[`POST /api/v1${base}/end-users/u1/links`] = () => [
+    503,
+    { status: 503, detail: "The database did not answer." },
+  ];
+  // A narrow screen: the panel is a sheet over the list.
+  show(<EndUsers base={base} />);
+  fireEvent.click(await screen.findByText(ada.email));
+  const name = "Create a password reset link";
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await waitFor(() => expect(screen.getByText(`${name} for ${ada.email}?`)).toBeTruthy());
+  const question = screen.getByText(`${name} for ${ada.email}?`).closest('[role="dialog"]');
+  fireEvent.click(within(question as HTMLElement).getByRole("button", { name }));
+  const said = await screen.findByText("The database did not answer.");
+  expect(said.closest('[role="dialog"]')?.textContent).toContain(ada.email);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(screen.getByText("The database did not answer.").closest('[role="dialog"]')).toBeNull(),
+  );
 });

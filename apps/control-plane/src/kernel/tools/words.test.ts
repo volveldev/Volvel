@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { inputWords, inSentenceOrder } from "./words.js";
+import { inputWords, inSentenceOrder, valueWords } from "./words.js";
 
 const names = (input: Record<string, unknown>, summary: string) =>
   inSentenceOrder(Object.entries(input), summary).map(([name]) => name);
@@ -26,5 +26,28 @@ test("a sentence of the tool's own names an input by its value; one it does not 
     "path",
     "node",
     "why",
+  ]);
+});
+
+test("what an input's value holds is in the order the sentence says it too", () => {
+  const given = {
+    lines: [
+      { quantity: 2, sku: "A" },
+      { sku: "B", quantity: 5 },
+    ],
+    address: { street: "Hill 1", city: "Bath", at: { floor: 2, door: "b" } },
+  };
+  // As the database gives it back: the shorter key first.
+  const kept = {
+    lines: [
+      { sku: "A", quantity: 2 },
+      { sku: "B", quantity: 5 },
+    ],
+    address: { at: { door: "b", floor: 2 }, city: "Bath", street: "Hill 1" },
+  };
+  const shown = inSentenceOrder(Object.entries(kept), `Use \`t\`${inputWords(given)}.`);
+  expect(shown.map(([name, value]) => [name, valueWords(name, value)])).toEqual([
+    ["lines", "((quantity 2, sku A), (sku B, quantity 5))"],
+    ["address", "(street Hill 1, city Bath, at (floor 2, door b))"],
   ]);
 });

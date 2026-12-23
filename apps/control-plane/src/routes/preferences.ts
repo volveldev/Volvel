@@ -5,7 +5,7 @@ import { badRequest, conflict, forbiddenBecause, notFound } from "../kernel/erro
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { listOf } from "../pagination.js";
-import { AnyObject, Id, iso, NoContent, TenantParams, Time } from "./shared.js";
+import { AnyObject, Id, iso, NoContent, nameOf, TenantParams, Time } from "./shared.js";
 
 /**
  * A member's own settings and saved views (phase 15, P3-1, P3-4, P3-5). Each
@@ -45,7 +45,7 @@ const View = Type.Object({
   updatedAt: Time,
 });
 const ListName = Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$" });
-const ViewName = Type.String({ minLength: 1, maxLength: 80 });
+const ViewName = nameOf(80);
 
 /** Only a member keeps preferences: an API key or a service account has none. */
 function memberOf(ctx: RequestContext): string {

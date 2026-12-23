@@ -5,6 +5,8 @@ import {
   type Choice,
   type FilterHost,
   formatNumber,
+  MAX_FILTER_TEXT,
+  MAX_SEARCH_WORDS,
   readAmount,
   type ValueFormat,
   type WidgetViewProps,
@@ -205,12 +207,21 @@ const inField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
+/** Why the server would refuse this text for a filter, in the words that its box says. */
+function tooLong(type: FilterSpec["type"], text: string): string | undefined {
+  if (type !== "search" && type !== "text") return undefined;
+  if (text.length > MAX_FILTER_TEXT) return `Use at most ${MAX_FILTER_TEXT} letters.`;
+  const words = type === "search" ? text.split(/\s+/).filter((word) => word !== "").length : 0;
+  return words > MAX_SEARCH_WORDS ? `Use at most ${MAX_SEARCH_WORDS} words.` : undefined;
+}
+
 /** A filter's value as its box shows it. */
 const shownAs = (value: unknown) => (value === null || value === undefined ? "" : String(value));
 
 /**
  * Typed text, handed on a moment after the typing rests, or at once on Enter. A search box
  * is the same with a clear button, Esc to clear, and `/` to reach the first one on the page.
+ * Text over the server's limits is not handed on: the box says the limit, and the page stays as it was.
  */
 function TypedControl({ filter, label, value, onChange }: Control) {
   const search = filter.type === "search";
@@ -246,11 +257,13 @@ function TypedControl({ filter, label, value, onChange }: Control) {
     },
     [read],
   );
+  const wrong = tooLong(filter.type, typed);
+  const says = `filter-${filter.name}-wrong`;
   useEffect(() => {
-    if (shownAs(read(typed)) === shown) return;
+    if (wrong || shownAs(read(typed)) === shown) return;
     const wait = setTimeout(() => hand(typed), TYPING_PAUSE);
     return () => clearTimeout(wait);
-  }, [typed, shown, read, hand]);
+  }, [typed, shown, read, hand, wrong]);
   // `/` reaches the first search box on the page, as it does a list's search box in the console.
   useEffect(() => {
     if (!search) return;
@@ -276,7 +289,7 @@ function TypedControl({ filter, label, value, onChange }: Control) {
       className={search ? SEARCH_FIELD : FIELD}
       onSubmit={(event) => {
         event.preventDefault();
-        hand(typed);
+        if (!wrong) hand(typed);
       }}
     >
       <div ref={box} className={BOX}>
@@ -290,6 +303,8 @@ function TypedControl({ filter, label, value, onChange }: Control) {
         <input
           name={`filter-${filter.name}`}
           aria-label={label}
+          aria-invalid={wrong ? true : undefined}
+          aria-describedby={wrong ? says : undefined}
           type={numeric ? "number" : "text"}
           value={typed}
           onChange={(event) => setTyped(event.currentTarget.value)}
@@ -321,6 +336,7 @@ function TypedControl({ filter, label, value, onChange }: Control) {
           </button>
         ) : null}
       </div>
+      {wrong ? <Problem id={says}>{wrong}</Problem> : null}
     </form>
   );
 }
