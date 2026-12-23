@@ -119,6 +119,9 @@ export function isChoiceLike(column: CatalogColumn | undefined): boolean {
 /** What a choice is called to people: the widgets' own words for it, so a drawer says it as the page does. */
 export { choiceWords } from "@volvel/widgets";
 
+/** What stands for the value of a condition that has none yet: "Status is not …". */
+export const NOT_SET = "…";
+
 /** A column's name as a heading: `customer_id` as "Customer id". */
 export function heading(name: string): string {
   const words = name.replace(/[_.]/g, " ").trim();

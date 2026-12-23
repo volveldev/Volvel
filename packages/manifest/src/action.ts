@@ -527,6 +527,9 @@ export function conditionWords(
   };
   const said = `${label(one.field)} ${words[one.test]}`;
   if (one.test === "is_empty" || one.test === "is_not_empty") return said;
-  if (Array.isArray(one.value)) return `${said} ${listWords(one.value.map(String))}`;
-  return `${said} ${String(one.value ?? "")}`;
+  const value = Array.isArray(one.value)
+    ? listWords(one.value.map(String))
+    : String(one.value ?? "");
+  // One with no value yet reads as not finished, and not as a sentence that ends too soon.
+  return `${said} ${value || "…"}`;
 }

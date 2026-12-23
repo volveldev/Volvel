@@ -12,6 +12,8 @@ const chart = { ...coreChart, type: "plain/core/chart" };
 
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { conditionSentence } from "./kit/inspector/actionModel.ts";
+import { ConditionsEditor } from "./kit/inspector/conditions.tsx";
 import {
   fromEditor,
   isComplete,
@@ -273,6 +275,47 @@ test("a condition is removed by its ×", async () => {
   expect(last().filters).toEqual([{ column: "total", op: "gt", value: 100 }]);
   fireEvent.click(panel().getByRole("button", { name: "Remove Total is more than 100" }));
   expect(last().filters).toBeUndefined();
+});
+
+test("a condition or a rule with no value yet reads as not finished, whatever the column (#1513)", () => {
+  const status = { name: "status", type: "enum", references: null, values: [{ value: "paid" }] };
+  const total = { name: "total", type: "number", references: null };
+  const ctx = { thisTable: "invoices", columnsOf: () => [status, total] } as never;
+  for (const value of [undefined, []]) {
+    for (const [column, before] of [
+      [status, "Status is not"],
+      [total, "Total is not"],
+    ] as const) {
+      const given = value === undefined ? {} : { value };
+      const filter = { column: column.name, op: "ne", ...given } as never;
+      expect(sentenceOf(filter, column as never)).toEqual({ before, value: "…" });
+      const rule = { field: column.name, test: "is_not", ...given } as never;
+      expect(conditionSentence(rule, ctx)).toBe(`${before} …`);
+    }
+  }
+  expect(conditionSentence({ field: "status", test: "is_not", value: "paid" }, ctx)).toBe(
+    "Status is not Paid",
+  );
+  expect(sentenceOf({ column: "status", op: "is_null" }, status as never).value).toBe("");
+  for (const [test, said] of [
+    ["is_empty", "Status is empty"],
+    ["is_not_empty", "Status is not empty"],
+  ] as const) {
+    const rule = { field: "status", test } as const;
+    expect(conditionSentence(rule, ctx)).toBe(said);
+    const { container, unmount } = render(
+      <ConditionsEditor
+        id="rules"
+        conditions={[rule]}
+        ctx={ctx}
+        groups={[]}
+        onChange={() => undefined}
+      />,
+    );
+    expect(container.textContent).toContain(said);
+    expect(container.textContent).not.toContain("…");
+    unmount();
+  }
 });
 
 test("what an editor makes of a condition: a list for several values, one test for each 'is not'", () => {
