@@ -89,6 +89,10 @@ test.beforeAll(async ({ browser }) => {
   await expect
     .poll(async () => (await call(page, "GET", `${W}/runs/${failed}`)).status, { timeout: 90_000 })
     .toBe("failed");
+  // The pages are read at the moment the last run was made. After midnight its times would be shown
+  // with their date, on two lines, and the pictures would differ (#1445).
+  const { createdAt } = await call(page, "GET", `${W}/runs/${failed}`);
+  await page.clock.setFixedTime(new Date(createdAt));
 });
 
 for (const theme of ["light", "dark"] as const) {
