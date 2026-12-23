@@ -6,6 +6,7 @@ import { check } from "../authorize.js";
 import { conflict, forbidden, HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { lockWorkspace } from "../workspace-lock.js";
 import { loadUpgradedBundle } from "./bundles.js";
 import { deployBundle } from "./deploy.js";
 import { type Standing, standingOf } from "./standing.js";
@@ -24,6 +25,9 @@ export async function adoptBundle(
   principal: Principal,
   options: { dryRun?: boolean } = {},
 ) {
+  // First, as in a deploy: a roll back there takes the workspace, then writes on the version it
+  // replaces, which may be this one. It also makes version numbers one after another.
+  await lockWorkspace(trx, target.id);
   const source = await trx
     .selectFrom("bundle")
     .selectAll()
@@ -47,8 +51,6 @@ export async function adoptBundle(
     return { bundle: existing, standing };
   }
 
-  // Serializes version numbers within the workspace.
-  await trx.selectFrom("workspace").select("id").where("id", "=", target.id).forUpdate().execute();
   const latest = await trx
     .selectFrom("bundle")
     .select((eb) => eb.fn.max("version").as("version"))

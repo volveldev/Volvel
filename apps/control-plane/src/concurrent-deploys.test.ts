@@ -248,6 +248,34 @@ describe("two deploys at the same time", () => {
     expect(await live(id)).toEqual({ base: "0", one: "1" });
   });
 
+  test("a version promoted again beside a roll back of the workspace that runs it", async () => {
+    const target = await production();
+    const from = await space(target);
+    const promote = async () => {
+      const answer = await alice.post(`${ws(from)}/promotions`, {});
+      expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+      return answer.body.bundleId as string;
+    };
+    await save(from, "limit", variable("1"));
+    await deployed(from);
+    const first = await promote();
+    await save(from, "limit", variable("2"));
+    await deployed(from);
+    await promote();
+
+    // The roll back comes first. It writes on the version it replaces, the one that is promoted.
+    const asked: Promise<Any>[] = [];
+    await holding(target, "update", async () => {
+      asked.push(alice.post(`${ws(target)}/deployments`, { bundleId: first, force: true }));
+      await waits(1);
+      asked.push(alice.post(`${ws(from)}/promotions`, {}));
+      await waits(2);
+    });
+    const answers = await Promise.all(asked);
+    expect(answers.map((answer) => answer.status)).toEqual([201, 201]);
+    expect(await live(target)).toEqual({ limit: "2" });
+  });
+
   test("a bundle that was made again leaves no text that nothing names", async () => {
     const id = await space();
     await save(id, "base", variable("0"));
