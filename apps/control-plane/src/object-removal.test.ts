@@ -117,6 +117,11 @@ async function filled(slug: string) {
   expect(mine()).toHaveLength(2);
   return { ...made, slug, alice, w, ws, mine };
 }
+/** Waits until something is so, or for as long as it may take. */
+async function until(so: () => boolean | Promise<boolean>, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!(await so()) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+}
 const entries = (t: TestApp) =>
   t.db.selectFrom("object_removal").selectAll().orderBy("key").execute();
 const dueNow = (t: TestApp) =>
@@ -425,6 +430,7 @@ describe("an import", () => {
     const { rows } = await sql`
       select pg_terminate_backend(pid) from pg_stat_activity
       where datname = current_database() and state = 'idle in transaction'
+        and query not like '%hold the commit%'
     `.execute(b.db);
     expect(rows).toHaveLength(1);
   };
@@ -467,6 +473,53 @@ describe("an import", () => {
     expect(found).toBe(4);
     expect(await entries(b)).toEqual([]);
     expect(s.there()).toHaveLength(2);
+  });
+
+  test("that lost its connection while it writes its files down leaves the next one its files", async () => {
+    const s = await leftBehind("slow-commit");
+    expect((await deleteTenant(b, s.id, s.slug)).status).toBe(204);
+    // The commit of the first import's entries waits until the test lets it go.
+    await sql`
+      create function hold_commit() returns trigger language plpgsql as
+      $$ begin perform pg_advisory_xact_lock_shared(1350); return null; end $$
+    `.execute(b.db);
+    await sql`
+      create constraint trigger hold_commit after insert on object_removal
+      deferrable initially deferred for each row execute function hold_commit()
+    `.execute(b.db);
+    const waiting = async (count: number) => {
+      const { rows } = await sql`
+        select 1 from pg_locks where locktype = 'advisory' and not granted
+          and database = (select oid from pg_database where datname = current_database())
+      `.execute(b.db);
+      return rows.length >= count;
+    };
+    let found = 0;
+    storeB.finding = async () => {
+      found += 1;
+      // The next import, if it did not wait: it sees the files that the first one stores now.
+      if (found === 3) await until(() => s.there().length === 2);
+    };
+    storeB.removing = () => until(() => found >= 4, 1000);
+    try {
+      let first: Promise<Any> | undefined;
+      let next: Promise<Any> | undefined;
+      await b.db.transaction().execute(async (trx) => {
+        await sql`select pg_advisory_xact_lock(1350) /* hold the commit */`.execute(trx);
+        first = s.bring();
+        await until(() => waiting(1));
+        await loseConnection();
+        next = s.bring();
+        await until(async () => found > 2 || (await waiting(2)));
+      });
+      expect((await first)?.status).toBe(500);
+      fine(await next);
+    } finally {
+      await sql`drop trigger hold_commit on object_removal`.execute(b.db);
+      await sql`drop function hold_commit()`.execute(b.db);
+    }
+    expect(s.there()).toHaveLength(2);
+    expect(await entries(b)).toEqual([]);
   });
 
   test("that is refused leaves no entry", async () => {
