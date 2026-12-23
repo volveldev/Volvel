@@ -8,6 +8,7 @@ import { type PoolStats, statsOf } from "./pool-stats.js";
 import { JobQueue, type QueueTuning } from "./queue.js";
 import { TenantRouter } from "./router.js";
 import type { PlatformSchema } from "./schema.js";
+import { openSession, type Session } from "./session.js";
 
 /** How long a request for a connection waits when all are in use. */
 const CONNECTION_WAIT_MS = 5_000;
@@ -94,6 +95,11 @@ export class Database {
    */
   listen(options: Omit<ListenOptions, "connectionString">): Promise<Listener> {
     return listen({ ...options, connectionString: this.#options.connectionString });
+  }
+
+  /** Opens a connection outside the pool, for locks that are held for long. */
+  openSession(onLost: () => void): Promise<Session> {
+    return openSession(this.#options.connectionString, onLost);
   }
 
   /** Applies pending migrations. Call once at start, before serving. */

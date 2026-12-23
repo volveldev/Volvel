@@ -27,7 +27,7 @@ What an instance needs from the machine and the services around it.
 | The user | Owns the database and has `CREATEROLE`. It need not be a superuser. |
 | Encoding | The database and the client encoding are UTF-8. |
 | Extensions | `pg_trgm` is optional: where it is not available, error search of runs works without its index. |
-| Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, and more for each dedicated database and data source. Under the server's `max_connections`. |
+| Connections | `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` for each replica, 1 more while it clones a workspace, and more for each dedicated database and data source. Under the server's `max_connections`. |
 | Not supported | A transaction pooler between the instance and Postgres. |
 
 ## The object store

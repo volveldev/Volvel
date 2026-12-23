@@ -1,7 +1,7 @@
 import { type Trx, transact } from "../audit.js";
 import type { Kernel } from "../kernel.js";
 import { takeLostClone } from "./clone-holds.js";
-import { dropTables, removeStored } from "./remove.js";
+import { dropTablesAlone, removeStored } from "./remove.js";
 
 interface CloneAt {
   tenantId: string;
@@ -95,23 +95,30 @@ async function endUnfinished(
 }
 
 /**
- * Drops the tables that a cut-off clone left in the tenant's own database. Only while the
- * workspace has no resource: then nobody has made a table there since. A database that cannot be
- * reached does not keep the clone from ending: deleting the workspace drops the same tables.
+ * Drops the tables that a cut-off clone left in the tenant's own database. Only when no resource
+ * was ever made in the workspace: the rows of a table that somebody deleted there are kept, and
+ * are not the clone's. The clone's own resources were rolled back with it.
+ *
+ * The drop has its own transaction, so one that fails does not keep the clone from ending. Tables
+ * that stay do no harm, and deleting the workspace drops them.
  */
 async function dropLeftTables(
   kernel: Kernel,
   trx: Trx,
   target: { tenantId: string; workspaceId: string },
 ) {
-  const made = await trx
-    .selectFrom("resource")
-    .select("id")
-    .where("workspace_id", "=", target.workspaceId)
-    .limit(1)
-    .executeTakeFirst();
-  if (made || (await kernel.data.locationOf(target.tenantId, trx)) === null) return;
-  await dropTables(kernel, trx, target.tenantId, [target.workspaceId]).catch((err) =>
+  const location = await kernel.data.locationOf(target.tenantId, trx);
+  if (location === null) return;
+  for (const table of ["resource", "resource_version"] as const) {
+    const made = await trx
+      .selectFrom(table)
+      .select("path")
+      .where("workspace_id", "=", target.workspaceId)
+      .limit(1)
+      .executeTakeFirst();
+    if (made) return;
+  }
+  await dropTablesAlone(kernel, location, target.workspaceId).catch((err) =>
     kernel.log.warn({ err, ...target }, "tables of an unfinished clone could not be removed"),
   );
 }
@@ -151,11 +158,20 @@ export async function endFailedClone(
   if (clone?.status === "failed") await objects.discard();
 }
 
+/** The clones whose lock nobody held when this process looked last. */
+const suspected = new WeakMap<Kernel, Set<string>>();
+
 /**
  * Ends the clones whose process is gone, waiting or copying. Every replica runs this in its
  * background loop, and it is safe to run at the same moment in several.
+ *
+ * It ends a clone when nobody held its lock twice in a row: a process that lost its connection
+ * takes the lock again at once.
  */
 export async function endLostClones(kernel: Kernel): Promise<void> {
+  const before = suspected.get(kernel) ?? new Set<string>();
+  const now = new Set<string>();
+  suspected.set(kernel, now);
   const open = await kernel.db
     .selectFrom("workspace_clone")
     .select("id")
@@ -163,12 +179,11 @@ export async function endLostClones(kernel: Kernel): Promise<void> {
     .orderBy("id")
     .execute();
   for (const { id } of open) {
-    const ended = await transact(
-      kernel.db,
-      async (trx) =>
-        (await takeLostClone(trx, id)) &&
-        (await endUnfinished(kernel, trx, id, LOST, { lost: true })),
-    ).catch((err) => {
+    const ended = await transact(kernel.db, async (trx) => {
+      if (!(await takeLostClone(trx, id))) return false;
+      now.add(id);
+      return before.has(id) && endUnfinished(kernel, trx, id, LOST, { lost: true });
+    }).catch((err) => {
       kernel.log.error({ err, cloneId: id }, "a clone whose process is gone could not be ended");
       return false;
     });

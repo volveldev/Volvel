@@ -1,5 +1,6 @@
-import { type Kysely, type PlatformSchema, sql } from "@volvel/db";
-import type { Db, Trx } from "../audit.js";
+import { type Session, sql } from "@volvel/db";
+import type { Trx } from "../audit.js";
+import type { Kernel } from "../kernel.js";
 
 /**
  * Tells whether the process that makes a clone is still there (#1220). It holds an advisory lock
@@ -8,37 +9,37 @@ import type { Db, Trx } from "../audit.js";
  * clone's age: a large copy can take hours.
  *
  * The lock is held twice:
- * - by a session of this process, for all its clones together, while they wait and copy;
+ * - by one session of this process, for all its clones together, while they wait and copy. It is
+ *   a connection outside the pool, so a small pool keeps its connections for requests;
  * - by the transaction that copies, so that a copy still going is seen even when that session was
  *   lost.
  *
  * Whoever ends a clone needs the lock alone (`takeLostClone`).
  */
-const lockOf = (cloneId: string) => sql`hashtextextended(${`workspace-clone:${cloneId}`}, 0)`;
+const nameOf = (cloneId: string) => `workspace-clone:${cloneId}`;
 
 /**
  * A machine that is cut off closes no connection. The server then asks for a sign of life and
  * gives up after about a minute, where Linux by itself waits two hours.
  */
-const KEEPALIVE = sql`set_config('tcp_keepalives_idle', '30', false),
+const KEEPALIVE = `set_config('tcp_keepalives_idle', '30', false),
   set_config('tcp_keepalives_interval', '10', false),
   set_config('tcp_keepalives_count', '3', false)`;
 
-interface Session {
-  db: Kysely<PlatformSchema>;
-  /** Gives the connection back to the pool. */
-  end(): void;
-}
+/** How long this waits to try again when a lost session could not be made. */
+const AGAIN_AFTER_MS = 1000;
 
 class CloneHolds {
-  readonly #db: Db;
+  readonly #kernel: Kernel;
   readonly #held = new Set<string>();
+  /** The clones whose lock the session has. */
+  readonly #locked = new Set<string>();
   #session: Session | undefined;
   /** One change to the session at a time. */
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(db: Db) {
-    this.#db = db;
+  constructor(kernel: Kernel) {
+    this.#kernel = kernel;
   }
 
   /** Holds the lock of a clone. Throws when no connection can be had: then nothing is held. */
@@ -46,32 +47,24 @@ class CloneHolds {
     return this.#next(async () => {
       this.#held.add(cloneId);
       try {
-        await this.#ensure(cloneId);
+        // Again once: the session can have been lost without a sign.
+        await this.#lockAll().catch(() => this.#lockAll());
       } catch (error) {
         this.#held.delete(cloneId);
-        this.#endIfIdle();
+        this.#again();
         throw error;
       }
     });
   }
 
-  /** Makes the session again if it was lost, with every lock it had. For a clone that waits long. */
-  renew(): Promise<void> {
-    return this.#next(() => this.#ensure());
-  }
-
   release(cloneId: string): Promise<void> {
     return this.#next(async () => {
-      if (!this.#held.delete(cloneId)) return;
-      const session = this.#session;
-      if (!session) return;
-      try {
-        await sql`select pg_advisory_unlock_shared(${lockOf(cloneId)})`.execute(session.db);
-      } catch {
-        // The connection is gone, and its locks with it.
-        this.#drop();
-      }
-      this.#endIfIdle();
+      this.#held.delete(cloneId);
+      if (this.#held.size === 0) this.#close();
+      if (!this.#session || !this.#locked.delete(cloneId)) return;
+      const unlock = "select pg_advisory_unlock_shared(hashtextextended($1, 0))";
+      // One that fails has lost its connection, and its locks with it.
+      await this.#session.query(unlock, [nameOf(cloneId)]).catch(() => {});
     });
   }
 
@@ -81,70 +74,71 @@ class CloneHolds {
     return done;
   }
 
-  /** The session with the lock of every clone held: `added` alone, or all of them in a new one. */
-  async #ensure(added?: string): Promise<void> {
-    if (this.#session) {
-      try {
-        const db = this.#session.db;
-        if (added) await sql`select pg_advisory_lock_shared(${lockOf(added)})`.execute(db);
-        else await sql`select 1`.execute(db);
-        return;
-      } catch {
-        this.#drop();
-      }
-    }
-    const session = await this.#open();
-    this.#session = session;
+  /** Makes the session if there is none, and locks what is held and not locked yet. */
+  async #lockAll(): Promise<void> {
     try {
-      await sql`select ${KEEPALIVE}`.execute(session.db);
+      let session = this.#session;
+      if (!session) {
+        const made = await this.#kernel.openSession(() => this.#lost(made));
+        session = made;
+        this.#session = made;
+        await made.query(`select ${KEEPALIVE}`);
+      }
       for (const id of this.#held) {
-        await sql`select pg_advisory_lock_shared(${lockOf(id)})`.execute(session.db);
+        if (this.#locked.has(id)) continue;
+        const lock = "select pg_advisory_lock_shared(hashtextextended($1, 0))";
+        await session.query(lock, [nameOf(id)]);
+        this.#locked.add(id);
       }
     } catch (error) {
-      this.#drop();
+      this.#close();
       throw error;
     }
   }
 
-  #open(): Promise<Session> {
-    return new Promise((resolve, reject) => {
-      this.#db
-        .connection()
-        .execute((db) => new Promise<void>((end) => resolve({ db, end })))
-        .catch(reject);
-    });
-  }
-
-  #drop() {
-    this.#session?.end();
+  #close() {
+    this.#session?.close();
     this.#session = undefined;
+    this.#locked.clear();
   }
 
-  #endIfIdle() {
-    if (this.#held.size === 0) this.#drop();
+  #lost(session: Session) {
+    if (this.#session !== session) return;
+    this.#close();
+    this.#again();
+  }
+
+  /** Takes the locks again at once: a clone that waits has no other sign of life. */
+  #again() {
+    if (this.#held.size === 0) return;
+    this.#next(() => this.#lockAll()).catch((err) => {
+      this.#kernel.log.warn({ err }, "the locks of the clones under way could not be taken again");
+      setTimeout(() => this.#again(), AGAIN_AFTER_MS).unref();
+    });
   }
 }
 
-const all = new WeakMap<Db, CloneHolds>();
+const all = new WeakMap<Kernel, CloneHolds>();
 
-/** The clones that this process makes on a database. */
-export function cloneHolds(db: Db): CloneHolds {
-  let holds = all.get(db);
+/** The clones that this process makes. */
+export function cloneHolds(kernel: Kernel): CloneHolds {
+  let holds = all.get(kernel);
   if (!holds) {
-    holds = new CloneHolds(db);
-    all.set(db, holds);
+    holds = new CloneHolds(kernel);
+    all.set(kernel, holds);
   }
   return holds;
 }
 
 /** Called first by the transaction that copies. */
 export async function holdWhileCopying(trx: Trx, cloneId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock_shared(${lockOf(cloneId)}), ${KEEPALIVE}`.execute(trx);
+  await sql`select pg_advisory_xact_lock_shared(hashtextextended(${nameOf(cloneId)}, 0)),
+    ${sql.raw(KEEPALIVE)}`.execute(trx);
 }
 
 /** Whether nobody makes this clone any more. If so, nobody can begin to until `trx` ends. */
 export async function takeLostClone(trx: Trx, cloneId: string): Promise<boolean> {
   const { rows } = await sql<{ lost: boolean }>`
-    select pg_try_advisory_xact_lock(${lockOf(cloneId)}) as lost`.execute(trx);
+    select pg_try_advisory_xact_lock(hashtextextended(${nameOf(cloneId)}, 0)) as lost`.execute(trx);
   return rows[0]?.lost ?? false;
 }

@@ -83,6 +83,7 @@ export type {
   ThemeValues,
   WorkspaceType,
 } from "./schema.js";
+export type { Session } from "./session.js";
 export {
   answerRows,
   cutWords,

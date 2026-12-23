@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { startBackground } from "./kernel/execution/background.js";
 import { CloneObjects, endLostClones } from "./kernel/tenancy/clone-end.js";
+import { cloneHolds } from "./kernel/tenancy/clone-holds.js";
 import { MemoryObjectStore } from "./storage.js";
 import { startTestApp, type TestApp } from "./testing.js";
 
@@ -174,10 +175,9 @@ async function halfCopied() {
 /** Ends the connections that hold a clone's lock: the process's own, or the one that copies. */
 async function cutConnections(which: "all" | "session") {
   const { rows } = await sql<{ pid: number }>`
-    select l.pid, pg_terminate_backend(l.pid) from pg_locks l
-    join pg_stat_activity a on a.pid = l.pid
-    where l.locktype = 'advisory' and l.objsubid = 1 and l.mode = 'ShareLock'
-      and l.database = (select oid from pg_database where datname = current_database())
+    select a.pid, pg_terminate_backend(a.pid) from pg_stat_activity a
+    where a.pid in (select l.pid from pg_locks l where l.locktype = 'advisory' and l.objsubid = 1 and l.mode = 'ShareLock'
+      and l.database = (select oid from pg_database where datname = current_database()))
       ${which === "session" ? sql`and a.xact_start is null` : sql``}`.execute(t.db);
   expect(rows.length).toBe(which === "all" ? 2 : 1);
 }
@@ -228,24 +228,47 @@ describe("a clone whose process is there", () => {
     await until("the next", async () => (await cloneOf(next.body.id)).status === "succeeded");
   });
 
-  test("it is left alone when only the process's own session is lost", async () => {
+  test("both are left alone when the process loses its session and makes a new one", async () => {
     const copy = await halfCopied();
-    await cutConnections("session");
-    await withLoop(someTurns);
+    const next = await t.admin.post(`${ws(source)}/clones`, {
+      slug: "copy-waits",
+      name: "Waits",
+      withData: true,
+    });
+    await withLoop(async () => {
+      await cutConnections("session");
+      await someTurns();
+    });
     expect((await cloneOf(copy.id)).status).toBe("running");
+    expect((await cloneOf(next.body.id)).status).toBe("queued");
     copy.go();
     await copy.finished();
     expect((await cloneOf(copy.id)).status).toBe("succeeded");
+    await until("the next", async () => (await cloneOf(next.body.id)).status === "succeeded");
+  });
+
+  test("the reason of a failure is not said of a clone that succeeded after all", async () => {
+    const lost = await cutOff("queued");
+    await withLoop(() =>
+      until("the clone is ended", async () => (await cloneOf(lost.id)).status === "failed"),
+    );
+    // A replica of an earlier version writes this whatever the clone says.
+    await sql`update workspace_clone set status = 'succeeded' where id = ${lost.id}`.execute(t.db);
+    expect(await cloneOf(lost.id)).toMatchObject({ status: "succeeded", error: null });
   });
 
   test("stopped in the middle, it is ended, leaves nothing, and does not finish later", async () => {
     const copy = await halfCopied();
     // The first file, and the list of all three.
     expect(await inStore(copy.workspace)).toHaveLength(2);
+    // The process reaches the database no more, so it cannot take its locks again.
+    const { openSession } = t.kernel;
+    t.kernel.openSession = () => Promise.reject(new Error("no connection"));
     await cutConnections("all");
     await withLoop(() =>
       until("the clone is ended", async () => (await cloneOf(copy.id)).status === "failed"),
     );
+    t.kernel.openSession = openSession;
     expect(await inStore(copy.workspace)).toEqual([]);
     const ended = await cloneOf(copy.id);
     // The process goes on, and finds that its clone has ended.
@@ -290,6 +313,27 @@ describe("a tenant whose tables are in a database of its own", () => {
     own = await startTestApp({ tablesInOwnDatabase: true });
   });
   afterAll(() => own?.stop());
+  /** A clone is ended when it was found lost twice in a row. */
+  const endTwice = async () => {
+    await endLostClones(own.kernel);
+    await endLostClones(own.kernel);
+  };
+  const lostCloneOf = async (at: string, workspace: string) => {
+    const id = newId();
+    await sql`insert into workspace_clone (id, tenant_id, source_workspace_id, workspace_id, status,
+        with_data, safe, created_by_type, created_at)
+      values (${id}, ${at}, ${newId()}, ${workspace}, 'running', true, true, 'member',
+        now() - interval '9 days')`.execute(own.db);
+    return id;
+  };
+  const statusOf = async (id: string) =>
+    (
+      await own.db
+        .selectFrom("workspace_clone")
+        .select(["status", "error"])
+        .where("id", "=", id)
+        .executeTakeFirstOrThrow()
+    ).status;
 
   test("the tables that a cut-off clone left there are dropped, unless the workspace is in use", async () => {
     const at = (await own.admin.post("/tenants", { slug: "own", name: "Own" })).body.id as string;
@@ -326,7 +370,7 @@ describe("a tenant whose tables are in a database of its own", () => {
     };
     const unused = await left(false);
     const used = await left(true);
-    await endLostClones(own.kernel);
+    await endTwice();
     const { rows } = await sql<{ name: string }>`
       select nspname as name from pg_namespace where nspname in (${unused}, ${used})`.execute(
       own.tables,
@@ -335,4 +379,90 @@ describe("a tenant whose tables are in a database of its own", () => {
     const states = await own.db.selectFrom("workspace_clone").select("status").execute();
     expect(states.map((one) => one.status)).toEqual(["failed", "failed"]);
   });
+
+  test.each([
+    ["its wait is over", false],
+    ["its connection ends", true],
+  ])(
+    "tables stay when a drop fails because %s, and the clone ends all the same",
+    async (_, cut) => {
+      const slug = cut ? "cut" : "busy";
+      const at = (await own.admin.post("/tenants", { slug, name: "Busy" })).body.id as string;
+      const workspace = newId();
+      await sql`insert into workspace (id, tenant_id, slug, name, type)
+      values (${workspace}, ${at}, 'busy', 'Busy', 'dev')`.execute(own.db);
+      const table = sql.id(workspaceSchema(workspace), "t_left");
+      await sql`create schema ${sql.id(workspaceSchema(workspace))}`.execute(own.tables);
+      await sql`create table ${table} (id uuid)`.execute(own.tables);
+      const id = await lostCloneOf(at, workspace);
+      // Somebody reads the table for longer than a drop waits.
+      await own.tables.transaction().execute(async (reader) => {
+        await sql`select * from ${table}`.execute(reader);
+        const ended = endTwice();
+        if (cut) {
+          await until("the drop that waits is cut", async () => {
+            const { rows } = await sql`select pg_terminate_backend(pid) from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and query like 'lock table %'`.execute(own.tables);
+            return rows.length > 0;
+          });
+        }
+        await ended;
+      });
+      expect(await statusOf(id)).toBe("failed");
+      expect((await sql`select * from ${table}`.execute(own.tables)).rows).toEqual([]);
+    },
+  );
+
+  test("the rows of a table that somebody deleted are kept", async () => {
+    const at = (await own.admin.post("/tenants", { slug: "kept", name: "Kept" })).body.id as string;
+    const role = await own.db
+      .selectFrom("role")
+      .select("id")
+      .where("name", "=", "tenant_admin")
+      .where("builtin", "=", true)
+      .executeTakeFirstOrThrow();
+    await own.admin.post(`/tenants/${at}/access-grants`, { reason: "Setup", roleId: role.id });
+    const made = await own.admin.post(`/tenants/${at}/workspaces`, {
+      slug: "kept",
+      name: "Kept",
+      type: "dev",
+    });
+    const workspace = made.body.id as string;
+    const root = `/tenants/${at}/workspaces/${workspace}`;
+    const put = await own.admin.put(`${root}/resources/patients`, {
+      kind: "table",
+      schemaVersion: 1,
+      ownership: "ui",
+      body: { columns: { name: { type: "text" } } },
+    });
+    expect(put.status, JSON.stringify(put.body)).toBeLessThan(300);
+    const table = sql.id(workspaceSchema(workspace), "t_patients");
+    await sql`insert into ${table} (id, name) values (${newId()}, 'Ann')`.execute(own.tables);
+    const gone = await own.admin.delete(`${root}/resources/patients`);
+    expect(gone.status, JSON.stringify(gone.body)).toBeLessThan(300);
+
+    const id = await lostCloneOf(at, workspace);
+    await endTwice();
+    expect(await statusOf(id)).toBe("failed");
+    const { rows } = await sql`select name from ${table}`.execute(own.tables);
+    expect(rows).toEqual([{ name: "Ann" }]);
+  });
+});
+
+test("with the smallest pool of connections, requests are answered while a clone is made", async () => {
+  const small = await startTestApp({ maxConnections: 2, storage });
+  try {
+    const holds = cloneHolds(small.kernel);
+    const id = newId();
+    await holds.hold(id);
+    // The transaction that copies has one of the two. The lock has none of them.
+    await small.db.transaction().execute(async (copying) => {
+      await sql`select 1`.execute(copying);
+      expect((await small.admin.get("/tenants")).status).toBe(200);
+    });
+    await holds.release(id);
+  } finally {
+    await small.stop();
+  }
 });

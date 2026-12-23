@@ -509,7 +509,7 @@ export async function runClone(kernel: Kernel, actor: Actor, cloneId: string): P
   } catch (error) {
     kernel.log.error({ err: error, cloneId }, "how a workspace clone ended could not be written");
   } finally {
-    await cloneHolds(kernel.db).release(cloneId);
+    await cloneHolds(kernel).release(cloneId);
   }
 }
 
@@ -541,7 +541,6 @@ async function copyAndRecord(kernel: Kernel, actor: Actor, cloneId: string): Pro
           );
         }
         await sleep(CLONE_TURN_LOOK_MS);
-        await cloneHolds(kernel.db).renew();
       }
     }
     const source = ref(clone.source_workspace_id);

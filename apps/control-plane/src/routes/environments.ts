@@ -68,7 +68,8 @@ const toClone = (row: CloneRow) => ({
   withData: row.with_data,
   safe: row.safe,
   report: row.report,
-  error: row.error,
+  // An older replica can finish a copy that was ended as lost: then the reason is not true.
+  error: row.status === "failed" ? row.error : null,
   createdAt: iso(row.created_at),
   finishedAt: isoOrNull(row.finished_at),
 });
@@ -144,7 +145,7 @@ export function environmentRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
         // Held before anyone can see it, so that the background loop does not take it for lost.
         const cloneId = newId();
-        const holds = cloneHolds(db);
+        const holds = cloneHolds(kernel);
         await holds.hold(cloneId);
         const making = ctx.mutate(async (trx, audit) => {
           const taken = await trx
