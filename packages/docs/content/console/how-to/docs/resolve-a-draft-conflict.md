@@ -31,6 +31,7 @@ The page's draft is the version you saved on top of theirs. Nothing is deployed 
 
 ## If it does not work
 
+- **The banner says that someone else deployed the page, or deleted its draft.** The button is then **Load what is deployed**. The steps are the same. A page that was never deployed has nothing to load: copy your text and make the page again.
 - **The banner comes back when you save.** Someone saved again while you merged. Repeat the steps: **Load their version** loads the newest one.
 - **You pressed Load theirs before copying.** The confirmation said what you typed is replaced by what they saved, and the page does not say how to get it back. Copy first.
 - **Save draft is disabled.** Nothing has changed since the last save, or a save is already under way.

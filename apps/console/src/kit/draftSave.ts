@@ -17,6 +17,39 @@ const answerLost = (error: unknown) =>
   [502, 503, 504].includes(error.status) ||
   error.code === "unreadable_response";
 
+/** A draft as a read or a save gives it. The body and the title are there when the server says them. */
+interface Kept {
+  revision: number;
+  body?: unknown;
+  title?: string | null | undefined;
+}
+
+/** What is deployed, as far as it says whether a deploy was this editor's. */
+export interface Live {
+  body: unknown;
+  title?: string | null;
+}
+
+/** The same JSON, whatever the order of its keys and without the order of fields a deploy notes. */
+function sameBody(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = (of: object) =>
+    Object.entries(of).flatMap(([key, value]) =>
+      key === "x-order" || value === undefined ? [] : [key],
+    );
+  const mine = keys(a);
+  return (
+    mine.length === keys(b).length &&
+    mine.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        sameBody((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+    )
+  );
+}
+
 /**
  * One way for an editor to save a draft. The editor keeps its own state for what is on the
  * screen and tells this hook each time it changes (`edit`); the hook sends a snapshot of the
@@ -35,6 +68,9 @@ const answerLost = (error: unknown) =>
  * - A save the server refuses because someone else saved the draft first is not tried again and
  *   not reported to `failed`: `clashed` is true, for the editor to show `DraftClash`, until the
  *   editor loads their version (`reset`).
+ * - One case of that is not someone else: a deploy of this editor whose answer was lost, and that
+ *   went through after the editor had looked (#1265). Then what is deployed is what this editor
+ *   saved, and the save is made again as a new draft.
  */
 export function useDraftSave<T, A extends { revision: number }>(options: {
   /** Sends one snapshot. A refusal is thrown. */
@@ -53,9 +89,18 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
   const held = useRef<Promise<boolean>>(undefined);
   /** Set while it is not known whether a deploy went through: how to read it, and whom to tell. */
   const unsure = useRef<{
-    read: () => Promise<{ revision: number } | undefined>;
+    read: () => Promise<Kept | undefined>;
+    live: () => Promise<Live | undefined>;
     found: (deployed: boolean) => void;
     asking?: Promise<boolean>;
+  }>(undefined);
+  /** A deploy whose answer was lost with the draft still there: it can go through later. */
+  const late = useRef<{
+    read: () => Promise<Kept | undefined>;
+    live: () => Promise<Live | undefined>;
+    found: (deployed: boolean) => void;
+    /** The draft as the server had it last from this editor. */
+    kept: Kept;
   }>(undefined);
   const clash = useRef(false);
   const [dirty, setDirty] = useState(false);
@@ -81,6 +126,7 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
     saved.current = version.current;
     revision.current = at;
     unsure.current = undefined;
+    late.current = undefined;
     setShown(revision.current);
     setDirty(false);
     clash.current = false;
@@ -98,8 +144,45 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
   /** The draft was deployed: it is gone, and the next save makes a new one. */
   const forget = useCallback(() => {
     revision.current = undefined;
+    late.current = undefined;
     setShown(undefined);
   }, []);
+
+  /** The deploy's answer was lost, and this is the draft all the same: it can still go through. */
+  const mayStillDeploy = useCallback(
+    (asked: Omit<NonNullable<typeof late.current>, "kept">, now: Kept) => {
+      if (now.revision === revision.current)
+        late.current = { read: asked.read, live: asked.live, found: asked.found, kept: now };
+    },
+    [],
+  );
+
+  /**
+   * The draft is not the one this editor holds: whether its own deploy, whose answer was lost, took
+   * it. It did when there is no draft and what is deployed is what this editor saved last. Throws
+   * `DeployUnknown` when that cannot be read now.
+   */
+  const wentThrough = useCallback(async (): Promise<boolean> => {
+    const open = late.current;
+    if (!open) return false;
+    try {
+      const there = await open.read();
+      const live = there ? undefined : await open.live();
+      if (late.current !== open) return false;
+      late.current = undefined;
+      const { kept } = open;
+      // A draft that says no title leaves the one the resource has.
+      const titled = kept.title == null || (kept.title || null) === (live?.title || null);
+      if (!live || !titled || !sameBody(live.body, kept.body)) return false;
+    } catch (error) {
+      // Not theirs to read: it is not known to be theirs.
+      if (!answerLost(error)) return false;
+      throw new DeployUnknown();
+    }
+    forget();
+    open.found(true);
+    return true;
+  }, [forget]);
 
   /** Whether it is known what became of the last deploy, read now if it is not. */
   const findOut = useCallback(async (): Promise<boolean> => {
@@ -110,7 +193,8 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
         // A version loaded meanwhile answers it as well.
         if (unsure.current !== open) return true;
         unsure.current = undefined;
-        if (!now) forget();
+        if (now) mayStillDeploy(open, now);
+        else forget();
         open.found(!now);
         return true;
       },
@@ -120,7 +204,7 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
       },
     );
     return open.asking;
-  }, [forget]);
+  }, [forget, mayStillDeploy]);
 
   /**
    * Saves what is there now, and what is typed during the save after it. Resolves to whether
@@ -153,12 +237,25 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
             try {
               answer = await hooks.current.send(sent, revision.current);
             } catch (error) {
+              let said = error;
               if (isDraftClash(error)) {
-                clash.current = true;
-                setClashed(true);
-              } else hooks.current.failed?.(error);
+                try {
+                  if (await wentThrough()) {
+                    // The same again, as a new draft over what this editor deployed.
+                    first = true;
+                    continue;
+                  }
+                  clash.current = true;
+                  setClashed(true);
+                  return false;
+                } catch (unknown) {
+                  said = unknown;
+                }
+              }
+              hooks.current.failed?.(said);
               return false;
             }
+            if (late.current) late.current.kept = answer;
             if (revision.current === undefined || answer.revision >= revision.current) {
               revision.current = answer.revision;
               setShown(answer.revision);
@@ -179,7 +276,7 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
       flight.current = run();
       return flight.current;
     },
-    [findOut],
+    [findOut, wentThrough],
   );
 
   /**
@@ -192,18 +289,22 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
    *
    * When the answer of the deploy is lost, the draft is read once more. Gone, it was deployed, and
    * this resolves to `"deployed"`. If that read fails too, this throws `DeployUnknown`, and `found`
-   * is told the outcome when `checkAgain`, or the next save, has read it.
+   * is told the outcome when `checkAgain`, or the next save, has read it. If the draft is still
+   * there, the deploy can go through later: `live`, which gives what is deployed, then tells whether
+   * it was this one (`wentThrough`).
    */
   const deploying = useCallback(
     async <R, C = never>({
       check,
       read,
+      live,
       deploy,
       found,
     }: {
       /** What is asked before the deploy. An answer is a refusal: it is returned, and nothing is deployed. */
       check?: () => Promise<C | undefined>;
-      read: () => Promise<{ revision: number } | undefined>;
+      read: () => Promise<Kept | undefined>;
+      live: () => Promise<Live | undefined>;
       deploy: () => Promise<R>;
       found: (deployed: boolean) => void;
     }): Promise<R | C | "deployed" | undefined> => {
@@ -225,6 +326,10 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
         }
         const refused = await check?.();
         if ((await read())?.revision !== revision.current) {
+          if (await wentThrough()) {
+            gone = true;
+            return undefined;
+          }
           clash.current = true;
           setClashed(true);
           return undefined;
@@ -236,14 +341,17 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
         } catch (error) {
           // With no draft of its own among what is deployed, a draft that is not there says nothing.
           if (revision.current === undefined || !answerLost(error)) throw error;
-          let now: { revision: number } | undefined;
+          let now: Kept | undefined;
           try {
             now = await read();
           } catch {
-            unsure.current = { read, found };
+            unsure.current = { read, live, found };
             throw new DeployUnknown();
           }
-          if (now) throw error;
+          if (now) {
+            mayStillDeploy({ read, live, found }, now);
+            throw error;
+          }
           done = "deployed";
         }
         gone = true;
@@ -254,7 +362,7 @@ export function useDraftSave<T, A extends { revision: number }>(options: {
         release(gone);
       }
     },
-    [findOut, forget],
+    [findOut, forget, mayStillDeploy, wentThrough],
   );
 
   /** Reads again whether the deploy went through, and saves what waited for it. */

@@ -58,4 +58,5 @@ The **Deploy to dev** step lists the new version with your message. If the works
 - **"Check these. The deploy still works."** This is a warning about something else, such as a folder's page that still says its icon. Each line says what the deploy found.
 - **Deploy is disabled.** The deploy would be refused. The panel says why. With no drafts at all the step says "Nothing waiting to be deployed".
 - **"Someone else saved this draft after you opened it."** Reload the editor and make the change again.
+- **"Someone else deployed this flow after you opened it."** The draft that you changed is live now, so it is not a draft any more. Press **Copy what I wrote** if you want to keep your changes. Then press **Load what is deployed** and make the change again. The editor also says it when someone deleted the draft.
 - **Saving a script, connector or trigger source is refused: "Writing code in the console is turned off for this tenant."** Someone who may change the tenant turns it on under **Repository**.

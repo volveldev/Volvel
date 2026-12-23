@@ -460,16 +460,25 @@ function SavedQueries({
               header: "Query",
               cell: (one) => (
                 <span className="flex min-w-0 flex-col" title={one.path}>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FileText aria-hidden="true" size={14} className="shrink-0 text-ink-subtle" />
-                    <span className={`min-w-0 truncate ${one.title ? "" : "font-mono text-code"}`}>
-                      {one.title ?? nameOf(one.path)}
-                    </span>
-                    {one.draft ? (
-                      <span className="shrink-0">
-                        <DraftMark draft={one.draft} />
+                  <span className="flex min-w-0 items-start gap-1.5">
+                    <FileText
+                      aria-hidden="true"
+                      size={14}
+                      className="mt-0.5 shrink-0 text-ink-subtle"
+                    />
+                    {/* Beside a name that leaves it no room, the mark goes under it: the name is what is looked for. */}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
+                      <span
+                        className={`max-w-full truncate ${one.title ? "" : "font-mono text-code"}`}
+                      >
+                        {one.title ?? nameOf(one.path)}
                       </span>
-                    ) : null}
+                      {one.draft ? (
+                        <span className="shrink-0">
+                          <DraftMark draft={one.draft} />
+                        </span>
+                      ) : null}
+                    </span>
                   </span>
                   {/* A title says its path under it, and a rename what it was. */}
                   {one.renamedFrom || one.title ? (

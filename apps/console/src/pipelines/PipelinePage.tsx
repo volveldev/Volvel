@@ -70,21 +70,9 @@ import { useTitleObject } from "../kit/title.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { LivesIn } from "../screens/Pipelines.tsx";
 import { RunsWorkbench } from "../screens/Runs.tsx";
-import { useStreamConnected } from "../stream.ts";
 import { BackfillSheet } from "./Backfill.tsx";
-import { useDraftBodies } from "./draftBodies.ts";
 import { FindingNotice, SourceNotSetUp } from "./ExtractEditor.tsx";
-import {
-  buildPipeline,
-  factsOf,
-  listFactsOf,
-  type ModelGraphAnswer,
-  type ModelResource,
-  type ModelStatusList,
-  type Pipeline,
-  type PipelineNode,
-  type TableAnswer,
-} from "./graph.ts";
+import { listFactsOf, type Pipeline, type PipelineNode } from "./graph.ts";
 import { impactOf } from "./impact.tsx";
 import { doesWords, ModelCard, modelStartWords } from "./ModelCard.tsx";
 import { RunMenu } from "./ModelRun.tsx";
@@ -101,6 +89,7 @@ import {
   storedWords,
   testsLine,
 } from "./pipelinePage.ts";
+import { usePipelineReads } from "./pipelineReads.ts";
 import {
   type ListGraph,
   type ModelResource as ListResource,
@@ -187,55 +176,20 @@ export function PipelinePage({
     pipeline: boolean;
   }>();
 
-  const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
-  const drafted = useLoad<ModelGraphAnswer>(editable ? `${root}/models/graph?drafts=true` : null);
-  const resources = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
-  const tables = useLoad<{ items: TableAnswer[] }>(
-    `${root}/tables${editable ? "?drafts=true" : ""}`,
-  );
+  const { deployed, drafted, resources, runner, unknown, pipeline, error, reload } =
+    usePipelineReads(root, editable);
   const readers = useReferences(root, "table");
-  const streaming = useStreamConnected();
-  const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
-    every: streaming ? undefined : 10_000,
-  });
   // The pipeline's runs: how many there are for the tab, and the last one for the facts line.
   const runs = useLoad<{
     items: { id: string; startedAt: string | null; finishedAt: string | null; state: string }[];
     stateCounts?: Record<string, number>;
   }>(`${root}/activity?${new URLSearchParams({ kind: "model", folder: path, limit: "5" })}`);
-  const unknown = Boolean(runner.error) && !runner.data;
   const may = useMay(root, "resource:write", "model_run:write", "trigger:write");
   const writable = editable && may("resource:write");
   const mayRun = may("model_run:write");
   const mayPause = may("trigger:write");
-  const draftBodies = useDraftBodies(
-    root,
-    editable ? (drafted.data?.models.filter((one) => one.draft).map((one) => one.path) ?? []) : [],
-  );
-  const facts = useMemo(() => factsOf(runner.data), [runner.data]);
   const graphAnswer = editable ? drafted.data : deployed.data;
 
-  const pipeline = useMemo<Pipeline | undefined>(() => {
-    if (!deployed.data || (editable && !drafted.data)) return undefined;
-    return buildPipeline({
-      deployed: deployed.data,
-      drafted: editable ? drafted.data : undefined,
-      resources: resources.data?.items ?? [],
-      draftBodies,
-      tables: tables.data?.items ?? [],
-      facts,
-      factsKnown: !unknown,
-    });
-  }, [
-    deployed.data,
-    drafted.data,
-    editable,
-    resources.data,
-    tables.data,
-    draftBodies,
-    facts,
-    unknown,
-  ]);
   // The list's row for this pipeline (#675): its status, what starts it, where it lives, its
   // pause. The page and the list say the same of it (POLISH-002).
   const row = useMemo(() => {
@@ -365,7 +319,6 @@ export function PipelinePage({
     }
   };
 
-  const error = deployed.error ?? drafted.error ?? resources.error;
   const loading = !error && (!pipeline || !resources.data);
   // A pipeline is its models and its file: with neither, there is no pipeline of this name.
   const missing = !loading && !error && models.length === 0 && !file;
@@ -458,15 +411,7 @@ export function PipelinePage({
   if (error)
     return (
       <Shell header={header}>
-        <ErrorState
-          error={error}
-          what="the pipeline"
-          onRetry={() => {
-            deployed.reload();
-            drafted.reload();
-            resources.reload();
-          }}
-        />
+        <ErrorState error={error} what="the pipeline" onRetry={reload} />
       </Shell>
     );
   if (loading || !pipeline)

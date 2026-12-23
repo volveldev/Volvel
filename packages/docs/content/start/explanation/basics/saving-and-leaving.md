@@ -12,7 +12,7 @@ The editors for scripts, flows, apps and dashboards keep a :term[draft]{id=draft
 
 A draft is saved in the console and is not live. It takes effect when it is deployed, as part of a version. The overview counts drafts that have not been deployed, and the header offers **Review** for them. See [Dev and production workspaces](dev-and-production).
 
-Where two people edit the same flow, the editor says "Not saved: someone else saved this flow" rather than overwriting theirs.
+Where two people edit the same flow, the editor says "Not saved: someone else changed this flow" rather than overwriting theirs.
 
 ## Changes that wait for you to say so
 
