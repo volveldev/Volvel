@@ -12,7 +12,7 @@ import {
   testsNote,
   useTestsTab,
 } from "./ModelTests.tsx";
-import { type ModelTest, testText } from "./model.ts";
+import { type ModelIssue, type ModelTest, testText } from "./model.ts";
 import {
   oneRowColumns,
   pointedColumn,
@@ -252,12 +252,14 @@ function Tab({
   deployed,
   last,
   readOnly = false,
+  problems = [],
   onSet,
 }: {
   initial: ModelTest[];
   deployed?: ModelTest[];
   last?: LastTests;
   readOnly?: boolean;
+  problems?: ModelIssue[];
   onSet?: (next: ModelTest[]) => void;
 }) {
   const [tests, setTests] = useState(initial);
@@ -280,7 +282,7 @@ function Tab({
     windowed: false,
     tryOn: { root, path: "revenue/daily_by_clinic", sql: "select day, clinic from invoices" },
     mayTry: true,
-    problems: [],
+    problems,
     last,
     reading: false,
     sample: {
@@ -330,6 +332,18 @@ describe("the Tests tab", () => {
     expect(rows[0]?.textContent).toContain("also on the Columns tab");
     expect(rows[1]?.textContent).not.toContain("also on the Columns tab");
     expect(screen.getByTestId("note").textContent).toBe("3 pass");
+  });
+
+  test("a test whose type is wrong says so in its row", () => {
+    const sentence = 'must be one of "not_null", "unique"';
+    const message = `/body/tests/1/type ${sentence}`;
+    const problem = { path: "a (model)", message, field: "/body/tests/1/type", sentence };
+    show(<Tab initial={[notNull, uniqueKey]} problems={[problem]} />);
+    const rows = within(screen.getByRole("list", { name: "The model's tests" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows[0]?.textContent).not.toContain(sentence);
+    expect(rows[1]?.textContent).toContain(sentence);
   });
 
   test("a failed test says how many rows broke it, and shows them", () => {

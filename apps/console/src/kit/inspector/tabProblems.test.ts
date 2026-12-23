@@ -1,4 +1,4 @@
-import type { PageWidget } from "@volvel/manifest";
+import type { Page, PageWidget } from "@volvel/manifest";
 import { chart, table } from "@volvel/widgets-core";
 import { expect, test } from "vitest";
 import type { Catalog } from "./model.ts";
@@ -115,6 +115,20 @@ test("what the server refused is put on the tab its place is fixed in", () => {
   const widget: PageWidget = { id: "t", type: "core/table", at };
   const found = tabProblems({ widget, definition: table, catalog, refusals: refused });
   expect(found.map((one) => one.tab)).toEqual(["actions", "display"]);
+});
+
+test("a step that does nothing Volvel knows is said on the Actions tab, though no field is named do", () => {
+  const widget: PageWidget = { id: "t", type: "core/table", at };
+  const pages: Page[] = [{ id: "home", title: "Home", widgets: [widget] }];
+  const refused = refusalsFor(
+    [{ path: "/body/pages/0/widgets/0/on/click/steps/0/do", message: 'must be one of "open"' }],
+    pages,
+    "home",
+    "t",
+  );
+  const found = tabProblems({ widget, definition: table, catalog, refusals: refused });
+  expect(found.map((one) => one.tab)).toEqual(["actions"]);
+  expect(found[0]?.text).toContain("not one of the choices");
 });
 
 test("an action that starts a flow or script without what it needs says so before publishing", () => {

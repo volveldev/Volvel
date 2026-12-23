@@ -72,14 +72,35 @@ function messageOf(error: ErrorObject): string {
   return `${error.message ?? "is invalid"}${extra}`;
 }
 
+/** The most shapes a refusal names: a flow has more kinds of step than an enum's refusal names. */
+const SHAPES_NAMED = 30;
+
+/** The field that names the shape of a value that is one of several: `type`, for a step of a flow. */
+function discriminatorOf(branches: unknown): { field: string; names: string[] } | undefined {
+  if (!Array.isArray(branches)) return undefined;
+  type Shape = { properties?: Record<string, { const?: unknown }>; required?: string[] } | null;
+  const constOf = (shape: Shape, field: string) =>
+    shape?.required?.includes(field) ? shape.properties?.[field]?.const : undefined;
+  const [first] = branches as Shape[];
+  for (const field of Object.keys(first?.properties ?? {})) {
+    const names = branches.map((branch) => constOf(branch, field));
+    if (!names.every((name): name is string => typeof name === "string")) continue;
+    const different = [...new Set(names)];
+    return different.length <= SHAPES_NAMED ? { field, names: different } : undefined;
+  }
+  return undefined;
+}
+
 /**
  * A value that must be one of several shapes (a step of a flow, by its `type`) is refused with
  * the faults of every shape it is not. Only the shape its discriminator names is what a person
  * can mend: the errors of a branch that fails on a `const` (the `type` itself) are dropped, with
- * the "must match exactly one schema" that sums them up. When no branch is named, all stay.
+ * the "must match exactly one schema" that sums them up. When no branch is named, the one fault is
+ * the discriminator: its choices are said. A value whose shapes have none keeps every fault.
  */
-function ofTheNamedShape(errors: ErrorObject[]): ErrorObject[] {
+function ofTheNamedShape(errors: ErrorObject[]): ManifestIssue[] {
   const drop = new Set<ErrorObject>();
+  const said = new Map<ErrorObject, ManifestIssue>();
   for (const sum of errors) {
     if (sum.keyword !== "oneOf" && sum.keyword !== "anyOf") continue;
     const open = `${sum.schemaPath}/`;
@@ -93,6 +114,24 @@ function ofTheNamedShape(errors: ErrorObject[]): ErrorObject[] {
       const branch = error.schemaPath.slice(open.length).split("/")[0] as string;
       branches.set(branch, [...(branches.get(branch) ?? []), error]);
     }
+    // With `verbose`, an error holds the shapes and the value.
+    const { schema, data } = sum as { schema?: unknown; data?: unknown };
+    const by = discriminatorOf(schema);
+    if (by) {
+      const isObject = typeof data === "object" && data !== null && !Array.isArray(data);
+      const name = isObject ? (data as Record<string, unknown>)[by.field] : undefined;
+      if (!isObject || !by.names.includes(name as string)) {
+        const choices = by.names.map((one) => `"${one}"`).join(", ");
+        said.set(sum, {
+          path: isObject ? `${sum.instancePath}/${by.field}` : sum.instancePath,
+          message: !isObject
+            ? `must be object, with a ${by.field} that is one of ${choices}`
+            : `${name === undefined ? "is missing: it " : ""}must be one of ${choices}`,
+        });
+        for (const group of branches.values()) for (const error of group) drop.add(error);
+        continue;
+      }
+    }
     const wrong = [...branches.values()].filter((group) =>
       group.some((error) => error.keyword === "const"),
     );
@@ -100,13 +139,15 @@ function ofTheNamedShape(errors: ErrorObject[]): ErrorObject[] {
     drop.add(sum);
     for (const group of wrong) for (const error of group) drop.add(error);
   }
-  return errors.filter((error) => !drop.has(error));
+  return errors
+    .filter((error) => !drop.has(error))
+    .map((error) => said.get(error) ?? { path: error.instancePath, message: messageOf(error) });
 }
 
 function toIssues(errors: ErrorObject[] | null | undefined, prefix = ""): ManifestIssue[] {
-  return ofTheNamedShape(errors ?? []).map((error) => ({
-    path: `${prefix}${error.instancePath}` || "/",
-    message: messageOf(error),
+  return ofTheNamedShape(errors ?? []).map(({ path, message }) => ({
+    path: `${prefix}${path}` || "/",
+    message,
   }));
 }
 

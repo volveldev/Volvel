@@ -279,12 +279,12 @@ body:
 | `icon` | An icon's name: lowercase letters, digits, `-` and `_`, such as `package`. |
 | `order` | The names in the folder, in the order to show them: a sub-folder by its name, and anything else by the last part of its path. It does not change the order of a run. |
 
-Any other key is refused: `revenue/folder (folder): /body must NOT have additional properties (schedule)`. A folder with no `folder.yaml` is a pipeline still, with no title and no description. These files are refused by `volvel build` and by the deploy:
+Any other key is refused: `platform/revenue/folder.yaml: revenue/folder (folder): /body must NOT have additional properties (schedule)`. A folder with no `folder.yaml` is a pipeline still, with no title and no description. These files are refused by `volvel build` and by the deploy:
 
 - A `folder.yaml` in a folder with nothing else in it: `lab has a folder.yaml and nothing in it. Add something to the folder, or remove the file.` A folder of models in it counts.
 - A `folder.yaml` at the top of the folder of resources: `platform/folder.yaml: the top of a folder of resources is not a folder, so it has no folder.yaml. Keep it in the folder it names, as <folder>/folder.yaml.`
 - A file named as other kinds are, `platform/revenue.folder.yaml`: `platform/revenue.folder.yaml: a folder's file is platform/revenue/folder.yaml, in the folder it names.`
-- Another resource whose path ends in `folder`: `reports/folder (query): reports/folder is the path of a folder's file. Give the query another name.`
+- Another resource whose path ends in `folder`: `platform/reports/folder.query.yaml: reports/folder (query): reports/folder is the path of a folder's file. Give the query another name.`
 
 The folder file's path is `<folder>/folder`, so a folder and a resource at the folder's own path do not clash. Fernhill's data source `lab` and its folder `lab/`, with `lab/folder.yaml`, are both there.
 

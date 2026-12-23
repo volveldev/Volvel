@@ -558,6 +558,16 @@ describe("resources managed in the console, as files in the repository", () => {
     );
   });
 
+  test("a model whose test is not one is refused by its file, its field and what it may be", async () => {
+    const said = await failing({
+      "platform/sales/daily.model.yaml":
+        "schemaVersion: 1\nbody:\n  sql: |\n    select 1 as total\n  tests:\n    - not_null: [total]\n",
+    });
+    expect(said).toEqual([
+      'platform/sales/daily.model.yaml: sales/daily (model): /body/tests/0/type is missing: it must be one of "not_null", "unique", "accepted_values", "references", "sql"',
+    ]);
+  });
+
   test("they are built into the same bundle, marked console-managed, and run beside the code", async () => {
     const dir = await withFiles({
       "platform/orders/hello.script.yaml": yaml,
@@ -735,7 +745,9 @@ describe("models", () => {
           "platform/sales/folder.yaml": `${folder}  schedule: daily\n`,
         })
       ).problems,
-    ).toEqual(["sales/folder (folder): /body must NOT have additional properties (schedule)"]);
+    ).toEqual([
+      "platform/sales/folder.yaml: sales/folder (folder): /body must NOT have additional properties (schedule)",
+    ]);
     // Named as other kinds are: refused, naming the file it is to be.
     expect((await build({ "platform/sales.folder.yaml": folder })).problems).toEqual([
       "platform/sales.folder.yaml: a folder's file is platform/sales/folder.yaml, in the folder it names.",
@@ -749,7 +761,7 @@ describe("models", () => {
         })
       ).problems,
     ).toEqual([
-      "sales/folder (model): sales/folder is the path of a folder's file. Give the model another name.",
+      "platform/sales/folder.model.yaml: sales/folder (model): sales/folder is the path of a folder's file. Give the model another name.",
     ]);
   });
 
@@ -1167,7 +1179,7 @@ describe("a repository with documentation", () => {
     await rm(join(directory, "platform/docs/handbook/Bad Name.md"));
     await expect(buildRepository({ directory })).rejects.toMatchObject({
       problems: [
-        'handbook/index (doc): line 5: The link to "missing" leads nowhere: there is no page at missing.',
+        'platform/docs/handbook/index.md: handbook/index (doc): line 5: The link to "missing" leads nowhere: there is no page at missing.',
         expect.stringContaining(
           'handbook/index (doc): line 7: There is no component named "nope".',
         ),

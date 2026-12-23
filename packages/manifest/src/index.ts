@@ -55,6 +55,7 @@ export {
   checkBundleAssets,
   checkBundleManifests,
   docsPictureType,
+  fitsItsKind,
   keyMissing,
   PLATFORM_EVENT_PREFIX,
   PLATFORM_EVENTS,
