@@ -1,6 +1,6 @@
 import { Button } from "@volvel/ui";
 import { countText } from "@volvel/widgets";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NavigateTo } from "./actions.tsx";
 
 /**
@@ -342,6 +342,9 @@ export function useAddress(base: string) {
  * "2 of 236", with Previous and Next: a sheet opened from a list steps through it. The count is the
  * real total when the server said it; when only the loaded rows are known and there are more it
  * says so ("2 of 100 or more"); Next past the loaded rows reads the next ones.
+ *
+ * A button that turns off under the focus hands it to the other one, or to the sheet's heading when
+ * both are off. While the next rows are read, Next is only inactive, and keeps the focus.
  */
 export function Stepper({
   stepping,
@@ -350,12 +353,41 @@ export function Stepper({
   stepping: Stepping;
   onStep(by: "previous" | "next"): void | Promise<void>;
 }) {
+  const previousOff = stepping.previous === undefined;
+  const nextOff = !stepping.hasNext;
+  const nav = useRef<HTMLElement>(null);
+  // The button that has the focus. Browsers differ in when a button that turns off loses it.
+  const focused = useRef<HTMLButtonElement>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a button turns on or off
+  useLayoutEffect(() => {
+    if (!focused.current?.disabled) return;
+    focused.current = undefined;
+    const other = nav.current?.querySelector<HTMLElement>("button:not(:disabled)");
+    if (other) {
+      other.focus();
+      return;
+    }
+    const heading = nav.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>("h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  }, [previousOff, nextOff]);
   return (
-    <nav aria-label="Rows" className="mr-auto flex items-center gap-2">
+    <nav
+      ref={nav}
+      aria-label="Rows"
+      className="mr-auto flex items-center gap-2"
+      onFocus={(event) => {
+        if (event.target instanceof HTMLButtonElement) focused.current = event.target;
+      }}
+      onBlur={(event) => {
+        if (!(event.target as HTMLButtonElement).disabled) focused.current = undefined;
+      }}
+    >
       <Button
         size="small"
         variant="quiet"
-        disabled={stepping.previous === undefined}
+        disabled={previousOff}
         onClick={() => onStep("previous")}
       >
         Previous
@@ -367,7 +399,8 @@ export function Stepper({
       <Button
         size="small"
         variant="quiet"
-        disabled={!stepping.hasNext || stepping.loading === true}
+        disabled={nextOff}
+        aria-disabled={stepping.loading === true}
         onClick={() => void onStep("next")}
       >
         Next

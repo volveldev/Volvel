@@ -88,6 +88,87 @@ const back = async () => {
   });
 };
 
+describe("the focus on Previous and Next", () => {
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const press = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(button(name));
+      await Promise.resolve();
+    });
+  };
+  const openAt = async (record: string, among: string[], amongMore?: () => Promise<string[]>) => {
+    render(<Host />);
+    await go({
+      page: "invoice",
+      record,
+      as: "sheet",
+      among,
+      ...(amongMore ? { amongMore } : {}),
+    });
+  };
+
+  test("goes to the other one when one turns off", async () => {
+    await openAt("b", ["a", "b", "c"]);
+    button("Next").focus();
+    await press("Next");
+    expect(button("Next").disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Previous"));
+    await press("Previous");
+    expect(document.activeElement).toBe(button("Previous"));
+    await press("Previous");
+    expect(button("Previous").disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Next"));
+  });
+
+  test("stays on Next while the next rows are read, and a second press does nothing", async () => {
+    let answer: (ids: string[]) => void = () => undefined;
+    let reads = 0;
+    await openAt("b", ["a", "b"], () => {
+      reads += 1;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    button("Next").focus();
+    await press("Next");
+    expect(button("Next").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Next").disabled).toBe(false);
+    await press("Next");
+    expect(reads).toBe(1);
+    await act(async () => answer(["c"]));
+    expect(screen.getByText("3 of 3 or more")).toBeTruthy();
+    expect(document.activeElement).toBe(button("Next"));
+    expect(button("Next").getAttribute("aria-disabled")).toBeNull();
+    // Nothing more after all.
+    await press("Next");
+    await act(async () => answer([]));
+    expect(button("Next").disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Previous"));
+  });
+
+  test("goes to the heading of the sheet when both turn off", () => {
+    const place = { at: 1, total: 1, partial: true, previous: undefined, next: undefined };
+    const drawn = (hasNext: boolean) => (
+      <div role="dialog" aria-label="Invoice">
+        <h2>Invoice</h2>
+        <Stepper stepping={{ ...place, hasNext }} onStep={() => undefined} />
+      </div>
+    );
+    const { rerender } = render(drawn(true));
+    button("Next").focus();
+    rerender(drawn(false));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Invoice" }));
+  });
+
+  test("is left where it is when it is on neither", async () => {
+    await openAt("b", ["a", "b", "c"]);
+    button("Next").focus();
+    button("Next").blur();
+    await press("Next");
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe("moving through the app", () => {
   test("a sheet opens over the page in the address, and Back closes it", async () => {
     render(<Host />);
