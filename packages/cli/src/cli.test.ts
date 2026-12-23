@@ -237,13 +237,17 @@ test("a pull puts each file where this repository reads it back, or writes nothi
   });
   const both = await pull("", [x, x], ["docs/x/folder", "x/folder"]);
   expect(both).toMatchObject({ code: 1, held: [] });
-  expect(both.err).toContain("one file for two resources: platform/docs/x/folder.yaml.");
+  expect(both.err).toContain(
+    "two folders the same file: docs/x and x (platform/docs/x/folder.yaml). Rename one of the two folders in the console, or upgrade the instance.",
+  );
 
   // A file that has no place is named, and none is written.
   const lost = await pull("ignore: [platform/inventory]\n", [page, limit]);
   expect(lost).toMatchObject({ code: 1, held: [] });
   expect(lost.err).toContain("Nothing was written.");
-  expect(lost.err).toContain("platform/inventory/limit.variable.yaml");
+  expect(lost.err).toContain(
+    "platform/inventory/limit.variable.yaml. The list ignore: in volvel.yaml names platform/inventory. Take it out of that list, or move its resources to another folder in the console. Then run pull again.",
+  );
 
   // A long list never goes in the address, where an instance takes 2,000 characters.
   const many = (name: string) =>

@@ -32,8 +32,8 @@
   still on the branch. Take its folder out of `ignore:` in `volvel.yaml`, or move the file out of the
   folder named `build`, `dist` or `node_modules`. Then pull again.
 - **`volvel pull` checks every file before it writes.** It puts each file where your `volvel.yaml` has
-  it read back, also with an older instance. If a file has no such place, the pull writes nothing and
-  names the file. Before, a later deploy could delete what the file held.
+  it read back, also with an older instance. If a file has no such place, the pull writes nothing. It
+  names the file, and says what to change in `volvel.yaml`. Before, a later deploy could delete what the file held.
 - **A list in `volvel.yaml` holds at most 1,000 folders.** This applies to `roots`, `docs` and
   `ignore`. If you have more, name a folder that holds several of them.
 - **A field named `__proto__` is no longer lost when a resource file is written.**

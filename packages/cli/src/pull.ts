@@ -10,9 +10,13 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  docsRoots,
+  firstOf,
+  howToRead,
   isFolderResourceFile,
   ontoWritten,
   RESOURCE_FOLDER,
+  type RepositoryConfig,
   resourceOfFile,
   sameResourceFile,
 } from "@volvel/manifest";
@@ -297,22 +301,26 @@ export async function pullInto(
 /** The most text of roots an instance takes in the address. */
 const MOST_ROOTS = 2000;
 
-/** The first five of the files, and how many more there are. */
-const someOf = (files: readonly string[]) =>
-  files.length > 5
-    ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`
-    : files.join(", ");
-
 /** Why a pull writes nothing, when a file would not be read back as its resource (#1113). */
-function refusePlaces({ lost, twice }: { lost: string[]; twice: string[] }, folder: string): void {
+function refusePlaces(
+  { lost, twice }: { lost: string[]; twice: string[] },
+  config: RepositoryConfig,
+  folder: string,
+): void {
   if (twice.length > 0) {
+    // Only an instance before 0.15.0 does this: `docs/x` had the file of the folder of pages `x`.
+    const pairs = twice.map((file) => {
+      const pages = resourceOfFile(file).replace(/\/folder$/, "");
+      return `docs/${pages} and ${pages} (${folder}/${file})`;
+    });
     throw new CliError(
-      `Nothing was written. The instance gave one file for two resources: ${someOf(twice.map((file) => `${folder}/${file}`))}. Upgrade the instance to the version of this CLI, or rename one of the two folders in the console. Then run pull again.`,
+      `Nothing was written. This instance is older than 0.15.0, and gave two folders the same file: ${firstOf(pairs)}. Rename one of the two folders in the console, or upgrade the instance. Then run pull again.`,
     );
   }
   if (lost.length > 0) {
+    const places = { ...config, folder, docs: docsRoots(config, folder) };
     throw new CliError(
-      `Nothing was written. Volvel would not read these files back, and a later deploy would delete what they hold: ${someOf(lost)}. Change roots, docs, ignore or resources in volvel.yaml, so that Volvel reads the folder of each file. Then run pull again.`,
+      `Nothing was written. Volvel would not read these files back, and a later deploy would delete what they hold: ${firstOf(lost)}. ${howToRead(lost, places)} Then run pull again.`,
     );
   }
 }
@@ -369,7 +377,7 @@ export async function pull(args: string[], io: Io): Promise<number> {
     config,
     resources,
   );
-  refusePlaces(placed, resources);
+  refusePlaces(placed, config, resources);
   const { files, elsewhere } = placed;
   const folder = join(directory, resources);
   // From the repository's root: a file in the folder, or one kept anywhere, written `/so`.

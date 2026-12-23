@@ -1625,7 +1625,7 @@ describe("safety", () => {
       suspected: ["build/deploy"],
       unread: true,
     });
-    expect(asked.problem).toContain("rename the folder in the console and push");
+    expect(asked.problem).toContain("Rename the folder in the console. Then pull again.");
     expect(asked.problem).not.toContain("volvel.yaml");
     const renamed = await alice.put(`${ws()}/drafts/build/deploy`, {
       kind: "variable",
@@ -1635,6 +1635,8 @@ describe("safety", () => {
     });
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
     expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    const after = (await alice.post(`${ws()}/git/pull`, {})).body;
+    expect(["done", "nothing"], JSON.stringify(after)).toContain(after.status);
     const again = (await alice.post(`${ws()}/git/push`, {})).body;
     expect(again.status, JSON.stringify(again)).toBe("done");
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("nothing");
@@ -1810,7 +1812,7 @@ describe("safety", () => {
   test("a pull asks before it deletes what is in a folder that volvel.yaml no longer reads (#1113)", async () => {
     expect(["done", "nothing"]).toContain((await alice.post(`${ws()}/git/pull`, {})).body.status);
     const saved = await alice.post(`${ws()}/drafts/batch`, {
-      changes: ["left1113/limit", "left1113/other"].map((path) => ({
+      changes: ["left1113/limit", "left1113/moved", "left1113/other"].map((path) => ({
         path,
         kind: "variable",
         schemaVersion: 1,
@@ -1832,18 +1834,36 @@ describe("safety", () => {
     const asked = (await alice.post(`${ws()}/git/pull`, {})).body;
     expect(asked, JSON.stringify(asked)).toMatchObject({
       status: "failed",
-      suspected: ["left1113/limit"],
+      suspected: ["left1113/limit", "left1113/moved"],
       unread: true,
     });
     expect(asked.problem).toContain("platform/left1113/limit.variable.yaml");
     expect(asked.problem).not.toContain(other);
     expect([await there("limit"), await there("other")]).toEqual([200, 200]);
 
+    expect(asked.problem).toContain(
+      "The list ignore: in volvel.yaml on the branch names platform/left1113. Take it out of that list, or move its resources to another folder in the console. Then pull again.",
+    );
+
+    // Moved in the console, a resource is kept by the next pull, which asks for the rest.
+    const moving = { kind: "variable", schemaVersion: 1, body: { default: "1" } };
+    const moved = await alice.put(`${ws()}/drafts/left1113/moved`, {
+      ...moving,
+      path: "kept1113/moved",
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await alice.post(`${ws()}/changes/deploy`, {})).status).toBe(201);
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.suspected).toEqual(["left1113/limit"]);
+
     // Said to be deletable, it goes. Its file stays, and a pull that reads it brings it back.
     const allowed = { allowDelete: ["left1113/limit"] };
     expect((await alice.post(`${ws()}/git/pull`, allowed)).body.status).toBe("done");
+    expect((await alice.get(`${ws()}/resources/kept1113/moved`)).status).toBe(200);
     expect([await there("limit"), await there("other")]).toEqual([404, 404]);
-    commitOnBranch({ "volvel.yaml": "docs: [handbook]\n" }, "Read the folder again");
+    commitOnBranch(
+      { "volvel.yaml": "docs: [handbook]\n", "platform/left1113/moved.variable.yaml": null },
+      "Read the folder again, without the file of what moved",
+    );
     expect((await alice.post(`${ws()}/git/pull`, {})).body.status).toBe("done");
     expect([await there("limit"), await there("other")]).toEqual([200, 404]);
   });
@@ -1891,21 +1911,22 @@ describe("safety", () => {
     const pushed = (await alice.post(`${ws()}/git/push`, {})).body;
     expect(pushed.status, JSON.stringify(pushed)).toBe("done");
     expect(sh(["show", `vx/dev:platform/way1209/other`], bare())).toBe("Mine as well.");
+    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
+  });
 
-    // The release branch and the branch of the tenant's access are kept the same way.
-    const byHand = (branch: string, folder: string) => {
-      const was = sh(["rev-parse", branch], bare());
-      checkout(branch);
-      rmSync(join(clone, folder), { recursive: true });
-      writeFileSync(join(clone, folder), "Mine.\n");
-      sh(["add", "-A"], clone);
-      sh(
-        ["-c", "user.name=Dev", "-c", "user.email=d@acme.example", "commit", "-qm", "Mine"],
-        clone,
-      );
-      sh(["push", "-q", "origin", `work:${branch}`], clone);
-      return () => sh(["update-ref", `refs/heads/${branch}`, was], bare());
-    };
+  /** Puts a file where a branch has a folder, as a person would, and gives how to undo it. */
+  const byHand = (branch: string, folder: string) => {
+    const was = sh(["rev-parse", branch], bare());
+    checkout(branch);
+    rmSync(join(clone, folder), { recursive: true });
+    writeFileSync(join(clone, folder), "Mine.\n");
+    sh(["add", "-A"], clone);
+    sh(["-c", "user.name=Dev", "-c", "user.email=d@acme.example", "commit", "-qm", "Mine"], clone);
+    sh(["push", "-q", "origin", `work:${branch}`], clone);
+    return () => sh(["update-ref", `refs/heads/${branch}`, was], bare());
+  };
+
+  test("a promotion writes over nothing that somebody made by hand on the release branch (#1209)", async () => {
     // The console's folder itself can be a file, too.
     for (const folder of ["platform/orders", "platform"]) {
       const undo = byHand("release/main", folder);
@@ -1916,6 +1937,9 @@ describe("safety", () => {
       expect(sh(["show", `release/main:${folder}`], bare())).toBe("Mine.");
       undo();
     }
+  });
+
+  test("an access change writes over no file with the name of its folder (#1209)", async () => {
     const undoAccess = byHand("vx/access", "tenant");
     const { pushTenantAccess } = await import("./kernel/git.js");
     expect(
@@ -1926,7 +1950,6 @@ describe("safety", () => {
     });
     expect(sh(["show", "vx/access:tenant"], bare())).toBe("Mine.");
     undoAccess();
-    expect((await alice.post(`${ws()}/git/pull`, {})).body.status).not.toBe("failed");
   });
 
   test("disconnecting leaves the repository as it is", async () => {

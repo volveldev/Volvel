@@ -9,6 +9,8 @@ import {
   type BundleManifest,
   docsRoots,
   fileOf,
+  firstOf,
+  howToRead,
   ignoredFolder,
   isRepositoryPath,
   isResourceFile,
@@ -469,9 +471,12 @@ async function inTheWay(
   return [...found].sort();
 }
 
+/** The repository's settings, as somebody who reads a refusal in the console finds them. */
+const ON_THE_BRANCH = `${REPOSITORY_CONFIG} on the branch`;
+
 /** What is said when something on the branch has the name of what a push writes. */
 const wayProblem = (paths: readonly string[]) =>
-  `Nothing was written. The branch has something else at a path that this push writes to: ${someOf(paths)}. Rename or remove it on the branch. Then try again.`;
+  `Nothing was written. The branch has something else at a path that this push writes to: ${firstOf(paths)}. Rename or remove it on the branch. Then try again.`;
 
 /**
  * The tree at `oid` with some files written and some removed, each by its path
@@ -876,34 +881,6 @@ export async function unfollowBranch(kernel: Kernel, actor: Actor, workspace: Wo
 /** The file's name without its last extension: a script is its YAML and its source together. */
 const stemOf = (path: string) => path.replace(/\.(yaml|ts|md)$/, "");
 
-/** How to keep what is in files that are on the branch and not read. No setting reads `build` (#962). */
-function keepAdvice(files: readonly string[]): string {
-  const never = files.filter((file) =>
-    file
-      .split("/")
-      .slice(0, -1)
-      .some((name) => ignoredFolder(name, { roots: [], docs: [], ignore: [] })),
-  );
-  return [
-    ...(never.length > 0
-      ? [
-          "To keep what is in a folder named build, dist or node_modules, rename the folder in the console and push: Volvel never reads a folder of that name.",
-        ]
-      : []),
-    ...(never.length < files.length
-      ? [
-          `To keep ${never.length > 0 ? "the rest" : "it"}, change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then pull again.`,
-        ]
-      : []),
-  ].join(" ");
-}
-
-/** The first five of the files, and how many more there are. */
-const someOf = (files: readonly string[]) =>
-  files.length > 5
-    ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more`
-    : files.join(", ");
-
 /** The workspace beside its branch: both as files, compared resource by resource. */
 interface Sides {
   remoteFiles: ResourceFile[];
@@ -1167,7 +1144,7 @@ async function sidesOf(
       );
       const lost = notReadBack(written, after, { ...options, ignore });
       if (lost.length === 0) return undefined;
-      return `Volvel would not read these files back, and a later pull would delete what they hold: ${someOf(lost)}. Change roots, docs, ignore or resources in ${REPOSITORY_CONFIG} on the branch, so that Volvel reads the folder of each file. Then try again.`;
+      return `Volvel would not read these files back, and a later pull would delete what they hold: ${firstOf(lost)}. ${howToRead(lost, { ...options, ignore }, ON_THE_BRANCH)} Then try again.`;
     },
     heldIn: (path) => myPaths.get(path) ?? [],
     problems,
@@ -1575,7 +1552,15 @@ export async function pull(
       if (leftThere.length > 0) {
         return {
           ...(await stopped(
-            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${someOf(leftThere.map((one) => one.file))}. ${keepAdvice(leftThere.map((one) => one.file))}`,
+            `Nothing was changed. The branch still has these files, but Volvel does not read them now, so this pull would delete what they hold: ${firstOf(leftThere.map((one) => one.file))}. To keep it: ${howToRead(
+              leftThere.map((one) => one.file),
+              {
+                ...repository.config,
+                folder: repository.folder,
+                docs: docsRoots(repository.config, repository.folder),
+              },
+              ON_THE_BRANCH,
+            )} Then pull again.`,
             [...new Set(leftThere.map((one) => one.path))],
           )),
           unread: true,

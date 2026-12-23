@@ -788,6 +788,60 @@ export function notReadBack(
     .map(({ file }) => file);
 }
 
+/** The first five of a list, and how many more there are. */
+export const firstOf = (list: readonly string[]): string =>
+  list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
+
+/**
+ * What to change so that files that nothing reads are read: the entry of `ignore` that covers them,
+ * the folder whose name no build reads, or else the lists in general. `config` is how the reader
+ * finds `volvel.yaml`.
+ */
+export function howToRead(
+  files: readonly string[],
+  places: RepositoryPlaces,
+  config = REPOSITORY_CONFIG,
+): string {
+  const { folder, ignore = [], docs = docsRoots(undefined, folder) } = places;
+  const within = (path: string, one: string) => path.startsWith(`${one}/`);
+  const covers = ignore.filter((one) => files.some((file) => within(file, one)));
+  // Another folder in the console is a way out only for a part of where the console keeps its files.
+  const movable = covers.every(
+    (one) => within(one, folder) && !docs.some((root) => root === one || within(root, one)),
+  );
+  const isNever = (file: string) =>
+    !neverRead(folder) &&
+    within(file, folder) &&
+    file.split("/").slice(folder.split("/").length, -1).some(neverRead);
+  const unnamed = files.filter(
+    (file) =>
+      !isNever(file) &&
+      !covers.some((one) => within(file, one)) &&
+      !(neverRead(folder) && within(file, folder)),
+  );
+  const [it, its] = covers.length > 1 ? ["them", "their"] : ["it", "its"];
+  return [
+    ...(covers.length > 0
+      ? [
+          `The list ignore: in ${config} names ${firstOf(covers)}. Take ${it} out of that list${movable ? `, or move ${its} resources to another folder in the console` : ""}.`,
+        ]
+      : []),
+    ...(files.some(isNever)
+      ? [
+          "Volvel never reads a folder named build, dist or node_modules. Rename the folder in the console.",
+        ]
+      : []),
+    ...(neverRead(folder) && files.some((file) => within(file, folder))
+      ? [`Volvel never reads the folder ${folder}. Give resources: in ${config} another folder.`]
+      : []),
+    ...(unnamed.length > 0
+      ? [
+          `Change roots, docs, ignore or resources in ${config}, so that Volvel reads the folder of each file.`,
+        ]
+      : []),
+  ].join(" ");
+}
+
 /**
  * Where a resource's YAML file is kept in a repository, from the repository's
  * root: where it was found, or where the console keeps a new one.

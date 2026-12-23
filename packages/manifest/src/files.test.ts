@@ -10,6 +10,7 @@ import {
   fileAt,
   fileOf,
   folderPathProblem,
+  howToRead,
   ignoredFolder,
   isResourceFile,
   modelPlace,
@@ -1450,4 +1451,25 @@ test("a list of volvel.yaml holds each folder once, and at most 1,000 of them", 
   expect(said(1001).problems).toEqual([
     "volvel.yaml: ignore lists 1001 folders, and can list at most 1000. Name a folder that holds several of them instead.",
   ]);
+});
+
+test("a file that is not read says which setting to change", () => {
+  const say = (file: string, ignore: string[], folder = "platform") =>
+    howToRead([file], { folder, ignore });
+  expect(say("platform/a/b/x.variable.yaml", ["platform/a", "old", "platform/a/b"])).toBe(
+    "The list ignore: in volvel.yaml names platform/a, platform/a/b. Take them out of that list, or move their resources to another folder in the console.",
+  );
+  // No other folder of the console is read, so a move would not help.
+  for (const all of ["platform", "platform/docs"]) {
+    expect(say("platform/docs/x.md", [all])).toBe(
+      `The list ignore: in volvel.yaml names ${all}. Take it out of that list.`,
+    );
+  }
+  expect(say("platform/build/x.variable.yaml", [])).toBe(
+    "Volvel never reads a folder named build, dist or node_modules. Rename the folder in the console.",
+  );
+  expect(say("build/x.variable.yaml", [], "build")).toBe(
+    "Volvel never reads the folder build. Give resources: in volvel.yaml another folder.",
+  );
+  expect(say("elsewhere/x.md", [])).toContain("Change roots, docs, ignore or resources");
 });
