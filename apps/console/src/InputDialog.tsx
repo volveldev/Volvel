@@ -1,7 +1,8 @@
 import { Button, Dialog, type JsonSchema, Notice, SchemaForm } from "@volvel/ui";
 import { useState } from "react";
-import type { ApiError } from "./api.ts";
+import type { ApiError, Loaded } from "./api.ts";
 import { failureText } from "./ask.tsx";
+import { ErrorState, Loading } from "./kit/LoadState.tsx";
 
 /**
  * What the server refused, by place in the input: its `/input/...` paths made
@@ -58,7 +59,7 @@ export const isStoredInput = (value: unknown): boolean =>
   /^flow-runs\/.+\.json$/.test((value as { stored: string }).stored);
 
 /** The same, when its file is not in the file storage any more: nothing can start from it. */
-const isMissingInput = (value: unknown): boolean =>
+export const isMissingInput = (value: unknown): boolean =>
   typeof value === "object" &&
   value !== null &&
   typeof (value as { stored?: unknown }).stored === "string" &&
@@ -153,6 +154,7 @@ export function InputDialog({
   title,
   action,
   schema,
+  schemaFrom,
   initial,
   timing,
   onSame,
@@ -164,6 +166,12 @@ export function InputDialog({
   /** The button that starts it: "Run", "Start flow". */
   action: string;
   schema?: Record<string, unknown> | undefined;
+  /**
+   * The read that `schema` comes from, when it can still be going on as the dialog opens. A form is
+   * made once, from the schema it is given then, so the dialog waits for the read. When it fails,
+   * the dialog says so and asks for JSON.
+   */
+  schemaFrom?: Pick<Loaded<unknown>, "data" | "error"> | undefined;
   /** What the fields start with, such as the input of a run being run again. */
   initial?: unknown;
   /** Asks when it starts and with what priority; `onSubmit` is given the choice as a second argument. */
@@ -177,16 +185,20 @@ export function InputDialog({
       {/* A new form each time it opens, from what it is given then. */}
       {open && onSame && isStoredInput(initial) ? (
         <TooLarge action={action} onCancel={onClose} onSame={onSame} />
+      ) : open && schemaFrom && !schemaFrom.data && !schemaFrom.error ? (
+        <Loading what="the fields" />
       ) : open ? (
         <div className="flex flex-col gap-3">
-          {isMissingInput(initial) ? (
-            <Notice tone="attention">
-              The input of this run is not in the file storage any more. Give a new input.
-            </Notice>
+          {schemaFrom?.error && !schemaFrom.data ? (
+            <ErrorState
+              error={schemaFrom.error}
+              what="the fields"
+              help="You can give the input as JSON."
+            />
           ) : null}
           <MaskedAware
             schema={schema}
-            initial={isMissingInput(initial) ? undefined : initial}
+            initial={initial}
             action={action}
             timing={timing}
             onCancel={onClose}
@@ -307,13 +319,21 @@ export function InputForm({
   const [problem, setProblem] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const drawn = schema && Object.keys(schema).length > 0 ? (schema as JsonSchema) : {};
+  const gone = isMissingInput(initial);
   return (
     <div className="flex flex-col gap-3">
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
+      {gone ? (
+        <Notice tone="attention">
+          The input of this run is not in the file storage any more. Give a new input.
+        </Notice>
+      ) : null}
       {later.fields}
       <SchemaForm
         schema={drawn}
-        value={initial ?? (drawn.type === "object" || !schema ? {} : undefined)}
+        value={
+          (gone ? undefined : initial) ?? (drawn.type === "object" || !schema ? {} : undefined)
+        }
         submitLabel={action}
         errors={errors}
         {...(onCancel ? { onCancel } : {})}

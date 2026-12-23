@@ -569,6 +569,19 @@ describe("the test run's banner in the editor", () => {
     expect(started[0]).toMatchObject({ flow: "orders/count", input: { n: 7 } });
   });
 
+  test("a run whose input is gone is not run again as it was: the form asks for a new input (#1308)", async () => {
+    reads = [{ ...done(), input: { stored: `flow-runs/${RUN}/run/input.json`, missing: true } }];
+    history.replaceState(null, "", `/?run=${RUN}`);
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireLate();
+    expect(
+      await screen.findByText(/is not in the file storage any more. Give a new input/),
+    ).toBeTruthy();
+    const banner = screen.getByRole("region", { name: "Test run status" });
+    expect(within(banner).queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(started).toHaveLength(0);
+  });
+
   test("a test started from a sample names it, and one changed from it does not", async () => {
     kept = [sample("aaaaaaaa-0000-0000-0000-000000000003", "Pair", { n: 3 })];
     reads = [done()];

@@ -988,7 +988,11 @@ export async function importTenant(
                   // The instance it came from may still be running. Two must not both act.
                   row.triggers_paused = true;
                 }
-              : (row) => validate(entry.table, row),
+              : (row) => {
+                  // Nothing waits here, and the run it waited for can be in a later batch.
+                  if (entry.table === "model_run") row.waiting_for = null;
+                  return validate(entry.table, row);
+                },
           // An instance keeps a tenant's audit entries when the tenant is deleted. If the
           // tenant comes back, the entries it brings that are already here are the same ones.
           entry.keep === true,
