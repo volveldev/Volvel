@@ -206,15 +206,16 @@ describe("pausing one trigger", () => {
   });
 
   test("a request with a bad signature is refused and its reason kept, never its body", async () => {
-    expect((await send("orders/signed", '{"card":"4111"}', { "x-sig": "nope" })).statusCode).toBe(
-      401,
-    );
+    expect(
+      (await send("orders/signed", '{"card":"card-of-the-sender"}', { "x-sig": "nope" }))
+        .statusCode,
+    ).toBe(401);
     const signed = (await alice.get(`${ws()}/triggers`)).body.items.find(
       (one: { path: string }) => one.path === "orders/signed",
     );
     expect(signed.lastRefusal.reason).toBe("signature");
     const kept = await t.db.selectFrom("webhook_refusal").select("problem").execute();
-    expect(JSON.stringify(kept)).not.toContain("4111");
+    expect(JSON.stringify(kept)).not.toContain("card-of-the-sender");
   });
 });
 
