@@ -13,6 +13,8 @@ export interface PlanModel {
   paused: boolean;
   /** The pause that holds it: its own path, or a paused folder above it (#763). */
   heldBy?: string | null | undefined;
+  /** Why the run leaves it out, for a reason other than a pause (#1340). */
+  skips?: string | null | undefined;
   window: { by: string; from: string; to: string | null } | null;
   whole: boolean;
   running: { pipelineRunId: string; since: string } | null;
@@ -45,6 +47,7 @@ export function rewritesWords(model: PlanModel, now = new Date()): string {
       ? `Paused with ${model.heldBy}, so a run skips it`
       : "Paused, so a run skips it";
   }
+  if (model.skips) return `Not run. ${model.skips.replace(/\.$/, "")}`;
   if (model.whole || !model.window) return `Rewrites its whole table${aboutRows(model)}`;
   const day = utcDayWords(model.window.from, now);
   return day

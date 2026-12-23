@@ -175,7 +175,7 @@ export function RunMenu({
         request(asked),
       );
       const plan = planOf(checks[asked]);
-      const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+      const runs = plan ? plan.models.filter((one) => !one.paused && !one.skips).length : 0;
       setAsked(undefined);
       notify.success(
         `Started a run of ${plan && (runs > 1 || asked === "pipeline") ? counted(runs, "model") : path}.`,
@@ -218,7 +218,7 @@ export function RunMenu({
   const plan = planOf(asked ? checks[asked] : undefined);
   const deletes = asked === "full" && full === "adds";
   // What runs: a model a pause holds is skipped, so the button counts the rest.
-  const runs = plan ? plan.models.filter((one) => !one.paused).length : 0;
+  const runs = plan ? plan.models.filter((one) => !one.paused && !one.skips).length : 0;
   const grouped =
     plan && asked === "pipeline"
       ? runGroups(plan.models, (one) => one.pipeline ?? "", plan.pipelines ?? [], path)
@@ -228,7 +228,7 @@ export function RunMenu({
       <Code>{one.path}</Code>{" "}
       <span className="text-ink-muted">
         {asked === "full" ? "Reads every row and replaces its table" : rewritesWords(one)}.
-        {one.running ? (
+        {one.running && !one.skips ? (
           <>
             {" "}
             It waits for{" "}

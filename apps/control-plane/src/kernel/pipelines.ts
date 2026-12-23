@@ -258,6 +258,8 @@ export interface BackfillPlan {
   sliced: string[];
   /** Those a pause holds, so it skips them (#797). */
   paused: string[];
+  /** Those it leaves out, because their tables had rows before their first run (#1340). */
+  filled: string[];
 }
 
 /**
@@ -295,6 +297,7 @@ export async function backfillPlan(
       order: plan.paths,
       sliced: plan.paths.filter((path) => plan.sliced.has(path)),
       paused: plan.paths.filter((path) => plan.held.has(path)),
+      filled: plan.resources.filter((one) => plan.filled.has(one.id)).map((one) => one.path),
     };
   });
 }
@@ -426,6 +429,10 @@ export function selection(
   const order = [...graph.order, ...graph.models.map((one) => one.path)];
   return [...new Set(order)].filter((one) => chosen.has(one));
 }
+
+/** Why a run leaves out an append model whose table had rows before its first run (#1340). */
+const TABLE_HAS_ROWS =
+  "The table of this model had rows before the model's first run. A run adds all the rows that the SELECT gives, also those that the table has already, so this run leaves the model out. Run a full refresh of this model to make its table again.";
 
 /**
  * What a start runs, worked out and checked before anything is made: the models in the order they
@@ -665,8 +672,7 @@ export async function startPipelineRun(
       : full
         ? {
             code: "table_has_rows",
-            message:
-              "It was not run, because its table had rows before the model's first run. A run adds all the rows that the SELECT gives, also those that the table has already. Run a full refresh of this model.",
+            message: TABLE_HAS_ROWS,
           }
         : unset
           ? { code: "blocked", message: unsetSourceBlock(unset) }
@@ -770,6 +776,8 @@ export interface PipelinePlan {
      * `pausedByFolder` says it. Null when no pause holds it.
      */
     heldBy: string | null;
+    /** Why the run leaves it out, for a reason other than a pause (#1340). Null when it runs. */
+    skips: string | null;
     /**
      * What a run of it now would read, which is what it rewrites (#673): the bounds of `by`, from
      * its table's highest value less the lookback (a partitioned model's widened to whole
@@ -812,7 +820,7 @@ export async function checkPipelineRun(
   start: PipelineStart,
 ): Promise<PipelinePlan> {
   return await kernel.db.transaction().execute(async (trx) => {
-    const { workspace, asked, paths, resources, held, range, count, sliced, slicesFor } =
+    const { workspace, asked, paths, resources, held, filled, range, count, sliced, slicesFor } =
       await planPipelineRun(kernel, trx, start);
     const store = await kernel.data.forTenant(workspace.tenant_id);
     const busy = await trx
@@ -884,6 +892,7 @@ export async function checkPipelineRun(
         pipeline: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
         paused: held.has(path),
         heldBy: held.get(path) ?? null,
+        skips: resource && filled.has(resource.id) ? TABLE_HAS_ROWS : null,
         window,
         whole: !mine && window === null && mode === "replace",
         running: other
@@ -916,6 +925,7 @@ export async function checkPipelineRun(
             slices: slicesOf(range, count),
             order: paths,
             sliced: paths.filter((path) => sliced.has(path)),
+            filled: resources.filter((one) => filled.has(one.id)).map((one) => one.path),
             ...(start.pipeline !== undefined
               ? { pipeline: true, paused: paths.filter((path) => held.has(path)) }
               : {}),
@@ -2553,6 +2563,23 @@ export async function startChangedModels(kernel: Kernel, now = new Date()): Prom
         if (going.has(trigger.resource_id)) continue;
         if ((again.get(trigger.resource_id) ?? now) > now) continue;
         const made = await kernel.db.transaction().execute(async (trx) => {
+          // A deploy between the two reads above can give an input's name to another table (#1335),
+          // whose count then looks new. A deploy holds the workspace's row until both databases
+          // have what it changed. So the models are read again once this holds the row: where one is
+          // not as it was, or a deploy goes on, the next step looks at it again.
+          const free = await sql`
+            select 1 from workspace where id = ${workspaceId} for share skip locked
+          `.execute(trx);
+          const reread = free.rows.length > 0 ? await modelsOf(trx, workspaceId) : [];
+          const read = models.find((one) => one.id === trigger.resource_id);
+          const same = reread.some(
+            (one) =>
+              one.id === read?.id &&
+              one.path === read.path &&
+              one.appends === read.appends &&
+              JSON.stringify(one.inputs) === JSON.stringify(read.inputs),
+          );
+          if (!same) return undefined;
           // One replica fires a trigger for a change: the others looked at the same change.
           const mine = await sql`
             update trigger_state set last_fired_at = ${new Date()}, cursor = '{}'

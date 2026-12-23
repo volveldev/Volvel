@@ -238,6 +238,8 @@ interface Plan {
     /** The pipeline it is in: its folder (#763). Absent from an older instance. */
     pipeline?: string;
     paused: boolean;
+    /** Why the run leaves it out (#1340). Absent from an older instance. */
+    skips?: string | null;
     /** What a run of it now would read, and so rewrite (#673). Absent from an older instance. */
     window?: { by: string; from: string; to: string | null } | null;
     whole?: boolean;
@@ -298,6 +300,7 @@ export function planLines(plan: Plan, pipeline?: string): string[] {
   return [
     head,
     ...plan.models.map((one) => {
+      if (one.skips && !one.paused) return `  ${one.path}: not run. ${one.skips}`;
       const how =
         one.slices === null
           ? "once, after what it reads"

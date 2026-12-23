@@ -192,6 +192,9 @@ describe("what each Run choice will do", () => {
       rewritesWords(model("a", { window: { by: "day", from: "2025-01-02", to: null } }), now),
     ).toBe("Rewrites Jan 2, 2025 to now");
     expect(rewritesWords(model("a", { paused: true }), now)).toBe("Paused, so a run skips it");
+    expect(rewritesWords(model("a", { skips: "Its table had rows." }), now)).toBe(
+      "Not run. Its table had rows",
+    );
   });
 
   test("a pipeline's run, what a model reads, and what reads it", () => {

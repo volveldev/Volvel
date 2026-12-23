@@ -136,6 +136,10 @@ const PlanSchema = Type.Object({
         description:
           "The pause that holds it: its own path, or the paused folder above it (a parent pipeline's pause holds its sub-pipelines). Null when none does.",
       }),
+      skips: Type.Union([Type.String(), Type.Null()], {
+        description:
+          "Why the run leaves this model out, for a reason other than a pause: it adds rows, and its table had rows before its first run. Null when it runs.",
+      }),
       window: Type.Union(
         [
           Type.Object({

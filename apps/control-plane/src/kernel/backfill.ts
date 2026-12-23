@@ -233,6 +233,8 @@ export function backfillWords(
     title?: string | null | undefined;
     /** The models a pause holds, so it skips them. */
     paused?: readonly string[] | undefined;
+    /** The models it leaves out, because their tables had rows before their first run (#1340). */
+    filled?: readonly string[] | undefined;
   },
 ): string {
   const n = plan.slices.length;
@@ -240,7 +242,8 @@ export function backfillWords(
   const days = range.from === range.to ? `on ${range.from}` : `from ${range.from} to ${range.to}`;
   if (plan.pipeline) return pipelineBackfillWords(model, plan, { slices, days });
   const others = plan.sliced.filter((one) => one !== model);
-  const once = plan.order.filter((one) => !plan.sliced.includes(one));
+  const filled = plan.filled ?? [];
+  const once = plan.order.filter((one) => !plan.sliced.includes(one) && !filled.includes(one));
   const after = [
     others.length > 0
       ? `${pathsWords(others)} ${others.length === 1 ? "runs" : "run"} the same slices`
@@ -253,6 +256,11 @@ export function backfillWords(
   return [
     `Backfill the model \`${model}\` ${days}: ${slices}, each a run of its own, oldest first, that writes the rows of its days again.`,
     ...(after.length > 0 ? [`Then ${after.join(", and ")}.`] : []),
+    ...(filled.length > 0
+      ? [
+          `${pathsWords(filled)} ${filled.length === 1 ? "does" : "do"} not run: the table had rows before the model's first run, and a run adds all its rows again.`,
+        ]
+      : []),
     `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
   ].join(" ");
 }

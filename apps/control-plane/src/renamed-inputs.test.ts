@@ -385,6 +385,79 @@ test.each([
   },
 );
 
+describe("a deploy while the trigger looks at what changed", () => {
+  const table = (path: string, key: string) =>
+    manifest("table", path, key, { columns: { ref: { type: "text" } } });
+  const reader = (input: string) =>
+    manifest("model", "one", "one", {
+      sql: `select ref from ${input}`,
+      writeMode: "append",
+      triggers: [{ type: "inputs", quietSeconds: 0 }],
+    });
+  const later = () => new Date(Date.now() + 3_600_000);
+  const rows = async (ws: string) => fine(await alice.get(`${ws}/rows/one`)).items.length;
+  /** A model that has read `orders`, written once, beside `refunds`, written twice. */
+  async function made() {
+    const { w, ws } = await setUp("table", "orders");
+    await deploy(
+      ws,
+      [table("orders", "orders"), table("refunds", "refunds"), reader("orders")],
+      ["adds", "merges"],
+    );
+    await add(ws, "refunds", "6");
+    await add(ws, "refunds", "7");
+    await step();
+    expect(await rows(ws)).toBe(3);
+    return { w, ws };
+  }
+
+  test("two names that swap between its two reads start nothing, and a later row does", async () => {
+    const { ws } = await made();
+    await foldAllChanges(t.kernel);
+    // The models are read, and then the tables: the deploy ends between the two.
+    let swaps = 0;
+    const data = Object.create(t.kernel.data, {
+      forTenant: {
+        value: async (id: string) => {
+          swaps += 1;
+          if (swaps === 1)
+            await deploy(ws, [
+              table("refunds", "orders"),
+              table("orders", "refunds"),
+              reader("refunds"),
+            ]);
+          return t.kernel.data.forTenant(id);
+        },
+      },
+    });
+    const kernel = Object.create(t.kernel, { data: { value: data } }) as typeof t.kernel;
+    expect(await startChangedModels(kernel, later())).toBe(0);
+    expect(swaps).toBeGreaterThan(0);
+    await drain();
+    expect(await step()).toBe(0);
+    expect(await rows(ws)).toBe(3);
+    await add(ws, "refunds", "4");
+    expect(await step()).toBe(1);
+    expect(await rows(ws)).toBe(7);
+  });
+
+  test("a change is started after the deploy that goes on, not lost", async () => {
+    const { w, ws } = await made();
+    await add(ws, "orders", "4");
+    // A deploy holds this row until its end.
+    const going = await t.db.startTransaction().execute();
+    try {
+      await sql`select 1 from workspace where id = ${w} for update`.execute(going);
+      expect(await step()).toBe(0);
+      expect(await rows(ws)).toBe(3);
+    } finally {
+      await going.rollback().execute();
+    }
+    expect(await step()).toBe(1);
+    expect(await rows(ws)).toBe(7);
+  });
+});
+
 test("a run that was going during the rename has read what it read", async () => {
   const { w, ws } = await setUp("table", "orders");
   // The run waits here: it has marked its inputs, and has not written its rows.
@@ -459,7 +532,15 @@ describe("a model deleted and made again at its path, whose table comes back wit
   test("a run of the model that it reads does not take it along; its own run does run", async () => {
     const { w, ws } = await again("model");
     await step();
-    fine(await alice.post(`${ws}/models/run`, { model: "orders", downstream: true }));
+    const start = { model: "orders", downstream: true };
+    const { plan } = fine(await alice.post(`${ws}/models/run`, { ...start, check: true }));
+    const skips = Object.fromEntries(plan.models.map((one: Any) => [one.path, one.skips]));
+    expect(skips).toEqual({
+      orders: null,
+      merges: null,
+      adds: expect.stringContaining("had rows before the model's first run"),
+    });
+    fine(await alice.post(`${ws}/models/run`, start));
     await drain();
     expect(await counts(ws)).toEqual({ adds: 3, merges: 3 });
     const said = await t.db
