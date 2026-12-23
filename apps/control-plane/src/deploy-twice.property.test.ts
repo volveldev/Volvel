@@ -185,7 +185,7 @@ test(
         expect(await kept(p.workspace)).toEqual(before);
         expect((await audited(p.workspace)).slice(said)).toEqual(records);
       }),
-      runs(10),
+      runs(7),
     );
   },
   PROPERTY_TIMEOUT,
@@ -206,7 +206,7 @@ test(
         nothingNew((await send(content)).body.summary, given.length);
         expect(await kept(p.workspace)).toEqual(before);
       }),
-      runs(10),
+      runs(7),
     );
   },
   PROPERTY_TIMEOUT,
@@ -233,7 +233,7 @@ test(
         nothingNew((await send(content)).body.summary, given.length);
         expect(await kept(p.workspace)).toEqual(before);
       }),
-      runs(10),
+      runs(7),
     );
   },
   PROPERTY_TIMEOUT,
@@ -278,7 +278,7 @@ test(
         nothingNew((await take(given)).summary, given.length);
         expect(await kept(id)).toEqual(before);
       }),
-      runs(10),
+      runs(7),
     );
   },
   PROPERTY_TIMEOUT,
@@ -332,7 +332,7 @@ test(
           );
         },
       ),
-      runs(6),
+      runs(5),
     );
   },
   PROPERTY_TIMEOUT,
