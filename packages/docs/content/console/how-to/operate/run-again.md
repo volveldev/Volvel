@@ -48,6 +48,8 @@ The run opens at once and says "Waiting until *time*". In the Runs list it count
 5. To run on a version that is not the newest, choose **On another version…**. Choose a **Version** and under **Run** choose **From the failed step** (offered for a failed run) or **Every step again, from the start**. Press **Continue**.
 :::
 
+Volvel knows a step by its name. If the new version gives a step another name, it is a new step: it runs, and so do the steps after it.
+
 If the version you chose draws a kept step differently, the question says "That version draws *steps* differently, so this retry would be refused: retry from the start instead."
 
 Volvel keeps a value over 256 KB in the file storage. If the file of a kept step is gone, the question says "The file storage does not have the large values of *steps* any more, so this retry would be refused: retry from the start instead."
