@@ -286,9 +286,10 @@ export function Frame({
       return <Notice tone="danger">There is no widget called "{widget.type}".</Notice>;
     }
     // A widget of the tenant's own is told the state and draws it in its own frame, so it stays
-    // mounted (a frame that is taken down and made again would start over). A failed read still
-    // has its way to try again.
-    if (definition.type.startsWith("x/") && state.status !== "ready") {
+    // mounted: a frame that is taken down and made again starts over, without what a person typed
+    // in it. So this is the one shape it has in every state, ready too. A failed read still has its
+    // way to try again.
+    if (definition.type.startsWith("x/")) {
       return (
         <>
           {children}
