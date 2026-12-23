@@ -199,6 +199,23 @@ describe("a run by hand", () => {
     console.log(`measure: a cascade of 3 models ran in ${took} ms from start to end`);
   });
 
+  test("the same start sent four times at once makes one run, and each answers with it (#1031)", async () => {
+    await Promise.all(Array.from({ length: 8 }, () => alice.get(`${ws()}/pipeline-runs`)));
+    for (let round = 0; round < 5; round += 1) {
+      const sent = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          alice.post(`${ws()}/models/run`, {
+            model: "ops/count",
+            idempotencyKey: `at-once-${round}`,
+          }),
+        ),
+      );
+      expect(sent.map((one) => one.status)).not.toContain(409);
+      expect(new Set(sent.map((one) => one.body.pipelineRun?.id)).size).toBe(1);
+      await drain();
+    }
+  });
+
   test("the CLI is said to be the CLI, and `to` runs only the models on the path", async () => {
     const started = await alice.upload(
       `${ws()}/models/run`,
