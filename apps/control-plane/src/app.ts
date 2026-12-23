@@ -25,6 +25,7 @@ import {
 import { closeAllSources } from "./kernel/data/sources.js";
 import { helpFile } from "./kernel/docs/help-files.js";
 import { consoleDirectory } from "./kernel/docs/product.js";
+import { noteEmptyValues, refuseEmptiedValues } from "./kernel/emptied-values.js";
 import { pushTenantAccess } from "./kernel/git.js";
 import { type Access, access, installAccessControl } from "./kernel/http.js";
 import { defaultIcon, icoOf, webManifest } from "./kernel/icons.js";
@@ -238,7 +239,9 @@ export async function buildApp(options: AppOptions) {
   app.addHook("preValidation", async (request) => {
     const { url, config } = request.routeOptions;
     if (url?.startsWith(`${API_PREFIX}/`) && !config.anyQuery) refuseOddParameters(request);
+    noteEmptyValues(request);
   });
+  app.addHook("preHandler", async (request) => refuseEmptiedValues(request));
   app.addHook("onResponse", async (request, reply) => {
     const route = request.routeOptions.url ?? "unmatched";
     const status = String(reply.statusCode);
